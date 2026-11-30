@@ -77,7 +77,7 @@ class SweepTest < ActiveSupport::TestCase
 
     run = runs.sole
     assert_equal 2, run.tasks_touched
-    assert_equal 4, run.workspace_timers_fired
+    assert_equal 5, run.workspace_timers_fired
     assert_operator run.ran_at, :>=, due
   end
 
@@ -87,7 +87,7 @@ class SweepTest < ActiveSupport::TestCase
 
     S.sweep_workspace(@scenario.workspace_id)
 
-    assert_equal [ 0, 4 ], [ runs.sole.tasks_touched, runs.sole.workspace_timers_fired ]
+    assert_equal [ 0, 5 ], [ runs.sole.tasks_touched, runs.sole.workspace_timers_fired ]
     assert_equal seq, Workspace.find(@scenario.workspace_id).last_seq
   end
 
@@ -123,7 +123,7 @@ class SweepTest < ActiveSupport::TestCase
 
     refute Command.exists?(old.id)
     refute SweepRun.exists?(old_run.id)
-    assert_equal 5, runs.sole.workspace_timers_fired
+    assert_equal 6, runs.sole.workspace_timers_fired
   end
 
   test "pass sweeps every workspace and says how many" do
@@ -272,7 +272,7 @@ class SweepTest < ActiveSupport::TestCase
 
     assert_equal 2, E::Placement::RUNS[@scenario.workspace_id]
     assert_equal 1, E::Placement::RUNS[other.workspace_id]
-    assert_equal [ 4, 4 ], runs.map(&:workspace_timers_fired)
+    assert_equal [ 5, 5 ], runs.map(&:workspace_timers_fired)
   end
 
   # --- Milestone 4 ---------------------------------------------------------
@@ -281,12 +281,12 @@ class SweepTest < ActiveSupport::TestCase
 
   def scenario = @scenario
 
-  test "it fires orchestrator_offline, reviewer_eligibility and usage_read_due through Timers.apply_workspace" do
+  test "it fires workspace timers through Timers.apply_workspace" do
     started = @scenario.database_now
 
     calls = spy_on(Leverage::Timers, :apply_workspace) { S.sweep_workspace(@scenario.workspace_id) }
 
-    expected = %w[orchestrator_offline reviewer_eligibility usage_read_due]
+    expected = %w[orchestrator_offline reviewer_eligibility usage_read_due agent_restart]
     assert_equal expected.map { |name| [ @scenario.workspace_id, name ] }, calls.map(&:arguments)
     calls.each do |call|
       assert_operator call.keywords.fetch(:at), :>=, started

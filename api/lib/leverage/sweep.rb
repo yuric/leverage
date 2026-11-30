@@ -26,7 +26,7 @@ module Leverage
     LOG = "leverage.sweep".freeze
     # Workspace timers fired after seat_run_placement:
     # orchestrator_offline then sees the checks this run's timers erred.
-    WORKSPACE_TIMERS = %w[orchestrator_offline reviewer_eligibility usage_read_due].freeze
+    WORKSPACE_TIMERS = %w[orchestrator_offline reviewer_eligibility usage_read_due agent_restart].freeze
 
     module_function
 

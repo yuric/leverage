@@ -193,6 +193,55 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a due error restart keeps its attempt and deadline while the workspace is locked" do
+    scenario = Scenario.new
+    scenario.owner.update!(hosted_account_id: ID)
+    seat = scenario.seat(credential: scenario.credential, run_state: "running", wanted_running: true)
+    helper_headers = { "Authorization" => "Bearer #{scenario.helper_token}" }
+    next_request = "/v1/helper/next?wait=0"
+    starts = HelperRequest.where(seat_id: seat.id, kind: "start_seat")
+    restarts = Event.where(workspace_id: scenario.workspace_id, type: "seat.run_restart_queued")
+
+    with_hosted do
+      exchange
+      token = response.parsed_body.dig("result", "session_token")
+      get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
+      assert_response :ok
+      post "/v1/helper/seats/#{seat.id}/run-stopped",
+        params: { credential_id: seat.credential_id, observed_at: scenario.database_now.iso8601, stop_reason: "error" },
+        headers: helper_headers.merge("Idempotency-Key" => SecureRandom.uuid), as: :json
+      assert_response :ok
+      assert_equal "error", seat.reload.run_stop_reason
+      assert seat.run_restart_due_at
+
+      post "/v1/owner/session/sign-out",
+        headers: { "Authorization" => "Bearer #{token}", "Idempotency-Key" => SecureRandom.uuid }
+      assert_response :ok
+      seat.update_columns(run_restart_due_at: scenario.database_now - 1.second)
+      due_at = seat.reload.run_restart_due_at
+      get next_request, headers: helper_headers
+      assert_response :locked
+      assert_equal "workspace_locked", response.parsed_body.dig("error", "code")
+
+      2.times { Leverage::Sweep.sweep_workspace(scenario.workspace_id) }
+      assert_equal [ 0, due_at, nil ], seat.reload.attributes.values_at("run_restart_attempts", "run_restart_due_at", "run_restart_request_id")
+      assert_empty starts
+      assert_empty restarts
+
+      exchange
+      replacement = response.parsed_body.dig("result", "session_token")
+      get "/v1/owner/session", headers: { "Authorization" => "Bearer #{replacement}" }
+      assert_response :ok
+      2.times { Leverage::Sweep.sweep_workspace(scenario.workspace_id) }
+      start = starts.sole
+      assert_equal [ 1, nil, start.id ], seat.reload.attributes.values_at("run_restart_attempts", "run_restart_due_at", "run_restart_request_id")
+      assert_equal start.id, restarts.sole.payload.fetch("helper_request_id")
+      get next_request, headers: helper_headers
+      assert_response :ok
+      assert_equal start.id, response.parsed_body.dig("request", "id")
+    end
+  end
+
   test "hosted grants stay out of storage and request logs" do
     log = StringIO.new
     capture = ActiveSupport::Logger.new(log)

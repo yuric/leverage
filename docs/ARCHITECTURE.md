@@ -445,6 +445,17 @@ adds the MCP server.
   its own when to poll. `bin/rails leverage:install_shipped_rules`, which
   the image's entrypoint runs before the server starts, writes the seven
   shipped rules of a workspace that has none.
+
+  The `agent_restart` workspace timer applies FR-048 and FR-049 through
+  the transition function. `SeatRuns.placement` chooses the credential
+  and any work to continue for the same `start_seat` helper request used
+  by Start. PostgreSQL keeps the seat's next due time, pending request
+  and current run's token issuance time. The transition rechecks the
+  authenticated token under the workspace lock for qualifying work and
+  records the reset alongside that work. The log audit checks the links
+  to completed work, helper requests and Needs you items. Replay checks
+  the count and item. The roster read uses `RolePresence` to evaluate
+  the last poll for a seat that connects on its own (FR-050).
 - **Owns:** the PostgreSQL database and the HTTP interface under `/v1`.
 - **Depends on:** PostgreSQL, and the gems in `api/Gemfile`. It depends on
   no other component.
@@ -659,7 +670,8 @@ adds the MCP server.
   reads the four steps from the logins, the agents and the board each
   time, and keeps only the owner's choice, through `SetupProgressStoring`.
   `InboxWatcher` announces each Needs you item once, through
-  `Notifying`, and keeps the count on the tab. Every owner-facing sentence
+  `Notifying`, and keeps the count on the tab. The restart item uses the
+  existing Start command and a link to Agents. Every owner-facing sentence
   is a case of a copy catalog, checked against the PRD's banned terms by
   `CopyTests`. `Live.swift` builds the real services (`LiveSettings`, the
   support folder's lock, the notifier and the inbox cursor); the image tag

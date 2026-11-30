@@ -226,9 +226,11 @@ class SeatRunsTest < ActiveSupport::TestCase
     start = HelperRequest.create!(workspace_id: @scenario.workspace_id, kind: "start_seat", seat_id: seat.id,
       credential_id: other.id, state: "picked_up", requested_at: @scenario.database_now, params: {})
 
-    token = Leverage::SeatRuns.issue_token(seat, start)
+    context = ctx
+    token = Leverage::SeatRuns.issue_token(context, seat, start)
 
     assert_equal [ Leverage::Tokens.digest(token), other.id ], [ seat.reload.token_hash, seat.run_credential_id ]
+    assert_equal context.at, seat.run_started_at
   end
 
   test "a helper token hands over work with no release events" do
@@ -238,7 +240,7 @@ class SeatRunsTest < ActiveSupport::TestCase
     context = ctx
     start = Leverage::SeatRuns.start(context, seat, Leverage::SeatRuns.placement(seat, at: context.at))
 
-    Leverage::SeatRuns.issue_token(seat, start)
+    Leverage::SeatRuns.issue_token(context, seat, start)
 
     assert_empty context.events
     assert_equal [ "working", seat.id ], task.reload.attributes.values_at("state", "holder_seat_id")

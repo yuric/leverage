@@ -50,6 +50,14 @@ struct HostedLockEndToEndTests {
             #expect(events.filter { $0.type == .reviewStarted }.count == 1)
             #expect(events.filter { $0.type == .reviewPassed }.count == 1)
             #expect(events.filter { $0.type == .taskDone }.count == 1)
+
+            let seats = try await unlocked.seats().seats
+            for id in [builder, reviewer] {
+                let seat = try #require(seats.first { $0.id == id })
+                #expect(seat.runState == .running)
+                #expect(seat.runStopReason == nil)
+                #expect(seat.restartPending == nil)
+            }
         } cleanup: {
             await helper.stop()
         }

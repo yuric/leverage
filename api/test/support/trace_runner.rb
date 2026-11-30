@@ -95,6 +95,9 @@ require "time"
 #   Job timers. As a lease, a job's queue or run timeout is put at its due
 #   time first: its attempt's and its job's queued (or started and claimed)
 #   times move back so that the due time is the database's now.
+#   Agent restarts. A queued restart's deadline must be as long after the
+#   error stop in the engine as in the trace. Then the deadline moves to
+#   the database's now so the sweep can reach it.
 #
 # Steps are compared as they are just after the command that opens them:
 # the criterion back-fill (PRD rule 5) later gives an open build row its
@@ -147,6 +150,7 @@ class TraceRunner
     @events = {}
     @times = {}
     @leases = {}
+    @restart_stops = {}
     @future = Set.new
     @failures = []
     @digests = {}
@@ -352,7 +356,9 @@ class TraceRunner
       fail_at(where, "raised #{error.class}: #{error.message}")
       return
     end
-    note_heartbeat(request, outcome, expected.last.first, started..scenario.database_now)
+    clock = started..scenario.database_now
+    note_heartbeat(request, outcome, expected.last.first, clock)
+    note_restart_stop(request, outcome, expected.last.first, clock)
     written = Event.where(workspace_id: workspace_id).where("seq > ?", before).order(:seq).to_a
     command, = expected.last
     compare_outcome(command.fetch("expect"), outcome, where)
@@ -368,6 +374,7 @@ class TraceRunner
   # already moved, or at once: nothing more to move for it.
   def make_due(command, index)
     make_job_due(command, index)
+    make_restart_due(command, index) if command.fetch("command") == "agent_restart"
     command.fetch("expect").fetch("events").each do |event|
       type = event.fetch("type")
       next unless LEASE_ENDS.include?(type)
@@ -383,6 +390,36 @@ class TraceRunner
       else
         fail_at(label(command, index), "cannot find what #{event.fetch("type")} expires")
       end
+    end
+  end
+
+  def note_restart_stop(request, outcome, command, clock)
+    return unless request.command == "report_run_stopped" && request.params["stop_reason"] == "error" && outcome.completed?
+
+    @restart_stops[request.params.fetch("id")] = [ seconds(command.fetch("at")), clock ]
+  end
+
+  def make_restart_due(command, index)
+    command.fetch("expect").fetch("events").each do |event|
+      next unless event.fetch("type") == "seat.run_restart_queued"
+
+      seat_id = bound(event.fetch("subject_id"))
+      seat = Seat.find_by!(id: seat_id, workspace_id: workspace_id)
+      stopped_at, clock = @restart_stops[seat_id]
+      deadline = seat.run_restart_due_at
+      where = label(command, index)
+      if !deadline || !clock
+        fail_at(where, "expected a restart deadline after an error stop")
+        next
+      end
+
+      delay = seconds(event.fetch("effective_at")) - stopped_at
+      unless clock.cover?(deadline - delay)
+        fail_at(where, "restart deadline is not #{delay} seconds after the error stop")
+        next
+      end
+
+      seat.update_columns(run_restart_due_at: scenario.database_now)
     end
   end
 

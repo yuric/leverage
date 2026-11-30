@@ -16,6 +16,8 @@ module Leverage
       #                   signed_out and credential.signed_out. Any other
       #                   failure: nothing.
       #   open_sign_in    Sign in again (milestone 3 plan HE-36): as verify.
+      #   start_seat     a failed automatic start follows the error retry
+      #                   schedule even if no process could report a stop.
       #   others          nothing but the request's own row (read_usage
       #                   included).
       #
@@ -64,6 +66,7 @@ module Leverage
           @request.update!(state: @report["outcome"] == "finished" ? "finished" : "failed", finished_at: ctx.at,
             result: @report.merge("plan" => nil, "account_email" => nil), updated_at: ctx.at)
           case @request.kind
+          when "start_seat" then SeatRestarts.finish_launch(ctx, @request)
           when "run_add_checks" then add_checks(ctx)
           when "verify", "open_sign_in" then verify(ctx)
           end

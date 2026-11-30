@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "seat.run_restart_queued v1",
+  "description": "The sweep queued an automatic start after an unexpected run stop.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "seat_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "helper_request_id": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "seat_id",
+    "helper_request_id"
+  ],
+  "examples": [
+    {
+      "seat_id": "00000000-0000-4000-8000-000000000001",
+      "helper_request_id": "00000000-0000-4000-8000-000000000002"
+    }
+  ]
+}

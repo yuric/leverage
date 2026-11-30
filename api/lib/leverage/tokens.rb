@@ -25,15 +25,18 @@ module Leverage
     # A public workspace stays available to its existing seats and helper
     # while its owner's local lease is valid. This never extends the lease.
     def require_workspace!(workspace_id)
-      return unless HostedAccount::HOSTED
+      raise WorkspaceLocked unless workspace_accessible?(workspace_id)
+    end
+
+    def workspace_accessible?(workspace_id)
+      return true unless HostedAccount::HOSTED
 
       # Issuance alone cannot start work. An authenticated owner request
       # after the exchange proves the Mac actually received the bearer.
-      active = Session.uncached do
+      Session.uncached do
         session = Session.where(workspace_id: workspace_id, clock_paused: false).where.not(expires_at: nil).where.not(last_used_at: nil).first
-        session && hosted_state(session) == :active
+        session.present? && hosted_state(session) == :active
       end
-      raise WorkspaceLocked unless active
     end
 
     # The API runs on Linux. CLOCK_BOOTTIME includes time suspended. Its boot
@@ -71,6 +74,10 @@ module Leverage
     # The kind a token's prefix names, or nil.
     def kind_of(token)
       PREFIXES.key(token.to_s[0, 4])
+    end
+
+    def current_seat_token?(seat_id, workspace_id:, token_hash:)
+      Seat.exists?(id: seat_id, workspace_id: workspace_id, token_hash: token_hash, removed_at: nil)
     end
 
     # The caller a bearer token signs in, for the kind the call expects, or

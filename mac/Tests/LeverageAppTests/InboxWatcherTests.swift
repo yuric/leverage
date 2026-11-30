@@ -75,6 +75,18 @@ struct InboxWatcherTests {
         #expect(rig.cursor.stored.value == 7)
     }
 
+    @Test("a failed restart posts the agent's name and what happened")
+    func announcesAgentRestartFailure() async throws {
+        let item = try Fixtures.restartFailed(seq: 6)
+        let owner = Fixtures.owner(open: Locked([item]))
+        owner.script { $0.seats = { SeatsList(seats: [Fixtures.restartingAgent], asOfSeq: 31) } }
+        let rig = makeRig(stored: 5, owner: owner)
+        await rig.watcher.start()
+        #expect(rig.notifier.posted.value.map(\.title) == ["Claude, Team stopped and needs you"])
+        #expect(rig.notifier.posted.value.first?.body == "Leverage tried three times to get it running again. Choose Start to try again.")
+        #expect(rig.cursor.stored.value == 6)
+    }
+
     // Review: the cursor is kept in the support folder, the log in the
     // database. After a restore or a lost volume the log's positions start
     // lower than the stored cursor, and every new item would sit below it.
@@ -285,6 +297,15 @@ struct InboxWatcherTests {
         let event = Fixtures.opened(seq: 9, item: UUID(), kind: .agentTasksAtLimit, task: nil)
         await rig.watcher.handle(events: [event])
         #expect(rig.notifier.posted.value.first?.title == "Agents have added 50 open tasks")
+        #expect(rig.notifier.posted.value.first?.body == "This was settled before you saw it.")
+    }
+
+    @Test("a failed restart settled before the read is announced without inventing a task")
+    func settledAgentRestartFailure() async {
+        let rig = makeRig()
+        let event = Fixtures.opened(seq: 5, item: UUID(), kind: .agentRestartFailed, task: nil)
+        await rig.watcher.handle(events: [event])
+        #expect(rig.notifier.posted.value.first?.title == "An agent stopped and needs you")
         #expect(rig.notifier.posted.value.first?.body == "This was settled before you saw it.")
     }
 

@@ -180,6 +180,35 @@ struct LauncherTests {
         #expect(await launcher.runningSeats().isEmpty)
     }
 
+    @Test("an immediate error is reported after the server answers the run's start")
+    func immediateErrorAfterStart() async throws {
+        let rig = try HelperRig(runner: URL(fileURLWithPath: "/usr/bin/false"))
+        let seat = Seat()
+        let launcher = rig.launcher()
+        let startAnswered = Locked(false)
+        let answeredWhenStopped = Locked<Bool?>(nil)
+        rig.api.script {
+            $0.reportRunStarted = { id, _, key in
+                // Let the process finish while the start report is in flight.
+                _ = await launcher.registry.run(for: id)?.process.wait()
+                _ = await eventually(within: 1) { answeredWhenStopped.value != nil }
+                startAnswered.value = true
+                return .completed(.object([:]), key: key.value, command: .reportRunStarted)
+            }
+            $0.reportRunStopped = { _, _, key in
+                answeredWhenStopped.value = startAnswered.value
+                return .completed(.object([:]), key: key.value, command: .reportRunStopped)
+            }
+        }
+
+        let result = await launcher.start(try startRequest(rig, seat))
+        #expect(result.outcome == .finished)
+        #expect(await eventually { answeredWhenStopped.value != nil })
+        #expect(answeredWhenStopped.value == true)
+        #expect(rig.calls(.reportRunStopped).first?.body?["stop_reason"]?.stringValue == "error")
+        #expect(await launcher.runningSeats().isEmpty)
+    }
+
     @Test("a repeated seat-token answer carries no token: it is asked once more, and with none no run starts")
     func repeatedPickupStartsNoRun() async throws {
         let rig = try HelperRig()

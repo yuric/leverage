@@ -75,6 +75,16 @@ struct TaskLogTests {
         #expect(sentence(event(.taskDone, actorKind: .app)) == "The work passed review. The task is done.")
     }
 
+    @Test("automatic restart events name the agent and say what Leverage did")
+    func agentRestartEvents() {
+        #expect(sentence(event(.seatRunRestartQueued, subject: builder, kind: .seat, actorKind: .app)) ==
+                "Leverage will start Builder One again.")
+        #expect(sentence(event(.seatRunRestartExhausted, subject: builder, kind: .seat, actorKind: .app)) ==
+                "Leverage stopped trying to start Builder One.")
+        #expect(sentence(event(.seatRunRestartReset, subject: builder, kind: .seat, actorKind: .app)) ==
+                "Leverage can restart Builder One again if needed.")
+    }
+
     @Test("an agent the read has no name for is 'An agent'")
     func unnamedAgent() {
         #expect(sentence(event(.taskClaimed, actor: UUID())) == "An agent took the task.")

@@ -3,9 +3,7 @@ import LeverageKit
 import Observation
 
 /// One agent on the roster: its name, what it is, what it is doing, and what
-/// can be done to it (MA-2, MA-30). No strength rank is shown (MA-11). Its
-/// state is one of HM-45's words: Paused, Off, Not running, or Waiting for the
-/// account it cannot run on.
+/// can be done to it (MA-2, MA-30). No strength rank is shown (MA-11).
 struct RosterRow: Identifiable, Equatable, Sendable {
     let id: UUID
     let name: String
@@ -38,20 +36,30 @@ struct RosterRow: Identifiable, Equatable, Sendable {
         let runsOnApp = seat.credentialID != nil
         let working = seat.enabled && !seat.paused
         let state: String
-        if seat.paused {
+        if seat.paused && seat.restartPending != false {
             state = AgentsCopy.statePaused.text
         } else if !seat.enabled {
             state = AgentsCopy.stateOff.text
         } else if runsOnApp {
-            if seat.runState != .running {
+            if seat.runState == .stopped && seat.runStopReason == .error {
+                state = switch seat.restartPending {
+                case true?: AgentsCopy.stateRestartPending.text
+                case false?: AgentsCopy.stateRestartFailed.text
+                case nil: AgentsCopy.stateError.text
+                }
+            } else if seat.runState != .running {
                 state = doing.map { AgentsCopy.stateBuilding.filled(["task": $0]) } ?? AgentsCopy.stateNotRunning.text
             } else if let account = waitingFor {
                 state = AgentsCopy.stateWaitingFor.filled(["account": account])
             } else {
                 state = doing.map { AgentsCopy.stateBuilding.filled(["task": $0]) } ?? AgentsCopy.stateRunning.text
             }
-        } else {
+        } else if seat.lastPolledAt == nil {
+            state = AgentsCopy.stateNotConnectedYet.text
+        } else if seat.present == true {
             state = doing.map { AgentsCopy.stateBuilding.filled(["task": $0]) } ?? AgentsCopy.stateConnectsOnItsOwn.text
+        } else {
+            state = AgentsCopy.stateNotConnected.text
         }
         roleLine = AgentsCopy.roleLine.filled(["role": AgentsCopy.role(seat.role).text, "state": state])
 
@@ -71,7 +79,7 @@ struct RosterRow: Identifiable, Equatable, Sendable {
 
         if let polled = seat.lastPolledAt {
             let when = RelativeDateTimeFormatter().localizedString(for: polled, relativeTo: now)
-            lastPolledLine = AgentsCopy.lastAsked.filled(["when": when])
+            lastPolledLine = (runsOnApp ? AgentsCopy.lastAsked : .lastSeen).filled(["when": when])
         } else {
             lastPolledLine = AgentsCopy.neverAsked.text
         }

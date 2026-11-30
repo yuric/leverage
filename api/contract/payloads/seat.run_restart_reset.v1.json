@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "seat.run_restart_reset v1",
+  "description": "The automatic restart count returned to zero after accepted work from the seat's current run or the owner's Start. For accepted work, cause_id names the completed-work event.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "seat_id": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "seat_id"
+  ],
+  "examples": [
+    {
+      "seat_id": "00000000-0000-4000-8000-000000000001"
+    }
+  ]
+}

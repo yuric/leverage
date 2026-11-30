@@ -104,6 +104,38 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
     assert Credential.exists?(id)
   end
 
+  test "a token replaced after authentication cannot record completed work" do
+    seat = @scenario.seat(credential: @scenario.credential, run_state: "running")
+    task = @scenario.task(state: "working", builder: seat)
+    old_token = @scenario.token_for(seat)
+    call("acknowledge_task_briefing", token: old_token, ids: { "id" => task.id }, key: new_key,
+      body: { "briefing_hash" => Leverage::Briefing.hash_for(task, seat: seat) })
+    assert_response :ok
+    criterion = Criterion.find_by!(task_id: task.id, kind: "build")
+    ids = { "id" => task.id, "cid" => criterion.id }
+    body = { "evidence" => { "kind" => "note", "value" => "The sample is complete." } }
+    key = new_key
+    replacement = Leverage::Tokens.issue(:seat)
+    before = counts
+    find = Leverage::Tokens.method(:find)
+    Leverage::Tokens.define_singleton_method(:find) do |token, **options|
+      caller = find.call(token, **options)
+      seat.update_columns(token_hash: digest(replacement)) if caller && token == old_token
+      caller
+    end
+
+    call("pass_criterion", token: old_token, ids: ids, body: body, key: key)
+    assert_unauthenticated("pass_criterion", "a token replaced before the command took the workspace lock")
+    assert_equal before, counts
+    assert_equal "open", criterion.reload.state
+
+    call("pass_criterion", token: replacement, ids: ids, body: body, key: key)
+    assert_response :ok
+    assert_equal "passed", criterion.reload.state
+  ensure
+    Leverage::Tokens.define_singleton_method(:find, find) if find
+  end
+
   # EN-20: a session's last use is written at most every five minutes, by
   # the owner's own calls (Transitions::RecordPoll.session).
   test "an owner call records the session's last use, at most every five minutes" do

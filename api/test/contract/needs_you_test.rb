@@ -47,9 +47,14 @@ class NeedsYouTest < Minitest::Test
       assert_empty duplicates(choices), entry["item"]
       entry["choices"].each do |choice|
         assert_includes Leverage::Contract.list("inbox_choices"), choice["choice"], entry["item"]
-        op = operation(choice["operation_id"])
-        refute_nil op, "#{entry["item"]}: #{choice["operation_id"]}"
-        assert_equal "owner", op["tag"], choice["operation_id"]
+        if choice["choice"] == "open_agents"
+          assert_equal "agent_restart_failed", entry["item"]
+          assert_nil choice["operation_id"]
+        else
+          op = operation(choice["operation_id"])
+          refute_nil op, "#{entry["item"]}: #{choice["operation_id"]}"
+          assert_equal "owner", op["tag"], choice["operation_id"]
+        end
         assert(choice["when"].nil? || registry["guards"].include?(choice["when"]), "#{entry["item"]}: #{choice["when"]}")
       end
       refute_nil entry["closes"], "#{entry["item"]} offers no choice and says nothing of how it closes" if choices.empty?

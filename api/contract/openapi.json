@@ -6606,7 +6606,7 @@
       "post": {
         "operationId": "start_seat",
         "summary": "Starts a seat the app runs.",
-        "description": "Queues a `start_seat` helper request; the server issues the seat a fresh token when the helper picks it up.",
+        "description": "Queues a `start_seat` helper request, clears any automatic restart count and resolves the seat's restart failure item. The server issues the seat a fresh token when the helper picks it up.",
         "tags": [
           "owner"
         ],
@@ -7727,7 +7727,7 @@
       "post": {
         "operationId": "report_run_started",
         "summary": "Reports that a run started.",
-        "description": "Updates liveness only; writes no event.",
+        "description": "Updates liveness and records when the run began for the continuous-running reset. Writes no event.",
         "tags": [
           "helper"
         ],
@@ -7811,7 +7811,7 @@
       "post": {
         "operationId": "report_run_stopped",
         "summary": "Reports that a run stopped.",
-        "description": "Writes no event of its own; if the seat holds a review, the review is released.",
+        "description": "Releases any review the seat holds. An error stop can schedule an automatic restart or exhaust the restart attempts and open a Needs you item.",
         "tags": [
           "helper"
         ],
@@ -8521,7 +8521,8 @@
           "reviewer_eligibility",
           "command_key_retention",
           "seat_run_placement",
-          "usage_read_due"
+          "usage_read_due",
+          "agent_restart"
         ]
       },
       "Refusal": {
@@ -12933,6 +12934,20 @@
             ],
             "description": "Why the seat's last run ended, as the helper reported it or as a limit or sign-out report recorded it; null when no run has ended (milestone 3 plan HD-3, HD-10)."
           },
+          "present": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "For a seat that connects on its own, true when its last poll is within the server's 90-second presence bound, and false otherwise. Null for a seat the app runs."
+          },
+          "restart_pending": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "For a stopped run in error, true when eligible for its scheduled or queued restart, false when its restart failure item is open, and null otherwise."
+          },
           "permissions": {
             "$ref": "#/components/schemas/SeatPermissions"
           }
@@ -14410,7 +14425,7 @@
       "RunStartedReport": {
         "type": "object",
         "additionalProperties": false,
-        "description": "A run started on a seat the app runs. Updates liveness only; writes no event.",
+        "description": "A run started on a seat the app runs. Records when the run started without writing an event.",
         "properties": {
           "credential_id": {
             "type": "string",
@@ -14441,7 +14456,7 @@
       "RunStoppedReport": {
         "type": "object",
         "additionalProperties": false,
-        "description": "A run stopped. No event; if the seat holds a review, the server releases it (IF-21).",
+        "description": "A run stopped. The server releases any held review and records the automatic restart outcome when applicable.",
         "properties": {
           "credential_id": {
             "type": "string",
@@ -14571,6 +14586,9 @@
               "seat.resumed",
               "seat.changed",
               "seat.removed",
+              "seat.run_restart_queued",
+              "seat.run_restart_exhausted",
+              "seat.run_restart_reset",
               "workspace.hosted_account_bound",
               "workspace.settings_changed",
               "content.deleted",
@@ -14789,7 +14807,8 @@
               "no_reviewer_eligible",
               "orchestrator_offline",
               "agent_task_incomplete",
-              "agent_tasks_at_limit"
+              "agent_tasks_at_limit",
+              "agent_restart_failed"
             ]
           },
           "about_kind": {
@@ -14797,7 +14816,8 @@
             "enum": [
               "task",
               "project",
-              "workspace"
+              "workspace",
+              "seat"
             ]
           },
           "about_id": {
@@ -14843,7 +14863,9 @@
                 "sign_in_again",
                 "connect_seat",
                 "complete_contract",
-                "draft_contract"
+                "draft_contract",
+                "start",
+                "open_agents"
               ]
             }
           },

@@ -11,7 +11,14 @@ module Leverage
       def call(workspace_id)
         Snapshot.call(workspace_id) do |as_of_seq|
           seats = Seat.where(workspace_id: workspace_id, removed_at: nil).order(:created_at, :id)
-          { seats: seats.map { |seat| Shapes.seat(seat) }, as_of_seq: as_of_seq }
+          at = ApplicationRecord.lease_connection.select_value("SELECT clock_timestamp()")
+          needs_owner = InboxItem.where(workspace_id: workspace_id, kind: SeatRestarts::ITEM, state: "open").pluck(:about_id).to_set
+          shaped = seats.map do |seat|
+            present = (RolePresence.polled?(seat, at) unless seat.credential_id)
+            restart_pending = SeatRestarts.pending(seat, at, needs_owner: needs_owner.include?(seat.id))
+            Shapes.seat(seat, present: present, restart_pending: restart_pending)
+          end
+          { seats: shaped, as_of_seq: as_of_seq }
         end
       end
     end

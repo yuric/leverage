@@ -84,6 +84,55 @@ struct RosterModelTests {
         #expect(row(model, Fixtures.ownID)?.roleLine == "Builder. Connected by prompt.")
     }
 
+    @Test("a Prompt agent only looks connected when the server says it is present")
+    func promptPresence() throws {
+        let never = try seatFromWire([:])
+        let polled = LeverageJSON.string(from: now.addingTimeInterval(-120))
+        let stale = try seatFromWire(["present": false, "last_polled_at": polled])
+        let recent = LeverageJSON.string(from: now.addingTimeInterval(-89))
+        let active = try seatFromWire(["present": true, "last_polled_at": recent])
+        let unknown = try seatFromWire(["last_polled_at": recent])
+        let work = "Write the release notes"
+
+        #expect(RosterRow(seat: never, loginName: nil, doing: nil, now: now).roleLine == "Builder. Not connected yet.")
+        let staleRow = RosterRow(seat: stale, loginName: nil, doing: work, now: now)
+        #expect(staleRow.roleLine == "Builder. Not connected.")
+        let lastSeen = RelativeDateTimeFormatter().localizedString(for: now.addingTimeInterval(-120), relativeTo: now)
+        #expect(staleRow.lastPolledLine == "Last seen \(lastSeen).")
+        #expect(RosterRow(seat: unknown, loginName: nil, doing: nil, now: now).roleLine == "Builder. Not connected.")
+        #expect(RosterRow(seat: active, loginName: nil, doing: nil, now: now).roleLine == "Builder. Connected by prompt.")
+        #expect(RosterRow(seat: active, loginName: nil, doing: work, now: now).roleLine == "Builder. Building \(work).")
+    }
+
+    @Test("a stopped Native agent distinguishes a scheduled restart from a request for help")
+    func stoppedWithError() throws {
+        let facts: [String: Any] = [
+            "credential_id": Fixtures.loginID.contractString, "run_state": "stopped", "run_stop_reason": "error",
+            "wanted_running": true,
+        ]
+        let pending = try seatFromWire(facts.merging(["restart_pending": true]) { _, latest in latest })
+        let exhausted = try seatFromWire(facts.merging(["restart_pending": false]) { _, latest in latest })
+        let waiting = try seatFromWire(facts)
+
+        let work = "Write the release notes"
+        #expect(RosterRow(seat: pending, loginName: nil, doing: work, now: now).roleLine ==
+                "Builder. Stopped unexpectedly. Leverage will start it again.")
+        let exhaustedRow = RosterRow(seat: exhausted, loginName: nil, doing: nil, now: now)
+        #expect(exhaustedRow.roleLine == "Builder. Stopped unexpectedly. It needs you.")
+        #expect(exhaustedRow.canStart)
+        let paused = try seatFromWire(facts.merging(["restart_pending": false, "paused": true]) { _, latest in latest })
+        #expect(RosterRow(seat: paused, loginName: nil, doing: nil, now: now).roleLine == exhaustedRow.roleLine)
+        #expect(RosterRow(seat: waiting, loginName: nil, doing: nil, now: now).roleLine == "Builder. Stopped unexpectedly.")
+    }
+
+    private func seatFromWire(_ fields: [String: Any]) throws -> Seat {
+        let base = Fixtures.seat(Fixtures.ownID, name: "Agent")
+        let encoded = try LeverageJSON.encoder().encode(base)
+        let baseFields = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        let data = try JSONSerialization.data(withJSONObject: baseFields.merging(fields) { _, latest in latest })
+        return try LeverageJSON.decoder().decode(Seat.self, from: data)
+    }
+
     @Test("a running agent with no task says it is waiting for work")
     func waitingForWork() async {
         let model = makeModel(Fixtures.owner())
@@ -728,7 +777,8 @@ struct RosterModelTests {
     ) async -> RosterRow? {
         let seat = Fixtures.seat(
             orchestratorID, name: "Checker", role: role, provider: provider, credential: credential,
-            run: credential == nil ? nil : .running, model: model)
+            run: credential == nil ? nil : .running, lastPolled: credential == nil ? now : nil,
+            model: model, present: credential == nil ? true : nil)
         let owner = Fixtures.owner(seats: SeatsList(seats: [seat], asOfSeq: 12))
         let model = RosterModel(
             api: owner, noteRead: { _ in }, now: { now }, timing: .quick, testedProviders: tested)
@@ -774,7 +824,7 @@ struct RosterModelTests {
 
     @Test("a General row uses the General eval list and says how the agent connected")
     func generalRowCoverage() {
-        let seat = Fixtures.seat(orchestratorID, name: "General agent", role: .general, credential: nil)
+        let seat = Fixtures.seat(orchestratorID, name: "General agent", role: .general, lastPolled: now, present: true)
         let untested = RosterRow(seat: seat, loginName: nil, doing: nil, now: now, generalTestedProviders: [])
         #expect(untested.roleLine == "General. Connected by prompt.")
         #expect(untested.notTestedNote == note)

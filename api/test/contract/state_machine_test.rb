@@ -335,10 +335,13 @@ class StateMachineTest < Minitest::Test
     end
 
     assert_equal({
-      "seat_disabled_by_change" => %w[check.finished hold.closed hold.opened inbox.opened inbox.resolved job.withdrawn],
+      "seat_disabled_by_change" => %w[
+        check.finished hold.closed hold.opened inbox.opened inbox.resolved inbox.resolved job.withdrawn
+      ],
       "turns_deliver_off_holding_working_task" => %w[hold.closed],
       "turns_deliver_off_with_pending_transition" => %w[check.finished hold.closed inbox.resolved job.withdrawn]
     }, guarded.group_by { |entry| entry["when"] }.transform_values { |entries| entries.map { |entry| entry["event"] }.sort })
+    assert guarded.any? { |entry| entry["event"] == "inbox.resolved" && entry["note"].include?("Agent stopped repeatedly") }
   end
 
   def test_a_waive_closes_the_errored_gate_of_its_action

@@ -104,6 +104,39 @@ struct NeedsYouModelTests {
         #expect(model.rows.first?.buttons.map(\.action) == [.cancelTask])
     }
 
+    @Test("an agent that stopped after three restarts is named, and can be started or shown in Agents")
+    func agentRestartFailed() async throws {
+        let item = try Fixtures.restartFailed(seq: 7)
+        let open = Locked([item])
+        let agents = Locked(0)
+        let owner = Fixtures.owner(open: open)
+        owner.script {
+            $0.seats = { SeatsList(seats: [Fixtures.restartingAgent], asOfSeq: 31) }
+            $0.startSeat = { _, key in
+                open.value = []
+                return AgentFixtures.plain(.startSeat, key: key)
+            }
+        }
+        let model = makeModel(owner, agents: agents)
+        await model.load()
+        let row = try #require(model.rows.first)
+        #expect(row.heading == "Claude, Team stopped and needs you")
+        #expect(row.body == "Leverage tried three times to get it running again. Choose Start to try again.")
+        #expect(row.taskID == nil)
+        #expect(row.buttons.map(\.label) == ["Start", "Open Agents"])
+        #expect(BannedTerms.found(in: row.heading + " " + row.body).isEmpty)
+
+        let openAgents = try #require(row.buttons.first { $0.label == "Open Agents" })
+        await model.perform(openAgents.action, on: row.id)
+        #expect(agents.value == 1)
+        #expect(Fixtures.calls(owner, .startSeat).isEmpty)
+
+        let start = try #require(row.buttons.first { $0.label == "Start" })
+        await model.perform(start.action, on: row.id)
+        #expect(Fixtures.calls(owner, .startSeat).map { $0.path["id"] } == [Fixtures.restartingAgent.id.contractString])
+        #expect(model.rows.isEmpty)
+    }
+
     @Test("an approval missing its action is one plain line with no button")
     func unknownKind() async {
         let model = makeModel(owner([Fixtures.item(.approval, seq: 8)]))

@@ -18,8 +18,9 @@ module Leverage
   #   5. At a row with a hook, Gate asks Gating, writes what it planned and
   #      decides: perform, wait (a pending transition, 202) or the hook's
   #      failed-gate effect (milestone 4 plan §2.1, rules 1 to 8).
-  #   6. entry.perform changes rows and writes events through EventLog;
-  #      then ReviewerEligibility.after_command looks at what it changed
+  #   6. entry.perform changes rows and writes events through EventLog.
+  #      SeatRestarts records recovery when the current run completed work.
+  #      ReviewerEligibility.after_command looks at what the entry changed
   #      (milestone 4 plan SM-42). Finishing.after_command runs once after
   #      the outer command's outcome is decided, including refusals (AE-2).
   #      A comment cannot free a builder. Due timers already reconcile the
@@ -38,6 +39,9 @@ module Leverage
   module Transitions
     # An id outside the caller's workspace: 404 not_found (IF-3, IN-13).
     class NotFound < StandardError; end
+
+    # A seat's authenticated work token was replaced before the command.
+    class Unauthenticated < StandardError; end
 
     # What the contract's shape rules refuse that a schema cannot say:
     # 422 invalid (IF-3), like a body that fails its schema.
@@ -85,10 +89,11 @@ module Leverage
       end
 
       # Step 6 for an entry the gate lets through, at once or when its
-      # pending transition completes: perform, then
-      # ReviewerEligibility.after_command with what it changed.
-      def perform(ctx, entry)
+      # pending transition completes: perform, then check its effects.
+      def perform(ctx, entry, requested_at: ctx.at)
+        first = ctx.events.length
         entry.perform(ctx)
+        SeatRestarts.completed_work(ctx, entry.command, first_event: first, requested_at: requested_at)
         ReviewerEligibility.after_command(ctx, entry) unless credential_bookkeeping?(entry, ctx)
       end
 
@@ -118,6 +123,7 @@ module Leverage
           if ctx.workspace && !request.by_app? && !%w[create_owner sign_in sign_out set_owner_clock].include?(request.command)
             Tokens.require_workspace!(ctx.workspace.id)
           end
+          check_work_token(request)
           stored = Idempotency.find(request, at: ctx.at)
           next stored if stored
 
@@ -140,6 +146,15 @@ module Leverage
         CommandLog.write(request, outcome, lock_wait: timing[:lock_wait], writes: timing[:writes],
           total: monotonic - started, gate: timing[:gate])
         outcome
+      end
+
+      # Token issuance and work share the workspace lock. This ensures a
+      # restarted run cannot be credited for a replaced run's in-flight call.
+      def check_work_token(request)
+        return unless request.seat_token_hash && SeatRestarts::COMPLETED_WORK.key?(request.command)
+        return if Tokens.current_seat_token?(request.caller_id, workspace_id: request.workspace_id, token_hash: request.seat_token_hash)
+
+        raise Unauthenticated, "Sign in with a valid bearer token"
       end
 
       def credential_bookkeeping?(entry, ctx)
