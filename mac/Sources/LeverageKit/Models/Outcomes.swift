@@ -125,7 +125,7 @@ public struct Refusal: Codable, Equatable, Sendable {
 }
 
 /// A transport error (IF-3): the request did not reach a command. Thrown by
-/// the clients for 400, 401, 404 and 422.
+/// clients when the HTTP status matches the transport code.
 public struct TransportError: Error, Codable, Equatable, Sendable {
     public let code: TransportErrorCode
     public let message: String
@@ -143,6 +143,8 @@ public struct TransportError: Error, Codable, Equatable, Sendable {
         case .malformed: 400
         case .unauthenticated: 401
         case .notFound: 404
+        case .workspaceLocked: 423
+        case .localPasswordRequired: 422
         case .keyReused, .invalid: 422
         }
     }

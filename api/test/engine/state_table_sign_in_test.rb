@@ -14,7 +14,7 @@ class StateTableSignInTest < ActiveSupport::TestCase
 
   # The request kind of a row's "who" for each command: the owner, or the
   # helper acting as the app (the registry's caller of issue_seat_token).
-  CALLERS = { "create_owner" => "owner", "sign_in" => "owner", "sign_out" => "owner", "issue_seat_token" => "helper",
+  CALLERS = { "create_owner" => "owner", "sign_in" => "owner", "sign_out" => "owner", "set_owner_clock" => "owner", "issue_seat_token" => "helper",
     "issue_landing_prompt" => "owner" }.freeze
 
   def key = "state-table-#{SecureRandom.hex(4)}"
@@ -32,11 +32,12 @@ class StateTableSignInTest < ActiveSupport::TestCase
       scenario = Scenario.new
       T::Request.new(command: command, workspace_id: scenario.workspace_id, caller_kind: "owner",
         caller_id: scenario.owner.id, key: key, request_hash: "b" * 64, params: { "email_address" => scenario.owner.email_address })
-    when "sign_out"
+    when "sign_out", "set_owner_clock"
       scenario = Scenario.new
       session = scenario.owner_session
+      session.update!(Leverage::Tokens.hosted_deadline) if command == "set_owner_clock"
       T::Request.new(command: command, workspace_id: scenario.workspace_id, caller_kind: "owner", caller_id: session.user_id,
-        key: key, request_hash: "c" * 64, params: { "session_id" => session.id })
+        key: key, request_hash: "c" * 64, params: { "session_id" => session.id, "paused" => true })
     when "issue_landing_prompt"
       scenario = Scenario.new
       @landing_seat = case kase.guard
@@ -67,7 +68,7 @@ class StateTableSignInTest < ActiveSupport::TestCase
   end
 
   test "the sign-in group covers the owner session and seat token commands" do
-    assert_equal %w[create_owner sign_in sign_out issue_seat_token issue_landing_prompt], T::Table::SIGN_IN
+    assert_equal %w[create_owner sign_in sign_out set_owner_clock issue_seat_token issue_landing_prompt], T::Table::SIGN_IN
   end
 
   StateTableCases.define(self, Leverage::Transitions::Table::SIGN_IN) do |kase|
@@ -98,7 +99,8 @@ class StateTableSignInTest < ActiveSupport::TestCase
       kase.events
     end
     assert_equal expected, written, "#{kase.command} writes exactly the row's events: #{kase.events.inspect}"
-    assert_empty kase.conditional_events
+    expected_conditional = kase.command == "sign_in" ? [ { "event" => "workspace.hosted_account_bound", "when" => "adopts_local_owner" } ] : []
+    assert_equal expected_conditional, kase.conditional_events
     receipt = Command.find_by!(key: request.key, command: kase.command)
     assert_equal outcome.outcome.to_s, receipt.outcome
     if kase.command == "issue_landing_prompt"

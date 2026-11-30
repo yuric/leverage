@@ -1,6 +1,7 @@
 class UserSession < ApplicationRecord
   belongs_to :user
   LIFETIME = 30.days
+  NATIVE_ABSOLUTE_LIFETIME = 90.days
 
   def self.sign_in(email_address, password, kind)
     return unless password.is_a?(String) && password.bytesize <= 72
@@ -19,7 +20,8 @@ class UserSession < ApplicationRecord
 
   def self.issue(user, kind)
     token = SecureRandom.urlsafe_base64(32, false)
-    create!(user: user, kind: kind, token_digest: Digest::SHA256.hexdigest(token), expires_at: LIFETIME.from_now)
+    now = Time.current
+    create!(user: user, kind: kind, token_digest: Digest::SHA256.hexdigest(token), created_at: now, expires_at: now + LIFETIME)
     token
   end
 
@@ -27,5 +29,25 @@ class UserSession < ApplicationRecord
     return unless token.is_a?(String) && token.match?(/\A[A-Za-z0-9_-]{43}\z/)
     joins(:user).includes(:user).where(users: { disabled_at: nil }).where.not(users: { verified_at: nil })
       .where("user_sessions.expires_at > ?", Time.current).find_by(kind: kind, token_digest: Digest::SHA256.hexdigest(token))
+  end
+
+  def renew_native
+    return unless kind == "native"
+
+    user.with_lock do
+      next unless user.usable?
+
+      now = Time.current
+      deadline = [now + LIFETIME, created_at + NATIVE_ABSOLUTE_LIFETIME].min
+      next if deadline <= now
+
+      # The session could have expired or been signed out since lookup.
+      renewed = self.class.where(id: id).where("expires_at > ?", now)
+        .update_all(["expires_at = GREATEST(expires_at, ?)", deadline])
+      self if renewed == 1
+    end
+  rescue ActiveRecord::RecordNotFound
+    # Account deletion between lookup and locking invalidates the session.
+    nil
   end
 end

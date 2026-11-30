@@ -127,7 +127,7 @@ actor ToolCaller {
         let result = await send(start)
         if result.response?.status == 200, !result.isError { return nil }
 
-        if result.response == nil || result.response?.status == 202 {
+        if result.response == nil || result.response?.status == 202 || result.response?.isWorkspaceLocked == true {
             unconfirmedStarts[passKey] = start
         } else {
             unconfirmedStarts.removeValue(forKey: passKey)
@@ -148,8 +148,17 @@ actor ToolCaller {
 
     private func send(_ request: ToolRequest) async -> ToolResult {
         do {
-            let response = try await transport(request)
-            held.observe(request, response: response)
+            let activityDeadline = window.deadline ?? now()
+            let deadline = min(activityDeadline, held.deadline(for: request) ?? activityDeadline)
+            var response = try await transport(request)
+            while response.isWorkspaceLocked {
+                let remaining = deadline - now()
+                guard remaining > .zero else { break }
+                try await Task.sleep(for: min(.seconds(1), remaining))
+                guard now() < deadline else { break }
+                response = try await transport(request)
+            }
+            held.observe(request, response: response, at: now())
             let refused = request.operation == .getCommand &&
                 response.body["outcome"]?.stringValue == OutcomeKind.refused.rawValue
             let isError = !(200..<300).contains(response.status) || refused

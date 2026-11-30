@@ -113,6 +113,28 @@ struct HTTPTransportTests {
         #expect(StubURLProtocol.requests(host: "giveup.test").count == 3)
     }
 
+    @Test("the helper reports the same result under the same key after the workspace unlocks")
+    func helperRetriesWorkspaceLock() async throws {
+        let host = "helper-workspace-lock.test"
+        let session = StubURLProtocol.session(host: host, answers: [
+            .init(status: 423, json: #"{"error":{"code":"workspace_locked","message":"Workspace locked"}}"#),
+            .init(status: 200, json: """
+                {"key":"k-1","command":"report_request_result","outcome":"completed","result":null,"refusal":null}
+                """),
+        ])
+        let client = HelperClient(baseURL: URL(string: "http://\(host):3000")!, helperToken: Self.token, session: session)
+        let result = HelperRequestResult(outcome: .finished, checks: [], toolVersion: nil)
+        let key = IdempotencyKey()
+
+        let outcome = try await client.reportRequestResult(requestID: UUID(), result, key: key)
+
+        #expect(outcome.outcome == .completed)
+        let requests = StubURLProtocol.requests(host: host)
+        #expect(requests.count == 2)
+        #expect(requests.allSatisfy { $0.header("Idempotency-Key") == key.value })
+        #expect(requests.first?.body == requests.last?.body)
+    }
+
     @Test("a read is not retried: its caller asks again")
     func readNotRetried() async throws {
         let transport = transport("readonce.test", answers: [.failure(.networkConnectionLost)])

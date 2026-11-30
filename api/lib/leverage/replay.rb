@@ -102,7 +102,7 @@ module Leverage
     # The replay columns as the log gives them, task_steps aside: a Hash of
     # table name (Symbol) to { id => { column => value } }.
     def project(workspace_id)
-      projection = { tasks: {}, criteria: {}, reviews: {}, actions: {}, holds: {}, rule_checks: {}, rules: {}, projects: {},
+      projection = { bindings: {}, tasks: {}, criteria: {}, reviews: {}, actions: {}, holds: {}, rule_checks: {}, rules: {}, projects: {},
         comments: Hash.new { |tasks, id| tasks[id] = {} } }
       review_criteria = Criterion.where(workspace_id: workspace_id, kind: "review", removed_at: nil).pluck(:task_id, :id)
         .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
@@ -137,6 +137,8 @@ module Leverage
     def tables(workspace_id)
       scope = ->(model) { model.where(workspace_id: workspace_id) }
       {
+        bindings: rows(scope.call(User).where(id: Event.where(workspace_id: workspace_id, type: "workspace.hosted_account_bound")
+          .select(:actor_id)), %w[hosted_account_id]),
         tasks: rows(scope.call(Task), TASK_COLUMNS),
         criteria: rows(scope.call(Criterion), %w[state]),
         reviews: rows(scope.call(Review), %w[verdict]),
@@ -163,6 +165,8 @@ module Leverage
       payload = event.payload || {}
       task = projection[:tasks][event.task_id]
       case event.type
+      when "workspace.hosted_account_bound"
+        projection[:bindings][payload.fetch("user_id")] = { "hosted_account_id" => payload.fetch("hosted_account_id") }
       when "task.created"
         task = { "state" => StoredEvents.task_state(payload.fetch("state")), "round" => 0,
           "holder_seat_id" => nil, "builder_seat_id" => nil, "minimum_strength_rank" => nil, "contract_version" => 0 }

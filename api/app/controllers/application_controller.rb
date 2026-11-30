@@ -40,6 +40,16 @@ class ApplicationController < ActionController::API
     def self.code = "account_mismatch"
   end
 
+  class WorkspaceLocked < TransportError
+    def self.status = 423
+    def self.code = "workspace_locked"
+  end
+
+  class LocalPasswordRequired < TransportError
+    def self.status = 422
+    def self.code = "local_password_required"
+  end
+
   class ServiceUnavailable < TransportError
     def self.status = 503
     def self.code = "service_unavailable"
@@ -62,7 +72,7 @@ class ApplicationController < ActionController::API
 
   # The engine's errors, by the transport error each one is.
   ENGINE_ERRORS = {
-    "Leverage::Tokens::WorkspaceLocked" => Unauthenticated,
+    "Leverage::Tokens::WorkspaceLocked" => WorkspaceLocked,
     "Leverage::Idempotency::KeyReused" => KeyReused,
     "Leverage::Transitions::NotFound" => NotFound,
     "Leverage::Transitions::Invalid" => Invalid,
@@ -118,8 +128,8 @@ class ApplicationController < ActionController::API
   end
 
   # Signs the call in with a token of the kind, or answers 401.
-  def authenticate!(kind)
-    @current_caller = Leverage::Tokens.find(bearer_token, kind: kind) || raise(Unauthenticated)
+  def authenticate!(kind, owner_use: :access)
+    @current_caller = Leverage::Tokens.find(bearer_token, kind: kind, owner_use: owner_use) || raise(Unauthenticated)
     Leverage::Tokens.require_workspace!(@current_caller.workspace_id) unless kind == :owner
   end
 

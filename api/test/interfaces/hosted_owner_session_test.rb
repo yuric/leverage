@@ -1,9 +1,9 @@
 require "test_helper"
-require "active_support/testing/constant_stubbing"
+require_relative "../support/hosted_grant_stub"
 
 class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
   include OpenapiAssertions
-  include ActiveSupport::Testing::ConstantStubbing
+  include HostedGrantStub
 
   PATH = "/v1/owner/hosted_session"
   GRANT = "lwg_#{"a" * 43}"
@@ -20,28 +20,6 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
     headers["X-Leverage-Owner-Session"] = local if local
     headers["Authorization"] = "Bearer #{token}" if token
     post PATH, params: body&.to_json, headers: headers
-  end
-
-  # Only the actual TLS call is replaced. The verifier still constructs the
-  # request, parses the hosted service's response and checks its claims.
-  def with_hosted(status: "200", body: nil, &test)
-    reply = body || { user: @user }.to_json
-    connection = Struct.new(:use_ssl, :verify_mode, :open_timeout, :read_timeout, :write_timeout, :max_retries).new
-    consumed = Set.new
-    connection.define_singleton_method(:request) do |request|
-      raise "unexpected verification request" unless request.method == "POST" && request.path == "/workspace_grants/redeem" &&
-        /\ABearer lwg_[A-Za-z0-9_-]{43}\z/.match?(request["Authorization"]) && request["Accept"] == "application/json" &&
-        use_ssl && verify_mode == OpenSSL::SSL::VERIFY_PEER
-      Struct.new(:code, :body).new(consumed.add?(request["Authorization"]) ? status : "401", reply)
-    end
-    http = Class.new
-    http.define_singleton_method(:new) do |host, port, proxy|
-      raise "unexpected destination" unless host == "accounts.ageoflever.com" && port == 443 && proxy.nil?
-      connection
-    end
-    stub_const(Leverage::HostedAccount, :HOSTED, true) do
-      stub_const(Leverage::HostedAccount, :HTTP, http, &test)
-    end
   end
 
   test "verified hosted identity binds one workspace and returns the local token once" do
@@ -69,7 +47,7 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
       assert_equal 1, User.count
       travel_to(Time.iso8601(response.parsed_body.dig("result", "expires_at")), with_usec: true)
       get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
-      assert_response :unauthorized
+      assert_response :locked
     end
     @user[:email_address] = "changed@example.test"
     with_hosted do
@@ -109,7 +87,7 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
         assert_equal renewed, Session.sole.expires_at
         travel_to(renewed)
         get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
-        assert_response :unauthorized
+        assert_response :locked
         exchange(local: token)
         assert_response :unauthorized
         assert_equal renewed, Session.sole.expires_at
@@ -143,7 +121,7 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
         assert_empty Session.all
       end
       get "/v1/helper/next?wait=0", headers: helper_headers
-      assert_response :unauthorized
+      assert_response :locked
 
       exchange
       assert_response :ok
@@ -155,7 +133,7 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
         assert Leverage::Tokens.find(replacement, kind: :owner)
       end
       get "/v1/helper/next?wait=0", headers: helper_headers
-      assert_response :unauthorized, "an exchange response alone cannot authorize background work"
+      assert_response :locked, "an exchange response alone cannot authorize background work"
       get "/v1/owner/session", headers: { "Authorization" => "Bearer #{replacement}" }
       assert_response :ok
       get "/v1/helper/next?wait=0", headers: helper_headers
@@ -175,14 +153,16 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
     with_hosted do
       [ [ "/v1/join", agent_headers ], [ "/v1/next?wait=0", agent_headers ], [ "/v1/helper/next?wait=0", helper_headers ] ].each do |path, headers|
         get path, headers: headers
-        assert_response :unauthorized
+        assert_response :locked
+        assert_equal "workspace_locked", response.parsed_body.dig("error", "code")
+        assert_response_matches_contract
       end
       assert_equal "queued", work.reload.state
       exchange
       token = response.parsed_body.dig("result", "session_token")
       deadline = Time.iso8601(response.parsed_body.dig("result", "expires_at"))
       get "/v1/join", headers: agent_headers
-      assert_response :unauthorized, "a lost exchange response leaves workers locked"
+      assert_response :locked, "a lost exchange response leaves workers locked"
       get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
       assert_response :ok
       travel_to(deadline - 10.seconds)
@@ -190,17 +170,17 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
       assert_response :ok
       travel_to(deadline, with_usec: true)
       get "/v1/helper/next?wait=0", headers: helper_headers
-      assert_response :unauthorized
+      assert_response :locked
       assert_equal "queued", work.reload.state
       post "/v1/seat/model", params: { model: "example" }, headers: agent_headers.merge("Idempotency-Key" => SecureRandom.uuid), as: :json
-      assert_response :unauthorized
+      assert_response :locked
       exchange(local: token)
       assert_response :unauthorized
       exchange
       assert_response :ok
       replacement = response.parsed_body.dig("result", "session_token")
       get "/v1/helper/next?wait=0", headers: helper_headers
-      assert_response :unauthorized
+      assert_response :locked
       get "/v1/owner/session", headers: { "Authorization" => "Bearer #{replacement}" }
       assert_response :ok
       get "/v1/helper/next?wait=0", headers: helper_headers
@@ -209,7 +189,7 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
       post "/v1/owner/session/sign-out", headers: { "Authorization" => "Bearer #{replacement}", "Idempotency-Key" => SecureRandom.uuid }
       assert_response :ok
       get "/v1/join", headers: agent_headers
-      assert_response :unauthorized
+      assert_response :locked
     end
   end
 
@@ -235,7 +215,8 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
     token = scenario.owner_token
     with_hosted do
       exchange
-      assert_response :forbidden
+      assert_response :unprocessable_entity
+      assert_equal "local_password_required", response.parsed_body.dig("error", "code")
       get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
       assert_response :unauthorized
       get "/v1/owner/setup"
@@ -245,6 +226,221 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
         assert_response :not_found
       end
     end
+  end
+
+  test "adoption checks the earlier password once and records only the two ids" do
+    scenario = Scenario.new
+    earlier = scenario.owner_session
+    proof = { local_password: Scenario::PASSWORD }
+    with_hosted do
+      exchange(body: { local_password: "incorrect" }, key: "wrong-proof")
+      assert_response :unprocessable_entity
+      assert_equal "local_password_required", response.parsed_body.dig("error", "code")
+      assert_nil scenario.owner.reload.hosted_account_id
+      refute Command.exists?(workspace_id: scenario.workspace_id, key: "wrong-proof")
+      exchange(body: proof, key: "adopt")
+      assert_response :ok
+      assert_equal ID, scenario.owner.reload.hosted_account_id
+      refute Session.exists?(earlier.id)
+      bindings = Event.where(workspace_id: scenario.workspace_id, type: "workspace.hosted_account_bound")
+      binding = bindings.sole
+      receipt = Command.find_by!(workspace_id: scenario.workspace_id, key: "adopt")
+      assert_equal({ "user_id" => scenario.owner.id, "hosted_account_id" => ID }, binding.payload)
+      assert_equal scenario.owner.id, binding.actor_id
+      assert_equal Leverage::Idempotency.request_hash(method: "POST", path: PATH, body: "{}"), receipt.request_hash
+      exchange(body: proof, key: "adopt")
+      assert_response :ok
+      assert response.parsed_body.dig("result", "repeated")
+      assert_equal 1, bindings.count
+      assert_empty Leverage::Replay.diff(scenario.workspace_id)
+      assert_empty Leverage::LogAudit.call(scenario.workspace_id)
+      receipt.destroy!
+      assert_empty Leverage::LogAudit.call(scenario.workspace_id), "audit still recognizes adoption after receipt retention"
+      scenario.owner.update!(hosted_account_id: SecureRandom.uuid)
+      refute_empty Leverage::Replay.diff(scenario.workspace_id)
+      exchange(body: proof)
+      assert_response :forbidden
+    end
+  end
+
+  test "adoption compares the earlier password verbatim including whitespace" do
+    password = " " * 10
+    owner = Scenario.new.owner(password: password)
+    with_hosted do
+      exchange(body: { local_password: password })
+      assert_response :ok
+      assert_equal ID, owner.reload.hosted_account_id
+    end
+  end
+
+  test "a valid grant cannot adopt an ambiguous installation" do
+    2.times { Scenario.new.owner }
+    with_hosted do
+      exchange(body: { local_password: Scenario::PASSWORD })
+      assert_response :forbidden
+      assert_empty User.where.not(hosted_account_id: nil)
+    end
+  end
+
+  test "the local sign-in throttle counts wrong adoption proofs" do
+    Scenario.new.owner
+    with_hosted do
+      Leverage::Http::SignInThrottle::LIMIT.times { exchange(body: { local_password: "wrong" }) }
+      exchange(body: { local_password: Scenario::PASSWORD })
+      assert_response :unprocessable_entity
+      assert_match(/wait/i, response.parsed_body.dig("error", "message"))
+      assert_nil User.sole.hosted_account_id
+    end
+  ensure
+    Leverage::Http::SignInThrottle.reset!
+  end
+
+  test "clock steps pause both directions and allow sign-out without resurrecting the bearer" do
+    scenario = Scenario.new
+    scenario.owner.update!(hosted_account_id: ID)
+    with_hosted(elapsed: Leverage::Tokens::ELAPSED_US) do
+      [ -1.hour, 1.hour ].each do |step|
+        exchange
+        token = response.parsed_body.dig("result", "session_token")
+        headers = { "Authorization" => "Bearer #{token}" }
+        get "/v1/owner/session", headers: headers
+        assert_response :ok
+        travel(step) do
+          get "/v1/owner/session", headers: headers
+          assert_response :locked
+          assert_equal "workspace_locked", response.parsed_body.dig("error", "code")
+          get "/v1/helper/next?wait=0", headers: { "Authorization" => "Bearer #{scenario.helper_token}" }
+          assert_response :locked
+        end
+        get "/v1/owner/session", headers: headers
+        assert_response :ok
+        travel(step) do
+          post "/v1/owner/session/sign-out", headers: headers.merge("Idempotency-Key" => SecureRandom.uuid)
+          assert_response :ok
+          assert_empty Session.all
+        end
+        get "/v1/owner/session", headers: headers
+        assert_response :unauthorized
+      end
+    end
+  end
+
+  test "a wall clock five seconds slow cannot extend the monotonic deadline" do
+    freeze_time do
+      elapsed = 1_000_000
+      with_hosted(elapsed: -> { elapsed }) do
+        exchange
+        token = response.parsed_body.dig("result", "session_token")
+        deadline = Session.sole.expires_at
+        elapsed += Leverage::HostedAccount::SESSION_LIFETIME.to_i * 1_000_000
+        travel_to(deadline - 5.seconds)
+        get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
+        assert_response :locked
+        exchange(local: token)
+        assert_response :unauthorized
+        assert_equal deadline, Session.sole.expires_at
+      end
+    end
+  end
+
+  test "an older hosted lease or a VM reboot needs fresh online proof to establish a new clock anchor" do
+    with_hosted do
+      exchange
+      token = response.parsed_body.dig("result", "session_token")
+      [ nil, SecureRandom.uuid ].each do |boot_id|
+        Session.sole.update!(lease_boot_id: boot_id)
+        get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
+        assert_response :locked
+        exchange(local: token)
+        assert_response :ok
+        assert_equal token, response.parsed_body.dig("result", "session_token")
+        get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
+        assert_response :ok
+      end
+    end
+  end
+
+  test "the Mac clock can pause all callers without changing the lease or interrupting sign-out" do
+    scenario = Scenario.new
+    scenario.owner.update!(hosted_account_id: ID)
+    with_hosted do
+      exchange
+      token = response.parsed_body.dig("result", "session_token")
+      headers = { "Authorization" => "Bearer #{token}" }
+      get "/v1/owner/session", headers: headers
+      assert_response :ok
+      original = Session.sole
+      pause = lambda do |value, key|
+        post "/v1/owner/session/clock", params: { paused: value }, headers: headers.merge("Idempotency-Key" => key), as: :json
+      end
+      2.times do
+        pause.call(true, "pause")
+        assert_response :ok
+        assert_response_matches_contract
+      end
+      [ [ "/v1/owner/session", token ], [ "/v1/join", scenario.token_for(scenario.seat) ],
+        [ "/v1/helper/next?wait=0", scenario.helper_token ] ].each do |path, bearer|
+        get path, headers: { "Authorization" => "Bearer #{bearer}" }
+        assert_response :locked
+      end
+      pause.call(false, "resume")
+      assert_response :ok
+      assert_equal original.attributes.slice("token_hash", "expires_at", "last_used_at", "lease_deadline_us"),
+        Session.sole.attributes.slice("token_hash", "expires_at", "last_used_at", "lease_deadline_us")
+      get "/v1/helper/next?wait=0", headers: { "Authorization" => "Bearer #{scenario.helper_token}" }
+      assert_response :ok
+      pause.call(true, "pause-again")
+      assert_response :ok
+      exchange(local: token)
+      assert_response :ok
+      assert Session.sole.clock_paused
+      post "/v1/owner/session/sign-out", headers: headers.merge("Idempotency-Key" => SecureRandom.uuid)
+      assert_response :ok
+      assert_empty Session.all
+    end
+  end
+
+  test "an accepted seat command retried after the lock writes once" do
+    scenario = Scenario.new
+    scenario.owner.update!(hosted_account_id: ID)
+    seat = scenario.seat(provider: "claude", model: "")
+    with_hosted do
+      exchange
+      token = response.parsed_body.dig("result", "session_token")
+      owner_headers = { "Authorization" => "Bearer #{token}" }
+      get "/v1/owner/session", headers: owner_headers
+      assert_response :ok
+      report = lambda do
+        post "/v1/seat/model", params: { model: "claude-opus-5-5", effort: "high" }, as: :json,
+          headers: { "Authorization" => "Bearer #{scenario.token_for(seat)}", "Idempotency-Key" => "stable-key" }
+      end
+      report.call
+      assert_response :ok
+      receipt = response.parsed_body
+      post "/v1/owner/session/clock", params: { paused: true }, headers: owner_headers.merge("Idempotency-Key" => "pause"), as: :json
+      assert_response :ok
+      report.call
+      assert_response :locked
+      post "/v1/owner/session/clock", params: { paused: false }, headers: owner_headers.merge("Idempotency-Key" => "resume"), as: :json
+      assert_response :ok
+      report.call
+      assert_equal receipt, response.parsed_body
+      assert_equal 1, Event.where(workspace_id: scenario.workspace_id, command_id: "stable-key", type: "seat.changed").count
+      assert_equal 1, Command.where(workspace_id: scenario.workspace_id, key: "stable-key").count
+    end
+  end
+
+  test "a development build can still sign in locally after a workspace has been adopted" do
+    owner = Scenario.new.owner
+    with_hosted do
+      exchange(body: { local_password: Scenario::PASSWORD })
+      assert_response :ok
+    end
+    post "/v1/owner/session", params: { email_address: owner.reload.email_address, password: Scenario::PASSWORD },
+      headers: { "Idempotency-Key" => SecureRandom.uuid }, as: :json
+    assert_response :ok
+    token = response.parsed_body.dig("result", "session_token")
+    assert_nil Leverage::Tokens.find(token, kind: :owner).record.expires_at
   end
 
   test "missing or revoked proof and malformed or unavailable verification create no workspace" do

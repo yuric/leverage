@@ -93,12 +93,12 @@ The run ends when the build is done or the owner stops it.
 
 ### In flight
 
-- First public Mac release, branch `feat/first-public-mac-release`, [draft PR #47](https://github.com/yuric/leverage/pull/47). This
-  increment adds a hosted Leverage account service, browser and native
-  sessions, local workspace ownership, and Mac release staging. Production
-  deployment, delivery to an external inbox, notarization, offline
-  acceptance, and the first-user rehearsal remain open. See the
-  [release requirements](first-public-release.md).
+- Prevent hosted sign-in from locking out the owner, on
+  `fix/hosted-sign-in-lockouts`. This follows the
+  [review of the first public Mac release](https://github.com/yuric/leverage/pull/47#issuecomment-7270934362),
+  which merged in #47. The managing agent reviews and publishes the fix
+  from this branch. First-user rehearsal and the other release gates
+  remain open. See the [release requirements](first-public-release.md).
 
 - The app-run builder question fix follows [Clients](PRD.md#clients).
   The added Questions and approvals case exercises the routed question
@@ -2962,6 +2962,40 @@ skeleton's pull request description, as rule AR-004 asks.
     - **Client compatibility.** A Mac client reading an older server
       treats an absent comment array as empty. **Alternative.** Require
       the new field and update the server and client together.
+
+25. **Hosted workspace access.**
+
+    - **Native session maximum age.** Give an active native session up
+      to 90 days from sign-in, with a 30-day idle deadline.
+      **Alternative.** Use 180 days to ask for the password less often.
+    - **Clock tolerance.** Accept up to five seconds of drift between
+      wall time and elapsed time. At greater drift, wait for the clocks
+      to agree. A Mac-only step pauses the device session too.
+      **Alternative.** Allow a longer interval for devices whose clocks
+      settle more slowly, or have each side protect only its own calls.
+    - **Device API restart.** Resume a lease on the same Docker boot.
+      Require one successful online validation after a different Docker
+      boot or when upgrading a hosted lease that has no elapsed-time
+      record. **Alternative.** Accept the recorded wall time across a
+      reboot, which cannot prove how much of the allowance has elapsed.
+    - **Recovery mail.** Use the client's address for request limits.
+      Coalesce mail of the same purpose for the same account during the
+      existing 15-minute window, while its link is usable.
+      **Alternative.** Send another message for every eligible client
+      request, which increases unwanted mail.
+    - **Account rejection.** Recognize the native session and grant
+      endpoints' current rejection replies. **Alternative.** Deploy a
+      new machine-readable code before changing the Mac app.
+    - **Recovery checks.** Check clock recovery at intervals of up to
+      five seconds. Retry a lapsed session about once a minute while the
+      app waits for an internet connection. **Alternative.** Ask the
+      owner to retry from the app.
+    - **Clients without a work deadline.** A resumed runner uses its
+      existing three-minute estimate until a heartbeat supplies the
+      deadline. MCP uses its activity window for work with no deadline.
+      Helper commands use their existing report attempt ceiling.
+      **Alternative.** Include server deadlines in continuation and
+      helper replies to give every send an exact limit.
 
 ## Waiting for the owner
 

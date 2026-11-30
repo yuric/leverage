@@ -113,6 +113,23 @@ if the public data or asset identity differs.
 scripts/verify_public_mac_download.sh "$release_tag" "$rehearsed_sha256"
 ```
 
+### Opening an existing workspace with a public build
+
+Keep the existing support folder and database. After signing in to the
+Leverage account, enter the earlier local password in the app when asked.
+The [release requirements](first-public-release.md#one-leverage-account)
+describe how that proof links the restored or upgraded workspace to the
+owner's account.
+
+When Leverage pauses access because the clock is inconsistent, correct the
+Mac's date and time and let the Docker VM catch up. The app checks again
+and can reopen work within the original offline allowance.
+
+`scripts/e2e_hosted_lock.sh` exercises a verdict across a lock with the
+hosted device API, helper and reference runner, using disposable data and
+stand-ins for account grants and provider tools. Run it with the
+`lev-hosted` test project down so it can start its own database.
+
 ## The first run
 
 Before you add a login, read what the providers' terms say. A login runs

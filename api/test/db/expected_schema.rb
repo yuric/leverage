@@ -72,6 +72,9 @@ module ExpectedSchema
         "user_id" => uuid,
         "token_hash" => text,
         "expires_at" => time,
+        "clock_paused" => bool("false"),
+        "lease_boot_id" => uuid(null: true),
+        "lease_deadline_us" => bigint(null: true),
         "last_used_at" => time
       ).merge(STAMPS),
       indexes: [ idx("workspace_id"), idx("user_id"), idx("token_hash", unique: true) ],

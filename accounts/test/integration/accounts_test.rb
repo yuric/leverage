@@ -3,6 +3,7 @@ require "test_helper"
 class AccountsTest < ActionDispatch::IntegrationTest
   EMAIL = "member@example.test"
   PASSWORD = "a long example passphrase"
+  OTHER_CLIENT = { "REMOTE_ADDR" => "198.51.100.2" }.freeze
 
   def register
     post "/registration", params: { registration: { email_address: EMAIL.upcase, password: PASSWORD } }, as: :json
@@ -10,8 +11,8 @@ class AccountsTest < ActionDispatch::IntegrationTest
     assert_nil response.get_header("Set-Cookie")
   end
 
-  def native_login(password = PASSWORD)
-    post "/session", params: { session: { email_address: EMAIL, password: password } }, as: :json
+  def native_login(password = PASSWORD, email: EMAIL, headers: {})
+    post "/session", params: { session: { email_address: email, password: password } }, as: :json, headers: headers
   end
 
   def verify_email
@@ -196,5 +197,107 @@ class AccountsTest < ActionDispatch::IntegrationTest
       native_login("bad")
       assert_response :unauthorized
     end
+  end
+
+  test "a different client can sign in after failures targeting the same email" do
+    User.create!(email_address: EMAIL, password: PASSWORD, verified_at: Time.current)
+    10.times do
+      native_login("bad", email: " #{EMAIL.upcase} ", headers: OTHER_CLIENT)
+      assert_response :unauthorized
+    end
+    native_login
+    assert_response :created
+    submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
+    assert_redirected_to "/account"
+  end
+
+  test "only failures use the shared sign-in allowance for a client address" do
+    User.create!(email_address: EMAIL, password: PASSWORD, verified_at: Time.current)
+    10.times do
+      native_login
+      assert_response :created
+    end
+    native_login("bad")
+    assert_response :unauthorized
+    failure = response.parsed_body
+    8.times do |index|
+      native_login("bad", email: "unknown-#{index}@example.test")
+      assert_response :unauthorized
+      assert_equal failure, response.parsed_body
+    end
+    native_login
+    assert_response :created
+    submit_form "/session/new", "/session", session: { email_address: EMAIL, password: "bad" }
+    assert_response :unauthorized
+    native_login
+    assert_response :too_many_requests
+  end
+
+  test "reset and verification resend limits leave another client eligible" do
+    User.create!(email_address: EMAIL, password: PASSWORD)
+    { "/password_reset" => :password_reset, "/verification/resend" => :verification }.each do |path, scope|
+      input = { scope => { email_address: EMAIL } }
+      5.times do
+        post path, params: input, as: :json, headers: OTHER_CLIENT
+        assert_response :accepted
+      end
+      acknowledgement = response.parsed_body
+      post path, params: input, as: :json, headers: OTHER_CLIENT
+      assert_response :too_many_requests
+      sent_link = next_mail_link
+      post path, params: input, as: :json
+      assert_response :accepted
+      assert_equal acknowledgement, response.parsed_body
+      assert_empty AccountMailRequest.all
+      purpose = scope == :verification ? :verify : :recover
+      token = Rack::Utils.parse_query(sent_link.query).fetch("token")
+      assert_equal EMAIL, User.find_by_token_for(purpose, token).email_address
+    end
+  end
+
+  test "active native validation slides the deadline up to 90 days from sign-in" do
+    User.create!(email_address: EMAIL, password: PASSWORD, verified_at: Time.current)
+    native_login
+    assert_response :created
+    token = response.parsed_body.fetch("token")
+    issued_at = UserSession.sole.expires_at - 30.days
+    [29, 58, 87].each do |days|
+      travel_to issued_at + days.days, with_usec: true do
+        get "/session", headers: bearer(token)
+        assert_response :success
+        assert_equal EMAIL, response.parsed_body.dig("user", "email_address")
+      end
+    end
+    assert_equal issued_at + 90.days, UserSession.sole.expires_at
+    travel_to issued_at + 90.days, with_usec: true do
+      get "/session", headers: bearer(token)
+      assert_response :unauthorized
+    end
+  end
+
+  test "browser reads do not slide the browser session deadline" do
+    User.create!(email_address: EMAIL, password: PASSWORD, verified_at: Time.current)
+    submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
+    assert_redirected_to "/account"
+    expires_at = UserSession.sole.expires_at
+    travel 29.days do
+      get "/account"
+      assert_response :success
+      assert_equal expires_at, UserSession.sole.expires_at
+    end
+    travel 31.days do
+      get "/account"
+      assert_redirected_to "/session/new"
+    end
+  end
+
+  test "native renewal tolerates account deletion after session lookup" do
+    user = User.create!(email_address: EMAIL, password: PASSWORD, verified_at: Time.current)
+    token = UserSession.issue(user, "native")
+    found_session = UserSession.lookup(token, "native")
+    user.destroy!
+    assert_nil found_session.renew_native
+    get "/session", headers: bearer(token)
+    assert_response :unauthorized
   end
 end

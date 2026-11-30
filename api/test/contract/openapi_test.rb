@@ -172,14 +172,17 @@ class OpenapiTest < Minitest::Test
     end
   end
 
-  def test_transport_errors_are_outside_the_registry
+  def test_only_the_workspace_lock_is_both_a_transport_error_and_a_registered_refusal
     codes = schemas.fetch("TransportError").dig("properties", "error", "properties", "code", "enum")
-    assert_equal %w[malformed unauthenticated not_found key_reused invalid account_mismatch service_unavailable], codes
-    assert_empty codes & registry.fetch("refusals").map { |refusal| refusal["code"] }
+    assert_equal %w[malformed unauthenticated not_found key_reused invalid account_mismatch workspace_locked local_password_required service_unavailable], codes
+    assert_equal %w[workspace_locked], codes & registry.fetch("refusals").pluck("code")
     operations.each do |path, method, op|
       responses = op.fetch("responses")
       assert responses.key?("401"), "#{op["operationId"]} lacks 401" unless op["x-leverage-caller"] == "public"
       assert responses.key?("404"), "#{op["operationId"]} lacks 404" if path.include?("{")
+      unless op["x-leverage-caller"] == "public" || %w[sign_in_owner sign_out_owner].include?(op["operationId"])
+        assert responses.key?("423"), "#{op["operationId"]} lacks 423"
+      end
       if method == "post"
         assert responses.key?("400"), "#{op["operationId"]} lacks 400"
         assert responses.key?("422"), "#{op["operationId"]} lacks 422"

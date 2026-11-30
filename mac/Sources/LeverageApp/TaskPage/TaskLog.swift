@@ -489,6 +489,7 @@ enum TaskLog {
         case .projectResumed: return TaskPageCopy.logProjectResumed.text
         case .briefChanged: return TaskPageCopy.logBriefChanged.text
         case .workspaceSettingsChanged: return TaskPageCopy.logWorkspaceSettingsChanged.text
+        case .workspaceHostedAccountBound: return TaskPageCopy.logWorkspaceAccountBound.text
         case .contentDeleted:
             return (event.taskID == nil ? TaskPageCopy.logProjectContentDeleted : .logTaskContentDeleted).text
         }

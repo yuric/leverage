@@ -7,6 +7,8 @@ struct ActivityWindow {
         lastCall = time
     }
 
+    var deadline: Duration? { lastCall.map { $0 + Self.length } }
+
     func isOpen(at time: Duration) -> Bool {
         guard let lastCall else { return false }
         return time >= lastCall && time - lastCall < Self.length

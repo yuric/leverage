@@ -7,6 +7,8 @@ enum SignInCopy: OwnerFacingCopy {
     case emailLabel, emailPlaceholder, passwordLabel, passwordHintCreate
     case createButton, signInButton, busy
     case hostedTitle, hostedBody, signup, recover, hostedRejected, wrongOwner, rateLimited, accountsUnavailable
+    case localPasswordTitle, localPasswordBody, localPasswordLabel, localPasswordTryAgain, useAnotherAccount, unlock
+    case clockPausedTitle, clockPausedBody
 
     // Why it did not work.
     case wrongDetails, cannotReach, alreadyCreated, invalidDetails, somethingWentWrong
@@ -19,13 +21,22 @@ enum SignInCopy: OwnerFacingCopy {
         switch self {
         case .hostedTitle: "Sign in with Leverage"
         case .hostedBody: "Use your verified Leverage account to open this Mac’s workspace."
+        case .localPasswordTitle: "Open this Mac’s workspace"
+        case .localPasswordBody: "Enter the earlier password you used to sign in to Leverage on this Mac."
+        case .localPasswordLabel: "Earlier password"
+        case .localPasswordTryAgain: "Check the earlier password and try again in a moment."
+        case .useAnotherAccount: "Use another account"
+        case .unlock: "Open workspace"
+        case .clockPausedTitle: "Workspace paused"
+        case .clockPausedBody:
+            "Check the date and time on this Mac. If you just restarted, connect to the internet to reopen the workspace."
         case .signup: "Create an account"
         case .recover: "Forgot password?"
         case .hostedRejected: "Sign in with the email and password for your verified Leverage account."
         case .wrongOwner: "This workspace belongs to another Leverage account. Sign in with that account."
         case .rateLimited: "Too many attempts. Wait a few minutes and try again."
         case .accountsUnavailable: "Leverage couldn’t check your account. Check your connection and try again."
-        case .onlineRequired: "Connect to the internet and sign in to renew access to this workspace."
+        case .onlineRequired: "Connect to the internet to renew access to this workspace."
         case .offlineUntil: "Working offline. Connect to the internet before"
         case .createTitle: "Create your sign-in"
         case .createBody:

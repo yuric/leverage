@@ -348,6 +348,16 @@ once it makes its first release.
 
 ### Fixed
 
+- Upgrading to the public Mac app can link an existing workspace with the
+  earlier local password. A valid Leverage account can reopen it after the
+  offline allowance ends without asking for the account password again.
+- Hosted sign-in and recovery have client-specific limits. Active native
+  sessions have a sliding expiry.
+- Network failures preserve offline access within its original allowance.
+  Clock changes temporarily pause access, and agents retry interrupted
+  commands with their original keys. Sign-out deletes the device session
+  even when the clocks disagree.
+
 - When an app-run builder's tool says it cannot finish a criterion, the
   builder asks a blocking question with the tool's reason. If the
   question reaches the owner, it appears in Needs you and the task

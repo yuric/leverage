@@ -17,6 +17,8 @@ enum Heartbeat {
         _ subject: LeaseSubject, leaseDue: Date?, context: FlowContext,
         flow: @escaping @Sendable () async throws -> FlowEnd
     ) async throws -> FlowEnd {
+        context.state.setLockRetryDeadline(leaseDue ?? Date().addingTimeInterval(180))
+        defer { context.state.setLockRetryDeadline(nil) }
         enum Finished: Sendable {
             case flow(FlowEnd)
             case lease(FlowEnd?)
@@ -63,7 +65,10 @@ enum Heartbeat {
             }
             switch sent {
             case .completed(let result):
-                if let result { due = result.leaseDueAt }
+                if let result {
+                    due = result.leaseDueAt
+                    context.state.setLockRetryDeadline(due)
+                }
             case .refused(let code):
                 switch RefusalAction(code) {
                 case .end: return .ended

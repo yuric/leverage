@@ -9,23 +9,36 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Backdrop().ignoresSafeArea()
-            switch model.phase {
-            case .starting, .dockerMissing, .dockerStarting, .dockerNotStarting, .imageMissing, .serverFailed,
-                .servicesUnavailable, .databasePasswordsMissing, .cannotReachServer:
-                StartupView(model: model)
-            case .createSignIn, .signIn:
-                if let signIn = model.signIn {
-                    SignInView(model: signIn)
+            if model.hostedPaused {
+                VStack(spacing: 14) {
+                    AppIconView(size: 56)
+                    Text(SignInCopy.clockPausedTitle.text)
+                        .font(.system(size: 20, weight: .semibold))
+                    Text(SignInCopy.clockPausedBody.text)
+                        .font(.system(size: Tokens.FontSize.body))
+                        .foregroundStyle(Tokens.Palette.text2)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
                 }
-            case .ready:
-                if let context = model.screens {
-                    VStack(spacing: 0) {
-                        if let deadline = model.offlineDeadline {
-                            Text(SignInCopy.offlineStatus(until: deadline))
-                                .font(.callout)
-                                .padding(6)
+            } else {
+                switch model.phase {
+                case .starting, .dockerMissing, .dockerStarting, .dockerNotStarting, .imageMissing, .serverFailed,
+                    .servicesUnavailable, .databasePasswordsMissing, .cannotReachServer:
+                    StartupView(model: model)
+                case .createSignIn, .signIn:
+                    if let signIn = model.signIn {
+                        SignInView(model: signIn)
+                    }
+                case .ready:
+                    if let context = model.screens {
+                        VStack(spacing: 0) {
+                            if let deadline = model.offlineDeadline {
+                                Text(SignInCopy.offlineStatus(until: deadline))
+                                    .font(.callout)
+                                    .padding(6)
+                            }
+                            AppShell(context: context, settingsAreOpen: settingsAreOpen, signOut: model.signOut)
                         }
-                        AppShell(context: context, settingsAreOpen: settingsAreOpen, signOut: model.signOut)
                     }
                 }
             }

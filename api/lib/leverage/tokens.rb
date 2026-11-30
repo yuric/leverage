@@ -29,14 +29,33 @@ module Leverage
 
       # Issuance alone cannot start work. An authenticated owner request
       # after the exchange proves the Mac actually received the bearer.
-      active = Session.uncached { active_hosted_sessions.where(workspace_id: workspace_id).where.not(last_used_at: nil).exists? }
+      active = Session.uncached do
+        session = Session.where(workspace_id: workspace_id, clock_paused: false).where.not(expires_at: nil).where.not(last_used_at: nil).first
+        session && hosted_state(session) == :active
+      end
       raise WorkspaceLocked unless active
     end
 
-    def active_hosted_sessions
-      now = Time.current
-      Session.where("expires_at > :now AND expires_at <= :latest AND (last_used_at IS NULL OR last_used_at <= :ahead)",
-        now: now, latest: now + HostedAccount::SESSION_LIFETIME, ahead: now + 1.second)
+    # The API runs on Linux. CLOCK_BOOTTIME includes time suspended. Its boot
+    # identifier and deadline survive process replacement in the session row.
+    CLOCK_TOLERANCE = 5.seconds
+    BOOT_ID = -> { File.read("/proc/sys/kernel/random/boot_id").strip }
+    ELAPSED_US = -> { Process.clock_gettime(Process::CLOCK_BOOTTIME, :microsecond) }
+
+    def hosted_deadline
+      span = HostedAccount::SESSION_LIFETIME
+      { expires_at: Time.current + span, lease_boot_id: BOOT_ID.call,
+        lease_deadline_us: ELAPSED_US.call + span.to_i * 1_000_000 }
+    end
+
+    def hosted_state(session)
+      wall_left = session.expires_at - Time.current
+      return :unanchored unless session.lease_boot_id == BOOT_ID.call && session.lease_deadline_us
+
+      elapsed_left = (session.lease_deadline_us - ELAPSED_US.call) / 1_000_000.0
+      return :skewed if (wall_left - elapsed_left).abs > CLOCK_TOLERANCE
+
+      wall_left.positive? && elapsed_left.positive? ? :active : :expired
     end
 
     # A new token of the kind. Nothing about it is kept but its digest.
@@ -57,7 +76,7 @@ module Leverage
     # The caller a bearer token signs in, for the kind the call expects, or
     # nil: a missing, malformed, unknown or ended token, a removed seat, a
     # deleted session, or another kind's token.
-    def find(token, kind:)
+    def find(token, kind:, owner_use: :access)
       return nil unless token.is_a?(String) && FORM.match?(token) && kind_of(token) == kind
 
       hash = digest(token)
@@ -69,10 +88,23 @@ module Leverage
         helper = Helper.find_by(token_hash: hash)
         helper && Caller.new(kind: "helper", id: helper.id, workspace_id: helper.workspace_id, record: helper)
       when :owner
-        valid = active_hosted_sessions
-        valid = valid.or(Session.where(expires_at: nil)) unless HostedAccount::HOSTED
-        session = valid.find_by(token_hash: hash)
+        session = Session.find_by(token_hash: hash)
         return unless session
+        if HostedAccount::HOSTED && owner_use != :session_control
+          return unless session.expires_at
+
+          state = hosted_state(session)
+          if owner_use == :renew
+            raise WorkspaceLocked if state == :skewed
+            return unless state == :active || (state == :unanchored && session.expires_at > Time.current)
+          elsif session.clock_paused || state != :active
+            raise WorkspaceLocked
+          end
+        elsif !HostedAccount::HOSTED && session.expires_at
+          now = Time.current
+          return unless session.expires_at > now && session.expires_at <= now + HostedAccount::SESSION_LIFETIME &&
+            (!session.last_used_at || session.last_used_at <= now + 1.second)
+        end
 
         Caller.new(kind: "owner", id: session.user_id, workspace_id: session.workspace_id, record: session)
       end

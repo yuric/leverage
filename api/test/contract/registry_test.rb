@@ -42,8 +42,8 @@ class RegistryTest < Minitest::Test
     assert not_eligible["claims_only"]
     assert_nil not_eligible["precedence"]
     registry["refusals"].each do |entry|
-      assert_equal entry["claims_only"], entry["precedence"].nil?,
-        "#{entry["code"]}: only a claims-only refusal has no precedence"
+      assert_equal entry["claims_only"] || entry["code"] == "workspace_locked", entry["precedence"].nil?,
+        "#{entry["code"]}: claims-only and pre-command workspace locks have no precedence"
       refute entry["claims_only"] && entry["owner_only"], "#{entry["code"]} is both claims-only and owner-only"
     end
   end

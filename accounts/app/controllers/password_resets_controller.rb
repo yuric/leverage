@@ -8,7 +8,7 @@ class PasswordResetsController < ApplicationController
 
   def create
     email = account_fields(:password_reset, :email_address)[:email_address]
-    return unless throttle("password-reset", 5, email: email)
+    return unless throttle("password-reset", 5)
     user = User.find_by(email_address: email)
     AccountMailRequest.enqueue(user, "recover") if user && !user.disabled_at?
     notice("If you have a Leverage account, you will receive a password reset email.")

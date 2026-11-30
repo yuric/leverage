@@ -115,7 +115,7 @@ module Leverage
           ctx = context(request, timing)
           # Recheck under the same lock as local sign-out. A queued command
           # cannot start work after its earlier HTTP authentication expires.
-          if ctx.workspace && !request.by_app? && !%w[create_owner sign_in sign_out].include?(request.command)
+          if ctx.workspace && !request.by_app? && !%w[create_owner sign_in sign_out set_owner_clock].include?(request.command)
             Tokens.require_workspace!(ctx.workspace.id)
           end
           stored = Idempotency.find(request, at: ctx.at)

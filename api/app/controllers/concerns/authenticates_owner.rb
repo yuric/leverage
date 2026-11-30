@@ -21,10 +21,11 @@ module AuthenticatesOwner
   private
 
   def authenticate_owner!
-    authenticate!(:owner)
+    control = Leverage::HostedAccount::HOSTED && %w[sign_out set_clock].include?(action_name)
+    authenticate!(:owner, owner_use: control ? :session_control : :access)
     # Cleanup can discard a fresh bearer whose local persistence failed.
     # Signing it out must never briefly authorize agents or the helper.
-    return if Leverage::HostedAccount::HOSTED && action_name == "sign_out"
+    return if control
 
     Leverage::Transitions::RecordPoll.session(current_session)
   end

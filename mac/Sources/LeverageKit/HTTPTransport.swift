@@ -60,20 +60,27 @@ public struct HTTPTransport: Sendable {
     public let token: String?
     public let retry: RetryPolicy
     let session: URLSession
+    private let workspaceLockRetry: RetryPolicy
 
     public init(
         baseURL: URL, token: String? = nil, session: URLSession = HTTPTransport.uncachedSession,
-        retry: RetryPolicy = .standard
+        retry: RetryPolicy = .standard, workspaceLockRetry: RetryPolicy = .none
     ) {
         self.baseURL = baseURL
         self.token = token
         self.session = session
         self.retry = retry
+        self.workspaceLockRetry = workspaceLockRetry
     }
 
     /// The same transport with another bearer token, as after sign-in.
     public func withToken(_ token: String?) -> HTTPTransport {
-        HTTPTransport(baseURL: baseURL, token: token, session: session, retry: retry)
+        HTTPTransport(baseURL: baseURL, token: token, session: session, retry: retry,
+                      workspaceLockRetry: workspaceLockRetry)
+    }
+
+    func retryingWorkspaceLocks(_ policy: RetryPolicy) -> HTTPTransport {
+        HTTPTransport(baseURL: baseURL, token: token, session: session, retry: retry, workspaceLockRetry: policy)
     }
 
     /// A `GET`. 200 decodes into `Answer`; 409 throws its `Refusal` as
@@ -115,11 +122,17 @@ public struct HTTPTransport: Sendable {
         }
 
         var attempt = 1
+        var lockAttempt = 1
         var answer: (Int, Data)
         while true {
             do {
                 answer = try await send(request)
-                break
+                if answer.0 != 423 || lockAttempt >= workspaceLockRetry.attempts ||
+                    (failure(status: answer.0, data: answer.1) as? TransportError)?.code != .workspaceLocked {
+                    break
+                }
+                lockAttempt += 1
+                try await Task.sleep(for: workspaceLockRetry.pause)
             } catch let error as URLError where Self.isTransient(error) && attempt < retry.attempts {
                 try Task.checkCancellation()
                 attempt += 1

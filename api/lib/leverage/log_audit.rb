@@ -232,7 +232,21 @@ module Leverage
       Array(grants).each do |grant|
         findings.concat(named(label, [ "grant_action_lease" ], grant, states))
       end
-      findings + comment_metadata
+      findings + comment_metadata + binding_findings(group.events, row, label, audit)
+    end
+
+    def binding_findings(events, row, label, audit)
+      bindings = events.select { |event| event.type == "workspace.hosted_account_bound" }
+      return [] if bindings.empty?
+
+      event = bindings.first
+      return [ "#{label}: workspace bound more than once" ] if audit[:bound] || bindings.many?
+
+      valid_actor = event.actor_kind == "owner" && event.actor_id == event.payload["user_id"]
+      valid_receipt = !row || (row.command == "sign_in" && row.caller_kind == "owner" && row.caller_id == event.actor_id)
+      return [] if valid_actor && valid_receipt && event.task_id.nil? && event.subject_id.nil?
+
+      [ "#{label}: workspace binding does not match the owner or sign-in receipt" ]
     end
 
     def comment_findings(events, row, label)
@@ -835,6 +849,7 @@ module Leverage
     # versions, and each task's round.
     def note(group, audit)
       group.events.each do |event|
+        audit[:bound] = true if event.type == "workspace.hosted_account_bound"
         note_rule(event, audit.fetch(:rules))
         audit.fetch(:rounds)[event.task_id] += 1 if %w[review.failed task.returned_for_rework].include?(event.type)
       end

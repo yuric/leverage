@@ -35,11 +35,22 @@ struct HostedSessionTests {
         let session = StubURLProtocol.session(host: Self.host, answer: .init(
             status: 200, json: #"{"user":{"id":"\#(Self.id)","email_address":"owner@example.invalid","email_verified":false}}"#))
         let client = HostedSessionClient(session: session)
-        await #expect(throws: HostedSessionError.rejected) { _ = try await client.validate("synthetic-session") }
+        await #expect(throws: HostedSessionError.invalidResponse) { _ = try await client.validate("synthetic-session") }
         for address in ["https://example.invalid", "http://127.0.0.1@example.invalid", "http://127.0.0.1:80"] {
             await #expect(throws: HostedSessionError.invalidResponse) {
                 _ = try await client.exchange("synthetic-session", at: URL(string: address)!)
             }
+        }
+    }
+
+    @Test("only the grant endpoint's own JSON refusal is a hosted rejection", arguments: [true, false])
+    func grantRefusal(authoritative: Bool) async throws {
+        let host = "grant-\(authoritative).test"
+        let message = authoritative ? "A valid Leverage credential is required." : "Sign in to Leverage again."
+        let session = StubURLProtocol.session(host: host, answer: .init(status: 401, json: #"{"error":"\#(message)"}"#))
+        let client = HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(host)/session")!)
+        await #expect(throws: authoritative ? HostedSessionError.rejected : HostedSessionError.invalidResponse) {
+            _ = try await client.exchange("synthetic-session", at: URL(string: "http://127.0.0.1:47130")!)
         }
     }
 }

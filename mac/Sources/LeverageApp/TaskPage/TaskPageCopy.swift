@@ -51,7 +51,7 @@ enum TaskPageCopy: OwnerFacingCopy {
     case logSeatConnected, logSeatRemoved
     case logRuleCreated, logRuleChanged, logRuleEnabled, logRuleDisabled, logRuleReverted, logRuleRemoved
     case logCostReported, logProjectBudgetChanged, logProjectCreated, logProjectPaused, logProjectResumed, logBriefChanged
-    case logWorkspaceSettingsChanged, logTaskContentDeleted, logProjectContentDeleted
+    case logWorkspaceSettingsChanged, logWorkspaceAccountBound, logTaskContentDeleted, logProjectContentDeleted
 
     // The log's sentences for an interruption, a handoff, a wait and a continuation (HM-43).
     case logLimitReached, logLimitReachedIn, logLimitReachedModel, logLimitResets
@@ -256,6 +256,7 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .logProjectResumed: "The project resumed."
         case .logBriefChanged: "The project brief changed."
         case .logWorkspaceSettingsChanged: "The workspace settings were saved."
+        case .logWorkspaceAccountBound: "The workspace was linked to its Leverage account."
         case .logTaskContentDeleted: "You deleted the task’s content."
         case .logProjectContentDeleted: "You deleted the project’s content."
         case .moveToBacklog: "Move to Backlog"

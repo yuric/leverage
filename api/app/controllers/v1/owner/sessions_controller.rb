@@ -41,20 +41,26 @@ module V1
         raise NotFound, "Hosted sign-in is unavailable" unless Leverage::HostedAccount::HOSTED
 
         no_store
-        checked_body("exchange_hosted_session")
+        body = checked_body("exchange_hosted_session")
         key = request.headers["Idempotency-Key"]
         grant = bearer_token
         local_token = request.headers["X-Leverage-Owner-Session"]
         raise Malformed, "Use a fresh idempotency key" unless Leverage::Idempotency.valid_key?(key)
-        raise Malformed, "Use a fresh idempotency key" if [ grant, local_token ].any? { |secret| secret.present? && key.include?(secret) }
+        raise Malformed, "Use a fresh idempotency key" if [ grant, local_token, body["local_password"] ].any? { |secret| secret.present? && key.include?(secret) }
 
         identity = Leverage::HostedAccount.redeem(grant)
-        expires_at = Time.current + Leverage::HostedAccount::SESSION_LIFETIME
 
         User.transaction do
           Leverage::WorkspaceLock.take_setup
-          owner = User.first
-          raise AccountMismatch, "This workspace belongs to a different account" if owner && owner.hosted_account_id != identity.id
+          owners = User.limit(2).to_a
+          raise AccountMismatch, "This installation has multiple owners" if owners.size > 1
+
+          owner = owners.first
+          if owner
+            check_binding!(owner, identity, body["local_password"])
+            previous = Session.where(user_id: owner.id).where.not(expires_at: nil).first
+            raise Leverage::Tokens::WorkspaceLocked if previous && Leverage::Tokens.hosted_state(previous) == :skewed
+          end
 
           if local_token
             # Sign-out takes this same workspace lock. Check even repeated
@@ -62,17 +68,28 @@ module V1
             raise Unauthenticated unless owner
 
             Leverage::WorkspaceLock.take(owner.workspace_id)
-            caller = Leverage::Tokens.find(local_token, kind: :owner)
+            caller = Leverage::Tokens.find(local_token, kind: :owner, owner_use: :renew)
             raise Unauthenticated unless caller && caller.id == owner.id
           end
           run_command(hosted_command(owner, key), caller_kind: "owner", caller_id: owner&.id, workspace_id: owner&.workspace_id,
-            params: { "email_address" => identity.email, "hosted_account_id" => identity.id,
-              "local_token" => local_token, "renewing_session_id" => caller&.record&.id, "expires_at" => expires_at })
+            hash_without: [ "local_password" ], params: { "email_address" => identity.email, "hosted_account_id" => identity.id,
+              "local_token" => local_token, "renewing_session_id" => caller&.record&.id, "lease" => Leverage::Tokens.hosted_deadline })
         end
       rescue Leverage::HostedAccount::InvalidToken
         raise Unauthenticated
       rescue Leverage::HostedAccount::Unavailable
         raise ServiceUnavailable, "Hosted sign-in service unavailable"
+      end
+
+      # The Mac's clock may step independently of the VM's. A paused
+      # lease keeps its bearer and deadline until the clocks agree again.
+      def set_clock
+        raise NotFound unless Leverage::HostedAccount::HOSTED
+
+        body = checked_body("set_owner_clock")
+        run_command("set_owner_clock", params: body.merge("session_id" => current_session.id))
+      rescue Leverage::Transitions::Entries::SignOut::SessionEnded
+        raise Unauthenticated
       end
 
       # POST /v1/owner/session/sign-out. A session another sign-out ended
@@ -85,6 +102,20 @@ module V1
       end
 
       private
+
+      def check_binding!(owner, identity, password)
+        if owner.hosted_account_id
+          raise AccountMismatch, "This workspace belongs to a different account" unless owner.hosted_account_id == identity.id
+          return
+        end
+
+        raise LocalPasswordRequired, "Enter the earlier local password for this workspace" if password.to_s.empty?
+
+        verified = Leverage::Http::SignInThrottle.check { owner.authenticate(password) || nil }
+        raise LocalPasswordRequired, "The earlier local password is incorrect" unless verified
+      rescue Leverage::Http::SignInThrottle::Blocked => error
+        raise LocalPasswordRequired, error.message
+      end
 
       # On a retry, keep the original setup command name in the receipt.
       def hosted_command(owner, key)

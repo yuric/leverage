@@ -47,8 +47,8 @@ class ApplicationController < ActionController::Base
     end
   end
 
-  def throttle(scope, maximum, email: nil)
-    allowed = RequestLimit.allowed?(scope, request.remote_ip, maximum)
+  def throttle(scope, maximum, email: nil, &attempt)
+    allowed = RequestLimit.allowed?(scope, request.remote_ip, maximum, &attempt)
     allowed &&= RequestLimit.allowed?("#{scope}/email", email.strip.downcase, maximum) if email.is_a?(String) && email.present?
     return true if allowed
 

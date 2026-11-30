@@ -71,6 +71,7 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case signIn = "sign_in"
     case createOwner = "create_owner"
     case signOut = "sign_out"
+    case setOwnerClock = "set_owner_clock"
     case issueHelperToken = "issue_helper_token"
     case connectSeat = "connect_seat"
     case pauseSeat = "pause_seat"
@@ -184,6 +185,7 @@ public enum EventType: String, Codable, CaseIterable, Sendable {
     case seatResumed = "seat.resumed"
     case seatChanged = "seat.changed"
     case seatRemoved = "seat.removed"
+    case workspaceHostedAccountBound = "workspace.hosted_account_bound"
     case workspaceSettingsChanged = "workspace.settings_changed"
     case contentDeleted = "content.deleted"
     case inboxOpened = "inbox.opened"
@@ -256,6 +258,7 @@ public enum RefusalCode: String, Codable, CaseIterable, Sendable {
     case credentialInUse = "credential_in_use"
     case duplicateName = "duplicate_name"
     case addTaskLimit = "add_task_limit"
+    case workspaceLocked = "workspace_locked"
     case notEligible = "not_eligible"
 }
 
@@ -852,6 +855,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case getOwnerIdentity = "get_owner_identity"
     case signInOwner = "sign_in_owner"
     case exchangeHostedSession = "exchange_hosted_session"
+    case setOwnerClock = "set_owner_clock"
     case signOutOwner = "sign_out_owner"
     case getOwnerCommand = "get_owner_command"
     case listEvents = "list_events"
@@ -970,6 +974,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .getOwnerIdentity: return (.get, "/v1/owner/session", .owner, .owner)
         case .signInOwner: return (.post, "/v1/owner/session", .owner, .owner)
         case .exchangeHostedSession: return (.post, "/v1/owner/hosted_session", .owner, .owner)
+        case .setOwnerClock: return (.post, "/v1/owner/session/clock", .owner, .owner)
         case .signOutOwner: return (.post, "/v1/owner/session/sign-out", .owner, .owner)
         case .getOwnerCommand: return (.get, "/v1/owner/commands/{key}", .owner, .owner)
         case .listEvents: return (.get, "/v1/owner/events", .owner, .owner)
@@ -1068,6 +1073,8 @@ public enum TransportErrorCode: String, Codable, CaseIterable, Sendable {
     case keyReused = "key_reused"
     case invalid
     case accountMismatch = "account_mismatch"
+    case workspaceLocked = "workspace_locked"
+    case localPasswordRequired = "local_password_required"
     case serviceUnavailable = "service_unavailable"
 }
 

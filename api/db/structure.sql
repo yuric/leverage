@@ -639,7 +639,10 @@ CREATE TABLE public.sessions (
     last_used_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    expires_at timestamp with time zone
+    expires_at timestamp with time zone,
+    clock_paused boolean DEFAULT false NOT NULL,
+    lease_boot_id uuid,
+    lease_deadline_us bigint
 );
 
 
@@ -2488,6 +2491,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261130000000'),
 ('20261129210000'),
 ('20261129000000'),
 ('20261125190000'),

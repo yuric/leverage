@@ -26,16 +26,25 @@ struct HostedSignInTests {
     private let localStore = FakeSessionStore()
     private let accountStore = FakeSessionStore()
     private let owner = FakeOwnerAPI()
+    private let rejection = #"{"error":"Sign in to Leverage again."}"#
+    private let boot = UUID()
 
     private func model(
         _ replies: [StubURLProtocol.Answer], localStatus: Int = 200, interval: Duration = .seconds(900),
         networkChanges: @escaping @Sendable () -> AsyncStream<Bool> = { AsyncStream { $0.finish() } },
-        credentialStore: (any SessionStoring)? = nil, leaseStore: (any SessionStoring)? = nil
+        credentialStore: (any SessionStoring)? = nil, leaseStore: (any SessionStoring)? = nil,
+        clock: (wall: Locked<Date>, elapsed: Locked<TimeInterval>)? = nil
     ) -> (AppModel, FakeAppRuntime) {
         let session = StubURLProtocol.session(host: host, answers: replies)
         _ = StubURLProtocol.session(host: "127.0.0.1") { request, body in
-            #expect(request.url?.path == "/v1/owner/hosted_session")
             #expect(request.httpMethod == "POST")
+            if request.url?.path == "/v1/owner/session/clock",
+               let key = request.value(forHTTPHeaderField: "Idempotency-Key") {
+                #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer \(ShellFixtures.madeUpSessionToken)")
+                return .init(status: 200,
+                    json: #"{"key":"\#(key)","command":"set_owner_clock","outcome":"completed","result":{},"refusal":null}"#)
+            }
+            #expect(request.url?.path == "/v1/owner/hosted_session")
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer \(Self.grant)")
             #expect(body == nil || body?.isEmpty == true)
             guard localStatus == 200, let key = request.value(forHTTPHeaderField: "Idempotency-Key") else {
@@ -45,11 +54,18 @@ struct HostedSignInTests {
             return .init(status: 200, body: try! LeverageJSON.encoder().encode(outcome))
         }
         let client = HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(host)/session")!)
-        let runtime = FakeAppRuntime(hostedAccount: HostedAccountAccess(client: client, sessions: credentialStore ?? accountStore, leases: leaseStore ?? localStore))
+        let account: HostedAccountAccess
+        if let clock {
+            account = HostedAccountAccess(client: client, sessions: credentialStore ?? accountStore,
+                leases: leaseStore ?? localStore, now: { clock.wall.value }, elapsed: { clock.elapsed.value }, boot: boot)
+        } else {
+            account = HostedAccountAccess(client: client, sessions: credentialStore ?? accountStore, leases: leaseStore ?? localStore)
+        }
+        let runtime = FakeAppRuntime(hostedAccount: account)
         runtime.fakeSessions.token.value = "old-development-session"
         owner.script {
             $0.systemHealth = { ShellFixtures.health() }
-            $0.signOut = { key in .completed(nil, key: key.value, command: .signOut) }
+            $0.signOut = { key in .completed(.object([:]), key: key.value, command: .signOut) }
         }
         let app = AppModel(runtime: runtime, makeOwnerAPI: { _, token in
             #expect(token == ShellFixtures.madeUpSessionToken)
@@ -127,7 +143,7 @@ struct HostedSignInTests {
         form.password = ShellFixtures.madeUpPassword
         owner.script { $0.signOut = { key in
             try Task.checkCancellation()
-            return .completed(nil, key: key.value, command: .signOut)
+            return .completed(.object([:]), key: key.value, command: .signOut)
         } }
         let submission = Task { await form.submit() }
         await submission.value
@@ -145,7 +161,7 @@ struct HostedSignInTests {
         accountStore.token.value = "synthetic-account"
         let (app, _) = model([
             .init(status: 200, json: #"{"user":\#(user)}"#),
-            grantReply, .init(status: 401, json: "{}"),
+            grantReply, .init(status: 401, json: rejection),
         ], interval: .milliseconds(10))
         await app.launch()
         #expect(app.phase == .ready)
@@ -190,7 +206,7 @@ struct HostedSignInTests {
         await first.launch()
         await first.prepareToQuit()
 
-        let (locked, runtime) = model([.init(status: 401, json: "{}")])
+        let (locked, runtime) = model([.init(status: 401, json: rejection)])
         owner.script { $0.signOut = { _ in throw URLError(.cannotConnectToHost) } }
         await locked.launch()
         #expect(locked.phase == .signIn)
@@ -251,5 +267,149 @@ struct HostedSignInTests {
         #expect(app.signIn?.failure == .wrongOwner)
         #expect(runtime.fakeHelper.starts.value.isEmpty)
         #expect(owner.calls.isEmpty)
+    }
+
+    @Test("a local proof refusal asks for the workspace's earlier password")
+    func adoptionPrompt() async throws {
+        let (app, runtime) = model([
+            .init(status: 201, json: #"{"token":"synthetic-account","user":\#(user)}"#), grantReply,
+            .init(status: 200, json: #"{"user":\#(user)}"#), grantReply,
+            .init(status: 200, json: #"{"user":\#(user)}"#), grantReply,
+        ])
+        let attempts = Locked(0)
+        _ = StubURLProtocol.session(host: "127.0.0.1") { request, _ in
+            if attempts.update({ $0 += 1; return $0 }) <= 2 {
+                return .init(status: 422,
+                    json: #"{"error":{"code":"local_password_required","message":"Enter this Mac's earlier password."}}"#)
+            }
+            let key = request.value(forHTTPHeaderField: "Idempotency-Key") ?? ""
+            return .init(status: 200, body: try! LeverageJSON.encoder().encode(
+                ShellFixtures.sessionAnswer(key: key, command: .signIn, expiresAt: Date().addingTimeInterval(604_800))))
+        }
+        await app.launch()
+        let form = try #require(app.signIn)
+        form.email = ShellFixtures.madeUpEmail
+        form.password = ShellFixtures.madeUpPassword
+        await form.submit()
+        #expect(form.mode == .localPassword)
+        #expect(SignInCopy.localPasswordBody.text.contains("earlier password"))
+        #expect(form.password.isEmpty)
+        #expect(accountStore.token.value == "synthetic-account")
+        #expect(runtime.fakeHelper.starts.value.isEmpty)
+        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["POST", "POST"])
+        #expect(StubURLProtocol.requests(host: "127.0.0.1").first?.body == nil)
+
+        form.localPassword = "wrong-synthetic-proof"
+        await form.submit()
+        #expect(form.mode == .localPassword)
+        #expect(form.failure == .localPasswordTryAgain)
+        #expect(form.localPassword.isEmpty)
+        form.localPassword = "correct-synthetic-proof"
+        await form.submit()
+        #expect(app.phase == .ready)
+        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["POST", "POST", "GET", "POST", "GET", "POST"])
+        let proofs = try StubURLProtocol.requests(host: "127.0.0.1").dropFirst().map {
+            try JSONDecoder().decode([String: String].self, from: #require($0.body))
+        }
+        #expect(proofs == [["local_password": "wrong-synthetic-proof"], ["local_password": "correct-synthetic-proof"]])
+        #expect(StubURLProtocol.requests(host: host).allSatisfy { request in
+            request.body.map { !String(decoding: $0, as: UTF8.self).contains("synthetic-proof") } ?? true
+        })
+        await app.prepareToQuit()
+    }
+
+    @Test("a lapsed lease uses a fresh grant without the old workspace bearer", arguments: [false, true])
+    func lapsedLeaseRelaunch(alreadyGone: Bool) async throws {
+        accountStore.token.value = "synthetic-account"
+        let moment = Date()
+        let old = HostedWorkspaceLease(accountID: try #require(UUID(uuidString: "5b9144b7-3c5f-4425-90e9-11bf3c65521a")),
+            localToken: ShellFixtures.madeUpSessionToken, validatedAt: moment.addingTimeInterval(-604_810),
+            expiresAt: moment.addingTimeInterval(-10), lastSeen: moment.addingTimeInterval(-60))
+        try localStore.save(String(decoding: JSONEncoder().encode(old), as: UTF8.self))
+        let (app, _) = model([.init(status: 200, json: #"{"user":\#(user)}"#), grantReply])
+        if alreadyGone { owner.script { $0.signOut = { _ in throw ShellFixtures.unauthenticated() } } }
+        await app.launch()
+        #expect(app.phase == .ready)
+        #expect(accountStore.token.value == "synthetic-account")
+        let exchange = try #require(StubURLProtocol.requests(host: "127.0.0.1").first)
+        #expect(exchange.header("X-Leverage-Owner-Session") == nil)
+        await app.prepareToQuit()
+    }
+
+    @Test("a mismatched sign-out receipt leaves workspace cleanup pending")
+    func mismatchedRevocationReceipt() async {
+        accountStore.token.value = "synthetic-account"
+        let (app, _) = model([.init(status: 200, json: #"{"user":\#(user)}"#), grantReply, .init(status: 204, json: "")])
+        await app.launch()
+        owner.script { $0.signOut = { _ in .completed(nil, key: "wrong-key", command: .signIn) } }
+        await app.signOut()
+        #expect(localStore.token.value != nil)
+
+        let (next, _) = model([.failure(.notConnectedToInternet)])
+        owner.script { $0.signOut = { _ in throw LeverageClientError.unexpectedStatus(401) } }
+        await next.launch()
+        #expect(localStore.token.value != nil)
+
+        let (confirmedGone, _) = model([.failure(.notConnectedToInternet)])
+        owner.script { $0.signOut = { _ in throw ShellFixtures.unauthenticated() } }
+        await confirmedGone.launch()
+        #expect(localStore.token.value == nil)
+    }
+
+    @Test("a clock step pauses the board and correction resumes it without stopping the helper", arguments: [-3600.0, 864_000.0])
+    func clockPauseWithoutHelperStop(step: TimeInterval) async throws {
+        accountStore.token.value = "synthetic-account"
+        let start = Date()
+        let clock = (wall: Locked(start), elapsed: Locked(0.0))
+        let (app, runtime) = model([.init(status: 200, json: #"{"user":\#(user)}"#), grantReply,
+            .failure(.notConnectedToInternet)], interval: .milliseconds(20), clock: clock)
+        await app.launch()
+        let board = try #require(app.screens)
+        let initial = try JSONDecoder().decode(HostedWorkspaceLease.self,
+            from: Data(#require(localStore.token.value).utf8))
+        clock.wall.value = start.addingTimeInterval(40 + step)
+        clock.elapsed.value = 40
+        #expect(await ShellFixtures.eventually { app.hostedPaused })
+        #expect(await ShellFixtures.eventually { self.serverClockReports() == [true] })
+        #expect(runtime.fakeHelper.stopCount.value == 0)
+        #expect(accountStore.token.value == "synthetic-account")
+        clock.wall.value = start.addingTimeInterval(40)
+        #expect(await ShellFixtures.eventually { !app.hostedPaused && app.offlineDeadline != nil })
+        #expect(app.screens === board)
+        #expect(app.offlineDeadline == initial.expiresAt)
+        #expect(serverClockReports() == [true, false])
+        #expect(runtime.fakeHelper.stopCount.value == 0)
+        await app.prepareToQuit()
+    }
+
+    @Test("a cold start on a skewed clock keeps the native session and can sign out the inactive owner row")
+    func signOutAfterPausedRelaunch() async throws {
+        accountStore.token.value = "synthetic-account"
+        let start = Date()
+        let clock = (wall: Locked(start), elapsed: Locked(0.0))
+        let (first, _) = model([.init(status: 200, json: #"{"user":\#(user)}"#), grantReply], clock: clock)
+        await first.launch()
+        await first.prepareToQuit()
+        clock.wall.value = start.addingTimeInterval(-3600)
+        let (next, runtime) = model([.init(status: 204, json: "")], clock: clock)
+        await next.launch()
+        #expect(next.hostedPaused && next.canSignOut)
+        #expect(accountStore.token.value == "synthetic-account")
+        #expect(runtime.fakeHelper.starts.value.isEmpty)
+        #expect(serverClockReports() == [true])
+        #expect(StubURLProtocol.requests(host: host).isEmpty)
+        await next.signOut()
+        #expect(!next.hostedPaused && !next.canSignOut)
+        #expect(localStore.token.value == nil)
+        #expect(accountStore.token.value == nil)
+        #expect(owner.calls.map(\.operation) == [.signOutOwner])
+    }
+
+    private func serverClockReports() -> [Bool] {
+        StubURLProtocol.requests(host: "127.0.0.1").filter { $0.url?.path == "/v1/owner/session/clock" }
+            .compactMap { request in
+                guard let body = request.body else { return nil }
+                return (try? JSONDecoder().decode([String: Bool].self, from: body))?["paused"]
+            }
     }
 }
