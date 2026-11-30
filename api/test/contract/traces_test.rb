@@ -230,6 +230,8 @@ class TracesTest < Minitest::Test
       return true if rows.any? { |row| row["from"].nil? && row["events"].include?(type) }
 
       case type
+      when "seat.run_restart_reset"
+        rows.any? { |row| row["from"].nil? && row["conditional_events"].any? { |entry| entry["event"] == type } }
       when "hold.opened" then rows.any? { |row| row["holds_opened"].include?(event["payload"]["reason"]) }
       when "hold.closed" then rows.any? { |row| row["holds_closed"].include?(event["payload"]["reason"]) }
       when "inbox.opened", "inbox.resolved" then rows.any? { |row| row["side_events"].any? { |entry| entry["event"] == type } }
@@ -251,7 +253,7 @@ class TracesTest < Minitest::Test
         # count for the task its conditional events move (milestone 3 plan
         # HE-27: turning a seat off releases its Working task).
         taskless = own.reject { |event| event["task_id"] }.map { |event| event["type"] }
-        matched = own.group_by { |event| event["task_id"] }.map do |task, group|
+        matched = own.group_by { |event| event["task_id"] || restart_work(event, own)&.fetch("task_id") }.map do |task, group|
           match(index, command_names(command), task, task ? @state[task] : nil, group, target, task ? taskless : [])
         end
         unless matched.flatten.any? { |row| command_names(command).include?(row["command"]) }
@@ -276,6 +278,11 @@ class TracesTest < Minitest::Test
         return
       end
       events.each do |event|
+        work = restart_work(event, events)
+        if work
+          fail_state(index, "#{event["ref"]} counts work from another task") unless work["task_id"] == pending[:task]
+          next
+        end
         cause = @by_ref[event["cause_id"]]
         # L241, and milestone 4 plan RE-3: the check.finished or the
         # check.overridden that settled it.
@@ -286,6 +293,20 @@ class TracesTest < Minitest::Test
       end
       matched = match(index, pending[:names], pending[:task], pending[:from], events, pending[:task])
       fail_state(index, "no row of the pending #{pending[:names]} fits its completion") if matched.empty?
+    end
+
+    # A work-earned restart reset and any item it resolves belong to the
+    # row that wrote the work, though the seat and item events have no task.
+    def restart_work(event, group)
+      return if event["task_id"] || event["actor_kind"] != "seat"
+
+      cause = @by_ref[event["cause_id"]]
+      return unless group.include?(cause) && cause.values_at("actor_kind", "actor_id") == event.values_at("actor_kind", "actor_id")
+
+      if event["type"] == "seat.run_restart_reset" || (event["type"] == "inbox.resolved" &&
+          group.any? { |other| other["type"] == "seat.run_restart_reset" && other["cause_id"] == event["cause_id"] })
+        cause
+      end
     end
 
     def check_blocking(command, index, target, holds_before)

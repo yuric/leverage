@@ -233,21 +233,21 @@ module Leverage
       Array(grants).each do |grant|
         findings.concat(named(label, [ "grant_action_lease" ], grant, states))
       end
-      findings + comment_metadata + restart_findings(group.events)
+      findings + comment_metadata + restart_findings(group.events, row)
     end
 
-    def restart_findings(events)
+    def restart_findings(events, row)
       events.filter_map do |event|
         next unless RESTART_EVENTS.include?(event.type)
 
         unless event.subject_kind == "seat" && event.subject_id == event.payload["seat_id"] &&
-            event.task_id.nil? && event.round.nil? && event.project_id.nil? && restart_linked?(events, event)
-          "seq #{event.seq}: #{event.type} has unexpected seat, helper request or Needs you metadata"
+            event.task_id.nil? && event.round.nil? && event.project_id.nil? && restart_linked?(events, event, row)
+          "seq #{event.seq}: #{event.type} has unexpected seat, helper request, Needs you or completed work metadata"
         end
       end
     end
 
-    def restart_linked?(events, event)
+    def restart_linked?(events, event, row)
       case event.type
       when "seat.run_restart_queued"
         request_id = event.payload["helper_request_id"]
@@ -260,9 +260,23 @@ module Leverage
           opened.type == "inbox.opened" && opened.subject_id == event.payload["inbox_item_id"] &&
             opened.payload["kind"] == SeatRestarts::ITEM && opened.cause_id == event.id
         end
-      else
-        true
+      when "seat.run_restart_reset"
+        restart_reset_linked?(events, event, row)
       end
+    end
+
+    def restart_reset_linked?(events, event, row)
+      return false unless event.command_id && event.actor_id
+      if event.actor_kind == "owner"
+        return event.cause_id.nil? && (!row || (row.command == "start_seat" && row.caller_id == event.actor_id))
+      end
+      return false unless event.actor_kind == "seat" && event.actor_id == event.subject_id
+
+      work = events.find { |other| other.id == event.cause_id && other.seq < event.seq }
+      return false unless work && work.actor_kind == "seat" && work.actor_id == event.subject_id
+      return false if work.type == "review.failed" && work.payload["failed_rule_check_id"]
+
+      row ? SeatRestarts::COMPLETED_WORK[row.command] == work.type : SeatRestarts::COMPLETED_WORK.value?(work.type)
     end
 
     def comment_findings(events, row, label)
@@ -346,7 +360,11 @@ module Leverage
         end
       end
       names.filter_map { |name| RUN_AS[name] && [ name, RUN_AS[name] ] }.each do |own, other|
-        mine, theirs = events.partition { |event| event.type.start_with?(*OWN_ONLY) }
+        finished = events.find { |event| event.type == "job.finished" }
+        mine, theirs = events.partition do |event|
+          event.type.start_with?(*OWN_ONLY) ||
+            (finished && event.cause_id == finished.id && %w[seat.run_restart_reset inbox.resolved].include?(event.type))
+        end
         next if theirs.empty?
 
         problems << match(own, mine, states) + match(other, theirs, states)
@@ -392,7 +410,7 @@ module Leverage
     # review.lease_expired is that timer's side event (SM-42), and a
     # command applies no workspace timer.
     def workspace_timer(events)
-      return "agent_restart" if events.any? { |event| RESTART_EVENTS.include?(event.type) }
+      return "agent_restart" if events.any? { |event| event.type == "seat.run_restart_queued" }
       return INSTALL if events.any? { |event| event.type == "rule.created" || (event.type == "rule.reverted" && event.actor_kind == "app") }
       return INSTALL_IMAGINARIUM if events.any? { |event| event.type == "project.created" }
       return if events.any? { |event| TIMER_EVENTS.key?(event.type) }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "seat.run_restart_reset v1",
-  "description": "The automatic restart count returned to zero after a continuous run or the owner's Start.",
+  "description": "The automatic restart count returned to zero after accepted work from the seat's current run or the owner's Start. For accepted work, cause_id names the completed-work event.",
   "type": "object",
   "additionalProperties": false,
   "properties": {

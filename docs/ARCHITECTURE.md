@@ -449,11 +449,13 @@ adds the MCP server.
   The `agent_restart` workspace timer applies FR-048 and FR-049 through
   the transition function. `SeatRuns.placement` chooses the credential
   and any work to continue for the same `start_seat` helper request used
-  by Start. PostgreSQL keeps the seat's next due time and the request it
-  is waiting on. The log audit links the restart events to their helper
-  requests and Needs you items, and replay checks the count and item.
-  The roster read uses `RolePresence` to evaluate the last poll for
-  a seat that connects on its own (FR-050).
+  by Start. PostgreSQL keeps the seat's next due time, pending request
+  and current run's token issuance time. The transition rechecks the
+  authenticated token under the workspace lock for qualifying work and
+  records the reset alongside that work. The log audit checks the links
+  to completed work, helper requests and Needs you items. Replay checks
+  the count and item. The roster read uses `RolePresence` to evaluate
+  the last poll for a seat that connects on its own (FR-050).
 - **Owns:** the PostgreSQL database and the HTTP interface under `/v1`.
 - **Depends on:** PostgreSQL, and the gems in `api/Gemfile`. It depends on
   no other component.

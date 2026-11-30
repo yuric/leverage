@@ -153,9 +153,10 @@ come to Needs you as "Unconfirmed action".
 ### Restart an agent the app runs
 
 Agents shows whether Leverage will start an agent that stopped on its
-own. If it stops repeatedly, **Start** in Needs you starts a fresh run,
-and **Open Agents** opens the roster. The restart schedule and the ways
-the item closes are under [Restarting agents](PRD.md#restarting-agents).
+own. If it stops repeatedly, **Start** in Needs you requests a fresh run
+and restores the restart budget. **Open Agents** opens the roster. See
+[Restarting agents](PRD.md#restarting-agents) for the schedule and what
+clears the count during a run.
 To inspect an error locally, use the agent's run log under
 [Where things live](#where-things-live). App upgrades also schedule
 eligible errors already recorded in the database.

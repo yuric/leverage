@@ -1,8 +1,8 @@
 require "test_helper"
-require_relative "entries/accounts_support"
+require_relative "entries/jobs_support"
 
 class AgentRestartTest < ActiveSupport::TestCase
-  include AccountsSupport
+  include JobsSupport
 
   setup do
     use_scenario
@@ -46,19 +46,16 @@ class AgentRestartTest < ActiveSupport::TestCase
     assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: @setup_seq)
   end
 
-  test "five minutes of running restores the first delay, including a stop before the next sweep" do
-    assert_completed(stop)
-    force_due
-    sweep
-    started(starts.last)
-    @seat.update_columns(run_started_at: scenario.database_now - 295)
-    sweep
-    assert_equal 1, @seat.reload.run_restart_attempts
-
-    @seat.update_columns(run_started_at: scenario.database_now - 301)
-    assert_completed(stop)
-    assert_in_delta 60, @seat.reload.run_restart_due_at - scenario.database_now, 2
-    assert_equal 0, @seat.run_restart_attempts
+  test "three ten-minute runs without completed work exhaust the restart count" do
+    exhaust do |attempt|
+      @seat.update_columns(run_started_at: scenario.database_now - 600)
+      sweep unless attempt == 1 # Also cover a stop before the sweep sees the long run.
+      assert_equal attempt + 1, @seat.reload.run_restart_attempts
+    end
+    assert_equal 3, @seat.reload.run_restart_attempts
+    assert_empty reset_events
+    assert_empty Leverage::Replay.diff(scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: @setup_seq)
   end
 
   test "stopped, limited and signed-out runs do not enter the error restart path" do
@@ -72,12 +69,9 @@ class AgentRestartTest < ActiveSupport::TestCase
     assert_empty items
   end
 
-  test "a stable run that hits a limit before the next sweep resets the count and uses handoff" do
-    assert_completed(stop)
-    force_due
-    sweep
-    started(starts.sole)
-    @seat.update_columns(run_started_at: scenario.database_now - 301)
+  test "an idle run that hits a limit uses handoff and preserves the count" do
+    restart
+    @seat.update_columns(run_started_at: scenario.database_now - 600)
     task = scenario.task(state: "working", builder: @seat)
     at = scenario.database_now
 
@@ -85,7 +79,7 @@ class AgentRestartTest < ActiveSupport::TestCase
       "seat_id" => @seat.id, "task_id" => task.id, "window" => "five_hour",
       "observed_at" => at.iso8601, "reset_at" => (at + 600).iso8601 }))
 
-    assert_equal [ 0, "limit", nil ], @seat.reload.attributes.values_at("run_restart_attempts", "run_stop_reason", "run_restart_due_at")
+    assert_equal [ 1, "limit", nil ], @seat.reload.attributes.values_at("run_restart_attempts", "run_stop_reason", "run_restart_due_at")
     assert_equal 1, restart_events.size
     assert Hold.exists?(task_id: task.id, reason: "credential_limit", closed_at: nil)
   end
@@ -127,20 +121,134 @@ class AgentRestartTest < ActiveSupport::TestCase
       exhaust
       assert_completed(owner_command(command, params.merge("id" => @seat.id)))
       assert_equal "resolved", items.sole.state, command
+      assert_equal(command == "start_seat" ? 0 : 3, @seat.reload.run_restart_attempts, command)
     end
   end
 
-  test "a run started by another path resolves the item as soon as it stays up" do
+  test "a run started by another path resolves the item when it passes a criterion" do
     exhaust
-    started
-    @seat.update_columns(run_started_at: scenario.database_now - 295)
+    started(queue_request("start_seat", seat: @seat))
+    @seat.update_columns(run_started_at: scenario.database_now - 600)
     sweep
     assert_equal "open", item.state
 
-    @seat.update_columns(run_started_at: scenario.database_now - 301)
-    sweep
+    task = building
+    check_reset("criterion.passed") { pass_criterion(task) }
     assert_equal "resolved", items.sole.state
-    assert_equal 0, @seat.reload.run_restart_attempts
+  end
+
+  test "a completed criterion resets the count even before the helper reports the launch" do
+    request = restart(report_started: false)
+    task = building
+    check_reset("criterion.passed") { pass_criterion(task) }
+    started(request, issue_token: false)
+    assert_completed(stop)
+    assert_in_delta 60, @seat.reload.run_restart_due_at - scenario.database_now, 2
+  end
+
+  test "an accepted submission resets the count" do
+    started
+    task = building
+    assert_completed(pass_criterion(task))
+    restart
+
+    check_reset("task.submitted") { submit(task) }
+    assert_completed(stop)
+    assert_in_delta 60, @seat.reload.run_restart_due_at - scenario.database_now, 2
+  end
+
+  test "a gated submission resets the count only if the same run requested it" do
+    [ false, true ].each do |replaced|
+      @seat = running_seat
+      started
+      task = building
+      assert_completed(pass_criterion(task))
+      restart
+      rule = model_rule(hook: "task.before_submit")
+      acknowledge(task)
+      assert_equal :pending, submit(task).outcome
+      assert_equal 1, @seat.reload.run_restart_attempts
+      check = RuleCheck.find_by!(task_id: task.id, rule_id: rule.id)
+      if replaced
+        assert_completed(stop)
+        force_due
+        sweep
+        started(starts.last)
+      end
+
+      checker = own_seat(role: "orchestrator")
+      job = job_of(check)
+      assert_completed(claim_job(checker))
+      assert_completed(submit_result(checker, job, { "result" => "passed", "reason" => "The submission meets the rule." }))
+
+      assert_equal "in_review", task.reload.state
+      assert_equal(replaced ? 2 : 0, @seat.reload.run_restart_attempts)
+      assert_equal(replaced ? 0 : 1, reset_events.where(subject_id: @seat.id).count)
+      assert_empty Leverage::Replay.diff(scenario.workspace_id)
+      assert_completed(owner_command("disable_rule", { "id" => rule.id }))
+    end
+  end
+
+  %w[passed failed].each do |verdict|
+    test "a #{verdict} verdict resets the reviewer's count" do
+      @seat = running_seat(role: "reviewer")
+      restart
+      task = scenario.task(state: "in_review")
+      review = scenario.review(task, reviewer: @seat)
+      assert_completed(seat_command(@seat, "acknowledge_review_briefing",
+        { "id" => review.id, "briefing_hash" => Leverage::Briefing.hash_for(task, seat: @seat, review: review) }))
+      criteria = verdict == "failed" ? [ Criterion.find_by!(task_id: task.id, kind: "build").id ] : []
+
+      check_reset("review.#{verdict}") do
+        seat_command(@seat, verdict == "passed" ? "pass_review" : "fail_review",
+          { "id" => review.id, "verdict" => verdict, "failed_criteria" => criteria, "notes" => "Sample verdict.",
+            "tokens" => 0, "spend" => 0 })
+      end
+    end
+  end
+
+  test "an accepted job result resets the seat that finished it, including a question passed on" do
+    @seat = running_seat(role: "orchestrator")
+    restart
+    task = scenario.task(state: "working")
+    question = scenario.question(task)
+    job = scenario.job(kind: "question", task: task, target: question, state: "claimed", seat: @seat)
+
+    check_reset("job.finished") do
+      submit_result(@seat, job, { "outcome" => "passed_on", "answer" => nil, "basis" => nil }, tokens: 0)
+    end
+  end
+
+  test "a finished contract draft keeps the reset with the job in the log audit" do
+    @seat = running_seat(role: "planner")
+    restart
+    task = scenario.task(state: "backlog")
+    job = scenario.job(kind: "contract_draft", task: task, state: "claimed", seat: @seat)
+
+    check_reset("job.finished") { submit_result(@seat, job, contract_body, tokens: 0) }
+    assert_equal "ready", task.reload.state
+  end
+
+  test "a reported outward action completion resets the count" do
+    restart
+    task = scenario.finishing_task(builder: @seat, actions: [ { kind: "send", description: "Send the sample.", state: "started" } ])
+    acknowledge(task)
+    action = Action.find_by!(task_id: task.id)
+
+    check_reset("action.reported_done") { seat_command(@seat, "report_action_done", { "id" => task.id, "aid" => action.id }) }
+  end
+
+  test "asking a blocking question and releasing the task do not reset the count" do
+    restart
+    @seat.update_columns(run_started_at: scenario.database_now - 600)
+    task = building
+
+    assert_completed(seat_command(@seat, "ask_question", { "id" => task.id, "text" => "Which sample?",
+      "assumption" => "Use the first sample.", "blocking" => true }))
+    assert_equal 1, @seat.reload.run_restart_attempts
+    assert_completed(seat_command(@seat, "release", { "id" => task.id, "reason" => "unable_to_continue" }))
+    assert_equal 1, @seat.reload.run_restart_attempts
+    assert_empty reset_events
   end
 
   test "an automatic launch that never starts a process uses the same retry budget" do
@@ -210,7 +318,9 @@ class AgentRestartTest < ActiveSupport::TestCase
   end
 
   test "an error on the third retry opens the item even if the agent was since paused" do
-    exhaust { assert_completed(owner_command("pause_seat", { "id" => @seat.id })) }
+    exhaust do |attempt|
+      assert_completed(owner_command("pause_seat", { "id" => @seat.id })) if attempt == 2
+    end
     assert_equal "open", item.state
   end
 
@@ -239,6 +349,29 @@ class AgentRestartTest < ActiveSupport::TestCase
     assert(diff.any? { |line| line.include?("run_restart_attempts: the log says 1, the table says 2") }, diff.join("\n"))
   end
 
+  test "audit flags a reset linked to evidence attachment instead of the completed work" do
+    restart
+    task = building
+    before = scenario.workspace.reload.last_seq
+    reset = Leverage::SeatRestarts.method(:reset)
+    wrong_cause = lambda do |ctx, seat, **options|
+      reset.call(ctx, seat, **options.merge(cause_id: ctx.events.last.id))
+    end
+    answering(Leverage::SeatRestarts, :reset, wrong_cause) { assert_completed(pass_criterion(task)) }
+
+    findings = Leverage::LogAudit.call(scenario.workspace_id, after_seq: before)
+    assert(findings.any? { |line| line.include?("seat.run_restart_reset has unexpected") }, findings.join("\n"))
+  end
+
+  test "replay detects a stale attempt count after completed work reset it" do
+    restart
+    task = building
+    check_reset("criterion.passed") { pass_criterion(task) }
+    @seat.update_columns(run_restart_attempts: 1)
+
+    assert_includes Leverage::Replay.diff(scenario.workspace_id), "seats #{@seat.id}: the table has a row the log does not make"
+  end
+
   private
 
   def stop(reason = "error")
@@ -246,8 +379,8 @@ class AgentRestartTest < ActiveSupport::TestCase
       "observed_at" => scenario.database_now.iso8601, "stop_reason" => reason })
   end
 
-  def started(request = nil)
-    if request
+  def started(request = nil, issue_token: true)
+    if request && issue_token
       assert_completed(helper_command("issue_seat_token", { "id" => request.id }))
     end
     assert_completed(helper_command("report_run_started", { "id" => @seat.id, "credential_id" => @seat.credential_id,
@@ -263,15 +396,61 @@ class AgentRestartTest < ActiveSupport::TestCase
       force_due
       sweep
       started(starts.last)
-      yield if attempt == 2 && block_given?
+      yield attempt if block_given?
       assert_completed(stop)
     end
     assert_equal "open", item.state
   end
 
+  def restart(report_started: true)
+    assert_completed(stop)
+    force_due
+    sweep
+    request = starts.last
+    if report_started
+      started(request)
+    else
+      assert_completed(helper_command("issue_seat_token", { "id" => request.id }))
+    end
+    assert_equal 1, @seat.reload.run_restart_attempts
+    request
+  end
+
+  def building
+    scenario.task(state: "working", builder: @seat).tap { |task| acknowledge(task) }
+  end
+
+  def acknowledge(task)
+    assert_completed(seat_command(@seat, "acknowledge_briefing",
+      { "id" => task.id, "briefing_hash" => Leverage::Briefing.hash_for(task, seat: @seat) }))
+  end
+
+  def pass_criterion(task)
+    criterion = Criterion.find_by!(task_id: task.id, kind: "build")
+    seat_command(@seat, "pass_criterion",
+      { "id" => task.id, "cid" => criterion.id, "evidence" => { "kind" => "note", "value" => "The sample is complete." } })
+  end
+
+  def submit(task)
+    seat_command(@seat, "submit", { "id" => task.id, "handoff_note" => "Sample complete.", "work_reference" => nil })
+  end
+
+  def check_reset(type)
+    before = scenario.workspace.reload.last_seq
+    written = events_written { assert_completed(yield) }
+    work = written.find { |event| event.type == type }
+    assert work, "expected #{type}"
+    reset = reset_events.sole
+    assert_equal [ work.id, work.command_id, @seat.id, @seat.id ], [ reset.cause_id, reset.command_id, reset.actor_id, reset.subject_id ]
+    assert_equal 0, @seat.reload.run_restart_attempts
+    assert_empty Leverage::Replay.diff(scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: before)
+  end
+
   def force_due = @seat.update_columns(run_restart_due_at: scenario.database_now - 1)
   def sweep = Leverage::Sweep.sweep_workspace(scenario.workspace_id)
   def restart_events = Event.where(workspace_id: scenario.workspace_id, type: "seat.run_restart_queued").order(:seq).to_a
+  def reset_events = Event.where(workspace_id: scenario.workspace_id, type: "seat.run_restart_reset")
   def starts = HelperRequest.where(workspace_id: scenario.workspace_id, seat_id: @seat.id, kind: "start_seat").order(:requested_at)
   def items = InboxItem.where(workspace_id: scenario.workspace_id, kind: "agent_restart_failed", about_id: @seat.id)
   def item = items.where(state: "open").sole

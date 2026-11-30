@@ -221,13 +221,13 @@
       "prd_item": "Agent stopped repeatedly",
       "about": "seat",
       "hold_reason": null,
-      "prd_choices": "Start, or Open Agents. It also closes when the agent stays running for five minutes or when the owner stops, turns off or removes the agent.",
+      "prd_choices": "Start, or Open Agents. It also closes when the agent completes work that resets its restart count (FR-048), or when the owner stops, turns off or removes the agent.",
       "choices": [
         {"choice": "start", "operation_id": "start_seat", "when": null},
         {"choice": "open_agents", "operation_id": null, "when": null}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
-      "closes": "When the agent stays running for five minutes or the owner stops, turns off, removes or starts the agent. Start resolves with choice start. Open Agents opens the roster and leaves the item open."
+      "closes": "When completed work resets the seat’s restart count (FR-048), or the owner stops, turns off, removes or starts the agent. The completed-work event is the cause of the resolution. Start resolves with choice start. Open Agents opens the roster and leaves the item open."
     }
   ]
 }

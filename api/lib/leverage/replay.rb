@@ -22,6 +22,9 @@ module Leverage
   #                 project.created's imaginarium; none reads as false)
   #   task_steps    every row
   #
+  # Restart attempts come from the seat's queued and reset events. A work
+  # event names the cause of a reset, and only the reset changes the count.
+  #
   # Holder rules (L781, DB-43): set by task.claimed, and by any event whose
   # payload names lease_seat_id (a failed review's fresh lease, Offer task
   # again); cleared by task.submitted, task.released, task.lease_expired,

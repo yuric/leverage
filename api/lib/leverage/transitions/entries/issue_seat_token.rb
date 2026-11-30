@@ -33,8 +33,8 @@ module Leverage
           causes.compact
         end
 
-        def perform(_ctx)
-          token = SeatRuns.issue_token(@seat, @helper_request)
+        def perform(ctx)
+          token = SeatRuns.issue_token(ctx, @seat, @helper_request)
           @result = { "helper_request_id" => @helper_request.id, "seat_id" => @seat.id }
           @once = { "seat_token" => token }
         end

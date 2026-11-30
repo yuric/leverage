@@ -2964,11 +2964,18 @@ skeleton's pull request description, as rule AR-004 asks.
 
 25. **Automatic agent restarts and roster presence.**
 
-    - **Recovery.** Count five continuous minutes after the helper reports
-      the run started. That gives idle agents a way to recover. The
-      owner's Start gives a fresh attempt budget. **Alternative.** Wait
-      for a passed criterion, submission, verdict or finished job before
-      resetting after a start, and preserve the budget on manual Start.
+    - **Recovery.** The owner chose completed work from the current run
+      or Start to reset the budget. See [FR-048](PRD.md#restarting-agents).
+      The server uses the existing run marker from token issuance to
+      identify the request's run when a gate completes later. A job
+      result that deliberately passes a question on counts as the
+      orchestrator's completed job. **Alternative.** Count only jobs
+      that settle the question, and use the helper's launch report as
+      the run boundary, leaving earlier work uncredited.
+    - **Concurrent handover.** Recheck the authenticated token under the
+      workspace lock on commands that can reset the budget. **Alternative.**
+      Use the token check at request arrival, which can precede issuance
+      of a replacement token.
     - **Failed launch.** Treat a failed automatic `start_seat` request
       like an error stop, so a helper that cannot launch the runner still
       leads to Needs you. **Alternative.** Count only runs that launched
@@ -2991,9 +2998,12 @@ skeleton's pull request description, as rule AR-004 asks.
       the existing cutoff, and make Open Agents a navigation choice in
       the contract. **Alternative.** Duplicate the cutoff in the app or
       make the roster link a separate UI affordance outside the choices.
-    - **Replay.** Replay the count and restart items. The operational
-      start time and deadline live with the seat. **Alternative.** Add
-      events for every process start and stop and replay the deadlines.
+    - **Replay.** Replay the count and restart items from the seat events.
+      A work-earned reset links directly to the recorded completion, so
+      replay can apply the explicit reset. The run's operational markers
+      and restart deadline live with the seat. **Alternative.** Add
+      process start and stop events so replay can infer resets from the
+      work and run events.
     - **Eligibility after queuing.** Check eligibility again before the
       helper gets the token. If a pause or credential hold intervenes,
       the request can fail before the process launches. The queued

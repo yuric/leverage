@@ -7,7 +7,7 @@ module Leverage
       # (IN-17), and a review the seat holds is released (review.released,
       # as the app with the helper's key), so another reviewer can claim it.
       # A builder's task keeps its lease until the lease ends (L121). No
-      # event of its own unless error recovery resets or runs out. A removed
+      # event of its own unless error recovery runs out. A removed
       # seat is reported on too: that is when a
       # review it kept is released (IN-40). An unknown seat is 404; a seat
       # that connects on its own has no run the app stops: invalid_state.

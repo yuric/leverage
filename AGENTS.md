@@ -12,8 +12,9 @@ Done. A run that meets a provider limit or sign-out continues on the
 next eligible account or waits. An app-run builder can ask a blocking
 question when its tool cannot finish a criterion, as described under
 [Clients](docs/PRD.md#clients). The sweep restarts app-run agents that
-stop with an error, and Needs you opens when they stop repeatedly. The
-roster shows current connection and restart status. See
+stop with an error, and Needs you opens when they stop repeatedly. Work
+completed in the current run or the owner’s Start can reset the budget.
+The roster shows current connection and restart status. See
 [Restarting agents](docs/PRD.md#restarting-agents). The database is backed
 up daily, with a tested restore. All seven shipped rules act. A new
 installation opens the setup assistant, and the setup checklist with its

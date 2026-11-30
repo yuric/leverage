@@ -127,15 +127,17 @@ module Leverage
     # (IN-11, IN-17, PK-7): its digest replaces the seat's, which ends the
     # previous token, and the seat's run is on the start's credential from
     # now (HD-3). Returns the token, which is shown once and never stored.
-    def issue_token(seat, start)
+    def issue_token(ctx, seat, start)
       token = Tokens.issue(:seat)
-      seat.update!(token_hash: Tokens.digest(token), run_credential_id: start.credential_id || seat.credential_id)
+      seat.update!(token_hash: Tokens.digest(token), run_credential_id: start.credential_id || seat.credential_id,
+        run_started_at: ctx.at)
       token
     end
 
-    # The helper reported the seat's run started.
+    # The helper confirmed the launch. Work can arrive before this report,
+    # so the run begins for accounting when the helper gets its token.
     def run_started(ctx, seat)
-      seat.update!(run_state: "running", run_started_at: ctx.at, run_restart_due_at: nil, run_restart_request_id: nil)
+      seat.update!(run_state: "running", run_started_at: seat.run_started_at || ctx.at, run_restart_due_at: nil, run_restart_request_id: nil)
     end
 
     # The credential a run of the seat may report: the one its token was
@@ -227,7 +229,6 @@ module Leverage
     # Returns the events it wrote.
     def run_stopped(ctx, seat, reason: nil, start_failed: false, **actor)
       was_live = start_failed || seat.run_state == "running" || seat.run_credential_id.present?
-      SeatRestarts.stable(ctx, seat) if reason
       seat.update!(run_state: "stopped", token_hash: nil, run_credential_id: nil,
         run_stop_reason: reason || seat.run_stop_reason, run_started_at: nil, run_restart_request_id: nil)
       SeatRestarts.failed(ctx, seat) if was_live && reason == "error"

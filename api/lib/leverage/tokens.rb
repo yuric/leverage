@@ -33,6 +33,10 @@ module Leverage
       PREFIXES.key(token.to_s[0, 4])
     end
 
+    def current_seat_token?(seat_id, workspace_id:, token_hash:)
+      Seat.exists?(id: seat_id, workspace_id: workspace_id, token_hash: token_hash, removed_at: nil)
+    end
+
     # The caller a bearer token signs in, for the kind the call expects, or
     # nil: a missing, malformed, unknown or ended token, a removed seat, a
     # deleted session, or another kind's token.

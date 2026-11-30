@@ -54,6 +54,7 @@ class ApplicationController < ActionController::API
   ENGINE_ERRORS = {
     "Leverage::Idempotency::KeyReused" => KeyReused,
     "Leverage::Transitions::NotFound" => NotFound,
+    "Leverage::Transitions::Unauthenticated" => Unauthenticated,
     "Leverage::Transitions::Invalid" => Invalid,
     "Leverage::Http::RequestSchema::Malformed" => Malformed,
     "Leverage::Http::RequestSchema::Invalid" => Invalid,

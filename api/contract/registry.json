@@ -325,7 +325,7 @@
     "tasks.lease_due_at", "reviews.lease_due_at", "rule_check_attempts.queued_at",
     "rule_check_attempts.started_at", "jobs.queued_at", "jobs.claimed_at",
     "credentials.limited_until", "seats.last_polled_at", "commands.created_at",
-    "sweep_runs.ran_at", "seats.run_restart_due_at", "seats.run_started_at"
+    "sweep_runs.ran_at", "seats.run_restart_due_at"
   ],
   "policy_effects": {
     "review.assign": ["refused"],

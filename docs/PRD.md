@@ -93,25 +93,25 @@ Each forward move names the hook where rules run. A failed review loops back to 
 | Acknowledge briefing | Working, Finishing | Unchanged | Holder | None | `task.briefing_acknowledged` |
 | Acknowledge review briefing | In review | In review | Reviewer holding the review | None | `task.briefing_acknowledged` (the payload names the review) |
 | Start criterion (optional) | Working | Working | Builder | None | `criterion.started` |
-| Pass criterion | Working | Working | Builder | None | `criterion.passed`, `evidence.attached` |
-| Submit | Working | In review | Builder | `task.before_submit` | `task.submitted` |
+| Pass criterion | Working | Working | Builder | None | `criterion.passed`, `evidence.attached`, and `seat.run_restart_reset` when the completion resets the restart budget (FR-048) |
+| Submit | Working | In review | Builder | `task.before_submit` | `task.submitted`, and `seat.run_restart_reset` when the completion resets the restart budget (FR-048) |
 | Claim review | In review | In review | Reviewer seat | `review.assign` | `review.started` |
 | Release review, or review lease expiry | In review | In review, unassigned | Reviewer or the app | None | `review.released` or `review.lease_expired` |
-| Review fails | In review | Working, or Ready when the previous builder is not free | Reviewer | `review.failed` | `review.failed`, `criterion.reopened`, and `task.reassigned` if it escalates |
-| Review passes, no outward action | In review | Done | Reviewer | `task.before_done` | `review.passed`, `task.done` |
-| Review passes, with an outward action | In review | Finishing | Reviewer | `task.before_done` | `review.passed`, `action.requested` (one per action) |
+| Review fails | In review | Working, or Ready when the previous builder is not free | Reviewer | `review.failed` | `review.failed`, `criterion.reopened`, and `task.reassigned` if it escalates, and `seat.run_restart_reset` when the completion resets the restart budget (FR-048) |
+| Review passes, no outward action | In review | Done | Reviewer | `task.before_done` | `review.passed`, `task.done`, and `seat.run_restart_reset` when the completion resets the restart budget (FR-048) |
+| Review passes, with an outward action | In review | Finishing | Reviewer | `task.before_done` | `review.passed`, `action.requested` (one per action), and `seat.run_restart_reset` when the completion resets the restart budget (FR-048) |
 | Approve action | Finishing | Finishing | Owner, or the orchestrator through its approval job | None | `action.approved` |
 | Grant the action lease | Finishing, an approved action waits for a builder that now holds nothing | Finishing | The app, in the command that frees the builder | None | `action.lease_granted` |
 | Stop action | Finishing | Finishing, held with `action_stopped` | Owner or the orchestrator | None | `action.stopped`, `hold.opened` |
 | Waive action | Finishing, unless the action is waiting on owner approval | Finishing, or Done when it was the last open action | Owner | None | `action.waived`, and `task.done` when last |
 | Return for rework | Finishing, only while no action has been announced as started or reported done | Working, or Ready when the previous builder is not free | Owner | None | `task.returned_for_rework`, `criterion.reopened`, `action.withdrawn` for each action that goes back to contracted, `hold.closed` |
 | Start action | Finishing | Finishing | Builder | None | `action.started` |
-| Report action done | Finishing | Done, once every action is done or waived | Builder | None | `action.reported_done`, and `task.done` when last |
+| Report action done | Finishing | Done, once every action is done or waived | Builder | None | `action.reported_done`, and `task.done` when last, and `seat.run_restart_reset` when the completion resets the restart budget (FR-048) |
 | Mark action done | Finishing, held with `action_unconfirmed` | Finishing, or Done when it was the last open action | Owner | None | `action.marked_done`, `hold.closed`, and `task.done` when last |
 | Offer task again | Finishing, held with `action_unconfirmed` | Finishing | Owner | None | `hold.closed` |
 | Release, or lease expiry | Working, Finishing | Ready from Working. From Finishing, the task stays in Finishing, held with `action_unconfirmed` | Holder or the app | None | `task.released` or `task.lease_expired`, and from Finishing `hold.opened` and `inbox.opened` |
 | Hold and resume | Any | Unchanged | Owner or the app | None | `hold.opened`, `hold.closed` |
-| Report a limit or a sign-out | Working, Finishing, or In review while a reviewer holds the review | Unchanged | The helper, acting as the app | None | `credential.limit_reached` or `credential.signed_out`, with `seat.run_restart_reset` if the run reached the recovery threshold (FR-048). `credential.switched` follows when the work is handed off. When no candidate is available: `hold.opened`, with `inbox.opened` when the owner must act, or `review.released` for a review |
+| Report a limit or a sign-out | Working, Finishing, or In review while a reviewer holds the review | Unchanged | The helper, acting as the app | None | `credential.limit_reached` or `credential.signed_out`. `credential.switched` follows when the work is handed off. When no candidate is available: `hold.opened`, with `inbox.opened` when the owner must act, or `review.released` for a review |
 | Cancel | Any except Done | Cancelled | Owner | None | `task.cancelled` |
 | Write the shipped rules | None | Unchanged | The app | None | `rule.created`, and `rule.reverted` for a rule still at an earlier default |
 | Create the Imaginarium project | None | Unchanged | The app | None | `project.created` |
@@ -216,7 +216,7 @@ Every Needs you item has choices that work, or has none and says what closes it.
 | Orchestrator offline | Workspace | None | None. It closes on its own when a seat with the role polls again. |
 | A task an agent added needs its contract | Task | None | Complete the contract, ask a planner to draft it, or cancel. It closes when the task's contract changes, or when the task is cancelled. |
 | Agents have added 50 open tasks | Workspace | None | None. It closes on its own when fewer than 50 tasks that agents added are open. |
-| Agent stopped repeatedly | Seat | None | Start, or Open Agents. It also closes when the agent stays running for five minutes or when the owner stops, turns off or removes the agent. |
+| Agent stopped repeatedly | Seat | None | Start, or Open Agents. It also closes when the agent completes work that resets its restart count (FR-048), or when the owner stops, turns off or removes the agent. |
 
 ### Comments
 
@@ -765,14 +765,36 @@ When no candidate is available:
 
 | ID | Requirement |
 | --- | --- |
-| FR-048 | When a seat the app runs stops with `error`, the timer sweep queues up to three automatic starts using the normal credential and work placement. The delays are 1, 5 and 15 minutes from the preceding failure. A failed automatic launch counts as a failure. The seat must be wanted running, enabled, unpaused and still in the roster. The timer waits while the seat's task has a credential hold. The hold's close uses the usual Handoff path. A requested stop, a limit and a sign-out keep their usual behavior. An error already recorded when an installation upgrades gets its first delay from the upgrade. The count resets when a run stays running for five minutes after the helper reports the start or confirms the launch by its result, or when the owner chooses Start. |
+| FR-048 | When a seat the app runs stops with `error`, the timer sweep queues up to three automatic starts using the normal credential and work placement. The delays are 1, 5 and 15 minutes from the preceding failure. A failed automatic launch counts as a failure. The seat must be wanted running, enabled, unpaused and still in the roster. The timer waits while the seat's task has a credential hold. The hold's close uses the usual Handoff path. A requested stop, a limit and a sign-out keep their usual behavior. An error already recorded when an installation upgrades gets its first delay from the upgrade. The count resets immediately when Leverage records completed work from the same seat’s current run, as defined below, or when the owner chooses Start. |
 | FR-049 | If the third automatic start also fails, one Needs you item opens for the seat and automatic retries stop. The item names the agent, explains that it stopped repeatedly, and uses the standard macOS notification. Start requests another run and closes the item. Open Agents shows the roster and leaves the item open. The other closing paths are in Needs you choices. |
 | FR-050 | The roster shows “Not connected yet” for a seat that connects on its own and has never polled. It shows “Not connected” and the last-seen time once its last poll is 90 seconds old. Its connected copy applies only inside the same presence window the server uses. A seat the app runs that stopped with an error says it stopped and Leverage will start it again while it is due for retry, or that it needs the owner once the item is open. |
 
-The restart timer is `agent_restart`. Automatic starts, exhaustion, and
-resets write the corresponding seat events. The payloads identify the seat
-and, where applicable, the start request or Needs you item by id. The log
-audit checks those links and replay checks the attempt count and item.
+The workspace timer `agent_restart` queues delayed automatic starts.
+Automatic starts, exhaustion and resets write the corresponding seat
+events. The payloads identify the seat and, where applicable, the start
+request or Needs you item by id. The log audit checks those links and
+replay checks the attempt count and item.
+
+For FR-048, Leverage resets the restart budget when it records any of
+these accepted completions from an app-run seat’s current run.
+
+- The seat passes a criterion (`criterion.passed`) or submits a task
+  (`task.submitted`).
+- The seat gives its own review verdict (`review.passed` or
+  `review.failed`).
+- The seat finishes a job (`job.finished`), including a deliberate pass-on.
+- The seat reports an outward action done (`action.reported_done`).
+
+A gated submission or review pass qualifies when it completes if the
+seat requested it in its current run. A failed review generated by a
+gate does not qualify. Job errors, timeouts and withdrawals, time spent
+running, polls, heartbeats, claims, releases and questions asked do not
+reset the count. Stop, turning the seat off and Remove preserve the
+count.
+
+When the count is positive, the completion and `seat.run_restart_reset`
+have the same actor and command, and the reset and any `inbox.resolved`
+for Agent stopped repeatedly link to the work event through `cause_id`.
 
 ### What this adds to the contract
 
@@ -921,7 +943,7 @@ These tables are part of the shared contract, which is listed in full under Buil
 | `users` | The owner's sign-in | Workspace, sign-in identity |
 | `projects` | Projects | Name, goal, budget, spent, paused |
 | `brief_entries` | Each project's rules, decisions and lessons | Project, kind, text, author |
-| `seats` | Agents | Name, provider, model and effort (picked from the model catalog by the owner, or reported by a seat that connects on its own), role (builder, reviewer, planner, orchestrator or general), permissions (work, deliver, create), strength rank, credential (set for a seat the app runs, empty for a seat that connects on its own), enabled, paused, token hash, last polled, run state, wanted running, stop reason, automatic restart count, restart due time, and when the current run started |
+| `seats` | Agents | Name, provider, model and effort (picked from the model catalog by the owner, or reported by a seat that connects on its own), role (builder, reviewer, planner, orchestrator or general), permissions (work, deliver, create), strength rank, credential (set for a seat the app runs, empty for a seat that connects on its own), enabled, paused, token hash, last polled, run state, wanted running, stop reason, automatic restart count, restart due time, and when the current app-run seat token was issued |
 | `tasks` | Tasks | Project (empty for "no project"), title, details, state (one of eight), round, holder seat (the seat with the live builder lease or the provisional claim), builder seat (the seat that last claimed the task, kept through In review and Finishing), lease due time, lease time left while paused, minimum strength rank, contract version, budget cap, spent, work reference (free text naming a folder, a repository, a branch or a commit; never fetched by the server), priority, Imaginarium entry id and catalog version |
 | `criteria` | Acceptance criteria | Task, position, text, kind (build or review), state, passed at, passed by |
 | `evidence` | Proof for a criterion | Criterion, kind (link or note), `https` link or a note locating proof inside the work reference |
