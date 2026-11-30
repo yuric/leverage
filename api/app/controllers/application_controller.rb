@@ -35,6 +35,16 @@ class ApplicationController < ActionController::API
     def initialize(message = "Sign in with a valid bearer token") = super
   end
 
+  class AccountMismatch < TransportError
+    def self.status = 403
+    def self.code = "account_mismatch"
+  end
+
+  class ServiceUnavailable < TransportError
+    def self.status = 503
+    def self.code = "service_unavailable"
+  end
+
   class NotFound < TransportError
     def self.status = 404
     def self.code = "not_found"
@@ -52,6 +62,7 @@ class ApplicationController < ActionController::API
 
   # The engine's errors, by the transport error each one is.
   ENGINE_ERRORS = {
+    "Leverage::Tokens::WorkspaceLocked" => Unauthenticated,
     "Leverage::Idempotency::KeyReused" => KeyReused,
     "Leverage::Transitions::NotFound" => NotFound,
     "Leverage::Transitions::Invalid" => Invalid,
@@ -109,6 +120,7 @@ class ApplicationController < ActionController::API
   # Signs the call in with a token of the kind, or answers 401.
   def authenticate!(kind)
     @current_caller = Leverage::Tokens.find(bearer_token, kind: kind) || raise(Unauthenticated)
+    Leverage::Tokens.require_workspace!(@current_caller.workspace_id) unless kind == :owner
   end
 
   # A path id that is not a UUID names nothing: 404, not a database error.

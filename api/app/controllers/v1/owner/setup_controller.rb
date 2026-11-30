@@ -9,6 +9,8 @@ module V1
     class SetupController < ApplicationController
       include RunsCommands
 
+      before_action { raise NotFound, "Use hosted sign-in" if Leverage::HostedAccount::HOSTED }
+
       # GET /v1/owner/setup
       def show
         render json: Leverage::Reads::SetupState.call

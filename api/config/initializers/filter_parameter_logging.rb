@@ -4,7 +4,7 @@
 # Use this to limit dissemination of sensitive information.
 # See the ActiveSupport::ParameterFilter documentation for supported notations and behaviors.
 Rails.application.config.filter_parameters += [
-  :passw, :email, :secret, :token, :_key, :crypt, :salt, :certificate, :otp, :ssn, :cvv, :cvc,
+  :authorization, :passw, :email, :secret, :token, :_key, :crypt, :salt, :certificate, :otp, :ssn, :cvv, :cvc,
   /\A(?:name|plan)\z/
 ]
 
@@ -14,7 +14,7 @@ Rails.application.config.filter_parameters += [
 # one, and this catches a token sent where none belongs. The form is
 # Leverage::Tokens::FORM's, without the anchors; the constant is not
 # loaded this early.
-LEVERAGE_TOKEN_IN_TEXT = /lv[sho]_[A-Za-z0-9_-]{43}/
+LEVERAGE_TOKEN_IN_TEXT = /(?:lv[sho]|lwg)_[A-Za-z0-9_-]{43}/
 Rails.application.config.filter_parameters << lambda do |_key, value|
   value.gsub!(LEVERAGE_TOKEN_IN_TEXT, "[FILTERED]") if value.is_a?(String) && !value.frozen?
 end

@@ -103,6 +103,12 @@ class BackupRestoreTest < CommittingTestCase
   def committed_trace = TraceRunner.new("09-core-loop-no-rules", namespace: SecureRandom.uuid).run
 
   test "a dump of trace 09's log restores into a new database where the replay and the audit pass and the rows are the same" do
+    # A hosted workspace keeps its owner across a restore, but a stolen
+    # dump must not revive a local bearer signed out after the backup.
+    bound_owner = scenario.owner
+    bound_owner.update!(hosted_account_id: SecureRandom.uuid)
+    previous = scenario.owner_session(bound_owner)
+    previous.update!(expires_at: 7.days.from_now)
     runner = committed_trace
     assert_empty runner.failures, runner.failures.join("\n")
     workspace_id = runner.workspace_id
@@ -125,6 +131,8 @@ class BackupRestoreTest < CommittingTestCase
     refute_empty live_triggers["tasks"]
     assert(before.none? { |row| row["xact_id"] == "0" }, "the log's own rows name the transactions that wrote them")
     on_database(@scratch) do
+      assert_equal bound_owner.hosted_account_id, User.find(bound_owner.id).hosted_account_id
+      refute Session.exists?(previous.id), "hosted access requires fresh sign-in after restore"
       assert_equal without_xact_id(before), without_xact_id(events_of(workspace_id))
       assert_equal without_xact_id(walked), without_xact_id(events_of(walk.workspace_id))
       # A transaction id means nothing outside the cluster that issued it,
@@ -182,17 +190,17 @@ class BackupRestoreTest < CommittingTestCase
     changed
   end
 
-  # The newest migrations, taken back by hand. The newest rebuilds stored
-  # steps (Leverage::StepRepair) and changes no table's shape, so only its
-  # row in schema_migrations goes. The one before it is the newest that
-  # changes a table: its columns, its check and its row go. The replay
-  # test reads one of the columns.
-  NEWEST_MIGRATION = "20261125190000".freeze
-  NEWEST_SHAPE_MIGRATION = "20261125000100".freeze
+  # Build a genuine pre-Imaginarium-source dump, before step repair and
+  # before the hosted owner binding. Restoring it exercises all three upgrades.
+  NEWEST_MIGRATION = "20261129210000".freeze
+  STEP_REPAIR_MIGRATION = "20261125190000".freeze
+  IMAGINARIUM_MIGRATION = "20261125000100".freeze
   BEFORE_NEWEST_MIGRATION = <<~SQL.freeze
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
-    DELETE FROM schema_migrations WHERE version IN ('#{NEWEST_MIGRATION}', '#{NEWEST_SHAPE_MIGRATION}');
+    ALTER TABLE users DROP COLUMN hosted_account_id;
+    ALTER TABLE sessions DROP COLUMN expires_at;
+    DELETE FROM schema_migrations WHERE version IN ('#{NEWEST_MIGRATION}', '#{STEP_REPAIR_MIGRATION}', '#{IMAGINARIUM_MIGRATION}');
   SQL
 
   def migration_versions
@@ -204,7 +212,7 @@ class BackupRestoreTest < CommittingTestCase
   # made before the newest of them could be restored.
   test "a dump made before the newest migration is migrated in the staging database and passes the replay test" do
     assert_equal NEWEST_MIGRATION, migration_versions.max, "name the newest migration here, and how to take it back"
-    assert_equal NEWEST_MIGRATION, Leverage::StepRepair::MIGRATION, "the newest migration is the step repair"
+    assert_equal STEP_REPAIR_MIGRATION, Leverage::StepRepair::MIGRATION
     walk = Walk.new(seed: 606).run
     walked = events_of(walk.workspace_id)
     run = B.run!(folder: @folder, keep: 14)
@@ -217,7 +225,9 @@ class BackupRestoreTest < CommittingTestCase
     assert_match(/workspace #{walk.workspace_id}: #{walked.size} events, replay ok, audit ok/, out)
     on_database(@scratch) do
       assert_includes migration_versions, NEWEST_MIGRATION
-      assert_includes migration_versions, NEWEST_SHAPE_MIGRATION
+      assert_includes migration_versions, STEP_REPAIR_MIGRATION
+      assert_includes migration_versions, IMAGINARIUM_MIGRATION
+      assert_includes ActiveRecord::Base.lease_connection.columns("users").map(&:name), "hosted_account_id"
       assert_includes ActiveRecord::Base.lease_connection.columns("tasks").map(&:name), "imaginarium_entry_id"
       assert_equal without_xact_id(walked), without_xact_id(events_of(walk.workspace_id))
       assert privilege?("tasks", "UPDATE"), "the grants follow the migrations"

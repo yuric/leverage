@@ -209,6 +209,8 @@ module Leverage
       connected_to(staging) do
         load_tasks
         migrate!
+        # Keep the owner binding but never resurrect a signed-out hosted bearer.
+        Session.where.not(expires_at: nil).delete_all
         DbGrants.apply(ActiveRecord::Base.lease_connection)
         StepRepair.call unless StepRepair.migrated?
         verify!(workspace_id)

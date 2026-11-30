@@ -71,9 +71,9 @@ environment.
 
 ## Shared account infrastructure
 
-The hosted Rails service in `accounts/` owns the Leverage account database.
+The [hosted Rails account service](../accounts/README.md) owns the Leverage account database.
 Both marketing hostnames link to the same HTTPS signup form. Web sessions
-use host-only cookies; the Mac app uses a separately revocable bearer token.
+use host-only cookies. The Mac app uses a separately revocable bearer token.
 The workspace API and its database run locally on each Mac. See
 [ADR 0020](adr/0020-hosted-leverage-accounts.md) and the
 [first public release requirements](first-public-release.md).
