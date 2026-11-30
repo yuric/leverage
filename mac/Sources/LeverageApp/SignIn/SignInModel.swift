@@ -13,13 +13,13 @@ import Observation
 @MainActor
 @Observable
 final class SignInModel {
-    enum Mode: Equatable, Sendable { case create, signIn, hosted }
+    enum Mode: Equatable, Sendable { case create, signIn, hosted, localPassword }
 
     enum State: Equatable, Sendable {
         case idle
         case busy
         case signedIn
-        case failed(SignInCopy)
+        case failed(SignInCopy, retryAfter: Int? = nil)
     }
 
     private(set) var mode: Mode
@@ -27,10 +27,12 @@ final class SignInModel {
 
     var email = "" { didSet { if email != oldValue { forgetKey() } } }
     var password = "" { didSet { if password != oldValue { forgetKey() } } }
+    var localPassword = ""
 
     private enum Backend {
         case local(any OwnerAPI)
-        case hosted(@MainActor (SignInRequest) async throws -> String)
+        case hosted(signIn: @MainActor (SignInRequest) async throws -> String,
+                    adopt: @MainActor (String) async throws -> String)
     }
 
     @ObservationIgnored private let backend: Backend
@@ -47,19 +49,42 @@ final class SignInModel {
     }
 
     init(hosted: @escaping @MainActor (SignInRequest) async throws -> String,
+         adopt: @escaping @MainActor (String) async throws -> String,
          onSignedIn: @escaping @MainActor (String) -> Void) {
         self.mode = .hosted
-        self.backend = .hosted(hosted)
+        self.backend = .hosted(signIn: hosted, adopt: adopt)
         self.onSignedIn = onSignedIn
     }
 
-    func reportFailure(_ error: any Error) { state = .failed(failureLine(for: error)) }
+    func reportFailure(_ error: any Error) {
+        if error as? HostedSessionError == .localPasswordRequired {
+            let retry = mode == .localPassword
+            mode = .localPassword
+            password = ""
+            localPassword = ""
+            state = retry ? .failed(.localPasswordTryAgain) : .idle
+        } else if case .localPasswordRateLimited(let retryAfter) = error as? HostedSessionError {
+            state = .failed(.localPasswordRateLimited, retryAfter: retryAfter)
+        } else {
+            if mode == .localPassword, error as? HostedSessionError == .rejected {
+                useAnotherAccount()
+            }
+            state = .failed(failureLine(for: error))
+        }
+    }
+
+    func useAnotherAccount() {
+        mode = .hosted
+        localPassword = ""
+        state = .idle
+    }
 
     private var trimmedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Whether the button is on.
     var canSubmit: Bool {
         guard state != .busy, state != .signedIn else { return false }
+        if mode == .localPassword { return !localPassword.isEmpty }
         guard trimmedEmail.contains("@"), trimmedEmail.count >= 3, !password.isEmpty else { return false }
         return mode != .create || password.count >= Self.minimumNewPasswordLength
     }
@@ -68,7 +93,11 @@ final class SignInModel {
 
     /// The line to show under the fields, if any.
     var failure: SignInCopy? {
-        if case .failed(let copy) = state { copy } else { nil }
+        if case .failed(let copy, _) = state { copy } else { nil }
+    }
+
+    var failureText: String? {
+        if case .failed(_, let retryAfter?) = state { SignInCopy.localPasswordWait(seconds: retryAfter) } else { failure?.text }
     }
 
     private func forgetKey() { pendingKey = nil }
@@ -77,6 +106,18 @@ final class SignInModel {
     func submit() async {
         guard canSubmit else { return }
         state = .busy
+        if mode == .localPassword, case .hosted(_, let adopt) = backend {
+            let proof = localPassword
+            localPassword = ""
+            do {
+                let token = try await adopt(proof)
+                state = .signedIn
+                onSignedIn(token)
+            } catch {
+                reportFailure(error)
+            }
+            return
+        }
         let key = pendingKey ?? IdempotencyKey()
         pendingKey = key
         let request = SignInRequest(emailAddress: trimmedEmail, password: password)
@@ -98,7 +139,7 @@ final class SignInModel {
                 }
             }
         } catch {
-            state = .failed(failureLine(for: error))
+            reportFailure(error)
         }
     }
 
@@ -106,7 +147,7 @@ final class SignInModel {
     private func send(_ request: SignInRequest, key: IdempotencyKey) async throws -> String? {
         let outcome: CommandOutcome<OwnerSessionAnswer>
         switch backend {
-        case .hosted(let signIn): return try await signIn(request)
+        case .hosted(let signIn, _): return try await signIn(request)
         case .local(let api):
             outcome = mode == .create
                 ? try await api.createOwner(request, key: key)
@@ -124,6 +165,10 @@ final class SignInModel {
             switch error.code {
             case .accountMismatch: return .wrongOwner
             case .serviceUnavailable: return .accountsUnavailable
+            case .workspaceLocked: return .onlineRequired
+            case .localPasswordRequired: return .localPasswordTryAgain
+            case .localPasswordRateLimited: return .localPasswordRateLimited
+            case .deviceSessionExpired: return .onlineRequired
             case .unauthenticated: return .wrongDetails
             case .notFound:
                 if mode == .create {
@@ -139,7 +184,7 @@ final class SignInModel {
         case HostedSessionError.wrongOwner: return .wrongOwner
         case HostedSessionError.rateLimited: return .rateLimited
         case HostedSessionError.unavailable, HostedSessionError.grantRejected: return .accountsUnavailable
-        case is URLError where mode == .hosted: return .accountsUnavailable
+        case is URLError where mode == .hosted || mode == .localPassword: return .accountsUnavailable
         case is URLError: return .cannotReach
         default: return .somethingWentWrong
         }

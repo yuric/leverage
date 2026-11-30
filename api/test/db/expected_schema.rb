@@ -72,10 +72,26 @@ module ExpectedSchema
         "user_id" => uuid,
         "token_hash" => text,
         "expires_at" => time,
+        "lease_boot_id" => uuid(null: true),
+        "lease_remaining_us" => bigint(null: true),
+        "lease_wall_at" => time,
+        "lease_elapsed_us" => bigint(null: true),
+        "lease_expired_at" => time,
         "last_used_at" => time
       ).merge(STAMPS),
       indexes: [ idx("workspace_id"), idx("user_id"), idx("token_hash", unique: true) ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("user_id", "users", on_delete: :cascade) ]
+    },
+    "hosted_adoption_attempts" => {
+      columns: OWNED.merge(
+        "hosted_account_id" => uuid(null: true),
+        "overflow" => bool("false"),
+        "failures" => int,
+        "last_failed_at" => time(null: false)
+      ),
+      indexes: [ idx("workspace_id", "hosted_account_id", unique: true),
+                 idx("workspace_id", unique: true, where: "(hosted_account_id IS NULL)") ],
+      foreign_keys: [ fk("workspace_id", "workspaces") ]
     },
     "credentials" => {
       columns: OWNED.merge(

@@ -11,12 +11,16 @@ import LeverageKit
 struct SessionGuard: OwnerAPI {
     let base: any OwnerAPI
     let onUnauthenticated: @MainActor @Sendable () -> Void
+    var onWorkspaceLocked: @MainActor @Sendable () -> Void = {}
 
     private func guarded<T: Sendable>(_ call: () async throws -> T) async throws -> T {
         do {
             return try await call()
         } catch let error as TransportError where error.code == .unauthenticated {
             await onUnauthenticated()
+            throw error
+        } catch let error as TransportError where error.code == .workspaceLocked {
+            await onWorkspaceLocked()
             throw error
         }
     }

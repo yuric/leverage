@@ -37,6 +37,8 @@ module Leverage
           raise Invalid, "#{operation_id} takes no body"
         end
 
+        return {} if text.strip.empty? && operation(operation_id).last.fetch("requestBody")["required"] == false
+
         body = parse(text)
         raise Invalid, "Text cannot contain a NUL character" if nul?(body)
 

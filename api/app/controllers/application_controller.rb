@@ -40,6 +40,33 @@ class ApplicationController < ActionController::API
     def self.code = "account_mismatch"
   end
 
+  class ExpiredDeviceSession < TransportError
+    def self.status = 401
+    def self.code = "device_session_expired"
+  end
+
+  class WorkspaceLocked < TransportError
+    def self.status = 423
+    def self.code = "workspace_locked"
+  end
+
+  class LocalPasswordRequired < TransportError
+    def self.status = 422
+    def self.code = "local_password_required"
+  end
+
+  class LocalPasswordRateLimited < TransportError
+    attr_reader :retry_after
+
+    def self.status = 429
+    def self.code = "local_password_rate_limited"
+
+    def initialize(retry_after)
+      @retry_after = retry_after
+      super("Too many attempts. Wait and try again")
+    end
+  end
+
   class ServiceUnavailable < TransportError
     def self.status = 503
     def self.code = "service_unavailable"
@@ -62,7 +89,8 @@ class ApplicationController < ActionController::API
 
   # The engine's errors, by the transport error each one is.
   ENGINE_ERRORS = {
-    "Leverage::Tokens::WorkspaceLocked" => Unauthenticated,
+    "Leverage::Tokens::WorkspaceLocked" => WorkspaceLocked,
+    "Leverage::Tokens::ExpiredDeviceSession" => ExpiredDeviceSession,
     "Leverage::Idempotency::KeyReused" => KeyReused,
     "Leverage::Transitions::NotFound" => NotFound,
     "Leverage::Transitions::Unauthenticated" => Unauthenticated,
@@ -119,8 +147,8 @@ class ApplicationController < ActionController::API
   end
 
   # Signs the call in with a token of the kind, or answers 401.
-  def authenticate!(kind)
-    @current_caller = Leverage::Tokens.find(bearer_token, kind: kind) || raise(Unauthenticated)
+  def authenticate!(kind, owner_use: :access)
+    @current_caller = Leverage::Tokens.find(bearer_token, kind: kind, owner_use: owner_use) || raise(Unauthenticated)
     Leverage::Tokens.require_workspace!(@current_caller.workspace_id) unless kind == :owner
   end
 
@@ -134,6 +162,7 @@ class ApplicationController < ActionController::API
 
   def render_error(exception)
     status, body = self.class.error_response(exception)
+    response.set_header("Retry-After", exception.retry_after.to_s) if exception.is_a?(LocalPasswordRateLimited)
     if status >= 500
       logger.error { "#{exception.class}: #{exception.message}\n#{Array(exception.backtrace).first(20).join("\n")}" }
     end

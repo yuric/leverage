@@ -25,9 +25,59 @@ Keep the existing blue-and-gold page, board preview, Handoff section above Imagi
 
 - Follow the Campus account pattern. A dedicated Leverage Rails service at `accounts.ageoflever.com` owns one durable PostgreSQL account record per person, a normalized and unique email address, a password hash and an immutable UUID. Website signup and Mac signup both reach this service. Campus and Leverage have independent user databases. Leverage stores its account UUID as the local workspace owner. The first public signup receives ordinary user privileges.
 - Website and app both support signup, sign-in, verification resend, password recovery and sign-out. A repeat signup points the person toward sign-in or recovery. Expired codes, cancellations, missing mail and temporary service outages have a retry path. Verify delivery to an ordinary external address eligible for public signup.
-- Browser sessions use an opaque, revocable, host-only Secure, HttpOnly, SameSite cookie. Protect every state-changing browser request against CSRF. The native client posts credentials over TLS to the fixed account host, keeps its own opaque bearer token in macOS Keychain and never handles browser cookies. Each transport accepts only its own session type. Keep tokens and passwords out of URLs, logs, analytics, the marketing site and the local database. Store session-token digests server-side and enforce expiry, revocation, verification and disabled-account checks on every authenticated request. Use purpose-bound, expiring, single-use email verification and password-reset flows. Reset invalidates prior sessions. Both marketing hostnames enter at the same hosted origin.
-- The app requests a one-minute, single-use workspace grant using its native bearer. The local API redeems that grant at the fixed hosted origin and checks the current verified account UUID. Only the grant travels to loopback. Expired, reused or revoked grants cannot authorize workspace access. Bind first ownership atomically and preserve it across retries, relaunch, reinstall over the same data, password reset and verified email changes. Production builds replace the development password setup. An empty installation creates one workspace on first sign-in. A different account UUID sees a prompt to sign in as its owner and cannot read or overwrite its data.
-- The signed-in owner can reopen local work offline while the local session is valid. Allow up to seven days after the last successful online owner validation. Show when an internet connection is required again. Keep a device-local session record with the stable owner ID and last successful validation, independently of the hosted session token. Validate by a fresh authenticated round trip to the identity service at launch, on reconnection, and during active use at least every 15 minutes when online. Accept only a response tied to the same current, enabled account UUID. Reading a cached token never extends the window. During service outages preserve the original deadline. Use elapsed time while running and a persisted last-seen time across restarts. Require online validation after a clock rollback that makes the deadline uncertain. An authoritative expired, revoked, disabled or deleted native session (including after password reset) locks the active workspace immediately on the next online check. A transport failure or server outage cannot advance the deadline. An offline Mac cannot observe remote revocation until reconnecting and locks no later than seven days after its last successful validation. The release-status cache is subject to that same deadline. Local sign-out always locks immediately. On lock, stop the helper and managed runs, prevent new task execution and owner writes, and close access to board data. Keep persisted work for the returning owner. Backup and maintenance processes may continue without executing user tasks. Require online reauthentication when the seven days expire. Verify the boundary with a controlled clock. Signing out locks local access immediately, clears local authentication material, and preserves the workspace. Permanent account deletion or disabling blocks online access at the next identity check. A disconnected Mac locks by the same seven-day deadline. Local data stays on disk. Re-registering an email never grants access to that data. Explain this consequence before deletion. Web and app use the same credentials and manage their sessions separately.
+- Browser sessions use an opaque, revocable, host-only Secure, HttpOnly,
+  SameSite cookie. Protect every state-changing browser request against CSRF.
+  The native client posts credentials over TLS to the fixed account host,
+  keeps its own opaque bearer token in macOS Keychain and does not handle
+  browser cookies. Each transport accepts only its own session type.
+  Successful native session validation extends its idle deadline to 30 days
+  within its maximum age of 90 days. Browser sessions retain their fixed
+  expiry. Keep tokens and passwords out of URLs, logs, analytics, the
+  marketing site and the local database. Store session-token digests
+  server-side and enforce expiry, revocation, verification and
+  disabled-account checks on every authenticated request. Use purpose-bound,
+  expiring, single-use email verification and password-reset flows. Reset
+  invalidates prior sessions. Both marketing hostnames enter at the same
+  hosted origin.
+- The app requests a one-minute, single-use workspace grant using its native
+  bearer. The local API redeems that grant at the fixed hosted origin and
+  checks the current verified account UUID. The hosted bearer stays with the
+  account service. Expired, reused or revoked grants cannot authorize workspace
+  access. Bind first ownership atomically and preserve it across retries,
+  relaunch, reinstall over the same data, password reset and verified email
+  changes. Production builds replace the development password setup. An empty
+  installation creates one workspace on first sign-in. On a Mac with one
+  existing local owner, ask for the earlier local password. Send that
+  password only to the local API with a fresh grant. After verifying the
+  password, link the workspace once and record only the two identifiers in
+  the log. Rate-limit attempts to prove local ownership. A different account
+  UUID sees a prompt to sign in as its owner and cannot read or overwrite
+  its data.
+- A signed-in owner can reopen local work for up to seven days after the last
+  successful online owner validation. Show when the internet is required
+  again. Keep a device-local session record with the stable owner ID and
+  last successful validation, independently of the hosted token. Validate by
+  a fresh authenticated round trip at launch, on reconnection and during
+  active use at least every 15 minutes when online. Accept only a response
+  for the same current, enabled account UUID. Reading a cached token never
+  extends the window. A network fault, redirect, malformed rejection, rate
+  limit or service error preserves the original deadline. An explicit
+  rejection of an expired, revoked, disabled or deleted native session locks
+  the workspace on the next online check. An offline Mac cannot observe
+  remote revocation until it reconnects and locks by the seven-day deadline.
+  The release-status cache is subject to the same deadline.
+- Follow [FR-053](PRD.md#hosted-workspace-access) for offline lease
+  accounting and recovery after expiry. After expiry, fresh online proof
+  can reopen the workspace using an active native session without another
+  password. Clients can retry refused commands within the same work lease
+  once the workspace reopens.
+- Sign-out and loss of valid access close the board and prevent new work.
+  Sign-out ends the named device session regardless of clock state. Finish
+  local cleanup after the API confirms the device session was deleted or
+  was already absent. Backup and maintenance may continue. The workspace
+  stays on disk. Registering again with an earlier email does not grant
+  access to that workspace. Explain this consequence before deletion. Web
+  and app use the same credentials and manage their sessions separately.
 - Keep boards, files and AI-provider credentials on the Mac. Keep every Leverage-managed AI-provider secret in macOS Keychain. For provider CLI sign-ins, leave credentials in the provider’s own protected storage. Never copy secrets into PostgreSQL, exports, backups or logs. The database may store nonsecret references and display metadata. Explain what is sent to the identity service during signup and to the selected AI provider when a user runs a task. The user can sign up, install and open their board without billing or AI-provider setup.
 
 ### Privacy, support and recovery
@@ -79,8 +129,8 @@ The tester records the last completed step and observed error for any failure. N
 
 | Gate | Evidence required before the invitation |
 | --- | --- |
-| Offline ownership | Reopen offline just before and exactly at seven days using a controlled clock. Confirm an outage preserves the original deadline and a cached token cannot advance it. Check sign-out, backward clock, online and offline password reset, revoked and expired native sessions, disable/delete, and offline expiry across restart. Observe that managed runs stop and subsequent board reads and owner writes require sign-in after lock. Reconnect a disabled user with an active session and confirm access locks. |
-| On-device recovery | Reinstall over an existing task, retain its owner, export readable content, restore a same-owner backup, and check that another account UUID cannot access it. Confirm a same-email registration after deletion cannot open it. |
+| Offline ownership | Reopen offline just before and exactly at seven days using a controlled clock. Confirm an outage preserves the original deadline and a cached token cannot advance it. Check sign-out, online and offline password reset, revoked and expired native sessions, disable/delete, and offline expiry across restart. Confirm sign-out and revocation stop managed runs. Confirm rollback preserves a valid lease, a forward step can expire it, and correcting the clock leaves expiry in place. After online recovery, confirm agents can retry their original commands within the work lease. Reconnect a disabled user with an active session and confirm access locks. |
+| On-device recovery | Reinstall over an existing task and retain its owner. Restore a backup from before hosted accounts and link it with the earlier local password. Confirm wrong or absent proof and a different account UUID cannot claim it. Export readable content. Confirm a same-email registration after deletion cannot open it. |
 | Withdrawal rehearsal | With a controlled manifest and disposable workspace, withdraw an installed build, show the user how to get the replacement, refuse a newer schema and restore a pre-migration backup. Independently trigger a checksum mismatch alert and a missed verification-mail alert. Record evidence that the operator received both. |
 | Private user help | Open the privacy and terms pages from the real signup entry, request help without GitHub, and complete verified deletion of a disposable identity end to end. Inspect the local listener addresses and confirm production authentication protects workspace routes. Inspect the shipped app and its bundled API to establish that development login and setup cannot grant access. Verify with disposable credentials that database dumps, exports and logs contain no provider secrets. |
 
@@ -92,6 +142,6 @@ Pause invitations. If an artifact is defective, roll Latest back to the last ver
 
 The marketing site is online. The last observed public DMG URL returned HTTP 404. The packaging rehearsal at `c442729` produced a 152 MB locally signed Apple Silicon DMG. Its disk image, app signature, four executable architectures, source stamp and bundled API image tag passed inspection. That build used development sign-in. Before a first invitation, record the exact commit with the hosted-account clients, verify production mail and signup, and notarize and rehearse the replacement DMG on a clean Mac. The production signing job requires Leverage-authorized Apple credentials.
 
-The release owner can begin identity provisioning and notarization setup in parallel. Those external dependencies determine whether tonight’s invitation is feasible. Billing, workspace sync between Macs, migration of internal development workspaces, automatic installation of updates and other operating systems are outside this first release.
+The release owner can begin identity provisioning and notarization setup in parallel. Those external dependencies determine whether tonight’s invitation is feasible. Billing, workspace sync between Macs, moving workspaces between installations, automatic installation of updates and other operating systems are outside this first release.
 
 [Current Leverage implementation](https://github.com/yuric/leverage/blob/e8b269ea85725df87e98f42d6f614b5da659b84e/docs/IMPLEMENTATION.md) · [Apple distribution guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) · [Docker Mac installation](https://docs.docker.com/desktop/setup/install/mac-install/) · [Leverage support](https://github.com/yuric/leverage/issues) · [Private security reports](https://github.com/yuric/leverage/security/advisories/new)

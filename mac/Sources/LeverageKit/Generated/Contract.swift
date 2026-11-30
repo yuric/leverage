@@ -188,6 +188,7 @@ public enum EventType: String, Codable, CaseIterable, Sendable {
     case seatRunRestartQueued = "seat.run_restart_queued"
     case seatRunRestartExhausted = "seat.run_restart_exhausted"
     case seatRunRestartReset = "seat.run_restart_reset"
+    case workspaceHostedAccountBound = "workspace.hosted_account_bound"
     case workspaceSettingsChanged = "workspace.settings_changed"
     case contentDeleted = "content.deleted"
     case inboxOpened = "inbox.opened"
@@ -260,6 +261,7 @@ public enum RefusalCode: String, Codable, CaseIterable, Sendable {
     case credentialInUse = "credential_in_use"
     case duplicateName = "duplicate_name"
     case addTaskLimit = "add_task_limit"
+    case workspaceLocked = "workspace_locked"
     case notEligible = "not_eligible"
 }
 
@@ -1072,10 +1074,14 @@ public enum ContractOperation: String, CaseIterable, Sendable {
 public enum TransportErrorCode: String, Codable, CaseIterable, Sendable {
     case malformed
     case unauthenticated
+    case deviceSessionExpired = "device_session_expired"
     case notFound = "not_found"
     case keyReused = "key_reused"
     case invalid
     case accountMismatch = "account_mismatch"
+    case workspaceLocked = "workspace_locked"
+    case localPasswordRequired = "local_password_required"
+    case localPasswordRateLimited = "local_password_rate_limited"
     case serviceUnavailable = "service_unavailable"
 }
 

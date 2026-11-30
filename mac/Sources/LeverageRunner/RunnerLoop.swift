@@ -161,6 +161,9 @@ final class RunnerLoop: @unchecked Sendable {
                 switch CallError(error) {
                 case .cancelled: return .stopped
                 case .unauthenticated: return .unauthenticated
+                case .workspaceLocked:
+                    try? await Task.sleep(for: context.timing.errorPause)
+                    continue
                 case .retry, .fatal:
                     context.log.warning("get_next failed: \(FlowContext.describe(error))")
                     try? await Task.sleep(for: context.timing.errorPause)

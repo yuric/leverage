@@ -8,11 +8,13 @@ public struct HelperClient: HelperAPI {
     public let transport: HTTPTransport
 
     public init(transport: HTTPTransport) {
-        self.transport = transport
+        // Helper requests carry no lease deadline. Use the bounded report
+        // retry window for commands that arrive during a workspace lock.
+        self.transport = transport.retryingWorkspaceLocks(RetryPolicy(attempts: 30, pause: .seconds(2)))
     }
 
     public init(baseURL: URL, helperToken: String, session: URLSession = HTTPTransport.uncachedSession) {
-        transport = HTTPTransport(baseURL: baseURL, token: helperToken, session: session)
+        self.init(transport: HTTPTransport(baseURL: baseURL, token: helperToken, session: session))
     }
 
     public func next(wait: Int?) async throws -> HelperNext {

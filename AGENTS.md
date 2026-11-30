@@ -12,8 +12,9 @@ Done. A run that meets a provider limit or sign-out continues on the
 next eligible account or waits. An app-run builder can ask a blocking
 question when its tool cannot finish a criterion, as described under
 [Clients](docs/PRD.md#clients). The sweep restarts app-run agents that
-stop with an error, and Needs you opens when they stop repeatedly. Work
-completed in the current run or the owner’s Start can reset the budget.
+stop with an error, and Needs you opens when they stop repeatedly. A hosted
+workspace lock defers due restarts. Work completed in the current run or
+the owner’s Start can reset the budget.
 The roster shows current connection and restart status. See
 [Restarting agents](docs/PRD.md#restarting-agents). The database is backed
 up daily, with a tested restore. All seven shipped rules act. A new
@@ -87,7 +88,12 @@ research, and the following code and checks.
   `bin/rails leverage:install_imaginarium_project` (run after it) creates
   the Imaginarium project of every workspace that has none;
 - `accounts/`: the hosted Rails service for shared web and Mac signup,
-  with its own database and separately revocable sessions.
+  with its own database and separately revocable sessions. The public Mac
+  build can link a workspace with the earlier local password and reopen it
+  online after offline access expires. A valid offline lease can survive
+  clock rollback and a Docker VM reboot. Earlier-password waits are kept
+  per hosted account, with a shared wait for overflow accounts.
+  See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
 - `api/contract/`: the contract every part is built against (the fixed
   lists, event payloads, state and step tables, hooks, jobs, roles, timers,
   Needs you, the interface schema and the golden traces), described in its

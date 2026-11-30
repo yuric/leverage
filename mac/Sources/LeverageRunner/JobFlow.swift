@@ -19,6 +19,8 @@ struct JobFlow: Sendable {
         guard case .completed(let claim?) = try await context.command("claim_next_job", {
             try await api.claimNextJob(key: $0)
         }) else { return nil }
+        context.state.setLockRetryDeadline(claim.runDueAt, now: context.timing.now())
+        defer { context.state.setLockRetryDeadline(nil) }
         let job = claim.jobID.contractString
         context.log.info("claimed job \(job) (\(claim.kind.rawValue))")
         let ran: JobRunEnd

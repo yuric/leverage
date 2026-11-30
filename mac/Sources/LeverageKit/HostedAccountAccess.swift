@@ -1,6 +1,45 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 
-/// A local bearer and its device-local validation clock share one atomic Keychain item.
+/// A wall time paired with the sleep-inclusive monotonic clock of the current boot.
+fileprivate struct HostedLeaseClock: Codable, Sendable {
+    let boot: UUID
+    let wall: Date
+    let uptime: TimeInterval
+
+    static let bootID: UUID = {
+        #if canImport(Darwin)
+        var buffer = [UInt8](repeating: 0, count: 64)
+        var size = buffer.count
+        let status = buffer.withUnsafeMutableBytes { sysctlbyname("kern.bootsessionuuid", $0.baseAddress, &size, nil, 0) }
+        if status == 0, let id = UUID(uuidString: String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)) {
+            return id
+        }
+        #endif
+        // An unavailable boot identifier limits elapsed comparisons to this process.
+        return UUID()
+    }()
+
+    #if canImport(Darwin)
+    private static let scale: Double = {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return Double(info.numer) / Double(info.denom) / 1e9
+    }()
+    // Continuous time keeps advancing during Mac sleep or app suspension.
+    static func elapsed() -> TimeInterval { Double(mach_continuous_time()) * scale }
+    #else
+    private static let origin = ContinuousClock.now
+    static func elapsed() -> TimeInterval {
+        let span = origin.duration(to: .now).components
+        return Double(span.seconds) + Double(span.attoseconds) / 1e18
+    }
+    #endif
+}
+
+/// The local bearer, original expiry, and remaining budget share one atomic Keychain item.
 public struct HostedWorkspaceLease: Codable, Sendable, HidesToken {
     public let accountID: UUID
     public let localToken: String
@@ -8,7 +47,24 @@ public struct HostedWorkspaceLease: Codable, Sendable, HidesToken {
     public let expiresAt: Date
     public fileprivate(set) var lastSeen: Date
     public fileprivate(set) var pendingRevocation: Bool? = nil
+    fileprivate var clock: HostedLeaseClock? = nil
+    fileprivate var remaining: TimeInterval? = nil
     public var fieldsWithoutToken: [(String, String)] { [] }
+
+    public var offlineDeadline: Date {
+        guard let clock, let remaining else { return expiresAt }
+        return min(expiresAt, clock.wall.addingTimeInterval(remaining))
+    }
+
+    init(accountID: UUID, localToken: String, validatedAt: Date, expiresAt: Date, lastSeen: Date,
+         pendingRevocation: Bool? = nil) {
+        self.accountID = accountID
+        self.localToken = localToken
+        self.validatedAt = validatedAt
+        self.expiresAt = expiresAt
+        self.lastSeen = lastSeen
+        self.pendingRevocation = pendingRevocation
+    }
 }
 
 public struct HostedWorkspaceAccess: Sendable {
@@ -19,33 +75,32 @@ public struct HostedWorkspaceAccess: Sendable {
 @MainActor
 public final class HostedAccountAccess {
     private static let maximumAge: TimeInterval = 7 * 24 * 60 * 60
+    private static let checkpointInterval: TimeInterval = 60
     public let client: HostedSessionClient
     public let sessions: any SessionStoring
     private let leases: any SessionStoring
     private let now: @Sendable () -> Date
     private let elapsed: @Sendable () -> TimeInterval
-    private var anchorDate: Date
-    private var anchorTime: TimeInterval
+    private let boot: UUID
     private var generation = UUID()
+    private var pendingTokens: Set<String> = []
+    private var latestObservation: HostedWorkspaceLease?
 
     public nonisolated convenience init(client: HostedSessionClient = .init(), sessions: any SessionStoring,
                                        leases: any SessionStoring) {
-        let origin = ContinuousClock.now
-        self.init(client: client, sessions: sessions, leases: leases, now: { Date() }, elapsed: {
-            let span = origin.duration(to: .now).components
-            return Double(span.seconds) + Double(span.attoseconds) / 1e18
-        })
+        self.init(client: client, sessions: sessions, leases: leases, now: { Date() },
+                  elapsed: HostedLeaseClock.elapsed, boot: HostedLeaseClock.bootID)
     }
 
     nonisolated init(client: HostedSessionClient, sessions: any SessionStoring, leases: any SessionStoring,
-                     now: @escaping @Sendable () -> Date, elapsed: @escaping @Sendable () -> TimeInterval) {
+                     now: @escaping @Sendable () -> Date, elapsed: @escaping @Sendable () -> TimeInterval,
+                     boot: UUID = UUID()) {
         self.client = client
         self.sessions = sessions
         self.leases = leases
         self.now = now
         self.elapsed = elapsed
-        anchorDate = now()
-        anchorTime = elapsed()
+        self.boot = boot
     }
 
     private func loadLease() throws -> HostedWorkspaceLease? {
@@ -57,26 +112,59 @@ public final class HostedAccountAccess {
         try leases.save(String(decoding: JSONEncoder().encode(lease), as: UTF8.self))
     }
 
-    /// Mark the last time this device observed, including elapsed sleep. A backward clock,
-    /// an expired deadline, or a corrupt interval requires new online proof.
-    public func checkpoint(_ previous: HostedWorkspaceLease) throws -> (HostedWorkspaceLease, TimeInterval) {
-        guard var lease = try loadLease(), lease.pendingRevocation != true,
+    /// Account for elapsed time while the app is open, including while idle.
+    /// Flush the latest sample before a clean quit.
+    public func checkpoint(
+        _ previous: HostedWorkspaceLease, flush: Bool = false
+    ) throws -> (HostedWorkspaceLease, TimeInterval) {
+        guard let lease = try loadLease(), lease.pendingRevocation != true, !pendingTokens.contains(lease.localToken),
               lease.accountID == previous.accountID, lease.localToken == previous.localToken else {
             throw HostedSessionError.onlineRequired
         }
-        let wall = now()
-        let projected = anchorDate.addingTimeInterval(elapsed() - anchorTime)
-        let observation = max(wall, projected)
-        guard wall >= lease.lastSeen,
-              wall >= projected.addingTimeInterval(-1), lease.validatedAt <= lease.lastSeen,
-              lease.expiresAt <= lease.validatedAt.addingTimeInterval(Self.maximumAge),
-              lease.expiresAt > observation else {
+        let (observed, remaining) = try observe(lease, flush: flush)
+        guard remaining > 0 else {
             beginRevocation()
             throw HostedSessionError.onlineRequired
         }
-        lease.lastSeen = wall
-        try save(lease)
-        return (lease, lease.expiresAt.timeIntervalSince(observation))
+        return (observed, remaining)
+    }
+
+    private func observe(
+        _ stored: HostedWorkspaceLease, flush: Bool = false
+    ) throws -> (lease: HostedWorkspaceLease, remaining: TimeInterval) {
+        guard stored.validatedAt <= stored.lastSeen, stored.expiresAt > stored.validatedAt,
+              stored.expiresAt <= stored.validatedAt.addingTimeInterval(Self.maximumAge) else {
+            throw HostedSessionError.onlineRequired
+        }
+
+        let current = currentClock()
+        // The latest sample accounts for wall-clock steps between durable checkpoints.
+        let previous = latestObservation.flatMap {
+            $0.localToken == stored.localToken && $0.validatedAt == stored.validatedAt ? $0 : nil
+        } ?? stored
+        let wallRemaining = stored.expiresAt.timeIntervalSince(current.wall)
+        let remaining: TimeInterval
+        if let budget = previous.remaining, let anchor = previous.clock {
+            let wallDelta = current.wall.timeIntervalSince(anchor.wall)
+            let uptimeDelta = current.boot == anchor.boot ? current.uptime - anchor.uptime : 0
+            remaining = max(0, min(wallRemaining, budget - max(0, wallDelta, uptimeDelta)))
+        } else {
+            // The earlier cache has no budget checkpoint. Preserve its expiry.
+            remaining = max(0, min(Self.maximumAge, wallRemaining))
+        }
+
+        var observed = stored
+        observed.clock = current
+        observed.remaining = remaining
+        observed.lastSeen = max(previous.lastSeen, current.wall)
+        if remaining == 0 { observed.pendingRevocation = true }
+        latestObservation = observed
+        if flush || stored.remaining == nil || stored.clock?.boot != current.boot ||
+            (stored.remaining ?? 0) - remaining >= Self.checkpointInterval ||
+            (remaining == 0 && stored.remaining != 0) {
+            try save(observed)
+        }
+        return (observed, remaining)
     }
 
     private func check(_ expected: UUID) throws {
@@ -89,44 +177,85 @@ public final class HostedAccountAccess {
     public func beginRevocation() {
         generation = UUID()
         guard var lease = try? loadLease() else { return }
+        pendingTokens.insert(lease.localToken)
+        guard lease.pendingRevocation != true else { return }
         lease.pendingRevocation = true
-        do { try save(lease) } catch { try? leases.clear() }
+        try? save(lease)
     }
 
     public typealias Revoker = @MainActor (String) async throws -> Void
 
     public func finishRevocation(using revoke: Revoker) async throws {
-        guard let pending = try loadLease(), pending.pendingRevocation == true else { return }
-        try await revokeKnown(pending.localToken, using: revoke)
+        if let pending = try loadLease(), pending.pendingRevocation == true {
+            pendingTokens.insert(pending.localToken)
+        }
+        for token in pendingTokens { try await revokeKnown(token, using: revoke) }
     }
 
     private func revokeKnown(_ token: String, using revoke: Revoker) async throws {
         do { try await revoke(token) }
         catch let error as TransportError where error.code == .unauthenticated {
-            // The workspace already rejects this bearer.
+            // Scoped sign-out looks up the row even when its lease is inactive.
         }
-        if let current = try loadLease(), current.pendingRevocation == true, current.localToken == token {
-            try leases.clear()
-        }
+        try clearConfirmed(token)
     }
 
-    public func restore(at url: URL, revoking: @escaping Revoker) async throws -> HostedWorkspaceAccess? {
+    private func clearConfirmed(_ token: String) throws {
+        if let current = try loadLease(), current.localToken == token {
+            try leases.clear()
+            latestObservation = nil
+        }
+        pendingTokens.remove(token)
+    }
+
+    public func restore(
+        at url: URL, localPassword: String? = nil, revoking: @escaping Revoker
+    ) async throws -> HostedWorkspaceAccess? {
+        var expired = try loadLease()?.remaining == 0
         try await finishRevocation(using: revoking)
         guard let token = try sessions.load() else {
             beginRevocation()
             try await finishRevocation(using: revoking)
             return nil
         }
-        let prior = try loadLease()
-        let expected = generation
-        let started = now()
+        var prior = try loadLease()
+        if let lease = prior, try observe(lease).remaining <= 0 {
+            expired = true
+            beginRevocation()
+            try await finishRevocation(using: revoking)
+            prior = nil
+        }
+        var expected = generation
+        let clock = currentClock()
         do {
             let user = try await client.validate(token)
-            if let prior, prior.accountID != user.id { throw HostedSessionError.rejected }
-            let local = try await client.exchange(token, at: url, renewing: prior?.localToken)
+            if let prior, prior.accountID != user.id { throw HostedSessionError.invalidResponse }
+            try check(expected)
+            var renewed: OwnerSession?
+            if !expired, let prior {
+                do {
+                    renewed = try await client.exchange(token, at: url, renewing: prior.localToken, localPassword: localPassword)
+                } catch HostedSessionError.deviceSessionExpired {
+                    try check(expected)
+                    expired = true
+                }
+            }
+            if expired, prior != nil {
+                beginRevocation()
+                expected = generation
+                try await finishRevocation(using: revoking)
+                try check(expected)
+                prior = nil
+            }
+            let local: OwnerSession
+            if let renewed {
+                local = renewed
+            } else {
+                local = try await client.exchange(token, at: url, localPassword: localPassword)
+            }
             do {
                 try check(expected)
-                return try accept(accountID: user.id, local: local, started: started)
+                return try accept(accountID: user.id, local: local, started: clock)
             } catch {
                 if local.sessionToken != prior?.localToken {
                     await discardIssued(local, accountID: user.id, generation: expected, revoking: revoking)
@@ -135,14 +264,15 @@ public final class HostedAccountAccess {
             }
         } catch {
             try check(expected)
-            let outage = (error as? URLError).map(HTTPTransport.isTransient) == true
-                || error as? HostedSessionError == .unavailable
-            if outage, let prior {
+            if error as? HostedSessionError == .rejected {
+                beginRevocation()
+                try? sessions.clear()
+            } else if !expired, let prior {
                 let (lease, _) = try checkpoint(prior)
                 return HostedWorkspaceAccess(lease: lease, offline: true)
+            } else if expired {
+                throw HostedSessionError.onlineRequired
             }
-            beginRevocation()
-            if error as? HostedSessionError == .rejected { try? sessions.clear() }
             throw error
         }
     }
@@ -151,18 +281,27 @@ public final class HostedAccountAccess {
         beginRevocation()
         try await finishRevocation(using: revoking)
         let expected = generation
-        let started = now()
+        let clock = currentClock()
         let login = try await client.signIn(request)
         do {
-            let local = try await client.exchange(login.token, at: url)
+            let local: OwnerSession
+            do {
+                local = try await client.exchange(login.token, at: url)
+            } catch HostedSessionError.localPasswordRequired {
+                try check(expected)
+                try sessions.save(login.token)
+                throw HostedSessionError.localPasswordRequired
+            }
             do {
                 try check(expected)
                 try sessions.save(login.token)
-                return try accept(accountID: login.user.id, local: local, started: started)
+                return try accept(accountID: login.user.id, local: local, started: clock)
             } catch {
                 await discardIssued(local, accountID: login.user.id, generation: expected, revoking: revoking)
                 throw error
             }
+        } catch HostedSessionError.localPasswordRequired {
+            throw HostedSessionError.localPasswordRequired
         } catch {
             if (try? sessions.load()) == login.token { try? sessions.clear() }
             await Task { try? await client.revoke(login.token) }.value
@@ -176,6 +315,7 @@ public final class HostedAccountAccess {
         _ local: OwnerSession, accountID: UUID, generation expected: UUID, revoking: @escaping Revoker
     ) async {
         let wall = now()
+        pendingTokens.insert(local.sessionToken)
         if generation == expected || (try? loadLease()) == nil {
             let pending = HostedWorkspaceLease(accountID: accountID, localToken: local.sessionToken,
                 validatedAt: wall, expiresAt: wall, lastSeen: wall, pendingRevocation: true)
@@ -184,15 +324,30 @@ public final class HostedAccountAccess {
         await Task { try? await revokeKnown(local.sessionToken, using: revoking) }.value
     }
 
-    private func accept(accountID: UUID, local: OwnerSession, started: Date) throws -> HostedWorkspaceAccess {
-        let wall = now()
-        let upperBound = min(started, wall).addingTimeInterval(Self.maximumAge)
-        guard let serverExpiry = local.expiresAt, serverExpiry > wall else { throw HostedSessionError.invalidResponse }
-        let lease = HostedWorkspaceLease(accountID: accountID, localToken: local.sessionToken,
-            validatedAt: min(started, wall), expiresAt: min(serverExpiry, upperBound), lastSeen: wall)
+    private func currentClock() -> HostedLeaseClock {
+        HostedLeaseClock(boot: boot, wall: now(), uptime: elapsed())
+    }
+
+    private func accept(
+        accountID: UUID, local: OwnerSession, started: HostedLeaseClock
+    ) throws -> HostedWorkspaceAccess {
+        // The device API states an expiry and enforces it by its own clock.
+        // The Mac's budget is measured by the Mac's clocks alone: taking the
+        // server's wall expiry would shorten the lease by however far the two
+        // clocks disagree, and refuse a fresh grant once they are a lease apart.
+        guard local.expiresAt != nil else { throw HostedSessionError.invalidResponse }
+        let anchor = currentClock()
+        let spent = max(0, anchor.wall.timeIntervalSince(started.wall), anchor.uptime - started.uptime)
+        let validated = anchor.wall.addingTimeInterval(-spent)
+        let expiry = validated.addingTimeInterval(Self.maximumAge)
+        let remaining = expiry.timeIntervalSince(anchor.wall)
+        guard remaining > 0 else { throw HostedSessionError.invalidResponse }
+        var lease = HostedWorkspaceLease(accountID: accountID, localToken: local.sessionToken,
+            validatedAt: validated, expiresAt: expiry, lastSeen: anchor.wall)
+        lease.clock = anchor
+        lease.remaining = remaining
         try save(lease)
-        anchorDate = wall
-        anchorTime = elapsed()
+        latestObservation = lease
         return HostedWorkspaceAccess(lease: lease, offline: false)
     }
 }

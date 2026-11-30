@@ -6,7 +6,7 @@ struct SignInView: View {
     @Bindable var model: SignInModel
     @FocusState private var focus: Field?
 
-    private enum Field { case email, password }
+    private enum Field { case email, password, localPassword }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -20,18 +20,26 @@ struct SignInView: View {
                 .foregroundStyle(Tokens.Palette.text2)
 
             VStack(alignment: .leading, spacing: 12) {
-                field(SignInCopy.emailLabel) {
-                    TextField(SignInCopy.emailPlaceholder.text, text: $model.email)
-                        .textContentType(.username)
-                        .autocorrectionDisabled()
-                        .focused($focus, equals: .email)
-                        .onSubmit { focus = .password }
-                }
-                field(SignInCopy.passwordLabel) {
-                    SecureField(SignInCopy.passwordLabel.text, text: $model.password)
-                        .textContentType(model.mode == .create ? .newPassword : .password)
-                        .focused($focus, equals: .password)
-                        .onSubmit { submit() }
+                if model.mode == .localPassword {
+                    field(SignInCopy.localPasswordLabel) {
+                        SecureField(SignInCopy.localPasswordLabel.text, text: $model.localPassword)
+                            .focused($focus, equals: .localPassword)
+                            .onSubmit { submit() }
+                    }
+                } else {
+                    field(SignInCopy.emailLabel) {
+                        TextField(SignInCopy.emailPlaceholder.text, text: $model.email)
+                            .textContentType(.username)
+                            .autocorrectionDisabled()
+                            .focused($focus, equals: .email)
+                            .onSubmit { focus = .password }
+                    }
+                    field(SignInCopy.passwordLabel) {
+                        SecureField(SignInCopy.passwordLabel.text, text: $model.password)
+                            .textContentType(model.mode == .create ? .newPassword : .password)
+                            .focused($focus, equals: .password)
+                            .onSubmit { submit() }
+                    }
                 }
                 if model.mode == .create {
                     Text(SignInCopy.passwordHintCreate.text)
@@ -47,8 +55,8 @@ struct SignInView: View {
                 }
             }
 
-            if let failure = model.failure {
-                Text(failure.text)
+            if let failure = model.failureText {
+                Text(failure)
                     .font(.system(size: Tokens.FontSize.body, weight: .medium))
                     .foregroundStyle(Tokens.Tone.stop.foreground)
                     .accessibilityAddTraits(.isStaticText)
@@ -64,6 +72,8 @@ struct SignInView: View {
                     Text(SignInCopy.busy.text)
                         .font(.system(size: Tokens.FontSize.small))
                         .foregroundStyle(Tokens.Palette.text2)
+                } else if model.mode == .localPassword {
+                    Button(SignInCopy.useAnotherAccount.text) { model.useAnotherAccount() }
                 }
             }
         }
@@ -78,7 +88,8 @@ struct SignInView: View {
         )
         .shadow(color: .black.opacity(0.2), radius: 24, y: 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { focus = .email }
+        .onAppear { focus = model.mode == .localPassword ? .localPassword : .email }
+        .onChange(of: model.mode) { _, mode in focus = mode == .localPassword ? .localPassword : .email }
     }
 
     private func submit() {
@@ -88,6 +99,7 @@ struct SignInView: View {
     private var title: SignInCopy {
         switch model.mode {
         case .hosted: .hostedTitle
+        case .localPassword: .localPasswordTitle
         case .create: .createTitle
         case .signIn: .signInTitle
         }
@@ -95,11 +107,18 @@ struct SignInView: View {
     private var body_: SignInCopy {
         switch model.mode {
         case .hosted: .hostedBody
+        case .localPassword: .localPasswordBody
         case .create: .createBody
         case .signIn: .signInBody
         }
     }
-    private var buttonCopy: SignInCopy { model.mode == .create ? .createButton : .signInButton }
+    private var buttonCopy: SignInCopy {
+        switch model.mode {
+        case .create: .createButton
+        case .localPassword: .unlock
+        case .hosted, .signIn: .signInButton
+        }
+    }
 
     private func field<Content: View>(_ label: SignInCopy, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 4) {

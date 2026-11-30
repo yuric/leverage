@@ -26,7 +26,7 @@ struct LeverageApp: App {
             }
             CommandGroup(before: .appTermination) {
                 Button(ShellCopy.signOut.text) { Task { await model.signOut() } }
-                    .disabled(!model.isSignedIn)
+                    .disabled(!model.canSignOut)
                 Divider()
             }
         }

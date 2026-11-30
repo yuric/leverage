@@ -63,6 +63,30 @@ struct RunnerLoopTests {
         #expect(harness.calls(.releaseTask).isEmpty)
     }
 
+    @Test("a workspace lock during submit keeps the completed work and retries the command")
+    func workspaceLocksDuringSubmit() async throws {
+        let harness = try Harness()
+        let loop = builder(harness)
+        let attempts = Counter()
+        let locked = (try? JSONDecoder().decode(TransportError.self, from: Data(
+            #"{"error":{"code":"workspace_locked","message":"Sign in to unlock this workspace"}}"#.utf8
+        ))) as (any Error)? ?? LeverageClientError.unexpectedStatus(423)
+        harness.api.script {
+            $0.submitTask = { _, _, _ in
+                if attempts.increment() == 1 { throw locked }
+                return Fixture.done(.submit)
+            }
+        }
+        harness.next([NextItem(kind: .task)], then: loop)
+
+        #expect(await runToEnd(loop) == 0)
+        let submissions = harness.calls(.submitTask)
+        #expect(submissions.count == 2)
+        #expect(submissions.first?.key == submissions.last?.key)
+        #expect(submissions.first?.body == submissions.last?.body)
+        #expect(harness.calls(.releaseTask).isEmpty)
+    }
+
     @Test("a briefing_changed item re-reads and acknowledges the held task's briefing")
     func briefingChangedItem() async throws {
         let harness = try Harness()

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_000002) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_29_000003) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -36,6 +36,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_000002) do
     t.string "kind", null: false
     t.string "token_digest", limit: 64, null: false
     t.datetime "expires_at", null: false
+    t.datetime "created_at", default: -> { "CURRENT_TIMESTAMP" }, null: false
     t.index ["expires_at"], name: "index_user_sessions_on_expires_at"
     t.index ["token_digest"], name: "index_user_sessions_on_token_digest", unique: true
     t.index ["user_id"], name: "index_user_sessions_on_user_id"

@@ -118,8 +118,8 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
     replacement = Leverage::Tokens.issue(:seat)
     before = counts
     find = Leverage::Tokens.method(:find)
-    Leverage::Tokens.define_singleton_method(:find) do |token, kind:|
-      caller = find.call(token, kind: kind)
+    Leverage::Tokens.define_singleton_method(:find) do |token, **options|
+      caller = find.call(token, **options)
       seat.update_columns(token_hash: digest(replacement)) if caller && token == old_token
       caller
     end

@@ -11,17 +11,19 @@ public final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     public struct Answer: Sendable {
         public var status: Int
         public var body: Data
+        public var headers: [String: String]
         /// When set, the request fails with this error instead of answering.
         public var failure: URLError.Code?
 
-        public init(status: Int, body: Data) {
+        public init(status: Int, body: Data, headers: [String: String] = [:]) {
             self.status = status
             self.body = body
+            self.headers = headers
             self.failure = nil
         }
 
-        public init(status: Int, json: String) {
-            self.init(status: status, body: Data(json.utf8))
+        public init(status: Int, json: String, headers: [String: String] = [:]) {
+            self.init(status: status, body: Data(json.utf8), headers: headers)
         }
 
         /// The request fails as if the network did, with `code`.
@@ -123,7 +125,7 @@ public final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         }
         guard let response = HTTPURLResponse(
             url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
-            headerFields: ["Content-Type": "application/json"])
+            headerFields: ["Content-Type": "application/json"].merging(answer.headers) { _, supplied in supplied })
         else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return

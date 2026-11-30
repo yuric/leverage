@@ -151,7 +151,7 @@ class OpenapiTest < Minitest::Test
       headers = op.fetch("parameters", []).map { |parameter| deref(parameter) }.select { |p| p["in"] == "header" }
       expected = [ "Idempotency-Key" ]
       expected << "X-Leverage-Owner-Session" if op["operationId"] == "exchange_hosted_session"
-      assert_equal expected, headers.pluck("name"), op["operationId"]
+      assert_equal expected, headers.map { |header| header.fetch("name") }, op["operationId"]
       refute headers.last["required"] if op["operationId"] == "exchange_hosted_session"
       assert headers.first["required"], op["operationId"]
       %w[200 202 409].each { |status| assert op["responses"].key?(status), "#{op["operationId"]} lacks #{status}" }
@@ -172,19 +172,30 @@ class OpenapiTest < Minitest::Test
     end
   end
 
-  def test_transport_errors_are_outside_the_registry
+  def test_only_the_workspace_lock_is_both_a_transport_error_and_a_registered_refusal
     codes = schemas.fetch("TransportError").dig("properties", "error", "properties", "code", "enum")
-    assert_equal %w[malformed unauthenticated not_found key_reused invalid account_mismatch service_unavailable], codes
-    assert_empty codes & registry.fetch("refusals").map { |refusal| refusal["code"] }
+    assert_equal %w[malformed unauthenticated device_session_expired not_found key_reused invalid account_mismatch workspace_locked local_password_required local_password_rate_limited service_unavailable], codes
+    assert_equal %w[workspace_locked], codes & registry.fetch("refusals").map { |refusal| refusal.fetch("code") }
     operations.each do |path, method, op|
       responses = op.fetch("responses")
       assert responses.key?("401"), "#{op["operationId"]} lacks 401" unless op["x-leverage-caller"] == "public"
       assert responses.key?("404"), "#{op["operationId"]} lacks 404" if path.include?("{")
+      unless op["x-leverage-caller"] == "public" || %w[sign_in_owner sign_out_owner exchange_hosted_session].include?(op["operationId"])
+        assert responses.key?("423"), "#{op["operationId"]} lacks 423"
+      end
       if method == "post"
         assert responses.key?("400"), "#{op["operationId"]} lacks 400"
         assert responses.key?("422"), "#{op["operationId"]} lacks 422"
       end
     end
+  end
+
+  def test_hosted_exchange_can_recover_a_lock_and_names_the_adoption_wait
+    responses = operation("exchange_hosted_session").fetch("responses")
+    refute responses.key?("423"), "a fresh grant can reopen a locked workspace"
+    wait = responses.fetch("429").fetch("headers").fetch("Retry-After")
+    assert wait.fetch("required")
+    assert_equal({ "type" => "integer", "minimum" => 1 }, wait.fetch("schema"))
   end
 
   def test_the_refusal_codes_are_the_registry_refusals_in_order

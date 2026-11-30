@@ -61,13 +61,18 @@ enum CallError {
     /// The request or its answer may have been lost: send it again, with
     /// the same key for a command.
     case retry
+    case workspaceLocked
     case fatal
 
     init(_ error: any Error) {
         if error is CancellationError || Task.isCancelled {
             self = .cancelled
         } else if let transport = error as? TransportError {
-            self = transport.code == .unauthenticated ? .unauthenticated : .fatal
+            switch transport.code {
+            case .unauthenticated: self = .unauthenticated
+            case .workspaceLocked: self = .workspaceLocked
+            default: self = .fatal
+            }
         } else if error is URLError {
             self = .retry
         } else if case LeverageClientError.unexpectedStatus(let status) = error, status >= 500 {
@@ -106,6 +111,7 @@ struct FlowContext: Sendable {
         _ name: String, key: IdempotencyKey = IdempotencyKey(),
         _ send: @Sendable (IdempotencyKey) async throws -> CommandOutcome<Result>
     ) async throws -> Sent<Result> {
+        var waitingForUnlock = false
         while true {
             do {
                 let outcome = try await send(key)
@@ -116,15 +122,21 @@ struct FlowContext: Sendable {
                     log.info("\(name) refused: \(code.rawValue)")
                     return .refused(code)
                 case .pending:
-                    try await waitWhilePending(key)
+                    guard try await waitWhilePending(key) else { return .refused(.leaseExpired) }
                 }
             } catch {
-                switch CallError(error) {
+                let cause = CallError(error)
+                switch cause {
                 case .cancelled: throw CancellationError()
                 case .unauthenticated: throw RunnerStop.unauthenticated
-                case .retry:
-                    log.warning("\(name) did not reach the server; sending it again")
-                    try await Task.sleep(for: timing.errorPause)
+                case .retry, .workspaceLocked:
+                    if case .workspaceLocked = cause { waitingForUnlock = true }
+                    if waitingForUnlock {
+                        guard try await waitForWorkspace() else { return .refused(.leaseExpired) }
+                    } else {
+                        log.warning("\(name) did not reach the server; sending it again")
+                        try await Task.sleep(for: timing.errorPause)
+                    }
                 case .fatal:
                     log.error("\(name) failed: \(Self.describe(error))")
                     return .failed
@@ -136,6 +148,7 @@ struct FlowContext: Sendable {
     /// One read, sent again after a network failure.
     func read<Value: Sendable>(_ name: String, _ fetch: @Sendable () async throws -> Value) async throws
         -> Read<Value> {
+        var waitingForUnlock = false
         while true {
             do {
                 return .value(try await fetch())
@@ -143,10 +156,17 @@ struct FlowContext: Sendable {
                 log.info("\(name) refused: \(refusal.code.rawValue)")
                 return .refused(refusal.code)
             } catch {
-                switch CallError(error) {
+                let cause = CallError(error)
+                switch cause {
                 case .cancelled: throw CancellationError()
                 case .unauthenticated: throw RunnerStop.unauthenticated
-                case .retry: try await Task.sleep(for: timing.errorPause)
+                case .retry, .workspaceLocked:
+                    if case .workspaceLocked = cause { waitingForUnlock = true }
+                    if waitingForUnlock {
+                        guard try await waitForWorkspace() else { return .refused(.leaseExpired) }
+                    } else {
+                        try await Task.sleep(for: timing.errorPause)
+                    }
                 case .fatal:
                     log.error("\(name) failed: \(Self.describe(error))")
                     if let transport = error as? TransportError, transport.code == .notFound { return .gone }
@@ -156,14 +176,23 @@ struct FlowContext: Sendable {
         }
     }
 
-    private func waitWhilePending(_ key: IdempotencyKey) async throws {
+    private func waitForWorkspace() async throws -> Bool {
+        let now = ContinuousClock.now
+        let next = now + timing.errorPause
+        let deadline = state.lockRetryDeadline
+        guard deadline.map({ now < $0 }) ?? true else { return false }
+        try await Task.sleep(until: min(next, deadline ?? next), clock: .continuous)
+        return state.lockRetryDeadline.map { ContinuousClock.now < $0 } ?? true
+    }
+
+    private func waitWhilePending(_ key: IdempotencyKey) async throws -> Bool {
         while true {
             try await Task.sleep(for: timing.errorPause)
-            if case .value(let outcome) = try await read("get_command", { try await api.command(key: key) }),
-               outcome.outcome == .pending {
-                continue
+            switch try await read("get_command", { try await api.command(key: key) }) {
+            case .value(let outcome) where outcome.outcome == .pending: continue
+            case .refused(.leaseExpired): return false
+            default: return true
             }
-            return
         }
     }
 
@@ -190,9 +219,17 @@ final class RunnerState: @unchecked Sendable {
     private var giveBacks = 0
     private var lastGivenBack: Held = .nothing
     private var stoppedAccount: RunEndReport?
+    private var retryDeadline: ContinuousClock.Instant?
 
     var held: Held { lock.withLock { heldNow } }
     func hold(_ held: Held) { lock.withLock { heldNow = held } }
+
+    /// Convert a deadline when the server supplies it, before a wall-clock
+    /// step can change how long an in-flight command waits.
+    var lockRetryDeadline: ContinuousClock.Instant? { lock.withLock { retryDeadline } }
+    func setLockRetryDeadline(_ due: Date?, now: Date = Date()) {
+        lock.withLock { retryDeadline = due.map { ContinuousClock.now + .seconds($0.timeIntervalSince(now)) } }
+    }
 
     /// Failed tool runs in a row (CL-22).
     var consecutiveToolFailures: Int { lock.withLock { failures } }

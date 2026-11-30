@@ -63,6 +63,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -105,6 +108,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -158,6 +164,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -207,6 +216,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -271,6 +283,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -325,6 +340,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -396,6 +414,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -469,6 +490,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -552,6 +576,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -633,6 +660,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -714,6 +744,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -785,6 +818,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -849,6 +885,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -930,6 +969,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -1011,6 +1053,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -1084,6 +1129,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -1157,6 +1205,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -1237,6 +1288,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -1305,6 +1359,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -1372,6 +1429,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -1442,6 +1502,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -1509,6 +1572,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -1563,6 +1629,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -1645,6 +1714,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -1713,6 +1785,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -1794,6 +1869,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -1873,6 +1951,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -1948,6 +2029,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -2140,6 +2224,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The account email and the workspace log position at the time of the read.",
             "content": {
@@ -2240,7 +2327,7 @@
       "post": {
         "operationId": "sign_out_owner",
         "summary": "Ends the owner's session.",
-        "description": "Deletes the session the bearer token names; the token answers 401 from then on (milestone 2 plan IN-5). A POST, because the contract has no DELETE. A repeat of the key answers 401: the session that would prove who asks is the one the first call ended (IN-9).",
+        "description": "Deletes the session the bearer token names even when the offline lease has expired; the token answers 401 from then on (milestone 2 plan IN-5). A POST, because the contract has no DELETE. A repeat of the key answers 401: the session that would prove who asks is the one the first call ended (IN-9).",
         "tags": [
           "owner"
         ],
@@ -2323,6 +2410,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -2396,6 +2486,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -2457,6 +2550,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -2494,6 +2590,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -2533,6 +2632,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -2570,6 +2672,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -2604,6 +2709,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -2651,6 +2759,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed with the new seat's id; a repeat of the key answers the same result.",
             "content": {
@@ -2711,6 +2822,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -2757,6 +2871,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -2817,6 +2934,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -2863,6 +2983,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -2923,6 +3046,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -2969,6 +3095,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -3029,6 +3158,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -3091,6 +3223,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -3145,6 +3280,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -3212,6 +3350,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -3283,6 +3424,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -3364,6 +3508,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -3445,6 +3592,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -3525,6 +3675,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -3605,6 +3758,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -3686,6 +3842,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -3756,6 +3915,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -3826,6 +3988,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -3896,6 +4061,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -3976,6 +4144,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -4046,6 +4217,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -4116,6 +4290,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -4186,6 +4363,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -4267,6 +4447,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -4337,6 +4520,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -4418,6 +4604,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -4489,6 +4678,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -4559,6 +4751,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -4629,6 +4824,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -4700,6 +4898,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -4770,6 +4971,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -4840,6 +5044,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -4910,6 +5117,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -4992,6 +5202,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -5072,6 +5285,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -5142,6 +5358,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -5212,6 +5431,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -5282,6 +5504,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -5352,6 +5577,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -5432,6 +5660,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -5502,6 +5733,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -5572,6 +5806,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -5652,6 +5889,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -5722,6 +5962,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -5784,6 +6027,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The workspace settings.",
             "content": {
@@ -5831,6 +6077,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -5898,6 +6147,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -5968,6 +6220,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -6048,6 +6303,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -6118,6 +6376,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -6199,6 +6460,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed. The first answer for the key carries the token and the prompt in `result` (LandingPromptIssued); a repeat of the key answers 200 with the same envelope and LandingPromptIssuedRepeated, without either.",
             "content": {
@@ -6284,6 +6548,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -6354,6 +6621,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -6432,6 +6702,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed. The first answer for the key carries the token in `result` (HelperTokenIssued); a repeat of the key answers 200 with the same envelope and HelperTokenIssuedRepeated, without the token.",
             "content": {
@@ -6499,6 +6772,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -6567,6 +6843,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -6635,6 +6914,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -6716,6 +6998,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -6787,6 +7072,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -6855,6 +7143,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -6929,6 +7220,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -7006,6 +7300,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -7083,6 +7380,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The answer.",
             "content": {
@@ -7138,6 +7438,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -7218,6 +7521,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -7289,6 +7595,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed. The first answer for the key carries the token in `result` (SeatTokenPickup); a repeat of the key answers 200 with the same envelope and SeatTokenPickupRepeated, without the token.",
             "content": {
@@ -7370,6 +7679,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -7451,6 +7763,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -7533,6 +7848,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -7615,6 +7933,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -7696,6 +8017,9 @@
           }
         ],
         "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
           "200": {
             "description": "The command completed.",
             "content": {
@@ -7745,7 +8069,7 @@
       "post": {
         "operationId": "exchange_hosted_session",
         "summary": "Exchange a single-use hosted workspace grant for a local owner session.",
-        "description": "The public Mac release redeems the single-use grant at the accounts service. A retry requires a new grant. First sign-in binds the workspace to the stable hosted account ID. A fresh exchange without a local bearer replaces the prior bearer. Agents and the helper stay locked until the Mac uses the new bearer for an authenticated owner request. A renewal requires a matching, unexpired local bearer and never creates a replacement. The local deadline is seven days after successful online verification.",
+        "description": "The public Mac release redeems the single-use grant at the accounts service. A retry requires a new grant. First sign-in binds the workspace to the stable hosted account ID. A fresh exchange without a local bearer replaces the prior bearer. Agents and the helper stay locked until the Mac uses the new bearer for an authenticated owner request. A renewal requires a matching, unexpired local bearer and never creates a replacement. Successful online verification starts an offline lease of up to seven days with a fixed wall expiry.",
         "tags": [
           "owner"
         ],
@@ -7766,6 +8090,21 @@
             "schema": { "type": "string" }
           }
         ],
+        "requestBody": {
+          "required": false,
+          "description": "To bind an earlier local installation, present the earlier local owner's password. Missing or incorrect proof returns 422 local_password_required. A presenting hosted account still waiting under its own or the workspace's retry allowance receives 429 local_password_rate_limited.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "local_password": { "type": "string", "writeOnly": true }
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "workspaceGrant": []
@@ -7796,7 +8135,14 @@
             "$ref": "#/components/responses/BadRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "description": "The grant or renewal bearer is invalid, or a fresh grant named an expired device session. For device_session_expired use a new grant without the renewal bearer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
           },
           "409": {
             "description": "The command was refused; the body names the cause.",
@@ -7813,6 +8159,23 @@
           },
           "403": {
             "description": "This workspace is bound to a different identity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The presenting hosted account must wait to retry the earlier local password.",
+            "headers": {
+              "Retry-After": {
+                "required": true,
+                "description": "The number of seconds to wait before presenting the password again.",
+                "schema": { "type": "integer", "minimum": 1 }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7946,6 +8309,14 @@
             "schema": {
               "$ref": "#/components/schemas/TransportError"
             }
+          }
+        }
+      },
+      "WorkspaceLocked": {
+        "description": "This bearer is recognized, but its workspace is locked. Wait and retry with the same key within the work lease.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/TransportError" }
           }
         }
       },
@@ -8116,6 +8487,7 @@
               "credential_in_use",
               "duplicate_name",
               "add_task_limit",
+              "workspace_locked",
               "not_eligible"
             ]
           },
@@ -8149,7 +8521,7 @@
       "TransportError": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Transport errors (IF-3), outside the registry refusals: 400 malformed, 401 unauthenticated, 404 not_found, 422 key_reused (same key, different body) or invalid (a body that fails its schema, including a link or work reference carrying sign-in details). Hosted sign-in can also return 403 account_mismatch or 503 service_unavailable.",
+        "description": "Transport errors (IF-3), outside the registry refusals: 400 malformed, 401 unauthenticated, 404 not_found, 422 key_reused (same key, different body) or invalid (a body that fails its schema, including a link or work reference carrying sign-in details). Hosted sign-in can also return 401 device_session_expired, 403 account_mismatch, 422 local_password_required, 429 local_password_rate_limited or 503 service_unavailable. A locked workspace returns 423 workspace_locked.",
         "properties": {
           "error": {
             "type": "object",
@@ -8160,10 +8532,14 @@
                 "enum": [
                   "malformed",
                   "unauthenticated",
+                  "device_session_expired",
                   "not_found",
                   "key_reused",
                   "invalid",
                   "account_mismatch",
+                  "workspace_locked",
+                  "local_password_required",
+                  "local_password_rate_limited",
                   "service_unavailable"
                 ]
               },
@@ -14155,6 +14531,7 @@
               "seat.run_restart_queued",
               "seat.run_restart_exhausted",
               "seat.run_restart_reset",
+              "workspace.hosted_account_bound",
               "workspace.settings_changed",
               "content.deleted",
               "inbox.opened",
