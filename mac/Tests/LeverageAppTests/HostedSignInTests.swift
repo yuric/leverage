@@ -510,6 +510,24 @@ struct HostedSignInTests {
         await next.prepareToQuit()
     }
 
+    @Test("a device clock a lease behind the Mac's still opens the workspace on a fresh grant")
+    func deviceClockBehindTheMac() async throws {
+        accountStore.token.value = "synthetic-account"
+        let clock = (wall: Locked(Date()), elapsed: Locked(0.0))
+        let replies: [StubURLProtocol.Answer] = [.init(status: 200, json: #"{"user":\#(user)}"#), grantReply]
+        let (app, _) = model(replies, clock: clock)
+        _ = StubURLProtocol.session(host: "127.0.0.1") { request, _ in
+            let key = request.value(forHTTPHeaderField: "Idempotency-Key") ?? ""
+            // The device API's wall clock is eight days behind the Mac's.
+            let expiry = clock.wall.value.addingTimeInterval(-86_400)
+            let outcome = ShellFixtures.sessionAnswer(key: key, command: .signIn, expiresAt: expiry)
+            return .init(status: 200, body: try! LeverageJSON.encoder().encode(outcome))
+        }
+        await app.launch()
+        #expect(app.isSignedIn)
+        await app.prepareToQuit()
+    }
+
     @Test("only confirmed device expiry reopens with a fresh exchange while the Mac lease appears valid",
           arguments: [true, false])
     func deviceExpiryWhileMacLeaseValid(knownExpired: Bool) async throws {

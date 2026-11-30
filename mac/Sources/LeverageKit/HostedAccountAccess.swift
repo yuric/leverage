@@ -331,11 +331,15 @@ public final class HostedAccountAccess {
     private func accept(
         accountID: UUID, local: OwnerSession, started: HostedLeaseClock
     ) throws -> HostedWorkspaceAccess {
-        guard let serverExpiry = local.expiresAt else { throw HostedSessionError.invalidResponse }
+        // The device API states an expiry and enforces it by its own clock.
+        // The Mac's budget is measured by the Mac's clocks alone: taking the
+        // server's wall expiry would shorten the lease by however far the two
+        // clocks disagree, and refuse a fresh grant once they are a lease apart.
+        guard local.expiresAt != nil else { throw HostedSessionError.invalidResponse }
         let anchor = currentClock()
         let spent = max(0, anchor.wall.timeIntervalSince(started.wall), anchor.uptime - started.uptime)
         let validated = anchor.wall.addingTimeInterval(-spent)
-        let expiry = min(serverExpiry, validated.addingTimeInterval(Self.maximumAge))
+        let expiry = validated.addingTimeInterval(Self.maximumAge)
         let remaining = expiry.timeIntervalSince(anchor.wall)
         guard remaining > 0 else { throw HostedSessionError.invalidResponse }
         var lease = HostedWorkspaceLease(accountID: accountID, localToken: local.sessionToken,
