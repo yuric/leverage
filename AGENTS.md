@@ -94,6 +94,8 @@ research, and the following code and checks.
   clock rollback and a Docker VM reboot. Earlier-password waits are kept
   per hosted account, with a shared wait for overflow accounts.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
+- `infra/accounts/`: the CloudFormation templates and operator checks for
+  the [production account service](infra/accounts/README.md).
 - `api/contract/`: the contract every part is built against (the fixed
   lists, event payloads, state and step tables, hooks, jobs, roles, timers,
   Needs you, the interface schema and the golden traces), described in its

@@ -105,6 +105,10 @@ The run ends when the build is done or the owner stops it.
 
 ### In flight
 
+- The [hosted account rollout](../infra/accounts/README.md) uses an ARM64
+  web and mail worker image. Its IAM bootstrap, private database, mail delivery
+  and external verification have separate operational checks.
+
 - Prevent hosted sign-in from locking out the owner, on
   `fix/hosted-sign-in-lockouts`. This follows the
   [review of the first public Mac release](https://github.com/yuric/leverage/pull/47#issuecomment-7270934362),
