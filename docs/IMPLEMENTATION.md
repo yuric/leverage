@@ -100,6 +100,13 @@ The run ends when the build is done or the owner stops it.
   acceptance, and the first-user rehearsal remain open. See the
   [release requirements](first-public-release.md).
 
+- The app-run builder question fix follows [Clients](PRD.md#clients).
+  The added Questions and approvals case exercises the routed question
+  and the owner's answer with stand-in tools. It failed on the original
+  runner when the task was released while the test waited for its Needs
+  you item. With the fix the original builder reached Done on one
+  claim, and replay and the secret scan passed. See question 23.
+
 - The fixes from the 2026-11-25 review of pull requests 34 to 44 and of
   the whole repository, made by Claude Code agents on six branches cut
   from `036087a` (engine, log audit, API hardening, Mac, documents, and
@@ -2902,6 +2909,31 @@ skeleton's pull request description, as rule AR-004 asks.
     an address, since CONTRIBUTING.md and MAINTENANCE.md do not.
     **Alternative.** Require the address in CONTRIBUTING.md and restore
     the words in AGENTS.md.
+
+23. **The choices for a blocking question from an app-run builder.**
+
+    - **Assumption.** The runner supplies an empty assumption because
+      the tool reported only the reason it could not proceed.
+      **Alternative.** Use a fixed assumption that the contract still
+      applies.
+    - **Missing reason.** The runner asks "What does the builder need to
+      continue?" when there is no usable reason.
+      **Alternative.** Name the criterion in the fallback question.
+    - **Rework after a rule check.** One question covers all such rework
+      attempts under the same lease.
+      **Alternative.** Allow one question per rule that refuses a submit.
+    - **Overturned answer.** The runner uses a replacement already on
+      the same question or gives back the task if it reads the overturn
+      first. The app allows an overturn without a replacement, and it
+      opens no hold or Needs you item.
+      **Alternative.** Offer the owner a way to answer later and keep
+      the runner waiting on the same question.
+    - **Question allowance across handoff.** The briefing includes the
+      current lease's recorded runner questions outside its hash. The
+      server finds their targets in the commands' idempotency keys on
+      the existing events, so a runner that continues the lease on
+      another credential uses the same allowance.
+      **Alternative.** Store the target in a dedicated question field.
 
 ## Waiting for the owner
 

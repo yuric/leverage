@@ -512,7 +512,7 @@ adds the MCP server.
 
 - **Responsibility:** one seat's work, as a process the helper starts. It
   long-polls `GET /v1/next`, claims a task or a review, acknowledges the
-  briefing, heartbeats the lease, runs the provider's tool once per open
+  briefing, heartbeats the lease, runs the provider's tool for each open
   criterion (a builder) or once per review (a reviewer), reads the marker
   lines `LEVERAGE-EVIDENCE`, `LEVERAGE-CANNOT`, `LEVERAGE-CRITERION` and
   `LEVERAGE-NOTES` from the answer, and sends the calls. One driver per
@@ -520,10 +520,11 @@ adds the MCP server.
   [Providers' tools](#providers-tools)). `LeverageRunner probe` runs one
   test prompt, for the helper's `test_prompt` check. On a stop signal it
   ends the tool's process group, gives back what it holds and exits 0.
-  A failed tool run, a work reference that names no folder on this Mac
-  and a tool that answers that it cannot do the work each give the work
-  back; the runner then waits a second before it asks again, because the
-  server offers released work straight back to the seat. Three failed
+  A failed tool run or a work reference that names no folder on this Mac
+  gives the work back. The builder handles `LEVERAGE-CANNOT` as described
+  in [Clients](PRD.md#clients). After a release, the runner waits a second
+  before it polls again because the server offers released work straight
+  back to the seat. Three failed
   tool runs in a row, or three flows in a row that end by giving their
   work back, end the runner with code 4, which the helper reports as a
   run stopped with `error`.
@@ -684,7 +685,7 @@ Prompt agents against the real API to check joining, removing the seat,
 reporting a model and effort, adding a task and enforcing Deliver.
 `scripts/e2e_handoff.sh` runs the six interrupted cases, and
 `scripts/e2e_rule_checks.sh` runs the eight rule-check cases.
-`scripts/e2e_questions_approvals.sh` adds seven runs and starts the built
+`scripts/e2e_questions_approvals.sh` adds eight runs and starts the built
 MCP server against the real API with `ScriptedMCPClient`.
 `LeverageMCPTests` checks protocol, process, tool and heartbeat behavior.
 `mac/Tests/StandIns/` holds the stand-in tools (`claude`, `codex`, `agy`,

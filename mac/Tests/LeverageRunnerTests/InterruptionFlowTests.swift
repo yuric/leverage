@@ -59,6 +59,54 @@ struct InterruptionFlowTests {
         .failRun(.exited(1), try ReplyFile("claude", file).record)
     }
 
+    @Test("a limit or sign-out after an answer ends the run; a continuing runner retains the question allowance",
+          arguments: ["run-limit-five-hour.json", "run-signed-out.json"])
+    func interruptionAfterAnswer(fixture: String) async throws {
+        let harness = try Harness()
+        let taskID = self.taskID
+        let questionID = UUID()
+        let reason = "Where is the price list?"
+        let answer = "The prices are in prices.txt."
+        let failed = try failedRun(fixture)
+        let driver = driver(first: .answer("LEVERAGE-CANNOT: \(reason)", tokens: 1), then: failed)
+        let loop = builder(harness, driver: driver, interruption: interruption())
+        let claim = Fixture.claim(taskID, criteria: criteria(), workReference: harness.existingWork.path)
+        let briefing = BuilderFlowTests.briefingWithAnswer(
+            claim, text: reason, answer: answer, builderQuestions: [firstID.contractString: questionID])
+        harness.api.script {
+            $0.taskBriefing = { _ in briefing }
+            $0.askQuestion = { _, _, key in
+                .completed(AskQuestionResult(questionID: questionID), key: key.value, command: .askQuestion)
+            }
+            $0.getQuestion = { _, _ in
+                Question(id: questionID, taskID: taskID, askingSeatID: Fixture.seatID, text: reason, assumption: "",
+                         blocking: true, outcome: .answered, answer: answer, basis: .owner)
+            }
+        }
+        harness.next([NextItem(kind: .task)], then: loop)
+
+        #expect(await runToEnd(loop, deadline: .seconds(10)) == 5)
+        #expect(loop.endReport?.taskID == taskID)
+        #expect(driver.runs.count == 2)
+        #expect(harness.calls(.askQuestion).count == 1)
+        #expect(harness.calls(.releaseTask).isEmpty)
+        #expect(harness.calls(.passCriterion).isEmpty)
+
+        let continuingDriver = ScriptedDriver { _, _ in .answer("LEVERAGE-CANNOT: Still missing.", tokens: 1) }
+        let continuing = harness.loop(.builder, driver: continuingDriver, continuing: .task(taskID))
+        harness.next([], then: continuing)
+        #expect(await runToEnd(continuing, deadline: .seconds(10)) == 0)
+        #expect(continuingDriver.runs.count == 1)
+        #expect(continuingDriver.runs.first?.prompt.contains("> Answer: \(answer)") == true)
+        #expect(harness.calls(.askQuestion).count == 1)
+        #expect(harness.calls(.releaseTask).map { $0.body?["reason"]?.stringValue } == ["unable_to_continue"])
+    }
+
+    private func driver(first: ScriptedDriver.Step, then second: ScriptedDriver.Step) -> ScriptedDriver {
+        let runs = Counter()
+        return ScriptedDriver { _, _ in runs.increment() == 1 ? first : second }
+    }
+
     @Test("a limit reply ends the run with code 5 and its report; nothing is released or passed")
     func limitEndsRun() async throws {
         let harness = try Harness()

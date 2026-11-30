@@ -44,8 +44,8 @@ enum Acknowledgement: Sendable {
 
 /// A builder's work on one task: claim (or a rework, a resume, a changed
 /// briefing), acknowledge the briefing, then for every builder criterion
-/// not yet passed announce it, drive the tool once, and pass it with the
-/// evidence the tool named; then submit (inventory §2.2, trace 09).
+/// not yet passed announce it, drive the tool, and pass it with the evidence
+/// the tool named; then submit (inventory §2.2, trace 09).
 struct BuilderFlow: Sendable {
     let context: FlowContext
 
@@ -152,6 +152,7 @@ struct BuilderFlow: Sendable {
 
     private func attempt(_ taskID: UUID, _ response: BriefingResponse, acknowledge: Bool) async throws -> Step {
         let api = context.api
+        var briefing = response
         let resolution = WorkFolder.builder(reference: response.workReference, taskID: taskID, places: context.places)
         guard let folder = resolution.folder, let reference = resolution.reference else {
             context.log.warning(
@@ -166,47 +167,24 @@ struct BuilderFlow: Sendable {
         for item in Prompts.builderCriteria(of: response.briefing.contract.criteria)
         where item.criterion.state != .passed {
             let criterionID = item.criterion.id
-            if let step = try await context.builderStep(context.command("start_criterion", {
-                try await api.startCriterion(taskID: taskID, criterionID: criterionID, key: $0)
-            }), taskID: taskID) { return step }
-
-            let prompt = Prompts.builder(
-                number: item.number, criterion: item.criterion, briefing: response.briefing,
-                reviewNotes: response.reviewNotes)
-            let answer: ToolAnswer
-            switch try await context.runBuilderTool(taskID: taskID, prompt: prompt, folder: folder) {
-            case .step(let step):
-                return step
-            case .tool(.answered(let answered)):
-                answer = answered
-            case .tool(.failed(let failure)):
-                context.state.toolFailed()
-                context.log.warning("task \(taskID.contractString), criterion \(item.number): \(failure)")
-                return .end(try await context.releaseBuilderTask(taskID))
-            case .tool(.accountStopped(let report)):
-                context.log.warning(
-                    "task \(taskID.contractString), criterion \(item.number): the account stopped (\(report.kind.rawValue))")
-                return .end(.accountStopped(report))
-            }
-            switch AnswerParser.builder(answer.text) {
+            var questionID = briefing.briefing.builderQuestions[criterionID.contractString]
+            switch try await build(
+                taskID, &briefing, folder: folder, criterion: item, questionID: &questionID,
+                prompt: { current in
+                    Prompts.builder(
+                        number: item.number, criterion: item.criterion, briefing: current.briefing,
+                        reviewNotes: current.reviewNotes)
+                }) {
+            case .step(let step): return step
             case .evidence(let value):
-                context.state.toolAnswered()
                 let evidence = AnswerParser.evidence(value)
                 if let step = try await context.builderStep(context.command("pass_criterion", {
                     try await api.passCriterion(taskID: taskID, criterionID: criterionID, evidence: evidence, key: $0)
                 }), taskID: taskID) { return step }
-            case .cannot:
-                context.state.toolAnswered()
-                context.log.info("task \(taskID.contractString), criterion \(item.number): the tool cannot do it")
-                return .end(try await context.releaseBuilderTask(taskID))
-            case .none:
-                context.state.toolFailed()
-                context.log.warning("task \(taskID.contractString), criterion \(item.number): no marker line")
-                return .end(try await context.releaseBuilderTask(taskID))
             }
         }
 
-        return try await submit(taskID, response, folder: folder, reference: reference)
+        return try await submit(taskID, briefing, folder: folder, reference: reference)
     }
 
     /// Submits, and answers a rule that sends the work back (RD-39). A submit
@@ -224,6 +202,8 @@ struct BuilderFlow: Sendable {
         let api = context.api
         var submission = SubmitTaskRequest(handoffNote: Self.handoffNote, workReference: reference)
         var refusals = 0
+        var briefing = response
+        var questionID = response.briefing.builderQuestions["rework"]
         while true {
             let body = submission
             let last = LastAnswer()
@@ -243,34 +223,78 @@ struct BuilderFlow: Sendable {
                 return .end(try await context.releaseBuilderTask(taskID))
             }
             let rule = response.briefing.rules.first { $0.ruleID == last.refusal?.ruleID }
-            let prompt = Self.rulePrompt(
-                ruleName: rule?.name ?? "A rule of the workspace", reason: last.refusal?.reason ?? VerdictParser.noReason,
-                briefing: response.briefing)
-            switch try await context.runBuilderTool(taskID: taskID, prompt: prompt, folder: folder) {
-            case .step(let step):
-                return step
+            switch try await build(taskID, &briefing, folder: folder, questionID: &questionID, prompt: { current in
+                Self.rulePrompt(
+                    ruleName: rule?.name ?? "A rule of the workspace",
+                    reason: last.refusal?.reason ?? VerdictParser.noReason, briefing: current.briefing)
+            }) {
+            case .step(let step): return step
+            case .evidence(let value):
+                submission = SubmitTaskRequest(
+                    handoffNote: "\(Self.handoffNote) Reworked for a rule's check (try \(refusals + 1)): \(value)",
+                    workReference: reference)
+            }
+        }
+    }
+
+    private enum BuildResult {
+        case evidence(String)
+        case step(Step)
+    }
+
+    /// A criterion or a rule rework can ask once. A continuing run checks
+    /// any existing question before it runs the tool on the new credential.
+    private func build(
+        _ taskID: UUID, _ response: inout BriefingResponse, folder: URL, criterion: Prompts.Numbered? = nil,
+        questionID: inout UUID?, prompt: (BriefingResponse) -> String
+    ) async throws -> BuildResult {
+        let questions = BuilderQuestions(context: context, taskID: taskID)
+        let api = context.api
+        let target = criterion?.criterion.id.contractString ?? "rework"
+        let label = criterion.map { "criterion \($0.number)" } ?? "rework for a rule"
+        var announce = criterion != nil
+        while true {
+            if let questionID {
+                switch try await questions.wait(for: questionID, briefingHash: response.briefing.hash) {
+                case .step(let step): return .step(step)
+                case .ready(let read): response = read
+                }
+            }
+            if announce, let criterion {
+                let criterionID = criterion.criterion.id
+                if let step = try await context.builderStep(context.command("start_criterion", {
+                    try await api.startCriterion(taskID: taskID, criterionID: criterionID, key: $0)
+                }), taskID: taskID) { return .step(step) }
+                announce = false
+            }
+            switch try await context.runBuilderTool(taskID: taskID, prompt: prompt(response), folder: folder) {
+            case .step(let step): return .step(step)
             case .tool(.answered(let answer)):
                 switch AnswerParser.builder(answer.text) {
                 case .evidence(let value):
                     context.state.toolAnswered()
-                    submission = SubmitTaskRequest(
-                        handoffNote: "\(Self.handoffNote) Reworked for a rule's check (try \(refusals + 1)): \(value)",
-                        workReference: reference)
-                case .cannot:
+                    return .evidence(value)
+                case .cannot(let reason):
                     context.state.toolAnswered()
-                    context.log.info("task \(taskID.contractString): the tool cannot meet the rule")
-                    return .end(try await context.releaseBuilderTask(taskID))
+                    guard questionID == nil else {
+                        context.log.info("task \(taskID.contractString), \(label): the tool still cannot do it")
+                        return .step(.end(try await context.releaseBuilderTask(taskID)))
+                    }
+                    if let step = try await questions.ask(reason, about: target, questionID: &questionID) {
+                        return .step(step)
+                    }
                 case .none:
                     context.state.toolFailed()
-                    context.log.warning("task \(taskID.contractString), rework for a rule: no marker line")
-                    return .end(try await context.releaseBuilderTask(taskID))
+                    context.log.warning("task \(taskID.contractString), \(label): no marker line")
+                    return .step(.end(try await context.releaseBuilderTask(taskID)))
                 }
             case .tool(.failed(let failure)):
                 context.state.toolFailed()
-                context.log.warning("task \(taskID.contractString), rework for a rule: \(failure)")
-                return .end(try await context.releaseBuilderTask(taskID))
+                context.log.warning("task \(taskID.contractString), \(label): \(failure)")
+                return .step(.end(try await context.releaseBuilderTask(taskID)))
             case .tool(.accountStopped(let report)):
-                return .end(.accountStopped(report))
+                context.log.warning("task \(taskID.contractString), \(label): the account stopped (\(report.kind.rawValue))")
+                return .step(.end(.accountStopped(report)))
             }
         }
     }
@@ -298,8 +322,8 @@ struct BuilderFlow: Sendable {
             Your submitted work on a task for Leverage was sent back by a check of one of its rules. Work only \
             inside the folder you are run in.
 
-            Change the work so that it meets the task's criteria and the rule quoted below, and only that. Do not \
-            ask questions: if you cannot do it, say so. When you are done, end your answer with exactly one last \
+            Change the work so that it meets the task's criteria and the rule quoted below, and only that. If you \
+            cannot continue, say what you need to proceed. When you are done, end your answer with exactly one last \
             line, one of these two:
             \(Prompts.evidenceMarker) <what you changed, and where the proof is: an https link, or the file or place inside that folder>
             \(Prompts.cannotMarker) <why you cannot do it>\(Prompts.workRules(briefing))
@@ -310,7 +334,7 @@ struct BuilderFlow: Sendable {
             The rule, and what its check said about the work:
             \(Prompts.quoted("Rule: \(ruleName)\nIts check said: \(reason)"))\(Prompts.roleAndRules(briefing))
 
-            \(Prompts.taskText(briefing.contract))\(criteria.isEmpty ? "" : "\n\nEvery criterion of the task:\n" + Prompts.quoted(criteria))
+            \(Prompts.taskText(briefing.contract))\(criteria.isEmpty ? "" : "\n\nEvery criterion of the task:\n" + Prompts.quoted(criteria))\(Prompts.answers(briefing))
             """
     }
 }

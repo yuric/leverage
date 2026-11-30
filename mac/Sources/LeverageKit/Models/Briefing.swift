@@ -123,10 +123,13 @@ public struct Briefing: Codable, Equatable, Sendable {
     public let contract: BriefingContract
     /// The task's answers. They do not change the briefing hash.
     public let answers: [AnsweredQuestion]
+    /// Questions asked by the reference runner during the current builder lease.
+    public let builderQuestions: [String: UUID]
 
     public init(
         hash: String, versions: BriefingVersions, rules: [BriefingRule] = [], brief: [BriefEntry] = [],
-        roleFile: String?, contract: BriefingContract, answers: [AnsweredQuestion] = [], workRules: [String]? = nil
+        roleFile: String?, contract: BriefingContract, answers: [AnsweredQuestion] = [], workRules: [String]? = nil,
+        builderQuestions: [String: UUID] = [:]
     ) {
         self.hash = hash
         self.versions = versions
@@ -136,12 +139,14 @@ public struct Briefing: Codable, Equatable, Sendable {
         self.workRules = workRules
         self.contract = contract
         self.answers = answers
+        self.builderQuestions = builderQuestions
     }
 
     enum CodingKeys: String, CodingKey {
         case hash, versions, rules, brief, contract, answers
         case roleFile = "role_file"
         case workRules = "work_rules"
+        case builderQuestions = "builder_questions"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -154,6 +159,7 @@ public struct Briefing: Codable, Equatable, Sendable {
         workRules = try container.decodeIfPresent([String].self, forKey: .workRules)
         contract = try container.decode(BriefingContract.self, forKey: .contract)
         answers = try container.decode([AnsweredQuestion].self, forKey: .answers)
+        builderQuestions = try container.decodeIfPresent([String: UUID].self, forKey: .builderQuestions) ?? [:]
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -166,6 +172,9 @@ public struct Briefing: Codable, Equatable, Sendable {
         try container.encodeIfPresent(workRules, forKey: .workRules)
         try container.encode(contract, forKey: .contract)
         try container.encode(answers, forKey: .answers)
+        if !builderQuestions.isEmpty {
+            try container.encode(builderQuestions.mapValues(\.contractString), forKey: .builderQuestions)
+        }
     }
 }
 

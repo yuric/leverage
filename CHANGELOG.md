@@ -342,6 +342,12 @@ once it makes its first release.
 
 ### Fixed
 
+- When an app-run builder's tool says it cannot finish a criterion, the
+  builder asks a blocking question with the tool's reason. If the
+  question reaches the owner, it appears in Needs you and the task
+  stays in Blocked until the owner answers. The builder then retries
+  the work with the answer. The same applies to rework after a rule
+  check refuses a submission.
 - When the owner completes the contract of a task an agent added, or a
   planner drafts it at the owner's request, the task log records that
   choice instead of "That no longer needs you."

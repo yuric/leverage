@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the seven Questions and approvals acceptance cases with stand-ins.
+# Run Questions and approvals acceptance cases with stand-ins.
 # Each gets a fresh Compose project and a port assigned by Docker. The
 # e2e lane builds the helper, runner, MCP server and tests once.
 #
@@ -17,13 +17,14 @@ for file in compose.yaml compose.test.yaml; do
   fi
 done
 
-# The seven tests of §5.2, as swift test --filter names them.
+# Test names as accepted by swift test --filter.
 tests=(
   "OutwardActionEndToEndTests/testApprovedActionReachesDone"
   "OutwardActionEndToEndTests/testStoppedThenSentBack"
   "OutwardActionEndToEndTests/testBuilderLostAfterApproval"
   "QuestionEndToEndTests/testOrchestratorDecidesAndOwnerOverturns"
   "QuestionEndToEndTests/testPassedOnQuestionHoldsUntilAnswered"
+  "QuestionEndToEndTests/testManagedBuilderAsksAndResumes"
   "BudgetEndToEndTests/testProjectPausesAtItsBudget"
   "MCPEndToEndTests/testBuilderThroughMCPReachesDone"
 )
@@ -146,9 +147,9 @@ for test in "${tests[@]}"; do
     --literal "made-up-e2e-owner-password"
     --literal "standin.owner@example.invalid"
     --literal "Stand-in Example Org")
-  # Only action cases connect a builder on a Claude login.
   case "$test" in
-    OutwardActionEndToEndTests/*) scan+=(--account-email "standin.owner@example.invalid") ;;
+    OutwardActionEndToEndTests/*|QuestionEndToEndTests/testManagedBuilderAsksAndResumes)
+      scan+=(--account-email "standin.owner@example.invalid") ;;
   esac
   for logs in "$folder"/*/support/logs; do scan+=("$logs" --logs "$logs"); done
   for calls in "$folder"/*/StandIns/state/calls.jsonl; do

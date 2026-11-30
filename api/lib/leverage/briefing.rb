@@ -14,7 +14,7 @@ module Leverage
   # order: only a change to a part of this task's briefing changes it, so
   # saving, switching or removing a rule in it does, and nothing else
   # about rules does. General work instructions, the work reference,
-  # review notes and answered questions are outside it.
+  # review notes, answered questions and the builder's question ids are outside it.
   #
   # The answer's rules carry each rule's version id, key, name and text: a
   # model rule's instruction, or an app rule's sentence (Rules::Sentences,
@@ -30,6 +30,8 @@ module Leverage
   # It reads and writes nothing else: the entries write the rows, and the
   # reads (get_task_briefing, GET /v1/next) call it outside any command.
   module Briefing
+    BUILDER_QUESTION_KEY = /\Arunner-question-(rework|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/
+
     module_function
 
     # The hash of the briefing the seat would read now.
@@ -50,8 +52,10 @@ module Leverage
       brief_version = project&.brief_version || 0
       role_file = RoleFiles.text(seat.role) if Roles.role_file?(seat.role)
       work_rules = Roles.work_rules(seat.role, review ? "reviewer" : "builder")
+      questions = review ? {} : builder_questions(task, seat)
       {
         "hash" => parts_hash(task, seat, review, brief_version),
+        **(questions.empty? ? {} : { "builder_questions" => questions }),
         "versions" => {
           "rule_version_ids" => rules.map { |rule| rule.fetch("rule_version_id") },
           "brief_version" => brief_version,
@@ -179,6 +183,22 @@ module Leverage
         .order(:asked_at, :id).map do |question|
         { "text" => question.text.to_s, "answer" => question.answer.to_s, "basis" => question.basis }
       end
+    end
+
+    # The runner's question keys name the work it was trying to finish.
+    # Find them in events because an owner hold can outlast command receipts.
+    def builder_questions(task, seat)
+      return {} unless task.holder_seat_id == seat.id
+
+      lease = lease_event(task, seat: seat)
+      return {} unless lease
+
+      Event.where(workspace_id: task.workspace_id, task_id: task.id, type: "question.asked", actor_kind: "seat",
+        actor_id: seat.id).where("seq > ? AND command_id LIKE ?", lease.seq, "runner-question-%")
+        .order(:seq).pluck(:command_id, :subject_id).each_with_object({}) do |(key, question_id), questions|
+          target = BUILDER_QUESTION_KEY.match(key)&.[](1)
+          questions[target] ||= question_id if target
+        end
     end
 
     # The contract part (IF-25): the title, the details, the criteria in

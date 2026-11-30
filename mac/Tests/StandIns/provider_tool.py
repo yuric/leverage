@@ -42,6 +42,9 @@ scenario.json, every key optional:
 Review round r (0 first) follows reviews[r], and the last entry once the
 list is used up; with no list every review passes.
 
+With "builder_required_answer": "<text>", a build prompt that lacks that
+text in a quote gets LEVERAGE-CANNOT with "builder_cannot_reason" as its reason.
+
 Directives (plan HD-11), in the same file, each for one account:
 
   {"directives": [
@@ -544,8 +547,12 @@ def answer(prompt, folder):
         found = CRITERION.search(prompt)
         number = int(found.group(1)) if found else 1
         mode = plan.get("builder", "evidence")
-        if mode == "cannot":
-            return "LEVERAGE-CANNOT: the stand-in was told it cannot do this."
+        required_answer = plan.get("builder_required_answer")
+        if mode == "cannot" or (required_answer and not any(
+            line.startswith("> ") and required_answer in line for line in prompt.splitlines()
+        )):
+            reason = plan.get("builder_cannot_reason", "the stand-in was told it cannot do this.")
+            return f"LEVERAGE-CANNOT: {reason}"
         name = f"criterion-{number}.txt"
         with open(os.path.join(folder, name), "w") as handle:
             handle.write(f"Criterion {number}, done by the stand-in builder.\n")

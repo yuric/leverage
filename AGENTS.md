@@ -9,7 +9,9 @@ Leverage has its contract, Core loop, Handoff, Rule checks and Questions
 and approvals, and Credentials. On the owner's Mac, the owner can sign in, add logins,
 connect agents, take a task from a form to Done, and see how it reached
 Done. A run that meets a provider limit or sign-out continues on the
-next eligible account or waits. The database is backed up daily, with a
+next eligible account or waits. An app-run builder can ask a blocking
+question when its tool cannot finish a criterion, as described under
+[Clients](docs/PRD.md#clients). The database is backed up daily, with a
 tested restore. All seven shipped rules act. A new installation opens the
 setup assistant, and the setup checklist with its spotlight takes over when
 the assistant is left ([docs/onboarding/PRD.md](docs/onboarding/PRD.md));
@@ -116,7 +118,7 @@ research, and the following code and checks.
   (six runs interrupted by a limit or a sign-out, with stand-in tools),
   `e2e_rule_checks.sh` (eight runs with the rules on, including two General
   agents taking a task from the form to Done),
-  `e2e_questions_approvals.sh` (seven stand-in cases, with MCP),
+  `e2e_questions_approvals.sh` (eight stand-in cases, with MCP),
   `e2e_credentials.sh` (three stand-in cases with replay and secret scans),
   `capture_reader_reply.py` (a maintainer-only developer check),
   `restore_drill.sh` (a backup restored into an emptied cluster),
@@ -399,7 +401,7 @@ else):
 scripts/e2e_core_loop.sh                             # the whole loop, including a prompt-connected agent
 scripts/e2e_handoff.sh                               # six interrupted runs, one compose project each
 scripts/e2e_rule_checks.sh                           # eight runs with the rules on, one compose project each
-scripts/e2e_questions_approvals.sh                   # seven runs with stand-ins, including MCP
+scripts/e2e_questions_approvals.sh                   # eight runs with stand-ins, including MCP
 scripts/e2e_credentials.sh                          # three stand-in Credentials cases
 scripts/restore_drill.sh                             # back up, empty the cluster, restore, replay
 scripts/speed_run.sh                                 # 50 seats for 120 s; prints the speed table
