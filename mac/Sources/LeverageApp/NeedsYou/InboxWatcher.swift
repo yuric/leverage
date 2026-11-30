@@ -246,7 +246,8 @@ final class InboxWatcher {
             guard let id = event.subjectID else { continue }
             let kind = event.payload["kind"]?.stringValue.flatMap(NeedsYouItem.init(rawValue:))
             let settled = NeedsYouCopy.settledBeforeYouSaw.text
-            let body = kind == .agentTasksAtLimit ? settled : "\(names.taskTitle(event.taskID)). \(settled)"
+            let body = kind == .agentTasksAtLimit || kind == .agentRestartFailed
+                ? settled : "\(names.taskTitle(event.taskID)). \(settled)"
             pending.append(
                 Announcement(
                     seq: event.seq, id: id, title: NeedsYouWords.settledHeading(kind: kind),

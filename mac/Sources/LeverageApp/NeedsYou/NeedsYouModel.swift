@@ -386,7 +386,10 @@ final class NeedsYouModel {
         case .turnRuleOff:
             guard row.ruleID != nil else { return }
             confirmingTurnOff = rowID
-        case .connectAgent: openAgents()
+        case .connectAgent, .openAgents: openAgents()
+        case .startAgent:
+            guard let id = items[rowID]?.aboutID else { return }
+            await run(on: rowID, command: .startSeat, subject: id) { try await self.api.startSeat(seatID: id, key: $0) }
         case .answerDifferently, .returnForRework, .raiseCap, .changeBudget:
             showPrompt(action, on: rowID)
         case .keepAssumption:

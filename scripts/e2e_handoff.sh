@@ -2,7 +2,8 @@
 # The Handoff milestone's acceptance run (milestone 3 plan §5.2): six tests,
 # each from the first sign-in to the first Done with a run interrupted in
 # one of the three forms (a limit after work is saved, a login found signed
-# out, one account at its limit while the next is signed out). It is built
+# out, one account at its limit while the next is signed out), plus a run
+# that the sweep restarts after it stops with an error. It is built
 # like scripts/e2e_core_loop.sh: the real API, sweep and backup in
 # containers, the real helper and runner built once with LEVERAGE_ONLY=e2e,
 # every provider's tool a stand-in. It needs Docker and Swift and nothing
@@ -28,7 +29,8 @@
 #   6. for the test of form C only, scripts/restore_drill.sh --from-project
 #      on that project's log (plan §5.3);
 #   7. the project, its volume and its folders removed, also on failure.
-# Nothing waits a fixed time: the tests long-poll for each event.
+# Tests wait for events. The restart test waits out the first delay and
+# advances the next two deadlines in its own database before the sweep.
 #
 # Environment it reads (all optional):
 #   API_IMAGE_TAG          the API image's tag, used as it is (never rebuilt);
@@ -36,7 +38,7 @@
 #                          tag> once and removes it when it ends
 #   LEVERAGE_E2E_SCRATCH   Swift's build folder (default: mac/.build)
 #   LEVERAGE_E2E_KEEP=1    keep the run's folder (logs, dumps) even when it passes
-#   LEVERAGE_E2E_RECOVERY_TIMES  a file the six recovery-time tables are
+#   LEVERAGE_E2E_RECOVERY_TIMES  a file the recovery-time tables are
 #                          appended to
 #   LEVERAGE_E2E_ONLY      run only the tests whose name holds this text
 #                          (while a fault is being found; the acceptance run
@@ -53,9 +55,9 @@ for file in compose.yaml compose.test.yaml; do
   fi
 done
 
-# The six tests of §5.2, as swift test --filter names them, and which one
-# also runs the restore drill (form C: its log holds a hold, an item, a
-# sign-in and a switch).
+# The six tests of §5.2 and the restart test, as swift test --filter names
+# them. Form C also runs the restore drill on its log, which has a hold,
+# an item, a sign-in and a switch.
 tests=(
   "LimitHandoffEndToEndTests/testSameProvider"
   "LimitHandoffEndToEndTests/testOtherProvider"
@@ -63,6 +65,7 @@ tests=(
   "SignedOutEndToEndTests/testHandsOff"
   "SignedOutEndToEndTests/testHeldUntilSignIn"
   "LimitThenSignedOutEndToEndTests/testHeldUntilTheNextSignsIn"
+  "AgentRestartEndToEndTests/testRestartsThenNeedsYou"
 )
 drill_test="LimitThenSignedOutEndToEndTests/testHeldUntilTheNextSignsIn"
 replies="$root/mac/Tests/StandIns/replies"
@@ -168,6 +171,7 @@ for test in "${tests[@]}"; do
   # check with a real tool never runs here.
   say "$n. $test: running the test"
   (cd mac && env -u LEVERAGE_REAL_PROVIDER LEVERAGE_ONLY=e2e LEVERAGE_E2E=handoff LEVERAGE_E2E_DIR="$folder" \
+    LEVERAGE_E2E_HANDOFF_PROJECT="$project" \
     swift test --skip-build --scratch-path "$scratch" --filter "$test")
   ran=$(find "$folder" -mindepth 2 -maxdepth 2 -name secrets.txt | wc -l | tr -d ' ')
   if [ "$ran" -ne 1 ]; then

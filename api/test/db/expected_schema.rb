@@ -145,6 +145,10 @@ module ExpectedSchema
         # issued for (no foreign key, as DB-10), and why its last run ended.
         "run_credential_id" => uuid(null: true),
         "run_stop_reason" => text(null: true),
+        "run_restart_attempts" => int(default: "0"),
+        "run_restart_due_at" => time,
+        "run_restart_request_id" => uuid(null: true),
+        "run_started_at" => time,
         # App round 2 (UX-10): the seat's permissions, all on by default.
         "may_work" => bool("true"),
         "may_deliver" => bool("true"),
@@ -561,6 +565,8 @@ module ExpectedSchema
             where: "((kind = 'orchestrator_offline'::text) AND (state = 'open'::text))"),
         idx("about_id", unique: true,
             where: "((kind = 'no_reviewer_eligible'::text) AND (state = 'open'::text))"),
+        idx("about_id", unique: true,
+            where: "((kind = 'agent_restart_failed'::text) AND (state = 'open'::text))"),
         idx("hold_id", unique: true, where: "(state = 'open'::text)")
       ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("hold_id", "holds") ]
@@ -680,6 +686,7 @@ module ExpectedSchema
     "credentials.provider = 'gemini'" => [ "gemini", :credential_providers ],
     "credentials.kind = 'login'" => [ "login", "credential_kinds" ],
     "inbox_items.kind = 'orchestrator_offline'" => [ "orchestrator_offline", :needs_you_items ],
+    "inbox_items.kind = 'agent_restart_failed'" => [ "agent_restart_failed", :needs_you_items ],
     "inbox_items.kind = 'no_reviewer_eligible'" => [ "no_reviewer_eligible", :needs_you_items ],
     "inbox_items.state = 'open'" => [ "open", "inbox_states" ],
     "pending_transitions.state = 'pending'" => [ "pending", "pending_transition_states" ],

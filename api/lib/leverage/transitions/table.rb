@@ -16,7 +16,7 @@ module Leverage
       TIMERS = %w[
         builder_lease_expiry review_lease_expiry command_key_retention credential_hold_release seat_run_placement
         check_queue_timeout check_run_timeout contract_draft_job_queue_timeout contract_draft_job_run_timeout
-        orchestrator_offline reviewer_eligibility question_job_queue_timeout question_job_run_timeout usage_read_due
+        orchestrator_offline reviewer_eligibility question_job_queue_timeout question_job_run_timeout usage_read_due agent_restart
       ].freeze
       SIGN_IN = %w[create_owner sign_in sign_out issue_seat_token issue_landing_prompt].freeze
       ACCOUNTS = %w[

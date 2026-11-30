@@ -42,7 +42,7 @@ module Leverage
     SEAT_BOUND_REASONS = (%w[seat_paused] + CREDENTIAL_REASONS).freeze
 
     # The run ends that seat_run_placement starts a wanted seat again
-    # after (HD-4). Any other end waits for the app to be opened (IN-30).
+    # after (HD-4). Error stops have their own workspace timer.
     INTERRUPTIONS = %w[limit signed_out].freeze
 
     module_function
@@ -92,10 +92,11 @@ module Leverage
     def ensure_run_on(ctx, seat, credential, work)
       seat = Seat.find(seat.id)
       return nil if credential.nil? || seat.credential_id.nil? || seat.removed_at || !seat.wanted_running
-      return nil if seat.run_credential_id == credential.id
-      return nil if unfinished_start?(seat)
+      placement = Placement.new(credential: credential, work: work)
+      SeatRestarts.supersede(ctx, seat, placement)
+      return nil if seat.run_credential_id == credential.id || unfinished_start?(seat)
 
-      start(ctx, seat, Placement.new(credential: credential, work: work))
+      start(ctx, seat, placement)
     end
 
     # Records that the seat's run ended for a limit or a sign-out (HD-3,
@@ -105,7 +106,8 @@ module Leverage
     #
     # reason - a RunStoppedReport.stop_reason value ("limit", "signed_out").
     def ended_by_interruption(seat, reason)
-      seat.update!(run_state: "stopped", token_hash: nil, run_credential_id: nil, run_stop_reason: reason)
+      seat.update!(run_state: "stopped", token_hash: nil, run_credential_id: nil, run_stop_reason: reason,
+        run_started_at: nil, run_restart_due_at: nil, run_restart_request_id: nil)
     end
 
     # A seat the app runs has just been connected (IN-30): no run yet,
@@ -125,15 +127,17 @@ module Leverage
     # (IN-11, IN-17, PK-7): its digest replaces the seat's, which ends the
     # previous token, and the seat's run is on the start's credential from
     # now (HD-3). Returns the token, which is shown once and never stored.
-    def issue_token(seat, start)
+    def issue_token(ctx, seat, start)
       token = Tokens.issue(:seat)
-      seat.update!(token_hash: Tokens.digest(token), run_credential_id: start.credential_id || seat.credential_id)
+      seat.update!(token_hash: Tokens.digest(token), run_credential_id: start.credential_id || seat.credential_id,
+        run_started_at: ctx.at)
       token
     end
 
-    # The helper reported the seat's run started.
-    def run_started(seat)
-      seat.update!(run_state: "running")
+    # The helper confirmed the launch. Work can arrive before this report,
+    # so the run begins for accounting when the helper gets its token.
+    def run_started(ctx, seat)
+      seat.update!(run_state: "running", run_started_at: seat.run_started_at || ctx.at, run_restart_due_at: nil, run_restart_request_id: nil)
     end
 
     # The credential a run of the seat may report: the one its token was
@@ -146,7 +150,8 @@ module Leverage
     # the app; no seat's run is on a credential any more, since the
     # previous helper's runs are gone; and every seat wanted running gets a
     # start_seat request where SeatRuns.placement puts it (HD-1), none
-    # while its task waits under a credential hold.
+    # while its task waits under a credential hold. Error recovery keeps
+    # its deadline, outstanding request or Needs you item.
     def reconcile(ctx)
       seats = Seat.where(workspace_id: ctx.workspace.id)
       seats.where(run_state: "running").order(:created_at).each do |seat|
@@ -154,7 +159,7 @@ module Leverage
       end
       seats.where.not(run_credential_id: nil).update_all(run_credential_id: nil)
       seats.where(wanted_running: true, removed_at: nil).where.not(credential_id: nil).order(:created_at).each do |seat|
-        start(ctx, seat, placement(seat, at: ctx.at))
+        start(ctx, seat, placement(seat, at: ctx.at)) unless SeatRestarts.recovering?(seat)
       end
     end
 
@@ -169,6 +174,7 @@ module Leverage
     #
     # Returns the start_seat HelperRequest, or nil.
     def owner_start(ctx, seat)
+      SeatRestarts.reset(ctx, seat, choice: "start")
       unfinished = HelperRequest.where(seat_id: seat.id, kind: "start_seat", state: UNFINISHED).order(:requested_at).to_a
       request = unfinished.first if seat.wanted_running
       unless request
@@ -197,6 +203,7 @@ module Leverage
     # Returns the stop_seat HelperRequest, or nil.
     def removed(ctx, seat, cause:)
       seat.update!(token_hash: nil, wanted_running: false)
+      SeatRestarts.cancel(ctx, seat)
       release_working_task(ctx, seat, reason: "seat_removed", cause: cause)
       hold_finishing_tasks(ctx, seat, cause: cause)
       release_held_reviews(ctx, seat)
@@ -208,9 +215,7 @@ module Leverage
     # so another reviewer can claim it (IF-21, L914), after its pending pass,
     # if any, is cancelled (rule 11). A builder's task keeps its lease until
     # the lease ends (L121), and its pending submit with it. wanted_running
-    # is not touched:
-    # a run that dies on its own is started again only by the helper's next
-    # token.
+    # is not touched. An error may schedule a restart.
     #
     # The seat's run is on no credential any more, and it keeps why it
     # ended (milestone 3 plan HD-3, HD-10).
@@ -222,9 +227,11 @@ module Leverage
     #   default the request's caller.
     #
     # Returns the events it wrote.
-    def run_stopped(ctx, seat, reason: nil, **actor)
+    def run_stopped(ctx, seat, reason: nil, start_failed: false, **actor)
+      was_live = start_failed || seat.run_state == "running" || seat.run_credential_id.present?
       seat.update!(run_state: "stopped", token_hash: nil, run_credential_id: nil,
-        run_stop_reason: reason || seat.run_stop_reason)
+        run_stop_reason: reason || seat.run_stop_reason, run_started_at: nil, run_restart_request_id: nil)
+      SeatRestarts.failed(ctx, seat) if was_live && reason == "error"
       release_held_reviews(ctx, seat, **actor)
     end
 

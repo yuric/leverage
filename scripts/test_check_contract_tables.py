@@ -412,6 +412,12 @@ def doctored_contract_cases(contract):
     case("a Needs you choice that runs another operation", choice_operation,
          ["Needs you", "Task budget reached", "choices", "`change_task_cap`", "`change_budget`"])
 
+    def navigation_dropped(c):
+        item = entry(c["needs_you.json"]["items"], "prd_item", "Agent stopped repeatedly")
+        item["choices"] = [ch for ch in item["choices"] if ch["choice"] != "open_agents"]
+    case("a Needs you navigation choice dropped from the structured list", navigation_dropped,
+         ["Needs you", "Agent stopped repeatedly", "navigation", "`open_agents`"])
+
     def next_kinds(c):
         kinds = c["registry.json"]["next_kinds"]
         kinds[0], kinds[1] = kinds[1], kinds[0]
@@ -487,6 +493,10 @@ def parser_cases(module, prd):
     if offered != ["cancel_task", "complete_contract", "draft_contract"]:
         FAILURES.append("contract choices")
         print(f"FAIL the agent task item's choices were read as {offered}")
+    offered = module.choice_operations("Start, or Open Agents. It also closes when the agent stays running.")
+    if offered != ["start_seat"]:
+        FAILURES.append("restart operation")
+        print(f"FAIL the agent restart item's operations were read as {offered}")
     for call in (("POST", "/v1/tasks", "creator"), ("POST", "/v1/seat/model", "any")):
         if call not in calls.values:
             FAILURES.append(f"agent call {call}")

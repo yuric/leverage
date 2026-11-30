@@ -320,6 +320,7 @@ enum TaskLog {
         case .orchestratorOffline: return TaskPageCopy.logInboxOrchestratorOffline.text
         case .agentTaskIncomplete: return NeedsYouCopy.agentTaskIncompleteHeading.text + "."
         case .agentTasksAtLimit: return NeedsYouCopy.agentTasksAtLimitHeading.text + "."
+        case .agentRestartFailed: return NeedsYouWords.settledHeading(kind: .agentRestartFailed) + "."
         default: return TaskPageCopy.logInboxOther.text
         }
     }
@@ -335,6 +336,7 @@ enum TaskLog {
         case .overrideOnce: return TaskPageCopy.logChoseLetThrough.text
         case .runAgain: return TaskPageCopy.logChoseRunAgain.text
         case .turnRuleOff: return TaskPageCopy.logChoseTurnRuleOff.text
+        case .start: return TaskPageCopy.logChoseStart.text
         default: return TaskPageCopy.logInboxSettled.text
         }
     }
@@ -470,6 +472,12 @@ enum TaskLog {
         case .seatResumed: return TaskPageCopy.logSeatResumed.filled(["agent": context.agent(named: event.subjectID)])
         case .seatChanged: return TaskPageCopy.logSeatChanged.filled(["agent": context.agent(named: event.subjectID)])
         case .seatRemoved: return TaskPageCopy.logSeatRemoved.filled(["agent": context.agent(named: event.subjectID)])
+        case .seatRunRestartQueued:
+            return TaskPageCopy.logSeatRestartQueued.filled(["agent": context.agent(named: event.subjectID)])
+        case .seatRunRestartExhausted:
+            return TaskPageCopy.logSeatRestartExhausted.filled(["agent": context.agent(named: event.subjectID)])
+        case .seatRunRestartReset:
+            return TaskPageCopy.logSeatRestartReset.filled(["agent": context.agent(named: event.subjectID)])
         case .checkQueued: return TaskPageCopy.logCheckQueued.filled(["rule": context.rule(event)])
         case .checkStarted: return TaskPageCopy.logCheckStarted.filled(["rule": context.rule(event)])
         case .checkFinished: return checkFinishedSentence(event, context)

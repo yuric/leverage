@@ -1006,3 +1006,18 @@ under [Account menu](decisions.md#account-menu).
   log position `as_of_seq`, with `Cache-Control: no-store`. It is final,
   like `get_workspace_settings`, not `x-provisional`.
 - It adds no command, event, state table row or Needs you item.
+
+## What app-run agent recovery added
+
+The app-run agent recovery rules are in
+[Restarting agents](../../docs/PRD.md#restarting-agents).
+`timers.json` declares the workspace timer that queues automatic starts.
+The state table declares the conditions for queuing, exhaustion and resets.
+Their version 1 payloads carry the seat id and, where applicable, the
+helper request or Needs you item id. For a reset from completed work, the
+reset and any resolution link to the work event through `cause_id`.
+
+`needs_you.json` defines `agent_restart_failed`. The corresponding
+`InboxItem` refers to a seat. The `open_agents` choice opens the Agents
+screen and leaves the item open. `Seat` adds optional, nullable
+`present` and `restart_pending` fields for the roster.

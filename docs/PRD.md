@@ -93,25 +93,25 @@ Each forward move names the hook where rules run. A failed review loops back to 
 | Acknowledge briefing | Working, Finishing | Unchanged | Holder | None | `task.briefing_acknowledged` |
 | Acknowledge review briefing | In review | In review | Reviewer holding the review | None | `task.briefing_acknowledged` (the payload names the review) |
 | Start criterion (optional) | Working | Working | Builder | None | `criterion.started` |
-| Pass criterion | Working | Working | Builder | None | `criterion.passed`, `evidence.attached` |
-| Submit | Working | In review | Builder | `task.before_submit` | `task.submitted` |
+| Pass criterion | Working | Working | Builder | None | `criterion.passed`, `evidence.attached`, and `seat.run_restart_reset` when the completion resets the restart budget (FR-048) |
+| Submit | Working | In review | Builder | `task.before_submit` | `task.submitted`, and `seat.run_restart_reset` when the completion resets the restart budget (FR-048) |
 | Claim review | In review | In review | Reviewer seat | `review.assign` | `review.started` |
 | Release review, or review lease expiry | In review | In review, unassigned | Reviewer or the app | None | `review.released` or `review.lease_expired` |
-| Review fails | In review | Working, or Ready when the previous builder is not free | Reviewer | `review.failed` | `review.failed`, `criterion.reopened`, and `task.reassigned` if it escalates |
-| Review passes, no outward action | In review | Done | Reviewer | `task.before_done` | `review.passed`, `task.done` |
-| Review passes, with an outward action | In review | Finishing | Reviewer | `task.before_done` | `review.passed`, `action.requested` (one per action) |
+| Review fails | In review | Working, or Ready when the previous builder is not free | Reviewer | `review.failed` | `review.failed`, `criterion.reopened`, and `task.reassigned` if it escalates, and `seat.run_restart_reset` when the completion resets the restart budget (FR-048) |
+| Review passes, no outward action | In review | Done | Reviewer | `task.before_done` | `review.passed`, `task.done`, and `seat.run_restart_reset` when the completion resets the restart budget (FR-048) |
+| Review passes, with an outward action | In review | Finishing | Reviewer | `task.before_done` | `review.passed`, `action.requested` (one per action), and `seat.run_restart_reset` when the completion resets the restart budget (FR-048) |
 | Approve action | Finishing | Finishing | Owner, or the orchestrator through its approval job | None | `action.approved` |
 | Grant the action lease | Finishing, an approved action waits for a builder that now holds nothing | Finishing | The app, in the command that frees the builder | None | `action.lease_granted` |
 | Stop action | Finishing | Finishing, held with `action_stopped` | Owner or the orchestrator | None | `action.stopped`, `hold.opened` |
 | Waive action | Finishing, unless the action is waiting on owner approval | Finishing, or Done when it was the last open action | Owner | None | `action.waived`, and `task.done` when last |
 | Return for rework | Finishing, only while no action has been announced as started or reported done | Working, or Ready when the previous builder is not free | Owner | None | `task.returned_for_rework`, `criterion.reopened`, `action.withdrawn` for each action that goes back to contracted, `hold.closed` |
 | Start action | Finishing | Finishing | Builder | None | `action.started` |
-| Report action done | Finishing | Done, once every action is done or waived | Builder | None | `action.reported_done`, and `task.done` when last |
+| Report action done | Finishing | Done, once every action is done or waived | Builder | None | `action.reported_done`, and `task.done` when last, and `seat.run_restart_reset` when the completion resets the restart budget (FR-048) |
 | Mark action done | Finishing, held with `action_unconfirmed` | Finishing, or Done when it was the last open action | Owner | None | `action.marked_done`, `hold.closed`, and `task.done` when last |
 | Offer task again | Finishing, held with `action_unconfirmed` | Finishing | Owner | None | `hold.closed` |
 | Release, or lease expiry | Working, Finishing | Ready from Working. From Finishing, the task stays in Finishing, held with `action_unconfirmed` | Holder or the app | None | `task.released` or `task.lease_expired`, and from Finishing `hold.opened` and `inbox.opened` |
 | Hold and resume | Any | Unchanged | Owner or the app | None | `hold.opened`, `hold.closed` |
-| Report a limit or a sign-out | Working, Finishing, or In review while a reviewer holds the review | Unchanged | The helper, acting as the app | None | `credential.limit_reached` or `credential.signed_out`, then `credential.switched` when the work is handed off. When no candidate is available: `hold.opened`, with `inbox.opened` when the owner must act, or `review.released` for a review |
+| Report a limit or a sign-out | Working, Finishing, or In review while a reviewer holds the review | Unchanged | The helper, acting as the app | None | `credential.limit_reached` or `credential.signed_out`. `credential.switched` follows when the work is handed off. When no candidate is available: `hold.opened`, with `inbox.opened` when the owner must act, or `review.released` for a review |
 | Cancel | Any except Done | Cancelled | Owner | None | `task.cancelled` |
 | Write the shipped rules | None | Unchanged | The app | None | `rule.created`, and `rule.reverted` for a rule still at an earlier default |
 | Create the Imaginarium project | None | Unchanged | The app | None | `project.created` |
@@ -216,6 +216,7 @@ Every Needs you item has choices that work, or has none and says what closes it.
 | Orchestrator offline | Workspace | None | None. It closes on its own when a seat with the role polls again. |
 | A task an agent added needs its contract | Task | None | Complete the contract, ask a planner to draft it, or cancel. It closes when the task's contract changes, or when the task is cancelled. |
 | Agents have added 50 open tasks | Workspace | None | None. It closes on its own when fewer than 50 tasks that agents added are open. |
+| Agent stopped repeatedly | Seat | None | Start, or Open Agents. It also closes when the agent completes work that resets its restart count (FR-048), or when the owner stops, turns off or removes the agent. |
 
 ### Comments
 
@@ -281,7 +282,7 @@ The log is one table that the server appends to. No row is ever updated or delet
 | Rules | `rule.created`, `rule.changed`, `rule.enabled`, `rule.disabled`, `rule.reverted`, `rule.removed` |
 | Jobs | `job.queued`, `job.claimed`, `job.finished`, `job.timed_out`, `job.requeued`, `job.withdrawn` |
 | Money | `cost.reported` (from a seat's report, a review verdict or a job result), `project.budget_changed` |
-| Projects and seats | `project.created`, `project.paused`, `project.resumed`, `brief.changed`, `seat.connected`, `seat.paused`, `seat.resumed`, `seat.changed`, `seat.removed` |
+| Projects and seats | `project.created`, `project.paused`, `project.resumed`, `brief.changed`, `seat.connected`, `seat.paused`, `seat.resumed`, `seat.changed`, `seat.removed`, `seat.run_restart_queued`, `seat.run_restart_exhausted`, `seat.run_restart_reset` |
 | Workspace | `workspace.settings_changed`, `content.deleted` |
 | Needs you | `inbox.opened`, `inbox.resolved` |
 | Credentials | `credential.added`, `credential.verified`, `credential.signed_out` (also written when a sign-out is found during a run), `credential.renamed`, `credential.removed`, `credential.order_changed`, `credential.limit_reached`, `credential.switched`. The id of the credential that did the work is also carried in `task.claimed`, `review.started` and `job.claimed`. |
@@ -760,6 +761,41 @@ When no candidate is available:
 
 **Recovery time.** Recovery time is the interval between two events in the log. It starts at the event that records the interruption: `credential.limit_reached` for a limit, and `credential.signed_out` for a sign-out found during a run. It ends at `credential.switched` when another credential takes over at once, and otherwise at the first event written for that task by the seat that continues it. Reads and heartbeats write no event and do not end it. The recovery time ceiling is a workspace setting: the longest recovery time the interrupted-run scenarios may show. It has no value yet. The owner sets it before the Handoff milestone is called done.
 
+### Restarting agents
+
+| ID | Requirement |
+| --- | --- |
+| FR-048 | When a seat the app runs stops with `error`, the timer sweep queues up to three automatic starts using the normal credential and work placement. The delays are 1, 5 and 15 minutes from the preceding failure. A failed automatic launch counts as a failure. The seat must be wanted running, enabled, unpaused and still in the roster. The timer waits while the seat's task has a credential hold. The hold's close uses the usual Handoff path. A requested stop, a limit and a sign-out keep their usual behavior. An error already recorded when an installation upgrades gets its first delay from the upgrade. The count resets immediately when Leverage records completed work from the same seat’s current run, as defined below, or when the owner chooses Start. |
+| FR-049 | If the third automatic start also fails, one Needs you item opens for the seat and automatic retries stop. The item names the agent, explains that it stopped repeatedly, and uses the standard macOS notification. Start requests another run and closes the item. Open Agents shows the roster and leaves the item open. The other closing paths are in Needs you choices. |
+| FR-050 | The roster shows “Not connected yet” for a seat that connects on its own and has never polled. It shows “Not connected” and the last-seen time once its last poll is 90 seconds old. Its connected copy applies only inside the same presence window the server uses. A seat the app runs that stopped with an error says it stopped and Leverage will start it again while it is due for retry, or that it needs the owner once the item is open. |
+
+The workspace timer `agent_restart` queues delayed automatic starts.
+Automatic starts, exhaustion and resets write the corresponding seat
+events. The payloads identify the seat and, where applicable, the start
+request or Needs you item by id. The log audit checks those links and
+replay checks the attempt count and item.
+
+For FR-048, Leverage resets the restart budget when it records any of
+these accepted completions from an app-run seat’s current run.
+
+- The seat passes a criterion (`criterion.passed`) or submits a task
+  (`task.submitted`).
+- The seat gives its own review verdict (`review.passed` or
+  `review.failed`).
+- The seat finishes a job (`job.finished`), including a deliberate pass-on.
+- The seat reports an outward action done (`action.reported_done`).
+
+A gated submission or review pass qualifies when it completes if the
+seat requested it in its current run. A failed review generated by a
+gate does not qualify. Job errors, timeouts and withdrawals, time spent
+running, polls, heartbeats, claims, releases and questions asked do not
+reset the count. Stop, turning the seat off and Remove preserve the
+count.
+
+When the count is positive, the completion and `seat.run_restart_reset`
+have the same actor and command, and the reset and any `inbox.resolved`
+for Agent stopped repeatedly link to the work event through `cause_id`.
+
 ### What this adds to the contract
 
 - **Tables.** `credentials`, `credential_readings`, `helpers`, and a credential on each seat the app runs. They are listed under Data model.
@@ -907,7 +943,7 @@ These tables are part of the shared contract, which is listed in full under Buil
 | `users` | The owner's sign-in | Workspace, sign-in identity |
 | `projects` | Projects | Name, goal, budget, spent, paused |
 | `brief_entries` | Each project's rules, decisions and lessons | Project, kind, text, author |
-| `seats` | Connected agents | Name, provider, model and effort (picked from the model catalog by the owner, or reported by a seat that connects on its own), role (builder, reviewer, planner, orchestrator or general), permissions (work, deliver, create), strength rank, credential (set for a seat the app runs, empty for a seat that connects on its own), enabled, paused, token hash, last polled |
+| `seats` | Agents | Name, provider, model and effort (picked from the model catalog by the owner, or reported by a seat that connects on its own), role (builder, reviewer, planner, orchestrator or general), permissions (work, deliver, create), strength rank, credential (set for a seat the app runs, empty for a seat that connects on its own), enabled, paused, token hash, last polled, run state, wanted running, stop reason, automatic restart count, restart due time, and when the current app-run seat token was issued |
 | `tasks` | Tasks | Project (empty for "no project"), title, details, state (one of eight), round, holder seat (the seat with the live builder lease or the provisional claim), builder seat (the seat that last claimed the task, kept through In review and Finishing), lease due time, lease time left while paused, minimum strength rank, contract version, budget cap, spent, work reference (free text naming a folder, a repository, a branch or a commit; never fetched by the server), priority, Imaginarium entry id and catalog version |
 | `criteria` | Acceptance criteria | Task, position, text, kind (build or review), state, passed at, passed by |
 | `evidence` | Proof for a criterion | Criterion, kind (link or note), `https` link or a note locating proof inside the work reference |
@@ -924,7 +960,7 @@ These tables are part of the shared contract, which is listed in full under Buil
 | `jobs` | Model work queued for seats | Kind, target, seat role, claimed by, state, queued at, claimed at, finished at, result, tokens, spend |
 | `events` | The event log | As specified under Event log |
 | `task_steps` | Timed segments of each task | Task, round, kind, class, subject, seat, cause (a rule, or `credential_limit` on a `wait_ready` step), opened at, closed at, opening event, closing event |
-| `inbox_items` | Needs you | Kind, what it refers to (a task, a project or the workspace), choices, state, resolved by, resolved at |
+| `inbox_items` | Needs you | Kind, what it refers to (a task, a project, a seat or the workspace), choices, state, resolved by, resolved at |
 | `commands` | Idempotency and command outcomes | Caller kind, caller id, key, command, outcome, stored result |
 | `sweep_runs` | Proof the timer sweep is alive | Ran at, tasks touched, workspace timers fired |
 | `backup_runs` | Proof the daily backup ran | Ran at, file name, size |
@@ -952,6 +988,8 @@ Replaying the log into empty tables must reproduce exactly these columns:
 - `comments`: id, task, author kind, author seat id and creation time for comments on tasks with retained content.
 - `rule_checks`: result, and override (who and when; the reason is text and outside the replay). `rules`: enabled and current version.
 - `projects`: paused and spent.
+- `seats`: automatic restart count. `inbox_items`: the restart items and
+  their state and seat.
 - `task_steps`: every row.
 
 Everything else is outside the replay: text, links, the work reference, lease due times, last polled, job results, stored command outcomes, and the `credentials`, `credential_readings` and `helpers` tables, limited until included.
@@ -960,7 +998,7 @@ Everything else is outside the replay: text, links, the work reference, lease du
 
 The clickable prototype is the design reference. Version 1 makes these screens real and leaves the rest for later.
 
-One rule covers every word the owner reads: a word on an owner-facing screen that a person trying the app asks about, or stops at, is a defect. As a starting list, these engine terms do not appear on an owner-facing screen without a plain-language replacement: hook, lease, rule version, pending transition, seat, hold, round, strength rank and override. The table below, and the Needs you choices table under Holds, use the engine's own names to say what each screen holds, not what it says.
+One rule covers every word the owner reads: a word on an owner-facing screen that a person trying the app asks about, or stops at, is a defect. As a starting list, these engine terms do not appear on an owner-facing screen without a plain-language replacement: hook, lease, rule version, pending transition, seat, poll, hold, round, strength rank and override. The table below, and the Needs you choices table under Holds, use the engine's own names to say what each screen holds, not what it says.
 
 | Screen | In version 1 |
 | --- | --- |
@@ -970,10 +1008,10 @@ One rule covers every word the owner reads: a word on an owner-facing screen tha
 | Kanban | Six lanes driven by task state and holds, with Blocked just before Ready, with the project and agent filters, and a filter that shows cancelled tasks. A task waiting on a provider limit says on its card which account it is waiting for and when that account resets. Ready account waits include General seats with standing to build the task. In review account waits include eligible General reviewers. The app labels this screen Task board. |
 | Add task | A form: title, acceptance criteria, who it is for and what it must include or avoid, outward actions, project, priority (optional, normal by default) and an optional "Where the work is" field. Picking a project fills that field, when it is empty, with the work reference of the project's most recently added task that has one and whose content is still present. With no project, or when the project gives none, the field offers Paste link, which puts in a link or a folder path from the clipboard, and Choose folder on this Mac; the field stays editable. Saving runs `task.before_ready`. A failed check keeps the task in Backlog and shows the reason. |
 | Task page | Contract, criteria with evidence, and where the work is. Comments is the first tab and opens by default (FR-045). Activity shows the log read from events and every handoff as it happens. A Timing section lists the steps in order with durations, and a rule checklist with each rule's result, reason and time. A failed check has an Override button. A task waiting on a provider limit names the account and its reset time. A task in Backlog has a Draft contract button, which asks a planner to write its contract. |
-| Needs you | Questions passed on, approvals, stopped actions, unconfirmed outward actions, access requests, budget pauses, tasks past the round limit, tasks every agent was refused, checks past the re-run limit, rule checks that could not run, accounts signed out during a run, provider limits with no reset time, tasks no connected agent may review, and tasks an agent added whose contract needs completing. One item covers an offline orchestrator, and one says when agents have added 50 open tasks. Every item has the choices listed under Needs you choices. The Mac app sends a macOS notification when an item opens. When notifications are off for the app, the screen says so, with a button that opens System Settings and tries to show Leverage's notification settings. |
+| Needs you | Questions passed on, approvals, stopped actions, unconfirmed outward actions, access requests, budget pauses, tasks past the round limit, tasks every agent was refused, checks past the re-run limit, rule checks that could not run, accounts signed out during a run, provider limits with no reset time, tasks no connected agent may review, and tasks an agent added whose contract needs completing. One item covers an offline orchestrator, one says when agents have added 50 open tasks, and one opens for each agent that stops repeatedly (FR-049). Every item has the choices listed under Needs you choices. The Mac app sends a macOS notification when an item opens. When notifications are off for the app, the screen says so, with a button that opens System Settings and tries to show Leverage's notification settings. |
 | Decided for you | Every call the orchestrator made alone: questions it answered by deciding, not those it answered from the record, and outward actions it approved, marked when they cannot be undone: an approval once its action is done, and either once its task has ended. An approval whose action was announced as started says that it may already have gone out. The owner can overturn a decision. Overturning an approval while the action remains open stops the action. The owner can record one objection to the latest approval of an action already reported or marked done while the task is Finishing or Done. The record does not change the action. |
 | Activity | The event log as a feed, with the Important and Everything filter. No chat. Important keeps the event types the contract lists as important. |
-| Agent roster | Seats with provider, model, effort, role, permissions, on or off, and last polled. Connecting a seat the app runs picks its credential and starts it, and no token is shown. Connecting a seat that connects on its own shows its landing prompt, with the token inside, once, with a Copy button. The Connect sheet offers the two as "Native: run on my login" and "Prompt: paste into any agent", and General is the role it picks first. Changing the role of a running seat the app runs to or from General restarts it in the new role. A seat the app runs needs a login: with none, the Native choice shows a sentence and a button that opens Add credential in place of the form. If the login read fails, the sheet offers Try again. Its model is picked from a drop-down of the model catalog's models for the login's provider, and its effort from a drop-down of the efforts that model accepts, each with the tool's default first and picked; the Change sheet offers the same drop-downs. A seat that connects on its own has no model or effort field: it reports its own when it lands, and the roster shows what it reported. Connect and Change end with the three permissions, all on for a new agent. |
+| Agent roster | Seats with provider, model, effort, role, permissions, on or off, and connection and restart status (FR-050). Connecting a seat the app runs picks its credential and starts it, and no token is shown. Connecting a seat that connects on its own shows its landing prompt, with the token inside, once, with a Copy button. The Connect sheet offers the two as "Native: run on my login" and "Prompt: paste into any agent", and General is the role it picks first. Changing the role of a running seat the app runs to or from General restarts it in the new role. A seat the app runs needs a login: with none, the Native choice shows a sentence and a button that opens Add credential in place of the form. If the login read fails, the sheet offers Try again. Its model is picked from a drop-down of the model catalog's models for the login's provider, and its effort from a drop-down of the efforts that model accepts, each with the tool's default first and picked; the Change sheet offers the same drop-downs. A seat that connects on its own has no model or effort field: it reports its own when it lands, and the roster shows what it reported. Connect and Change end with the three permissions, all on for a new agent. |
 | Projects | The list, each brief, budget and pause. A brief is edited as one list and saved whole. |
 | Rules | Each rule's switch, moment, scope, checker, and parameters or instruction. Save, revert to default, add a custom rule. Each row shows how often the rule ran, its average time and its tokens. How often a rule ran counts its checks that applied, and its average time is queue plus run for each attempt. The row also shows how often its checks were overridden. The list has two parts: Orchestrator rules, the rules a model checks, among them the approval of outward actions, and Other agent rules, the rules the app applies. |
 | System health | One line on every screen: whether the timer sweep and the orchestrator are running, and whether the daily backup is late. |

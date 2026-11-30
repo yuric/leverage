@@ -37,6 +37,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
 
     case agentTaskIncompleteHeading, agentTaskIncompleteBody, agentTasksAtLimitHeading, agentTasksAtLimitBody
     case completeContract, draftContract
+    case agentRestartFailedHeading, agentRestartFailedBody, openAgents
 
     // An item whose details could not be read.
     case detailsUnavailable
@@ -168,6 +169,9 @@ enum NeedsYouCopy: OwnerFacingCopy {
         case .agentTasksAtLimitBody: "When one of those tasks is done or cancelled, agents can add another."
         case .completeContract: "Complete the contract"
         case .draftContract: "Ask a planner to draft it"
+        case .agentRestartFailedHeading: "{agent} stopped and needs you"
+        case .agentRestartFailedBody: "Leverage tried three times to get it running again. Choose Start to try again."
+        case .openAgents: "Open Agents"
 
         case .detailsUnavailable: "The details could not be read."
 

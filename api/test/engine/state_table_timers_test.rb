@@ -172,6 +172,19 @@ class StateTableTimersTest < ActiveSupport::TestCase
     end
   end
 
+  RESTART_TIMERS = %w[agent_restart].freeze
+
+  StateTableCases.define(self, RESTART_TIMERS) do |kase|
+    before = last_seq
+    outcome = timer(kase.command)
+
+    assert_nil kase.from
+    assert_nil kase.to
+    assert_equal %w[app], kase.who
+    assert outcome.completed?
+    assert_empty events_after(before), "no restart is due"
+  end
+
   QUESTION_TIMERS = %w[question_job_queue_timeout question_job_run_timeout].freeze
 
   StateTableCases.define(self, QUESTION_TIMERS) do |kase|

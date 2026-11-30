@@ -63,7 +63,7 @@ class TableGroupsTest < ActiveSupport::TestCase
   }.freeze
 
   test "the Questions and approvals commands are served in their groups" do
-    assert_equal 106, Table::COMMANDS.size
+    assert_equal 107, Table::COMMANDS.size
     assert_equal registry.fetch("commands").sort, Table::COMMANDS.sort
     assert_equal MILESTONE_5_TIMERS, Table::TIMERS.drop(11).first(2)
     MILESTONE_5.each do |group, commands|
@@ -90,7 +90,7 @@ class TableGroupsTest < ActiveSupport::TestCase
   test "the Credentials commands are served with their named entry classes" do
     refute Table.const_defined?(:PENDING, false)
     assert_equal CREDENTIAL_COMMANDS, Table::CREDENTIALS
-    assert_equal CREDENTIAL_TIMER, Table::TIMERS.last
+    assert_equal [ CREDENTIAL_TIMER, "agent_restart" ], Table::TIMERS.last(2)
     (CREDENTIAL_COMMANDS + [ CREDENTIAL_TIMER ]).each do |command|
       assert Table.include?(command), command
       entry = Table.entry_for(command)
@@ -100,11 +100,11 @@ class TableGroupsTest < ActiveSupport::TestCase
     end
   end
 
-  test "the table names 106 distinct served commands with registry rows" do
+  test "the table names 107 distinct served commands with registry rows" do
     with_rows = Leverage::Contract.state_machine.fetch("groups").flat_map { |group| group.fetch("rows") }
       .map { |row| row.fetch("command") }
 
-    assert_equal 106, Table::COMMANDS.size
+    assert_equal 107, Table::COMMANDS.size
     assert_equal Table::COMMANDS.uniq, Table::COMMANDS
     Table::COMMANDS.each do |command|
       assert_includes registry.fetch("commands"), command

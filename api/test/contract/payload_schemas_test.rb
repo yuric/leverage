@@ -27,7 +27,7 @@ module PayloadRules
   }.freeze
 
   # (type, property) => [vocabulary, relation]. The property's enum, less
-  # null, must equal (or be a subset of) the registry vocabulary.
+  # null, must equal (or be a subset of) the named contract vocabulary.
   ENUM_LISTS = {
     [ "task.created", "state" ] => [ "lists.task_states", :subset ],
     [ "task.changed", "priority" ] => [ "lists.priorities", :equal ],
@@ -44,7 +44,7 @@ module PayloadRules
     [ "check.finished", "subject_kind" ] => [ "lists.check_subject_kinds", :equal ],
     [ "job.queued", "kind" ] => [ "job_kinds", :equal ],
     [ "inbox.opened", "kind" ] => [ "needs_you_items", :equal ],
-    [ "inbox.resolved", "choice" ] => [ "lists.inbox_choices", :equal ],
+    [ "inbox.resolved", "choice" ] => [ "inbox_resolution_choices", :equal ],
     [ "credential.limit_reached", "window" ] => [ "lists.limit_windows", :equal ]
   }.freeze
 
@@ -247,6 +247,10 @@ module PayloadRules
     when "release_reasons" then registry["release_reasons"].map { |entry| entry["reason"] }
     when "job_kinds" then registry["job_kinds"].map { |entry| entry["kind"] }
     when "policy_effects" then registry["policy_effects"].values.flatten.uniq
+    when "inbox_resolution_choices"
+      Leverage::Contract.needs_you.fetch("items").flat_map do |item|
+        item.fetch("choices").filter_map { |choice| choice.fetch("choice") if choice.fetch("operation_id") }
+      end.uniq
     else registry.fetch(name)
     end
   end
@@ -351,6 +355,11 @@ class PayloadSchemasTest < Minitest::Test
         assert_empty Leverage::Contract.validate_payload(type, version, example), type
       end
     end
+  end
+
+  def test_start_can_resolve_an_agent_restart_item_and_open_agents_cannot
+    assert_empty Leverage::Contract.validate_payload("inbox.resolved", 1, { "choice" => "start" })
+    refute_empty Leverage::Contract.validate_payload("inbox.resolved", 1, { "choice" => "open_agents" })
   end
 
   # The newest task.created is one shape for every task (README,

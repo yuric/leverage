@@ -11,10 +11,15 @@ connect agents, take a task from a form to Done, and see how it reached
 Done. A run that meets a provider limit or sign-out continues on the
 next eligible account or waits. An app-run builder can ask a blocking
 question when its tool cannot finish a criterion, as described under
-[Clients](docs/PRD.md#clients). The database is backed up daily, with a
-tested restore. All seven shipped rules act. A new installation opens the
-setup assistant, and the setup checklist with its spotlight takes over when
-the assistant is left ([docs/onboarding/PRD.md](docs/onboarding/PRD.md));
+[Clients](docs/PRD.md#clients). The sweep restarts app-run agents that
+stop with an error, and Needs you opens when they stop repeatedly. Work
+completed in the current run or the owner’s Start can reset the budget.
+The roster shows current connection and restart status. See
+[Restarting agents](docs/PRD.md#restarting-agents). The database is backed
+up daily, with a tested restore. All seven shipped rules act. A new
+installation opens the setup assistant, and the setup checklist with its
+spotlight takes over when the assistant is left
+([docs/onboarding/PRD.md](docs/onboarding/PRD.md));
 the first tab is named Task board. The app shows questions,
 access requests, outward actions, projects and spending, Activity,
 Decided for you, content deletion and workspace settings. Connect offers
@@ -118,7 +123,8 @@ research, and the following code and checks.
   the rehearsed disk image), `smoke_app.sh`, `e2e_core_loop.sh` (the whole loop
   with stand-in tools, including the Prompt connection, model report, task
   creation and Deliver cases), `e2e_handoff.sh`
-  (six runs interrupted by a limit or a sign-out, with stand-in tools),
+  (six runs interrupted by a limit or a sign-out and one restart case,
+  with stand-in tools),
   `e2e_rule_checks.sh` (eight runs with the rules on, including two General
   agents taking a task from the form to Done),
   `e2e_questions_approvals.sh` (eight stand-in cases, with MCP),
@@ -402,7 +408,7 @@ else):
 
 ```bash
 scripts/e2e_core_loop.sh                             # the whole loop, including a prompt-connected agent
-scripts/e2e_handoff.sh                               # six interrupted runs, one compose project each
+scripts/e2e_handoff.sh                               # six interrupted runs and a restart case, one compose project each
 scripts/e2e_rule_checks.sh                           # eight runs with the rules on, one compose project each
 scripts/e2e_questions_approvals.sh                   # eight runs with stand-ins, including MCP
 scripts/e2e_credentials.sh                          # three stand-in Credentials cases

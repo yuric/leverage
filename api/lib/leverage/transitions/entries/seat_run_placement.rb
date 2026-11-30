@@ -16,9 +16,7 @@ module Leverage
       #   run belongs on is available; a seat whose task waits under a
       #   credential hold is left to the hold.
       #
-      # A run that ended for any other reason is not started again until the
-      # app is opened (IN-30), so a failing tool cannot loop on the owner's
-      # quota. A seat the owner stopped or removed and a seat that connects
+      # The agent_restart timer handles error stops. A seat the owner stopped or removed and a seat that connects
       # on its own are left alone.
       class SeatRunPlacement < Entry
         def refusals(_ctx) = [ state_refusal(nil) ].compact

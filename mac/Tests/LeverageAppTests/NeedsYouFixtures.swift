@@ -55,6 +55,20 @@ enum NeedsYouFixtures {
         item(.pastRoundLimit, seq: seq, id: id, task: task)
     }
 
+    static let restartingAgent = AgentFixtures.seat(AgentFixtures.builderID, name: "Claude, Team", role: .general)
+
+    static func restartFailed(seq: Int) throws -> InboxItem {
+        let json = """
+            {
+                "id": "\(UUID().contractString)", "kind": "agent_restart_failed",
+                "about_kind": "seat", "about_id": "\(restartingAgent.id.contractString)",
+                "choices": ["start", "open_agents"], "facts": {}, "state": "open",
+                "opened_at": "2026-11-29T23:00:00Z", "opened_seq": \(seq)
+            }
+            """
+        return try LeverageJSON.decoder().decode(InboxItem.self, from: Data(json.utf8))
+    }
+
     // The five items of the rule checks (contract: needs_you.json).
 
     static let ruleID = UUID(uuidString: "b1b1b1b1-1111-4111-8111-b1b1b1b1b1b1")!

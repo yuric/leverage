@@ -85,8 +85,9 @@ module RunsCommands
 
     hash = Leverage::Idempotency.request_hash(method: request.request_method, path: request.path, body: request.raw_post,
       without: hash_without)
+    seat_token_hash = current_caller.record.token_hash if caller_kind == "seat" && current_caller.record.credential_id
     command_request = Leverage::Transitions::Request.new(command: command, workspace_id: workspace_id,
-      caller_kind: caller_kind, caller_id: caller_id, key: key, request_hash: hash, params: params)
+      caller_kind: caller_kind, caller_id: caller_id, key: key, request_hash: hash, params: params, seat_token_hash: seat_token_hash)
     outcome = Leverage::Transitions.apply(command_request)
     render json: RunsCommands.outcome_body(command, key, outcome), status: STATUSES.fetch(outcome.outcome)
   end

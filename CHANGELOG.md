@@ -348,6 +348,12 @@ once it makes its first release.
 
 ### Fixed
 
+- Leverage starts an agent again if its run stops with an error. If it
+  stops repeatedly, Needs you names the agent and offers Start and Open
+  Agents. The roster shows when a Prompt agent has yet to connect or was
+  last seen, and when an agent Leverage runs is waiting for a restart.
+  Completed work in the current run or choosing Start gives the agent a
+  fresh restart budget.
 - When an app-run builder's tool says it cannot finish a criterion, the
   builder asks a blocking question with the tool's reason. If the
   question reaches the owner, it appears in Needs you and the task

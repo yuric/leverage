@@ -9,8 +9,9 @@ enum AgentsCopy: OwnerFacingCopy {
     case loading, empty, emptyNeedsLogin, connect, addLogin
     case roleGeneral, roleBuilder, roleReviewer, rolePlanner, roleOrchestrator
     case roleLine, stateBuilding, stateRunning, stateConnectsOnItsOwn, statePaused, stateOff
+    case stateNotConnectedYet, stateNotConnected, stateError, stateRestartPending, stateRestartFailed
     case runsOn, defaultModel, defaultEffort, effortNamed, on, off
-    case lastAsked, neverAsked
+    case lastAsked, neverAsked, lastSeen
     case chipRunning
     case start, stop, starting, stopping, remove, copied
     case startFailed, stopFailed
@@ -49,6 +50,11 @@ enum AgentsCopy: OwnerFacingCopy {
         case .stateBuilding: "Building {task}."
         case .stateRunning: "Running. Waiting for work."
         case .stateConnectsOnItsOwn: "Connected by prompt."
+        case .stateNotConnectedYet: "Not connected yet."
+        case .stateNotConnected: "Not connected."
+        case .stateError: "Stopped unexpectedly."
+        case .stateRestartPending: "Stopped unexpectedly. Leverage will start it again."
+        case .stateRestartFailed: "Stopped unexpectedly. It needs you."
         case .statePaused: "Paused."
         case .stateOff: "Off."
         case .runsOn: "Runs on {login}."
@@ -59,6 +65,7 @@ enum AgentsCopy: OwnerFacingCopy {
         case .off: "Off"
         case .lastAsked: "Last asked for work {when}."
         case .neverAsked: "Has not asked for work yet."
+        case .lastSeen: "Last seen {when}."
         case .chipRunning: "Running"
         case .start: "Start"
         case .stop: "Stop"

@@ -51,7 +51,8 @@ module Leverage
       kind, = ctx.actor
       PendingTransition.create!(workspace_id: ctx.workspace.id, task_id: task.id, command: entry.command,
         command_key: ctx.request.key, requester_kind: kind, requester_id: ctx.request.caller_id || ctx.caller_id,
-        frozen_rule_version_ids: evaluation.frozen_rule_version_ids, state: PENDING, params: params.to_h)
+        frozen_rule_version_ids: evaluation.frozen_rule_version_ids, state: PENDING, params: params.to_h,
+        created_at: ctx.at, updated_at: ctx.at)
     end
 
     # Gates the transition again on trigger, a Gating::Trigger (step 6,
@@ -96,7 +97,7 @@ module Leverage
       entry = nil
       ctx.as_requester(pending, cause_id: cause_id) do
         entry = loaded_entry(ctx, pending)
-        Transitions.perform(ctx, entry)
+        Transitions.perform(ctx, entry, requested_at: pending.created_at)
       end
       settle(pending, Transitions::Outcome.completed(entry.result))
     end
