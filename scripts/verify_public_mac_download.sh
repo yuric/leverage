@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Compare the anonymous website download with the artifact rehearsed on the Mac.
+set -euo pipefail
+
+if [[ $# != 2 || -z $1 || ! $2 =~ ^[0-9a-f]{64}$ ]]; then
+  echo 'Usage: verify_public_mac_download.sh RELEASE_TAG REHEARSED_SHA256' >&2
+  exit 2
+fi
+tag=$1
+expected=$2
+asset=Leverage-macOS-arm64.dmg
+repo=https://github.com/yuric/leverage
+latest=https://api.github.com/repos/yuric/leverage/releases/latest
+# --disable must be the first argument to keep local curl settings and
+# credentials out of this check. Both the initial and redirect hops use TLS.
+fetch=(curl --disable --fail --location --silent --show-error --proto '=https'
+  --proto-redir '=https' --max-time 600)
+
+current_release() {
+  "${fetch[@]}" "$latest" | jq -er --arg tag "$tag" --arg asset "$asset" '
+    select(.tag_name == $tag and .draft == false and .prerelease == false)
+    | .assets[] | select(.name == $asset and .state == "uploaded") | .id | numbers
+  '
+}
+
+before=$(current_release) || { echo "Latest does not contain $tag/$asset." >&2; exit 1; }
+actual=$("${fetch[@]}" "$repo/releases/latest/download/$asset" | shasum -a 256)
+if [[ ${actual%% *} != "$expected" ]]; then
+  echo 'The public download differs from the rehearsed DMG.' >&2
+  exit 1
+fi
+after=$(current_release)
+if [[ $after != "$before" ]]; then
+  echo 'The public release asset changed during the download.' >&2
+  exit 1
+fi
+printf 'Verified %s/%s SHA-256 %s\n' "$tag" "$asset" "$expected"
