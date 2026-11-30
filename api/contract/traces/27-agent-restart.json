@@ -1,0 +1,568 @@
+{
+  "name": "27-agent-restart",
+  "description": "An agent's run stops with an error. The sweep queues three starts at successive deadlines. The last run fails and opens one Needs you item; the owner's Start clears it.",
+  "covers": [
+    "PRD FR-048 (restart an app-run agent)",
+    "PRD FR-049 (Needs you after three failed restarts)",
+    "PRD tests 1 and 8 (replay and the golden trace)"
+  ],
+  "setup": {
+    "settings": {},
+    "users": [
+      {
+        "id": "$user:owner"
+      }
+    ],
+    "helpers": [
+      {
+        "id": "$helper:mac",
+        "name": "Test Mac"
+      }
+    ],
+    "credentials": [
+      {
+        "id": "$credential:claude",
+        "kind": "login",
+        "provider": "claude",
+        "name": "Claude",
+        "state": "active",
+        "limited_until": null,
+        "position": 1,
+        "model": "claude-opus-5-5",
+        "effort": null,
+        "strength_rank": 1
+      }
+    ],
+    "seats": [
+      {
+        "id": "$seat:builder",
+        "name": "Builder",
+        "provider": "claude",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "role": "builder",
+        "strength_rank": 1,
+        "credential_id": "$credential:claude",
+        "enabled": true,
+        "paused": false,
+        "last_polled_at": null,
+        "wanted_running": true,
+        "run_state": "running"
+      }
+    ],
+    "projects": [],
+    "rules": []
+  },
+  "commands": [
+    {
+      "at": "@t:10",
+      "caller": "$helper:mac",
+      "command": "report_run_stopped",
+      "operation_id": "report_run_stopped",
+      "key": "$key:initial_stop",
+      "path_params": {
+        "id": "$seat:builder"
+      },
+      "body": {
+        "credential_id": "$credential:claude",
+        "observed_at": "@t:9",
+        "stop_reason": "error"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:72",
+      "caller": "app",
+      "command": "agent_restart",
+      "operation_id": null,
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:1",
+            "type": "seat.run_restart_queued",
+            "schema_version": 1,
+            "at": "@t:72",
+            "effective_at": "@t:70",
+            "actor_kind": "app",
+            "actor_id": null,
+            "project_id": null,
+            "task_id": null,
+            "round": null,
+            "subject_kind": "seat",
+            "subject_id": "$seat:builder",
+            "cause_id": null,
+            "command_id": null,
+            "payload": {
+              "seat_id": "$seat:builder",
+              "helper_request_id": "$helper_request:restart_1"
+            }
+          }
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:73",
+      "caller": "$helper:mac",
+      "command": "issue_seat_token",
+      "operation_id": "issue_seat_token",
+      "key": "$key:token_1",
+      "path_params": {
+        "id": "$helper_request:restart_1"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:75",
+      "caller": "$helper:mac",
+      "command": "report_run_started",
+      "operation_id": "report_run_started",
+      "key": "$key:started_1",
+      "path_params": {
+        "id": "$seat:builder"
+      },
+      "body": {
+        "credential_id": "$credential:claude",
+        "observed_at": "@t:74",
+        "tool_version": "0.0.0-example"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:76",
+      "caller": "$helper:mac",
+      "command": "report_request_result",
+      "operation_id": "report_request_result",
+      "key": "$key:launched_1",
+      "path_params": {
+        "id": "$helper_request:restart_1"
+      },
+      "body": {
+        "result": {
+          "outcome": "finished",
+          "checks": [],
+          "tool_version": "0.0.0-example",
+          "plan": null,
+          "account_email": null
+        }
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:82",
+      "caller": "$helper:mac",
+      "command": "report_run_stopped",
+      "operation_id": "report_run_stopped",
+      "key": "$key:stop_1",
+      "path_params": {
+        "id": "$seat:builder"
+      },
+      "body": {
+        "credential_id": "$credential:claude",
+        "observed_at": "@t:81",
+        "stop_reason": "error"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:384",
+      "caller": "app",
+      "command": "agent_restart",
+      "operation_id": null,
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:2",
+            "type": "seat.run_restart_queued",
+            "schema_version": 1,
+            "at": "@t:384",
+            "effective_at": "@t:382",
+            "actor_kind": "app",
+            "actor_id": null,
+            "project_id": null,
+            "task_id": null,
+            "round": null,
+            "subject_kind": "seat",
+            "subject_id": "$seat:builder",
+            "cause_id": null,
+            "command_id": null,
+            "payload": {
+              "seat_id": "$seat:builder",
+              "helper_request_id": "$helper_request:restart_2"
+            }
+          }
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:385",
+      "caller": "$helper:mac",
+      "command": "issue_seat_token",
+      "operation_id": "issue_seat_token",
+      "key": "$key:token_2",
+      "path_params": {
+        "id": "$helper_request:restart_2"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:387",
+      "caller": "$helper:mac",
+      "command": "report_run_started",
+      "operation_id": "report_run_started",
+      "key": "$key:started_2",
+      "path_params": {
+        "id": "$seat:builder"
+      },
+      "body": {
+        "credential_id": "$credential:claude",
+        "observed_at": "@t:386",
+        "tool_version": "0.0.0-example"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:388",
+      "caller": "$helper:mac",
+      "command": "report_request_result",
+      "operation_id": "report_request_result",
+      "key": "$key:launched_2",
+      "path_params": {
+        "id": "$helper_request:restart_2"
+      },
+      "body": {
+        "result": {
+          "outcome": "finished",
+          "checks": [],
+          "tool_version": "0.0.0-example",
+          "plan": null,
+          "account_email": null
+        }
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:394",
+      "caller": "$helper:mac",
+      "command": "report_run_stopped",
+      "operation_id": "report_run_stopped",
+      "key": "$key:stop_2",
+      "path_params": {
+        "id": "$seat:builder"
+      },
+      "body": {
+        "credential_id": "$credential:claude",
+        "observed_at": "@t:393",
+        "stop_reason": "error"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:1296",
+      "caller": "app",
+      "command": "agent_restart",
+      "operation_id": null,
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:3",
+            "type": "seat.run_restart_queued",
+            "schema_version": 1,
+            "at": "@t:1296",
+            "effective_at": "@t:1294",
+            "actor_kind": "app",
+            "actor_id": null,
+            "project_id": null,
+            "task_id": null,
+            "round": null,
+            "subject_kind": "seat",
+            "subject_id": "$seat:builder",
+            "cause_id": null,
+            "command_id": null,
+            "payload": {
+              "seat_id": "$seat:builder",
+              "helper_request_id": "$helper_request:restart_3"
+            }
+          }
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:1297",
+      "caller": "$helper:mac",
+      "command": "issue_seat_token",
+      "operation_id": "issue_seat_token",
+      "key": "$key:token_3",
+      "path_params": {
+        "id": "$helper_request:restart_3"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:1299",
+      "caller": "$helper:mac",
+      "command": "report_run_started",
+      "operation_id": "report_run_started",
+      "key": "$key:started_3",
+      "path_params": {
+        "id": "$seat:builder"
+      },
+      "body": {
+        "credential_id": "$credential:claude",
+        "observed_at": "@t:1298",
+        "tool_version": "0.0.0-example"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:1300",
+      "caller": "$helper:mac",
+      "command": "report_request_result",
+      "operation_id": "report_request_result",
+      "key": "$key:launched_3",
+      "path_params": {
+        "id": "$helper_request:restart_3"
+      },
+      "body": {
+        "result": {
+          "outcome": "finished",
+          "checks": [],
+          "tool_version": "0.0.0-example",
+          "plan": null,
+          "account_email": null
+        }
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:1306",
+      "caller": "$helper:mac",
+      "command": "report_run_stopped",
+      "operation_id": "report_run_stopped",
+      "key": "$key:stop_3",
+      "path_params": {
+        "id": "$seat:builder"
+      },
+      "body": {
+        "credential_id": "$credential:claude",
+        "observed_at": "@t:1305",
+        "stop_reason": "error"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:4",
+            "type": "seat.run_restart_exhausted",
+            "schema_version": 1,
+            "at": "@t:1306",
+            "effective_at": "@t:1306",
+            "actor_kind": "app",
+            "actor_id": "$helper:mac",
+            "project_id": null,
+            "task_id": null,
+            "round": null,
+            "subject_kind": "seat",
+            "subject_id": "$seat:builder",
+            "cause_id": null,
+            "command_id": "$key:stop_3",
+            "payload": {
+              "seat_id": "$seat:builder",
+              "inbox_item_id": "$inbox:restarts_exhausted"
+            }
+          },
+          {
+            "ref": "@event:5",
+            "type": "inbox.opened",
+            "schema_version": 1,
+            "at": "@t:1306",
+            "effective_at": "@t:1306",
+            "actor_kind": "app",
+            "actor_id": "$helper:mac",
+            "project_id": null,
+            "task_id": null,
+            "round": null,
+            "subject_kind": "inbox_item",
+            "subject_id": "$inbox:restarts_exhausted",
+            "cause_id": "@event:4",
+            "command_id": "$key:stop_3",
+            "payload": {
+              "kind": "agent_restart_failed"
+            }
+          }
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:1307",
+      "caller": "app",
+      "command": "agent_restart",
+      "operation_id": null,
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:1308",
+      "caller": "$user:owner",
+      "command": "start_seat",
+      "operation_id": "start_seat",
+      "key": "$key:owner_start",
+      "path_params": {
+        "id": "$seat:builder"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:6",
+            "type": "seat.run_restart_reset",
+            "schema_version": 1,
+            "at": "@t:1308",
+            "effective_at": "@t:1308",
+            "actor_kind": "owner",
+            "actor_id": "$user:owner",
+            "project_id": null,
+            "task_id": null,
+            "round": null,
+            "subject_kind": "seat",
+            "subject_id": "$seat:builder",
+            "cause_id": null,
+            "command_id": "$key:owner_start",
+            "payload": {
+              "seat_id": "$seat:builder"
+            }
+          },
+          {
+            "ref": "@event:7",
+            "type": "inbox.resolved",
+            "schema_version": 1,
+            "at": "@t:1308",
+            "effective_at": "@t:1308",
+            "actor_kind": "owner",
+            "actor_id": "$user:owner",
+            "project_id": null,
+            "task_id": null,
+            "round": null,
+            "subject_kind": "inbox_item",
+            "subject_id": "$inbox:restarts_exhausted",
+            "cause_id": null,
+            "command_id": "$key:owner_start",
+            "payload": {
+              "choice": "start"
+            }
+          }
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    }
+  ]
+}

@@ -10,6 +10,7 @@ module Leverage
       # The path id names a start_seat request of the helper's workspace,
       # else 404. A request that has finished or failed, or a seat that has
       # been removed, is refused invalid_state: the run it was for is over.
+      # An automatic restart also checks that the seat may still start.
       class IssueSeatToken < Entry
         # The helper request states a run can still be started from.
         OPEN_STATES = %w[queued picked_up].freeze
@@ -21,9 +22,14 @@ module Leverage
           raise NotFound, "No such start_seat request" unless @seat
         end
 
-        def refusals(_ctx)
+        def refusals(ctx)
           causes = [ state_refusal(nil) ]
           causes << Refusal.new(code: "invalid_state") if @seat.removed_at || !OPEN_STATES.include?(@helper_request.state)
+          if @seat.run_restart_request_id == @helper_request.id &&
+              (!SeatRestarts.wanted?(@seat) || @seat.paused ||
+                !SeatRestarts.on_placement?(@helper_request, SeatRuns.placement(@seat, at: ctx.at)))
+            causes << Refusal.new(code: "invalid_state")
+          end
           causes.compact
         end
 

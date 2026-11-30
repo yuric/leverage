@@ -67,7 +67,8 @@
                   "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
                 },
                 "operation_id": {
-                  "type": "string",
+                  "description": "The owner operation, or null when the choice only opens an app screen.",
+                  "type": ["string", "null"],
                   "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
                 },
                 "when": {

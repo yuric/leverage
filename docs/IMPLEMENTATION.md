@@ -90,16 +90,22 @@ The run ends when the build is done or the owner stops it.
 - What Leverage does, in the README and contributing guide. [#42](https://github.com/yuric/leverage/pull/42)
 - Offline subscription preview and billing handoff, documents only. [#43](https://github.com/yuric/leverage/pull/43)
 - The event-log audit fix for a credential switch after an action override. [#44](https://github.com/yuric/leverage/pull/44)
+- An app-run builder asks a blocking question when it cannot finish a
+  criterion. The Questions and approvals case follows it through the
+  owner's answer with stand-in tools. See question 23.
+  [#48](https://github.com/yuric/leverage/pull/48)
+- Task comments and inline answers implement FR-045 through FR-047.
+  [#49](https://github.com/yuric/leverage/pull/49)
 
 ### In flight
 
-- The app-run builder question fix follows [Clients](PRD.md#clients).
-  The added Questions and approvals case exercises the routed question
-  and the owner's answer with stand-in tools. It failed on the original
-  runner when the task was released while the test waited for its Needs
-  you item. With the fix the original builder reached Done on one
-  claim, and replay and the secret scan passed. See question 23.
-- Task comments on `feat/task-comments` implement FR-045 through FR-047.
+- Automatic agent restarts, their Needs you item and truthful roster
+  presence are on `feat/restart-stopped-agents` (FR-048 through FR-050).
+  With stand-in tools, the end-to-end case timed out waiting for the
+  first restart on the baseline. With the change, the sweep restarted
+  the agent three times, the item opened, and replay, audit and the secret
+  scan passed. The branch is for the managing agent's review.
+  See question 25.
 
 - The fixes from the 2026-11-25 review of pull requests 34 to 44 and of
   the whole repository, made by Claude Code agents on six branches cut
@@ -2955,6 +2961,56 @@ skeleton's pull request description, as rule AR-004 asks.
     - **Client compatibility.** A Mac client reading an older server
       treats an absent comment array as empty. **Alternative.** Require
       the new field and update the server and client together.
+
+25. **Automatic agent restarts and roster presence.**
+
+    - **Recovery.** Count five continuous minutes after the helper reports
+      the run started. That gives idle agents a way to recover. The
+      owner's Start gives a fresh attempt budget. **Alternative.** Wait
+      for a passed criterion, submission, verdict or finished job before
+      resetting after a start, and preserve the budget on manual Start.
+    - **Failed launch.** Treat a failed automatic `start_seat` request
+      like an error stop, so a helper that cannot launch the runner still
+      leads to Needs you. **Alternative.** Count only runs that launched
+      and then reported an error, with a separate item for launch errors.
+    - **Upgrade.** Schedule previously stopped errors with the first delay
+      from the upgrade because historic rows have no failure time.
+      **Alternative.** Wait for the owner to start those agents once.
+    - **Helper reconnect.** Keep pending deadlines and open Needs you
+      items when the helper reconnects. A queued automatic start can be
+      offered to the new helper with the same request id.
+      **Alternative.** Start immediately as part of reconnect and open a
+      new retry cycle if that run stops.
+    - **Handoff decision.** Should the historical fallback wording in
+      [ADR 0008](adr/0008-how-a-run-moves-to-another-account.md) refer to
+      FR-048? Its account placement timer still handles limits and
+      sign-outs as described. The error timer uses the same placement
+      and helper request. **Alternative.** Supersede that wording in an
+      ADR after the owner reviews it.
+    - **Presence and navigation.** Return presence from the server using
+      the existing cutoff, and make Open Agents a navigation choice in
+      the contract. **Alternative.** Duplicate the cutoff in the app or
+      make the roster link a separate UI affordance outside the choices.
+    - **Replay.** Replay the count and restart items. The operational
+      start time and deadline live with the seat. **Alternative.** Add
+      events for every process start and stop and replay the deadlines.
+    - **Eligibility after queuing.** Check eligibility again before the
+      helper gets the token. If a pause or credential hold intervenes,
+      the request can fail before the process launches. The queued
+      request still uses its attempt. A hold closing can replace a
+      queued start that has the wrong account or work. **Alternative.**
+      Retain the original request until the helper can pick it up again.
+    - **Lost start report.** A completed automatic start request confirms
+      launch if the helper's start report never arrived. **Alternative.**
+      Keep the run unconfirmed until the next helper reconnects.
+    - **Mac timing and names.** Refresh presence with the roster, and use
+      last seen when an older server only gives the last poll. Read the
+      agent's current name for Needs you and notifications. **Alternative.**
+      Keep a separate Mac presence clock and copy the name into the item.
+    - **End-to-end time.** Wait the first delay and accelerate the later
+      deadlines in the isolated test database. The API tests cover every
+      exact delay. **Alternative.** Wait the whole 21 minutes in the
+      end-to-end run.
 
 ## Waiting for the owner
 

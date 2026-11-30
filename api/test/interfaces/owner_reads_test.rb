@@ -640,6 +640,32 @@ class OwnerReadsTest < CommittingTestCase
     assert_equal [ nil, nil ], seats.fetch(waiting.id).values_at("run_credential_id", "run_stop_reason")
   end
 
+  test "Prompt presence uses the role presence deadline and reports when last seen" do
+    now = scenario.database_now
+    absent = scenario.seat
+    stale = scenario.seat(last_polled_at: now - Leverage::RolePresence::OFFLINE_AFTER)
+    recent = scenario.seat(last_polled_at: now - 1)
+    native = scenario.seat(credential: scenario.credential, last_polled_at: now)
+
+    seats = assert_read("/v1/owner/seats")["seats"].index_by { |seat| seat["id"] }
+    assert_equal [ false, false, true, nil ], [ absent, stale, recent, native ].map { |seat| seats.fetch(seat.id)["present"] }
+    assert_nil seats.fetch(absent.id)["last_polled_at"]
+    assert_equal stale.last_polled_at, Time.iso8601(seats.fetch(stale.id).fetch("last_polled_at"))
+  end
+
+  test "the roster distinguishes an upcoming restart from a stopped agent that needs the owner" do
+    credential = scenario.credential
+    fields = { credential: credential, run_state: "stopped", run_stop_reason: "error", wanted_running: true }
+    waiting = scenario.seat(**fields, run_restart_due_at: scenario.database_now + 60)
+    exhausted = scenario.seat(**fields, run_restart_attempts: 3)
+    no_restart = scenario.seat(**fields.merge(wanted_running: false))
+    InboxItem.create!(workspace_id: scenario.workspace_id, kind: "agent_restart_failed", about_kind: "seat",
+      about_id: exhausted.id, choices: %w[start open_agents], facts: {}, opened_at: scenario.database_now)
+
+    seats = assert_read("/v1/owner/seats")["seats"].index_by { |seat| seat["id"] }
+    assert_equal [ true, false, nil ], [ waiting, exhausted, no_restart ].map { |seat| seats.fetch(seat.id)["restart_pending"] }
+  end
+
   test "the roster carries no token or digest" do
     scenario.seat(role: "builder")
     owner_get("/v1/owner/seats")

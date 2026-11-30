@@ -623,7 +623,11 @@ CREATE TABLE public.seats (
     run_stop_reason text,
     may_work boolean DEFAULT true NOT NULL,
     may_deliver boolean DEFAULT true NOT NULL,
-    may_create boolean DEFAULT true NOT NULL
+    may_create boolean DEFAULT true NOT NULL,
+    run_restart_attempts integer DEFAULT 0 NOT NULL,
+    run_restart_due_at timestamp with time zone,
+    run_restart_request_id uuid,
+    run_started_at timestamp with time zone
 );
 
 
@@ -1743,6 +1747,13 @@ CREATE UNIQUE INDEX index_users_on_workspace_id ON public.users USING btree (wor
 
 
 --
+-- Name: one_open_agent_restart_item; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX one_open_agent_restart_item ON public.inbox_items USING btree (about_id) WHERE ((kind = 'agent_restart_failed'::text) AND (state = 'open'::text));
+
+
+--
 -- Name: events events_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -2479,6 +2490,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261129000100'),
 ('20261129000000'),
 ('20261125190000'),
 ('20261125000100'),

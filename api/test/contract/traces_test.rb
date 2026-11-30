@@ -16,7 +16,7 @@ class TracesTest < Minitest::Test
   # HT-1; PRD R-7), and the four the rule checks milestone adds (milestone
   # 4 plan RT-1), four for questions and approvals (milestone 5 AT-1),
   # one for Credentials (milestone 6 CT-3), one for seats creating tasks
-  # (UX-11), and one for task comments (FR-046).
+  # (UX-11), one for task comments (FR-046), and one for agent recovery (FR-048).
   NAMES = %w[
     01-happy-path 02-failed-review-rework 03-stop-rework-pass-approve-done
     04-two-actions-custom-rule 05-limit-handoff 06-signed-out-hold-verify
@@ -30,7 +30,7 @@ class TracesTest < Minitest::Test
     20-questions-and-access 21-money-projects-escalation
     22-finishing-edges 23-owner-housekeeping 24-reading-ends-a-limit-wait
     25-agent-adds-task
-    26-task-comments
+    26-task-comments 27-agent-restart
   ].freeze
   # The traces whose workspace has no rule at all: in the core loop the
   # workspace is created with none (milestone 2 plan, EN-4, Q-12), and no
@@ -41,7 +41,7 @@ class TracesTest < Minitest::Test
     09-core-loop-no-rules 10-leases-no-rules 11-limit-handoff-no-rules
     12-signed-out-hold-verify-no-rules 13-limit-next-signed-out-no-rules
     14-handoff-edges-no-rules 15-owner-controls-no-rules
-    24-reading-ends-a-limit-wait 26-task-comments
+    24-reading-ends-a-limit-wait 26-task-comments 27-agent-restart
   ].freeze
   # The traces whose workspace was made before the rules arrived: their
   # setup has no rule, and their first command is the one-time write of

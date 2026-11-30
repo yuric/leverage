@@ -2,8 +2,8 @@ module Leverage
   module Transitions
     module Entries
       # report_run_started (milestone 2 plan IN-23; RunStartedReport): a run
-      # started on a seat the app runs. seats.run_state becomes running and
-      # nothing else changes; no event. The run must be on the credential the
+      # started on a seat the app runs. It records when the run began and
+      # clears its pending restart; no event. The run must be on the credential the
       # seat's token was issued for (milestone 3 plan HD-3), which a handoff
       # may have made another than the seat's own; a run on any other is 422
       # invalid. The helper may report on a removed seat (its stop may still
@@ -28,8 +28,8 @@ module Leverage
           causes.compact
         end
 
-        def perform(_ctx)
-          SeatRuns.run_started(@seat)
+        def perform(ctx)
+          SeatRuns.run_started(ctx, @seat)
           @result = {}
         end
       end

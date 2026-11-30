@@ -122,6 +122,7 @@ module Leverage
     TIMER_EVENTS = { "task.lease_expired" => "builder_lease_expiry", "review.lease_expired" => "review_lease_expiry" }.freeze
     CREDENTIAL_HOLD_RELEASE = "credential_hold_release".freeze
     CREDENTIAL_HOLDS = %w[credential_limit credential_signed_out].freeze
+    RESTART_EVENTS = %w[seat.run_restart_queued seat.run_restart_exhausted seat.run_restart_reset].freeze
     ROW_ONLY = %w[credential.switched].freeze
     OTHER_TASK = %w[inbox.opened].freeze
     # A command's events on other tasks than its own, by command: review
@@ -232,7 +233,36 @@ module Leverage
       Array(grants).each do |grant|
         findings.concat(named(label, [ "grant_action_lease" ], grant, states))
       end
-      findings + comment_metadata
+      findings + comment_metadata + restart_findings(group.events)
+    end
+
+    def restart_findings(events)
+      events.filter_map do |event|
+        next unless RESTART_EVENTS.include?(event.type)
+
+        unless event.subject_kind == "seat" && event.subject_id == event.payload["seat_id"] &&
+            event.task_id.nil? && event.round.nil? && event.project_id.nil? && restart_linked?(events, event)
+          "seq #{event.seq}: #{event.type} has unexpected seat, helper request or Needs you metadata"
+        end
+      end
+    end
+
+    def restart_linked?(events, event)
+      case event.type
+      when "seat.run_restart_queued"
+        request_id = event.payload["helper_request_id"]
+        event.actor_kind == "app" && event.actor_id.nil? && event.command_id.nil? &&
+          events.count { |other| other.payload["helper_request_id"] == request_id } == 1 &&
+          HelperRequest.exists?(id: request_id, workspace_id: event.workspace_id, seat_id: event.subject_id,
+            kind: "start_seat", requested_at: event.at)
+      when "seat.run_restart_exhausted"
+        events.any? do |opened|
+          opened.type == "inbox.opened" && opened.subject_id == event.payload["inbox_item_id"] &&
+            opened.payload["kind"] == SeatRestarts::ITEM && opened.cause_id == event.id
+        end
+      else
+        true
+      end
     end
 
     def comment_findings(events, row, label)
@@ -362,6 +392,7 @@ module Leverage
     # review.lease_expired is that timer's side event (SM-42), and a
     # command applies no workspace timer.
     def workspace_timer(events)
+      return "agent_restart" if events.any? { |event| RESTART_EVENTS.include?(event.type) }
       return INSTALL if events.any? { |event| event.type == "rule.created" || (event.type == "rule.reverted" && event.actor_kind == "app") }
       return INSTALL_IMAGINARIUM if events.any? { |event| event.type == "project.created" }
       return if events.any? { |event| TIMER_EVENTS.key?(event.type) }

@@ -100,15 +100,18 @@ final class Launcher: Sendable {
         // In the registry before it is watched, so a run that ends at once
         // is not left in it.
         await registry.add(run)
-        run.watch(with: Task { await self.watchUntilEnd(run) })
         log.info("started the run of seat \(seat.contractString)")
 
-        await send(.reportRunStarted, seat: seat) { key in
-            try await self.api.reportRunStarted(
-                seatID: seat,
-                RunStartedReport(credentialID: credential, observedAt: self.now(), toolVersion: tool.version),
-                key: key)
+        let started = Task {
+            await self.send(.reportRunStarted, seat: seat) { key in
+                try await self.api.reportRunStarted(
+                    seatID: seat,
+                    RunStartedReport(credentialID: credential, observedAt: self.now(), toolVersion: tool.version),
+                    key: key)
+            }
         }
+        run.watch(with: Task { await self.watchUntilEnd(run, after: started) })
+        await withTaskCancellationHandler { await started.value } onCancel: { started.cancel() }
         return HelperRequestResult(outcome: .finished, checks: [], toolVersion: tool.version)
     }
 
@@ -199,10 +202,13 @@ final class Launcher: Sendable {
 
     // MARK: The end of a run
 
-    private func watchUntilEnd(_ run: SeatRun) async {
+    private func watchUntilEnd(_ run: SeatRun, after started: Task<Void, Never>) async {
         let logWatch = Task { await self.keepLogSmall(run.seatID) }
         defer { logWatch.cancel() }
         let result = await run.process.wait()
+        // An immediate exit can finish while the start report is in flight.
+        // Keep the reports ordered so the server ends with the stopped state.
+        await started.value
         await registry.remove(run)
         if run.wasHandedOver {
             // The new run's report_run_started follows (HD-10).

@@ -29,12 +29,12 @@ enum AgentFixtures {
     static func seat(
         _ id: UUID, name: String, role: SeatRole = .builder, provider: Provider = .claude, credential: UUID? = nil,
         run: SeatRunState? = nil, lastPolled: Date? = nil, removed: Date? = nil, enabled: Bool = true,
-        paused: Bool = false, model: String? = nil, effort: String? = nil, strengthRank: Int? = 1
+        paused: Bool = false, model: String? = nil, effort: String? = nil, strengthRank: Int? = 1, present: Bool? = nil
     ) -> Seat {
         Seat(
             id: id, name: name, provider: provider, model: model, effort: effort, role: role, strengthRank: strengthRank,
             credentialID: credential, enabled: enabled, paused: paused, lastPolledAt: lastPolled, runState: run,
-            removedAt: removed)
+            removedAt: removed, present: present)
     }
 
     /// One seat the app runs, one that is stopped, and one that connects on its own.
@@ -43,7 +43,8 @@ enum AgentFixtures {
             seats: [
                 seat(builderID, name: "Claude, Personal", credential: loginID, run: .running),
                 seat(reviewerID, name: "Codex, Team", role: .reviewer, provider: .codex, credential: secondLoginID, run: .stopped),
-                seat(ownID, name: "Helper agent", role: .builder, provider: .grok),
+                seat(ownID, name: "Helper agent", role: .builder, provider: .grok,
+                     lastPolled: Date(timeIntervalSince1970: 1_780_000_590), present: true),
             ], asOfSeq: asOfSeq)
     }
 

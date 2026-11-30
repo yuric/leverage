@@ -11,10 +11,11 @@ module Leverage
       # It is also the point where the server and the Mac are brought back
       # in step (IN-30), in the same transaction: every unfinished helper
       # request fails (an add still running loses its credentials row,
-      # IN-24), every seat still marked running is treated as stopped
+      # IN-24), except for a current automatic start the new helper can
+      # pick up. Every seat still marked running is treated as stopped
       # (SeatRuns.run_stopped: its token ends and a review it holds is
       # released, written as the app with this command's key), and
-      # start_seat is queued for every seat that is wanted running.
+      # start_seat is queued for wanted seats outside error recovery.
       #
       # Params: "name".
       class IssueHelperToken < Entry
@@ -55,6 +56,8 @@ module Leverage
 
         def fail_unfinished_requests(ctx)
           HelperRequest.where(workspace_id: ctx.workspace.id, state: UNFINISHED).order(:requested_at).each do |request|
+            next if SeatRestarts.requeue(ctx, request)
+
             request.update!(state: "failed", finished_at: ctx.at, result: FAILED_RESULT, updated_at: ctx.at)
             next unless request.kind == "run_add_checks" && request.credential_id
 

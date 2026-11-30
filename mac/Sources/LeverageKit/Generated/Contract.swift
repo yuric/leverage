@@ -112,6 +112,7 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case commandKeyRetention = "command_key_retention"
     case seatRunPlacement = "seat_run_placement"
     case usageReadDue = "usage_read_due"
+    case agentRestart = "agent_restart"
 }
 
 /// registry.json `event_types`.
@@ -184,6 +185,9 @@ public enum EventType: String, Codable, CaseIterable, Sendable {
     case seatResumed = "seat.resumed"
     case seatChanged = "seat.changed"
     case seatRemoved = "seat.removed"
+    case seatRunRestartQueued = "seat.run_restart_queued"
+    case seatRunRestartExhausted = "seat.run_restart_exhausted"
+    case seatRunRestartReset = "seat.run_restart_reset"
     case workspaceSettingsChanged = "workspace.settings_changed"
     case contentDeleted = "content.deleted"
     case inboxOpened = "inbox.opened"
@@ -345,6 +349,7 @@ public enum NeedsYouItem: String, Codable, CaseIterable, Sendable {
     case orchestratorOffline = "orchestrator_offline"
     case agentTaskIncomplete = "agent_task_incomplete"
     case agentTasksAtLimit = "agent_tasks_at_limit"
+    case agentRestartFailed = "agent_restart_failed"
 }
 
 /// registry.json `credential_providers`.
@@ -527,6 +532,7 @@ public enum InboxAboutKind: String, Codable, CaseIterable, Sendable {
     case task
     case project
     case workspace
+    case seat
 }
 
 /// registry.json `lists.inbox_choices`.
@@ -552,6 +558,8 @@ public enum InboxChoice: String, Codable, CaseIterable, Sendable {
     case connectSeat = "connect_seat"
     case completeContract = "complete_contract"
     case draftContract = "draft_contract"
+    case start
+    case openAgents = "open_agents"
 }
 
 /// registry.json `lists.inbox_states`.

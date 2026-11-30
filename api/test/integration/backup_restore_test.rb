@@ -182,16 +182,20 @@ class BackupRestoreTest < CommittingTestCase
     changed
   end
 
-  # Take back the latest schema and step changes. Replay reads the comments
-  # table and the Imaginarium source column in the restored database.
-  NEWEST_MIGRATION = "20261129000000".freeze
+  # Take back the latest schema and step changes, then replay after migration.
+  NEWEST_MIGRATION = "20261129000100".freeze
+  COMMENTS_MIGRATION = "20261129000000".freeze
   STEP_REPAIR_MIGRATION = "20261125190000".freeze
   IMAGINARIUM_SOURCE_MIGRATION = "20261125000100".freeze
   BEFORE_NEWEST_MIGRATION = <<~SQL.freeze
+    DROP INDEX one_open_agent_restart_item;
+    ALTER TABLE seats DROP COLUMN run_restart_attempts, DROP COLUMN run_restart_due_at,
+      DROP COLUMN run_restart_request_id, DROP COLUMN run_started_at;
     DROP TABLE comments;
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
-    DELETE FROM schema_migrations WHERE version IN ('#{NEWEST_MIGRATION}', '#{STEP_REPAIR_MIGRATION}', '#{IMAGINARIUM_SOURCE_MIGRATION}');
+    DELETE FROM schema_migrations WHERE version IN
+      ('#{NEWEST_MIGRATION}', '#{COMMENTS_MIGRATION}', '#{STEP_REPAIR_MIGRATION}', '#{IMAGINARIUM_SOURCE_MIGRATION}');
   SQL
 
   def migration_versions
@@ -216,6 +220,8 @@ class BackupRestoreTest < CommittingTestCase
     assert_match(/workspace #{walk.workspace_id}: #{walked.size} events, replay ok, audit ok/, out)
     on_database(@scratch) do
       assert_includes migration_versions, NEWEST_MIGRATION
+      assert_includes migration_versions, COMMENTS_MIGRATION
+      assert_includes ActiveRecord::Base.lease_connection.columns("seats").map(&:name), "run_restart_attempts"
       assert_includes migration_versions, STEP_REPAIR_MIGRATION
       assert_includes migration_versions, IMAGINARIUM_SOURCE_MIGRATION
       assert ActiveRecord::Base.lease_connection.table_exists?(:comments)

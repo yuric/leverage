@@ -34,6 +34,16 @@ class GoldenTracesTest < ActiveSupport::TestCase
     JSON.parse(JSON.generate(Leverage::Contract.trace(name)))
   end
 
+  test "a restart deadline at a different delay fails the trace" do
+    trace = changed_trace("27-agent-restart")
+    timer = trace.fetch("commands").find { |command| command.fetch("command") == "agent_restart" }
+    timer.dig("expect", "events").first["effective_at"] = "@t:69"
+    runner = TraceRunner.new("27-agent-restart", trace: trace).run
+
+    assert(runner.failures.any? { |failure| failure.include?("restart deadline is not 59 seconds after the error stop") },
+      runner.failures.join("\n"))
+  end
+
   test "a trace whose lease ends at another time than one lease length after its grant fails" do
     trace = changed_trace("10-leases-no-rules")
     expiry = trace.fetch("commands").find { |command| command.fetch("command") == "builder_lease_expiry" }

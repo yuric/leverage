@@ -215,6 +215,19 @@
       "choices": [],
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
       "closes": "On its own when fewer than 50 open tasks (not Done and not Cancelled) were added by a seat, checked by the sweep and after every task.done and task.cancelled. It opens when an agent's Add task is refused with add_task_limit because 50 are open, if it is not open already (UX-14)."
+    },
+    {
+      "item": "agent_restart_failed",
+      "prd_item": "Agent stopped repeatedly",
+      "about": "seat",
+      "hold_reason": null,
+      "prd_choices": "Start, or Open Agents. It also closes when the agent stays running for five minutes or when the owner stops, turns off or removes the agent.",
+      "choices": [
+        {"choice": "start", "operation_id": "start_seat", "when": null},
+        {"choice": "open_agents", "operation_id": null, "when": null}
+      ],
+      "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
+      "closes": "When the agent stays running for five minutes or the owner stops, turns off, removes or starts the agent. Start resolves with choice start. Open Agents opens the roster and leaves the item open."
     }
   ]
 }

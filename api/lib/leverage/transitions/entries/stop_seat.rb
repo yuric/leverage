@@ -2,8 +2,9 @@ module Leverage
   module Transitions
     module Entries
       # stop_seat (PRD L590; milestone 2 plan IN-17, IN-23, IN-30): a seat
-      # the app runs is no longer wanted running, and stop_seat is queued;
-      # no event. The seat's token ends when the helper reports the run
+      # the app runs is no longer wanted running, and stop_seat is queued.
+      # This cancels an automatic start and resolves its open item.
+      # The seat's token ends when the helper reports the run
       # stopped (report_run_stopped), so the runner can still release what
       # it holds on its way out (CL-23).
       #
@@ -25,6 +26,7 @@ module Leverage
 
         def perform(ctx)
           @seat.update!(wanted_running: false)
+          SeatRestarts.cancel(ctx, @seat)
           request = SeatRuns.queue(ctx, "stop_seat", seat: @seat)
           @result = { "helper_request_id" => request.id }
         end

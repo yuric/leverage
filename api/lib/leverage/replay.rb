@@ -12,6 +12,8 @@ module Leverage
   #                 contract version
   #   criteria      state       reviews  verdict       actions  state
   #   comments      retained ids, task, author, and creation time
+  #   seats         automatic restart count
+  #   inbox_items   affected seat and state of each exhausted restart item
   #   holds         the open set with reasons
   #   rule_checks   result, and override (who and when)
   #   rules         enabled and current version
@@ -103,7 +105,7 @@ module Leverage
     # table name (Symbol) to { id => { column => value } }.
     def project(workspace_id)
       projection = { tasks: {}, criteria: {}, reviews: {}, actions: {}, holds: {}, rule_checks: {}, rules: {}, projects: {},
-        comments: Hash.new { |tasks, id| tasks[id] = {} } }
+        seats: {}, inbox_items: {}, comments: Hash.new { |tasks, id| tasks[id] = {} } }
       review_criteria = Criterion.where(workspace_id: workspace_id, kind: "review", removed_at: nil).pluck(:task_id, :id)
         .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
       settled = {}
@@ -142,6 +144,8 @@ module Leverage
         reviews: rows(scope.call(Review), %w[verdict]),
         comments: rows(scope.call(Comment), %w[task_id author_kind author_seat_id created_at]),
         actions: rows(scope.call(Action), %w[state]),
+        seats: rows(scope.call(Seat).where("run_restart_attempts > 0"), %w[run_restart_attempts]),
+        inbox_items: rows(scope.call(InboxItem).where(kind: SeatRestarts::ITEM), %w[about_kind about_id state]),
         holds: rows(scope.call(Hold).where(closed_at: nil), %w[reason]),
         rule_checks: rows(scope.call(RuleCheck), %w[result overridden_by_user_id overridden_at]),
         rules: rows(scope.call(Rule), %w[enabled current_version]),
@@ -179,6 +183,18 @@ module Leverage
         }
       when "content.deleted"
         projection[:comments].delete(event.task_id) if event.task_id
+      when "seat.run_restart_queued"
+        seat = (projection[:seats][event.subject_id] ||= { "run_restart_attempts" => 0 })
+        seat["run_restart_attempts"] += 1
+      when "seat.run_restart_reset"
+        projection[:seats].delete(event.subject_id)
+      when "seat.run_restart_exhausted"
+        projection[:inbox_items][payload.fetch("inbox_item_id")] = {
+          "about_kind" => "seat", "about_id" => event.subject_id, "state" => "open"
+        }
+      when "inbox.resolved"
+        item = projection[:inbox_items][event.subject_id]
+        item["state"] = "resolved" if item
       when "project.created"
         projection[:projects][event.project_id] = { "paused" => false, "spent" => BigDecimal("0"),
           "imaginarium" => StoredEvents.imaginarium(payload["imaginarium"]) }

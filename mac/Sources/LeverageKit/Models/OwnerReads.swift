@@ -322,12 +322,17 @@ public struct Seat: Codable, Equatable, Sendable {
     public let runCredentialID: UUID?
     /// Why the seat's last run ended; nil when no run has ended (HD-3).
     public let runStopReason: RunStopReason?
+    /// Whether the server has heard from a seat that connects on its own recently.
+    public let present: Bool?
+    /// True for an automatic restart, false when its failure item is open.
+    public let restartPending: Bool?
 
     public init(
         id: UUID, name: String, provider: Provider, model: String? = nil, effort: String? = nil, role: SeatRole,
         strengthRank: Int? = nil, credentialID: UUID? = nil, enabled: Bool = true, paused: Bool = false,
         lastPolledAt: Date? = nil, runState: SeatRunState? = nil, removedAt: Date? = nil, wantedRunning: Bool = false,
-        runCredentialID: UUID? = nil, runStopReason: RunStopReason? = nil, permissions: SeatPermissions = .init()
+        runCredentialID: UUID? = nil, runStopReason: RunStopReason? = nil, permissions: SeatPermissions = .init(),
+        present: Bool? = nil, restartPending: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -346,10 +351,12 @@ public struct Seat: Codable, Equatable, Sendable {
         self.wantedRunning = wantedRunning
         self.runCredentialID = runCredentialID
         self.runStopReason = runStopReason
+        self.present = present
+        self.restartPending = restartPending
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, provider, model, effort, role, enabled, paused, permissions
+        case id, name, provider, model, effort, role, enabled, paused, permissions, present
         case strengthRank = "strength_rank"
         case credentialID = "credential_id"
         case lastPolledAt = "last_polled_at"
@@ -358,6 +365,7 @@ public struct Seat: Codable, Equatable, Sendable {
         case wantedRunning = "wanted_running"
         case runCredentialID = "run_credential_id"
         case runStopReason = "run_stop_reason"
+        case restartPending = "restart_pending"
     }
 }
 

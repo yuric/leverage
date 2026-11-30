@@ -5,7 +5,8 @@ module Leverage
       # plan HD-1): marks a seat the app runs wanted running and queues
       # start_seat where SeatRuns.placement puts its run, with the role, the
       # provider, model and effort of that credential and the work to
-      # continue; no event. The seat's token is issued when the helper picks
+      # continue. An outstanding error restart count and item are cleared.
+      # The seat's token is issued when the helper picks
       # the request up (issue_seat_token). A seat whose task waits under a
       # credential hold gets no request until the hold closes (HE-21): the
       # answer's helper_request_id is then null.

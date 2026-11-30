@@ -65,6 +65,7 @@ module Leverage
         credential.update!(state: "signed_out")
         first = ctx.emit("credential.signed_out", task: on, subject: credential, payload: payload)
       end
+      SeatRestarts.stable(ctx, seat)
       SeatRuns.ended_by_interruption(seat, kind)
       first
     end

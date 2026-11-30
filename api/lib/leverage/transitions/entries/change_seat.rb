@@ -188,6 +188,7 @@ module Leverage
         # holds; queues stop_seat for a seat the app runs. Returns the
         # HelperRequest, or nil.
         def turn_off(ctx, changed)
+          SeatRestarts.cancel(ctx, @seat)
           released = SeatRuns.release_working_task(ctx, @seat, reason: "seat_disabled", cause: changed)
           if released
             task = Task.find(released.task_id)

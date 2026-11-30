@@ -150,6 +150,16 @@ a held job runs to its timeout. A pending submit, pending pass or provisional
 claim is cancelled. Any open approved or started actions on a Finishing task
 come to Needs you as "Unconfirmed action".
 
+### Restart an agent the app runs
+
+Agents shows whether Leverage will start an agent that stopped on its
+own. If it stops repeatedly, **Start** in Needs you starts a fresh run,
+and **Open Agents** opens the roster. The restart schedule and the ways
+the item closes are under [Restarting agents](PRD.md#restarting-agents).
+To inspect an error locally, use the agent's run log under
+[Where things live](#where-things-live). App upgrades also schedule
+eligible errors already recorded in the database.
+
 ### Connect a seat through MCP
 
 Choose "Through MCP" when connecting by prompt. The agent first fetches
@@ -653,12 +663,16 @@ Ready task as a seat, offering a Ready task only to the seat with Deliver
 on, and giving back a Working task when Deliver turns off.
 The script checks the log and scans for secrets in its own compose
 project, then removes the project.
-`scripts/e2e_handoff.sh` runs six tests, each in a compose project of its
-own, in which a stand-in tool meets a limit or a sign-out mid-task: the
-work continues on the next account or waits and continues, and the script
-checks the log, each recovery time against a working bar of 900 seconds
+`scripts/e2e_handoff.sh` runs each case in a compose project of its own.
+Six cases exercise a limit or a sign-out mid-task, when work continues on
+the next account or waits and continues. The restart case uses stand-in
+tool failures to stop the runner, lets the sweep restart it, and follows
+all three attempts through the opening of Needs you. It advances the last
+two deadlines in its test database. The script checks the log and each
+recovery time against a working bar of 900 seconds
 (not the owner's ceiling, which is not set), scans for secrets and the
-reply files' text, and runs the restore drill on the last test's log.
+reply files' text, and runs the restore drill on the last interruption
+case's log.
 `scripts/e2e_rule_checks.sh` runs eight tests, each in a compose project of
 its own with the shipped rules on and stand-in tools answering the checks.
 It covers a task from the form to Done with dedicated roles, a vague task

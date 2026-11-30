@@ -32,7 +32,7 @@ class ReportRunStoppedTest < ActiveSupport::TestCase
     assert_empty written
     seat.reload
     assert_equal [ "stopped", nil, true ], [ seat.run_state, seat.token_hash, seat.wanted_running ],
-      "a run that dies on its own is not restarted until the helper's next token (IN-30)"
+      "an error leaves the seat wanted while it waits for the workspace timer"
     assert_not signs_in?(seat)
   end
 

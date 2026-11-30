@@ -36,9 +36,10 @@ class ColumnsTest < Minitest::Test
     # template (GA-12, GA-14), the seat's permissions and its provider's
     # model catalog entries (UX-9, UX-10). A read with no table behind it.
     "JoinInstructions" => %w[text role connection permissions models],
-    # The three permission columns (may_work, may_deliver, may_create) as
-    # one SeatPermissions object (UX-10).
-    "Seat" => %w[permissions],
+    # SeatPermissions groups may_work, may_deliver and may_create (UX-10).
+    # Presence comes from the last poll. Restart status comes from the
+    # seat's restart state and its open Needs you item (FR-050).
+    "Seat" => %w[permissions present restart_pending],
     # The short prompt with the token in it, and the connection it names
     # (GA-13). Nothing of it is stored.
     "LandingPromptIssued" => %w[text connection],

@@ -23,8 +23,8 @@ contract file in api/contract/ copies, and fails on any difference:
     The table under "### Check identity, re-runs and overrides" gives each
     hook's hashed inputs, verbatim, or none.
   * "#### Needs you choices" with needs_you.json: item name, about, hold
-    reason, the choices cell verbatim, and the operations its choices name
-    equal the operations of the structured choices list.
+    reason, the choices cell verbatim, and the operations and navigation
+    it offers equal the structured choices list.
   * "### Roles" with roles.json: role, May change and May read verbatim.
   * the agent calls table (under "## Agent interface") with the registry's
     operations tagged agent: method, path and the Seat cell's caller.
@@ -139,7 +139,9 @@ CHOICE_PHRASES = (
     (r"\bconnect an agent\b", "connect_seat"),
     (r"\bcomplete the contract\b", "complete_contract"),
     (r"\bask a planner to draft it\b", "draft_contract"),
+    (r"^start(?=,|\.| or\b)", "start_seat"),
 )
+NAVIGATION_PHRASES = ((r"\bopen agents\b", "open_agents"),)
 
 # The "A hold blocks" bullet under Holds: each word it lists, as commands.
 HOLD_BLOCKS_BULLET = "- A hold blocks the seat commands that move work forward: "
@@ -551,13 +553,20 @@ def compare_needs_you(text, contract):
                             f" needs_you.json {q(entry.get('hold_reason'))}")
         verbatim(messages, where, "Choices", choices, "needs_you.json", entry.get("prd_choices"))
         offered = choice_operations(choices)
-        if offered is None:
+        navigation = [choice for pattern, choice in NAVIGATION_PHRASES
+                      for _ in re.finditer(pattern, choices.lower())]
+        if offered is None and not navigation:
             messages.append(f"unparsable cell: {where}: Choices {choices!r} offers no choice and does not say None")
         else:
-            runs = sorted(c.get("operation_id") for c in entry.get("choices", []))
-            if offered != runs:
-                messages.append(f"{where}: the Choices cell offers {', '.join(q(o) for o in offered) or 'nothing'},"
-                                f" but the structured choices run {', '.join(q(o) for o in runs) or 'nothing'}")
+            structured = entry.get("choices", [])
+            runs = sorted(c["operation_id"] for c in structured if c.get("operation_id") is not None)
+            links = sorted(c["choice"] for c in structured if c.get("operation_id") is None)
+            if (offered or []) != runs:
+                messages.append(f"{where}: the Choices cell offers {names(offered or [])},"
+                                f" but the structured choices run {names(runs)}")
+            if sorted(navigation) != links:
+                messages.append(f"{where}: the Choices cell offers navigation to {names(navigation)},"
+                                f" but the structured choices link to {names(links)}")
     one_side(messages, "Needs you choices,", items, [f"\"{k}\"" for k in entries], "needs_you.json")
     return messages
 

@@ -68,6 +68,9 @@
     {"type": "seat.resumed", "group": "Projects and seats", "subject_kinds": ["seat"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "seat.changed", "group": "Projects and seats", "subject_kinds": ["seat"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "seat.removed", "group": "Projects and seats", "subject_kinds": ["seat"], "schema_versions": [1], "written_as_side_event": false},
+    {"type": "seat.run_restart_queued", "group": "Projects and seats", "subject_kinds": ["seat"], "schema_versions": [1], "written_as_side_event": false},
+    {"type": "seat.run_restart_exhausted", "group": "Projects and seats", "subject_kinds": ["seat"], "schema_versions": [1], "written_as_side_event": false},
+    {"type": "seat.run_restart_reset", "group": "Projects and seats", "subject_kinds": ["seat"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "workspace.settings_changed", "group": "Workspace", "subject_kinds": [null], "schema_versions": [1], "written_as_side_event": false},
     {"type": "content.deleted", "group": "Workspace", "subject_kinds": [null], "schema_versions": [1], "written_as_side_event": false},
     {"type": "inbox.opened", "group": "Needs you", "subject_kinds": ["inbox_item"], "schema_versions": [1], "written_as_side_event": true},
@@ -139,7 +142,7 @@
     "refused_for_every_agent", "check_past_rerun_limit", "check_could_not_run", "access_request",
     "task_budget_reached", "project_budget_reached", "account_signed_out",
     "limit_with_no_reset_time", "no_reviewer_eligible", "orchestrator_offline",
-    "agent_task_incomplete", "agent_tasks_at_limit"
+    "agent_task_incomplete", "agent_tasks_at_limit", "agent_restart_failed"
   ],
   "hooks": [
     "task.before_ready", "task.before_claim", "task.before_submit", "task.before_done",
@@ -171,7 +174,7 @@
     "check_queue_timeout", "check_run_timeout", "question_job_queue_timeout",
     "question_job_run_timeout", "contract_draft_job_queue_timeout",
     "contract_draft_job_run_timeout", "credential_hold_release", "orchestrator_offline",
-    "reviewer_eligibility", "command_key_retention", "seat_run_placement", "usage_read_due"
+    "reviewer_eligibility", "command_key_retention", "seat_run_placement", "usage_read_due", "agent_restart"
   ],
   "operations": [
     {"operation_id": "get_next", "method": "GET", "path": "/v1/next", "caller": "any", "commands": ["read"], "tag": "agent"},
@@ -315,13 +318,14 @@
     "seat_disabled_by_change", "disables_seat_holding_working_task", "target_project_paused",
     "source_project_paused", "rerun_queues", "rerun_of_claim_check", "rule_on_superseded_default",
     "seat_has_landed", "seat_has_not_landed", "turns_deliver_off_holding_working_task",
-    "turns_deliver_off_with_pending_transition", "task_content_retained", "task_content_deleted"
+    "turns_deliver_off_with_pending_transition", "task_content_retained", "task_content_deleted",
+    "agent_restart_due", "agent_restarts_exhausted", "agent_restart_count_cleared"
   ],
   "due_time_sources": [
     "tasks.lease_due_at", "reviews.lease_due_at", "rule_check_attempts.queued_at",
     "rule_check_attempts.started_at", "jobs.queued_at", "jobs.claimed_at",
     "credentials.limited_until", "seats.last_polled_at", "commands.created_at",
-    "sweep_runs.ran_at"
+    "sweep_runs.ran_at", "seats.run_restart_due_at", "seats.run_started_at"
   ],
   "policy_effects": {
     "review.assign": ["refused"],
@@ -409,12 +413,12 @@
     "scope_kinds": ["all_tasks", "named_projects", "action_kinds", "checker_decides"],
     "rule_origins": ["shipped", "custom"],
     "inbox_states": ["open", "resolved"],
-    "inbox_about_kinds": ["task", "project", "workspace"],
+    "inbox_about_kinds": ["task", "project", "workspace", "seat"],
     "inbox_choices": [
       "answer", "approve", "stop", "waive", "return_for_rework", "cancel", "override_once",
       "offer_again", "mark_done", "allow_another_round", "edit_contract", "turn_rule_off",
       "run_again", "mark_access_granted", "raise_cap", "change_budget", "resume_project",
-      "sign_in_again", "connect_seat", "complete_contract", "draft_contract"
+      "sign_in_again", "connect_seat", "complete_contract", "draft_contract", "start", "open_agents"
     ],
     "helper_request_kinds": [
       "start_seat", "stop_seat", "run_add_checks", "verify", "install_tool", "open_sign_in",
