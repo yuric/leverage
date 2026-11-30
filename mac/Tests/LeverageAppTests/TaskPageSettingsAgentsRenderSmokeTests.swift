@@ -28,7 +28,9 @@ struct TaskPageSettingsAgentsRenderSmokeTests {
         let model = TaskPageModel(taskID: task.id, api: owner, noteRead: { _ in })
         await model.load()
         #expect(AgentFixtures.draws(TaskPageBody(model: model), height: 850))
-        #expect(AgentFixtures.draws(QuestionsSection(rows: model.questions), height: 135))
+        #expect(AgentFixtures.draws(TaskCommentsSection(model: model), height: 250))
+        model.selectedHistory = .activity
+        #expect(AgentFixtures.draws(TaskPageBody(model: model), height: 850))
         #expect(AgentFixtures.draws(ActionsSection(rows: model.actions), height: 135))
         model.beginChangingSettings()
         let settings = try #require(model.settings)

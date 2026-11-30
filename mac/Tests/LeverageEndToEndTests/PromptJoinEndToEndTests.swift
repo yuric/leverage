@@ -34,8 +34,16 @@ extension LeverageEndToEnd {
 
                 let first = try await owner.addReadyTask(
                     title: "Prompt-connected agent builds", criteria: ["criterion-1.txt exists."], folder: work).task
+                let ownerText = "Use the November figures for this task."
+                let ownerComment = try #require(try await owner.addComment(
+                    taskID: first, .init(text: ownerText), key: IdempotencyKey()).completedResult())
                 let claimed = try await agent.claimTask()
                 try #require(claimed.task.id == first && claimed.lease.seatID == prompt.seatID)
+                #expect(claimed.briefing.comments.map(\.id) == [ownerComment.commentID])
+                #expect(claimed.briefing.comments.map(\.text) == [ownerText])
+
+                let agentText = "The source for the November figures is ready."
+                let agentComment = try await agent.postComment(agentText, on: first)
                 try await agent.submit(claimed, work: work)
                 _ = try await follower.wait(for: "the prompt agent's task is Done", deadline: Patience.seconds(120)) {
                     $0.taskID == first && $0.type == .taskDone
@@ -49,7 +57,17 @@ extension LeverageEndToEnd {
                     .type(.reviewPassed) { $0.actorID == reviewer },
                     .type(.taskDone),
                 ])
-                #expect(try await owner.task(id: first).task.state == .done)
+                let completedPage = try await owner.task(id: first)
+                #expect(completedPage.task.state == .done)
+                #expect(completedPage.comments.map(\.id) == [ownerComment.commentID, agentComment.commentID])
+                #expect(completedPage.comments.map(\.text) == [ownerText, agentText])
+                #expect(completedPage.comments.map(\.authorKind) == [.owner, .seat])
+                #expect(completedPage.comments.map(\.authorSeatID) == [nil, prompt.seatID])
+                let reviewPrompt = try #require(try tools.calls().flatMap(\.argv).first {
+                    $0.hasPrefix("You are reviewing a task's work for Leverage.")
+                })
+                #expect(reviewPrompt.contains("> \(ownerText)"))
+                #expect(reviewPrompt.contains("> \(agentText)"))
 
                 let second = try await owner.addReadyTask(
                     title: "Remove releases the lease", criteria: ["criterion-2.txt exists."], folder: work).task
@@ -242,6 +260,11 @@ private struct PromptStandInAgent {
         _ = try await client.submitTask(
             taskID: task, .init(handoffNote: "The criterion file is ready.", workReference: work.path),
             key: IdempotencyKey()).completedResult()
+    }
+
+    func postComment(_ text: String, on task: UUID) async throws -> AddCommentResult {
+        let posted = try await client.addComment(taskID: task, .init(text: text), key: IdempotencyKey())
+        return try #require(try posted.completedResult())
     }
 
     func stopsAfterRevocation() async throws -> Bool {

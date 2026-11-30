@@ -1,0 +1,204 @@
+{
+  "name": "26-task-comments",
+  "description": "The owner and the holder add context to a Working task. The owner can still comment after Cancel; deleting the task's content removes all of its comments.",
+  "covers": [
+    "FR-046: Add comment writes only comment.added, a metadata event, without moving the task or touching its steps.",
+    "FR-046: The owner can comment while terminal task content is retained and receives invalid_state after content deletion."
+  ],
+  "setup": {
+    "settings": {"lease_length_seconds": 600},
+    "users": [
+      {"id": "$user:owner"}
+    ],
+    "helpers": [
+      {"id": "$helper:mac", "name": "Owner's Mac"}
+    ],
+    "credentials": [
+      {"id": "$credential:claude_login", "kind": "login", "provider": "claude", "name": "Claude", "state": "active", "limited_until": null, "position": 1, "model": null, "effort": null, "strength_rank": null},
+      {"id": "$credential:codex_login", "kind": "login", "provider": "codex", "name": "Codex", "state": "active", "limited_until": null, "position": 2, "model": null, "effort": null, "strength_rank": null}
+    ],
+    "seats": [
+      {"id": "$seat:builder", "name": "Builder", "provider": "claude", "model": "claude-model-1", "effort": "high", "role": "builder", "strength_rank": 1, "credential_id": "$credential:claude_login", "enabled": true, "paused": false, "last_polled_at": null},
+      {"id": "$seat:reviewer", "name": "Reviewer", "provider": "codex", "model": "", "effort": "", "role": "reviewer", "strength_rank": 1, "credential_id": "$credential:codex_login", "enabled": true, "paused": false, "last_polled_at": null}
+    ],
+    "projects": [],
+    "rules": []
+  },
+  "commands": [
+    {
+      "at": "@t:0",
+      "caller": "$user:owner",
+      "command": "add_task",
+      "operation_id": "add_task",
+      "key": "$key:t1_add",
+      "path_params": {},
+      "body": {"title": "Update the pricing page", "details": "The page shows this year's prices.", "priority": "normal", "work_reference": "~/work/pricing-page", "state": "backlog"},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:1", "type": "task.created", "schema_version": 2, "at": "@t:0", "effective_at": "@t:0", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_add", "payload": {"state": "backlog", "added_action_ids": [], "imaginarium_entry": null, "added_criterion_ids": []}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "wait_contract", "step_class": "waiting", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:1"}
+        ],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:10",
+      "caller": "$user:owner",
+      "command": "complete_contract",
+      "operation_id": "complete_contract",
+      "key": "$key:t1_complete",
+      "path_params": {"id": "$task:1"},
+      "body": {"title": "Update the pricing page", "details": "The page shows this year's prices.\n\nUse the figures in the price list.", "criteria": [{"text": "The copy names this year's prices.", "kind": "build"}, {"text": "An independent reviewer agrees.", "kind": "review"}], "actions": [], "minimum_strength_rank": null, "budget_cap": null, "work_reference": "~/work/pricing-page"},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:2", "type": "task.contract_changed", "schema_version": 1, "at": "@t:10", "effective_at": "@t:10", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_complete", "payload": {"contract_version": 1, "minimum_strength_rank": null, "added_criterion_ids": ["$criterion:t1_copy", "$criterion:t1_review"], "reset_criterion_ids": [], "removed_criterion_ids": [], "added_action_ids": [], "removed_action_ids": []}},
+          {"ref": "@event:3", "type": "task.ready", "schema_version": 1, "at": "@t:10", "effective_at": "@t:10", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_complete", "payload": {"wait_cause": null}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "wait_ready", "step_class": "waiting", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:3"}
+        ],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "wait_contract", "closing_event_id": "@event:3"}
+        ]
+      }
+    },
+    {
+      "at": "@t:20",
+      "caller": "$seat:builder",
+      "command": "claim",
+      "operation_id": "claim_next_task",
+      "key": "$key:t1_claim_20",
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:4", "type": "task.claimed", "schema_version": 1, "at": "@t:20", "effective_at": "@t:20", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_claim_20", "payload": {"seat_id": "$seat:builder", "credential_id": "$credential:claude_login", "model": "claude-model-1"}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "briefing", "step_class": "working", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": "$seat:builder", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:4"}
+        ],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "wait_ready", "closing_event_id": "@event:4"}
+        ],
+        "result_fields": {"credential_id": "$credential:claude_login", "model": "claude-model-1"}
+      }
+    },
+    {
+      "at": "@t:30",
+      "caller": "$user:owner",
+      "command": "add_comment",
+      "operation_id": "add_task_comment",
+      "key": "$key:comment_5",
+      "path_params": {"id": "$task:1"},
+      "body": {"text": "Use the figures from the published list."},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:5", "type": "comment.added", "schema_version": 1, "at": "@t:30", "effective_at": "@t:30", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "comment", "subject_id": "$comment:owner", "cause_id": null, "command_id": "$key:comment_5", "payload": {"task_id": "$task:1", "author_seat_id": null}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {"comment_id": "$comment:owner"}
+      }
+    },
+    {
+      "at": "@t:40",
+      "caller": "$seat:builder",
+      "command": "add_comment",
+      "operation_id": "add_comment",
+      "key": "$key:comment_6",
+      "path_params": {"id": "$task:1"},
+      "body": {"text": "The new figures are ready to review."},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:6", "type": "comment.added", "schema_version": 1, "at": "@t:40", "effective_at": "@t:40", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "comment", "subject_id": "$comment:builder", "cause_id": null, "command_id": "$key:comment_6", "payload": {"task_id": "$task:1", "author_seat_id": "$seat:builder"}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {"comment_id": "$comment:builder"}
+      }
+    },
+    {
+      "at": "@t:50",
+      "caller": "$user:owner",
+      "command": "cancel",
+      "operation_id": "cancel_task",
+      "key": "$key:cancel",
+      "path_params": {"id": "$task:1"},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:7", "type": "task.cancelled", "schema_version": 1, "at": "@t:50", "effective_at": "@t:50", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:cancel", "payload": {}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [{"task_id": "$task:1", "kind": "briefing", "closing_event_id": "@event:7"}]
+      }
+    },
+    {
+      "at": "@t:60",
+      "caller": "$user:owner",
+      "command": "add_comment",
+      "operation_id": "add_task_comment",
+      "key": "$key:comment_8",
+      "path_params": {"id": "$task:1"},
+      "body": {"text": "The pricing update moved to a different task."},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:8", "type": "comment.added", "schema_version": 1, "at": "@t:60", "effective_at": "@t:60", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "comment", "subject_id": "$comment:terminal", "cause_id": null, "command_id": "$key:comment_8", "payload": {"task_id": "$task:1", "author_seat_id": null}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {"comment_id": "$comment:terminal"}
+      }
+    },
+    {
+      "at": "@t:70",
+      "caller": "$user:owner",
+      "command": "delete_content",
+      "operation_id": "delete_task_content",
+      "key": "$key:delete",
+      "path_params": {"id": "$task:1"},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:9", "type": "content.deleted", "schema_version": 1, "at": "@t:70", "effective_at": "@t:70", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:delete", "payload": {}}
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:80",
+      "caller": "$user:owner",
+      "command": "add_comment",
+      "operation_id": "add_task_comment",
+      "key": "$key:after_delete",
+      "path_params": {"id": "$task:1"},
+      "body": {"text": "A new note."},
+      "expect": {
+        "outcome": "refused",
+        "refusal": {"code": "invalid_state", "rule_id": null},
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    }
+  ]
+}

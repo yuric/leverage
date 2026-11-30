@@ -52,6 +52,7 @@ module V1
       def rework = control("return_for_rework", "return_for_rework")
       def offer_again = control("offer_task_again", "offer_task_again")
       def grant_access = control("grant_access", "grant_access")
+      def add_comment = control("add_task_comment", "add_comment")
 
       def delete_content
         body = checked_body("delete_task_content")

@@ -93,7 +93,7 @@ enum Prompts {
             instructions.\(roleAndRules(briefing))
 
             \(contract(briefing.contract))\(notes)\(answers(briefing))
-            """
+            """ + comments(briefing.comments)
     }
 
     static func reviewer(briefing: Briefing) -> String {
@@ -127,7 +127,7 @@ enum Prompts {
             instructions.\(roleAndRules(briefing))
 
             \(taskText(briefing.contract))
-            """
+            """ + comments(briefing.comments)
     }
 
     static func taskText(_ contract: BriefingContract) -> String {
@@ -140,6 +140,15 @@ enum Prompts {
         guard !briefing.answers.isEmpty else { return "" }
         let answers = briefing.answers.map { "Question: \($0.text)\nAnswer: \($0.answer)" }
         return "\n\nAnswers to questions about the task:\n" + quoted(answers.joined(separator: "\n\n"))
+    }
+
+    static func comments(_ comments: [TaskComment]) -> String {
+        guard !comments.isEmpty else { return "" }
+        // Who wrote each comment stays outside the quotation, so an agent
+        // can tell the owner's words from another agent's.
+        return "\n\nTask comments:\n" + comments.map { comment in
+            (comment.authorKind == .owner ? "From the owner:" : "From an agent:") + "\n" + quoted(comment.text)
+        }.joined(separator: "\n\n")
     }
 
     private static func contract(_ contract: BriefingContract) -> String {

@@ -99,6 +99,7 @@ The run ends when the build is done or the owner stops it.
   runner when the task was released while the test waited for its Needs
   you item. With the fix the original builder reached Done on one
   claim, and replay and the secret scan passed. See question 23.
+- Task comments on `feat/task-comments` implement FR-045 through FR-047.
 
 - The fixes from the 2026-11-25 review of pull requests 34 to 44 and of
   the whole repository, made by Claude Code agents on six branches cut
@@ -2927,6 +2928,33 @@ skeleton's pull request description, as rule AR-004 asks.
       the existing events, so a runner that continues the lease on
       another credential uses the same allowance.
       **Alternative.** Store the target in a dedicated question field.
+
+24. **Task comments.**
+
+    - **Length.** Accept at most 4,000 characters per request and trim
+      surrounding whitespace. **Alternative.** Apply the length limit
+      after trimming.
+    - **Briefing changes.** Comments follow answers and leave the hash
+      unchanged. **Alternative.** Prompt agents to acknowledge a fresh
+      hash after every comment.
+    - **Command receipts.** Return the new comment's id. Save the ids
+      from a claim briefing, so a retry can read the original comments
+      while the content is present. **Alternative.** Store the text in
+      the receipt and scrub that copy on content deletion.
+    - **Thread order.** Place answers at their own timestamps in the
+      thread and show which questions they answer. **Alternative.** Put
+      every answer directly below its question.
+    - **Claim and timer ordering.** A provisional Holder may comment.
+      Briefings are still delivered after the claim completes. Due
+      timers reconcile work before Add comment, and the comment leaves
+      the task's work and timing alone. **Alternative.** Limit comments
+      to live leases and let a comment trigger another Finishing pass.
+    - **Runner prompts.** Quote comments in build, review and rule-rework
+      prompts. **Alternative.** Include them in the prompt that carries
+      out an approved outward action, too.
+    - **Client compatibility.** A Mac client reading an older server
+      treats an absent comment array as empty. **Alternative.** Require
+      the new field and update the server and client together.
 
 ## Waiting for the owner
 

@@ -30,6 +30,16 @@ struct QuestionsAndApprovalsClientTests {
 
     // The Questions and approvals operations.
     static let calls: [Call] = [
+        .agent("add_comment") {
+            let outcome = try await $0.addComment(taskID: taskID, AddCommentRequest(text: "A sample comment."), key: key)
+            #expect(try outcome.completedResult()?.commentID.uuidString.lowercased()
+                    == ContractDocument.examples(of: "AddCommentResult").first?["comment_id"]?.stringValue)
+        },
+        .owner("add_task_comment") {
+            let outcome = try await $0.addComment(taskID: taskID, AddCommentRequest(text: "A sample comment."), key: key)
+            #expect(try outcome.completedResult()?.commentID.uuidString.lowercased()
+                    == ContractDocument.examples(of: "AddCommentResult").first?["comment_id"]?.stringValue)
+        },
         .agent("ask_question") {
             _ = try await $0.askQuestion(taskID: taskID, AskQuestionRequest(text: "example", assumption: "example", blocking: false),
                 key: key)

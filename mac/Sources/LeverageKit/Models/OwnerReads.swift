@@ -206,6 +206,9 @@ public struct TaskPage: Codable, Equatable, Sendable {
     public let criteria: [Criterion]
     public let actions: [Action]
     public let questions: [Question]
+    public var comments: [TaskComment] { storedComments ?? [] }
+    // An older server omits this field.
+    private let storedComments: [TaskComment]?
     public let holds: [Hold]
     public let reviews: [Review]
     public let inboxItems: [InboxItem]
@@ -241,12 +244,13 @@ public struct TaskPage: Codable, Equatable, Sendable {
         recoveryTimes: [RecoveryTime] = [], reviewerSeatExists: Bool, asOfSeq: Int,
         steps: [TaskStepRow] = [], lifetimeSeconds: Double = 0, asOf: Date = Date(timeIntervalSince1970: 0),
         ruleChecks: [RuleCheckRow] = [], pending: PendingState? = nil, draft: DraftState = .none,
-        anyActionStarted: Bool = false
+        anyActionStarted: Bool = false, comments: [TaskComment] = []
     ) {
         self.task = task
         self.criteria = criteria
         self.actions = actions
         self.questions = questions
+        self.storedComments = comments
         self.holds = holds
         self.waitingForCredentialID = waitingForCredentialID
         self.waitingUntil = waitingUntil
@@ -268,6 +272,7 @@ public struct TaskPage: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case task, criteria, actions, questions, holds, reviews, events, names, steps, pending, draft
+        case storedComments = "comments"
         case lifetimeSeconds = "lifetime_seconds"
         case asOf = "as_of"
         case ruleChecks = "rule_checks"

@@ -47,6 +47,7 @@ Non-goals for version 1:
 | Model catalog | The contract's list of each login provider's models and the efforts each accepts, each with how it is known. |
 | Landing prompt | The one short text the owner pastes into an agent that connects on its own. It names the server's address, carries the seat's token and tells the agent to read its instructions from `GET /v1/join` and follow them. |
 | Task contract | A task's title and details, its acceptance criteria, its budget and any outward action it ends in. |
+| Comment | A message the owner or an agent adds to one task. |
 | Acceptance criterion | One thing that can be checked to prove the task is done. The last one is always the independent review. |
 | Outward action | Publishing, paying, sending or deleting. It cannot be undone once it leaves the app. |
 | Transition | A change of task state, requested by a command and carried out only by the server. |
@@ -216,6 +217,14 @@ Every Needs you item has choices that work, or has none and says what closes it.
 | A task an agent added needs its contract | Task | None | Complete the contract, ask a planner to draft it, or cancel. It closes when the task's contract changes, or when the task is cancelled. |
 | Agents have added 50 open tasks | Workspace | None | None. It closes on its own when fewer than 50 tasks that agents added are open. |
 
+### Comments
+
+| ID | Requirement |
+| --- | --- |
+| FR-045 | The task page opens to Comments beside Activity. Comments, worker questions and answers appear in one thread, oldest first, with the author and time. The owner can answer a question waiting for them from that thread with the same Answer command as in Needs you. |
+| FR-046 | Add comment accepts text of up to 4,000 characters, trims surrounding whitespace and requires text to remain. The owner can add a comment in any state while the task retains its content. The Holder and the reviewer holding the task's review can add a comment. It writes `comment.added` for the comment and leaves task state, steps and holds as they are. |
+| FR-047 | Task and review briefings include earlier comments. The reference runner quotes them as task material and neutralises its output markers. Comments and question answers are outside the briefing hash. The MCP server and the join instructions offer Add comment to the roles that can use it. |
+
 ### Contract edits and cancel
 
 The owner can edit a contract freely in Backlog. Editing it in Ready, Working or In review returns the task to Backlog and ends any builder lease and any review lease on it. Criteria that are unchanged and already passed stay passed. `task.before_ready` runs again on the way back to Ready. A contract cannot be edited in Finishing or Done. Return for rework is the only way to change the work of a task in Finishing. Editing a contract, in any state including Backlog, cancels the task's pending transition and withdraws its checks and jobs, as Cancel and lease expiry do.
@@ -266,6 +275,7 @@ The log is one table that the server appends to. No row is ever updated or delet
 | Review | `review.started`, `review.released`, `review.lease_expired`, `review.passed`, `review.failed` |
 | Holds | `hold.opened`, `hold.closed`, each with a reason and, where one applies, the rule or the credential that caused it |
 | Questions | `question.asked`, `question.answered` (from the record, by the orchestrator or by the owner), `question.overturned` |
+| Comments | `comment.added` (subject kind `comment`) |
 | Outward actions | `action.requested`, `action.approved`, `action.lease_granted` (the builder an approved action waited for gets its fresh lease), `action.stopped`, `action.started`, `action.reported_done`, `action.marked_done` (by the owner), `action.waived`, `action.withdrawn` (an action put back to contracted by a return for rework), `action.revoked` (by Cancel only), `action.overturn_recorded` (the owner overturned an approval whose action was already done) |
 | Rule checks | `check.queued`, `check.started`, `check.finished` (with the result, `withdrawn` included), `check.overridden` |
 | Rules | `rule.created`, `rule.changed`, `rule.enabled`, `rule.disabled`, `rule.reverted`, `rule.removed` |
@@ -388,7 +398,7 @@ A rule check result is one of `passed`, `failed`, `not_applicable`, `applied` (p
 ### Pending transitions
 
 - A task has at most one pending transition and stays in its earlier state while it is pending.
-- The holder, or the reviewer holding the review, may heartbeat, release, read, report cost and, when it connects on its own, report its model. Its other commands are refused with `pending`.
+- The holder, or the reviewer holding the review, may heartbeat, release, read, report cost, add a comment (FR-046) and, when it connects on its own, report its model. Its other commands are refused with `pending`.
 - The lease keeps running. If it expires, the pending transition is cancelled and its checks are withdrawn.
 - A contract edit, in any state, cancels the pending transition and withdraws its checks and jobs in the same way.
 - A hold opened while a transition is pending does not cancel it. Its checks keep running, and the result is applied when the last hold lifts. A provisional claim's reservation lapses when a hold opens. While the hold is open, the open step is the hold's waiting step, not `check`.
@@ -477,7 +487,7 @@ Some behaviour is built in and is not a rule, so it cannot be turned off:
 
 - The state machine itself.
 - Every task is reviewed by a seat that never held it, which means a seat that never had a builder lease on it.
-- A builder can change only the task it holds, and a reviewer only the review it holds.
+- A builder can change only the task it holds. A reviewer can change only the review it holds and can comment on its task (FR-046).
 - The handoff rules listed under Credentials. Code runs them, and no model judges them.
 - Every builder criterion needs evidence before submit.
 - An outward action happens only after the review passes, and always needs an approval from the orchestrator or the owner.
@@ -492,7 +502,7 @@ The owner adds a rule with a name, an instruction, a moment and a scope. The mom
 The briefing is what a seat must read before it works on a task.
 
 - **Content.** The system rules whose fixed scope covers the task, every "let the checker decide" rule marked as "may apply", the project brief, the seat's role file and the contract. Role files are four fixed texts shipped with the app, one for each role but General. Their version is the app release, and it is part of the hash. A General seat gets its build or review instructions as text in the briefing and the join response. A builder follows the contract and waits for Leverage's approval before publishing, paying, sending or deleting. It carries out only what the approval covers. A reviewer opens the evidence and the work folder from the work reference, changes nothing and takes no outward action. The instructions say that Leverage gates only what goes through it. Leverage sends a General seat no role file, skill file or other Markdown file. A provider's own tool may still read files of its own, such as a `CLAUDE.md` or an `AGENTS.md` in the work folder; Leverage does not control that.
-- **Hash.** It is computed over the versions of the parts listed above. General work instructions are outside the hash.
+- **Hash.** It is computed over the versions of the parts listed above. General work instructions, question answers and comments are outside the hash (FR-047).
 - **Delivery.** The claim returns it, together with the task's work reference, which is not part of the hash. `GET /v1/tasks/{id}/briefing` returns both again at any time.
 - **Acknowledgement.** The seat must acknowledge the hash once per lease, and again after any change, before a work call is accepted. An acknowledgement is kept per seat, per lease and per hash. Work calls are start criterion, pass criterion, ask a question, start an action, report an action done, submit and give a verdict. Heartbeat, release, cost report and reading the briefing need no acknowledgement.
 - **Changes.** After a change the next work call answers `briefing_changed`. The seat reads the briefing and acknowledges again.
@@ -520,6 +530,7 @@ Agents work through one HTTP interface. Every call carries the seat's token as `
 | `POST /v1/tasks/{id}/heartbeat` | Holder | Renews the lease. |
 | `POST /v1/tasks/{id}/criteria/{cid}/start` | Builder | Optional. Announces the criterion being worked on. |
 | `POST /v1/tasks/{id}/criteria/{cid}/pass` | Builder | Marks a criterion passed, with evidence. |
+| `POST /v1/tasks/{id}/comments` | Holder or reviewer | Adds a comment to the task (FR-046). |
 | `POST /v1/tasks/{id}/questions` | Holder | Asks a question, with the worker's own assumption and whether the question blocks the work. |
 | `GET /v1/tasks/{id}/questions/{qid}` | Holder | Reads the answer. |
 | `POST /v1/tasks/{id}/access` | Holder | Says what access the task needs. It holds the task and opens a Needs you item. |
@@ -563,8 +574,8 @@ A seat has one of five roles. A General seat does the work of the other four: it
 
 | Role | May change | May read |
 | --- | --- | --- |
-| Builder | The task it holds | That task's contract, criteria, evidence, questions and work reference, its project's brief, and the notes of its task's failed reviews |
-| Reviewer | The review it holds | The same, for the task under review |
+| Builder | The task it holds, including adding comments | That task's contract, criteria, evidence, questions, comments and work reference, its project's brief, and the notes of its task's failed reviews |
+| Reviewer | The review it holds, and may add comments to the task under review | The same, for the task under review |
 | Planner | The title, details and acceptance criteria of the task its job names | That task and its project's brief |
 | Orchestrator | The result of the job it holds | The task its job names and that task's project. Nothing from other projects. |
 | General | What the role it acts as may change, in the work it holds: its task, its review or its job | What the role it acts as may read, for the work it holds |
@@ -602,7 +613,7 @@ A seat that connects on its own starts from its landing prompt, which the owner 
 
 ### Owner interface
 
-The Mac app uses a separate interface on the same server, with a signed-in session. Its commands are part of the contract and run through the same transition function: create the owner's sign-in, sign out, add, promote, complete and edit a contract, ask a planner to draft a contract, change a task's priority or project, cancel, hold and resume, return a task for rework, allow one more round, run a check again, answer, overturn, approve or stop an action, waive an action, mark an action done, offer a task again, grant access, override a check, save, switch, revert and remove a rule, create a project, edit a brief, pause and resume a project, change a budget or a task's cap, connect, pause, resume, change and remove a seat, issue a new seat's landing prompt, start and stop a seat the app runs, issue the helper's token, delete content, change workspace settings, and the Credentials commands listed under What this adds to the contract.
+The Mac app uses a separate interface on the same server, with a signed-in session. Its commands are part of the contract and run through the same transition function: create the owner's sign-in, sign out, add, promote, complete and edit a contract, ask a planner to draft a contract, change a task's priority or project, cancel, hold and resume, return a task for rework, allow one more round, run a check again, add a comment, answer, overturn, approve or stop an action, waive an action, mark an action done, offer a task again, grant access, override a check, save, switch, revert and remove a rule, create a project, edit a brief, pause and resume a project, change a budget or a task's cap, connect, pause, resume, change and remove a seat, issue a new seat's landing prompt, start and stop a seat the app runs, issue the helper's token, delete content, change workspace settings, and the Credentials commands listed under What this adds to the contract.
 
 ### Helper interface
 
@@ -902,6 +913,7 @@ These tables are part of the shared contract, which is listed in full under Buil
 | `evidence` | Proof for a criterion | Criterion, kind (link or note), `https` link or a note locating proof inside the work reference |
 | `reviews` | One row per review round | Task, round, reviewer seat, lease due time, verdict, failed criteria, notes |
 | `questions` | Worker questions | Task, asking seat, text, assumption, blocking, outcome, answer, basis, answered by |
+| `comments` | Task comments | Task, author kind (owner or seat), author seat id for a seat, text, created at |
 | `actions` | Outward actions named in a contract | Task, kind, description, state (contracted, requested, approved, started, stopped, waived, revoked, done), approved by. Revoked is written only by Cancel. A return for rework puts an action back to contracted. |
 | `holds` | Why something cannot move | Task or project, reason, causing rule or credential, opened at, closed at |
 | `pending_transitions` | A transition waiting on checks | Task, command key, command, requester, frozen rule versions, state (pending, completed, refused, cancelled; a transition under a `check_error` hold stays pending), reasons, and while it is pending the request it will complete with |
@@ -937,6 +949,7 @@ Replaying the log into empty tables must reproduce exactly these columns:
 - `tasks`: state, round, holder, builder, minimum strength rank, contract version, and Imaginarium entry id. The holder is set by `task.claimed` and by the event that gives a builder a fresh lease (after a failed review, an approved action, or the owner offering the task again), and by `action.lease_granted` when an approved action waited for a builder that held something else. It is cleared by `task.submitted`, `task.released`, `task.lease_expired`, `task.returned` and `task.cancelled`. The builder is set by `task.claimed` and cleared when the task returns to Ready or Backlog or is cancelled.
 - `criteria`: state. `reviews`: verdict. `actions`: state.
 - `holds`: the open set with reasons.
+- `comments`: id, task, author kind, author seat id and creation time for comments on tasks with retained content.
 - `rule_checks`: result, and override (who and when; the reason is text and outside the replay). `rules`: enabled and current version.
 - `projects`: paused and spent.
 - `task_steps`: every row.
@@ -956,7 +969,7 @@ One rule covers every word the owner reads: a word on an owner-facing screen tha
 | Setup checklist | After the assistant is left: a card on the Kanban screen with four steps read from the workspace, setup progress in the left pane, and a spotlight that dims the window and leaves the next control lit. It is defined in [onboarding/PRD.md](onboarding/PRD.md). |
 | Kanban | Six lanes driven by task state and holds, with Blocked just before Ready, with the project and agent filters, and a filter that shows cancelled tasks. A task waiting on a provider limit says on its card which account it is waiting for and when that account resets. Ready account waits include General seats with standing to build the task. In review account waits include eligible General reviewers. The app labels this screen Task board. |
 | Add task | A form: title, acceptance criteria, who it is for and what it must include or avoid, outward actions, project, priority (optional, normal by default) and an optional "Where the work is" field. Picking a project fills that field, when it is empty, with the work reference of the project's most recently added task that has one and whose content is still present. With no project, or when the project gives none, the field offers Paste link, which puts in a link or a folder path from the clipboard, and Choose folder on this Mac; the field stays editable. Saving runs `task.before_ready`. A failed check keeps the task in Backlog and shows the reason. |
-| Task page | Contract, criteria with evidence, where the work is, questions, and the log read from events, which shows every handoff as it happens. A Timing section lists the steps in order with durations, and a rule checklist with each rule's result, reason and time. A failed check has an Override button. A task waiting on a provider limit names the account and its reset time. A task in Backlog has a Draft contract button, which asks a planner to write its contract. |
+| Task page | Contract, criteria with evidence, and where the work is. Comments is the first tab and opens by default (FR-045). Activity shows the log read from events and every handoff as it happens. A Timing section lists the steps in order with durations, and a rule checklist with each rule's result, reason and time. A failed check has an Override button. A task waiting on a provider limit names the account and its reset time. A task in Backlog has a Draft contract button, which asks a planner to write its contract. |
 | Needs you | Questions passed on, approvals, stopped actions, unconfirmed outward actions, access requests, budget pauses, tasks past the round limit, tasks every agent was refused, checks past the re-run limit, rule checks that could not run, accounts signed out during a run, provider limits with no reset time, tasks no connected agent may review, and tasks an agent added whose contract needs completing. One item covers an offline orchestrator, and one says when agents have added 50 open tasks. Every item has the choices listed under Needs you choices. The Mac app sends a macOS notification when an item opens. When notifications are off for the app, the screen says so, with a button that opens System Settings and tries to show Leverage's notification settings. |
 | Decided for you | Every call the orchestrator made alone: questions it answered by deciding, not those it answered from the record, and outward actions it approved, marked when they cannot be undone: an approval once its action is done, and either once its task has ended. An approval whose action was announced as started says that it may already have gone out. The owner can overturn a decision. Overturning an approval while the action remains open stops the action. The owner can record one objection to the latest approval of an action already reported or marked done while the task is Finishing or Done. The record does not change the action. |
 | Activity | The event log as a feed, with the Important and Everything filter. No chat. Important keeps the event types the contract lists as important. |
@@ -984,9 +997,9 @@ The Rules tab has four sections: Rules, Skills, Roles and Analytics. Later: the 
 | Speed | App-run checks add at most 50 ms to a transition at the 95th percentile; measured at 1.1 ms with 50 active seats and the shipped app-checked rules on ("Every task needs specific details" off) in the Rule checks milestone, on 2026-11-20. Writing events and steps adds at most 20 ms at the 95th percentile; measured at 4.7 ms with 50 active seats on 2026-11-19. |
 | No silent waiting | If the orchestrator is offline, the owner sees one Needs you item within 120 seconds, and waiting checks queue again on their own when it returns. The Mac app sends a macOS notification when work stops and needs the owner, which is each time a Needs you item opens. |
 | Security | Seat tokens are stored hashed, are revocable and are sent as bearer tokens. The token of a seat that connects on its own is shown once, inside its landing prompt, and removing the seat ends it. A seat the app runs receives only its own token, issued fresh each time the helper starts it and never shown. Each role reaches only what the Roles table allows. Results returned by models are validated against fixed shapes and treated as data. Provider logins stay inside the providers' own tools and API tokens in the macOS Keychain, and neither reaches the server or its database. No secret appears in the repository, a log, an event, a test fixture or a screenshot, and records name a credential by its id only. |
-| Privacy | Event payloads hold no content and name a credential by its id only. The server sends content only to seats. The roster shows each seat's provider, and a handoff to another provider shows in the task's log as it happens. Deleting a task's or a project's content leaves its timing intact. |
+| Privacy | Event payloads hold no content and name a credential by its id only. Comment text stays in task content. The event and the add-comment receipt carry IDs. The server sends content only to seats. The roster shows each seat's provider, and a handoff to another provider shows in the task's log as it happens. Deleting a task's or a project's content leaves its timing intact. |
 | Audit | Every rule change, override, approval and hold has an actor and a time. |
-| Deletion | The owner can delete the content of a task or a project, once the task is Done or Cancelled or every task of the project is, and remove a seat or a custom rule. Each writes an event. Deleting a project's content deletes its tasks' content too, and content includes what checks and jobs wrote about a task. The [Imaginarium project](#the-imaginarium-project) is the exception: its content is deleted one task at a time. |
+| Deletion | The owner can delete the content of a task or a project, once the task is Done or Cancelled or every task of the project is, and remove a seat or a custom rule. Each writes an event. Deleting a project's content deletes its tasks' content too, and content includes its comments and what checks and jobs wrote about it. The [Imaginarium project](#the-imaginarium-project) is the exception: its content is deleted one task at a time. |
 | Backups | The database is backed up daily, by a container that writes a `pg_dump` file to a folder on the owner's Mac and keeps the newest 14, and a restore is tested before release, because the log cannot be rebuilt. Provider logins and API tokens are on the owner's Mac, outside the database and its backup, and are never copied into it. After a restore the owner runs Verify all and signs in again where needed. |
 | Migrations | After the core-loop milestone, schema changes are forward-only and never rewrite events. |
 | The app's own health | The server logs every refused command and every error, and exposes the sweep's last run and the queue lengths. |

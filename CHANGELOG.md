@@ -10,6 +10,8 @@ once it makes its first release.
 
 ### Added
 
+- Task pages open to Comments, where you can read and add comments and
+  answer questions waiting for you. Agents can read and add task comments.
 - `scripts/check_home_paths.py` fails CI when a tracked file names a real
   user's home folder. The eval results check also looks for home paths
   and for more provider key shapes.

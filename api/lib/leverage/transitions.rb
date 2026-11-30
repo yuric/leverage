@@ -22,6 +22,8 @@ module Leverage
   #      then ReviewerEligibility.after_command looks at what it changed
   #      (milestone 4 plan SM-42). Finishing.after_command runs once after
   #      the outer command's outcome is decided, including refusals (AE-2).
+  #      A comment cannot free a builder. Due timers already reconcile the
+  #      leases they end, so the comment itself needs no Finishing pass.
   #      Usage bookkeeping, an unchanged name or order and a receipt
   #      ignored after Remove do not trigger either workspace check (CR-10, CR-14, CR-30, CR-31).
   #   7. Idempotency.store writes the commands row, for a refusal too, so
@@ -119,7 +121,7 @@ module Leverage
           entry.load(ctx)
           refusal = Precedence.first(refusals(ctx, entry))
           outcome = refusal ? Outcome.refused(refusal) : gated(ctx, entry, timing)
-          Finishing.after_command(ctx) unless credential_bookkeeping?(entry, ctx)
+          Finishing.after_command(ctx) unless entry.command == "add_comment" || credential_bookkeeping?(entry, ctx)
           AgentTasks.after_command(ctx, outcome)
           pending = PendingTransitions.for_request(request)
           outcome = Outcome.new(outcome: :pending) if pending && !outcome.refused?

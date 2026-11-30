@@ -10,9 +10,10 @@ enum TaskPageCopy: OwnerFacingCopy {
     case loading, noTask
 
     // The sections.
-    case sectionDetails, sectionCriteria, sectionWork, sectionLog
+    case sectionDetails, sectionCriteria, sectionWork, history, comments, activity
     case workNotGiven, emptyLog, noEvidence
-    case sectionQuestions, sectionActions, askedBy, answeredBy, approvedBy, you, leverage
+    case emptyComments, writeComment, addComment, commentTooLong, writeAnswer, answerQuestion, sendAnswer, answer
+    case sectionActions, askedBy, answeredBy, inReplyTo, waitingForAnswer, approvedBy, you, leverage
     case publish, pay, send, delete
     case actionContracted, actionRequested, actionApproved, actionStarted, actionStopped, actionWaived, actionRevoked, actionDone
 
@@ -40,6 +41,7 @@ enum TaskPageCopy: OwnerFacingCopy {
 
     // Additional task and workspace events shared with Activity.
     case logTaskChanged, logTaskReassigned
+    case logCommentAdded, logCommentAddedByAgent
     case logQuestionAsked, logQuestionAskedWaiting, logQuestionAnswered
     case logQuestionAnsweredByOwner, logQuestionAnsweredFromRecord, logQuestionDecided, logQuestionOverturned
     case logActionRequested, logActionApproved, logActionApprovedByOwner, logActionApprovedByAgent, logActionLeaseGranted
@@ -106,14 +108,25 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .sectionDetails: "Details"
         case .sectionCriteria: "How you will know it is done"
         case .sectionWork: "Where the work is"
-        case .sectionLog: "What happened"
+        case .history: "Task history"
+        case .comments: "Comments"
+        case .activity: "Activity"
         case .workNotGiven: "Not given yet"
         case .emptyLog: "Nothing has happened yet."
         case .noEvidence: "No evidence yet"
-        case .sectionQuestions: "Questions"
+        case .emptyComments: "No comments yet."
+        case .writeComment: "Write a comment"
+        case .addComment: "Add comment"
+        case .commentTooLong: "Use {limit} characters or fewer."
+        case .writeAnswer: "Write an answer"
+        case .answerQuestion: "Answer “{question}”"
+        case .sendAnswer: "Send answer"
+        case .answer: "Answer"
         case .sectionActions: "What goes out at the end"
         case .askedBy: "Asked by {name}"
         case .answeredBy: "Answered by {name}"
+        case .inReplyTo: "In reply to “{question}”"
+        case .waitingForAnswer: "Waiting for your answer."
         case .approvedBy: "Approved by {name}"
         case .you: "You"
         case .leverage: "Leverage"
@@ -202,6 +215,8 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .logNoLongerPaused: "The task is no longer paused."
         case .logTaskChanged: "The task’s settings were saved."
         case .logTaskReassigned: "The task now needs a stronger agent."
+        case .logCommentAdded: "You added a comment."
+        case .logCommentAddedByAgent: "{agent} added a comment."
         case .logQuestionAsked: "{agent} asked a question."
         case .logQuestionAskedWaiting: "{agent} asked a question and is waiting for an answer."
         case .logQuestionAnswered: "The question was answered."

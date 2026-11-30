@@ -86,6 +86,8 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         }
         public var board: @Sendable () async throws -> Board = { throw FakeAPIError.notScripted(.getBoard) }
         public var task: @Sendable (UUID) async throws -> TaskPage = { _ in throw FakeAPIError.notScripted(.getTask) }
+        public var addComment: @Sendable (UUID, AddCommentRequest, IdempotencyKey) async throws
+            -> CommandOutcome<AddCommentResult> = { _, _, _ in throw FakeAPIError.notScripted(.addTaskComment) }
         public var seats: @Sendable () async throws -> SeatsList = { throw FakeAPIError.notScripted(.listSeats) }
         public var credentials: @Sendable () async throws -> CredentialsList = {
             throw FakeAPIError.notScripted(.listCredentials)
@@ -551,6 +553,11 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
 
     public func deleteTaskContent(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
         try await record(.deleteTaskContent, Self.id(taskID), key: key).deleteTaskContent(taskID, key)
+    }
+
+    public func addComment(taskID: UUID, _ request: AddCommentRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<AddCommentResult> {
+        try await record(.addTaskComment, Self.id(taskID), key: key, body: request).addComment(taskID, request, key)
     }
 
     public func answerQuestion(questionID: UUID, _ request: AnswerQuestionRequest, key: IdempotencyKey) async throws

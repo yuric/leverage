@@ -261,6 +261,11 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.deleteTaskContent(taskID: taskID, key: key) }
     }
 
+    func addComment(taskID: UUID, _ request: AddCommentRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<AddCommentResult> {
+        try await guarded { try await base.addComment(taskID: taskID, request, key: key) }
+    }
+
     func answerQuestion(questionID: UUID, _ request: AnswerQuestionRequest, key: IdempotencyKey) async throws
         -> PlainOutcome {
         try await guarded { try await base.answerQuestion(questionID: questionID, request, key: key) }

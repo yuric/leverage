@@ -122,6 +122,11 @@ public struct AgentClient: AgentAPI {
 
 
 extension AgentClient {
+    public func addComment(taskID: UUID, _ request: AddCommentRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<AddCommentResult> {
+        try await transport.command(.addComment, path: ["id": taskID.contractString], body: request, key: key)
+    }
+
     public func askQuestion(taskID: UUID, _ request: AskQuestionRequest, key: IdempotencyKey) async throws
         -> CommandOutcome<AskQuestionResult> {
         try await transport.command(.askQuestion, path: ["id": taskID.contractString], body: request, key: key)

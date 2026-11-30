@@ -335,7 +335,7 @@ struct BuilderFlow: Sendable {
             \(Prompts.quoted("Rule: \(ruleName)\nIts check said: \(reason)"))\(Prompts.roleAndRules(briefing))
 
             \(Prompts.taskText(briefing.contract))\(criteria.isEmpty ? "" : "\n\nEvery criterion of the task:\n" + Prompts.quoted(criteria))\(Prompts.answers(briefing))
-            """
+            """ + Prompts.comments(briefing.comments)
     }
 }
 

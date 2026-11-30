@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "comment.added v1",
+  "description": "Add a comment to a task. The text lives on the comment row only.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {"type": "string", "format": "uuid"},
+    "author_seat_id": {"type": ["string", "null"], "format": "uuid"}
+  },
+  "required": ["task_id", "author_seat_id"],
+  "examples": [
+    {"task_id": "00000000-0000-4000-8000-000000000001", "author_seat_id": null}
+  ]
+}

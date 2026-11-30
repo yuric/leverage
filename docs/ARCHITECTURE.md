@@ -759,9 +759,9 @@ and `USER` for Claude.
 - **Where.** PostgreSQL, in the `db` container, is the only store of the
   workspace. The PRD's [Data model](PRD.md#data-model) is the requirement;
   `api/db/structure.sql` is the schema, built by the migrations in
-  `api/db/migrate/`. It has the 27 tables the Data model names plus
+  `api/db/migrate/`. It has the tables the Data model names plus
   `sessions`, `helper_requests` and `briefing_acknowledgements` (owner
-  sign-in, the helper's requests and briefing acknowledgements), 30 in all,
+  sign-in, the helper's requests and briefing acknowledgements),
   and each but `workspaces` and `backup_runs` has a `workspace_id` with a
   foreign key (a dump is of the whole database). The Core loop added
   `helper_requests.params` and `helper_requests.progress` (the non-secret
@@ -824,7 +824,9 @@ and `USER` for Claude.
   keychain reference has a column.
 - **How long.** The sweep deletes `commands` rows (the idempotency keys and
   stored outcomes) and `sweep_runs` rows older than 7 days. Delete content clears the applicable content columns while keeping
-  the event log and timing records.
+  the event log and timing records. Claim receipts store references to
+  comments from the original briefing. Reads resolve those references
+  against the content table.
 - **Credential readings.** The server keeps typed figures, resets,
   observation time, state and tool version in `credential_readings`.
   The Credentials snapshot shows the newest observed reading per added

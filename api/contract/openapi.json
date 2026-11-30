@@ -597,6 +597,87 @@
         }
       }
     },
+    "/v1/tasks/{id}/comments": {
+      "post": {
+        "operationId": "add_comment",
+        "summary": "Adds a comment to the task.",
+        "description": "The Holder or the reviewer holding this task's review may add a comment. Writes comment.added. This command has no gate.",
+        "tags": [
+          "agent"
+        ],
+        "x-leverage-caller": "worker",
+        "x-leverage-command": [
+          "add_comment"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddCommentRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "seatBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddCommentCompleted"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Reserved for the standard command envelope. Add comment has no gate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
     "/v1/tasks/{id}/questions": {
       "post": {
         "operationId": "ask_question",
@@ -4111,6 +4192,87 @@
           },
           "202": {
             "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/v1/owner/tasks/{id}/comments": {
+      "post": {
+        "operationId": "add_task_comment",
+        "description": "The owner may add a comment in every state while the task's content is retained. Writes comment.added. This command has no gate.",
+        "summary": "Adds a comment to the task.",
+        "tags": [
+          "owner"
+        ],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": [
+          "add_comment"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddCommentRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddCommentCompleted"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Reserved for the standard command envelope. Add comment has no gate.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7750,6 +7912,7 @@
           "report_job_signed_out",
           "cancel",
           "ask_question",
+          "add_comment",
           "request_access",
           "answer_question",
           "overturn_answer",
@@ -8838,7 +9001,7 @@
       "Briefing": {
         "type": "object",
         "additionalProperties": false,
-        "description": "What a seat reads before it works. Question answers are outside the briefing hash.",
+        "description": "What a seat reads before it works. Question answers and comments are outside the briefing hash.",
         "properties": {
           "hash": {
             "type": "string",
@@ -8888,6 +9051,13 @@
               "$ref": "#/components/schemas/AnsweredQuestion"
             },
             "description": "The task’s answered questions outside the briefing hash. An overturned answer is omitted."
+          },
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskComment"
+            },
+            "description": "The task's comments in time order, oldest first."
           }
         },
         "required": [
@@ -8897,7 +9067,8 @@
           "brief",
           "role_file",
           "contract",
-          "answers"
+          "answers",
+          "comments"
         ],
         "examples": [
           {
@@ -8970,7 +9141,8 @@
                 }
               ]
             },
-            "answers": []
+            "answers": [],
+            "comments": []
           }
         ]
       },
@@ -9072,7 +9244,8 @@
                   }
                 ]
               },
-              "answers": []
+              "answers": [],
+              "comments": []
             },
             "work_reference": "example",
             "review_notes": []
@@ -9148,7 +9321,8 @@
                   }
                 ]
               },
-              "answers": []
+              "answers": [],
+              "comments": []
             },
             "work_reference": "example",
             "review_notes": [
@@ -9303,7 +9477,8 @@
                   }
                 ]
               },
-              "answers": []
+              "answers": [],
+              "comments": []
             },
             "work_reference": "example",
             "credential_id": null,
@@ -9525,7 +9700,8 @@
                   }
                 ]
               },
-              "answers": []
+              "answers": [],
+              "comments": []
             },
             "work_reference": "example",
             "credential_id": null,
@@ -13808,6 +13984,7 @@
               "question.asked",
               "question.answered",
               "question.overturned",
+              "comment.added",
               "action.requested",
               "action.approved",
               "action.lease_granted",
@@ -13908,6 +14085,7 @@
             "enum": [
               "criterion",
               "question",
+              "comment",
               "rule_check",
               "review",
               "job",
@@ -15164,6 +15342,13 @@
           "any_action_started": {
             "type": "boolean",
             "description": "An outward action was announced as started or is done."
+          },
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskComment"
+            },
+            "description": "The task's comments in time order, oldest first."
           }
         },
         "required": [
@@ -15187,7 +15372,8 @@
           "rule_checks",
           "pending",
           "draft",
-          "any_action_started"
+          "any_action_started",
+          "comments"
         ],
         "examples": [
           {
@@ -15392,7 +15578,8 @@
             ],
             "pending": null,
             "draft": "none",
-            "any_action_started": false
+            "any_action_started": false,
+            "comments": []
           }
         ]
       },
@@ -16128,7 +16315,8 @@
                     }
                   ]
                 },
-                "answers": []
+                "answers": [],
+                "comments": []
               },
               "work_reference": "example",
               "credential_id": null,
@@ -16344,7 +16532,8 @@
                     }
                   ]
                 },
-                "answers": []
+                "answers": [],
+                "comments": []
               },
               "work_reference": "example",
               "credential_id": null,
@@ -18342,6 +18531,144 @@
               "xhigh",
               "max"
             ]
+          }
+        ]
+      },
+      "TaskComment": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "author_kind": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "seat"
+            ]
+          },
+          "author_seat_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The author's seat id, or null for the owner."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "author_kind",
+          "author_seat_id",
+          "text",
+          "created_at"
+        ],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-0000000000a1",
+            "task_id": "00000000-0000-4000-8000-0000000000a2",
+            "author_kind": "owner",
+            "author_seat_id": null,
+            "text": "A sample comment.",
+            "created_at": "2026-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "AddCommentRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The server trims surrounding whitespace.",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "examples": [
+          {
+            "text": "A sample comment."
+          }
+        ]
+      },
+      "AddCommentResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "comment_id"
+        ],
+        "examples": [
+          {
+            "comment_id": "00000000-0000-4000-8000-0000000000a1"
+          }
+        ]
+      },
+      "AddCommentCompleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "200: the command completed; the result contains the comment id.",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "command": {
+            "$ref": "#/components/schemas/CommandName"
+          },
+          "outcome": {
+            "type": "string",
+            "const": "completed"
+          },
+          "result": {
+            "$ref": "#/components/schemas/AddCommentResult"
+          },
+          "refusal": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "key",
+          "command",
+          "outcome",
+          "result",
+          "refusal"
+        ],
+        "examples": [
+          {
+            "key": "example",
+            "command": "add_comment",
+            "outcome": "completed",
+            "result": {
+              "comment_id": "00000000-0000-4000-8000-0000000000a1"
+            },
+            "refusal": null
           }
         ]
       }
