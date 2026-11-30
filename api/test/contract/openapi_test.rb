@@ -151,7 +151,7 @@ class OpenapiTest < Minitest::Test
       headers = op.fetch("parameters", []).map { |parameter| deref(parameter) }.select { |p| p["in"] == "header" }
       expected = [ "Idempotency-Key" ]
       expected << "X-Leverage-Owner-Session" if op["operationId"] == "exchange_hosted_session"
-      assert_equal expected, headers.pluck("name"), op["operationId"]
+      assert_equal expected, headers.map { |header| header.fetch("name") }, op["operationId"]
       refute headers.last["required"] if op["operationId"] == "exchange_hosted_session"
       assert headers.first["required"], op["operationId"]
       %w[200 202 409].each { |status| assert op["responses"].key?(status), "#{op["operationId"]} lacks #{status}" }
@@ -175,7 +175,7 @@ class OpenapiTest < Minitest::Test
   def test_only_the_workspace_lock_is_both_a_transport_error_and_a_registered_refusal
     codes = schemas.fetch("TransportError").dig("properties", "error", "properties", "code", "enum")
     assert_equal %w[malformed unauthenticated not_found key_reused invalid account_mismatch workspace_locked local_password_required service_unavailable], codes
-    assert_equal %w[workspace_locked], codes & registry.fetch("refusals").pluck("code")
+    assert_equal %w[workspace_locked], codes & registry.fetch("refusals").map { |refusal| refusal.fetch("code") }
     operations.each do |path, method, op|
       responses = op.fetch("responses")
       assert responses.key?("401"), "#{op["operationId"]} lacks 401" unless op["x-leverage-caller"] == "public"
