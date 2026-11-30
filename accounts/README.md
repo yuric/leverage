@@ -88,7 +88,7 @@ and its verified account are still active. Expired, revoked and replayed
 credentials return 401.
 
 Browser and native sign-in share an allowance of ten failed attempts per client
-IP address in 15 minutes. Password reset and verification resend have their own
-allowances of five requests per client IP address in 15 minutes. Rate-limited
+IP address in 15 minutes. Registration, password reset and verification resend
+each allow five requests per client IP address in 15 minutes. Rate-limited
 requests return 429 with a Retry-After header. Mail requests for the same account,
 purpose and link state coalesce within 15 minutes.

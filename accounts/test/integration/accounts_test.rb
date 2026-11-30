@@ -104,6 +104,26 @@ class AccountsTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
   end
 
+  test "registration limits leave another client eligible without sending duplicate verification mail" do
+    input = { registration: { email_address: EMAIL, password: PASSWORD } }
+    5.times do
+      post "/registration", params: input, as: :json, headers: OTHER_CLIENT
+      assert_response :accepted
+    end
+    acknowledgement = response.parsed_body
+    post "/registration", params: input, as: :json, headers: OTHER_CLIENT
+    assert_response :too_many_requests
+    assert response.headers["Retry-After"].to_i.positive?
+
+    link = next_mail_link
+    post "/registration", params: input, as: :json
+    assert_response :accepted
+    assert_equal acknowledgement, response.parsed_body
+    assert_empty AccountMailRequest.all
+    token = Rack::Utils.parse_query(link.query).fetch("token")
+    assert_equal User.sole, User.find_by_token_for(:verify, token)
+  end
+
   test "verification requires signup password, expires, and supports resend" do
     register
     url = next_mail_link
