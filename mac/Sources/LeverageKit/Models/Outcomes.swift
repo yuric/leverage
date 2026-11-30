@@ -141,10 +141,11 @@ public struct TransportError: Error, Codable, Equatable, Sendable {
         case .accountMismatch: 403
         case .serviceUnavailable: 503
         case .malformed: 400
-        case .unauthenticated: 401
+        case .unauthenticated, .deviceSessionExpired: 401
         case .notFound: 404
         case .workspaceLocked: 423
         case .localPasswordRequired: 422
+        case .localPasswordRateLimited: 429
         case .keyReused, .invalid: 422
         }
     }

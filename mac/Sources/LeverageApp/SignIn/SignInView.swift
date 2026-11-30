@@ -55,8 +55,8 @@ struct SignInView: View {
                 }
             }
 
-            if let failure = model.failure {
-                Text(failure.text)
+            if let failure = model.failureText {
+                Text(failure)
                     .font(.system(size: Tokens.FontSize.body, weight: .medium))
                     .foregroundStyle(Tokens.Tone.stop.foreground)
                     .accessibilityAddTraits(.isStaticText)

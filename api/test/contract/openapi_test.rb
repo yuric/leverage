@@ -174,13 +174,13 @@ class OpenapiTest < Minitest::Test
 
   def test_only_the_workspace_lock_is_both_a_transport_error_and_a_registered_refusal
     codes = schemas.fetch("TransportError").dig("properties", "error", "properties", "code", "enum")
-    assert_equal %w[malformed unauthenticated not_found key_reused invalid account_mismatch workspace_locked local_password_required service_unavailable], codes
+    assert_equal %w[malformed unauthenticated device_session_expired not_found key_reused invalid account_mismatch workspace_locked local_password_required local_password_rate_limited service_unavailable], codes
     assert_equal %w[workspace_locked], codes & registry.fetch("refusals").map { |refusal| refusal.fetch("code") }
     operations.each do |path, method, op|
       responses = op.fetch("responses")
       assert responses.key?("401"), "#{op["operationId"]} lacks 401" unless op["x-leverage-caller"] == "public"
       assert responses.key?("404"), "#{op["operationId"]} lacks 404" if path.include?("{")
-      unless op["x-leverage-caller"] == "public" || %w[sign_in_owner sign_out_owner].include?(op["operationId"])
+      unless op["x-leverage-caller"] == "public" || %w[sign_in_owner sign_out_owner exchange_hosted_session].include?(op["operationId"])
         assert responses.key?("423"), "#{op["operationId"]} lacks 423"
       end
       if method == "post"
@@ -188,6 +188,14 @@ class OpenapiTest < Minitest::Test
         assert responses.key?("422"), "#{op["operationId"]} lacks 422"
       end
     end
+  end
+
+  def test_hosted_exchange_can_recover_a_lock_and_names_the_adoption_wait
+    responses = operation("exchange_hosted_session").fetch("responses")
+    refute responses.key?("423"), "a fresh grant can reopen a locked workspace"
+    wait = responses.fetch("429").fetch("headers").fetch("Retry-After")
+    assert wait.fetch("required")
+    assert_equal({ "type" => "integer", "minimum" => 1 }, wait.fetch("schema"))
   end
 
   def test_the_refusal_codes_are_the_registry_refusals_in_order

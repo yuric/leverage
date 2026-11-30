@@ -40,7 +40,7 @@ enum ShellCopy: OwnerFacingCopy {
     // Anything else.
     case cannotReach, somethingWentWrong
 
-    case workspaceLocked, earlierPasswordRequired
+    case workspaceLocked, deviceSessionExpired, earlierPasswordRequired, earlierPasswordRateLimited
 
     var text: String {
         switch self {
@@ -126,7 +126,9 @@ enum ShellCopy: OwnerFacingCopy {
         case .transportKeyReused: "That was already sent with different details. Try again."
         case .transportInvalid: "Something in that is not valid. Check it and try again."
         case .workspaceLocked: "Your workspace is temporarily locked. Try again in a moment."
+        case .deviceSessionExpired: "Your workspace session expired. Connect to the internet to reopen it."
         case .earlierPasswordRequired: "Enter the password you used to open this workspace before."
+        case .earlierPasswordRateLimited: "Too many attempts. Wait and try again."
 
         case .cannotReach: "Can't reach Leverage on this Mac. Check that it is running, then try again."
         case .somethingWentWrong: "Something went wrong. Try again."
@@ -161,9 +163,11 @@ enum ShellCopy: OwnerFacingCopy {
         case .accountMismatch: .transportAccountMismatch
         case .workspaceLocked: .workspaceLocked
         case .localPasswordRequired: .earlierPasswordRequired
+        case .localPasswordRateLimited: .earlierPasswordRateLimited
         case .serviceUnavailable: .transportServiceUnavailable
         case .malformed: .transportMalformed
         case .unauthenticated: .transportUnauthenticated
+        case .deviceSessionExpired: .deviceSessionExpired
         case .notFound: .transportNotFound
         case .keyReused: .transportKeyReused
         case .invalid: .transportInvalid

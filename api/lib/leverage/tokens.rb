@@ -20,6 +20,10 @@ module Leverage
       def initialize = super("Sign in to unlock this workspace")
     end
 
+    class ExpiredDeviceSession < StandardError
+      def initialize = super("The offline device session expired")
+    end
+
     module_function
 
     # A public workspace stays available to its existing seats and helper
@@ -39,8 +43,9 @@ module Leverage
       end
     end
 
-    # The API runs on Linux. CLOCK_BOOTTIME includes time suspended. Its boot
-    # identifier and deadline survive process replacement in the session row.
+    # Linux CLOCK_BOOTTIME includes time when the guest kernel is suspended.
+    # How Docker Desktop advances the guest clock across Mac sleep is unverified.
+    # Compare both clocks and keep the wall expiry as a limit on every boot.
     CLOCK_TOLERANCE = 5.seconds
     BOOT_ID = -> { File.read("/proc/sys/kernel/random/boot_id").strip }
     ELAPSED_US = -> { Process.clock_gettime(Process::CLOCK_BOOTTIME, :microsecond) }
@@ -51,14 +56,45 @@ module Leverage
         lease_deadline_us: ELAPSED_US.call + span.to_i * 1_000_000 }
     end
 
-    def hosted_state(session)
-      wall_left = session.expires_at - Time.current
-      return :unanchored unless session.lease_boot_id == BOOT_ID.call && session.lease_deadline_us
+    def hosted_state(session, ignore_pause: false)
+      return :paused if session.clock_paused && !ignore_pause
 
-      elapsed_left = (session.lease_deadline_us - ELAPSED_US.call) / 1_000_000.0
+      boot_id = BOOT_ID.call
+      state = hosted_clock_state(session, boot_id)
+      return state unless state == :unanchored
+
+      Session.transaction do
+        WorkspaceLock.take(session.workspace_id)
+        current = Session.uncached { Session.find_by(id: session.id) }
+        next :expired unless current
+        next :paused if current.clock_paused && !ignore_pause
+
+        now = Time.current
+        elapsed = ELAPSED_US.call
+        state = hosted_clock_state(current, boot_id, now: now, elapsed: elapsed)
+        next state unless state == :unanchored
+
+        issued_at = current.expires_at - HostedAccount::SESSION_LIFETIME
+        last_use = [ current.last_used_at, issued_at ].compact.max
+        next :skewed if last_use > now + CLOCK_TOLERANCE
+
+        deadline = elapsed + ((current.expires_at - now) * 1_000_000).floor
+        current.update!(lease_boot_id: boot_id, lease_deadline_us: deadline)
+        :active
+      end
+    end
+
+    def hosted_clock_state(session, boot_id, now: Time.current, elapsed: ELAPSED_US.call)
+      wall_left = session.expires_at - now
+      unless session.lease_boot_id == boot_id && session.lease_deadline_us
+        return wall_left.positive? ? :unanchored : :expired
+      end
+
+      elapsed_left = (session.lease_deadline_us - elapsed) / 1_000_000.0
+      return :expired unless elapsed_left.positive?
       return :skewed if (wall_left - elapsed_left).abs > CLOCK_TOLERANCE
 
-      wall_left.positive? && elapsed_left.positive? ? :active : :expired
+      wall_left.positive? ? :active : :expired
     end
 
     # A new token of the kind. Nothing about it is kept but its digest.
@@ -100,11 +136,11 @@ module Leverage
         if HostedAccount::HOSTED && owner_use != :session_control
           return unless session.expires_at
 
-          state = hosted_state(session)
           if owner_use == :renew
-            raise WorkspaceLocked if state == :skewed
-            return unless state == :active || (state == :unanchored && session.expires_at > Time.current)
-          elsif session.clock_paused || state != :active
+            # Only a fresh grant can recover from skew, including a wall step
+            # past expiry while this boot's elapsed allowance still remains.
+            raise ExpiredDeviceSession if hosted_clock_state(session, BOOT_ID.call) == :expired
+          elsif hosted_state(session) != :active
             raise WorkspaceLocked
           end
         elsif !HostedAccount::HOSTED && session.expires_at

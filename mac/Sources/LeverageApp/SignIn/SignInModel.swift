@@ -19,7 +19,7 @@ final class SignInModel {
         case idle
         case busy
         case signedIn
-        case failed(SignInCopy)
+        case failed(SignInCopy, retryAfter: Int? = nil)
     }
 
     private(set) var mode: Mode
@@ -63,6 +63,8 @@ final class SignInModel {
             password = ""
             localPassword = ""
             state = retry ? .failed(.localPasswordTryAgain) : .idle
+        } else if case .localPasswordRateLimited(let retryAfter) = error as? HostedSessionError {
+            state = .failed(.localPasswordRateLimited, retryAfter: retryAfter)
         } else {
             if mode == .localPassword, error as? HostedSessionError == .rejected {
                 useAnotherAccount()
@@ -91,7 +93,11 @@ final class SignInModel {
 
     /// The line to show under the fields, if any.
     var failure: SignInCopy? {
-        if case .failed(let copy) = state { copy } else { nil }
+        if case .failed(let copy, _) = state { copy } else { nil }
+    }
+
+    var failureText: String? {
+        if case .failed(_, let retryAfter?) = state { SignInCopy.localPasswordWait(seconds: retryAfter) } else { failure?.text }
     }
 
     private func forgetKey() { pendingKey = nil }
@@ -161,6 +167,8 @@ final class SignInModel {
             case .serviceUnavailable: return .accountsUnavailable
             case .workspaceLocked: return .clockPausedBody
             case .localPasswordRequired: return .localPasswordTryAgain
+            case .localPasswordRateLimited: return .localPasswordRateLimited
+            case .deviceSessionExpired: return .onlineRequired
             case .unauthenticated: return .wrongDetails
             case .notFound:
                 if mode == .create {

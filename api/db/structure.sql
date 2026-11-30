@@ -347,6 +347,19 @@ CREATE TABLE public.holds (
 
 
 --
+-- Name: hosted_adoption_attempts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hosted_adoption_attempts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    hosted_account_id uuid NOT NULL,
+    failures integer NOT NULL,
+    last_failed_at timestamp with time zone NOT NULL
+);
+
+
+--
 -- Name: inbox_items; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -887,6 +900,14 @@ ALTER TABLE ONLY public.holds
 
 
 --
+-- Name: hosted_adoption_attempts hosted_adoption_attempts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hosted_adoption_attempts
+    ADD CONSTRAINT hosted_adoption_attempts_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: inbox_items inbox_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1028,6 +1049,13 @@ ALTER TABLE ONLY public.users
 
 ALTER TABLE ONLY public.workspaces
     ADD CONSTRAINT workspaces_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: idx_on_workspace_id_hosted_account_id_7fed8e52cb; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_on_workspace_id_hosted_account_id_7fed8e52cb ON public.hosted_adoption_attempts USING btree (workspace_id, hosted_account_id);
 
 
 --
@@ -2360,6 +2388,14 @@ ALTER TABLE ONLY public.commands
 
 
 --
+-- Name: hosted_adoption_attempts fk_rails_dc766c3813; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hosted_adoption_attempts
+    ADD CONSTRAINT fk_rails_dc766c3813 FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id);
+
+
+--
 -- Name: jobs fk_rails_dc9d08c350; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2502,6 +2538,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261130000100'),
 ('20261130000000'),
 ('20261129210000'),
 ('20261129000100'),

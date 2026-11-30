@@ -326,6 +326,7 @@ final class AppModel {
                 } catch HostedSessionError.clockPaused {
                     self?.hostedPaused = true
                     await account.pauseForClock(at: url)
+                    await self?.checkHostedAccount(account, url: url, generation: generation)
                     try? await Task.sleep(for: self?.clockCheckInterval ?? .seconds(1))
                 } catch is CancellationError {
                     return

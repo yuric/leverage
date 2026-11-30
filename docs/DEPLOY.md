@@ -123,7 +123,16 @@ owner's account.
 
 When Leverage pauses access because the clock is inconsistent, correct the
 Mac's date and time and let the Docker VM catch up. The app checks again
-and can reopen work within the original offline allowance.
+and can reopen work within the original offline allowance. A successful
+online validation and grant exchange can also reopen work after a clock
+step. A VM reboot can resume the existing lease offline under
+[FR-053](PRD.md#hosted-workspace-access).
+
+The device API uses Linux `CLOCK_BOOTTIME`, which advances during a
+suspension managed by the guest kernel. How Docker Desktop's VM advances
+that clock while the Mac sleeps is unverified. The API compares elapsed
+and wall time on the same boot and always enforces the stored wall-clock
+expiry. [Linux clock reference](https://www.man7.org/linux/man-pages/man2/clock_gettime.2.html)
 
 `scripts/e2e_hosted_lock.sh` exercises a verdict across a lock with the
 hosted device API, helper and reference runner, using disposable data and

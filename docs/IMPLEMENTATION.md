@@ -3042,14 +3042,14 @@ skeleton's pull request description, as rule AR-004 asks.
       **Alternative.** Use 180 days to ask for the password less often.
     - **Clock tolerance.** Accept up to five seconds of drift between
       wall time and elapsed time. At greater drift, wait for the clocks
-      to agree. A Mac-only step pauses the device session too.
+      to agree or validate online with a fresh grant. A Mac-only step
+      pauses the device session too.
       **Alternative.** Allow a longer interval for devices whose clocks
       settle more slowly, or have each side protect only its own calls.
-    - **Device API restart.** Resume a lease on the same Docker boot.
-      Require one successful online validation after a different Docker
-      boot or when upgrading a hosted lease that has no elapsed-time
-      record. **Alternative.** Accept the recorded wall time across a
-      reboot, which cannot prove how much of the allowance has elapsed.
+    - **Device API restart.** The owner rejected requiring online proof
+      after a different Docker boot or an upgrade with no elapsed-time
+      record. The branch now resumes these leases offline under
+      [FR-053](PRD.md#hosted-workspace-access).
     - **Recovery mail.** Use the client's address for request limits.
       Coalesce mail of the same purpose for the same account during the
       existing 15-minute window, while its link is usable.
@@ -3062,12 +3062,31 @@ skeleton's pull request description, as rule AR-004 asks.
       five seconds. Retry a lapsed session about once a minute while the
       app waits for an internet connection. **Alternative.** Ask the
       owner to retry from the app.
+    - **Earlier-password waits.** Allow ten wrong comparisons before
+      waiting one minute. Further wrong comparisons after each wait raise
+      it to two, four, eight and at most fifteen minutes. An hour without
+      a wrong comparison resets the count for that account.
     - **Clients without a work deadline.** A resumed runner uses its
       existing three-minute estimate until a heartbeat supplies the
       deadline. MCP uses its activity window for work with no deadline.
       Helper commands use their existing report attempt ceiling.
       **Alternative.** Include server deadlines in continuation and
       helper replies to give every send an exact limit.
+    - **Linking to the wrong hosted account.** Decide whether to offer a
+      proof-based transfer with a fresh sign-in to both accounts, a
+      support-assisted recovery with verified ownership, or recovery from
+      a pre-link backup into a separate installation. The binding remains
+      in effect after the first successful link. No transfer flow exists.
+    - **Distributed hosted password guessing.** The per-client-address
+      allowance leaves guesses against one account across many addresses
+      bounded by password strength. Decide whether to add account-level
+      detection with a challenge or alerts that cannot stop the owner from
+      signing in. The branch keeps the per-address limit.
+    - **Hosted proxy trust.** The per-address limit uses
+      `request.remote_ip` behind a proxy. The accounts service has no
+      explicit Rails `trusted_proxies` configuration. Decide which proxies
+      the service should trust and how to verify the client address at the
+      deployed edge. The branch keeps the current configuration.
 
 ## Waiting for the owner
 

@@ -8,6 +8,7 @@ enum SignInCopy: OwnerFacingCopy {
     case createButton, signInButton, busy
     case hostedTitle, hostedBody, signup, recover, hostedRejected, wrongOwner, rateLimited, accountsUnavailable
     case localPasswordTitle, localPasswordBody, localPasswordLabel, localPasswordTryAgain, useAnotherAccount, unlock
+    case localPasswordRateLimited
     case clockPausedTitle, clockPausedBody
 
     // Why it did not work.
@@ -15,6 +16,11 @@ enum SignInCopy: OwnerFacingCopy {
 
     static func offlineStatus(until deadline: Date) -> String {
         "\(Self.offlineUntil.text) \(deadline.formatted(date: .abbreviated, time: .shortened))."
+    }
+
+    static func localPasswordWait(seconds: Int) -> String {
+        let wait = Duration.seconds(seconds).formatted(.units(allowed: [.minutes, .seconds], width: .wide))
+        return "Too many attempts. Wait \(wait) and try again."
     }
 
     var text: String {
@@ -25,11 +31,12 @@ enum SignInCopy: OwnerFacingCopy {
         case .localPasswordBody: "Enter the earlier password you used to sign in to Leverage on this Mac."
         case .localPasswordLabel: "Earlier password"
         case .localPasswordTryAgain: "Check the earlier password and try again in a moment."
+        case .localPasswordRateLimited: "Too many attempts. Wait and try again."
         case .useAnotherAccount: "Use another account"
         case .unlock: "Open workspace"
         case .clockPausedTitle: "Workspace paused"
         case .clockPausedBody:
-            "Check the date and time on this Mac. If you just restarted, connect to the internet to reopen the workspace."
+            "Check the date and time on this Mac, or connect to the internet so Leverage can verify your account."
         case .signup: "Create an account"
         case .recover: "Forgot password?"
         case .hostedRejected: "Sign in with the email and password for your verified Leverage account."

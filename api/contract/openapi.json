@@ -8172,7 +8172,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "To bind an earlier local installation, present the earlier local owner's password. Missing, incorrect or rate-limited proof returns 422 local_password_required.",
+          "description": "To bind an earlier local installation, present the earlier local owner's password. Missing or incorrect proof returns 422 local_password_required. A presenting hosted account still waiting after failed proofs receives 429 local_password_rate_limited.",
           "content": {
             "application/json": {
               "schema": {
@@ -8191,9 +8191,6 @@
           }
         ],
         "responses": {
-          "423": {
-            "$ref": "#/components/responses/WorkspaceLocked"
-          },
           "200": {
             "description": "The command completed. The first answer for the key carries the token in `result` (OwnerSession); a repeat of the key answers 200 with the same envelope and OwnerSessionRepeated, without the token.",
             "content": {
@@ -8218,7 +8215,14 @@
             "$ref": "#/components/responses/BadRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "description": "The grant or renewal bearer is invalid, or a fresh grant named an expired device session. For device_session_expired use a new grant without the renewal bearer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
           },
           "409": {
             "description": "The command was refused; the body names the cause.",
@@ -8235,6 +8239,23 @@
           },
           "403": {
             "description": "This workspace is bound to a different identity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The presenting hosted account must wait to retry the earlier local password.",
+            "headers": {
+              "Retry-After": {
+                "required": true,
+                "description": "The number of seconds to wait before presenting the password again.",
+                "schema": { "type": "integer", "minimum": 1 }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -8581,7 +8602,7 @@
       "TransportError": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Transport errors (IF-3), outside the registry refusals: 400 malformed, 401 unauthenticated, 404 not_found, 422 key_reused (same key, different body) or invalid (a body that fails its schema, including a link or work reference carrying sign-in details). Hosted sign-in can also return 403 account_mismatch, 422 local_password_required or 503 service_unavailable. A locked workspace returns 423 workspace_locked.",
+        "description": "Transport errors (IF-3), outside the registry refusals: 400 malformed, 401 unauthenticated, 404 not_found, 422 key_reused (same key, different body) or invalid (a body that fails its schema, including a link or work reference carrying sign-in details). Hosted sign-in can also return 401 device_session_expired, 403 account_mismatch, 422 local_password_required, 429 local_password_rate_limited or 503 service_unavailable. A locked workspace returns 423 workspace_locked.",
         "properties": {
           "error": {
             "type": "object",
@@ -8592,12 +8613,14 @@
                 "enum": [
                   "malformed",
                   "unauthenticated",
+                  "device_session_expired",
                   "not_found",
                   "key_reused",
                   "invalid",
                   "account_mismatch",
                   "workspace_locked",
                   "local_password_required",
+                  "local_password_rate_limited",
                   "service_unavailable"
                 ]
               },

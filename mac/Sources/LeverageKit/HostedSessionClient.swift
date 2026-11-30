@@ -5,7 +5,8 @@ import FoundationNetworking
 
 public enum HostedSessionError: Error, Equatable, Sendable {
     case rejected, grantRejected, onlineRequired, wrongOwner, rateLimited, unavailable, invalidResponse
-    case localPasswordRequired, clockPaused
+    case localPasswordRequired, clockPaused, deviceSessionExpired
+    case localPasswordRateLimited(retryAfter: Int?)
 }
 
 /// The account service assigns the stable ID. Emails may change.
@@ -143,6 +144,10 @@ public struct HostedSessionClient: Sendable {
            error.status == http.statusCode {
             switch error.code {
             case .localPasswordRequired: throw HostedSessionError.localPasswordRequired
+            case .localPasswordRateLimited:
+                let seconds = http.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init)
+                throw HostedSessionError.localPasswordRateLimited(retryAfter: seconds.flatMap { $0 > 0 ? $0 : nil })
+            case .deviceSessionExpired where renewing != nil: throw HostedSessionError.deviceSessionExpired
             case .workspaceLocked: throw HostedSessionError.clockPaused
             case .unauthenticated where ownerControl: throw error
             default: break

@@ -193,13 +193,15 @@ class BackupRestoreTest < CommittingTestCase
   end
 
   # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
-  NEWEST_MIGRATION = "20261130000000".freeze
+  NEWEST_MIGRATION = "20261130000100".freeze
+  HOSTED_LEASE_MIGRATION = "20261130000000".freeze
   HOSTED_BINDING_MIGRATION = "20261129210000".freeze
   AGENT_RESTART_MIGRATION = "20261129000100".freeze
   COMMENTS_MIGRATION = "20261129000000".freeze
   STEP_REPAIR_MIGRATION = "20261125190000".freeze
   IMAGINARIUM_SOURCE_MIGRATION = "20261125000100".freeze
   BEFORE_NEWEST_MIGRATION = <<~SQL.freeze
+    DROP TABLE hosted_adoption_attempts;
     ALTER TABLE sessions DROP COLUMN clock_paused, DROP COLUMN lease_deadline_us, DROP COLUMN lease_boot_id;
     ALTER TABLE sessions DROP COLUMN expires_at;
     ALTER TABLE users DROP COLUMN hosted_account_id;
@@ -210,7 +212,7 @@ class BackupRestoreTest < CommittingTestCase
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
     DELETE FROM schema_migrations WHERE version IN
-      ('#{NEWEST_MIGRATION}', '#{HOSTED_BINDING_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}',
+      ('#{NEWEST_MIGRATION}', '#{HOSTED_LEASE_MIGRATION}', '#{HOSTED_BINDING_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}',
        '#{STEP_REPAIR_MIGRATION}', '#{IMAGINARIUM_SOURCE_MIGRATION}');
   SQL
 

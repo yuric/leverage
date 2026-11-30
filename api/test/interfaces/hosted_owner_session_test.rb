@@ -117,6 +117,7 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
       [ "renewal", "pending-renewal" ].each do |key|
         exchange(local: token, key: key)
         assert_response :unauthorized
+        assert_equal "unauthenticated", response.parsed_body.dig("error", "code")
         assert_response_matches_contract
         assert_empty Session.all
       end
@@ -331,17 +332,57 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "the local sign-in throttle counts wrong adoption proofs" do
+  test "a presenting account's failed adoption proofs persist and escalate its retry delay" do
     Scenario.new.owner
-    with_hosted do
-      Leverage::Http::SignInThrottle::LIMIT.times { exchange(body: { local_password: "wrong" }) }
-      exchange(body: { local_password: Scenario::PASSWORD })
-      assert_response :unprocessable_entity
-      assert_match(/wait/i, response.parsed_body.dig("error", "message"))
-      assert_nil User.sole.hosted_account_id
+    freeze_time do
+      with_hosted do
+        wrong = { local_password: "wrong" }
+        correct = { local_password: Scenario::PASSWORD }
+        10.times { exchange(body: wrong) }
+        # Resetting the process's local sign-in counter cannot clear this account's delay.
+        Leverage::Http::SignInThrottle.reset!
+        exchange(body: correct)
+        assert_response :too_many_requests
+        assert_response_matches_contract
+        assert_equal "local_password_rate_limited", response.parsed_body.dig("error", "code")
+        assert_equal "60", response.headers["Retry-After"]
+        attempts = HostedAdoptionAttempt.find_by!(workspace_id: User.sole.workspace_id, hosted_account_id: ID)
+        assert_equal 10, attempts.failures
+        assert_nil User.sole.hosted_account_id
+
+        travel 20.seconds
+        exchange(body: wrong)
+        assert_response :too_many_requests
+        assert_equal "40", response.headers["Retry-After"]
+
+        [ 120, 240, 480, 900, 900 ].each do |delay|
+          travel response.headers.fetch("Retry-After").to_i.seconds
+          exchange(body: wrong)
+          assert_response :unprocessable_entity
+          exchange(body: correct)
+          assert_response :too_many_requests
+          assert_equal delay.to_s, response.headers["Retry-After"]
+        end
+        travel 900.seconds
+        exchange(body: correct)
+        assert_response :ok
+        assert_equal ID, User.sole.hosted_account_id
+        refute HostedAdoptionAttempt.exists?(attempts.id)
+      end
     end
-  ensure
-    Leverage::Http::SignInThrottle.reset!
+  end
+
+  test "one hosted account's failed adoption proofs cannot delay another account's correct proof" do
+    Scenario.new.owner
+    other = { id: SecureRandom.uuid, email_address: @user.fetch(:email_address), email_verified: true }
+    with_hosted(identity: other) do
+      10.times { exchange(body: { local_password: "wrong" }) }
+    end
+    with_hosted do
+      exchange(body: { local_password: Scenario::PASSWORD })
+      assert_response :ok
+      assert_equal ID, User.sole.hosted_account_id
+    end
   end
 
   test "clock steps pause both directions and allow sign-out without resurrecting the bearer" do
@@ -392,19 +433,129 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "an older hosted lease or a VM reboot needs fresh online proof to establish a new clock anchor" do
+  test "an offline VM restart preserves owner, helper and agent access only through the original deadline" do
+    scenario = Scenario.new
+    scenario.owner.update!(hosted_account_id: ID)
+    seat = scenario.seat
     with_hosted do
       exchange
       token = response.parsed_body.dig("result", "session_token")
-      [ nil, SecureRandom.uuid ].each do |boot_id|
-        Session.sole.update!(lease_boot_id: boot_id)
-        get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
+      owner_headers = { "Authorization" => "Bearer #{token}" }
+      agent_headers = { "Authorization" => "Bearer #{scenario.token_for(seat)}" }
+      helper_headers = { "Authorization" => "Bearer #{scenario.helper_token}" }
+      deadline = Session.sole.expires_at
+      get "/v1/owner/session", headers: owner_headers
+      assert_response :ok
+
+      travel_to(deadline - 1.day, with_usec: true)
+      boot_id = SecureRandom.uuid
+      stub_const(Leverage::Tokens, :BOOT_ID, -> { boot_id }) do
+        get "/v1/helper/next?wait=0", headers: helper_headers
+        assert_response :ok
+        get "/v1/owner/session", headers: owner_headers
+        assert_response :ok
+        get "/v1/join", headers: agent_headers
+        assert_response :ok
+        assert_equal [ boot_id, deadline ], Session.sole.values_at(:lease_boot_id, :expires_at)
+
+        travel_to(deadline, with_usec: true)
+        get "/v1/owner/session", headers: owner_headers
+        assert_response :locked
+        expired_boot = boot_id = SecureRandom.uuid
+        get "/v1/join", headers: agent_headers
+        assert_response :locked
+        exchange(local: token)
+        assert_response :unauthorized
+        assert_equal "device_session_expired", response.parsed_body.dig("error", "code")
+        assert_response_matches_contract
+        refute_equal expired_boot, Session.sole.lease_boot_id
+        assert_equal deadline, Session.sole.expires_at
+      end
+    end
+  end
+
+  test "a reboot pauses before the owner's last use and re-anchors after the wall clock catches up" do
+    freeze_time do
+      with_hosted do
+        exchange
+        headers = { "Authorization" => "Bearer #{response.parsed_body.dig('result', 'session_token')}" }
+        issued = Time.current
+        get "/v1/owner/session", headers: headers
+        assert_response :ok
+        travel_to(issued + 3.minutes)
+        get "/v1/owner/session", headers: headers
+        assert_response :ok
+        original = Session.sole
+        boot_id = SecureRandom.uuid
+        stub_const(Leverage::Tokens, :BOOT_ID, -> { boot_id }) do
+          travel_to(issued + 1.minute)
+          get "/v1/owner/session", headers: headers
+          assert_response :locked
+          assert_equal original.lease_boot_id, Session.sole.lease_boot_id
+
+          travel_to(issued + 3.minutes - 5.seconds)
+          get "/v1/owner/session", headers: headers
+          assert_response :ok
+          assert_equal [ boot_id, original.expires_at ], Session.sole.values_at(:lease_boot_id, :expires_at)
+        end
+      end
+    end
+  end
+
+  test "a hosted lease upgraded without anchors re-anchors offline" do
+    with_hosted do
+      exchange
+      token = response.parsed_body.dig("result", "session_token")
+      original = Session.sole
+      original.update!(lease_boot_id: nil, lease_deadline_us: nil)
+      get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
+      assert_response :ok
+      assert_equal original.expires_at, Session.sole.expires_at
+      assert_equal Leverage::Tokens::BOOT_ID.call, Session.sole.lease_boot_id
+    end
+  end
+
+  test "fresh grants from the bound account can renew or replace a skewed lease without sign-out" do
+    freeze_time do
+      with_hosted(elapsed: -> { 1_000_000 }) do
+        exchange
+        token = response.parsed_body.dig("result", "session_token")
+        headers = { "Authorization" => "Bearer #{token}" }
+        get "/v1/owner/session", headers: headers
+        assert_response :ok
+        travel(-1.hour)
+        get "/v1/owner/session", headers: headers
         assert_response :locked
         exchange(local: token)
         assert_response :ok
         assert_equal token, response.parsed_body.dig("result", "session_token")
-        get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
+        assert_equal Time.current + 7.days, Session.sole.expires_at
+        get "/v1/owner/session", headers: headers
         assert_response :ok
+        boot_id = SecureRandom.uuid
+        stub_const(Leverage::Tokens, :BOOT_ID, -> { boot_id }) do
+          get "/v1/owner/session", headers: headers
+          assert_response :ok
+
+          travel(8.days)
+          get "/v1/owner/session", headers: headers
+          assert_response :locked
+          exchange(local: token)
+          assert_response :ok
+          assert_equal token, response.parsed_body.dig("result", "session_token")
+
+          travel(2.hours)
+          get "/v1/owner/session", headers: headers
+          assert_response :locked
+          exchange
+          assert_response :ok
+          replacement = response.parsed_body.dig("result", "session_token")
+          refute_equal token, replacement
+          get "/v1/owner/session", headers: { "Authorization" => "Bearer #{replacement}" }
+          assert_response :ok
+          get "/v1/owner/session", headers: headers
+          assert_response :unauthorized
+        end
       end
     end
   end

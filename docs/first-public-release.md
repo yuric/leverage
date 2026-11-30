@@ -68,10 +68,11 @@ Keep the existing blue-and-gold page, board preview, Handoff section above Imagi
   The release-status cache is subject to the same deadline.
 - Compare wall time with elapsed time. Temporary clock disagreement pauses
   access and work commands. Let clients retry within the same work lease
-  after the clocks agree. A Docker VM reboot or a hosted device session
-  created before there was an elapsed-time record needs a fresh online
-  validation. After the seven days expire, fresh online proof can reopen the
-  workspace using an active native session without another password.
+  after the clocks agree. [FR-053](PRD.md#hosted-workspace-access) defines
+  offline recovery after a VM reboot or when upgrading an earlier session,
+  and online recovery from a clock step. After the seven days expire,
+  fresh online proof can reopen the workspace using an active native
+  session without another password.
 - Sign-out and loss of valid access close the board and prevent new work.
   Sign-out ends the named device session regardless of clock state. Finish
   local cleanup after the API confirms the device session was deleted or

@@ -8,7 +8,7 @@ module Leverage
           raise SignOut::SessionEnded unless @session
 
           @paused = ctx.request.params.fetch("paused")
-          raise Tokens::WorkspaceLocked unless @paused || Tokens.hosted_state(@session) == :active
+          raise Tokens::WorkspaceLocked unless @paused || Tokens.hosted_state(@session, ignore_pause: true) == :active
         end
 
         def refusals(_ctx) = [ state_refusal(nil) ].compact

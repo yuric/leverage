@@ -80,6 +80,15 @@ module ExpectedSchema
       indexes: [ idx("workspace_id"), idx("user_id"), idx("token_hash", unique: true) ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("user_id", "users", on_delete: :cascade) ]
     },
+    "hosted_adoption_attempts" => {
+      columns: OWNED.merge(
+        "hosted_account_id" => uuid,
+        "failures" => int,
+        "last_failed_at" => time(null: false)
+      ),
+      indexes: [ idx("workspace_id", "hosted_account_id", unique: true) ],
+      foreign_keys: [ fk("workspace_id", "workspaces") ]
+    },
     "credentials" => {
       columns: OWNED.merge(
         "kind" => text,

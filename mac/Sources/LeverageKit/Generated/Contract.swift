@@ -1077,12 +1077,14 @@ public enum ContractOperation: String, CaseIterable, Sendable {
 public enum TransportErrorCode: String, Codable, CaseIterable, Sendable {
     case malformed
     case unauthenticated
+    case deviceSessionExpired = "device_session_expired"
     case notFound = "not_found"
     case keyReused = "key_reused"
     case invalid
     case accountMismatch = "account_mismatch"
     case workspaceLocked = "workspace_locked"
     case localPasswordRequired = "local_password_required"
+    case localPasswordRateLimited = "local_password_rate_limited"
     case serviceUnavailable = "service_unavailable"
 }
 

@@ -137,10 +137,15 @@ public final class HostedAccountAccess {
         return (lease, lease.expiresAt.timeIntervalSince(lease.lastSeen))
     }
 
-    private func time(using clock: HostedLeaseClock) throws -> Date {
+    private func projectedTime(using clock: HostedLeaseClock) -> Date? {
         let uptime = elapsed() - clock.uptime
-        let projected = clock.wall.addingTimeInterval(uptime)
-        guard uptime >= 0, abs(now().timeIntervalSince(projected)) <= Self.clockTolerance else {
+        guard uptime >= 0 else { return nil }
+        return clock.wall.addingTimeInterval(uptime)
+    }
+
+    private func time(using clock: HostedLeaseClock) throws -> Date {
+        guard let projected = projectedTime(using: clock),
+              abs(now().timeIntervalSince(projected)) <= Self.clockTolerance else {
             throw HostedSessionError.clockPaused
         }
         return projected
@@ -226,8 +231,20 @@ public final class HostedAccountAccess {
             return nil
         }
         var prior = try loadLease()
-        let observed = try prior.map(observe)
-        let expired = observed.map { $0.remaining <= 0 } ?? false
+        let observed: (lease: HostedWorkspaceLease, remaining: TimeInterval)?
+        var expired: Bool
+        do {
+            observed = try prior.map(observe)
+            expired = observed.map { $0.remaining <= 0 } ?? false
+        } catch HostedSessionError.clockPaused {
+            // A skewed anchor still gates offline use. An online exchange can replace it.
+            observed = nil
+            if let prior, let clock = prior.clock, clock.boot == boot, let projected = projectedTime(using: clock) {
+                expired = projected >= prior.expiresAt
+            } else {
+                expired = false
+            }
+        }
         if let sampled = observed?.lease, !expired, prior?.clock?.boot != boot {
             try save(sampled)
             prior = sampled
@@ -238,9 +255,9 @@ public final class HostedAccountAccess {
             prior = nil
         }
         var expected = generation
-        if let lease = prior, !expired, lease.pendingClockPause == true {
-            // A restarted device API may need this online renewal before it can
-            // clear the pause. If the renewal fails, the pending flag stays set.
+        if let lease = prior, observed != nil, !expired, lease.pendingClockPause == true {
+            // Clear the device pause offline only once the cached clocks agree.
+            // A device whose clock is still skewed needs the online renewal below.
             do {
                 try await reportClock(false, for: lease, at: url)
                 prior = try loadLease()
@@ -259,18 +276,34 @@ public final class HostedAccountAccess {
             let user = try await client.validate(token)
             if let prior, prior.accountID != user.id { throw HostedSessionError.invalidResponse }
             try check(expected)
+            var renewed: OwnerSession?
+            if !expired, let prior {
+                do {
+                    renewed = try await client.exchange(token, at: url, renewing: prior.localToken, localPassword: localPassword)
+                } catch HostedSessionError.deviceSessionExpired {
+                    try check(expected)
+                    expired = true
+                }
+            }
             if expired, prior != nil {
                 beginRevocation()
                 expected = generation
                 try await finishRevocation(using: revoking)
+                try check(expected)
                 prior = nil
             }
-            let local = try await client.exchange(token, at: url, renewing: prior?.localToken, localPassword: localPassword)
+            let local: OwnerSession
+            if let renewed {
+                local = renewed
+            } else {
+                local = try await client.exchange(token, at: url, localPassword: localPassword)
+            }
             let access: HostedWorkspaceAccess
             do {
                 try check(expected)
+                let pendingClockPause = try loadLease()?.pendingClockPause
                 access = try accept(accountID: user.id, local: local, started: started, clock: clock,
-                    pendingClockPause: prior?.pendingClockPause)
+                    pendingClockPause: pendingClockPause)
             } catch {
                 if local.sessionToken != prior?.localToken {
                     await discardIssued(local, accountID: user.id, generation: expected, revoking: revoking)

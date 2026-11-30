@@ -355,15 +355,19 @@ once it makes its first release.
   Completed work in the current run or choosing Start gives the agent a
   fresh restart budget.
 - Upgrading to the public Mac app can link an existing workspace with the
-  earlier local password. A valid Leverage account can reopen it after the
+  earlier local password. Repeated wrong passwords trigger a wait for
+  that hosted account, and the app tells the owner when they can try
+  again. A valid Leverage account can reopen the workspace after the
   offline allowance ends without asking for the account password again.
-- Hosted sign-in and recovery have client-specific limits. Active native
-  sessions have a sliding expiry.
+- Hosted registration, sign-in and recovery have client-specific limits.
+  Active native sessions have a sliding expiry.
 - Network failures preserve offline access within its original allowance.
-  Clock changes temporarily pause access, and agents retry interrupted
-  commands with their original keys. Sign-out deletes the device session
-  even when the clocks disagree. Pending agent restarts keep their deadline
-  and retry budget while the workspace is locked.
+  A Docker VM restart preserves a valid lease when the clock is consistent
+  with the owner's last use. Clock changes pause access until the clocks
+  agree or the app validates online. Agents retry interrupted commands
+  with their original keys. Sign-out deletes the device session even when
+  the clocks disagree. Pending agent restarts keep their deadline and retry
+  budget while the workspace is locked.
 - When an app-run builder's tool says it cannot finish a criterion, the
   builder asks a blocking question with the tool's reason. If the
   question reaches the owner, it appears in Needs you and the task

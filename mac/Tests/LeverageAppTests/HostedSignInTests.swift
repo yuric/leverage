@@ -318,6 +318,32 @@ struct HostedSignInTests {
         await app.prepareToQuit()
     }
 
+    @Test("a throttled local proof tells the owner how long to wait on the earlier password screen")
+    func adoptionWait() async throws {
+        let (app, _) = model([
+            .init(status: 201, json: #"{"token":"synthetic-account","user":\#(user)}"#), grantReply,
+            .init(status: 200, json: #"{"user":\#(user)}"#), grantReply,
+        ])
+        _ = StubURLProtocol.session(host: "127.0.0.1", answers: [
+            .init(status: 422, json: #"{"error":{"code":"local_password_required","message":"Enter this Mac's earlier password."}}"#),
+            .init(status: 429, json: #"{"error":{"code":"local_password_rate_limited","message":"Wait and try again."}}"#,
+                headers: ["Retry-After": "120"]),
+        ])
+        await app.launch()
+        let form = try #require(app.signIn)
+        form.email = ShellFixtures.madeUpEmail
+        form.password = ShellFixtures.madeUpPassword
+        await form.submit()
+        #expect(form.mode == .localPassword)
+        form.localPassword = "synthetic-proof"
+        await form.submit()
+        #expect(form.mode == .localPassword)
+        #expect(form.localPassword.isEmpty)
+        #expect(form.failureText?.contains("Wait 2 minutes") == true)
+        #expect(accountStore.token.value == "synthetic-account")
+        await app.prepareToQuit()
+    }
+
     @Test("a lapsed lease uses a fresh grant without the old workspace bearer", arguments: [false, true])
     func lapsedLeaseRelaunch(alreadyGone: Bool) async throws {
         accountStore.token.value = "synthetic-account"
@@ -391,18 +417,139 @@ struct HostedSignInTests {
         await first.launch()
         await first.prepareToQuit()
         clock.wall.value = start.addingTimeInterval(-3600)
-        let (next, runtime) = model([.init(status: 204, json: "")], clock: clock)
+        let (next, runtime) = model([.failure(.notConnectedToInternet), .init(status: 204, json: "")], clock: clock)
         await next.launch()
         #expect(next.hostedPaused && next.canSignOut)
         #expect(accountStore.token.value == "synthetic-account")
         #expect(runtime.fakeHelper.starts.value.isEmpty)
         #expect(serverClockReports() == [true])
-        #expect(StubURLProtocol.requests(host: host).isEmpty)
+        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET"])
         await next.signOut()
         #expect(!next.hostedPaused && !next.canSignOut)
         #expect(localStore.token.value == nil)
         #expect(accountStore.token.value == nil)
         #expect(owner.calls.map(\.operation) == [.signOutOwner])
+        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET", "DELETE"])
+    }
+
+    @Test("online relaunch renews a skewed lease without sign-out", arguments: [-3600.0, 3600.0])
+    func onlineRelaunchAfterClockStep(step: TimeInterval) async throws {
+        accountStore.token.value = "synthetic-account"
+        let start = Date()
+        let clock = (wall: Locked(start), elapsed: Locked(0.0))
+        let replies: [StubURLProtocol.Answer] = [.init(status: 200, json: #"{"user":\#(user)}"#), grantReply]
+        let (first, _) = model(replies, clock: clock)
+        await first.launch()
+        #expect(first.isSignedIn)
+        await first.prepareToQuit()
+
+        clock.wall.value = start.addingTimeInterval(60 + step)
+        clock.elapsed.value = 60
+        let (next, runtime) = model(replies, clock: clock)
+        await next.launch()
+        #expect(next.isSignedIn)
+        #expect(next.offlineDeadline == nil)
+        #expect(owner.calls.allSatisfy { $0.operation != .signOutOwner })
+        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET", "POST"])
+        let exchange = try #require(StubURLProtocol.requests(host: "127.0.0.1").first)
+        #expect(exchange.header("X-Leverage-Owner-Session") == ShellFixtures.madeUpSessionToken)
+        let renewed = try JSONDecoder().decode(HostedWorkspaceLease.self, from: Data(#require(localStore.token.value).utf8))
+        let account = try #require(runtime.hostedAccount)
+        #expect(renewed.validatedAt == clock.wall.value)
+        #expect(try account.checkpoint(renewed).1 > 0)
+        await next.prepareToQuit()
+    }
+
+    @Test("the paused board retries online validation before its regular account check")
+    func retryOnlineWhilePaused() async throws {
+        accountStore.token.value = "synthetic-account"
+        let start = Date()
+        let clock = (wall: Locked(start), elapsed: Locked(0.0))
+        let validated = StubURLProtocol.Answer(status: 200, json: #"{"user":\#(user)}"#)
+        let (app, runtime) = model([validated, grantReply, .failure(.notConnectedToInternet), validated, grantReply], clock: clock)
+        await app.launch()
+        let board = try #require(app.screens)
+        clock.wall.value = start.addingTimeInterval(-3600)
+        #expect(await ShellFixtures.eventually { app.hostedPaused && self.serverClockReports() == [true] })
+        #expect(await ShellFixtures.eventually { app.isSignedIn })
+        #expect(app.screens === board)
+        #expect(app.offlineDeadline == nil)
+        #expect(runtime.fakeHelper.stopCount.value == 0)
+        #expect(owner.calls.allSatisfy { $0.operation != .signOutOwner })
+        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET", "POST", "GET", "GET", "POST"])
+        #expect(serverClockReports() == [true, false])
+        await app.prepareToQuit()
+    }
+
+    @Test("online relaunch replaces an elapsed lease when the Mac wall clock still shows time left")
+    func elapsedLeaseAfterClockStep() async throws {
+        accountStore.token.value = "synthetic-account"
+        let start = Date()
+        let clock = (wall: Locked(start), elapsed: Locked(0.0))
+        let replies: [StubURLProtocol.Answer] = [.init(status: 200, json: #"{"user":\#(user)}"#), grantReply]
+        let (first, _) = model(replies, clock: clock)
+        await first.launch()
+        #expect(first.isSignedIn)
+        await first.prepareToQuit()
+
+        clock.wall.value = start.addingTimeInterval(60)
+        clock.elapsed.value = 604_801
+        let (next, _) = model(replies, clock: clock)
+        _ = StubURLProtocol.session(host: "127.0.0.1") { request, _ in
+            guard request.value(forHTTPHeaderField: "X-Leverage-Owner-Session") == nil else {
+                return .init(status: 401, json: "{}")
+            }
+            let key = request.value(forHTTPHeaderField: "Idempotency-Key") ?? ""
+            let expiry = clock.wall.value.addingTimeInterval(604_800)
+            let outcome = ShellFixtures.sessionAnswer(key: key, command: .signIn, expiresAt: expiry)
+            return .init(status: 200, body: try! LeverageJSON.encoder().encode(outcome))
+        }
+        await next.launch()
+        #expect(next.isSignedIn)
+        #expect(next.offlineDeadline == nil)
+        #expect(accountStore.token.value == "synthetic-account")
+        #expect(owner.calls.map(\.operation) == [.signOutOwner])
+        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET", "POST"])
+        let exchange = try #require(StubURLProtocol.requests(host: "127.0.0.1").first)
+        #expect(exchange.header("X-Leverage-Owner-Session") == nil)
+        await next.prepareToQuit()
+    }
+
+    @Test("only confirmed device expiry reopens with a fresh exchange while the Mac lease appears valid",
+          arguments: [true, false])
+    func deviceExpiryWhileMacLeaseValid(knownExpired: Bool) async throws {
+        accountStore.token.value = "synthetic-account"
+        let clock = (wall: Locked(Date()), elapsed: Locked(0.0))
+        let replies: [StubURLProtocol.Answer] = [.init(status: 200, json: #"{"user":\#(user)}"#), grantReply]
+        let (first, _) = model(replies, clock: clock)
+        await first.launch()
+        #expect(first.isSignedIn)
+        await first.prepareToQuit()
+
+        let secondGrant = "lwg_" + String(repeating: "x", count: 43)
+        let (next, _) = model(replies + [.init(status: 201, json: #"{"grant":"\#(secondGrant)"}"#)], clock: clock)
+        _ = StubURLProtocol.session(host: "127.0.0.1") { request, _ in
+            if request.value(forHTTPHeaderField: "X-Leverage-Owner-Session") != nil {
+                let code = knownExpired ? "device_session_expired" : "unauthenticated"
+                return .init(status: 401, json: #"{"error":{"code":"\#(code)","message":"Sign in again."}}"#)
+            }
+            let key = request.value(forHTTPHeaderField: "Idempotency-Key") ?? ""
+            let expiry = clock.wall.value.addingTimeInterval(604_800)
+            let outcome = ShellFixtures.sessionAnswer(key: key, command: .signIn, expiresAt: expiry)
+            return .init(status: 200, body: try! LeverageJSON.encoder().encode(outcome))
+        }
+        owner.script { $0.systemHealth = { throw TransportError(code: .workspaceLocked, message: "Paused.") } }
+        await next.launch()
+
+        #expect(next.isSignedIn == knownExpired)
+        #expect(accountStore.token.value == "synthetic-account")
+        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET", "POST", "POST"])
+        let exchanges = StubURLProtocol.requests(host: "127.0.0.1")
+        #expect(exchanges.map { $0.header("Authorization") } == ["Bearer \(Self.grant)", "Bearer \(secondGrant)"])
+        let oldBearer = ShellFixtures.madeUpSessionToken
+        #expect(exchanges.map { $0.header("X-Leverage-Owner-Session") } == [oldBearer, knownExpired ? nil : oldBearer])
+        #expect(owner.calls.filter { $0.operation == .signOutOwner }.count == (knownExpired ? 1 : 0))
+        await next.prepareToQuit()
     }
 
     private func serverClockReports() -> [Bool] {

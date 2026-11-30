@@ -50,16 +50,15 @@ module V1
 
         identity = Leverage::HostedAccount.redeem(grant)
 
-        User.transaction do
+        failure = User.transaction do
           Leverage::WorkspaceLock.take_setup
           owners = User.limit(2).to_a
           raise AccountMismatch, "This installation has multiple owners" if owners.size > 1
 
           owner = owners.first
           if owner
-            check_binding!(owner, identity, body["local_password"])
-            previous = Session.where(user_id: owner.id).where.not(expires_at: nil).first
-            raise Leverage::Tokens::WorkspaceLocked if previous && Leverage::Tokens.hosted_state(previous) == :skewed
+            binding_failure = check_binding(owner, identity, body["local_password"])
+            next binding_failure if binding_failure
           end
 
           if local_token
@@ -74,7 +73,10 @@ module V1
           run_command(hosted_command(owner, key), caller_kind: "owner", caller_id: owner&.id, workspace_id: owner&.workspace_id,
             hash_without: [ "local_password" ], params: { "email_address" => identity.email, "hosted_account_id" => identity.id,
               "local_token" => local_token, "renewing_session_id" => caller&.record&.id, "lease" => Leverage::Tokens.hosted_deadline })
+          nil
         end
+        # A wrong proof commits its retry state before returning a refusal.
+        raise failure if failure
       rescue Leverage::HostedAccount::InvalidToken
         raise Unauthenticated
       rescue Leverage::HostedAccount::Unavailable
@@ -103,18 +105,22 @@ module V1
 
       private
 
-      def check_binding!(owner, identity, password)
+      def check_binding(owner, identity, password)
         if owner.hosted_account_id
           raise AccountMismatch, "This workspace belongs to a different account" unless owner.hosted_account_id == identity.id
           return
         end
 
-        raise LocalPasswordRequired, "Enter the earlier local password for this workspace" if password.to_s.empty?
+        return LocalPasswordRequired.new("Enter the earlier local password for this workspace") if password.to_s.empty?
 
-        verified = Leverage::Http::SignInThrottle.check { owner.authenticate(password) || nil }
-        raise LocalPasswordRequired, "The earlier local password is incorrect" unless verified
-      rescue Leverage::Http::SignInThrottle::Blocked => error
-        raise LocalPasswordRequired, error.message
+        Leverage::WorkspaceLock.take(owner.workspace_id)
+        attempts = HostedAdoptionAttempt.find_or_initialize_by(workspace_id: owner.workspace_id, hosted_account_id: identity.id)
+        retry_after = attempts.retry_after(Time.current)
+        return LocalPasswordRateLimited.new(retry_after) if retry_after.positive?
+        return if owner.authenticate(password)
+
+        attempts.record_failure!(Time.current)
+        LocalPasswordRequired.new("The earlier local password is incorrect")
       end
 
       # On a retry, keep the original setup command name in the receipt.
