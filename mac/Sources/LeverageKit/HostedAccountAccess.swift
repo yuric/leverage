@@ -97,16 +97,20 @@ public final class HostedAccountAccess {
 
     public func finishRevocation(using revoke: Revoker) async throws {
         guard let pending = try loadLease(), pending.pendingRevocation == true else { return }
-        do { try await revoke(pending.localToken) }
+        try await revokeKnown(pending.localToken, using: revoke)
+    }
+
+    private func revokeKnown(_ token: String, using revoke: Revoker) async throws {
+        do { try await revoke(token) }
         catch let error as TransportError where error.code == .unauthenticated {
             // The workspace already rejects this bearer.
         }
-        if let current = try loadLease(), current.pendingRevocation == true, current.localToken == pending.localToken {
+        if let current = try loadLease(), current.pendingRevocation == true, current.localToken == token {
             try leases.clear()
         }
     }
 
-    public func restore(at url: URL, revoking: Revoker) async throws -> HostedWorkspaceAccess? {
+    public func restore(at url: URL, revoking: @escaping Revoker) async throws -> HostedWorkspaceAccess? {
         try await finishRevocation(using: revoking)
         guard let token = try sessions.load() else {
             beginRevocation()
@@ -120,8 +124,15 @@ public final class HostedAccountAccess {
             let user = try await client.validate(token)
             if let prior, prior.accountID != user.id { throw HostedSessionError.rejected }
             let local = try await client.exchange(token, at: url, renewing: prior?.localToken)
-            try check(expected)
-            return try accept(accountID: user.id, local: local, started: started)
+            do {
+                try check(expected)
+                return try accept(accountID: user.id, local: local, started: started)
+            } catch {
+                if local.sessionToken != prior?.localToken {
+                    await discardIssued(local, accountID: user.id, generation: expected, revoking: revoking)
+                }
+                throw error
+            }
         } catch {
             try check(expected)
             let outage = (error as? URLError).map(HTTPTransport.isTransient) == true
@@ -136,7 +147,7 @@ public final class HostedAccountAccess {
         }
     }
 
-    public func signIn(_ request: SignInRequest, at url: URL, revoking: Revoker) async throws -> HostedWorkspaceAccess {
+    public func signIn(_ request: SignInRequest, at url: URL, revoking: @escaping Revoker) async throws -> HostedWorkspaceAccess {
         beginRevocation()
         try await finishRevocation(using: revoking)
         let expected = generation
@@ -144,13 +155,33 @@ public final class HostedAccountAccess {
         let login = try await client.signIn(request)
         do {
             let local = try await client.exchange(login.token, at: url)
-            try check(expected)
-            try sessions.save(login.token)
-            return try accept(accountID: login.user.id, local: local, started: started)
+            do {
+                try check(expected)
+                try sessions.save(login.token)
+                return try accept(accountID: login.user.id, local: local, started: started)
+            } catch {
+                await discardIssued(local, accountID: login.user.id, generation: expected, revoking: revoking)
+                throw error
+            }
         } catch {
-            try? await client.revoke(login.token)
+            if (try? sessions.load()) == login.token { try? sessions.clear() }
+            await Task { try? await client.revoke(login.token) }.value
             throw error
         }
+    }
+
+    /// Even a cancelled task or a failed Keychain write can have received a real bearer.
+    /// Revoke it independently of the failed attempt and retain the cleanup if storage permits.
+    private func discardIssued(
+        _ local: OwnerSession, accountID: UUID, generation expected: UUID, revoking: @escaping Revoker
+    ) async {
+        let wall = now()
+        if generation == expected || (try? loadLease()) == nil {
+            let pending = HostedWorkspaceLease(accountID: accountID, localToken: local.sessionToken,
+                validatedAt: wall, expiresAt: wall, lastSeen: wall, pendingRevocation: true)
+            try? save(pending)
+        }
+        await Task { try? await revokeKnown(local.sessionToken, using: revoking) }.value
     }
 
     private func accept(accountID: UUID, local: OwnerSession, started: Date) throws -> HostedWorkspaceAccess {

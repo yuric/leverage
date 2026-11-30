@@ -7583,7 +7583,7 @@
       "post": {
         "operationId": "exchange_hosted_session",
         "summary": "Exchange a single-use hosted workspace grant for a local owner session.",
-        "description": "The public Mac release redeems the single-use grant at the accounts service. A retry requires a new grant. First sign-in binds the workspace to the stable hosted account ID. A fresh exchange replaces the prior bearer or renews a matching current bearer. The local deadline is seven days after successful online verification.",
+        "description": "The public Mac release redeems the single-use grant at the accounts service. A retry requires a new grant. First sign-in binds the workspace to the stable hosted account ID. A fresh exchange without a local bearer replaces the prior bearer. Agents and the helper stay locked until the Mac uses the new bearer for an authenticated owner request. A renewal requires a matching, unexpired local bearer and never creates a replacement. The local deadline is seven days after successful online verification.",
         "tags": [
           "owner"
         ],
@@ -7600,7 +7600,7 @@
             "name": "X-Leverage-Owner-Session",
             "in": "header",
             "required": false,
-            "description": "Present the current local bearer to renew it after a fresh grant is verified.",
+            "description": "Present the current local bearer to renew it after a fresh grant is verified. An expired, revoked or unrecognized bearer is rejected with 401.",
             "schema": { "type": "string" }
           }
         ],

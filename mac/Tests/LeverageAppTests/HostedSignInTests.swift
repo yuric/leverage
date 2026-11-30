@@ -5,6 +5,15 @@ import Testing
 @testable import LeverageApp
 @testable import LeverageKit
 
+private final class CancelOnSave: SessionStoring {
+    func load() throws -> String? { nil }
+    func clear() throws {}
+    func save(_ token: String) throws {
+        withUnsafeCurrentTask { $0?.cancel() }
+        throw CancellationError()
+    }
+}
+
 @MainActor
 @Suite("Hosted sign-in on the Mac", .serialized)
 struct HostedSignInTests {
@@ -20,7 +29,8 @@ struct HostedSignInTests {
 
     private func model(
         _ replies: [StubURLProtocol.Answer], localStatus: Int = 200, interval: Duration = .seconds(900),
-        networkChanges: @escaping @Sendable () -> AsyncStream<Bool> = { AsyncStream { $0.finish() } }
+        networkChanges: @escaping @Sendable () -> AsyncStream<Bool> = { AsyncStream { $0.finish() } },
+        credentialStore: (any SessionStoring)? = nil, leaseStore: (any SessionStoring)? = nil
     ) -> (AppModel, FakeAppRuntime) {
         let session = StubURLProtocol.session(host: host, answers: replies)
         _ = StubURLProtocol.session(host: "127.0.0.1") { request, body in
@@ -35,7 +45,7 @@ struct HostedSignInTests {
             return .init(status: 200, body: try! LeverageJSON.encoder().encode(outcome))
         }
         let client = HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(host)/session")!)
-        let runtime = FakeAppRuntime(hostedAccount: HostedAccountAccess(client: client, sessions: accountStore, leases: localStore))
+        let runtime = FakeAppRuntime(hostedAccount: HostedAccountAccess(client: client, sessions: credentialStore ?? accountStore, leases: leaseStore ?? localStore))
         runtime.fakeSessions.token.value = "old-development-session"
         owner.script {
             $0.systemHealth = { ShellFixtures.health() }
@@ -74,6 +84,60 @@ struct HostedSignInTests {
         #expect(sent.map { $0.url?.path } == ["/session", "/workspace_grants", "/session"])
         #expect(sent.map { $0.header("Authorization") } == [nil, "Bearer synthetic-account", "Bearer synthetic-account"])
 
+    }
+
+    @Test("a Keychain failure after exchange revokes the delivered bearer and keeps failed cleanup pending")
+    func failedCredentialSave() async throws {
+        let (app, runtime) = model([
+            .init(status: 201, json: #"{"token":"synthetic-account","user":\#(user)}"#),
+            grantReply, .init(status: 204, json: ""),
+        ])
+        await app.launch()
+        let form = try #require(app.signIn)
+        form.email = ShellFixtures.madeUpEmail
+        form.password = ShellFixtures.madeUpPassword
+        enum StoreFailure: Error { case unavailable }
+        accountStore.failure.value = StoreFailure.unavailable
+        owner.script { $0.signOut = { _ in throw URLError(.cannotConnectToHost) } }
+        await form.submit()
+
+        #expect(app.phase == .signIn)
+        #expect(runtime.fakeHelper.starts.value.isEmpty)
+        #expect(owner.calls.map(\.operation) == [.signOutOwner])
+        #expect(localStore.token.value != nil)
+        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["POST", "POST", "DELETE"])
+
+        accountStore.failure.value = nil
+        let (next, _) = model([.failure(.notConnectedToInternet)])
+        await next.launch()
+        #expect(next.phase == .signIn)
+        #expect(localStore.token.value == nil)
+        #expect(owner.calls.map(\.operation) == [.signOutOwner, .signOutOwner])
+    }
+
+    @Test("cancelling either Keychain write after exchange still revokes both credentials", arguments: [false, true])
+    func cancelledAfterExchange(failLeaseWrite: Bool) async throws {
+        let (app, runtime) = model([
+            .init(status: 201, json: #"{"token":"synthetic-account","user":\#(user)}"#),
+            grantReply, .init(status: 204, json: ""),
+        ], credentialStore: failLeaseWrite ? nil : CancelOnSave(), leaseStore: failLeaseWrite ? CancelOnSave() : nil)
+        await app.launch()
+        let form = try #require(app.signIn)
+        form.email = ShellFixtures.madeUpEmail
+        form.password = ShellFixtures.madeUpPassword
+        owner.script { $0.signOut = { key in
+            try Task.checkCancellation()
+            return .completed(nil, key: key.value, command: .signOut)
+        } }
+        let submission = Task { await form.submit() }
+        await submission.value
+        #expect(submission.isCancelled)
+        #expect(accountStore.token.value == nil)
+        #expect(app.phase == .signIn)
+        #expect(runtime.fakeHelper.starts.value.isEmpty)
+        #expect(owner.calls.map(\.operation) == [.signOutOwner])
+        #expect(localStore.token.value == nil)
+        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["POST", "POST", "DELETE"])
     }
 
     @Test("relaunch validates the hosted session, restores the workspace, and locks when the account is disabled")

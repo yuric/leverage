@@ -56,9 +56,18 @@ module V1
           owner = User.first
           raise AccountMismatch, "This workspace belongs to a different account" if owner && owner.hosted_account_id != identity.id
 
+          if local_token
+            # Sign-out takes this same workspace lock. Check even repeated
+            # keys before the pipeline can return an earlier command receipt.
+            raise Unauthenticated unless owner
+
+            Leverage::WorkspaceLock.take(owner.workspace_id)
+            caller = Leverage::Tokens.find(local_token, kind: :owner)
+            raise Unauthenticated unless caller && caller.id == owner.id
+          end
           run_command(hosted_command(owner, key), caller_kind: "owner", caller_id: owner&.id, workspace_id: owner&.workspace_id,
             params: { "email_address" => identity.email, "hosted_account_id" => identity.id,
-              "local_token" => local_token, "expires_at" => expires_at })
+              "local_token" => local_token, "renewing_session_id" => caller&.record&.id, "expires_at" => expires_at })
         end
       rescue Leverage::HostedAccount::InvalidToken
         raise Unauthenticated

@@ -111,6 +111,10 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
         get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
         assert_response :unauthorized
         exchange(local: token)
+        assert_response :unauthorized
+        assert_equal renewed, Session.sole.expires_at
+        exchange
+        assert_response :ok
         replacement = response.parsed_body.dig("result", "session_token")
         refute_equal token, replacement
         post "/v1/owner/session/sign-out", headers: { "Authorization" => "Bearer #{replacement}", "Idempotency-Key" => SecureRandom.uuid }
@@ -118,6 +122,44 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
         get "/v1/owner/session", headers: { "Authorization" => "Bearer #{replacement}" }
         assert_response :unauthorized
       end
+    end
+  end
+
+  test "a late renewal cannot unlock a signed-out workspace or replace an unrelated local bearer" do
+    scenario = Scenario.new
+    scenario.owner.update!(hosted_account_id: ID)
+    helper_headers = { "Authorization" => "Bearer #{scenario.helper_token}" }
+    with_hosted do
+      exchange
+      token = response.parsed_body.dig("result", "session_token")
+      exchange(local: token, key: "renewal")
+      assert_response :ok
+      post "/v1/owner/session/sign-out", headers: { "Authorization" => "Bearer #{token}", "Idempotency-Key" => SecureRandom.uuid }
+      assert_response :ok
+      [ "renewal", "pending-renewal" ].each do |key|
+        exchange(local: token, key: key)
+        assert_response :unauthorized
+        assert_response_matches_contract
+        assert_empty Session.all
+      end
+      get "/v1/helper/next?wait=0", headers: helper_headers
+      assert_response :unauthorized
+
+      exchange
+      assert_response :ok
+      replacement = response.parsed_body.dig("result", "session_token")
+      refute_equal token, replacement
+      [ token, Leverage::Tokens.issue(:owner), "" ].each do |unrecognized|
+        exchange(local: unrecognized)
+        assert_response :unauthorized
+        assert Leverage::Tokens.find(replacement, kind: :owner)
+      end
+      get "/v1/helper/next?wait=0", headers: helper_headers
+      assert_response :unauthorized, "an exchange response alone cannot authorize background work"
+      get "/v1/owner/session", headers: { "Authorization" => "Bearer #{replacement}" }
+      assert_response :ok
+      get "/v1/helper/next?wait=0", headers: helper_headers
+      assert_response :ok
     end
   end
 
@@ -139,6 +181,10 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
       exchange
       token = response.parsed_body.dig("result", "session_token")
       deadline = Time.iso8601(response.parsed_body.dig("result", "expires_at"))
+      get "/v1/join", headers: agent_headers
+      assert_response :unauthorized, "a lost exchange response leaves workers locked"
+      get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
+      assert_response :ok
       travel_to(deadline - 10.seconds)
       get "/v1/join", headers: agent_headers
       assert_response :ok
@@ -149,7 +195,14 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
       post "/v1/seat/model", params: { model: "example" }, headers: agent_headers.merge("Idempotency-Key" => SecureRandom.uuid), as: :json
       assert_response :unauthorized
       exchange(local: token)
+      assert_response :unauthorized
+      exchange
+      assert_response :ok
       replacement = response.parsed_body.dig("result", "session_token")
+      get "/v1/helper/next?wait=0", headers: helper_headers
+      assert_response :unauthorized
+      get "/v1/owner/session", headers: { "Authorization" => "Bearer #{replacement}" }
+      assert_response :ok
       get "/v1/helper/next?wait=0", headers: helper_headers
       assert_response :ok
       assert_equal work.id, response.parsed_body.dig("request", "id")

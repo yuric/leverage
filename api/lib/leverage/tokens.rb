@@ -27,7 +27,9 @@ module Leverage
     def require_workspace!(workspace_id)
       return unless HostedAccount::HOSTED
 
-      active = Session.uncached { active_hosted_sessions.where(workspace_id: workspace_id).exists? }
+      # Issuance alone cannot start work. An authenticated owner request
+      # after the exchange proves the Mac actually received the bearer.
+      active = Session.uncached { active_hosted_sessions.where(workspace_id: workspace_id).where.not(last_used_at: nil).exists? }
       raise WorkspaceLocked unless active
     end
 

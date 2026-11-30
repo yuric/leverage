@@ -13,11 +13,10 @@ module Leverage
         # create_owner opens the first session the same way.
         def self.open_session(ctx, user)
           token = ctx.request.params["local_token"] if user.hosted_account_id
-          caller = Tokens.find(token, kind: :owner) if token
-          if caller && caller.id == user.id
+          if token
             # Regular online validation leaves in-flight reads on the same
             # local bearer. Only a fresh grant ever reaches this entry.
-            session = caller.record
+            session = Session.find_by!(id: ctx.request.params.fetch("renewing_session_id"), user_id: user.id)
             session.update!(expires_at: ctx.request.params.fetch("expires_at"))
           else
             # Replacing a lost bearer closes the orphaned session atomically.
