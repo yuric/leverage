@@ -2,6 +2,23 @@
 
 Product requirements · November 29, 2026 · Implementation in progress
 
+## Download-only beta
+
+The website offers the Mac installer when an individually tagged beta has been
+notarized, tested on a separate Apple Silicon Mac, published as a GitHub prerelease and verified by
+an anonymous download. Both Download beta buttons use that same asset.
+The beta site has no Sign up button. Hosted signup and the first-user
+invitation have separate release gates.
+
+### TODO before opening public signup
+
+- [ ] Confirm a monitored, private Leverage contact for support and privacy
+  requests. Test receipt and reply without requiring a GitHub account.
+- [ ] Confirm the hosted-service operator and approve its Terms and Privacy
+  pages. Verify both links from the production signup form.
+- [ ] Verify production email delivery and complete the same-account website
+  and Mac journeys before inviting a user to open a board.
+
 ## Outcome
 
 A first-time visitor goes to ageoflever.com, downloads Leverage in one click, creates one Leverage account, and opens their board on a supported Mac. They can start with signup or download. The first invitation contains the public website URL. Everything else the user needs must be reachable from there.

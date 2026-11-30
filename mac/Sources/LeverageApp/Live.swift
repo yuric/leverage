@@ -17,6 +17,7 @@ struct LiveSettings: Equatable, Sendable {
     static let fallbackImageTag = "local"
 
     var composeSource: URL
+    var buildID: String
     var imageTag: String
     var apiImageArchive: URL?
     var helperProgram: URL
@@ -28,6 +29,7 @@ struct LiveSettings: Equatable, Sendable {
     init(
         info: [String: Any], resources: URL, executable: URL, bundleURL: URL? = nil, apiImageArchive: URL? = nil
     ) {
+        buildID = info["LeverageBuildID"] as? String ?? ""
         self.bundleURL = bundleURL ?? executable.deletingLastPathComponent()
         composeSource = resources.appendingPathComponent("compose.yaml")
         self.apiImageArchive = apiImageArchive
@@ -125,6 +127,12 @@ enum Live {
         } catch {
             throw LiveError.unavailable("\(error)")
         }
+        #if LEVERAGE_PUBLIC_RELEASE
+        guard UUID(uuidString: settings.buildID)?.uuidString.lowercased() == settings.buildID,
+              settings.imageTag == "release-\(settings.buildID)-arm64" else {
+            throw LiveError.unavailable("The release build identifier and bundled image do not agree.")
+        }
+        #endif
         let log = appLog(environment: environment, home: home)
         let server = ServerSupervisor(configuration: .init(
             supportFolder: support,
@@ -138,17 +146,19 @@ enum Live {
         let helper = HelperSupervisor(configuration: .init(
             helperProgram: settings.helperProgram, supportFolder: support, environment: environment), log: log)
         #if LEVERAGE_PUBLIC_RELEASE
+        let releaseGate: ReleaseGate? = ReleaseGate(buildID: settings.buildID, folder: support.appendingPathComponent("server/release-status"))
         let accountKey = SupportFolder(environment: environment, home: home).isolationSuffix ?? "owner"
         let hostedAccount: HostedAccountAccess? = HostedAccountAccess(
             sessions: KeychainSessionStore(service: "com.ageoflever.accounts", account: accountKey),
             leases: KeychainSessionStore(service: "com.ageoflever.workspaces", account: accountKey))
         let sessions: any SessionStoring = MemorySessionStore()
         #else
+        let releaseGate: ReleaseGate? = nil
         let hostedAccount: HostedAccountAccess? = nil
         let sessions = SessionStores.make(environment: environment, home: home)
         #endif
         return LiveRuntime(
-            hostedAccount: hostedAccount, server: server, helper: helper, sessions: sessions,
+            releaseGate: releaseGate, hostedAccount: hostedAccount, server: server, helper: helper, sessions: sessions,
             notifier: UserNotifier.make(bundleURL: settings.bundleURL, environment: environment),
             inboxCursor: InboxCursorStore(folder: support), setupProgress: SetupProgressStore(folder: support),
             lock: lock)
@@ -179,6 +189,7 @@ enum Live {
 /// in the support folder, so it outlives the app (HM-29), and so is the
 /// owner's setup choice.
 private struct LiveRuntime: AppRuntime {
+    let releaseGate: ReleaseGate?
     let hostedAccount: HostedAccountAccess?
     let server: any ServerSupervising
     let helper: any HelperSupervising

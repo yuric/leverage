@@ -105,6 +105,7 @@ The run ends when the build is done or the owner stops it.
 
 ### In flight
 
+- The public Mac build checks the exact installed release and verifies a pre-upgrade backup before schema migration. The initial manifest has no candidate. The signed installer and site still need a rehearsal against the [release requirements](first-public-release.md).
 - The task-claim rules break the give-back loop, renew a task claim on a
   builder comment, remind the owner about work that stays Ready after expiry,
   and set a silence budget by connection type. The branch is

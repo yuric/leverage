@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="./handoff.css">
   <script type="module" src="./workflow.mjs"></script>
   <script type="module" src="./handoff.mjs"></script>
+  <script type="module" src="./beta-download.mjs"></script>
 </head>
 <body id="top">
   <a class="skip-link" href="#main">Skip to content</a>
@@ -25,7 +26,8 @@
         <a href="#handoffs">Handoff</a>
         <a href="#imaginarium">Imaginarium</a>
       </nav>
-      <a class="button button-glass github-link" href="https://github.com/yuric/leverage">GitHub</a>
+      <a class="button beta-download header-download" data-beta-download hidden>Download beta</a>
+      <a class="button button-glass github-link" data-beta-fallback href="https://github.com/yuric/leverage">GitHub</a>
     </div>
   </header>
 
@@ -90,6 +92,10 @@
               </div>
             </div>
           </div>
+        </div>
+        <div class="beta-install" data-beta-details hidden>
+          <p>Apple Silicon · Docker Desktop required. This installer beta stops at sign-in while the account service is offline. <a href="./help.html">Installation help</a></p>
+          <a class="button beta-download" data-beta-download hidden>Download beta</a>
         </div>
       </div>
     </section>

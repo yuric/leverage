@@ -10,6 +10,7 @@ once it makes its first release.
 
 ### Added
 
+- Public Mac builds check release status, offer an approved replacement for withdrawn builds, and verify a restorable backup before upgrading a workspace.
 - Rules now let you keep work from going back to the agent that gave it up
   and let a builder's progress comment keep its task claimed. Two optional
   rules remind you when a task stays Ready after the app takes it back and

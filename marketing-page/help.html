@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080b16">
+  <title>Install and recover Leverage · Age of Lever</title>
+  <link rel="icon" href="./assets/leverage.png" type="image/png">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./help.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="page-width header-inner">
+      <a class="wordmark" href="./"><img src="./assets/leverage.png" width="30" height="30" alt=""><span>Age of Lever</span></a>
+    </div>
+  </header>
+
+  <main id="main" class="help-content">
+    <h1>Install Leverage on your Mac</h1>
+    <p>You’ll need an Apple Silicon Mac, Docker Desktop, and an internet connection for the first setup. To check your chip, open the Apple menu and choose About This Mac.</p>
+    <ol>
+      <li><strong>Start Docker Desktop.</strong> If you need to install it, choose the Apple Silicon download in the <a href="https://docs.docker.com/desktop/setup/install/mac-install/">Docker Desktop installation guide</a>. Open Docker Desktop and complete its first-run setup.</li>
+      <li><strong>Install Leverage.</strong> When a beta is available, use Download beta on the <a href="./">Age of Lever home page</a>. Open the disk image in Finder, drag Leverage into Applications, then open it from Applications.</li>
+      <li><strong>Sign in.</strong> Opening a board requires an active Leverage account and a reachable account service. While hosted sign-in is offline, the installer beta stops at the sign-in screen.</li>
+    </ol>
+
+    <h2>If setup stops</h2>
+    <p><strong>Docker hasn’t started.</strong> Open Docker Desktop, wait for its engine to start, then choose Retry in Leverage.</p>
+    <p><strong>macOS blocks the app, or Leverage says an update is required.</strong> Quit Leverage and check the home page for a current release. Keep Gatekeeper enabled and keep your existing workspace and backups. If a current download is unavailable, wait for the replacement before reopening the workspace.</p>
+
+    <h2>Get help</h2>
+    <p>For installation problems, include the Leverage, macOS, and Docker Desktop versions and the exact message you saw. Omit email addresses, passwords, verification links, and board contents from public reports.</p>
+    <p><a href="https://github.com/yuric/leverage/issues">Report an installation problem</a> · <a href="https://github.com/yuric/leverage/security/advisories/new">Report a security issue privately</a></p>
+  </main>
+</body>
+</html>
