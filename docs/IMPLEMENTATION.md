@@ -96,15 +96,22 @@ The run ends when the build is done or the owner stops it.
   [#48](https://github.com/yuric/leverage/pull/48)
 - Task comments and inline answers implement FR-045 through FR-047.
   [#49](https://github.com/yuric/leverage/pull/49)
+- Automatic agent restarts, their Needs you item and roster presence
+  implement FR-048 through FR-050. With stand-in tools, the end-to-end
+  case timed out waiting for the first restart on the baseline. With the
+  change, the sweep restarted the agent three times, the item opened, and
+  replay, audit and the secret scan passed. See question 25.
+  [#50](https://github.com/yuric/leverage/pull/50)
 
 ### In flight
 
-- First public Mac release, branch `feat/first-public-mac-release`, [draft PR #47](https://github.com/yuric/leverage/pull/47). This
-  increment adds a hosted Leverage account service, browser and native
-  sessions, local workspace ownership, and Mac release staging. Production
-  deployment, delivery to an external inbox, notarization, offline
-  acceptance, and the first-user rehearsal remain open. See the
-  [release requirements](first-public-release.md).
+- Prevent hosted sign-in from locking out the owner, on
+  `fix/hosted-sign-in-lockouts`. This follows the
+  [review of the first public Mac release](https://github.com/yuric/leverage/pull/47#issuecomment-7270934362),
+  which merged in #47. The managing agent reviews and publishes the fix
+  from this branch. First-user rehearsal and the other release gates
+  remain open. The agent restart timer waits for hosted workspace access
+  to resume. See the [release requirements](first-public-release.md).
 
 - The app-run builder question fix follows [Clients](PRD.md#clients).
   The added Questions and approvals case exercises the routed question
@@ -113,14 +120,6 @@ The run ends when the build is done or the owner stops it.
   you item. With the fix the original builder reached Done on one
   claim, and replay and the secret scan passed. See question 23.
 - Task comments on `feat/task-comments` implement FR-045 through FR-047.
-- Automatic agent restarts, their Needs you item and truthful roster
-  presence are on `feat/restart-stopped-agents` (FR-048 through FR-050).
-  With stand-in tools, the end-to-end case timed out waiting for the
-  first restart on the baseline. With the change, the sweep restarted
-  the agent three times, the item opened, and replay, audit and the secret
-  scan passed. The branch is for the managing agent's review.
-  See question 25.
-
 - The fixes from the 2026-11-25 review of pull requests 34 to 44 and of
   the whole repository, made by Claude Code agents on six branches cut
   from `036087a` (engine, log audit, API hardening, Mac, documents, and
@@ -3035,6 +3034,67 @@ skeleton's pull request description, as rule AR-004 asks.
       deadlines in the isolated test database. The API tests cover every
       exact delay. **Alternative.** Wait the whole 21 minutes in the
       end-to-end run.
+
+26. **Hosted workspace access.**
+
+    - **Native session maximum age.** Give an active native session up
+      to 90 days from sign-in, with a 30-day idle deadline.
+      **Alternative.** Use 180 days to ask for the password less often.
+    - **Offline lease accounting.** The owner chose to let a valid lease
+      resume offline after a Docker reboot or upgrade. The Mac and device
+      API checkpoint independent budgets under
+      [FR-053](PRD.md#hosted-workspace-access). An abrupt restart during
+      normal checks can lose about one minute of uncheckpointed time.
+      Time while the system is stopped and the wall clock is held back
+      is unmeasurable. Rollback followed by slew can overcharge by up
+      to the total wall-clock corrections. Early expiry recovers with
+      online validation. If the sweep stalls and the VM reboots, time
+      with no lease check granted no workspace access and is outside
+      the checkpoint guarantee.
+    - **Recovery mail.** Use the client's address for request limits.
+      Coalesce mail of the same purpose for the same account during the
+      existing 15-minute window, while its link is usable.
+      **Alternative.** Send another message for every eligible client
+      request, which increases unwanted mail.
+    - **Account rejection.** Recognize the native session and grant
+      endpoints' current rejection replies. **Alternative.** Deploy a
+      new machine-readable code before changing the Mac app.
+    - **Recovery checks.** Retry online validation about once a minute
+      after lease expiry while the app has a saved native session.
+    - **Earlier-password waits.** Per account, ten wrong comparisons
+      start a one-minute wait. Further wrong comparisons raise the wait
+      to two, four, eight and at most fifteen minutes, with a count
+      capped at fourteen. A workspace has ten primary slots for distinct
+      accounts, each retained for 24 hours after its latest wrong proof.
+      Additional accounts share a comparison every one, two, four, eight,
+      or fifteen minutes, with a shared count capped at five. Each
+      failure count drops by one for each quiet hour when the next
+      failure is recorded. An eligible correct password links the
+      workspace. The shared wait can delay a new account with the correct
+      password when the pool is full. Primary accounts remain eligible
+      according to their own waits. A forward PostgreSQL clock step can
+      shorten waits. A backward step can restart the current wait.
+    - **Clients without a work deadline.** A resumed runner uses its
+      existing three-minute estimate until a heartbeat supplies the
+      deadline. MCP uses its activity window for work with no deadline.
+      Helper commands use their existing report attempt ceiling.
+      **Alternative.** Include server deadlines in continuation and
+      helper replies to give every send an exact limit.
+    - **Linking to the wrong hosted account.** Decide whether to offer a
+      proof-based transfer with a fresh sign-in to both accounts, a
+      support-assisted recovery with verified ownership, or recovery from
+      a pre-link backup into a separate installation. The binding remains
+      in effect after the first successful link. No transfer flow exists.
+    - **Distributed hosted password guessing.** The per-client-address
+      allowance leaves guesses against one account across many addresses
+      bounded by password strength. Decide whether to add account-level
+      detection with a challenge or alerts that cannot stop the owner from
+      signing in. The branch keeps the per-address limit.
+    - **Hosted proxy trust.** The per-address limit uses
+      `request.remote_ip` behind a proxy. The accounts service has no
+      explicit Rails `trusted_proxies` configuration. Decide which proxies
+      the service should trust and how to verify the client address at the
+      deployed edge. The branch keeps the current configuration.
 
 ## Waiting for the owner
 

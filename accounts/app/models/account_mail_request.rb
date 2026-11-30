@@ -4,7 +4,13 @@ class AccountMailRequest < ApplicationRecord
   belongs_to :user
 
   def self.enqueue(user, purpose)
-    insert_all([{ user_id: user.id, purpose: purpose, available_at: Time.current }], unique_by: [:user_id, :purpose])
+    transaction do
+      # A recent message is still usable while the account's link state is
+      # unchanged. Coalesce mail without refusing another client's request.
+      next unless RequestLimit.allowed?("mail/#{purpose}", "#{user.id}/#{user.link_state}", 1)
+
+      insert_all([{ user_id: user.id, purpose: purpose, available_at: Time.current }], unique_by: [:user_id, :purpose])
+    end
   end
 
   def self.deliver_next

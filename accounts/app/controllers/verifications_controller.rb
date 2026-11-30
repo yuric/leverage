@@ -8,7 +8,7 @@ class VerificationsController < ApplicationController
 
   def resend_email
     email = account_fields(:verification, :email_address)[:email_address]
-    return unless throttle("verification-resend", 5, email: email)
+    return unless throttle("verification-resend", 5)
     user = User.find_by(email_address: email)
     AccountMailRequest.enqueue(user, "verify") if user && !user.verified_at? && !user.disabled_at?
     notice("If your account is awaiting verification, you will receive an email.")

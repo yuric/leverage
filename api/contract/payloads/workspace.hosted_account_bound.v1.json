@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "workspace.hosted_account_bound v1",
+  "description": "The earlier local owner bound their existing workspace to their verified hosted account.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "user_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "hosted_account_id": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "user_id",
+    "hosted_account_id"
+  ],
+  "examples": [
+    {
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "hosted_account_id": "00000000-0000-4000-8000-000000000002"
+    }
+  ]
+}

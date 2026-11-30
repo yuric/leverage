@@ -41,20 +41,25 @@ module V1
         raise NotFound, "Hosted sign-in is unavailable" unless Leverage::HostedAccount::HOSTED
 
         no_store
-        checked_body("exchange_hosted_session")
+        body = checked_body("exchange_hosted_session")
         key = request.headers["Idempotency-Key"]
         grant = bearer_token
         local_token = request.headers["X-Leverage-Owner-Session"]
         raise Malformed, "Use a fresh idempotency key" unless Leverage::Idempotency.valid_key?(key)
-        raise Malformed, "Use a fresh idempotency key" if [ grant, local_token ].any? { |secret| secret.present? && key.include?(secret) }
+        raise Malformed, "Use a fresh idempotency key" if [ grant, local_token, body["local_password"] ].any? { |secret| secret.present? && key.include?(secret) }
 
         identity = Leverage::HostedAccount.redeem(grant)
-        expires_at = Time.current + Leverage::HostedAccount::SESSION_LIFETIME
 
-        User.transaction do
+        failure = User.transaction do
           Leverage::WorkspaceLock.take_setup
-          owner = User.first
-          raise AccountMismatch, "This workspace belongs to a different account" if owner && owner.hosted_account_id != identity.id
+          owners = User.limit(2).to_a
+          raise AccountMismatch, "This installation has multiple owners" if owners.size > 1
+
+          owner = owners.first
+          if owner
+            binding_failure = check_binding(owner, identity, body["local_password"])
+            next binding_failure if binding_failure
+          end
 
           if local_token
             # Sign-out takes this same workspace lock. Check even repeated
@@ -62,13 +67,18 @@ module V1
             raise Unauthenticated unless owner
 
             Leverage::WorkspaceLock.take(owner.workspace_id)
-            caller = Leverage::Tokens.find(local_token, kind: :owner)
+            caller = Leverage::Tokens.find(local_token, kind: :owner, owner_use: :renew)
             raise Unauthenticated unless caller && caller.id == owner.id
           end
           run_command(hosted_command(owner, key), caller_kind: "owner", caller_id: owner&.id, workspace_id: owner&.workspace_id,
-            params: { "email_address" => identity.email, "hosted_account_id" => identity.id,
-              "local_token" => local_token, "renewing_session_id" => caller&.record&.id, "expires_at" => expires_at })
+            hash_without: [ "local_password" ], params: { "email_address" => identity.email, "hosted_account_id" => identity.id,
+              "local_token" => local_token, "renewing_session_id" => caller&.record&.id, "lease" => Leverage::Tokens.new_hosted_lease })
+          nil
+        rescue Leverage::Tokens::ExpiredDeviceSession => error
+          error # Commit the expiry marker before refusing to renew this bearer.
         end
+        # A wrong proof also commits its retry state before returning a refusal.
+        raise failure if failure
       rescue Leverage::HostedAccount::InvalidToken
         raise Unauthenticated
       rescue Leverage::HostedAccount::Unavailable
@@ -85,6 +95,25 @@ module V1
       end
 
       private
+
+      def check_binding(owner, identity, password)
+        if owner.hosted_account_id
+          raise AccountMismatch, "This workspace belongs to a different account" unless owner.hosted_account_id == identity.id
+          return
+        end
+
+        return LocalPasswordRequired.new("Enter the earlier local password for this workspace") if password.to_s.empty?
+
+        Leverage::WorkspaceLock.take(owner.workspace_id)
+        now = Leverage::WorkspaceLock.clock
+        attempts = HostedAdoptionAttempt.for_proof(workspace_id: owner.workspace_id, hosted_account_id: identity.id, now: now)
+        retry_after = attempts.map { |attempt| attempt.retry_after(now) }.max
+        return LocalPasswordRateLimited.new(retry_after) if retry_after.positive?
+        return if owner.authenticate(password)
+
+        attempts.each { |attempt| attempt.record_failure!(now) }
+        LocalPasswordRequired.new("The earlier local password is incorrect")
+      end
 
       # On a retry, keep the original setup command name in the receipt.
       def hosted_command(owner, key)

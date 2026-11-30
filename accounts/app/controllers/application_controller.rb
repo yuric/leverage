@@ -47,10 +47,8 @@ class ApplicationController < ActionController::Base
     end
   end
 
-  def throttle(scope, maximum, email: nil)
-    allowed = RequestLimit.allowed?(scope, request.remote_ip, maximum)
-    allowed &&= RequestLimit.allowed?("#{scope}/email", email.strip.downcase, maximum) if email.is_a?(String) && email.present?
-    return true if allowed
+  def throttle(scope, maximum, &attempt)
+    return true if RequestLimit.allowed?(scope, request.remote_ip, maximum, &attempt)
 
     response.set_header("Retry-After", RequestLimit::WINDOW.to_i.to_s)
     problem("Too many requests. Try again in 15 minutes.", :too_many_requests)

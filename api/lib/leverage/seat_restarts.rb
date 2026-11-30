@@ -16,6 +16,8 @@ module Leverage
     module_function
 
     def sweep(ctx)
+      return unless Tokens.workspace_accessible?(ctx.workspace.id)
+
       seats = Seat.where(workspace_id: ctx.workspace.id, removed_at: nil)
       seats.where(run_state: "stopped", run_stop_reason: "error", enabled: true, wanted_running: true, paused: false)
         .where("run_restart_due_at <= ?", ctx.effective_at).order(:run_restart_due_at, :id).each { |seat| due(ctx, seat) }

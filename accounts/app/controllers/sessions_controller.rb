@@ -4,9 +4,13 @@ class SessionsController < ApplicationController
 
   def create
     input = account_fields(:session, :email_address, :password)
-    return unless throttle("sign-in", 10, email: input[:email_address])
     kind = native_request? ? "native" : "browser"
-    user, token = UserSession.sign_in(input[:email_address], input[:password], kind)
+    user = token = nil
+    allowed = throttle("sign-in/failures", 10) do
+      user, token = UserSession.sign_in(input[:email_address], input[:password], kind)
+      user.present?
+    end
+    return unless allowed
     return problem("Check your email and password, and verify your email before signing in.", :unauthorized) unless user
 
     if native_request?
@@ -21,8 +25,9 @@ class SessionsController < ApplicationController
 
   def show
     return redirect_to account_path unless native_request?
-    return problem("Sign in to Leverage again.", :unauthorized) unless current_session
-    render json: { user: current_session.user.public_identity }
+    validated_session = current_session&.renew_native
+    return problem("Sign in to Leverage again.", :unauthorized) unless validated_session
+    render json: { user: validated_session.user.public_identity }
   end
 
   def destroy

@@ -13,6 +13,10 @@ struct ToolResponse: Sendable {
     let status: Int
     let body: JSONValue
 
+    var isWorkspaceLocked: Bool {
+        status == 423 && body["error"]?["code"]?.stringValue == TransportErrorCode.workspaceLocked.rawValue
+    }
+
     var refusalCode: RefusalCode? {
         let value = body["refusal"]?["code"] ?? (status == 409 ? body["code"] : nil)
         return value?.stringValue.flatMap(RefusalCode.init(rawValue:))

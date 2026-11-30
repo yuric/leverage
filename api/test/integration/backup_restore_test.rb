@@ -4,6 +4,7 @@ require "tmpdir"
 require_relative "../support/trace_runner"
 require_relative "../support/walk"
 require_relative "../support/old_step_tracker"
+require_relative "../support/hosted_grant_stub"
 
 # The restore (milestone 3 plan §2.5, HB-5, HB-6; PRD L921 "a restore
 # passes the replay test"). Trace 09's log (milestone 2's commands) is
@@ -21,6 +22,7 @@ require_relative "../support/old_step_tracker"
 # the test checks trace 09's after its setup itself.
 class BackupRestoreTest < CommittingTestCase
   include OldStepTracker
+  include HostedGrantStub
 
   B = Leverage::Backup
   T = Leverage::Transitions
@@ -191,23 +193,31 @@ class BackupRestoreTest < CommittingTestCase
   end
 
   # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
-  NEWEST_MIGRATION = "20261129210000".freeze
+  NEWEST_MIGRATION = "20261130000300".freeze
+  LEASE_BUDGET_MIGRATION = "20261130000200".freeze
+  ADOPTION_ATTEMPTS_MIGRATION = "20261130000100".freeze
+  HOSTED_LEASE_MIGRATION = "20261130000000".freeze
+  HOSTED_BINDING_MIGRATION = "20261129210000".freeze
   AGENT_RESTART_MIGRATION = "20261129000100".freeze
   COMMENTS_MIGRATION = "20261129000000".freeze
   STEP_REPAIR_MIGRATION = "20261125190000".freeze
   IMAGINARIUM_SOURCE_MIGRATION = "20261125000100".freeze
   BEFORE_NEWEST_MIGRATION = <<~SQL.freeze
+    DROP TABLE hosted_adoption_attempts;
+    ALTER TABLE sessions DROP COLUMN lease_boot_id, DROP COLUMN lease_remaining_us,
+      DROP COLUMN lease_wall_at, DROP COLUMN lease_elapsed_us, DROP COLUMN lease_expired_at;
+    ALTER TABLE sessions DROP COLUMN expires_at;
+    ALTER TABLE users DROP COLUMN hosted_account_id;
     DROP INDEX one_open_agent_restart_item;
     ALTER TABLE seats DROP COLUMN run_restart_attempts, DROP COLUMN run_restart_due_at,
       DROP COLUMN run_restart_request_id, DROP COLUMN run_started_at;
     DROP TABLE comments;
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
-    ALTER TABLE users DROP COLUMN hosted_account_id;
-    ALTER TABLE sessions DROP COLUMN expires_at;
     DELETE FROM schema_migrations WHERE version IN
-      ('#{NEWEST_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}', '#{STEP_REPAIR_MIGRATION}',
-       '#{IMAGINARIUM_SOURCE_MIGRATION}');
+      ('#{NEWEST_MIGRATION}', '#{LEASE_BUDGET_MIGRATION}', '#{ADOPTION_ATTEMPTS_MIGRATION}', '#{HOSTED_LEASE_MIGRATION}',
+       '#{HOSTED_BINDING_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}',
+       '#{STEP_REPAIR_MIGRATION}', '#{IMAGINARIUM_SOURCE_MIGRATION}');
   SQL
 
   def migration_versions
@@ -220,10 +230,20 @@ class BackupRestoreTest < CommittingTestCase
   test "a dump made before the newest migration is migrated in the staging database and passes the replay test" do
     assert_equal NEWEST_MIGRATION, migration_versions.max, "name the newest migration here, and how to take it back"
     assert_equal STEP_REPAIR_MIGRATION, Leverage::StepRepair::MIGRATION
-    walk = Walk.new(seed: 606).run
-    walked = events_of(walk.workspace_id)
-    run = B.run!(folder: @folder, keep: 14)
-    earlier = dump_changed_by(File.join(@folder, run.file_name), BEFORE_NEWEST_MIGRATION)
+    # The shared test database may contain many unrelated owners from other
+    # committing tests. Build the historical install in its own database.
+    source = "#{@scratch}_source"
+    out, status = Open3.capture2e(tool_env, "createdb", *tool_args, "--maintenance-db=postgres", source)
+    assert status.success?, out
+    out, status = Open3.capture2e(tool_env, "psql", *tool_args, "--dbname", source, "--quiet", "--set",
+      "ON_ERROR_STOP=1", "--file", Rails.root.join("db/structure.sql").to_s)
+    assert status.success?, out
+    walk, walked, path = on_database(source) do
+      built = Walk.new(seed: 606).run
+      run = B.run!(folder: @folder, keep: 14)
+      [ built, events_of(built.workspace_id), File.join(@folder, run.file_name) ]
+    end
+    earlier = dump_changed_by(path, BEFORE_NEWEST_MIGRATION)
     listed, = Open3.capture2e(tool_env, "pg_restore", "--schema-only", "--table=tasks", "--file=-", earlier)
     refute_includes listed, "imaginarium_entry_id", "the earlier dump has no such column"
 
@@ -232,7 +252,9 @@ class BackupRestoreTest < CommittingTestCase
     assert_match(/workspace #{walk.workspace_id}: #{walked.size} events, replay ok, audit ok/, out)
     on_database(@scratch) do
       assert_includes migration_versions, NEWEST_MIGRATION
-      assert_includes migration_versions, COMMENTS_MIGRATION
+      assert_includes migration_versions, LEASE_BUDGET_MIGRATION
+      assert_includes migration_versions, HOSTED_BINDING_MIGRATION
+      assert_includes migration_versions, AGENT_RESTART_MIGRATION
       assert_includes ActiveRecord::Base.lease_connection.columns("seats").map(&:name), "run_restart_attempts"
       assert_includes migration_versions, STEP_REPAIR_MIGRATION
       assert_includes migration_versions, COMMENTS_MIGRATION
@@ -243,9 +265,24 @@ class BackupRestoreTest < CommittingTestCase
       assert_equal without_xact_id(walked), without_xact_id(events_of(walk.workspace_id))
       assert privilege?("tasks", "UPDATE"), "the grants follow the migrations"
       refute privilege?("events", "UPDATE")
+      identity = { id: SecureRandom.uuid, email_address: "verified@example.test", email_verified: true }
+      with_hosted(identity: identity) do
+        http = ActionDispatch::Integration::Session.new(Rails.application)
+        http.post "/v1/owner/hosted_session", params: { local_password: Scenario::PASSWORD }, headers: {
+          "Authorization" => "Bearer lwg_#{SecureRandom.urlsafe_base64(32, false)}", "Idempotency-Key" => SecureRandom.uuid
+        }, as: :json
+        assert_equal 200, http.response.status, http.response.body
+        assert_equal walk.workspace_id, User.sole.workspace_id
+        assert_equal identity[:id], User.sole.hosted_account_id
+        assert_equal "workspace.hosted_account_bound", Event.order(:seq).last.type
+        assert_empty Leverage::Replay.diff(walk.workspace_id)
+        assert_empty Leverage::LogAudit.call(walk.workspace_id)
+      end
     end
     assert_equal @original, ActiveRecord::Base.connection_db_config, "the restore gives the connection back"
-    assert_empty Leverage::Replay.diff(walk.workspace_id), "this database's own models read its columns as before"
+    on_database(source) do
+      assert_empty Leverage::Replay.diff(walk.workspace_id), "the source database's own models read its columns as before"
+    end
   end
 
   # This version's code cannot replay a log whose schema it has never

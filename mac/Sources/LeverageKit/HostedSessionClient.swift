@@ -5,6 +5,8 @@ import FoundationNetworking
 
 public enum HostedSessionError: Error, Equatable, Sendable {
     case rejected, grantRejected, onlineRequired, wrongOwner, rateLimited, unavailable, invalidResponse
+    case localPasswordRequired, deviceSessionExpired
+    case localPasswordRateLimited(retryAfter: Int?)
 }
 
 /// The account service assigns the stable ID. Emails may change.
@@ -52,7 +54,7 @@ public struct HostedSessionClient: Sendable {
         struct Response: Decodable { let user: HostedUser }
         let data = try await request("GET", token: token, status: 200)
         let user = try JSONDecoder().decode(Response.self, from: data).user
-        guard user.emailVerified else { throw HostedSessionError.rejected }
+        guard user.emailVerified else { throw HostedSessionError.invalidResponse }
         return user
     }
 
@@ -62,22 +64,23 @@ public struct HostedSessionClient: Sendable {
 
     /// Each exchange mints a single-use grant. A retry must mint a new one, even when the
     /// workspace response was lost. Only the fixed account origin receives the reusable bearer.
-    public func exchange(_ token: String, at workspace: URL, renewing: String? = nil) async throws -> OwnerSession {
-        guard workspace.scheme == "http", workspace.host == "127.0.0.1", let port = workspace.port,
-              WorkspacePort.range.contains(port), workspace.user == nil, workspace.password == nil,
-              workspace.path.isEmpty || workspace.path == "/", workspace.query == nil, workspace.fragment == nil
-        else { throw HostedSessionError.invalidResponse }
+    public func exchange(
+        _ token: String, at workspace: URL, renewing: String? = nil, localPassword: String? = nil
+    ) async throws -> OwnerSession {
+        let url = try workspaceURL(workspace, operation: .exchangeHostedSession)
         do {
-            return try await exchangeOnce(token, at: workspace, renewing: renewing)
+            return try await exchangeOnce(token, at: url, renewing: renewing, localPassword: localPassword)
         } catch let error as URLError where HTTPTransport.isTransient(error) {
             try Task.checkCancellation()
         } catch HostedSessionError.grantRejected {
             try Task.checkCancellation()
         }
-        return try await exchangeOnce(token, at: workspace, renewing: renewing)
+        return try await exchangeOnce(token, at: url, renewing: renewing, localPassword: localPassword)
     }
 
-    private func exchangeOnce(_ token: String, at workspace: URL, renewing: String?) async throws -> OwnerSession {
+    private func exchangeOnce(
+        _ token: String, at url: URL, renewing: String?, localPassword: String?
+    ) async throws -> OwnerSession {
         struct GrantResponse: Decodable { let grant: String }
         let grantsURL = accountEndpoint.deletingLastPathComponent().appending(path: "workspace_grants")
         let issued = try await request("POST", token: token, status: 201, url: grantsURL, body: Data("{}".utf8))
@@ -86,13 +89,21 @@ public struct HostedSessionClient: Sendable {
               grant.utf8.dropFirst(4).allSatisfy(Self.isBase64URL) else { throw HostedSessionError.invalidResponse }
 
         let key = IdempotencyKey()
-        let path = String(ContractOperation.exchangeHostedSession.path.dropFirst())
-        let data = try await request("POST", token: grant, status: 200, url: workspace.appending(path: path), key: key, renewing: renewing)
+        let body = try localPassword.map { try JSONEncoder().encode(["local_password": $0]) }
+        let data = try await request("POST", token: grant, status: 200, url: url, key: key, renewing: renewing, body: body)
         let result = try LeverageJSON.decoder().decode(CommandOutcome<OwnerSessionAnswer>.self, from: data)
         guard result.key == key.value, result.command == .createOwner || result.command == .signIn,
               case .shown(let owner) = try result.completedResult(), !owner.sessionToken.isEmpty
         else { throw HostedSessionError.invalidResponse }
         return owner
+    }
+
+    private func workspaceURL(_ workspace: URL, operation: ContractOperation) throws -> URL {
+        guard workspace.scheme == "http", workspace.host == "127.0.0.1", let port = workspace.port,
+              WorkspacePort.range.contains(port), workspace.user == nil, workspace.password == nil,
+              workspace.path.isEmpty || workspace.path == "/", workspace.query == nil, workspace.fragment == nil
+        else { throw HostedSessionError.invalidResponse }
+        return workspace.appending(path: String(operation.path.dropFirst()))
     }
 
     private static func isBase64URL(_ byte: UInt8) -> Bool {
@@ -103,6 +114,7 @@ public struct HostedSessionClient: Sendable {
         _ method: String, token: String? = nil, status: Int, url: URL? = nil,
         key: IdempotencyKey? = nil, renewing: String? = nil, body: Data? = nil
     ) async throws -> Data {
+        struct AccountProblem: Decodable { let error: String }
         var request = URLRequest(url: url ?? accountEndpoint, timeoutInterval: HTTPTransport.requestTimeout)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -117,10 +129,34 @@ public struct HostedSessionClient: Sendable {
         }
         let (data, response) = try await session.data(for: request, delegate: NoAccountRedirects.shared)
         guard let http = response as? HTTPURLResponse else { throw HostedSessionError.invalidResponse }
+        if key != nil, let error = try? LeverageJSON.decoder().decode(TransportError.self, from: data),
+           error.status == http.statusCode {
+            switch error.code {
+            case .localPasswordRequired: throw HostedSessionError.localPasswordRequired
+            case .localPasswordRateLimited:
+                let seconds = http.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init)
+                throw HostedSessionError.localPasswordRateLimited(retryAfter: seconds.flatMap { $0 > 0 ? $0 : nil })
+            case .deviceSessionExpired where renewing != nil: throw HostedSessionError.deviceSessionExpired
+            default: break
+            }
+        }
         switch http.statusCode {
         case status: return data
         case 401 where key != nil: throw HostedSessionError.grantRejected
-        case 401: throw HostedSessionError.rejected
+        case 401:
+            // The deployed accounts endpoints use distinct JSON errors. A proxy may
+            // also emit a JSON 401, so only the selected endpoint's refusal ends access.
+            let rejection: String
+            switch (method, url == nil) {
+            case ("POST", true): rejection = "Check your email and password, and verify your email before signing in."
+            case ("POST", false): rejection = "A valid Leverage credential is required."
+            default: rejection = "Sign in to Leverage again."
+            }
+            guard http.mimeType == "application/json", let problem = try? JSONDecoder().decode(AccountProblem.self, from: data),
+                  problem.error == rejection else {
+                throw HostedSessionError.invalidResponse
+            }
+            throw HostedSessionError.rejected
         case 403 where key != nil: throw HostedSessionError.wrongOwner
         case 429: throw HostedSessionError.rateLimited
         case 500...599: throw HostedSessionError.unavailable

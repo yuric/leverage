@@ -104,6 +104,47 @@ struct ToolCallerTests {
         #expect(await fake.requests.isEmpty)
     }
 
+    @Test func workspaceLockDuringSubmitRetriesTheSameRequest() async throws {
+        let fake = RecordingTransport([claim(taskID), workspaceLocked, completed()])
+        let caller = ToolCaller(transport: fake.send)
+        let claim = try #require(catalog.tool(named: "claim_next_task"))
+        let submit = try #require(catalog.tool(named: "submit_task"))
+        _ = await caller.call(claim, arguments: [:])
+
+        let reply = await caller.call(submit, arguments: ["id": .string(taskID)])
+        #expect(!reply.isError)
+        let sends = await fake.requests.filter { $0.operation == .submitTask }
+        try #require(sends.count == 2)
+        #expect(sends[0] == sends[1])
+        #expect(sends[0].key == reply.key)
+    }
+
+    @Test func anExpiredWorkLeaseBoundsItsRetryButDoesNotBlockIdlePolling() async throws {
+        let due = LeverageJSON.string(from: Date().addingTimeInterval(-1))
+        let held = completed(.object([
+            "task": .object(["id": .string(taskID)]),
+            "lease": .object(["lease_due_at": .string(due)]),
+        ]))
+        let fake = RecordingTransport([held, workspaceLocked, workspaceLocked, nextItem(.none)])
+        let caller = ToolCaller(transport: fake.send)
+        let claim = try #require(catalog.tool(named: "claim_next_task"))
+        let submit = try #require(catalog.tool(named: "submit_task"))
+        let next = try #require(catalog.tool(named: "get_next"))
+        _ = await caller.call(claim, arguments: [:])
+
+        let verdict = await caller.call(submit, arguments: ["id": .string(taskID)])
+        #expect(verdict.response?.status == 423)
+        let poll = await caller.call(next, arguments: [:])
+        #expect(poll.response?.status == 200)
+        #expect(await fake.requests.map(\.operation) == [.claimNextTask, .submitTask, .getNext, .getNext])
+    }
+
+    private var workspaceLocked: ToolResponse {
+        ToolResponse(status: 423, body: .object([
+            "error": .object(["code": .string("workspace_locked"), "message": .string("Workspace locked")])
+        ]))
+    }
+
     @Test func propagatesRefusalWithItsCodeAndKey() async throws {
         let fake = RecordingTransport([refused(.notHolder)])
         let caller = ToolCaller(transport: fake.send)

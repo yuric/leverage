@@ -17,6 +17,8 @@ struct HeldWork {
     }
 
     private(set) var item: Item?
+    private var leaseDeadline: Duration?
+    private var job: (id: String, deadline: Duration)?
     private var startedCriteria: Set<String> = []
     private var startedActions: Set<String> = []
     private var actionStates: [String: ActionState]?
@@ -41,18 +43,27 @@ struct HeldWork {
         settledKeys.insert(key.value)
     }
 
+    func deadline(for request: ToolRequest) -> Duration? {
+        let original = request.path["key"].flatMap { pending[$0] } ?? request
+        if original.operation == .submitJobResult, let job, original.path["id"] == job.id {
+            return job.deadline
+        }
+        guard let item, Self.work(for: original) == item else { return nil }
+        return leaseDeadline
+    }
+
     static func tracksCommand(_ request: ToolRequest) -> Bool {
         request.operation.method == .post &&
             (work(for: request) != nil || request.operation == .claimNextTask || request.operation == .claimNextReview)
     }
 
-    mutating func observe(_ request: ToolRequest, response: ToolResponse) {
+    mutating func observe(_ request: ToolRequest, response: ToolResponse, at now: Duration = .zero) {
         if request.operation == .getCommand {
             guard response.status == 200, let key = request.path["key"],
                   response.body["outcome"]?.stringValue != OutcomeKind.pending.rawValue,
                   let original = pending.removeValue(forKey: key) else { return }
             settledKeys.insert(key)
-            settle(original, response: response)
+            settle(original, response: response, at: now)
             return
         }
 
@@ -71,10 +82,10 @@ struct HeldWork {
                 break
             }
         }
-        settle(request, response: response)
+        settle(request, response: response, at: now)
     }
 
-    private mutating func settle(_ request: ToolRequest, response: ToolResponse) {
+    private mutating func settle(_ request: ToolRequest, response: ToolResponse, at now: Duration) {
         let target = Self.work(for: request)
         if let code = response.refusalCode, target == item {
             // A work call can refuse the action or question without ending its lease.
@@ -94,10 +105,23 @@ struct HeldWork {
         case .claimNextTask:
             guard let id = Self.id(response.body["result"]?["task"]?["id"]) else { return }
             hold(.task(id))
+            recordDeadline(response.body["result"]?["lease"], at: now)
             readBriefing(response.body["result"]?["briefing"])
         case .claimNextReview:
             guard let id = Self.id(response.body["result"]?["review"]?["id"]) else { return }
             hold(.review(id))
+            recordDeadline(response.body["result"]?["lease"], at: now)
+        case .claimNextJob:
+            guard let id = Self.id(response.body["result"]?["job_id"]),
+                  let due = response.body["result"]?["run_due_at"]?.stringValue.flatMap(LeverageJSON.date(from:))
+            else { return }
+            job = (id, now + .seconds(due.timeIntervalSinceNow))
+        case .submitJobResult:
+            if job?.id == request.path["id"] { job = nil }
+        case .heartbeatTask, .heartbeatReview:
+            guard let target else { return }
+            hold(target)
+            recordDeadline(response.body["result"], at: now)
         case .submitTask, .releaseTask, .giveVerdict, .releaseReview:
             if target == item { hold(nil) }
         default:
@@ -152,9 +176,15 @@ struct HeldWork {
         }
     }
 
+    private mutating func recordDeadline(_ lease: JSONValue?, at now: Duration) {
+        guard let due = lease?["lease_due_at"]?.stringValue.flatMap(LeverageJSON.date(from:)) else { return }
+        leaseDeadline = now + .seconds(due.timeIntervalSinceNow)
+    }
+
     private mutating func hold(_ next: Item?, fresh: Bool = false) {
         guard fresh || item != next else { return }
         item = next
+        leaseDeadline = nil
         startedCriteria.removeAll()
         startedActions.removeAll()
         actionStates = nil

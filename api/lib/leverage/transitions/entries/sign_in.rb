@@ -6,27 +6,25 @@ module Leverage
       # the password, outside the pipeline, so a wrong one is 401 and stores
       # no commands row; the password is not in the request's params. The
       # session's token is returned once, in once, and only its digest is
-      # kept. No event: sign-in changes nothing in the log (IF-17).
+      # kept. Only adoption of a local installation writes a binding event.
       class SignIn < Entry
         # Opens a session for user at ctx.at and sets the entry's result and
         # once: OwnerSession, split into its token-free part and its token.
         # create_owner opens the first session the same way.
         def self.open_session(ctx, user)
-          token = ctx.request.params["local_token"] if user.hosted_account_id
+          lease = ctx.request.params.fetch("lease", {})
+          token = ctx.request.params["local_token"]
           if token
             # Regular online validation leaves in-flight reads on the same
             # local bearer. Only a fresh grant ever reaches this entry.
             session = Session.find_by!(id: ctx.request.params.fetch("renewing_session_id"), user_id: user.id)
-            session.update!(expires_at: ctx.request.params.fetch("expires_at"))
+            session.update!(lease)
           else
             # Replacing a lost bearer closes the orphaned session atomically.
-            if user.hosted_account_id
-              Session.where(user_id: user.id).delete_all
-              expires_at = ctx.request.params.fetch("expires_at")
-            end
+            Session.where(user_id: user.id).delete_all if lease.present?
             token = Tokens.issue(:owner)
             session = Session.create!(workspace_id: user.workspace_id, user_id: user.id, token_hash: Tokens.digest(token),
-              expires_at: expires_at, created_at: ctx.at, updated_at: ctx.at)
+              created_at: ctx.at, updated_at: ctx.at, **lease)
           end
           result = { "user_id" => user.id, "created_at" => session.created_at.utc.iso8601(6) }
           result["expires_at"] = session.expires_at.utc.iso8601(6) if session.expires_at
@@ -44,6 +42,11 @@ module Leverage
 
         def perform(ctx)
           if ctx.request.params["hosted_account_id"]
+            if @user.hosted_account_id.nil?
+              @user.hosted_account_id = ctx.request.params.fetch("hosted_account_id")
+              HostedAdoptionAttempt.where(workspace_id: ctx.workspace.id).delete_all
+              ctx.emit("workspace.hosted_account_bound", payload: { user_id: @user.id, hosted_account_id: @user.hosted_account_id })
+            end
             @user.email_address = ctx.request.params.fetch("email_address")
             @user.save! if @user.changed?
           end

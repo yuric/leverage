@@ -98,7 +98,8 @@ class StateTableSignInTest < ActiveSupport::TestCase
       kase.events
     end
     assert_equal expected, written, "#{kase.command} writes exactly the row's events: #{kase.events.inspect}"
-    assert_empty kase.conditional_events
+    expected_conditional = kase.command == "sign_in" ? [ { "event" => "workspace.hosted_account_bound", "when" => "adopts_local_owner" } ] : []
+    assert_equal expected_conditional, kase.conditional_events
     receipt = Command.find_by!(key: request.key, command: kase.command)
     assert_equal outcome.outcome.to_s, receipt.outcome
     if kase.command == "issue_landing_prompt"

@@ -347,6 +347,20 @@ CREATE TABLE public.holds (
 
 
 --
+-- Name: hosted_adoption_attempts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hosted_adoption_attempts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    hosted_account_id uuid,
+    failures integer NOT NULL,
+    last_failed_at timestamp with time zone NOT NULL,
+    overflow boolean DEFAULT false NOT NULL
+);
+
+
+--
 -- Name: inbox_items; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -643,7 +657,12 @@ CREATE TABLE public.sessions (
     last_used_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    expires_at timestamp with time zone
+    expires_at timestamp with time zone,
+    lease_boot_id uuid,
+    lease_remaining_us bigint,
+    lease_wall_at timestamp with time zone,
+    lease_elapsed_us bigint,
+    lease_expired_at timestamp with time zone
 );
 
 
@@ -884,6 +903,14 @@ ALTER TABLE ONLY public.holds
 
 
 --
+-- Name: hosted_adoption_attempts hosted_adoption_attempts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hosted_adoption_attempts
+    ADD CONSTRAINT hosted_adoption_attempts_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: inbox_items inbox_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1025,6 +1052,13 @@ ALTER TABLE ONLY public.users
 
 ALTER TABLE ONLY public.workspaces
     ADD CONSTRAINT workspaces_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: idx_on_workspace_id_hosted_account_id_7fed8e52cb; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_on_workspace_id_hosted_account_id_7fed8e52cb ON public.hosted_adoption_attempts USING btree (workspace_id, hosted_account_id);
 
 
 --
@@ -1354,6 +1388,13 @@ CREATE INDEX index_holds_on_workspace_id ON public.holds USING btree (workspace_
 --
 
 CREATE INDEX index_holds_open_on_task_id ON public.holds USING btree (task_id) WHERE (closed_at IS NULL);
+
+
+--
+-- Name: index_hosted_adoption_overflow_on_workspace; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_hosted_adoption_overflow_on_workspace ON public.hosted_adoption_attempts USING btree (workspace_id) WHERE (hosted_account_id IS NULL);
 
 
 --
@@ -2357,6 +2398,14 @@ ALTER TABLE ONLY public.commands
 
 
 --
+-- Name: hosted_adoption_attempts fk_rails_dc766c3813; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hosted_adoption_attempts
+    ADD CONSTRAINT fk_rails_dc766c3813 FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id);
+
+
+--
 -- Name: jobs fk_rails_dc9d08c350; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2499,6 +2548,10 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261130000300'),
+('20261130000200'),
+('20261130000100'),
+('20261130000000'),
 ('20261129210000'),
 ('20261129000100'),
 ('20261129000000'),

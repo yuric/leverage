@@ -138,6 +138,9 @@ struct InterruptionReporter: Sendable {
                 // Completed, or pending (taken and still running): accepted.
                 return .accepted
             } catch {
+                // HelperClient already waited through its lock retry window.
+                // A temporary lock is no reason to replace this report.
+                if (error as? TransportError)?.code == .workspaceLocked { return .unsent }
                 guard RequestLoop.isWorthSendingAgain(error) else { return .answered(Self.code(of: error)) }
                 if Task.isCancelled || attempt == RequestLoop.reportAttempts { return .unsent }
                 try? await Task.sleep(for: pause)

@@ -283,7 +283,7 @@ The log is one table that the server appends to. No row is ever updated or delet
 | Jobs | `job.queued`, `job.claimed`, `job.finished`, `job.timed_out`, `job.requeued`, `job.withdrawn` |
 | Money | `cost.reported` (from a seat's report, a review verdict or a job result), `project.budget_changed` |
 | Projects and seats | `project.created`, `project.paused`, `project.resumed`, `brief.changed`, `seat.connected`, `seat.paused`, `seat.resumed`, `seat.changed`, `seat.removed`, `seat.run_restart_queued`, `seat.run_restart_exhausted`, `seat.run_restart_reset` |
-| Workspace | `workspace.settings_changed`, `content.deleted` |
+| Workspace | `workspace.settings_changed`, `content.deleted`, `workspace.hosted_account_bound` |
 | Needs you | `inbox.opened`, `inbox.resolved` |
 | Credentials | `credential.added`, `credential.verified`, `credential.signed_out` (also written when a sign-out is found during a run), `credential.renamed`, `credential.removed`, `credential.order_changed`, `credential.limit_reached`, `credential.switched`. The id of the credential that did the work is also carried in `task.claimed`, `review.started` and `job.claimed`. |
 
@@ -600,7 +600,11 @@ Every seat has three permissions, Work on tasks, Deliver tasks and Create tasks,
 - **Eligibility.** A seat can claim when it is enabled, its role may build, its permissions allow the claim (Work on tasks, and for a task also Deliver tasks), it holds no task, review or provisional claim, no approved action is waiting for it, it meets the task's minimum strength rank, the project is running, and the task has no hold and no pending transition. While the budget rule is on, the project must also be under budget. A seat the app runs is eligible only if one of its candidates is available (see Handoff). The same applies to review claims and job claims, except that the task's hold does not stop a job claim: a hold opened while a transition is pending leaves its checks running (see Pending transitions). A General seat claims nothing while it holds a job, and never claims a task it has reviewed, so that it stays free to review that task again, unless no other seat that is not paused could build that task. Escalation reads only the standing part of this test, paused or not: enabled, may build (its role, and Work on tasks and Deliver tasks), the strength rank, and has not reviewed the task.
 - **Leases.** The lease length is a workspace setting, 60 minutes by default. A heartbeat renews it.
 - **Pending answers.** A call that meets a model-checked gate answers `202 pending`. The seat learns the outcome from `GET /v1/commands/{key}` or from `GET /v1/next`.
-- **Specific refusals.** Refusals name their cause: `not_holder`, `not_eligible`, `forbidden` (wrong role, a permission the seat does not have, a job result or an Add task from a disabled seat, or a call that a seat the app runs may not make, for a call other than a claim), `invalid_state` (the command is not allowed in the task's current state), `briefing_not_acknowledged`, `briefing_changed`, `criteria_incomplete` (submit before every builder criterion has passed with evidence), `blocked_by_rule` (with the rule and the reason), `pending`, `on_hold`, `lease_expired`, `task_cancelled`, `credential_in_use` (removing a credential that a seat uses or that open work records), `duplicate_name` (a credential name already used within its provider and kind), `add_task_limit` (an agent's Add task meets one of its limits). When several causes apply, the first in this order is returned: `lease_expired`, `task_cancelled`, `not_holder`, `forbidden`, `invalid_state`, `pending`, `on_hold`, `briefing_not_acknowledged`, `briefing_changed`, `criteria_incomplete`, `blocked_by_rule`, `credential_in_use`, `duplicate_name`, `add_task_limit`. `not_eligible` applies to claims only. `credential_in_use` and `duplicate_name` are owner refusals and apply to owner commands only. A held task answers `on_hold`, whatever the hold's reason. Transport codes (not found, a key reused with a different body) are defined in the interface schema.
+- **Specific refusals.** Refusals name their cause: `not_holder`, `not_eligible`, `forbidden` (wrong role, a permission the seat does not have, a job result or an Add task from a disabled seat, or a call that a seat the app runs may not make, for a call other than a claim), `invalid_state` (the command is not allowed in the task's current state), `briefing_not_acknowledged`, `briefing_changed`, `criteria_incomplete` (submit before every builder criterion has passed with evidence), `blocked_by_rule` (with the rule and the reason), `pending`, `on_hold`, `lease_expired`, `task_cancelled`, `credential_in_use` (removing a credential that a seat uses or that open work records), `duplicate_name` (a credential name already used within its provider and kind), `add_task_limit` (an agent's Add task meets one of its limits), `workspace_locked` (the hosted workspace is temporarily unavailable). When several causes apply, the first in this order is returned: `lease_expired`, `task_cancelled`, `not_holder`, `forbidden`, `invalid_state`, `pending`, `on_hold`, `briefing_not_acknowledged`, `briefing_changed`, `criteria_incomplete`, `blocked_by_rule`, `credential_in_use`, `duplicate_name`, `add_task_limit`. `not_eligible` applies to claims only. `credential_in_use` and `duplicate_name` are owner refusals and apply to owner commands only. A held task answers `on_hold`, whatever the hold's reason. Transport codes (not found, a key reused with a different body) are defined in the interface schema.
+
+| Hosted workspace refusal | Client behavior |
+| --- | --- |
+| `423 workspace_locked` | Wait and retry the same request. For a command, keep the original idempotency key. Use the existing deadline for held work and the client's wait limit for other calls. The API has not run the refused request. A command accepted before the lock retains its outcome. |
 
 ### Clients
 
@@ -765,7 +769,7 @@ When no candidate is available:
 
 | ID | Requirement |
 | --- | --- |
-| FR-048 | When a seat the app runs stops with `error`, the timer sweep queues up to three automatic starts using the normal credential and work placement. The delays are 1, 5 and 15 minutes from the preceding failure. A failed automatic launch counts as a failure. The seat must be wanted running, enabled, unpaused and still in the roster. The timer waits while the seat's task has a credential hold. The hold's close uses the usual Handoff path. A requested stop, a limit and a sign-out keep their usual behavior. An error already recorded when an installation upgrades gets its first delay from the upgrade. The count resets immediately when Leverage records completed work from the same seat’s current run, as defined below, or when the owner chooses Start. |
+| FR-048 | When a seat the app runs stops with `error`, the timer sweep queues up to three automatic starts using the normal credential and work placement. The delays are 1, 5 and 15 minutes from the preceding failure. A failed automatic launch counts as a failure. The seat must be wanted running, enabled, unpaused and still in the roster. The timer waits while the seat's task has a credential hold. The hold's close uses the usual Handoff path. A hosted workspace lock preserves the restart count and deadline until access resumes. A requested stop, a limit and a sign-out keep their usual behavior. An error already recorded when an installation upgrades gets its first delay from the upgrade. The count resets immediately when Leverage records completed work from the same seat’s current run, as defined below, or when the owner chooses Start. |
 | FR-049 | If the third automatic start also fails, one Needs you item opens for the seat and automatic retries stop. The item names the agent, explains that it stopped repeatedly, and uses the standard macOS notification. Start requests another run and closes the item. Open Agents shows the roster and leaves the item open. The other closing paths are in Needs you choices. |
 | FR-050 | The roster shows “Not connected yet” for a seat that connects on its own and has never polled. It shows “Not connected” and the last-seen time once its last poll is 90 seconds old. Its connected copy applies only inside the same presence window the server uses. A seat the app runs that stopped with an error says it stopped and Leverage will start it again while it is due for retry, or that it needs the owner once the item is open. |
 
@@ -933,6 +937,27 @@ The Imaginarium is a gallery of ready-made prompts for pictures, websites, small
 | FR-040 | After the save, the sheet shows where the task went and offers See it on the board, filtered to its project, or Keep browsing. Retrying or pressing twice reuses the key for each command and creates one task. |
 | FR-041 | Each gallery task stores the catalog entry id and version and has an Imaginarium badge on the board. The event log records the entry id. The version and prompt text are stored on the task. |
 
+## Hosted workspace access
+
+The [first public release requirements](first-public-release.md#one-leverage-account)
+describe the hosted account, offline access and recovery.
+
+| ID | Requirement |
+| --- | --- |
+| FR-051 | One client cannot use up another client's allowance to register, sign in, reset a password or resend verification. Bound password guessing and mail delivery while keeping recovery responses independent of whether the address has an account. |
+| FR-052 | On an existing local workspace, the owner uses their earlier local password with a verified Leverage account to link it once. Keep the workspace data and record the link in the log with identifiers only. Persist escalating waits for wrong local passwords per presenting hosted account and use a shared wait for additional accounts when the workspace’s retry pool is full. Tell the presenting account when it can try again. Development password sign-in remains available in development builds. |
+| FR-053 | Preserve offline access for up to seven days after verified online validation for the bound account. The Mac and device API budget that time independently and enforce the original wall expiry. A valid lease survives clock rollback, sleep and restart, including a Docker VM reboot, and upgrades from an earlier session use the remaining wall expiry capped at seven days. A forward clock step can spend the allowance early. Expiry persists after a clock correction. A fresh verified grant for the bound account restores access, and the owner can sign in online without signing out first. |
+| FR-054 | Active native sessions renew within a fixed maximum age. Device sign-out ends the named session even when the clocks disagree. |
+
+Lease accounting spends the greatest of zero, the wall-time advance and the
+elapsed-time advance on the same boot. Time while the system is stopped and
+the wall clock is held back is unmeasurable. An abrupt restart can lose about
+one minute of uncheckpointed time during normal checks. Rollback followed
+by clock slew can spend extra budget bounded by the total wall-clock
+corrections. Online validation restores access after early expiry.
+If the sweep stalls and the VM reboots, time with no lease check granted no
+workspace access and is outside the checkpoint guarantee.
+
 ## Data model
 
 These tables are part of the shared contract, which is listed in full under Build order. The database is PostgreSQL, in the server's containers. It holds no provider login and no API token: provider logins stay inside the providers' own tools and API tokens in the macOS Keychain.
@@ -941,6 +966,7 @@ These tables are part of the shared contract, which is listed in full under Buil
 | --- | --- | --- |
 | `workspaces` | One row per owner | Workspace settings: lease length, check timeouts, maximum rounds, re-run limit, recovery time ceiling, the Imaginarium project |
 | `users` | The owner's sign-in | Workspace, sign-in identity |
+| `hosted_adoption_attempts` | Earlier local password retry state per account and for the shared overflow pool | Workspace, optional presenting hosted account ID, overflow flag, failure count and last failure time |
 | `projects` | Projects | Name, goal, budget, spent, paused |
 | `brief_entries` | Each project's rules, decisions and lessons | Project, kind, text, author |
 | `seats` | Agents | Name, provider, model and effort (picked from the model catalog by the owner, or reported by a seat that connects on its own), role (builder, reviewer, planner, orchestrator or general), permissions (work, deliver, create), strength rank, credential (set for a seat the app runs, empty for a seat that connects on its own), enabled, paused, token hash, last polled, run state, wanted running, stop reason, automatic restart count, restart due time, and when the current app-run seat token was issued |
@@ -986,6 +1012,8 @@ Replaying the log into empty tables must reproduce exactly these columns:
 - `criteria`: state. `reviews`: verdict. `actions`: state.
 - `holds`: the open set with reasons.
 - `comments`: id, task, author kind, author seat id and creation time for comments on tasks with retained content.
+- An adopted owner's hosted account ID, as recorded by
+  `workspace.hosted_account_bound`.
 - `rule_checks`: result, and override (who and when; the reason is text and outside the replay). `rules`: enabled and current version.
 - `projects`: paused and spent.
 - `seats`: automatic restart count. `inbox_items`: the restart items and
@@ -1030,7 +1058,7 @@ The Rules tab has four sections: Rules, Skills, Roles and Analytics. Later: the 
 | Atomicity | A command commits its state change, events, steps and rule check rows together, or changes nothing. |
 | Ordering | Events are ordered per workspace in commit order. A reader that follows `seq` never misses a committed event. |
 | Idempotency | Repeating a mutating call with the same key writes nothing new and returns the command's current outcome. Keys are kept for at least 7 days. |
-| Clocks | Every duration comes from the database clock. Timer events carry their due time, and no step has a negative duration. |
+| Clocks | Work durations come from the database clock. Timer events carry their due time, and no step has a negative duration. For the separate access deadline, see [Hosted workspace access](#hosted-workspace-access). |
 | Timers | Due timers are applied before any command on the same task. A sweep triggers the rest, including workspace-scoped timers such as the orchestrator-offline detector, at least every 30 seconds and records each run. |
 | Speed | App-run checks add at most 50 ms to a transition at the 95th percentile; measured at 1.1 ms with 50 active seats and the shipped app-checked rules on ("Every task needs specific details" off) in the Rule checks milestone, on 2026-11-20. Writing events and steps adds at most 20 ms at the 95th percentile; measured at 4.7 ms with 50 active seats on 2026-11-19. |
 | No silent waiting | If the orchestrator is offline, the owner sees one Needs you item within 120 seconds, and waiting checks queue again on their own when it returns. The Mac app sends a macOS notification when work stops and needs the owner, which is each time a Needs you item opens. |
