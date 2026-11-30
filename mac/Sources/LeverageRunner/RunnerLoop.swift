@@ -245,7 +245,7 @@ final class RunnerLoop: @unchecked Sendable {
             return try await FinishingFlow(context: context).continueTask(id) != .released
         case .answer where role.actsAs(.builder):
             // NextItem names only the question. Use the task this runner
-            // is holding; a fresh runner never asks a question of its own.
+            // is holding. Its blocking question waits inside BuilderFlow.
             guard let questionID = item.id.flatMap(UUID.init(uuidString:)),
                   case .task(let taskID) = context.state.held else { return false }
             let api = context.api

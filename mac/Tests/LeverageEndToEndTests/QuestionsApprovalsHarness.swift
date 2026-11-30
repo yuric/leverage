@@ -13,6 +13,8 @@ struct QuestionsApprovalsScenario: Encodable {
     var actionGateFile: String?
     var questionAnswers: [String]?
     var checkReasonFromFile: String?
+    var builderRequiredAnswer: String?
+    var builderCannotReason: String?
 }
 
 final class QuestionsApprovalsWorld {

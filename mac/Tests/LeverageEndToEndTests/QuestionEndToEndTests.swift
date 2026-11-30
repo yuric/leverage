@@ -155,6 +155,79 @@ struct QuestionEndToEndTests {
         }
     }
 
+    @Test func testManagedBuilderAsksAndResumes() async throws {
+        try await withQuestionsApprovalsWorld("managed-builder-question", configure: { world in
+            .init(questionAnswers: ["PASS_ON"], builderRequiredAnswer: world.marker("answer"),
+                  builderCannotReason: "Which sample should I use for \(world.marker("question"))?")
+        }) { world in
+            let builder = try await world.managedBuilder()
+            let task = try await world.addTask(title: "Use the owner's sample").task
+            let opened = try await world.follower.wait(
+                for: "the managed builder's question in Needs you", deadline: Patience.seconds(120),
+                failing: { $0.taskID == task && [.taskReleased, .taskCancelled].contains($0.type) }
+            ) {
+                $0.taskID == task && $0.type == .inboxOpened && $0.payload["kind"]?.stringValue == "question_passed_on"
+            }
+
+            let page = try await world.owner.task(id: task)
+            let question = try #require(page.questions.only)
+            let criterion = try #require(page.criteria.filter { $0.kind == .build }.only?.id)
+            let asked = try #require(page.events.filter { $0.type == .questionAsked }.only)
+            let commandID = try #require(asked.commandID)
+            let askKey = try #require(IdempotencyKey(commandID))
+            #expect(question.askingSeatID == builder)
+            #expect(question.blocking)
+            #expect(question.outcome == .passedOn)
+            let expectedReason = question.text == "Which sample should I use for \(world.marker("question"))?"
+            #expect(expectedReason, "the tool's reason became the question")
+
+            let card = try #require(try await world.owner.board().tasks.first { $0.task.id == task })
+            #expect(card.blocked)
+            #expect(card.task.holderSeatID == builder)
+            #expect(card.task.leaseDueAt == nil)
+            #expect(card.task.leaseTimeLeftWhilePaused != nil)
+            let hold = try #require(page.holds.only)
+            #expect(hold.reason == .ownerQuestion)
+            #expect(hold.closedAt == nil)
+            let inbox = try await world.owner.listInbox(afterSeq: nil, wait: nil)
+            let item = try #require(inbox.items.filter { $0.aboutID == task }.only)
+            #expect(item.id == opened.subjectID)
+            #expect(item.kind == .questionPassedOn)
+            #expect(item.questionID == question.id)
+            #expect(item.holdID == hold.id)
+            #expect(item.choices == [.answer])
+
+            let answerKey = IdempotencyKey()
+            _ = try await world.owner.answerQuestion(
+                questionID: question.id, AnswerQuestionRequest(answer: world.marker("answer")),
+                key: answerKey).completedResult()
+            _ = try await world.waitForDone(task)
+
+            let done = try await world.owner.task(id: task)
+            let job = try verifyQuestionJob(
+                done.events, question: question.id, askKey: askKey, orchestrator: world.orchestrator)
+            try questionsApprovalsOrder(done.events, [
+                .type(.taskClaimed) { $0.actorID == builder },
+                .type(.criterionStarted) { $0.subjectID == criterion && $0.actorID == builder },
+                .type(.questionAsked) { $0.subjectID == question.id && $0.actorID == builder }
+            ])
+            try questionsApprovalsOrder(done.events, after: job.seq, [
+                .type(.holdOpened) { $0.subjectID == hold.id && $0.commandID == job.commandID },
+                .type(.inboxOpened) { $0.subjectID == item.id && $0.commandID == job.commandID },
+                .type(.questionAnswered) {
+                    $0.subjectID == question.id && $0.actorKind == .owner && $0.commandID == answerKey.value
+                },
+                .type(.holdClosed) { $0.subjectID == hold.id && $0.commandID == answerKey.value },
+                .type(.inboxResolved) { $0.subjectID == item.id && $0.commandID == answerKey.value },
+                .type(.criterionPassed) { $0.subjectID == criterion && $0.actorID == builder },
+                .type(.taskDone)
+            ])
+            #expect(done.events.filter { $0.type == .taskClaimed }.count == 1)
+            #expect(done.events.filter { $0.type == .questionAsked }.count == 1)
+            #expect(!done.events.contains { $0.type == .taskReleased })
+        }
+    }
+
     private func askBlockingQuestion(
         _ task: UUID, builder: AgentClient, world: QuestionsApprovalsWorld
     ) async throws -> (UUID, IdempotencyKey, AskQuestionRequest) {

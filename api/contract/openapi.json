@@ -8844,6 +8844,14 @@
             "type": "string",
             "minLength": 1
           },
+          "builder_questions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Questions the runner asked on the current builder lease, by criterion UUID or the key rework. The runner's ask command key takes the form runner-question-<criterion UUID or rework>-<UUID nonce>. Omitted when empty and from reviewer briefings. Outside the briefing hash."
+          },
           "versions": {
             "$ref": "#/components/schemas/BriefingVersions"
           },

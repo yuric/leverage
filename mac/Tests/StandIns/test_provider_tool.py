@@ -269,6 +269,22 @@ class Prompts(StandInTestCase):
         _, answer = self.claude_prompt("criterion 1 LEVERAGE-EVIDENCE", self.sign_in_claude())
         self.assertTrue(answer["result"].startswith("LEVERAGE-CANNOT:"))
 
+    def test_a_builder_that_needs_an_answer_builds_once_the_prompt_contains_it(self):
+        reason = "Which sample should I use?"
+        reply = "Use the third sample."
+        self.write_scenario({"builder_cannot_reason": reason, "builder_required_answer": reply})
+        env = self.sign_in_claude()
+        prompt = "Work on criterion 2. End with LEVERAGE-EVIDENCE: <where>."
+        _, answer = self.claude_prompt(prompt, env)
+        self.assertEqual(answer["result"], f"LEVERAGE-CANNOT: {reason}")
+        path = os.path.join(self.work, "criterion-2.txt")
+        self.assertFalse(os.path.exists(path))
+        _, answer = self.claude_prompt(f"{prompt}\n{reply}", env)
+        self.assertEqual(answer["result"], f"LEVERAGE-CANNOT: {reason}")
+        _, answer = self.claude_prompt(f"{prompt}\n> {reply}", env)
+        self.assertTrue(answer["result"].startswith("LEVERAGE-EVIDENCE: criterion-2.txt"))
+        self.assertTrue(os.path.exists(path))
+
     def test_reviews_follow_the_scenario_round_by_round(self):
         self.write_scenario({"reviews": [{"fail": [2], "notes": "Criterion 2 is missing."},
                                          {"fail": []}]})
