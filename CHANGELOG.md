@@ -10,6 +10,9 @@ once it makes its first release.
 
 ### Added
 
+- Release packaging for an Apple Silicon disk image with the matching local
+  API image bundled, and an anonymous check of the promoted download.
+
 - `scripts/check_home_paths.py` fails CI when a tracked file names a real
   user's home folder. The eval results check also looks for home paths
   and for more provider key shapes.

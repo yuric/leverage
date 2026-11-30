@@ -1,0 +1,65 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Leverage public OAuth clients in the approved production directory.
+
+Parameters:
+  UserPoolId:
+    Type: String
+    AllowedPattern: '[a-z0-9-]+_[A-Za-z0-9]+'
+    Description: Permanent ID of the existing managed login user pool in this Region.
+
+Resources:
+  WebClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPoolId
+      ClientName: Leverage web
+      GenerateSecret: false
+      SupportedIdentityProviders: [COGNITO]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email]
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      ReadAttributes: [email, email_verified]
+      WriteAttributes: [email]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      CallbackURLs: ['https://ageoflever.com/auth/callback.html']
+      LogoutURLs: ['https://ageoflever.com/']
+
+  MacClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPoolId
+      ClientName: Leverage Mac
+      GenerateSecret: false
+      SupportedIdentityProviders: [COGNITO]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email]
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      ReadAttributes: [email, email_verified]
+      WriteAttributes: [email]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      CallbackURLs: ['com.ageoflever.leverage://auth/callback']
+      LogoutURLs: ['com.ageoflever.leverage://auth/logout']
+
+  WebBranding:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Properties:
+      UserPoolId: !Ref UserPoolId
+      ClientId: !Ref WebClient
+      UseCognitoProvidedValues: true
+
+  MacBranding:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Properties:
+      UserPoolId: !Ref UserPoolId
+      ClientId: !Ref MacClient
+      UseCognitoProvidedValues: true
+
+Outputs:
+  WebClientId:
+    Value: !Ref WebClient
+  MacClientId:
+    Value: !Ref MacClient

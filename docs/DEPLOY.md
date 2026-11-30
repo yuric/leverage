@@ -69,6 +69,35 @@ does this). It is meant to be moved anywhere and opened from Finder; so
 far it has been opened only by `scripts/smoke_app.sh`, with a Finder-like
 environment.
 
+## Shared account infrastructure
+
+The [identity templates and operator instructions](../infra/identity/README.md)
+configure a single Cognito directory for the web and Mac. The public clients
+and their registered return URLs must agree with the website and the
+signed app before account signup can go live.
+
+## Packaging a Mac release
+
+Use a clean checkout and an Apple Silicon build Mac with Docker Desktop,
+Xcode and a Developer ID Application identity. Set
+`LEVERAGE_SIGNING_IDENTITY` to the identity name or fingerprint. For a
+private rehearsal build, run `scripts/build_mac_release.sh --local-candidate`.
+Its filename identifies it as unnotarized.
+
+For distribution, set `LEVERAGE_NOTARY_PROFILE` to a working Apple
+notarization Keychain profile, then run `scripts/build_mac_release.sh`.
+Keep credentials in the Keychain. Record the final stapled DMG's SHA-256.
+The [release requirements](first-public-release.md) specify the draft
+rehearsal, identity checks and order for enabling public entry points.
+Upload the exact approved bytes as `Leverage-macOS-arm64.dmg`. After
+promoting Latest, run the following with the tag and SHA-256 recorded
+during the rehearsal. The command checks the file anonymously and fails
+if the public data or asset identity differs.
+
+```sh
+scripts/verify_public_mac_download.sh "$release_tag" "$rehearsed_sha256"
+```
+
 ## The first run
 
 Before you add a login, read what the providers' terms say. A login runs
