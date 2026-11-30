@@ -1,0 +1,9 @@
+<h1>Choose a new password</h1>
+<p>Resetting your password signs out your existing Leverage sessions.</p>
+<%= form_with url: password_reset_complete_path, scope: :password_reset do |form| %>
+  <%= form.hidden_field :token, value: @token %>
+  <%= form.label :password, "New password (at least 12 characters)" %>
+  <%= form.password_field :password, required: true, minlength: 12, autocomplete: "new-password" %>
+  <%= form.submit "Save password" %>
+<% end %>
+<%= render "shared/links" %>

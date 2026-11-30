@@ -32,6 +32,7 @@ module V1
       def look
         ActiveRecord::Base.uncached do
           helper = ::Helper.find_by(id: current_helper.id)
+          Leverage::Tokens.require_workspace!(current_caller.workspace_id)
           raise Unauthenticated unless helper && helper.token_hash == current_helper.token_hash
 
           found = Leverage::Reads::HelperNext.call(helper.workspace_id)

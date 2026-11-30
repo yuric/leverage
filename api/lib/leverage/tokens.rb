@@ -16,7 +16,28 @@ module Leverage
     # or the Helper.
     Caller = Data.define(:kind, :id, :workspace_id, :record)
 
+    class WorkspaceLocked < StandardError
+      def initialize = super("Sign in to unlock this workspace")
+    end
+
     module_function
+
+    # A public workspace stays available to its existing seats and helper
+    # while its owner's local lease is valid. This never extends the lease.
+    def require_workspace!(workspace_id)
+      return unless HostedAccount::HOSTED
+
+      # Issuance alone cannot start work. An authenticated owner request
+      # after the exchange proves the Mac actually received the bearer.
+      active = Session.uncached { active_hosted_sessions.where(workspace_id: workspace_id).where.not(last_used_at: nil).exists? }
+      raise WorkspaceLocked unless active
+    end
+
+    def active_hosted_sessions
+      now = Time.current
+      Session.where("expires_at > :now AND expires_at <= :latest AND (last_used_at IS NULL OR last_used_at <= :ahead)",
+        now: now, latest: now + HostedAccount::SESSION_LIFETIME, ahead: now + 1.second)
+    end
 
     # A new token of the kind. Nothing about it is kept but its digest.
     def issue(kind)
@@ -52,8 +73,12 @@ module Leverage
         helper = Helper.find_by(token_hash: hash)
         helper && Caller.new(kind: "helper", id: helper.id, workspace_id: helper.workspace_id, record: helper)
       when :owner
-        session = Session.find_by(token_hash: hash)
-        session && Caller.new(kind: "owner", id: session.user_id, workspace_id: session.workspace_id, record: session)
+        valid = active_hosted_sessions
+        valid = valid.or(Session.where(expires_at: nil)) unless HostedAccount::HOSTED
+        session = valid.find_by(token_hash: hash)
+        return unless session
+
+        Caller.new(kind: "owner", id: session.user_id, workspace_id: session.workspace_id, record: session)
       end
     end
   end

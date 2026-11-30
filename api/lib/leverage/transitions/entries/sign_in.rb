@@ -12,10 +12,25 @@ module Leverage
         # once: OwnerSession, split into its token-free part and its token.
         # create_owner opens the first session the same way.
         def self.open_session(ctx, user)
-          token = Tokens.issue(:owner)
-          session = Session.create!(workspace_id: user.workspace_id, user_id: user.id, token_hash: Tokens.digest(token),
-            created_at: ctx.at, updated_at: ctx.at)
-          [ { "user_id" => user.id, "created_at" => session.created_at.utc.iso8601(6) }, { "session_token" => token } ]
+          token = ctx.request.params["local_token"] if user.hosted_account_id
+          if token
+            # Regular online validation leaves in-flight reads on the same
+            # local bearer. Only a fresh grant ever reaches this entry.
+            session = Session.find_by!(id: ctx.request.params.fetch("renewing_session_id"), user_id: user.id)
+            session.update!(expires_at: ctx.request.params.fetch("expires_at"))
+          else
+            # Replacing a lost bearer closes the orphaned session atomically.
+            if user.hosted_account_id
+              Session.where(user_id: user.id).delete_all
+              expires_at = ctx.request.params.fetch("expires_at")
+            end
+            token = Tokens.issue(:owner)
+            session = Session.create!(workspace_id: user.workspace_id, user_id: user.id, token_hash: Tokens.digest(token),
+              expires_at: expires_at, created_at: ctx.at, updated_at: ctx.at)
+          end
+          result = { "user_id" => user.id, "created_at" => session.created_at.utc.iso8601(6) }
+          result["expires_at"] = session.expires_at.utc.iso8601(6) if session.expires_at
+          [ result, { "session_token" => token } ]
         end
 
         def load(ctx)
@@ -28,6 +43,10 @@ module Leverage
         end
 
         def perform(ctx)
+          if ctx.request.params["hosted_account_id"]
+            @user.email_address = ctx.request.params.fetch("email_address")
+            @user.save! if @user.changed?
+          end
           @result, @once = self.class.open_session(ctx, @user)
         end
       end

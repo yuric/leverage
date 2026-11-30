@@ -1,0 +1,11 @@
+<h1>Create your Leverage account</h1>
+<p>Use this account on the web and in Leverage for Mac. We use your email to verify your account and help you recover access.</p>
+<%= form_with url: registration_path, scope: :registration do |form| %>
+  <%= form.label :email_address, "Email address" %>
+  <%= form.email_field :email_address, required: true, maxlength: 254, autocomplete: "username" %>
+  <%= form.label :password, "Password (at least 12 characters)" %>
+  <%= form.password_field :password, required: true, minlength: 12, autocomplete: "new-password" %>
+  <%= form.submit "Create account" %>
+<% end %>
+<p><a href="https://ageoflever.com/privacy.html">Privacy</a> · <a href="https://ageoflever.com/terms.html">Terms</a></p>
+<%= render "shared/links" %>

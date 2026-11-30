@@ -29,6 +29,7 @@ module Leverage
 
       def call(workspace_id, after_seq: 0, wait: 0)
         items = LongPoll.wait(wait) do
+          yield if block_given?
           # Uncached: the request's query cache would answer every look
           # after the first with the first look's rows.
           page = ActiveRecord::Base.uncached { open_after(workspace_id, after_seq) }

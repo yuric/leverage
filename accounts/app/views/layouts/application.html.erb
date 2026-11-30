@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= content_for(:title) || "Leverage account" %></title>
+  <link rel="stylesheet" href="/account.css">
+</head>
+<body>
+  <header><a href="https://ageoflever.com/">Leverage</a></header>
+  <main>
+    <% if flash[:notice] %><p role="status"><%= flash[:notice] %></p><% end %>
+    <%= yield %>
+  </main>
+</body>
+</html>

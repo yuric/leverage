@@ -155,7 +155,8 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   end
 
   test "every served operation that changes something has a case, and the one exception is IN-9's" do
-    assert_equal HttpCalls.mutating.sort, (CASES.keys + [ SIGN_OUT ]).sort
+    # HostedOwnerSessionTest covers first sign-in and its repeated key in release mode.
+    assert_equal HttpCalls.mutating.sort, (CASES.keys + [ SIGN_OUT, "exchange_hosted_session" ]).sort
     assert_equal CASES.keys.sort, CASES.keys.uniq.sort
     MORE_CASES.each_value { |operation, _| assert_includes CASES.keys, operation }
   end

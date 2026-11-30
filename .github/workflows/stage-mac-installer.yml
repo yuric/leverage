@@ -1,0 +1,81 @@
+name: Stage signed Mac installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Version tag on the checked main commit
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: leverage-sign-mac
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'yuric/leverage' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tag, source version and checks
+        env:
+          TAG: ${{ inputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^[[:space:]]*VERSION = "\([^"]*\)"[[:space:]]*$/\1/p' api/config/application.rb)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$TAG" == "v$version" ]]
+          [[ "$(git rev-parse --verify "refs/tags/$TAG^{commit}")" == "$GITHUB_SHA" ]]
+          for workflow in ci.yml docs.yml; do
+            result=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
+              -f event=push -f branch=main -f head_sha="$GITHUB_SHA" -f per_page=1 \
+              --jq '.workflow_runs[0].conclusion')
+            [[ "$result" == success ]]
+          done
+
+  sign:
+    needs: check
+    runs-on: [self-hosted, macOS, ARM64, leverage-release]
+    environment: leverage-mac-release
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Sign and notarize the installer
+        env:
+          LEVERAGE_SIGNING_IDENTITY: ${{ vars.LEVERAGE_SIGNING_IDENTITY }}
+          LEVERAGE_CERT_P12_BASE64: ${{ secrets.LEVERAGE_CERT_P12_BASE64 }}
+          LEVERAGE_CERT_PASSWORD: ${{ secrets.LEVERAGE_CERT_PASSWORD }}
+          LEVERAGE_NOTARY_APPLE_ID: ${{ secrets.LEVERAGE_NOTARY_APPLE_ID }}
+          LEVERAGE_NOTARY_TEAM_ID: ${{ secrets.LEVERAGE_NOTARY_TEAM_ID }}
+          LEVERAGE_NOTARY_PASSWORD: ${{ secrets.LEVERAGE_NOTARY_PASSWORD }}
+        run: scripts/build_mac_release_ci.sh
+      - name: Stage the rehearsable bytes
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/leverage-artifacts/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cd "$RUNNER_TEMP/leverage-artifacts/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cp "$GITHUB_WORKSPACE/dist/Leverage-${TAG#v}-macOS-arm64.dmg" Leverage-macOS-arm64.dmg
+          shasum -a 256 Leverage-macOS-arm64.dmg > SHA256SUMS
+      - name: Create the private draft for rehearsal
+        env:
+          TAG: ${{ inputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/leverage-artifacts/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Leverage $TAG" --notes "Installer staged for the first-user rehearsal." \
+            Leverage-macOS-arm64.dmg SHA256SUMS

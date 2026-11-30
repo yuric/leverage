@@ -16,6 +16,7 @@ struct ServerSupervisorTests {
         dockerStartTimeout: Duration = .seconds(10),
         healthTimeout: Duration = .seconds(10),
         mcpProgram: URL? = nil,
+        apiImageArchive: URL? = nil,
         log: Log = Log(component: "test", write: { _ in }),
         healthy: @escaping @Sendable (URL) async -> Bool
     ) -> ServerSupervisor {
@@ -24,7 +25,7 @@ struct ServerSupervisorTests {
             dockerFolders: [fake.binFolder],
             home: fake.home,
             composeSource: fake.composeSource,
-            imageTag: "0.1.0-made-up", mcpProgram: mcpProgram)
+            imageTag: "0.1.0-made-up", mcpProgram: mcpProgram, apiImageArchive: apiImageArchive)
         configuration.openProgram = fake.openProgram.path
         configuration.dockerStartTimeout = dockerStartTimeout
         configuration.healthTimeout = healthTimeout
@@ -106,6 +107,61 @@ struct ServerSupervisorTests {
         #expect(image.arguments == ["image", "inspect", "--format", "{{.Id}}", "leverage-api:0.1.0-made-up"])
         #expect(!fake.dockerCalls().contains { $0.arguments.first == "compose" })
         #expect(fake.openCalls().isEmpty)
+    }
+
+    @Test("a missing image is loaded from the release bundle and inspected again before compose")
+    func installedFromBundle() async throws {
+        let fake = try FakeDocker()
+        fake.set("engine-running")
+        let archive = fake.root.appendingPathComponent("bundle/API Image.tar.gz")
+        try Data("made-up image".utf8).write(to: archive)
+        let server = supervisor(fake, apiImageArchive: archive, healthy: { _ in fake.isSet("compose-up") })
+
+        #expect(await server.start() == .running(apiBaseURL: URL(string: "http://127.0.0.1:47130")!))
+        let calls = fake.dockerCalls().map(\.arguments)
+        let inspect = ["image", "inspect", "--format", "{{.Id}}", "leverage-api:0.1.0-made-up"]
+        #expect(calls.map(\.first) == ["info", "image", "image", "image", "volume", "compose"])
+        #expect(Array(calls.dropFirst().prefix(3)) == [inspect, ["image", "load", "--input", archive.path], inspect])
+    }
+
+    @Test("an image already installed in Docker does not read the release archive")
+    func alreadyInstalled() async throws {
+        let fake = try FakeDocker()
+        fake.set("engine-running")
+        fake.set("image-present")
+        let archive = fake.root.appendingPathComponent("bundle/unused.tar.gz")
+        let server = supervisor(fake, apiImageArchive: archive, healthy: { _ in fake.isSet("compose-up") })
+
+        #expect(await server.start() == .running(apiBaseURL: URL(string: "http://127.0.0.1:47130")!))
+        #expect(fake.dockerCalls().map { $0.arguments.first } == ["info", "image", "volume", "compose"])
+    }
+
+    @Test("an unloadable archive or wrong tag prevents compose and can be retried",
+          arguments: ["image-load-fails", "image-load-wrong-tag"])
+    func installationFails(marker: String) async throws {
+        let fake = try FakeDocker()
+        fake.set("engine-running")
+        fake.set(marker)
+        let archive = fake.root.appendingPathComponent("bundle/leverage-api.tar.gz")
+        try Data("made-up image".utf8).write(to: archive)
+        let server = supervisor(fake, apiImageArchive: archive, healthy: { _ in fake.isSet("compose-up") })
+
+        guard case .failed(let reason) = await server.start() else {
+            Issue.record("expected failed")
+            return
+        }
+        if marker == "image-load-fails" {
+            #expect(reason.contains("unreadable image archive"))
+        } else {
+            #expect(reason.contains("did not install leverage-api:0.1.0-made-up"))
+        }
+        #expect(!fake.dockerCalls().contains { $0.arguments.first == "compose" })
+        #expect(!FileManager.default.fileExists(
+            atPath: fake.supportFolder.appendingPathComponent("server/.env").path))
+
+        fake.set(marker, false)
+        #expect(await server.start() == .running(apiBaseURL: URL(string: "http://127.0.0.1:47130")!))
+        #expect(fake.dockerCalls().filter { $0.arguments.starts(with: ["image", "load"]) }.count == 2)
     }
 
     @Test("compose up in the server folder, then waits until healthy")

@@ -69,6 +69,50 @@ does this). It is meant to be moved anywhere and opened from Finder; so
 far it has been opened only by `scripts/smoke_app.sh`, with a Finder-like
 environment.
 
+## Shared account infrastructure
+
+The [hosted Rails account service](../accounts/README.md) owns the Leverage account database.
+Both marketing hostnames link to the same HTTPS signup form. Web sessions
+use host-only cookies. The Mac app uses a separately revocable bearer token.
+The workspace API and its database run locally on each Mac. See
+[ADR 0020](adr/0020-hosted-leverage-accounts.md) and the
+[first public release requirements](first-public-release.md).
+
+## Packaging a Mac release
+
+Use a clean checkout and an Apple Silicon build Mac with Docker Desktop,
+Xcode and a Developer ID Application identity. Set
+`LEVERAGE_SIGNING_IDENTITY` to the identity name or fingerprint. For a
+private rehearsal build, run `scripts/build_mac_release.sh --local-candidate`.
+Its filename identifies it as unnotarized.
+
+For public releases, use **Stage signed Mac installer** from `main`.
+Register a dedicated Apple Silicon runner with Xcode, Docker and GitHub CLI
+under the `leverage-release` label. Restrict the `leverage-mac-release`
+environment to protected `main` with release-owner approval. Set its
+`LEVERAGE_SIGNING_IDENTITY` variable and these environment secrets:
+
+- `LEVERAGE_CERT_P12_BASE64` and `LEVERAGE_CERT_PASSWORD` for the Developer ID identity.
+- `LEVERAGE_NOTARY_APPLE_ID`, `LEVERAGE_NOTARY_TEAM_ID` and `LEVERAGE_NOTARY_PASSWORD` for Apple notarization.
+
+Use a dedicated runner without untrusted jobs. The job imports credentials
+into a temporary Keychain, signs the installer and deletes the Keychain.
+It stages the DMG and checksum in a GitHub draft release. The tag must
+match the application version and checked-out main commit. If a draft
+already exists after an interruption, inspect its assets before retrying.
+Never replace previously rehearsed bytes under the same tag.
+
+The [release requirements](first-public-release.md) specify the draft
+rehearsal, identity checks and order for enabling public entry points.
+Upload the exact approved bytes as `Leverage-macOS-arm64.dmg`. After
+promoting Latest, run the following with the tag and SHA-256 recorded
+during the rehearsal. The command checks the file anonymously and fails
+if the public data or asset identity differs.
+
+```sh
+scripts/verify_public_mac_download.sh "$release_tag" "$rehearsed_sha256"
+```
+
 ## The first run
 
 Before you add a login, read what the providers' terms say. A login runs

@@ -48,6 +48,14 @@ final class AppModel {
     @ObservationIgnored private var activeSessionGeneration: UUID?
     @ObservationIgnored private var helperStart: Task<Void, Never>?
     @ObservationIgnored private var helperStop: Task<Void, Never>?
+    private(set) var offlineDeadline: Date?
+    @ObservationIgnored private var hostedLease: HostedWorkspaceLease?
+    @ObservationIgnored private var leaseDeadline: Task<Void, Never>?
+    @ObservationIgnored private var connectivity: Task<Void, Never>?
+    @ObservationIgnored private var checkingAccount = false
+    @ObservationIgnored private var hostedCheck: Task<Void, Never>?
+    @ObservationIgnored private let hostedCheckInterval: Duration
+    @ObservationIgnored private let networkChanges: @Sendable () -> AsyncStream<Bool>
     @ObservationIgnored private var didLaunch = false
     @ObservationIgnored private var isQuitting = false
 
@@ -55,11 +63,14 @@ final class AppModel {
     /// token (nil before signing in); the app passes `OwnerClient`, tests a fake.
     init(
         runtime: any AppRuntime, makeOwnerAPI: @escaping @Sendable (URL, String?) -> any OwnerAPI,
-        pollInterval: Duration = .milliseconds(500)
+        pollInterval: Duration = .milliseconds(500), hostedCheckInterval: Duration = .seconds(15 * 60),
+        networkChanges: @escaping @Sendable () -> AsyncStream<Bool> = HostedNetworkMonitor.changes
     ) {
         self.runtime = runtime
         self.makeOwnerAPI = makeOwnerAPI
         self.pollInterval = pollInterval
+        self.hostedCheckInterval = hostedCheckInterval
+        self.networkChanges = networkChanges
     }
 
     // MARK: launch
@@ -124,6 +135,34 @@ final class AppModel {
 
     private func openSession(at url: URL) async {
         apiURL = url
+        if let hosted = runtime.hostedAccount {
+            do {
+                if let access = try await hosted.restore(at: url, revoking: { [self] stale in
+                    await runtime.helper.stop()
+                    try await revokeLocal(stale, at: url)
+                }) {
+                    if access.offline {
+                        _ = try await makeOwnerAPI(url, access.lease.localToken).systemHealth()
+                        _ = try hosted.checkpoint(access.lease)
+                    }
+                    apply(access)
+                    enterReady(url: url, token: access.lease.localToken)
+                } else {
+                    beginHostedSignIn(hosted, url: url)
+                }
+            } catch {
+                if let failure = error as? TransportError, failure.code == .unauthenticated {
+                    hosted.beginRevocation()
+                }
+                beginHostedSignIn(hosted, url: url)
+                signIn?.reportFailure(error)
+                try? await hosted.finishRevocation { stale in
+                    await self.runtime.helper.stop()
+                    try await self.revokeLocal(stale, at: url)
+                }
+            }
+            return
+        }
         // A session that cannot be read is no session (MA-7).
         let kept = try? runtime.sessions.load()
         if let kept {
@@ -146,6 +185,20 @@ final class AppModel {
         } catch {
             phase = .cannotReachServer
         }
+    }
+
+    private func beginHostedSignIn(_ account: HostedAccountAccess, url: URL) {
+        signIn = SignInModel(hosted: { [weak self] request in
+            let access = try await account.signIn(request, at: url, revoking: { stale in
+                guard let self else { throw CancellationError() }
+                try await self.revokeLocal(stale, at: url)
+            })
+            self?.apply(access)
+            return access.lease.localToken
+        }, onSignedIn: { [weak self] local in
+            self?.enterReady(url: url, token: local)
+        })
+        phase = .signIn
     }
 
     private func beginSignIn(mode: SignInModel.Mode, api: any OwnerAPI, url: URL) {
@@ -180,6 +233,9 @@ final class AppModel {
         phase = .ready
         // The helper starts after the owner signs in, and never blocks the window (PK-4).
         guard !isQuitting else { return }
+        if let account = runtime.hostedAccount {
+            watchHostedAccount(account, url: url, generation: generation)
+        }
         let stopping = helperStop
         helperStop = nil
         let runtime = runtime
@@ -189,12 +245,108 @@ final class AppModel {
         }
     }
 
+    private func apply(_ access: HostedWorkspaceAccess) {
+        hostedLease = access.lease
+        offlineDeadline = access.offline ? access.lease.expiresAt : nil
+    }
+
+    private func watchHostedAccount(_ account: HostedAccountAccess, url: URL, generation: UUID) {
+        hostedCheck?.cancel()
+        leaseDeadline?.cancel()
+        connectivity?.cancel()
+        hostedCheck = Task { [weak self] in
+            var previousCheck = ContinuousClock.now
+            while !Task.isCancelled {
+                guard let delay = self?.nextHostedCheck else { return }
+                do { try await Task.sleep(until: previousCheck.advanced(by: delay), clock: .continuous) }
+                catch { return }
+                previousCheck = .now
+                await self?.checkHostedAccount(account, url: url, generation: generation)
+            }
+        }
+        connectivity = Task { [weak self, networkChanges] in
+            var previous: Bool?
+            for await available in networkChanges() {
+                guard !Task.isCancelled else { return }
+                if previous == false, available {
+                    await self?.checkHostedAccount(account, url: url, generation: generation)
+                }
+                previous = available
+            }
+        }
+        leaseDeadline = Task { [weak self] in
+            while !Task.isCancelled, let lease = self?.hostedLease {
+                do {
+                    let (observed, remaining) = try account.checkpoint(lease)
+                    self?.hostedLease = observed
+                    try await Task.sleep(for: .seconds(min(remaining, 60)))
+                } catch is CancellationError {
+                    return
+                } catch {
+                    self?.endHostedSession(generation: generation, error: error)
+                    return
+                }
+            }
+        }
+    }
+
+    private var nextHostedCheck: Duration {
+        offlineDeadline == nil ? hostedCheckInterval : min(hostedCheckInterval, .seconds(60))
+    }
+
+    private func checkHostedAccount(_ account: HostedAccountAccess, url: URL, generation: UUID) async {
+        guard activeSessionGeneration == generation, !checkingAccount else { return }
+        checkingAccount = true
+        defer { if activeSessionGeneration == generation { checkingAccount = false } }
+        do {
+            guard let access = try await account.restore(at: url, revoking: { try await self.revokeLocal($0, at: url) }) else { throw HostedSessionError.rejected }
+            guard activeSessionGeneration == generation else { return }
+            let replaced = hostedLease?.localToken != access.lease.localToken
+            apply(access)
+            if replaced {
+                screens?.feed.stop()
+                stopHelper()
+                checkingAccount = false
+                enterReady(url: url, token: access.lease.localToken)
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            endHostedSession(generation: generation, error: error)
+        }
+    }
+
+    private func endHostedSession(generation: UUID, error: any Error) {
+        guard generation == activeSessionGeneration else { return }
+        let raw = rawOwner
+        sessionEnded(generation: generation)
+        signIn?.reportFailure(error)
+        if let account = runtime.hostedAccount, let url = apiURL {
+            Task { try? await account.finishRevocation { try await self.revokeLocal($0, at: url) } }
+        } else {
+            Task { _ = try? await raw?.signOut(key: IdempotencyKey()) }
+        }
+    }
+
+    private func revokeLocal(_ bearer: String, at url: URL) async throws {
+        _ = try await makeOwnerAPI(url, bearer).signOut(key: IdempotencyKey()).completedResult()
+    }
+
     /// Sign out in the app menu (MA-6): ends the session on the server when
     /// it can be reached, and here either way.
     func signOut() async {
         guard phase == .ready, let raw = rawOwner, let generation = activeSessionGeneration else { return }
-        _ = try? await raw.signOut(key: IdempotencyKey())
+        let account = runtime.hostedAccount
+        let token = try? account?.sessions.load()
+        try? account?.sessions.clear()
         sessionEnded(generation: generation)
+        if let account, let url = apiURL {
+            async let local: Void? = try? account.finishRevocation { try await self.revokeLocal($0, at: url) }
+            if let token { try? await account.client.revoke(token) }
+            _ = await local
+        } else {
+            _ = try? await raw.signOut(key: IdempotencyKey())
+        }
     }
 
     /// The session is over, by Sign out or by a 401 from any call: forget it,
@@ -202,12 +354,24 @@ final class AppModel {
     private func sessionEnded(generation: UUID) {
         guard phase == .ready, activeSessionGeneration == generation, let url = apiURL else { return }
         activeSessionGeneration = nil
+        hostedCheck?.cancel()
+        hostedCheck = nil
+        leaseDeadline?.cancel()
+        connectivity?.cancel()
+        checkingAccount = false
+        hostedLease = nil
+        offlineDeadline = nil
+        runtime.hostedAccount?.beginRevocation()
         screens?.feed.stop()
         screens = nil
         rawOwner = nil
         try? runtime.sessions.clear()
         stopHelper()
-        beginSignIn(mode: .signIn, api: makeOwnerAPI(url, nil), url: url)
+        if let hosted = runtime.hostedAccount {
+            beginHostedSignIn(hosted, url: url)
+        } else {
+            beginSignIn(mode: .signIn, api: makeOwnerAPI(url, nil), url: url)
+        }
     }
 
     /// A replacement session waits for this stop, as does a concurrent quit.
@@ -231,6 +395,10 @@ final class AppModel {
     /// stop, which stops the runs (PK-8). The owner stays signed in.
     func prepareToQuit() async {
         isQuitting = true
+        if let lease = hostedLease { _ = try? runtime.hostedAccount?.checkpoint(lease) }
+        hostedCheck?.cancel()
+        leaseDeadline?.cancel()
+        connectivity?.cancel()
         screens?.feed.stop()
         await stopHelper().value
     }

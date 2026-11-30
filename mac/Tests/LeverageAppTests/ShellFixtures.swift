@@ -18,9 +18,9 @@ enum ShellFixtures {
         TransportError(code: .unauthenticated, message: "Sign in again.")
     }
 
-    static func sessionAnswer(key: String, command: CommandName) -> CommandOutcome<OwnerSessionAnswer> {
+    static func sessionAnswer(key: String, command: CommandName, expiresAt: Date? = nil) -> CommandOutcome<OwnerSessionAnswer> {
         .completed(
-            .shown(OwnerSession(userID: UUID(), sessionToken: madeUpSessionToken, createdAt: Date())),
+            .shown(OwnerSession(userID: UUID(), sessionToken: madeUpSessionToken, createdAt: Date(), expiresAt: expiresAt)),
             key: key, command: command)
     }
 

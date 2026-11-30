@@ -103,6 +103,12 @@ class BackupRestoreTest < CommittingTestCase
   def committed_trace = TraceRunner.new("09-core-loop-no-rules", namespace: SecureRandom.uuid).run
 
   test "a dump of trace 09's log restores into a new database where the replay and the audit pass and the rows are the same" do
+    # A hosted workspace keeps its owner across a restore, but a stolen
+    # dump must not revive a local bearer signed out after the backup.
+    bound_owner = scenario.owner
+    bound_owner.update!(hosted_account_id: SecureRandom.uuid)
+    previous = scenario.owner_session(bound_owner)
+    previous.update!(expires_at: 7.days.from_now)
     runner = committed_trace
     assert_empty runner.failures, runner.failures.join("\n")
     workspace_id = runner.workspace_id
@@ -125,6 +131,8 @@ class BackupRestoreTest < CommittingTestCase
     refute_empty live_triggers["tasks"]
     assert(before.none? { |row| row["xact_id"] == "0" }, "the log's own rows name the transactions that wrote them")
     on_database(@scratch) do
+      assert_equal bound_owner.hosted_account_id, User.find(bound_owner.id).hosted_account_id
+      refute Session.exists?(previous.id), "hosted access requires fresh sign-in after restore"
       assert_equal without_xact_id(before), without_xact_id(events_of(workspace_id))
       assert_equal without_xact_id(walked), without_xact_id(events_of(walk.workspace_id))
       # A transaction id means nothing outside the cluster that issued it,
@@ -182,8 +190,9 @@ class BackupRestoreTest < CommittingTestCase
     changed
   end
 
-  # Take back the latest schema and step changes, then replay after migration.
-  NEWEST_MIGRATION = "20261129000100".freeze
+  # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
+  NEWEST_MIGRATION = "20261129210000".freeze
+  AGENT_RESTART_MIGRATION = "20261129000100".freeze
   COMMENTS_MIGRATION = "20261129000000".freeze
   STEP_REPAIR_MIGRATION = "20261125190000".freeze
   IMAGINARIUM_SOURCE_MIGRATION = "20261125000100".freeze
@@ -194,8 +203,11 @@ class BackupRestoreTest < CommittingTestCase
     DROP TABLE comments;
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
+    ALTER TABLE users DROP COLUMN hosted_account_id;
+    ALTER TABLE sessions DROP COLUMN expires_at;
     DELETE FROM schema_migrations WHERE version IN
-      ('#{NEWEST_MIGRATION}', '#{COMMENTS_MIGRATION}', '#{STEP_REPAIR_MIGRATION}', '#{IMAGINARIUM_SOURCE_MIGRATION}');
+      ('#{NEWEST_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}', '#{STEP_REPAIR_MIGRATION}',
+       '#{IMAGINARIUM_SOURCE_MIGRATION}');
   SQL
 
   def migration_versions
@@ -223,8 +235,10 @@ class BackupRestoreTest < CommittingTestCase
       assert_includes migration_versions, COMMENTS_MIGRATION
       assert_includes ActiveRecord::Base.lease_connection.columns("seats").map(&:name), "run_restart_attempts"
       assert_includes migration_versions, STEP_REPAIR_MIGRATION
+      assert_includes migration_versions, COMMENTS_MIGRATION
       assert_includes migration_versions, IMAGINARIUM_SOURCE_MIGRATION
       assert ActiveRecord::Base.lease_connection.table_exists?(:comments)
+      assert_includes ActiveRecord::Base.lease_connection.columns("users").map(&:name), "hosted_account_id"
       assert_includes ActiveRecord::Base.lease_connection.columns("tasks").map(&:name), "imaginarium_entry_id"
       assert_equal without_xact_id(walked), without_xact_id(events_of(walk.workspace_id))
       assert privilege?("tasks", "UPDATE"), "the grants follow the migrations"

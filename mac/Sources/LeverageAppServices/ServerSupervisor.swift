@@ -3,7 +3,7 @@ import LeverageKit
 
 /// Starts the server on this Mac and reports its state (plan PK-2, PK-3):
 /// finds `docker`, starts Docker Desktop if its engine is not answering,
-/// checks that the API image is there, writes the server folder, runs
+/// finds the API image or loads it from the release bundle, writes the server folder, runs
 /// `docker compose -p <project> up -d` in it, and waits for `GET /v1/health`.
 /// The containers restart with Docker and are left running when the app
 /// quits, so nothing here stops them.
@@ -21,6 +21,8 @@ public actor ServerSupervisor: ServerSupervising {
         public var composeProject: String
         /// The bundled MCP executable, whose path the API gives to MCP clients.
         public var mcpProgram: URL?
+        /// The release bundle's signed resource containing the API image.
+        public var apiImageArchive: URL?
         /// The program that starts Docker Desktop, run as `open -a Docker`.
         public var openProgram = "/usr/bin/open"
         /// How long Docker Desktop is given to answer after it was opened.
@@ -33,7 +35,8 @@ public actor ServerSupervisor: ServerSupervising {
 
         public init(
             supportFolder: URL, dockerFolders: [URL], home: URL, composeSource: URL, imageTag: String,
-            composeProject: String = Configuration.defaultComposeProject, mcpProgram: URL? = nil
+            composeProject: String = Configuration.defaultComposeProject, mcpProgram: URL? = nil,
+            apiImageArchive: URL? = nil
         ) {
             self.supportFolder = supportFolder
             self.dockerFolders = dockerFolders
@@ -42,6 +45,7 @@ public actor ServerSupervisor: ServerSupervising {
             self.imageTag = imageTag
             self.composeProject = composeProject
             self.mcpProgram = mcpProgram
+            self.apiImageArchive = apiImageArchive
         }
 
         /// The project name keeps the owner's data apart from a developer's
@@ -141,11 +145,24 @@ public actor ServerSupervisor: ServerSupervising {
         }
         guard await dockerAnswers(docker) else { return current }
 
-        let image = await self.docker(
-            docker, ["image", "inspect", "--format", "{{.Id}}", configuration.image], timeLimit: .seconds(30))
-        guard let image, image.succeeded else {
-            log.warning("the image \(configuration.image) is not in this Mac's Docker")
-            return move(to: .imageMissing)
+        let inspect = ["image", "inspect", "--format", "{{.Id}}", configuration.image]
+        let image = await self.docker(docker, inspect, timeLimit: .seconds(30))
+        if image?.succeeded != true {
+            guard let archive = configuration.apiImageArchive else {
+                log.warning("the image \(configuration.image) is not in this Mac's Docker")
+                return move(to: .imageMissing)
+            }
+            _ = move(to: .starting)
+            let loaded = await self.docker(
+                docker, ["image", "load", "--input", archive.absoluteURL.path], timeLimit: .seconds(600))
+            guard let loaded else { return failed("docker image load could not be started") }
+            guard loaded.succeeded else {
+                return failed("docker image load failed (\(loaded.exitDescription)): \(loaded.lastLine)")
+            }
+            let installed = await self.docker(docker, inspect, timeLimit: .seconds(30))
+            guard installed?.succeeded == true else {
+                return failed("the bundled API image did not install \(configuration.image)")
+            }
         }
 
         let files = ServerFiles(supportFolder: configuration.supportFolder)

@@ -61,6 +61,11 @@ RUN bundle exec bootsnap precompile -j 1 app/ lib/
 # Final stage for app image
 FROM base
 
+# The release's sign-in mode is part of the image, independent of the Mac's .env.
+ARG LEVERAGE_SIGN_IN_MODE=development
+RUN case "$LEVERAGE_SIGN_IN_MODE" in hosted|development) ;; *) exit 1 ;; esac && \
+    printf '%s\n' "$LEVERAGE_SIGN_IN_MODE" > /etc/leverage-owner-auth
+
 # Run and own only the runtime files as a non-root user for security
 RUN groupadd --system --gid 1000 rails && \
     useradd rails --uid 1000 --gid 1000 --create-home --shell /bin/bash

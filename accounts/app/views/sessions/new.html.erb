@@ -1,0 +1,9 @@
+<h1>Sign in to Leverage</h1>
+<%= form_with url: session_path, scope: :session do |form| %>
+  <%= form.label :email_address, "Email address" %>
+  <%= form.email_field :email_address, required: true, autocomplete: "username" %>
+  <%= form.label :password %>
+  <%= form.password_field :password, required: true, autocomplete: "current-password" %>
+  <%= form.submit "Sign in" %>
+<% end %>
+<%= render "shared/links" %>

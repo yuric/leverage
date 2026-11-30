@@ -36,6 +36,7 @@ module V1
       def look
         ActiveRecord::Base.uncached do
           seat = Seat.find_by(id: current_seat.id, removed_at: nil)
+          Leverage::Tokens.require_workspace!(current_caller.workspace_id)
           raise Unauthenticated unless seat && seat.token_hash == current_seat.token_hash
 
           item = Leverage::Reads::NextItem.call(seat)

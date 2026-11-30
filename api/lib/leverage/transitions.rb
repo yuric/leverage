@@ -118,6 +118,11 @@ module Leverage
         timing = { lock_wait: 0.0, writes: 0.0, gate: 0.0 }
         outcome = ActiveRecord::Base.transaction(requires_new: true) do
           ctx = context(request, timing)
+          # Recheck under the same lock as local sign-out. A queued command
+          # cannot start work after its earlier HTTP authentication expires.
+          if ctx.workspace && !request.by_app? && !%w[create_owner sign_in sign_out].include?(request.command)
+            Tokens.require_workspace!(ctx.workspace.id)
+          end
           check_work_token(request)
           stored = Idempotency.find(request, at: ctx.at)
           next stored if stored

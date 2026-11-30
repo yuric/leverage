@@ -99,6 +99,20 @@ The run ends when the build is done or the owner stops it.
 
 ### In flight
 
+- First public Mac release, branch `feat/first-public-mac-release`, [draft PR #47](https://github.com/yuric/leverage/pull/47). This
+  increment adds a hosted Leverage account service, browser and native
+  sessions, local workspace ownership, and Mac release staging. Production
+  deployment, delivery to an external inbox, notarization, offline
+  acceptance, and the first-user rehearsal remain open. See the
+  [release requirements](first-public-release.md).
+
+- The app-run builder question fix follows [Clients](PRD.md#clients).
+  The added Questions and approvals case exercises the routed question
+  and the owner's answer with stand-in tools. It failed on the original
+  runner when the task was released while the test waited for its Needs
+  you item. With the fix the original builder reached Done on one
+  claim, and replay and the secret scan passed. See question 23.
+- Task comments on `feat/task-comments` implement FR-045 through FR-047.
 - Automatic agent restarts, their Needs you item and truthful roster
   presence are on `feat/restart-stopped-agents` (FR-048 through FR-050).
   With stand-in tools, the end-to-end case timed out waiting for the
