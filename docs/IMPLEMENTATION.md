@@ -94,9 +94,10 @@ The run ends when the build is done or the owner stops it.
 ### In flight
 
 - First public Mac release, branch `feat/first-public-mac-release`, [draft PR #47](https://github.com/yuric/leverage/pull/47). This
-  increment prepares packaging, anonymous release verification and the shared
-  identity configuration. Native and browser sign-in, Apple notarization,
-  and first-user acceptance remain open. See the
+  increment adds a hosted Leverage account service, browser and native
+  sessions, local workspace ownership, and Mac release staging. Production
+  deployment, delivery to an external inbox, notarization, offline
+  acceptance, and the first-user rehearsal remain open. See the
   [release requirements](first-public-release.md).
 
 - The fixes from the 2026-11-25 review of pull requests 34 to 44 and of

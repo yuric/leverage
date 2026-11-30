@@ -1314,3 +1314,4 @@ Recorded so far:
 - [0015. One method decides what a Finishing task does next](adr/0015-one-method-decides-what-a-finishing-task-does-next.md)
 - [0016. An overturned approval that changes nothing is an event](adr/0016-an-overturned-approval-that-changes-nothing-is-an-event.md)
 - [0019. Direct Mac releases on notarized disk images](adr/0019-mac-release-disk-images.md)
+- [0020. One hosted Leverage account for web and Mac](adr/0020-hosted-leverage-accounts.md)

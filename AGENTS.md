@@ -76,6 +76,8 @@ research, and the following code and checks.
   and updates rules that still match an earlier shipped default, and
   `bin/rails leverage:install_imaginarium_project` (run after it) creates
   the Imaginarium project of every workspace that has none;
+- `accounts/`: the hosted Rails service for shared web and Mac signup,
+  with its own database and separately revocable sessions.
 - `api/contract/`: the contract every part is built against (the fixed
   lists, event payloads, state and step tables, hooks, jobs, roles, timers,
   Needs you, the interface schema and the golden traces), described in its

@@ -71,10 +71,12 @@ environment.
 
 ## Shared account infrastructure
 
-The [identity templates and operator instructions](../infra/identity/README.md)
-configure a single Cognito directory for the web and Mac. The public clients
-and their registered return URLs must agree with the website and the
-signed app before account signup can go live.
+The hosted Rails service in `accounts/` owns the Leverage account database.
+Both marketing hostnames link to the same HTTPS signup form. Web sessions
+use host-only cookies; the Mac app uses a separately revocable bearer token.
+The workspace API and its database run locally on each Mac. See
+[ADR 0020](adr/0020-hosted-leverage-accounts.md) and the
+[first public release requirements](first-public-release.md).
 
 ## Packaging a Mac release
 
@@ -84,9 +86,22 @@ Xcode and a Developer ID Application identity. Set
 private rehearsal build, run `scripts/build_mac_release.sh --local-candidate`.
 Its filename identifies it as unnotarized.
 
-For distribution, set `LEVERAGE_NOTARY_PROFILE` to a working Apple
-notarization Keychain profile, then run `scripts/build_mac_release.sh`.
-Keep credentials in the Keychain. Record the final stapled DMG's SHA-256.
+For public releases, use **Stage signed Mac installer** from `main`.
+Register a dedicated Apple Silicon runner with Xcode, Docker and GitHub CLI
+under the `leverage-release` label. Restrict the `leverage-mac-release`
+environment to protected `main` with release-owner approval. Set its
+`LEVERAGE_SIGNING_IDENTITY` variable and these environment secrets:
+
+- `LEVERAGE_CERT_P12_BASE64` and `LEVERAGE_CERT_PASSWORD` for the Developer ID identity.
+- `LEVERAGE_NOTARY_APPLE_ID`, `LEVERAGE_NOTARY_TEAM_ID` and `LEVERAGE_NOTARY_PASSWORD` for Apple notarization.
+
+Use a dedicated runner without untrusted jobs. The job imports credentials
+into a temporary Keychain, signs the installer and deletes the Keychain.
+It stages the DMG and checksum in a GitHub draft release. The tag must
+match the application version and checked-out main commit. If a draft
+already exists after an interruption, inspect its assets before retrying.
+Never replace previously rehearsed bytes under the same tag.
+
 The [release requirements](first-public-release.md) specify the draft
 rehearsal, identity checks and order for enabling public entry points.
 Upload the exact approved bytes as `Leverage-macOS-arm64.dmg`. After

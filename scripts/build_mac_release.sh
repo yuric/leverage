@@ -51,13 +51,17 @@ fi
 ln -s /Applications "$staging/Applications"
 dmg="$work/$artifact.dmg"
 hdiutil create -quiet -volname Leverage -format UDZO -srcfolder "$staging" "$dmg"
-codesign --sign "$LEVERAGE_SIGNING_IDENTITY" --timestamp --identifier local.leverage.dmg "$dmg"
+keychain_args=()
+if [[ -n ${LEVERAGE_SIGNING_KEYCHAIN:-} ]]; then
+  keychain_args=(--keychain "$LEVERAGE_SIGNING_KEYCHAIN")
+fi
+codesign ${keychain_args[@]+"${keychain_args[@]}"} --sign "$LEVERAGE_SIGNING_IDENTITY" --timestamp --identifier local.leverage.dmg "$dmg"
 codesign --verify --strict "$dmg"
 
 if [ "$local_candidate" = 0 ]; then
   submission="$work/notarization.json"
   xcrun notarytool submit "$dmg" --keychain-profile "$LEVERAGE_NOTARY_PROFILE" \
-    --wait --output-format json > "$submission"
+    ${keychain_args[@]+"${keychain_args[@]}"} --wait --output-format json > "$submission"
   if [ "$(plutil -extract status raw -o - "$submission")" != Accepted ]; then
     submission_id=$(plutil -extract id raw -o - "$submission")
     echo "build_mac_release: Apple did not accept notarization submission $submission_id" >&2
