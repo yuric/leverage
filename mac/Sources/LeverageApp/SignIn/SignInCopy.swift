@@ -1,14 +1,32 @@
+import Foundation
+
 /// The owner-facing sentences of the sign-in screen (IN-2, MA-5).
 enum SignInCopy: OwnerFacingCopy {
+    case onlineRequired, offlineUntil
     case createTitle, createBody, signInTitle, signInBody
     case emailLabel, emailPlaceholder, passwordLabel, passwordHintCreate
     case createButton, signInButton, busy
+    case hostedTitle, hostedBody, signup, recover, hostedRejected, wrongOwner, rateLimited, accountsUnavailable
 
     // Why it did not work.
     case wrongDetails, cannotReach, alreadyCreated, invalidDetails, somethingWentWrong
 
+    static func offlineStatus(until deadline: Date) -> String {
+        "\(Self.offlineUntil.text) \(deadline.formatted(date: .abbreviated, time: .shortened))."
+    }
+
     var text: String {
         switch self {
+        case .hostedTitle: "Sign in with Leverage"
+        case .hostedBody: "Use your verified Leverage account to open this Mac’s workspace."
+        case .signup: "Create an account"
+        case .recover: "Forgot password?"
+        case .hostedRejected: "Sign in with the email and password for your verified Leverage account."
+        case .wrongOwner: "This workspace belongs to another Leverage account. Sign in with that account."
+        case .rateLimited: "Too many attempts. Wait a few minutes and try again."
+        case .accountsUnavailable: "Leverage couldn’t check your account. Check your connection and try again."
+        case .onlineRequired: "Connect to the internet and sign in to renew access to this workspace."
+        case .offlineUntil: "Working offline. Connect to the internet before"
         case .createTitle: "Create your sign-in"
         case .createBody:
             "Leverage keeps its work on this Mac. This email address and password are how you sign in to it."

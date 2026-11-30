@@ -67,7 +67,7 @@ if [ "$bundle_image" = 1 ]; then
   source="$work/source"
   mkdir "$source"
   git -C "$root" archive "$commit" api compose.yaml mac scripts/app_compose.py | tar -xf - -C "$source"
-  arch=(--arch arm64)
+  arch=(--arch arm64 -Xswiftc -DLEVERAGE_PUBLIC_RELEASE)
 fi
 
 version=$(sed -n 's/^[[:space:]]*VERSION = "\([^"]*\)"[[:space:]]*$/\1/p' "$source/api/config/application.rb")
@@ -88,7 +88,7 @@ if [ "$image" = 1 ]; then
     || { echo "build_app: compose.yaml does not pin exactly one postgres image by digest" >&2; exit 1; }
   say "building the API image leverage-api:$tag"
   if [ "$bundle_image" = 1 ]; then
-    docker build --platform linux/arm64 --load --tag "leverage-api:$tag" "$source/api"
+    docker build --platform linux/arm64 --build-arg LEVERAGE_SIGN_IN_MODE=hosted --load --tag "leverage-api:$tag" "$source/api"
   else
     docker build --tag "leverage-api:$tag" "$source/api"
     say "pulling $postgres"
@@ -145,6 +145,9 @@ signing=(--force --sign - --timestamp=none)
 if [ -n "$identity" ]; then
   say "signing with Developer ID and the hardened runtime"
   signing=(--force --sign "$identity" --timestamp --options runtime)
+  if [ -n "${LEVERAGE_SIGNING_KEYCHAIN:-}" ]; then
+    signing+=(--keychain "$LEVERAGE_SIGNING_KEYCHAIN")
+  fi
 else
   say "signing ad hoc"
 fi

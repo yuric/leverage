@@ -19,7 +19,14 @@ struct RootView: View {
                 }
             case .ready:
                 if let context = model.screens {
-                    AppShell(context: context, settingsAreOpen: settingsAreOpen, signOut: model.signOut)
+                    VStack(spacing: 0) {
+                        if let deadline = model.offlineDeadline {
+                            Text(SignInCopy.offlineStatus(until: deadline))
+                                .font(.callout)
+                                .padding(6)
+                        }
+                        AppShell(context: context, settingsAreOpen: settingsAreOpen, signOut: model.signOut)
+                    }
                 }
             }
         }

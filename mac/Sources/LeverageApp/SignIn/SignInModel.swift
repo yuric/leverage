@@ -13,7 +13,7 @@ import Observation
 @MainActor
 @Observable
 final class SignInModel {
-    enum Mode: Equatable, Sendable { case create, signIn }
+    enum Mode: Equatable, Sendable { case create, signIn, hosted }
 
     enum State: Equatable, Sendable {
         case idle
@@ -28,7 +28,12 @@ final class SignInModel {
     var email = "" { didSet { if email != oldValue { forgetKey() } } }
     var password = "" { didSet { if password != oldValue { forgetKey() } } }
 
-    @ObservationIgnored private let api: any OwnerAPI
+    private enum Backend {
+        case local(any OwnerAPI)
+        case hosted(@MainActor (SignInRequest) async throws -> String)
+    }
+
+    @ObservationIgnored private let backend: Backend
     @ObservationIgnored private let onSignedIn: @MainActor (String) -> Void
     @ObservationIgnored private var pendingKey: IdempotencyKey?
 
@@ -37,9 +42,18 @@ final class SignInModel {
 
     init(mode: Mode, api: any OwnerAPI, onSignedIn: @escaping @MainActor (String) -> Void) {
         self.mode = mode
-        self.api = api
+        self.backend = .local(api)
         self.onSignedIn = onSignedIn
     }
+
+    init(hosted: @escaping @MainActor (SignInRequest) async throws -> String,
+         onSignedIn: @escaping @MainActor (String) -> Void) {
+        self.mode = .hosted
+        self.backend = .hosted(hosted)
+        self.onSignedIn = onSignedIn
+    }
+
+    func reportFailure(_ error: any Error) { state = .failed(failureLine(for: error)) }
 
     private var trimmedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -47,7 +61,7 @@ final class SignInModel {
     var canSubmit: Bool {
         guard state != .busy, state != .signedIn else { return false }
         guard trimmedEmail.contains("@"), trimmedEmail.count >= 3, !password.isEmpty else { return false }
-        return mode == .signIn || password.count >= Self.minimumNewPasswordLength
+        return mode != .create || password.count >= Self.minimumNewPasswordLength
     }
 
     var isBusy: Bool { state == .busy }
@@ -91,9 +105,12 @@ final class SignInModel {
     /// The session token of the answer, or nil for a repeat that carries none.
     private func send(_ request: SignInRequest, key: IdempotencyKey) async throws -> String? {
         let outcome: CommandOutcome<OwnerSessionAnswer>
-        switch mode {
-        case .create: outcome = try await api.createOwner(request, key: key)
-        case .signIn: outcome = try await api.signIn(request, key: key)
+        switch backend {
+        case .hosted(let signIn): return try await signIn(request)
+        case .local(let api):
+            outcome = mode == .create
+                ? try await api.createOwner(request, key: key)
+                : try await api.signIn(request, key: key)
         }
         switch try outcome.completedResult() {
         case .shown(let session): return session.sessionToken
@@ -105,6 +122,8 @@ final class SignInModel {
         switch error {
         case let error as TransportError:
             switch error.code {
+            case .accountMismatch: return .wrongOwner
+            case .serviceUnavailable: return .accountsUnavailable
             case .unauthenticated: return .wrongDetails
             case .notFound:
                 if mode == .create {
@@ -115,6 +134,12 @@ final class SignInModel {
             case .invalid: return .invalidDetails
             case .malformed, .keyReused: return .somethingWentWrong
             }
+        case HostedSessionError.onlineRequired: return .onlineRequired
+        case HostedSessionError.rejected: return .hostedRejected
+        case HostedSessionError.wrongOwner: return .wrongOwner
+        case HostedSessionError.rateLimited: return .rateLimited
+        case HostedSessionError.unavailable, HostedSessionError.grantRejected: return .accountsUnavailable
+        case is URLError where mode == .hosted: return .accountsUnavailable
         case is URLError: return .cannotReach
         default: return .somethingWentWrong
         }

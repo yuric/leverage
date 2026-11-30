@@ -137,8 +137,18 @@ enum Live {
             apiImageArchive: settings.apiImageArchive), log: log)
         let helper = HelperSupervisor(configuration: .init(
             helperProgram: settings.helperProgram, supportFolder: support, environment: environment), log: log)
+        #if LEVERAGE_PUBLIC_RELEASE
+        let accountKey = SupportFolder(environment: environment, home: home).isolationSuffix ?? "owner"
+        let hostedAccount: HostedAccountAccess? = HostedAccountAccess(
+            sessions: KeychainSessionStore(service: "com.ageoflever.accounts", account: accountKey),
+            leases: KeychainSessionStore(service: "com.ageoflever.workspaces", account: accountKey))
+        let sessions: any SessionStoring = MemorySessionStore()
+        #else
+        let hostedAccount: HostedAccountAccess? = nil
+        let sessions = SessionStores.make(environment: environment, home: home)
+        #endif
         return LiveRuntime(
-            server: server, helper: helper, sessions: SessionStores.make(environment: environment, home: home),
+            hostedAccount: hostedAccount, server: server, helper: helper, sessions: sessions,
             notifier: UserNotifier.make(bundleURL: settings.bundleURL, environment: environment),
             inboxCursor: InboxCursorStore(folder: support), setupProgress: SetupProgressStore(folder: support),
             lock: lock)
@@ -169,6 +179,7 @@ enum Live {
 /// in the support folder, so it outlives the app (HM-29), and so is the
 /// owner's setup choice.
 private struct LiveRuntime: AppRuntime {
+    let hostedAccount: HostedAccountAccess?
     let server: any ServerSupervising
     let helper: any HelperSupervising
     let sessions: any SessionStoring

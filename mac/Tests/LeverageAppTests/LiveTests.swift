@@ -16,6 +16,21 @@ struct LiveTests {
     private var resources: URL { bundle.appendingPathComponent("Contents/Resources", isDirectory: true) }
     private var executable: URL { bundle.appendingPathComponent("Contents/MacOS/LeverageApp") }
 
+    @Test("the compiled release selects hosted accounts independently of its launch environment")
+    func compiledAccountMode() throws {
+        guard Live.servicesAreBuilt else { return }
+        let folder = try TemporaryFolder(prefix: "leverage-live")
+        defer { folder.remove() }
+        let settings = LiveSettings(info: [:], resources: resources, executable: executable)
+        let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
+        let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
+        #if LEVERAGE_PUBLIC_RELEASE
+        #expect(runtime.hostedAccount != nil)
+        #else
+        #expect(runtime.hostedAccount == nil)
+        #endif
+    }
+
     @Test("the bundle's compose file, image tag and helper are where build_app.sh puts them")
     func settingsFromTheBundle() {
         let settings = LiveSettings(

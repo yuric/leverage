@@ -34,7 +34,7 @@ public struct ServerSettings: Equatable, Sendable {
 /// looked at again). The compose file and the image tag follow the bundle,
 /// so a rebuilt app runs its own image on the same database.
 public struct ServerFiles: Sendable {
-    public static let ports = 47130...47139
+    public static let ports = WorkspacePort.range
 
     /// `<support folder>/server`.
     public let folder: URL
