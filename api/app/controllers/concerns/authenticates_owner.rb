@@ -6,7 +6,7 @@
 # skip_before_action :authenticate_owner!.
 #
 # Transitions::RecordPoll records the session's last use under the workspace
-# lock, every five minutes in development and on every use in hosted builds.
+# lock, every five minutes in development and on first use in hosted builds.
 module AuthenticatesOwner
   extend ActiveSupport::Concern
 
@@ -20,7 +20,7 @@ module AuthenticatesOwner
   private
 
   def authenticate_owner!
-    control = Leverage::HostedAccount::HOSTED && %w[sign_out set_clock].include?(action_name)
+    control = Leverage::HostedAccount::HOSTED && action_name == "sign_out"
     authenticate!(:owner, owner_use: control ? :session_control : :access)
     # Cleanup can discard a fresh bearer whose local persistence failed.
     # Signing it out must never briefly authorize agents or the helper.

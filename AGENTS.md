@@ -90,8 +90,9 @@ research, and the following code and checks.
 - `accounts/`: the hosted Rails service for shared web and Mac signup,
   with its own database and separately revocable sessions. The public Mac
   build can link a workspace with the earlier local password and reopen it
-  after a temporary lock. A valid offline lease can survive a Docker VM
-  reboot. Earlier-password waits are kept per presenting hosted account.
+  online after offline access expires. A valid offline lease can survive
+  clock rollback and a Docker VM reboot. Earlier-password waits are kept
+  per hosted account, with a shared wait for overflow accounts.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
 - `api/contract/`: the contract every part is built against (the fixed
   lists, event payloads, state and step tables, hooks, jobs, roles, timers,

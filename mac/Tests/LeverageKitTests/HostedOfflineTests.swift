@@ -13,9 +13,9 @@ struct HostedOfflineTests {
     private let accountStore = FakeSessionStore()
     private let localStore = FakeSessionStore()
 
-    private func writeLease() throws {
+    private func writeLease(lastSeen: Date? = nil) throws {
         let lease = HostedWorkspaceLease(accountID: subject, localToken: token, validatedAt: start,
-            expiresAt: start.addingTimeInterval(604_800), lastSeen: start)
+            expiresAt: start.addingTimeInterval(604_800), lastSeen: lastSeen ?? start)
         try localStore.save(String(decoding: JSONEncoder().encode(lease), as: UTF8.self))
         try accountStore.save("made-up-account-session")
     }
@@ -47,26 +47,40 @@ struct HostedOfflineTests {
         #expect(try localStore.load() == nil)
     }
 
-    @Test("a backward step and a restart before persisted last-seen pause the lease")
+    @Test("ten stop and rollback cycles still spend each hour across new boots")
     func rollback() async throws {
         try writeLease()
-        let wall = Locked(start.addingTimeInterval(600)), elapsed = Locked(0.0)
-        let service = access("offline-rollback.test", now: wall, elapsed: elapsed)
-        _ = try await service.restore(at: url, revoking: { _ in })
-        elapsed.value = 600
-        wall.value = start.addingTimeInterval(601)
-        await #expect(throws: HostedSessionError.clockPaused) { _ = try await service.restore(at: url, revoking: { _ in }) }
+        let wall = Locked(start), elapsed = Locked(0.0)
+        for hour in 1...10 {
+            elapsed.value = 0
+            let service = access("offline-\(UUID()).test", now: wall, elapsed: elapsed)
+            let restored = try #require(try await service.restore(at: url, revoking: { _ in }))
+            elapsed.value = 3600
+            wall.value = start.addingTimeInterval(3600)
+            #expect(try service.checkpoint(restored.lease).1 == Double(604_800 - hour * 3600))
+            wall.value = start
+        }
+    }
 
+    @Test("an hour spent running with the wall clock a day behind still counts")
+    func elapsedDuringRollback() async throws {
         try writeLease()
-        let reboot = access("offline-restart.test", now: wall, elapsed: elapsed)
-        _ = try await reboot.restore(at: url, revoking: { _ in })
-        wall.value = start.addingTimeInterval(500)
-        let next = access("offline-restart-next.test", now: wall, elapsed: elapsed)
-        await #expect(throws: HostedSessionError.clockPaused) { _ = try await next.restore(at: url, revoking: { _ in }) }
-        wall.value = start.addingTimeInterval(602)
-        let recovered = try #require(try await next.restore(at: url, revoking: { _ in }))
-        #expect(recovered.offline)
-        #expect(recovered.lease.expiresAt == start.addingTimeInterval(604_800))
+        let wall = Locked(start), elapsed = Locked(0.0)
+        let service = access("offline-\(UUID()).test", now: wall, elapsed: elapsed)
+        let restored = try #require(try await service.restore(at: url, revoking: { _ in }))
+        wall.value = start.addingTimeInterval(-86_400)
+        elapsed.value = 3600
+        #expect(try service.checkpoint(restored.lease).1 == 601_200)
+    }
+
+    @Test("an old lease starts with its remaining wall time capped at seven days", arguments: [false, true])
+    func legacyBudget(wallMovedBack: Bool) async throws {
+        try writeLease(lastSeen: start.addingTimeInterval(2 * 3600))
+        let wall = Locked(start.addingTimeInterval(wallMovedBack ? -3600 : 3600))
+        let service = access("offline-\(UUID()).test", now: wall, elapsed: Locked(0))
+        let restored = try #require(try await service.restore(at: url, revoking: { _ in }))
+        #expect(try service.checkpoint(restored.lease).1 == (wallMovedBack ? 604_800 : 601_200))
+        #expect(restored.lease.expiresAt == start.addingTimeInterval(604_800))
     }
 
     @Test("a native account rejection discards the lease and the hosted credential")
@@ -97,43 +111,74 @@ struct HostedOfflineTests {
         #expect(try accountStore.load() != nil)
     }
 
-    @Test("a wall-clock step pauses access and correction reopens the original lease", arguments: [-3600.0, 864_000.0])
-    func wallClockCorrection(step: TimeInterval) async throws {
+    @Test("one hour of rollback and correction costs at most one additional hour")
+    func wallClockCorrection() async throws {
         try writeLease()
         let wall = Locked(start), elapsed = Locked(0.0)
         let service = access("offline-\(UUID()).test", now: wall, elapsed: elapsed)
         let original = try #require(try await service.restore(at: url, revoking: { _ in }))
-        wall.value = start.addingTimeInterval(60 + step)
-        elapsed.value = 60
-        #expect(throws: HostedSessionError.clockPaused) { _ = try service.checkpoint(original.lease) }
-        try await service.finishRevocation { _ in Issue.record("a clock anomaly revoked the stored lease") }
-        wall.value = start.addingTimeInterval(120)
-        elapsed.value = 120
-        let restored = try #require(try await service.restore(at: url, revoking: { _ in }))
-        #expect(restored.offline)
-        #expect(restored.lease.localToken == token)
-        #expect(restored.lease.expiresAt == original.lease.expiresAt)
-        let (_, remaining) = try service.checkpoint(restored.lease)
-        #expect(remaining == 604_680)
+        wall.value = start.addingTimeInterval(-3600)
+        elapsed.value = 3600
+        #expect(try service.checkpoint(original.lease).1 == 601_200)
+        for correction in 1...4 {
+            wall.value = start.addingTimeInterval(Double(-3600 + correction * 1800))
+            elapsed.value += 900
+            #expect(try service.checkpoint(original.lease).1 == Double(601_200 - correction * 1800))
+        }
     }
 
-    @Test("relaunch on the same boot counts sleep and cannot move the deadline", arguments: [-3600.0, 864_000.0])
-    func wallStepAcrossRelaunch(step: TimeInterval) async throws {
+    @Test("offline restart spends elapsed time across boot changes and wall-only sleep")
+    func restartAndSleep() async throws {
         try writeLease()
-        let epoch = UUID()
-        let wall = Locked(start), elapsed = Locked(120.0)
-        let service = access("offline-\(UUID()).test", now: wall, elapsed: elapsed, boot: epoch)
-        _ = try await service.restore(at: url, revoking: { _ in })
-        wall.value = start.addingTimeInterval(300 + step)
-        elapsed.value = 420
-        let next = access("offline-\(UUID()).test", now: wall, elapsed: elapsed, boot: epoch)
-        await #expect(throws: HostedSessionError.clockPaused) {
-            _ = try await next.restore(at: url, revoking: { _ in Issue.record("revoked the paused lease") })
+        let wall = Locked(start.addingTimeInterval(60)), elapsed = Locked(120.0)
+        let service = access("offline-\(UUID()).test", now: wall, elapsed: elapsed)
+        let first = try #require(try await service.restore(at: url, revoking: { _ in }))
+        #expect(try service.checkpoint(first.lease).1 == 604_740)
+        let beforeReboot = localStore.token.value
+        wall.value = start.addingTimeInterval(90)
+        elapsed.value = 1
+        let next = access("offline-\(UUID()).test", now: wall, elapsed: elapsed)
+        let second = try #require(try await next.restore(at: url, revoking: { _ in }))
+        #expect(try next.checkpoint(second.lease).1 == 604_710)
+        #expect(localStore.token.value != beforeReboot)
+        wall.value = start.addingTimeInterval(420)
+        #expect(try next.checkpoint(second.lease).1 == 604_380)
+        #expect(second.lease.expiresAt == first.lease.expiresAt)
+    }
+
+    @Test("exhaustion survives correction and restart", arguments: [false, true])
+    func stickyExhaustion(forwardStep: Bool) async throws {
+        try writeLease()
+        let wall = Locked(start), elapsed = Locked(0.0)
+        let service = access("offline-\(UUID()).test", now: wall, elapsed: elapsed)
+        let original = try #require(try await service.restore(at: url, revoking: { _ in }))
+        wall.value = start.addingTimeInterval(forwardStep ? 604_801 : -3600)
+        elapsed.value = forwardStep ? 60 : 604_801
+        #expect(throws: HostedSessionError.onlineRequired) { _ = try service.checkpoint(original.lease) }
+        wall.value = start.addingTimeInterval(120)
+        elapsed.value = 1
+        let next = access("offline-\(UUID()).test", now: wall, elapsed: elapsed)
+        await #expect(throws: HostedSessionError.onlineRequired) {
+            _ = try await next.restore(at: url, revoking: { _ in })
         }
-        wall.value = start.addingTimeInterval(300)
-        let revived = try #require(try await next.restore(at: url, revoking: { _ in }))
-        #expect(revived.lease.expiresAt == start.addingTimeInterval(604_800))
-        let (_, remaining) = try next.checkpoint(revived.lease)
-        #expect(remaining == 604_500)
+    }
+
+    @Test("ordinary checkpoints persist at most once a minute")
+    func checkpointFrequency() async throws {
+        try writeLease()
+        let wall = Locked(start), elapsed = Locked(0.0)
+        let service = access("offline-\(UUID()).test", now: wall, elapsed: elapsed)
+        let original = try #require(try await service.restore(at: url, revoking: { _ in }))
+        let initial = localStore.token.value
+        for second in 1...59 {
+            wall.value = start.addingTimeInterval(Double(second))
+            elapsed.value = Double(second)
+            #expect(try service.checkpoint(original.lease).1 == Double(604_800 - second))
+            #expect(localStore.token.value == initial)
+        }
+        wall.value = start.addingTimeInterval(60)
+        elapsed.value = 60
+        #expect(try service.checkpoint(original.lease).1 == 604_740)
+        #expect(localStore.token.value != initial)
     }
 }

@@ -120,8 +120,9 @@ module Leverage
           ctx = context(request, timing)
           # Recheck under the same lock as local sign-out. A queued command
           # cannot start work after its earlier HTTP authentication expires.
-          if ctx.workspace && !request.by_app? && !%w[create_owner sign_in sign_out set_owner_clock].include?(request.command)
-            Tokens.require_workspace!(ctx.workspace.id)
+          if ctx.workspace && !request.by_app? && !%w[create_owner sign_in sign_out].include?(request.command)
+            # Commit expiry even when it is this check that refuses the command.
+            next unless workspace_accessible_for?(request)
           end
           check_work_token(request)
           stored = Idempotency.find(request, at: ctx.at)
@@ -143,9 +144,22 @@ module Leverage
           timing[:writes] = ctx.write_seconds
           outcome
         end
+        raise Tokens::WorkspaceLocked unless outcome
+
         CommandLog.write(request, outcome, lock_wait: timing[:lock_wait], writes: timing[:writes],
           total: monotonic - started, gate: timing[:gate])
         outcome
+      end
+
+      def workspace_accessible_for?(request)
+        return Tokens.workspace_accessible?(request.workspace_id) unless request.owner_session_id
+
+        session = Session.uncached do
+          Session.find_by(id: request.owner_session_id, workspace_id: request.workspace_id, user_id: request.caller_id)
+        end
+        raise Unauthenticated, "Sign in with a valid bearer token" unless session&.expires_at
+
+        Tokens.active_hosted_lease?(session)
       end
 
       # Token issuance and work share the workspace lock. This ensures a

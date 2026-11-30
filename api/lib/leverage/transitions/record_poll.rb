@@ -2,7 +2,8 @@ module Leverage
   module Transitions
     # The write behind a poll (PRD L217; milestone 2 plan EN-20, IN-10): a
     # seat's last polled time at most every 10 seconds, the helper's last
-    # report every 15, a development owner's last use every 5 minutes. It is
+    # report every 15, a development owner's last use every 5 minutes, or
+    # a hosted owner's first authenticated use. It is
     # not a command and writes no event; like every writer it takes the
     # workspace lock, and it takes it only when the write is due, so a poll
     # that is not due costs one SELECT and holds nothing.
@@ -19,19 +20,20 @@ module Leverage
       def helper(helper) = record(::Helper, helper, :last_reported_at, HELPER_SECONDS)
       def session(session)
         return record(Session, session, :last_used_at, SESSION_SECONDS) unless HostedAccount::HOSTED
+        return if session.last_used_at
 
-        # The hosted lease uses last use to detect a backward step across a
-        # VM reboot. Record each owner use with the wall clock, even when an
-        # earlier event keeps the workspace command time ahead of it.
-        Session.transaction do
+        # The first owner use confirms receipt of the local bearer before
+        # seats and the helper can use the workspace.
+        active = Session.transaction do
           WorkspaceLock.take(session.workspace_id)
           current = Session.uncached { Session.find_by(id: session.id) }
           raise Unauthenticated unless current
-          raise Tokens::WorkspaceLocked unless Tokens.hosted_state(current) == :active
+          next false unless Tokens.active_hosted_lease?(current)
 
-          now = Time.current
-          current.update!(last_used_at: now) if !current.last_used_at || now > current.last_used_at
+          current.update!(last_used_at: Time.current) unless current.last_used_at
+          true
         end
+        raise Tokens::WorkspaceLocked unless active
       end
 
       # Writes the column of the row to the database clock if it is empty or

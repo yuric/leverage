@@ -38,12 +38,6 @@ struct HostedSignInTests {
         let session = StubURLProtocol.session(host: host, answers: replies)
         _ = StubURLProtocol.session(host: "127.0.0.1") { request, body in
             #expect(request.httpMethod == "POST")
-            if request.url?.path == "/v1/owner/session/clock",
-               let key = request.value(forHTTPHeaderField: "Idempotency-Key") {
-                #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer \(ShellFixtures.madeUpSessionToken)")
-                return .init(status: 200,
-                    json: #"{"key":"\#(key)","command":"set_owner_clock","outcome":"completed","result":{},"refusal":null}"#)
-            }
             #expect(request.url?.path == "/v1/owner/hosted_session")
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer \(Self.grant)")
             #expect(body == nil || body?.isEmpty == true)
@@ -382,8 +376,8 @@ struct HostedSignInTests {
         #expect(localStore.token.value == nil)
     }
 
-    @Test("a clock step pauses the board and correction resumes it without stopping the helper", arguments: [-3600.0, 864_000.0])
-    func clockPauseWithoutHelperStop(step: TimeInterval) async throws {
+    @Test("rollback keeps the offline board open and the idle app accounts for its deadline")
+    func rollbackKeepsBoardOpen() async throws {
         accountStore.token.value = "synthetic-account"
         let start = Date()
         let clock = (wall: Locked(start), elapsed: Locked(0.0))
@@ -391,25 +385,23 @@ struct HostedSignInTests {
             .failure(.notConnectedToInternet)], interval: .milliseconds(20), clock: clock)
         await app.launch()
         let board = try #require(app.screens)
-        let initial = try JSONDecoder().decode(HostedWorkspaceLease.self,
-            from: Data(#require(localStore.token.value).utf8))
-        clock.wall.value = start.addingTimeInterval(40 + step)
-        clock.elapsed.value = 40
-        #expect(await ShellFixtures.eventually { app.hostedPaused })
-        #expect(await ShellFixtures.eventually { self.serverClockReports() == [true] })
+        clock.wall.value = start.addingTimeInterval(-3600)
+        clock.elapsed.value = 60
+        #expect(await ShellFixtures.eventually { app.offlineDeadline != nil })
+        #expect(app.screens === board)
         #expect(runtime.fakeHelper.stopCount.value == 0)
         #expect(accountStore.token.value == "synthetic-account")
-        clock.wall.value = start.addingTimeInterval(40)
-        #expect(await ShellFixtures.eventually { !app.hostedPaused && app.offlineDeadline != nil })
-        #expect(app.screens === board)
-        #expect(app.offlineDeadline == initial.expiresAt)
-        #expect(serverClockReports() == [true, false])
-        #expect(runtime.fakeHelper.stopCount.value == 0)
+        #expect(StubURLProtocol.requests(host: "127.0.0.1").map { $0.url?.path } == ["/v1/owner/hosted_session"])
+
+        clock.elapsed.value = 604_801
+        #expect(await ShellFixtures.eventually { app.phase == .signIn })
+        #expect(await ShellFixtures.eventually { runtime.fakeHelper.stopCount.value == 1 })
+        #expect(accountStore.token.value == "synthetic-account")
         await app.prepareToQuit()
     }
 
-    @Test("a cold start on a skewed clock keeps the native session and can sign out the inactive owner row")
-    func signOutAfterPausedRelaunch() async throws {
+    @Test("an offline relaunch after a rollback can sign out the hosted and workspace sessions")
+    func signOutAfterRollback() async throws {
         accountStore.token.value = "synthetic-account"
         let start = Date()
         let clock = (wall: Locked(start), elapsed: Locked(0.0))
@@ -417,22 +409,46 @@ struct HostedSignInTests {
         await first.launch()
         await first.prepareToQuit()
         clock.wall.value = start.addingTimeInterval(-3600)
-        let (next, runtime) = model([.failure(.notConnectedToInternet), .init(status: 204, json: "")], clock: clock)
+        let (next, _) = model([.failure(.notConnectedToInternet), .init(status: 204, json: "")], clock: clock)
         await next.launch()
-        #expect(next.hostedPaused && next.canSignOut)
+        #expect(next.isSignedIn && next.canSignOut)
         #expect(accountStore.token.value == "synthetic-account")
-        #expect(runtime.fakeHelper.starts.value.isEmpty)
-        #expect(serverClockReports() == [true])
         #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET"])
         await next.signOut()
-        #expect(!next.hostedPaused && !next.canSignOut)
+        #expect(!next.isSignedIn && !next.canSignOut)
         #expect(localStore.token.value == nil)
         #expect(accountStore.token.value == nil)
-        #expect(owner.calls.map(\.operation) == [.signOutOwner])
+        #expect(owner.calls.filter { $0.operation == .signOutOwner }.count == 1)
         #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET", "DELETE"])
     }
 
-    @Test("online relaunch renews a skewed lease without sign-out", arguments: [-3600.0, 3600.0])
+    @Test("sign-out clears the hosted session after a forward clock step expires offline access")
+    func signOutAfterForwardExpiry() async throws {
+        accountStore.token.value = "synthetic-account"
+        let start = Date()
+        let clock = (wall: Locked(start), elapsed: Locked(0.0))
+        let (first, _) = model([.init(status: 200, json: #"{"user":\#(user)}"#), grantReply], clock: clock)
+        await first.launch()
+        #expect(first.isSignedIn)
+        await first.prepareToQuit()
+
+        clock.wall.value = start.addingTimeInterval(604_801)
+        clock.elapsed.value = 60
+        let (next, _) = model([.failure(.notConnectedToInternet)], clock: clock)
+        await next.launch()
+        #expect(next.phase == .signIn)
+        #expect(accountStore.token.value == "synthetic-account")
+        #expect(next.canSignOut)
+        await next.signOut()
+        #expect(!next.canSignOut)
+        #expect(accountStore.token.value == nil)
+        #expect(localStore.token.value == nil)
+        #expect(next.phase == .signIn)
+        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET", "DELETE"])
+        await next.prepareToQuit()
+    }
+
+    @Test("online relaunch renews after a clock step without sign-out", arguments: [-3600.0, 3600.0])
     func onlineRelaunchAfterClockStep(step: TimeInterval) async throws {
         accountStore.token.value = "synthetic-account"
         let start = Date()
@@ -458,27 +474,6 @@ struct HostedSignInTests {
         #expect(renewed.validatedAt == clock.wall.value)
         #expect(try account.checkpoint(renewed).1 > 0)
         await next.prepareToQuit()
-    }
-
-    @Test("the paused board retries online validation before its regular account check")
-    func retryOnlineWhilePaused() async throws {
-        accountStore.token.value = "synthetic-account"
-        let start = Date()
-        let clock = (wall: Locked(start), elapsed: Locked(0.0))
-        let validated = StubURLProtocol.Answer(status: 200, json: #"{"user":\#(user)}"#)
-        let (app, runtime) = model([validated, grantReply, .failure(.notConnectedToInternet), validated, grantReply], clock: clock)
-        await app.launch()
-        let board = try #require(app.screens)
-        clock.wall.value = start.addingTimeInterval(-3600)
-        #expect(await ShellFixtures.eventually { app.hostedPaused && self.serverClockReports() == [true] })
-        #expect(await ShellFixtures.eventually { app.isSignedIn })
-        #expect(app.screens === board)
-        #expect(app.offlineDeadline == nil)
-        #expect(runtime.fakeHelper.stopCount.value == 0)
-        #expect(owner.calls.allSatisfy { $0.operation != .signOutOwner })
-        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET", "POST", "GET", "GET", "POST"])
-        #expect(serverClockReports() == [true, false])
-        await app.prepareToQuit()
     }
 
     @Test("online relaunch replaces an elapsed lease when the Mac wall clock still shows time left")
@@ -538,7 +533,7 @@ struct HostedSignInTests {
             let outcome = ShellFixtures.sessionAnswer(key: key, command: .signIn, expiresAt: expiry)
             return .init(status: 200, body: try! LeverageJSON.encoder().encode(outcome))
         }
-        owner.script { $0.systemHealth = { throw TransportError(code: .workspaceLocked, message: "Paused.") } }
+        owner.script { $0.systemHealth = { throw TransportError(code: .workspaceLocked, message: "Lease expired.") } }
         await next.launch()
 
         #expect(next.isSignedIn == knownExpired)
@@ -552,11 +547,4 @@ struct HostedSignInTests {
         await next.prepareToQuit()
     }
 
-    private func serverClockReports() -> [Bool] {
-        StubURLProtocol.requests(host: "127.0.0.1").filter { $0.url?.path == "/v1/owner/session/clock" }
-            .compactMap { request in
-                guard let body = request.body else { return nil }
-                return (try? JSONDecoder().decode([String: Bool].self, from: body))?["paused"]
-            }
-    }
 }

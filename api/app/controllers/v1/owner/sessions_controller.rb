@@ -72,26 +72,17 @@ module V1
           end
           run_command(hosted_command(owner, key), caller_kind: "owner", caller_id: owner&.id, workspace_id: owner&.workspace_id,
             hash_without: [ "local_password" ], params: { "email_address" => identity.email, "hosted_account_id" => identity.id,
-              "local_token" => local_token, "renewing_session_id" => caller&.record&.id, "lease" => Leverage::Tokens.hosted_deadline })
+              "local_token" => local_token, "renewing_session_id" => caller&.record&.id, "lease" => Leverage::Tokens.new_hosted_lease })
           nil
+        rescue Leverage::Tokens::ExpiredDeviceSession => error
+          error # Commit the expiry marker before refusing to renew this bearer.
         end
-        # A wrong proof commits its retry state before returning a refusal.
+        # A wrong proof also commits its retry state before returning a refusal.
         raise failure if failure
       rescue Leverage::HostedAccount::InvalidToken
         raise Unauthenticated
       rescue Leverage::HostedAccount::Unavailable
         raise ServiceUnavailable, "Hosted sign-in service unavailable"
-      end
-
-      # The Mac's clock may step independently of the VM's. A paused
-      # lease keeps its bearer and deadline until the clocks agree again.
-      def set_clock
-        raise NotFound unless Leverage::HostedAccount::HOSTED
-
-        body = checked_body("set_owner_clock")
-        run_command("set_owner_clock", params: body.merge("session_id" => current_session.id))
-      rescue Leverage::Transitions::Entries::SignOut::SessionEnded
-        raise Unauthenticated
       end
 
       # POST /v1/owner/session/sign-out. A session another sign-out ended
@@ -114,12 +105,13 @@ module V1
         return LocalPasswordRequired.new("Enter the earlier local password for this workspace") if password.to_s.empty?
 
         Leverage::WorkspaceLock.take(owner.workspace_id)
-        attempts = HostedAdoptionAttempt.find_or_initialize_by(workspace_id: owner.workspace_id, hosted_account_id: identity.id)
-        retry_after = attempts.retry_after(Time.current)
+        now = Leverage::WorkspaceLock.clock
+        attempts = HostedAdoptionAttempt.for_proof(workspace_id: owner.workspace_id, hosted_account_id: identity.id, now: now)
+        retry_after = attempts.map { |attempt| attempt.retry_after(now) }.max
         return LocalPasswordRateLimited.new(retry_after) if retry_after.positive?
         return if owner.authenticate(password)
 
-        attempts.record_failure!(Time.current)
+        attempts.each { |attempt| attempt.record_failure!(now) }
         LocalPasswordRequired.new("The earlier local password is incorrect")
       end
 

@@ -945,9 +945,18 @@ describe the hosted account, offline access and recovery.
 | ID | Requirement |
 | --- | --- |
 | FR-051 | One client cannot use up another client's allowance to register, sign in, reset a password or resend verification. Bound password guessing and mail delivery while keeping recovery responses independent of whether the address has an account. |
-| FR-052 | On an existing local workspace, the owner uses their earlier local password with a verified Leverage account to link it once. Keep the workspace data and record the link in the log with identifiers only. Persist an escalating wait for wrong local passwords per presenting hosted account and tell that account when it can try again. Development password sign-in remains available in development builds. |
-| FR-053 | Preserve a valid offline workspace session through account-service failures until its deadline. Resume it offline after a VM reboot or an upgrade with no elapsed-time record if the wall expiry is still in the future and the wall clock is within tolerance of the session's last use or later. A clock anomaly temporarily locks access. Access resumes when the clocks agree within the original allowance, or after successful online validation and exchange of a fresh grant for the bound account. A valid hosted session can reopen a workspace after the offline allowance ends. |
+| FR-052 | On an existing local workspace, the owner uses their earlier local password with a verified Leverage account to link it once. Keep the workspace data and record the link in the log with identifiers only. Persist escalating waits for wrong local passwords per presenting hosted account and use a shared wait for additional accounts when the workspace’s retry pool is full. Tell the presenting account when it can try again. Development password sign-in remains available in development builds. |
+| FR-053 | Preserve offline access for up to seven days after verified online validation for the bound account. The Mac and device API budget that time independently and enforce the original wall expiry. A valid lease survives clock rollback, sleep and restart, including a Docker VM reboot, and upgrades from an earlier session use the remaining wall expiry capped at seven days. A forward clock step can spend the allowance early. Expiry persists after a clock correction. A fresh verified grant for the bound account restores access, and the owner can sign in online without signing out first. |
 | FR-054 | Active native sessions renew within a fixed maximum age. Device sign-out ends the named session even when the clocks disagree. |
+
+Lease accounting spends the greatest of zero, the wall-time advance and the
+elapsed-time advance on the same boot. Time while the system is stopped and
+the wall clock is held back is unmeasurable. An abrupt restart can lose about
+one minute of uncheckpointed time during normal checks. Rollback followed
+by clock slew can spend extra budget bounded by the total wall-clock
+corrections. Online validation restores access after early expiry.
+If the sweep stalls and the VM reboots, time with no lease check granted no
+workspace access and is outside the checkpoint guarantee.
 
 ## Data model
 
@@ -957,7 +966,7 @@ These tables are part of the shared contract, which is listed in full under Buil
 | --- | --- | --- |
 | `workspaces` | One row per owner | Workspace settings: lease length, check timeouts, maximum rounds, re-run limit, recovery time ceiling, the Imaginarium project |
 | `users` | The owner's sign-in | Workspace, sign-in identity |
-| `hosted_adoption_attempts` | Earlier local password retry state | Workspace, presenting hosted account ID, failure count and last failure time |
+| `hosted_adoption_attempts` | Earlier local password retry state per account and for the shared overflow pool | Workspace, optional presenting hosted account ID, overflow flag, failure count and last failure time |
 | `projects` | Projects | Name, goal, budget, spent, paused |
 | `brief_entries` | Each project's rules, decisions and lessons | Project, kind, text, author |
 | `seats` | Agents | Name, provider, model and effort (picked from the model catalog by the owner, or reported by a seat that connects on its own), role (builder, reviewer, planner, orchestrator or general), permissions (work, deliver, create), strength rank, credential (set for a seat the app runs, empty for a seat that connects on its own), enabled, paused, token hash, last polled, run state, wanted running, stop reason, automatic restart count, restart due time, and when the current app-run seat token was issued |

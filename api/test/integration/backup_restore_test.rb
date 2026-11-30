@@ -193,7 +193,9 @@ class BackupRestoreTest < CommittingTestCase
   end
 
   # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
-  NEWEST_MIGRATION = "20261130000100".freeze
+  NEWEST_MIGRATION = "20261130000300".freeze
+  LEASE_BUDGET_MIGRATION = "20261130000200".freeze
+  ADOPTION_ATTEMPTS_MIGRATION = "20261130000100".freeze
   HOSTED_LEASE_MIGRATION = "20261130000000".freeze
   HOSTED_BINDING_MIGRATION = "20261129210000".freeze
   AGENT_RESTART_MIGRATION = "20261129000100".freeze
@@ -202,7 +204,8 @@ class BackupRestoreTest < CommittingTestCase
   IMAGINARIUM_SOURCE_MIGRATION = "20261125000100".freeze
   BEFORE_NEWEST_MIGRATION = <<~SQL.freeze
     DROP TABLE hosted_adoption_attempts;
-    ALTER TABLE sessions DROP COLUMN clock_paused, DROP COLUMN lease_deadline_us, DROP COLUMN lease_boot_id;
+    ALTER TABLE sessions DROP COLUMN lease_boot_id, DROP COLUMN lease_remaining_us,
+      DROP COLUMN lease_wall_at, DROP COLUMN lease_elapsed_us, DROP COLUMN lease_expired_at;
     ALTER TABLE sessions DROP COLUMN expires_at;
     ALTER TABLE users DROP COLUMN hosted_account_id;
     DROP INDEX one_open_agent_restart_item;
@@ -212,7 +215,8 @@ class BackupRestoreTest < CommittingTestCase
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
     DELETE FROM schema_migrations WHERE version IN
-      ('#{NEWEST_MIGRATION}', '#{HOSTED_LEASE_MIGRATION}', '#{HOSTED_BINDING_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}',
+      ('#{NEWEST_MIGRATION}', '#{LEASE_BUDGET_MIGRATION}', '#{ADOPTION_ATTEMPTS_MIGRATION}', '#{HOSTED_LEASE_MIGRATION}',
+       '#{HOSTED_BINDING_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}',
        '#{STEP_REPAIR_MIGRATION}', '#{IMAGINARIUM_SOURCE_MIGRATION}');
   SQL
 
@@ -248,6 +252,7 @@ class BackupRestoreTest < CommittingTestCase
     assert_match(/workspace #{walk.workspace_id}: #{walked.size} events, replay ok, audit ok/, out)
     on_database(@scratch) do
       assert_includes migration_versions, NEWEST_MIGRATION
+      assert_includes migration_versions, LEASE_BUDGET_MIGRATION
       assert_includes migration_versions, HOSTED_BINDING_MIGRATION
       assert_includes migration_versions, AGENT_RESTART_MIGRATION
       assert_includes ActiveRecord::Base.lease_connection.columns("seats").map(&:name), "run_restart_attempts"

@@ -37,64 +37,89 @@ module Leverage
 
       # Issuance alone cannot start work. An authenticated owner request
       # after the exchange proves the Mac actually received the bearer.
-      Session.uncached do
-        session = Session.where(workspace_id: workspace_id, clock_paused: false).where.not(expires_at: nil).where.not(last_used_at: nil).first
-        session.present? && hosted_state(session) == :active
+      session = Session.uncached { hosted_sessions(workspace_id).where.not(last_used_at: nil).first }
+      session.present? && active_hosted_lease?(session)
+    end
+
+    US_PER_SECOND = 1_000_000
+    CHECKPOINT_US = 60 * US_PER_SECOND
+    MAX_LEASE_US = HostedAccount::SESSION_LIFETIME.to_i * US_PER_SECOND
+    BOOT_ID = -> { File.read("/proc/sys/kernel/random/boot_id").strip }
+    ELAPSED_US = -> { Process.clock_gettime(Process::CLOCK_BOOTTIME, :microsecond) }
+    LeaseClock = Data.define(:wall_at, :boot_id, :elapsed_us) do
+      def spent(session)
+        wall_delta = ((wall_at.to_r - session.lease_wall_at.to_r) * US_PER_SECOND).to_i
+        elapsed_delta = elapsed_us - session.lease_elapsed_us if boot_id == session.lease_boot_id
+        [ 0, wall_delta, elapsed_delta || 0 ].max
+      end
+
+      def checkpoint(remaining)
+        { lease_wall_at: wall_at, lease_boot_id: boot_id, lease_elapsed_us: elapsed_us,
+          lease_remaining_us: remaining }
       end
     end
 
-    # Linux CLOCK_BOOTTIME includes time when the guest kernel is suspended.
-    # How Docker Desktop advances the guest clock across Mac sleep is unverified.
-    # Compare both clocks and keep the wall expiry as a limit on every boot.
-    CLOCK_TOLERANCE = 5.seconds
-    BOOT_ID = -> { File.read("/proc/sys/kernel/random/boot_id").strip }
-    ELAPSED_US = -> { Process.clock_gettime(Process::CLOCK_BOOTTIME, :microsecond) }
-
-    def hosted_deadline
-      span = HostedAccount::SESSION_LIFETIME
-      { expires_at: Time.current + span, lease_boot_id: BOOT_ID.call,
-        lease_deadline_us: ELAPSED_US.call + span.to_i * 1_000_000 }
+    def hosted_sessions(workspace_id)
+      Session.where(workspace_id: workspace_id).where.not(expires_at: nil)
     end
 
-    def hosted_state(session, ignore_pause: false)
-      return :paused if session.clock_paused && !ignore_pause
+    def checkpoint_hosted_sessions(workspace_id)
+      return unless HostedAccount::HOSTED
 
-      boot_id = BOOT_ID.call
-      state = hosted_clock_state(session, boot_id)
-      return state unless state == :unanchored
+      hosted_sessions(workspace_id).where(lease_expired_at: nil).find_each { |session| active_hosted_lease?(session) }
+    end
+
+    def lease_clock
+      LeaseClock.new(wall_at: Time.current.floor(6), boot_id: BOOT_ID.call, elapsed_us: ELAPSED_US.call)
+    end
+
+    def new_hosted_lease
+      clock = lease_clock
+      clock.checkpoint(MAX_LEASE_US).merge(expires_at: clock.wall_at + HostedAccount::SESSION_LIFETIME, lease_expired_at: nil)
+    end
+
+    # Use the larger advance. This counts running time during rollback and
+    # covers Mac sleep without assuming how Docker Desktop advances the guest's
+    # CLOCK_BOOTTIME. Elapsed readings from different VM boots are unrelated.
+    def active_hosted_lease?(session)
+      return false if session.lease_expired_at
+
+      observed = lease_clock
+      return true unless checkpoint_due?(session, observed)
 
       Session.transaction do
         WorkspaceLock.take(session.workspace_id)
         current = Session.uncached { Session.find_by(id: session.id) }
-        next :expired unless current
-        next :paused if current.clock_paused && !ignore_pause
+        next false if !current || current.lease_expired_at
 
-        now = Time.current
-        elapsed = ELAPSED_US.call
-        state = hosted_clock_state(current, boot_id, now: now, elapsed: elapsed)
-        next state unless state == :unanchored
+        # Keep a terminal reading if the clock corrected while this check
+        # waited for the lock. A renewal with a new expiry gets its own check.
+        expired_on_arrival = current.expires_at == session.expires_at && reached_lease_end?(session, observed)
+        clock = expired_on_arrival ? observed : lease_clock
+        next true unless expired_on_arrival || checkpoint_due?(current, clock)
 
-        issued_at = current.expires_at - HostedAccount::SESSION_LIFETIME
-        last_use = [ current.last_used_at, issued_at ].compact.max
-        next :skewed if last_use > now + CLOCK_TOLERANCE
-
-        deadline = elapsed + ((current.expires_at - now) * 1_000_000).floor
-        current.update!(lease_boot_id: boot_id, lease_deadline_us: deadline)
-        :active
+        remaining = if current.lease_remaining_us
+          current.lease_remaining_us - clock.spent(current)
+        else
+          # The earlier schema only preserves the original wall expiry.
+          [ ((current.expires_at.to_r - clock.wall_at.to_r) * US_PER_SECOND).to_i, MAX_LEASE_US ].min
+        end
+        expired = expired_on_arrival || remaining <= 0 || clock.wall_at >= current.expires_at
+        current.update!(clock.checkpoint([ remaining, 0 ].max).merge(lease_expired_at: expired ? clock.wall_at : nil))
+        !expired
       end
     end
 
-    def hosted_clock_state(session, boot_id, now: Time.current, elapsed: ELAPSED_US.call)
-      wall_left = session.expires_at - now
-      unless session.lease_boot_id == boot_id && session.lease_deadline_us
-        return wall_left.positive? ? :unanchored : :expired
-      end
+    def reached_lease_end?(session, clock)
+      clock.wall_at >= session.expires_at ||
+        (session.lease_remaining_us && clock.spent(session) >= session.lease_remaining_us)
+    end
 
-      elapsed_left = (session.lease_deadline_us - elapsed) / 1_000_000.0
-      return :expired unless elapsed_left.positive?
-      return :skewed if (wall_left - elapsed_left).abs > CLOCK_TOLERANCE
+    def checkpoint_due?(session, clock)
+      return true if session.lease_remaining_us.nil? || clock.wall_at >= session.expires_at || session.lease_boot_id != clock.boot_id
 
-      wall_left.positive? ? :active : :expired
+      spent = clock.spent(session)
+      spent >= CHECKPOINT_US || spent >= session.lease_remaining_us
     end
 
     # A new token of the kind. Nothing about it is kept but its digest.
@@ -137,10 +162,8 @@ module Leverage
           return unless session.expires_at
 
           if owner_use == :renew
-            # Only a fresh grant can recover from skew, including a wall step
-            # past expiry while this boot's elapsed allowance still remains.
-            raise ExpiredDeviceSession if hosted_clock_state(session, BOOT_ID.call) == :expired
-          elsif hosted_state(session) != :active
+            raise ExpiredDeviceSession unless active_hosted_lease?(session)
+          elsif !active_hosted_lease?(session)
             raise WorkspaceLocked
           end
         elsif !HostedAccount::HOSTED && session.expires_at

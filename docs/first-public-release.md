@@ -66,13 +66,11 @@ Keep the existing blue-and-gold page, board preview, Handoff section above Imagi
   the workspace on the next online check. An offline Mac cannot observe
   remote revocation until it reconnects and locks by the seven-day deadline.
   The release-status cache is subject to the same deadline.
-- Compare wall time with elapsed time. Temporary clock disagreement pauses
-  access and work commands. Let clients retry within the same work lease
-  after the clocks agree. [FR-053](PRD.md#hosted-workspace-access) defines
-  offline recovery after a VM reboot or when upgrading an earlier session,
-  and online recovery from a clock step. After the seven days expire,
-  fresh online proof can reopen the workspace using an active native
-  session without another password.
+- Follow [FR-053](PRD.md#hosted-workspace-access) for offline lease
+  accounting and recovery after expiry. After expiry, fresh online proof
+  can reopen the workspace using an active native session without another
+  password. Clients can retry refused commands within the same work lease
+  once the workspace reopens.
 - Sign-out and loss of valid access close the board and prevent new work.
   Sign-out ends the named device session regardless of clock state. Finish
   local cleanup after the API confirms the device session was deleted or
@@ -131,7 +129,7 @@ The tester records the last completed step and observed error for any failure. N
 
 | Gate | Evidence required before the invitation |
 | --- | --- |
-| Offline ownership | Reopen offline just before and exactly at seven days using a controlled clock. Confirm an outage preserves the original deadline and a cached token cannot advance it. Check sign-out, clock steps in both directions, online and offline password reset, revoked and expired native sessions, disable/delete, and offline expiry across restart. Confirm sign-out and revocation stop managed runs. During a clock pause, confirm the board closes and agents can retry their original commands within the work lease after the clock is corrected. Reconnect a disabled user with an active session and confirm access locks. |
+| Offline ownership | Reopen offline just before and exactly at seven days using a controlled clock. Confirm an outage preserves the original deadline and a cached token cannot advance it. Check sign-out, online and offline password reset, revoked and expired native sessions, disable/delete, and offline expiry across restart. Confirm sign-out and revocation stop managed runs. Confirm rollback preserves a valid lease, a forward step can expire it, and correcting the clock leaves expiry in place. After online recovery, confirm agents can retry their original commands within the work lease. Reconnect a disabled user with an active session and confirm access locks. |
 | On-device recovery | Reinstall over an existing task and retain its owner. Restore a backup from before hosted accounts and link it with the earlier local password. Confirm wrong or absent proof and a different account UUID cannot claim it. Export readable content. Confirm a same-email registration after deletion cannot open it. |
 | Withdrawal rehearsal | With a controlled manifest and disposable workspace, withdraw an installed build, show the user how to get the replacement, refuse a newer schema and restore a pre-migration backup. Independently trigger a checksum mismatch alert and a missed verification-mail alert. Record evidence that the operator received both. |
 | Private user help | Open the privacy and terms pages from the real signup entry, request help without GitHub, and complete verified deletion of a disposable identity end to end. Inspect the local listener addresses and confirm production authentication protects workspace routes. Inspect the shipped app and its bundled API to establish that development login and setup cannot grant access. Verify with disposable credentials that database dumps, exports and logs contain no provider secrets. |

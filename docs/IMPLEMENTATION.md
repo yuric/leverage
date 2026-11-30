@@ -3040,16 +3040,17 @@ skeleton's pull request description, as rule AR-004 asks.
     - **Native session maximum age.** Give an active native session up
       to 90 days from sign-in, with a 30-day idle deadline.
       **Alternative.** Use 180 days to ask for the password less often.
-    - **Clock tolerance.** Accept up to five seconds of drift between
-      wall time and elapsed time. At greater drift, wait for the clocks
-      to agree or validate online with a fresh grant. A Mac-only step
-      pauses the device session too.
-      **Alternative.** Allow a longer interval for devices whose clocks
-      settle more slowly, or have each side protect only its own calls.
-    - **Device API restart.** The owner rejected requiring online proof
-      after a different Docker boot or an upgrade with no elapsed-time
-      record. The branch now resumes these leases offline under
-      [FR-053](PRD.md#hosted-workspace-access).
+    - **Offline lease accounting.** The owner chose to let a valid lease
+      resume offline after a Docker reboot or upgrade. The Mac and device
+      API checkpoint independent budgets under
+      [FR-053](PRD.md#hosted-workspace-access). An abrupt restart during
+      normal checks can lose about one minute of uncheckpointed time.
+      Time while the system is stopped and the wall clock is held back
+      is unmeasurable. Rollback followed by slew can overcharge by up
+      to the total wall-clock corrections. Early expiry recovers with
+      online validation. If the sweep stalls and the VM reboots, time
+      with no lease check granted no workspace access and is outside
+      the checkpoint guarantee.
     - **Recovery mail.** Use the client's address for request limits.
       Coalesce mail of the same purpose for the same account during the
       existing 15-minute window, while its link is usable.
@@ -3058,14 +3059,21 @@ skeleton's pull request description, as rule AR-004 asks.
     - **Account rejection.** Recognize the native session and grant
       endpoints' current rejection replies. **Alternative.** Deploy a
       new machine-readable code before changing the Mac app.
-    - **Recovery checks.** Check clock recovery at intervals of up to
-      five seconds. Retry a lapsed session about once a minute while the
-      app waits for an internet connection. **Alternative.** Ask the
-      owner to retry from the app.
-    - **Earlier-password waits.** Allow ten wrong comparisons before
-      waiting one minute. Further wrong comparisons after each wait raise
-      it to two, four, eight and at most fifteen minutes. An hour without
-      a wrong comparison resets the count for that account.
+    - **Recovery checks.** Retry online validation about once a minute
+      after lease expiry while the app has a saved native session.
+    - **Earlier-password waits.** Per account, ten wrong comparisons
+      start a one-minute wait. Further wrong comparisons raise the wait
+      to two, four, eight and at most fifteen minutes, with a count
+      capped at fourteen. A workspace has ten primary slots for distinct
+      accounts, each retained for 24 hours after its latest wrong proof.
+      Additional accounts share a comparison every one, two, four, eight,
+      or fifteen minutes, with a shared count capped at five. Each
+      failure count drops by one for each quiet hour when the next
+      failure is recorded. An eligible correct password links the
+      workspace. The shared wait can delay a new account with the correct
+      password when the pool is full. Primary accounts remain eligible
+      according to their own waits. A forward PostgreSQL clock step can
+      shorten waits. A backward step can restart the current wait.
     - **Clients without a work deadline.** A resumed runner uses its
       existing three-minute estimate until a heartbeat supplies the
       deadline. MCP uses its activity window for work with no deadline.

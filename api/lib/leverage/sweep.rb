@@ -51,6 +51,7 @@ module Leverage
     # workspace timers listed above, purges the old command keys when
     # purge is true, and records the run. Returns the SweepRun.
     def sweep_workspace(workspace_id, purge: false, batch: BATCH)
+      Tokens.checkpoint_hosted_sessions(workspace_id)
       touched = []
       touched += repeat(workspace_id, Timers::CREDENTIAL_HOLD, "released_task_ids", batch)
       touched += job_timers(workspace_id, batch)

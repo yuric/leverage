@@ -5,7 +5,7 @@ import FoundationNetworking
 
 public enum HostedSessionError: Error, Equatable, Sendable {
     case rejected, grantRejected, onlineRequired, wrongOwner, rateLimited, unavailable, invalidResponse
-    case localPasswordRequired, clockPaused, deviceSessionExpired
+    case localPasswordRequired, deviceSessionExpired
     case localPasswordRateLimited(retryAfter: Int?)
 }
 
@@ -98,17 +98,6 @@ public struct HostedSessionClient: Sendable {
         return owner
     }
 
-    func setClockPaused(_ paused: Bool, at workspace: URL, token: String) async throws {
-        let url = try workspaceURL(workspace, operation: .setOwnerClock)
-        let key = IdempotencyKey()
-        let data = try await request("POST", token: token, status: 200, url: url, key: key,
-            body: JSONEncoder().encode(["paused": paused]), ownerControl: true)
-        let result = try LeverageJSON.decoder().decode(PlainOutcome.self, from: data)
-        guard result.key == key.value, result.command == .setOwnerClock, try result.completedResult() == .object([:]) else {
-            throw HostedSessionError.invalidResponse
-        }
-    }
-
     private func workspaceURL(_ workspace: URL, operation: ContractOperation) throws -> URL {
         guard workspace.scheme == "http", workspace.host == "127.0.0.1", let port = workspace.port,
               WorkspacePort.range.contains(port), workspace.user == nil, workspace.password == nil,
@@ -123,7 +112,7 @@ public struct HostedSessionClient: Sendable {
 
     private func request(
         _ method: String, token: String? = nil, status: Int, url: URL? = nil,
-        key: IdempotencyKey? = nil, renewing: String? = nil, body: Data? = nil, ownerControl: Bool = false
+        key: IdempotencyKey? = nil, renewing: String? = nil, body: Data? = nil
     ) async throws -> Data {
         struct AccountProblem: Decodable { let error: String }
         var request = URLRequest(url: url ?? accountEndpoint, timeoutInterval: HTTPTransport.requestTimeout)
@@ -148,8 +137,6 @@ public struct HostedSessionClient: Sendable {
                 let seconds = http.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init)
                 throw HostedSessionError.localPasswordRateLimited(retryAfter: seconds.flatMap { $0 > 0 ? $0 : nil })
             case .deviceSessionExpired where renewing != nil: throw HostedSessionError.deviceSessionExpired
-            case .workspaceLocked: throw HostedSessionError.clockPaused
-            case .unauthenticated where ownerControl: throw error
             default: break
             }
         }

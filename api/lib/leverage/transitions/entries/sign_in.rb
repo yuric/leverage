@@ -18,10 +18,6 @@ module Leverage
             # Regular online validation leaves in-flight reads on the same
             # local bearer. Only a fresh grant ever reaches this entry.
             session = Session.find_by!(id: ctx.request.params.fetch("renewing_session_id"), user_id: user.id)
-            issued_at = lease.fetch("expires_at") - HostedAccount::SESSION_LIFETIME
-            if session.last_used_at && session.last_used_at > issued_at + Tokens::CLOCK_TOLERANCE
-              lease = lease.merge("last_used_at" => issued_at)
-            end
             session.update!(lease)
           else
             # Replacing a lost bearer closes the orphaned session atomically.

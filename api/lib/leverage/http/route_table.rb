@@ -34,7 +34,6 @@ module Leverage
         "get_owner_identity" => "v1/owner/sessions#show",
         "exchange_hosted_session" => "v1/owner/sessions#hosted",
         "sign_in_owner" => "v1/owner/sessions#create",
-        "set_owner_clock" => "v1/owner/sessions#set_clock",
         "sign_out_owner" => "v1/owner/sessions#sign_out",
         "get_owner_command" => "v1/owner/commands#show",
         "list_events" => "v1/owner/events#index",

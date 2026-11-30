@@ -37,8 +37,12 @@ final class AppModel {
     /// What the screens share, once ready.
     private(set) var screens: ScreenContext?
 
-    var isSignedIn: Bool { phase == .ready && !hostedPaused }
-    var canSignOut: Bool { phase == .ready || hostedPaused }
+    var isSignedIn: Bool { phase == .ready }
+    var canSignOut: Bool {
+        isSignedIn || (phase == .signIn && hasHostedSession && signIn?.isBusy == false)
+    }
+
+    private var hasHostedSession = false
 
     @ObservationIgnored private let runtime: any AppRuntime
     @ObservationIgnored private let makeOwnerAPI: @Sendable (URL, String?) -> any OwnerAPI
@@ -50,7 +54,6 @@ final class AppModel {
     @ObservationIgnored private var helperStart: Task<Void, Never>?
     @ObservationIgnored private var helperStop: Task<Void, Never>?
     private(set) var offlineDeadline: Date?
-    private(set) var hostedPaused = false
     @ObservationIgnored private var hostedLease: HostedWorkspaceLease?
     @ObservationIgnored private var leaseDeadline: Task<Void, Never>?
     @ObservationIgnored private var connectivity: Task<Void, Never>?
@@ -154,9 +157,7 @@ final class AppModel {
                     hosted.beginRevocation()
                 }
                 beginHostedSignIn(hosted, url: url)
-                hostedPaused = error as? HostedSessionError == .clockPaused
                 signIn?.reportFailure(error)
-                if hostedPaused { await hosted.pauseForClock(at: url) }
                 try? await hosted.finishRevocation { stale in
                     await self.runtime.helper.stop()
                     try await self.revokeLocal(stale, at: url)
@@ -197,7 +198,7 @@ final class AppModel {
             do {
                 _ = try await makeOwnerAPI(url, access.lease.localToken).systemHealth()
             } catch let error as TransportError where error.code == .workspaceLocked {
-                throw HostedSessionError.clockPaused
+                throw HostedSessionError.onlineRequired
             }
             _ = try account.checkpoint(access.lease)
         }
@@ -205,8 +206,10 @@ final class AppModel {
     }
 
     private func beginHostedSignIn(_ account: HostedAccountAccess, url: URL) {
+        hasHostedSession = (try? account.sessions.load()) != nil
         signIn = SignInModel(hosted: { [weak self] request in
             self?.hostedRecovery?.cancel()
+            defer { self?.hasHostedSession = (try? account.sessions.load()) != nil }
             let access = try await account.signIn(request, at: url, revoking: { stale in
                 guard let self else { throw CancellationError() }
                 try await self.revokeLocal(stale, at: url)
@@ -215,6 +218,7 @@ final class AppModel {
             return access.lease.localToken
         }, adopt: { [weak self] proof in
             self?.hostedRecovery?.cancel()
+            defer { self?.hasHostedSession = (try? account.sessions.load()) != nil }
             guard let access = try await account.restore(at: url, localPassword: proof, revoking: { stale in
                 guard let self else { throw CancellationError() }
                 try await self.revokeLocal(stale, at: url)
@@ -258,9 +262,10 @@ final class AppModel {
                 self.sessionEnded(generation: generation)
             }
         }, onWorkspaceLocked: { [weak self] in
-            guard let self, self.runtime.hostedAccount != nil,
+            guard let self, let account = self.runtime.hostedAccount,
                   self.activeSessionGeneration == generation else { return }
-            self.hostedPaused = true
+            account.beginRevocation()
+            self.endHostedSession(generation: generation, error: HostedSessionError.onlineRequired)
         })
         let feed = EventFeed(owner: guarded)
         let health = HealthLineModel(owner: guarded, helper: runtime.helper, server: runtime.server)
@@ -285,8 +290,7 @@ final class AppModel {
 
     private func apply(_ access: HostedWorkspaceAccess) {
         hostedLease = access.lease
-        offlineDeadline = access.offline ? access.lease.expiresAt : nil
-        hostedPaused = false
+        offlineDeadline = access.offline ? access.lease.offlineDeadline : nil
     }
 
     private func watchHostedAccount(_ account: HostedAccountAccess, url: URL, generation: UUID) {
@@ -318,16 +322,9 @@ final class AppModel {
                 do {
                     let (observed, remaining) = try account.checkpoint(lease)
                     self?.hostedLease = observed
-                    if self?.hostedPaused == true {
-                        await self?.checkHostedAccount(account, url: url, generation: generation)
-                    }
-                    let delay = min(.seconds(remaining), self?.clockCheckInterval ?? .seconds(1))
+                    if self?.offlineDeadline != nil { self?.offlineDeadline = observed.offlineDeadline }
+                    let delay = min(.seconds(remaining), self?.leaseCheckInterval ?? .seconds(1))
                     try await Task.sleep(for: delay)
-                } catch HostedSessionError.clockPaused {
-                    self?.hostedPaused = true
-                    await account.pauseForClock(at: url)
-                    await self?.checkHostedAccount(account, url: url, generation: generation)
-                    try? await Task.sleep(for: self?.clockCheckInterval ?? .seconds(1))
                 } catch is CancellationError {
                     return
                 } catch {
@@ -338,7 +335,7 @@ final class AppModel {
         }
     }
 
-    private var clockCheckInterval: Duration { min(hostedCheckInterval, .seconds(5)) }
+    private var leaseCheckInterval: Duration { min(hostedCheckInterval, .seconds(5)) }
 
     private var nextHostedCheck: Duration {
         offlineDeadline == nil ? hostedCheckInterval : min(hostedCheckInterval, .seconds(60))
@@ -349,10 +346,7 @@ final class AppModel {
         checkingAccount = true
         defer { if activeSessionGeneration == generation { checkingAccount = false } }
         do {
-            let revoke: HostedAccountAccess.Revoker = { try await self.revokeLocal($0, at: url) }
-            let access = try await (hostedPaused
-                ? restoredAccess(account, at: url, revoking: revoke)
-                : account.restore(at: url, revoking: revoke))
+            let access = try await account.restore(at: url, revoking: { try await self.revokeLocal($0, at: url) })
             guard let access else { throw HostedSessionError.rejected }
             guard activeSessionGeneration == generation else { return }
             let replaced = hostedLease?.localToken != access.lease.localToken
@@ -365,9 +359,6 @@ final class AppModel {
             }
         } catch is CancellationError {
             return
-        } catch HostedSessionError.clockPaused {
-            hostedPaused = true
-            await account.pauseForClock(at: url)
         } catch {
             endHostedSession(generation: generation, error: error)
         }
@@ -391,12 +382,10 @@ final class AppModel {
               initialError as? HostedSessionError != .localPasswordRequired else { return }
         hostedRecovery?.cancel()
         hostedRecovery = Task { [weak self] in
-            var error = initialError
             while !Task.isCancelled, self?.phase == .signIn, self?.signIn?.mode == .hosted {
                 do {
                     guard let regularInterval = self?.hostedCheckInterval else { return }
-                    let delay = error as? HostedSessionError == .clockPaused
-                        ? min(regularInterval, .seconds(5)) : min(regularInterval, .seconds(60))
+                    let delay = min(regularInterval, .seconds(60))
                     try await Task.sleep(for: delay)
                     guard let self, self.signIn?.mode == .hosted, self.signIn?.isBusy == false else { return }
                     let access = try await self.restoredAccess(account, at: url, revoking: {
@@ -410,14 +399,13 @@ final class AppModel {
                 } catch is CancellationError {
                     return
                 } catch let failure {
-                    error = failure
-                    self?.hostedPaused = failure as? HostedSessionError == .clockPaused
                     self?.signIn?.reportFailure(failure)
-                    if failure as? HostedSessionError == .clockPaused { await account.pauseForClock(at: url) }
                     if let local = failure as? TransportError, local.code == .unauthenticated {
                         account.beginRevocation()
                     }
-                    if (try? account.sessions.load()) == nil { return }
+                    let hasSession = (try? account.sessions.load()) != nil
+                    self?.hasHostedSession = hasSession
+                    guard hasSession else { return }
                 }
             }
         }
@@ -443,7 +431,6 @@ final class AppModel {
             if let generation = activeSessionGeneration {
                 sessionEnded(generation: generation)
             } else {
-                hostedPaused = false
                 beginHostedSignIn(account, url: url)
             }
             async let local: Void? = try? account.finishRevocation { try await self.revokeLocal($0, at: url) }
@@ -467,7 +454,6 @@ final class AppModel {
         checkingAccount = false
         hostedLease = nil
         offlineDeadline = nil
-        hostedPaused = false
         screens?.feed.stop()
         screens = nil
         rawOwner = nil
@@ -501,7 +487,7 @@ final class AppModel {
     /// stop, which stops the runs (PK-8). The owner stays signed in.
     func prepareToQuit() async {
         isQuitting = true
-        if let lease = hostedLease { _ = try? runtime.hostedAccount?.checkpoint(lease) }
+        if let lease = hostedLease { _ = try? runtime.hostedAccount?.checkpoint(lease, flush: true) }
         hostedCheck?.cancel()
         hostedRecovery?.cancel()
         leaseDeadline?.cancel()

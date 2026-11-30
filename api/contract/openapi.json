@@ -2323,91 +2323,11 @@
         }
       }
     },
-    "/v1/owner/session/clock": {
-      "post": {
-        "operationId": "set_owner_clock",
-        "summary": "Pause or resume a hosted session after a Mac clock change.",
-        "description": "Updates only the clock pause of the named session. Resuming requires an active device lease. Both operations preserve activation, bearer and expiry.",
-        "tags": [
-          "owner"
-        ],
-        "x-leverage-caller": "owner",
-        "x-leverage-command": [
-          "set_owner_clock"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ],
-        "security": [
-          {
-            "ownerSession": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": { "paused": { "type": "boolean" } },
-                "required": ["paused"]
-              }
-            }
-          }
-        },
-        "responses": {
-          "404": { "$ref": "#/components/responses/NotFound" },
-          "423": { "$ref": "#/components/responses/WorkspaceLocked" },
-          "200": {
-            "description": "The command completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompletedOutcome"
-                }
-              }
-            }
-          },
-          "202": {
-            "description": "The command met a model-checked gate and waits.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PendingOutcome"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "409": {
-            "description": "The command was refused; the body names the cause.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RefusedOutcome"
-                }
-              }
-            }
-          },
-          "422": {
-            "$ref": "#/components/responses/Unprocessable"
-          }
-        }
-      }
-    },
     "/v1/owner/session/sign-out": {
       "post": {
         "operationId": "sign_out_owner",
         "summary": "Ends the owner's session.",
-        "description": "Deletes the session the bearer token names even when paused, expired or clock-skewed; the token answers 401 from then on (milestone 2 plan IN-5). A POST, because the contract has no DELETE. A repeat of the key answers 401: the session that would prove who asks is the one the first call ended (IN-9).",
+        "description": "Deletes the session the bearer token names even when the offline lease has expired; the token answers 401 from then on (milestone 2 plan IN-5). A POST, because the contract has no DELETE. A repeat of the key answers 401: the session that would prove who asks is the one the first call ended (IN-9).",
         "tags": [
           "owner"
         ],
@@ -8149,7 +8069,7 @@
       "post": {
         "operationId": "exchange_hosted_session",
         "summary": "Exchange a single-use hosted workspace grant for a local owner session.",
-        "description": "The public Mac release redeems the single-use grant at the accounts service. A retry requires a new grant. First sign-in binds the workspace to the stable hosted account ID. A fresh exchange without a local bearer replaces the prior bearer. Agents and the helper stay locked until the Mac uses the new bearer for an authenticated owner request. A renewal requires a matching, unexpired local bearer and never creates a replacement. The local deadline is seven days after successful online verification.",
+        "description": "The public Mac release redeems the single-use grant at the accounts service. A retry requires a new grant. First sign-in binds the workspace to the stable hosted account ID. A fresh exchange without a local bearer replaces the prior bearer. Agents and the helper stay locked until the Mac uses the new bearer for an authenticated owner request. A renewal requires a matching, unexpired local bearer and never creates a replacement. Successful online verification starts an offline lease of up to seven days with a fixed wall expiry.",
         "tags": [
           "owner"
         ],
@@ -8172,7 +8092,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "To bind an earlier local installation, present the earlier local owner's password. Missing or incorrect proof returns 422 local_password_required. A presenting hosted account still waiting after failed proofs receives 429 local_password_rate_limited.",
+          "description": "To bind an earlier local installation, present the earlier local owner's password. Missing or incorrect proof returns 422 local_password_required. A presenting hosted account still waiting under its own or the workspace's retry allowance receives 429 local_password_rate_limited.",
           "content": {
             "application/json": {
               "schema": {
@@ -8501,7 +8421,6 @@
           "sign_in",
           "create_owner",
           "sign_out",
-          "set_owner_clock",
           "issue_helper_token",
           "connect_seat",
           "pause_seat",

@@ -353,9 +353,10 @@ CREATE TABLE public.holds (
 CREATE TABLE public.hosted_adoption_attempts (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     workspace_id uuid NOT NULL,
-    hosted_account_id uuid NOT NULL,
+    hosted_account_id uuid,
     failures integer NOT NULL,
-    last_failed_at timestamp with time zone NOT NULL
+    last_failed_at timestamp with time zone NOT NULL,
+    overflow boolean DEFAULT false NOT NULL
 );
 
 
@@ -657,9 +658,11 @@ CREATE TABLE public.sessions (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     expires_at timestamp with time zone,
-    clock_paused boolean DEFAULT false NOT NULL,
     lease_boot_id uuid,
-    lease_deadline_us bigint
+    lease_remaining_us bigint,
+    lease_wall_at timestamp with time zone,
+    lease_elapsed_us bigint,
+    lease_expired_at timestamp with time zone
 );
 
 
@@ -1385,6 +1388,13 @@ CREATE INDEX index_holds_on_workspace_id ON public.holds USING btree (workspace_
 --
 
 CREATE INDEX index_holds_open_on_task_id ON public.holds USING btree (task_id) WHERE (closed_at IS NULL);
+
+
+--
+-- Name: index_hosted_adoption_overflow_on_workspace; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_hosted_adoption_overflow_on_workspace ON public.hosted_adoption_attempts USING btree (workspace_id) WHERE (hosted_account_id IS NULL);
 
 
 --
@@ -2538,6 +2548,8 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261130000300'),
+('20261130000200'),
 ('20261130000100'),
 ('20261130000000'),
 ('20261129210000'),

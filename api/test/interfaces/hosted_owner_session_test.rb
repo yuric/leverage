@@ -334,6 +334,8 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
 
   test "a presenting account's failed adoption proofs persist and escalate its retry delay" do
     Scenario.new.owner
+    clock = Leverage::WorkspaceLock.method(:clock)
+    Leverage::WorkspaceLock.define_singleton_method(:clock) { Time.current }
     freeze_time do
       with_hosted do
         wrong = { local_password: "wrong" }
@@ -370,6 +372,8 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
         refute HostedAdoptionAttempt.exists?(attempts.id)
       end
     end
+  ensure
+    Leverage::WorkspaceLock.define_singleton_method(:clock, clock) if clock
   end
 
   test "one hosted account's failed adoption proofs cannot delay another account's correct proof" do
@@ -385,37 +389,293 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "clock steps pause both directions and allow sign-out without resurrecting the bearer" do
+  def with_lease_clocks
+    travel_to(Time.current.floor(6), with_usec: true) do
+      @lease_start = Time.current
+      @lease_boot = SecureRandom.uuid
+      @lease_ticks = 10_000_000
+      stub_const(Leverage::Tokens, :BOOT_ID, -> { @lease_boot }) do
+        with_hosted(elapsed: -> { @lease_ticks }) { yield }
+      end
+    end
+  end
+
+  def start_lease
+    exchange
+    assert_response :ok
+    @lease_token = response.parsed_body.dig("result", "session_token")
+    check_lease
+    assert_response :ok
+  end
+
+  def check_lease
+    get "/v1/owner/session", headers: { "Authorization" => "Bearer #{@lease_token}" }
+  end
+
+  def reboot_lease_clock
+    @lease_boot = SecureRandom.uuid
+    @lease_ticks = 1_000_000
+  end
+
+  def count_elapsed(seconds)
+    @lease_ticks += seconds.to_i * 1_000_000
+  end
+
+  def assert_budget(seconds)
+    assert_equal seconds.to_i * 1_000_000, Session.sole.lease_remaining_us
+  end
+
+  test "a new VM boot offline debits the wall time without changing the original expiry" do
+    with_lease_clocks do
+      start_lease
+      deadline = Session.sole.expires_at
+      travel 1.hour, with_usec: true
+      reboot_lease_clock
+      check_lease
+      assert_response :ok
+      assert_budget 7.days - 1.hour
+      assert_equal [ @lease_boot, deadline ], Session.sole.values_at(:lease_boot_id, :expires_at)
+    end
+  end
+
+  test "an hour running with the wall clock a day behind spends an hour" do
+    with_lease_clocks do
+      start_lease
+      travel(-1.day)
+      count_elapsed 1.hour
+      check_lease
+      assert_response :ok
+      assert_budget 7.days - 1.hour
+    end
+  end
+
+  test "ten offline restarts with the clock moved back preserve all ten hours already spent" do
+    with_lease_clocks do
+      start_lease
+      travel(-1.day)
+      10.times do |cycle|
+        travel 1.hour
+        count_elapsed 1.hour
+        check_lease
+        assert_response :ok
+        travel(-1.hour)
+        reboot_lease_clock
+        check_lease
+        assert_response :ok
+        assert_budget 7.days - (cycle + 1).hours
+      end
+    end
+  end
+
+  test "exhausting the elapsed budget expires immediately and stays expired across correction and reboot" do
+    with_lease_clocks do
+      start_lease
+      travel(-1.day)
+      count_elapsed(7.days - 20.seconds)
+      check_lease
+      assert_response :ok
+      assert_budget 20.seconds
+      count_elapsed 20.seconds
+      check_lease
+      assert_response :locked
+      expired = Session.sole.lease_expired_at
+      assert_equal Time.current, expired
+      travel_to(@lease_start + 1.hour, with_usec: true)
+      check_lease
+      assert_response :locked
+      reboot_lease_clock
+      check_lease
+      assert_response :locked
+      assert_equal expired, Session.sole.lease_expired_at
+      exchange(local: @lease_token)
+      assert_response :unauthorized
+      assert_equal "device_session_expired", response.parsed_body.dig("error", "code")
+      exchange
+      assert_response :ok
+      refute_equal @lease_token, response.parsed_body.dig("result", "session_token")
+      assert_budget 7.days
+      assert_nil Session.sole.lease_expired_at
+      assert_equal Time.current + 7.days, Session.sole.expires_at
+    end
+  end
+
+  test "a forward step past the original expiry is sticky when the clock steps back" do
+    with_lease_clocks do
+      start_lease
+      travel 8.days
+      check_lease
+      assert_response :locked
+      travel_to(@lease_start + 1.hour, with_usec: true)
+      check_lease
+      assert_response :locked
+      assert Session.sole.lease_expired_at
+    end
+  end
+
+  test "expiry observed before waiting for the workspace lock survives an immediate clock correction" do
+    with_lease_clocks do
+      start_lease
+      travel 8.days
+      observed = Time.current
+      elapsed_during_correction = lambda do
+        travel_to(@lease_start + 1.hour, with_usec: true)
+        @lease_ticks
+      end
+      stub_const(Leverage::Tokens, :ELAPSED_US, elapsed_during_correction) { check_lease }
+      assert_response :locked
+      assert_equal observed, Session.sole.lease_expired_at
+      check_lease
+      assert_response :locked
+    end
+  end
+
+  test "a replacement lease cannot authorize an already queued command from the old owner bearer" do
+    with_lease_clocks do
+      start_lease
+      old_headers = { "Authorization" => "Bearer #{@lease_token}", "Idempotency-Key" => "queued-project" }
+      transitions = Leverage::Transitions
+      before_command = lambda do |request|
+        transitions.with_stand_in(nil) do
+          next_session = ActionDispatch::Integration::Session.new(Rails.application)
+          next_session.post PATH, headers: { "Authorization" => "Bearer #{GRANT}", "Idempotency-Key" => "replace-session" }
+          assert_equal 200, next_session.response.status
+          new_token = next_session.response.parsed_body.dig("result", "session_token")
+          next_session.get "/v1/owner/session", headers: { "Authorization" => "Bearer #{new_token}" }
+          assert_equal 200, next_session.response.status
+          transitions.apply(request)
+        end
+      end
+      stand_in = Struct.new(:callback) { def apply(request) = callback.call(request) }.new(before_command)
+      transitions.with_stand_in(stand_in) do
+        post "/v1/owner/projects", params: { name: "Queued", goal: "Made-up goal", budget: 100 }, headers: old_headers, as: :json
+      end
+      assert_response :unauthorized
+      refute Project.exists?(workspace_id: Session.sole.workspace_id, name: "Queued")
+    end
+  end
+
+  test "a command refused by the workspace gate commits the expiry without writing a command receipt" do
     scenario = Scenario.new
     scenario.owner.update!(hosted_account_id: ID)
-    with_hosted(elapsed: Leverage::Tokens::ELAPSED_US) do
-      [ -1.hour, 1.hour ].each do |step|
-        exchange
-        token = response.parsed_body.dig("result", "session_token")
-        headers = { "Authorization" => "Bearer #{token}" }
-        get "/v1/owner/session", headers: headers
+    seat = scenario.seat
+    with_lease_clocks do
+      start_lease
+      request = Leverage::Transitions::Request.new(command: "change_seat", workspace_id: scenario.workspace_id,
+        caller_kind: "seat", caller_id: seat.id, key: "past-expiry", request_hash: "made-up", params: { model: "example" })
+      travel 8.days
+      assert_raises(Leverage::Tokens::WorkspaceLocked) { Leverage::Transitions.apply(request) }
+      assert_equal Time.current, Session.sole.lease_expired_at
+      refute Command.exists?(workspace_id: scenario.workspace_id, key: request.key)
+    end
+  end
+
+  test "a renewal that first detects expiry commits the marker before rejecting the old bearer" do
+    with_lease_clocks do
+      start_lease
+      travel 8.days
+      exchange(local: @lease_token)
+      assert_response :unauthorized
+      assert_equal "device_session_expired", response.parsed_body.dig("error", "code")
+      assert_equal Time.current, Session.sole.lease_expired_at
+    end
+  end
+
+  test "seat and helper polls account without further owner traffic and skip writes inside a minute" do
+    scenario = Scenario.new
+    scenario.owner.update!(hosted_account_id: ID)
+    seat = scenario.seat
+    agent_headers = { "Authorization" => "Bearer #{scenario.token_for(seat)}" }
+    helper_headers = { "Authorization" => "Bearer #{scenario.helper_token}" }
+    with_lease_clocks do
+      start_lease
+      first_use = Session.sole.last_used_at
+      # The wall clock accounts for sleep even if the guest elapsed clock stood still.
+      travel 1.hour, with_usec: true
+      get "/v1/join", headers: agent_headers
+      assert_response :ok
+      assert_budget 7.days - 1.hour
+      checkpoint = Session.sole.attributes
+      [ 1, 5, 30, 59 ].each do |seconds|
+        travel_to(@lease_start + 1.hour + seconds, with_usec: true)
+        get "/v1/helper/next?wait=0", headers: helper_headers
         assert_response :ok
-        travel(step) do
-          get "/v1/owner/session", headers: headers
-          assert_response :locked
-          assert_equal "workspace_locked", response.parsed_body.dig("error", "code")
-          get "/v1/helper/next?wait=0", headers: { "Authorization" => "Bearer #{scenario.helper_token}" }
-          assert_response :locked
-        end
-        get "/v1/owner/session", headers: headers
+        assert_equal checkpoint, Session.sole.attributes
+      end
+      travel 1.second, with_usec: true
+      get "/v1/helper/next?wait=0", headers: helper_headers
+      assert_response :ok
+      assert_budget 7.days - 61.minutes
+      assert_equal first_use, Session.sole.last_used_at
+    end
+  end
+
+  test "the idle sweep accounts an hour of elapsed time during rollback before a VM reboot" do
+    with_lease_clocks do
+      start_lease
+      workspace = Session.sole.workspace_id
+      travel(-1.day)
+      60.times do
+        count_elapsed 1.minute
+        Leverage::Sweep.sweep_workspace(workspace)
+      end
+      reboot_lease_clock
+      check_lease
+      assert_response :ok
+      assert_budget 7.days - 1.hour
+    end
+  end
+
+  test "slewing back from a one-hour rollback charges at most one extra hour" do
+    with_lease_clocks do
+      start_lease
+      travel(-1.hour)
+      count_elapsed 1.hour
+      check_lease
+      assert_response :ok
+      assert_budget 7.days - 1.hour
+      4.times do
+        travel 30.minutes
+        count_elapsed 15.minutes
+        check_lease
         assert_response :ok
-        travel(step) do
-          post "/v1/owner/session/sign-out", headers: headers.merge("Idempotency-Key" => SecureRandom.uuid)
-          assert_response :ok
-          assert_empty Session.all
-        end
-        get "/v1/owner/session", headers: headers
+      end
+      assert_budget 7.days - 3.hours
+    end
+  end
+
+  test "an upgraded session without a budget keeps its wall expiry and starts with at most seven days" do
+    with_lease_clocks do
+      [ [ 2.days, 2.days ], [ 8.days, 7.days ] ].each do |wall_left, budget|
+        start_lease
+        expiry = Time.current + wall_left
+        Session.sole.update_columns(expires_at: expiry, lease_remaining_us: nil, lease_wall_at: nil, lease_elapsed_us: nil)
+        check_lease
+        assert_response :ok
+        assert_budget budget
+        assert_equal expiry, Session.sole.expires_at
+      end
+    end
+  end
+
+  test "an owner can sign out after a clock step in either direction" do
+    with_lease_clocks do
+      [ -1.hour, 8.days ].each do |step|
+        travel_to(@lease_start, with_usec: true)
+        start_lease
+        headers = { "Authorization" => "Bearer #{@lease_token}" }
+        travel step
+        check_lease
+        assert_response(step.negative? ? :ok : :locked)
+        post "/v1/owner/session/sign-out", headers: headers.merge("Idempotency-Key" => SecureRandom.uuid)
+        assert_response :ok
+        assert_empty Session.all
+        check_lease
         assert_response :unauthorized
       end
     end
   end
 
-  test "a wall clock five seconds slow cannot extend the monotonic deadline" do
+  test "a wall clock five seconds slow cannot extend the elapsed allowance" do
     freeze_time do
       elapsed = 1_000_000
       with_hosted(elapsed: -> { elapsed }) do
@@ -474,129 +734,20 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "a reboot pauses before the owner's last use and re-anchors after the wall clock catches up" do
-    freeze_time do
-      with_hosted do
-        exchange
-        headers = { "Authorization" => "Bearer #{response.parsed_body.dig('result', 'session_token')}" }
-        issued = Time.current
-        get "/v1/owner/session", headers: headers
-        assert_response :ok
-        travel_to(issued + 3.minutes)
-        get "/v1/owner/session", headers: headers
-        assert_response :ok
-        original = Session.sole
-        boot_id = SecureRandom.uuid
-        stub_const(Leverage::Tokens, :BOOT_ID, -> { boot_id }) do
-          travel_to(issued + 1.minute)
-          get "/v1/owner/session", headers: headers
-          assert_response :locked
-          assert_equal original.lease_boot_id, Session.sole.lease_boot_id
-
-          travel_to(issued + 3.minutes - 5.seconds)
-          get "/v1/owner/session", headers: headers
-          assert_response :ok
-          assert_equal [ boot_id, original.expires_at ], Session.sole.values_at(:lease_boot_id, :expires_at)
-        end
-      end
-    end
-  end
-
-  test "a hosted lease upgraded without anchors re-anchors offline" do
-    with_hosted do
-      exchange
-      token = response.parsed_body.dig("result", "session_token")
-      original = Session.sole
-      original.update!(lease_boot_id: nil, lease_deadline_us: nil)
-      get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
+  test "a small clock step preserves access without fresh proof or a pause command" do
+    with_lease_clocks do
+      start_lease
+      travel(-1.hour)
+      check_lease
       assert_response :ok
-      assert_equal original.expires_at, Session.sole.expires_at
-      assert_equal Leverage::Tokens::BOOT_ID.call, Session.sole.lease_boot_id
-    end
-  end
-
-  test "fresh grants from the bound account can renew or replace a skewed lease without sign-out" do
-    freeze_time do
-      with_hosted(elapsed: -> { 1_000_000 }) do
-        exchange
-        token = response.parsed_body.dig("result", "session_token")
-        headers = { "Authorization" => "Bearer #{token}" }
-        get "/v1/owner/session", headers: headers
-        assert_response :ok
-        travel(-1.hour)
-        get "/v1/owner/session", headers: headers
-        assert_response :locked
-        exchange(local: token)
-        assert_response :ok
-        assert_equal token, response.parsed_body.dig("result", "session_token")
-        assert_equal Time.current + 7.days, Session.sole.expires_at
-        get "/v1/owner/session", headers: headers
-        assert_response :ok
-        boot_id = SecureRandom.uuid
-        stub_const(Leverage::Tokens, :BOOT_ID, -> { boot_id }) do
-          get "/v1/owner/session", headers: headers
-          assert_response :ok
-
-          travel(8.days)
-          get "/v1/owner/session", headers: headers
-          assert_response :locked
-          exchange(local: token)
-          assert_response :ok
-          assert_equal token, response.parsed_body.dig("result", "session_token")
-
-          travel(2.hours)
-          get "/v1/owner/session", headers: headers
-          assert_response :locked
-          exchange
-          assert_response :ok
-          replacement = response.parsed_body.dig("result", "session_token")
-          refute_equal token, replacement
-          get "/v1/owner/session", headers: { "Authorization" => "Bearer #{replacement}" }
-          assert_response :ok
-          get "/v1/owner/session", headers: headers
-          assert_response :unauthorized
-        end
-      end
-    end
-  end
-
-  test "the Mac clock can pause all callers without changing the lease or interrupting sign-out" do
-    scenario = Scenario.new
-    scenario.owner.update!(hosted_account_id: ID)
-    with_hosted do
-      exchange
-      token = response.parsed_body.dig("result", "session_token")
-      headers = { "Authorization" => "Bearer #{token}" }
-      get "/v1/owner/session", headers: headers
+      post "/v1/owner/session/clock", params: { paused: true }, as: :json,
+        headers: { "Authorization" => "Bearer #{@lease_token}", "Idempotency-Key" => SecureRandom.uuid }
+      assert_response :not_found
+      exchange(local: @lease_token)
       assert_response :ok
-      original = Session.sole
-      pause = lambda do |value, key|
-        post "/v1/owner/session/clock", params: { paused: value }, headers: headers.merge("Idempotency-Key" => key), as: :json
-      end
-      2.times do
-        pause.call(true, "pause")
-        assert_response :ok
-        assert_response_matches_contract
-      end
-      [ [ "/v1/owner/session", token ], [ "/v1/join", scenario.token_for(scenario.seat) ],
-        [ "/v1/helper/next?wait=0", scenario.helper_token ] ].each do |path, bearer|
-        get path, headers: { "Authorization" => "Bearer #{bearer}" }
-        assert_response :locked
-      end
-      pause.call(false, "resume")
-      assert_response :ok
-      assert_equal original.attributes.slice("token_hash", "expires_at", "last_used_at", "lease_deadline_us"),
-        Session.sole.attributes.slice("token_hash", "expires_at", "last_used_at", "lease_deadline_us")
-      get "/v1/helper/next?wait=0", headers: { "Authorization" => "Bearer #{scenario.helper_token}" }
-      assert_response :ok
-      pause.call(true, "pause-again")
-      assert_response :ok
-      exchange(local: token)
-      assert_response :ok
-      assert Session.sole.clock_paused
-      post "/v1/owner/session/sign-out", headers: headers.merge("Idempotency-Key" => SecureRandom.uuid)
-      assert_response :ok
-      assert_empty Session.all
+      assert_equal @lease_token, response.parsed_body.dig("result", "session_token")
+      assert_equal Time.current + 7.days, Session.sole.expires_at
+      assert_budget 7.days
     end
   end
 
@@ -617,11 +768,14 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
       report.call
       assert_response :ok
       receipt = response.parsed_body
-      post "/v1/owner/session/clock", params: { paused: true }, headers: owner_headers.merge("Idempotency-Key" => "pause"), as: :json
-      assert_response :ok
+      original_deadline = Session.sole.expires_at
+      travel_to(original_deadline, with_usec: true)
       report.call
       assert_response :locked
-      post "/v1/owner/session/clock", params: { paused: false }, headers: owner_headers.merge("Idempotency-Key" => "resume"), as: :json
+      exchange
+      assert_response :ok
+      owner_headers["Authorization"] = "Bearer #{response.parsed_body.dig('result', 'session_token')}"
+      get "/v1/owner/session", headers: owner_headers
       assert_response :ok
       report.call
       assert_equal receipt, response.parsed_body

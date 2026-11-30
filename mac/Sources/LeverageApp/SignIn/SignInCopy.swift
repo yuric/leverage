@@ -9,7 +9,6 @@ enum SignInCopy: OwnerFacingCopy {
     case hostedTitle, hostedBody, signup, recover, hostedRejected, wrongOwner, rateLimited, accountsUnavailable
     case localPasswordTitle, localPasswordBody, localPasswordLabel, localPasswordTryAgain, useAnotherAccount, unlock
     case localPasswordRateLimited
-    case clockPausedTitle, clockPausedBody
 
     // Why it did not work.
     case wrongDetails, cannotReach, alreadyCreated, invalidDetails, somethingWentWrong
@@ -34,9 +33,6 @@ enum SignInCopy: OwnerFacingCopy {
         case .localPasswordRateLimited: "Too many attempts. Wait and try again."
         case .useAnotherAccount: "Use another account"
         case .unlock: "Open workspace"
-        case .clockPausedTitle: "Workspace paused"
-        case .clockPausedBody:
-            "Check the date and time on this Mac, or connect to the internet so Leverage can verify your account."
         case .signup: "Create an account"
         case .recover: "Forgot password?"
         case .hostedRejected: "Sign in with the email and password for your verified Leverage account."

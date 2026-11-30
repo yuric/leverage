@@ -121,18 +121,29 @@ The [release requirements](first-public-release.md#one-leverage-account)
 describe how that proof links the restored or upgraded workspace to the
 owner's account.
 
-When Leverage pauses access because the clock is inconsistent, correct the
-Mac's date and time and let the Docker VM catch up. The app checks again
-and can reopen work within the original offline allowance. A successful
-online validation and grant exchange can also reopen work after a clock
-step. A VM reboot can resume the existing lease offline under
-[FR-053](PRD.md#hosted-workspace-access).
+A VM reboot can resume a valid lease offline. If a forward clock step
+expires the lease early, correct the Mac's date and time and sign in
+online as the workspace owner. A verified grant reopens the workspace.
+You can sign in without signing out first.
+[FR-053](PRD.md#hosted-workspace-access)
 
 The device API uses Linux `CLOCK_BOOTTIME`, which advances during a
 suspension managed by the guest kernel. How Docker Desktop's VM advances
-that clock while the Mac sleeps is unverified. The API compares elapsed
-and wall time on the same boot and always enforces the stored wall-clock
-expiry. [Linux clock reference](https://www.man7.org/linux/man-pages/man2/clock_gettime.2.html)
+that clock while the Mac sleeps is unverified. The device API also measures
+wall-time advances and enforces the original wall expiry.
+[Linux clock reference](https://www.man7.org/linux/man-pages/man2/clock_gettime.2.html)
+
+Time while the system is stopped and the wall clock is held back is
+unmeasurable. An abrupt restart can lose about one minute of uncheckpointed
+time during normal checks. Rollback followed by clock slew can spend extra
+budget bounded by the total wall-clock corrections. Online validation
+restores access after early expiry. If the sweep stalls and the VM reboots,
+time with no lease check granted no workspace access and is outside the
+checkpoint guarantee.
+
+The app shows when you can submit the earlier local password again. A new
+account may have to wait for the shared retry window when the workspace's
+retry pool is full.
 
 `scripts/e2e_hosted_lock.sh` exercises a verdict across a lock with the
 hosted device API, helper and reference runner, using disposable data and

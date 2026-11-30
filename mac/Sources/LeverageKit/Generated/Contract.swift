@@ -71,7 +71,6 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case signIn = "sign_in"
     case createOwner = "create_owner"
     case signOut = "sign_out"
-    case setOwnerClock = "set_owner_clock"
     case issueHelperToken = "issue_helper_token"
     case connectSeat = "connect_seat"
     case pauseSeat = "pause_seat"
@@ -863,7 +862,6 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case getOwnerIdentity = "get_owner_identity"
     case signInOwner = "sign_in_owner"
     case exchangeHostedSession = "exchange_hosted_session"
-    case setOwnerClock = "set_owner_clock"
     case signOutOwner = "sign_out_owner"
     case getOwnerCommand = "get_owner_command"
     case listEvents = "list_events"
@@ -982,7 +980,6 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .getOwnerIdentity: return (.get, "/v1/owner/session", .owner, .owner)
         case .signInOwner: return (.post, "/v1/owner/session", .owner, .owner)
         case .exchangeHostedSession: return (.post, "/v1/owner/hosted_session", .owner, .owner)
-        case .setOwnerClock: return (.post, "/v1/owner/session/clock", .owner, .owner)
         case .signOutOwner: return (.post, "/v1/owner/session/sign-out", .owner, .owner)
         case .getOwnerCommand: return (.get, "/v1/owner/commands/{key}", .owner, .owner)
         case .listEvents: return (.get, "/v1/owner/events", .owner, .owner)

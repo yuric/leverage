@@ -165,7 +165,7 @@ final class SignInModel {
             switch error.code {
             case .accountMismatch: return .wrongOwner
             case .serviceUnavailable: return .accountsUnavailable
-            case .workspaceLocked: return .clockPausedBody
+            case .workspaceLocked: return .onlineRequired
             case .localPasswordRequired: return .localPasswordTryAgain
             case .localPasswordRateLimited: return .localPasswordRateLimited
             case .deviceSessionExpired: return .onlineRequired
@@ -184,7 +184,6 @@ final class SignInModel {
         case HostedSessionError.wrongOwner: return .wrongOwner
         case HostedSessionError.rateLimited: return .rateLimited
         case HostedSessionError.unavailable, HostedSessionError.grantRejected: return .accountsUnavailable
-        case HostedSessionError.clockPaused: return .clockPausedBody
         case is URLError where mode == .hosted || mode == .localPassword: return .accountsUnavailable
         case is URLError: return .cannotReach
         default: return .somethingWentWrong

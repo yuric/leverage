@@ -21,13 +21,17 @@ module Leverage
       # now, and asks for its seat's token next). Returns the picked up
       # HelperRequest, or nil when it was not queued any more.
       def helper_request(request)
-        ActiveRecord::Base.transaction(requires_new: true) do
+        result = ActiveRecord::Base.transaction(requires_new: true) do
           _workspace, at = WorkspaceLock.take(request.workspace_id)
-          Tokens.require_workspace!(request.workspace_id)
+          next false unless Tokens.workspace_accessible?(request.workspace_id)
+
           picked = ::HelperRequest.where(id: request.id, state: "queued")
             .update_all(state: "picked_up", picked_up_at: at, updated_at: at)
           ::HelperRequest.find(request.id) if picked == 1
         end
+        raise Tokens::WorkspaceLocked if result == false
+
+        result
       end
     end
   end

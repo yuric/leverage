@@ -894,6 +894,27 @@ and `USER` for Claude.
   elapsed time and provenance hashes. The scorer keeps no raw tool output.
   [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md)
 
+### Hosted workspace access
+
+The Mac stores its offline lease budget with the local bearer in one
+Keychain item. It pairs `mach_continuous_time`, which includes Mac sleep,
+with `kern.bootsessionuuid` to compare elapsed readings from the same
+boot. It observes the budget while the app is open and persists a checkpoint
+after a minute of spending, at expiry, on a boot change, and on clean quit.
+
+The device API stores a separate budget in the session row and pairs Linux
+`CLOCK_BOOTTIME` with the guest boot ID. The sweep checks all hosted
+sessions every 15 seconds. A sweep or request checkpoints after a minute
+of spending and forces a checkpoint when it detects a boot change or
+expiry. Both sides initialize legacy budgets when they first read the
+earlier lease. The [offline access requirement](PRD.md#hosted-workspace-access)
+defines how those budgets are spent and renewed.
+
+Earlier-password proofs run under the workspace lock. Retry timestamps
+use the PostgreSQL clock. The persisted account rows track individual
+waits and membership in the workspace retry pool. A row without a hosted
+account ID tracks the wait shared by overflow accounts.
+
 ## Interfaces
 
 `api/contract/` is the definition of every interface between two parts of
