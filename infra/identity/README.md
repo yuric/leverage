@@ -9,9 +9,14 @@ Confirm the AWS account and Region with the release owner. Use the production
 Leverage directory if one already exists. List pools with
 `aws cognito-idp list-user-pools --max-results 60 --profile bot-profile --region "$region"`.
 An access error leaves the inventory unknown. For an existing pool, keep its
-issuer, enable managed login version 2 on its domain, and confirm its
-self-registration, verified email, recovery and delivery settings match
-[directory.yaml](directory.yaml). Go directly to the clients step.
+issuer and review its self-registration, verified email, recovery and delivery
+settings against [directory.yaml](directory.yaml). Inventory its clients with
+`aws cognito-idp list-user-pool-clients --user-pool-id "$pool_id" --profile bot-profile --region "$region"`.
+Managed login requires the Essentials or Plus plan and domain version 2.
+A branding-version change affects all clients on that domain, so coordinate
+any upgrade with its owner and test each existing sign-in. Apply changes in
+the owning stack and go directly to the clients step.
+[AWS managed login branding](https://docs.aws.amazon.com/cognito/latest/developerguide/managed-login-branding.html).
 
 For a new directory, choose an available Cognito domain prefix. The default
 sender supports a small first-user trial. Cognito limits its default delivery
