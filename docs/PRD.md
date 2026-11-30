@@ -52,13 +52,13 @@ Non-goals for version 1:
 | Outward action | Publishing, paying, sending or deleting. It cannot be undone once it leaves the app. |
 | Transition | A change of task state, requested by a command and carried out only by the server. |
 | Hook | A named moment in the loop where rules run, such as "before a task enters Ready". |
-| Rule | A system-wide instruction bound to one hook, with a scope and a checker. |
+| Rule | A system-wide instruction with a hook, a scope and a checker. The give-back rule also runs on review assignment. |
 | Rule check | One run of one rule for one task at one hook. It is stored with its result and its times. |
 | Event | An immutable record that something happened, written by the server. |
 | Step | A timed segment of a task's life, opened and closed by events. |
 | Hold | A reason a task cannot move: waiting on the owner, on access, on budget, on a paused project, on a rule check that could not run, on a provider limit or on a signed-out login. Holds stack. |
 | Job | A piece of model work the server queues for a seat: a rule check, a question to answer, an approval, a contract to draft. |
-| Lease | A seat's time-limited claim on a task or a review. It is renewed by heartbeat and released on expiry. |
+| Lease | A seat's time-limited claim on a task or a review. It is renewed by heartbeat and released on expiry. The comment rule can also renew a builder's lease. |
 | Holder | The seat with the live builder lease or the provisional claim on a task. A task has at most one. |
 | Builder | The seat that last claimed a task. It is kept through In review and Finishing and cleared when the task returns to Ready or Backlog or is cancelled. A seat has held a task if it ever had a builder lease on it; reviews and jobs do not count. |
 | General seat | A seat whose role is General: it does the work of the other four roles, builds, reviews, drafts contracts and does the orchestrator's jobs, one piece of work at a time. It gets no role file. |
@@ -130,12 +130,18 @@ The last column names the events of the move itself. A command also writes the r
 
 ### Timers and leases
 
-- **Timers run first.** Before the server validates any command on a task, it applies every timer already due on that task, in the same transaction, with the effective time set to the due time. This covers lease expiry, check timeouts and the release of a `credential_limit` or `credential_signed_out` hold, which is due at the earliest reset time among the seat's candidates and is recomputed when credentials change. The sweep only triggers the same logic for tasks nobody has touched. Timers that belong to the workspace and not to one task, such as the orchestrator-offline detector, are fired by the sweep through the same code path.
+- **Timers run first.** Before the server validates any command on a task, it applies every timer already due on that task, in the same transaction, with the effective time set to the due time. This covers lease expiry, check timeouts and the release of a `credential_limit` or `credential_signed_out` hold, which is due at the earliest reset time among the seat's candidates and is recomputed when credentials change. The sweep only triggers the same logic for tasks nobody has touched. Workspace timers, such as the orchestrator-offline detector, and the Ready wait reminder run on the sweep through the same transition function.
 - **A lease ends at its due time.** After that, every call from its holder is refused with `lease_expired`, a heartbeat included. Effective times never go backwards within a task.
+- **The length is a budget of silence.** Each heartbeat renews the deadline from
+  the time the server accepts it. The same work may continue across any number
+  of renewals. A paused clock stays paused and has the full length remaining
+  after renewal. The connection-length rule selects the length of a builder's
+  lease and a reviewer's lease, at grant or renewal. A change to the rule
+  leaves the current deadline in place until a grant or renewal.
 - **Two kinds of lease.** The builder's lease covers Working, and Finishing once an action is approved. Submitting ends it: while the task is In review, or in Finishing awaiting approval, no seat holds it, and the task keeps its builder seat. A reviewer has its own lease during a review, with heartbeat and release. An expired review lease leaves the task In review and unassigned, so another reviewer can claim it.
 - **Holds and the lease clock.** A hold whose reason pauses the lease (see the table under Holds) pauses the lease clock. A paused seat does not, so a dead seat cannot keep a task. A `credential_limit` hold does not either: the helper has stopped the run, so no heartbeat is sent and the lease ends on time.
 - **One thing at a time.** In version 1 a seat holds at most one task or review. A provisional claim counts as the task the seat holds, and release withdraws it. A General seat holds at most one task, review or job, so for it a job counts too wherever this document says a seat holds nothing.
-- **What a lost lease keeps.** Release and lease expiry write only `task.released` or `task.lease_expired`. No criterion is reopened, so criteria that have passed stay passed, with their evidence, for the next builder, as they do after a contract edit. A release carries a reason from a fixed list in the contract's registry. It is carried in the `task.released` payload and shown in the task's log, and it is never free text.
+- **What a lost lease keeps.** Release and lease expiry write `task.released` or `task.lease_expired`. No criterion is reopened, so criteria that have passed stay passed, with their evidence, for the next builder, as they do after a contract edit. A release carries a reason from a fixed list in the contract's registry. It is carried in the `task.released` payload and shown in the task's log, and it is never free text.
 
 ### Rework and escalation
 
@@ -204,7 +210,7 @@ Every Needs you item has choices that work, or has none and says what closes it.
 | Stopped action | Task | `action_stopped` | Waive the action, return the task for rework (only while no action has been announced as started or reported done), or cancel. When a rule check stopped the action: override that check once, which approves the action. |
 | Unconfirmed action | Task | `action_unconfirmed` | Offer the task again to the same builder, mark the action done, waive it, or cancel. |
 | Past the round limit | Task | `rounds_exceeded` | Allow one more round, edit the contract, or cancel. One more round closes the hold, and the next failure opens it again. |
-| Refused for every agent | Task | `claim_gate_failed` | Edit the contract, override the check once, turn the rule off, or cancel. |
+| Refused for every agent | Task | `claim_gate_failed` | Edit the contract, override the check once if offered, turn the rule off, or cancel. |
 | Check past the re-run limit | Task | `rerun_limit` | Override the check once, edit the contract, or cancel. |
 | Check could not run | Task | `check_error` | Run it again, override it once, or turn the rule off. |
 | Access request | Task | `access` | Mark the access granted, or cancel. |
@@ -212,11 +218,12 @@ Every Needs you item has choices that work, or has none and says what closes it.
 | Project budget reached | Project | `project_paused` | Change the budget, or resume the project. |
 | Account signed out | Task | `credential_signed_out` | Sign in again. It opens the provider's own sign-in window. |
 | Limit with no reset time | Task | `credential_limit` | None. It closes when a reading shows capacity. |
-| No reviewer is eligible | Task | None | Connect an agent from another provider, or turn the provider rule off. It closes on its own when a connected seat may review the task. |
+| No reviewer is eligible | Task | None | Connect an agent who can review, or turn the rule off. It closes on its own when a connected seat may review the task. |
 | Orchestrator offline | Workspace | None | None. It closes on its own when a seat with the role polls again. |
 | A task an agent added needs its contract | Task | None | Complete the contract, ask a planner to draft it, or cancel. It closes when the task's contract changes, or when the task is cancelled. |
 | Agents have added 50 open tasks | Workspace | None | None. It closes on its own when fewer than 50 tasks that agents added are open. |
 | Agent stopped repeatedly | Seat | None | Start, or Open Agents. It also closes when the agent completes work that resets its restart count (FR-048), or when the owner stops, turns off or removes the agent. |
+| A task that was taken back is still waiting | Task | None | Open the task, or Open Agents. It closes on its own when the task is claimed or leaves Ready. |
 
 ### Comments
 
@@ -287,7 +294,7 @@ The log is one table that the server appends to. No row is ever updated or delet
 | Needs you | `inbox.opened`, `inbox.resolved` |
 | Credentials | `credential.added`, `credential.verified`, `credential.signed_out` (also written when a sign-out is found during a run), `credential.renamed`, `credential.removed`, `credential.order_changed`, `credential.limit_reached`, `credential.switched`. The id of the credential that did the work is also carried in `task.claimed`, `review.started` and `job.claimed`. |
 
-Heartbeats and reads are not events. A heartbeat only moves the lease's expiry time. A report from the helper is a command: it writes an event only through the transition function. A usage reading is not an event.
+Reads and heartbeats write no event of their own. A heartbeat moves the lease's expiry time and can record the app's lease length check. A report from the helper is a command: it writes an event only through the transition function. A usage reading is not an event.
 
 The contract's registry file is the authority for this list, and for hold reasons, refusals and check results. The tables in this PRD stay, and a check in continuous integration fails when one of them and the registry differ. Release reasons are a fifth fixed list, kept in the registry only, so this PRD has no table of it and the check does not compare it.
 
@@ -343,7 +350,7 @@ The contract's step table records these openings and closings: `review.failed` a
 | What does a rule cost in tokens? | The tokens and spend on its jobs' results. |
 | How often did a rule apply, stop something, or get overridden? | Rule check rows counted by result. |
 | How long do tasks wait on the owner, and for what? | `wait_owner` steps by hold reason. |
-| How long did an interrupted run take to recover? | Recovery time: from the `credential.limit_reached` or `credential.signed_out` event to `credential.switched` when another credential takes over at once, and otherwise to the first event written for the task by the seat that continues it. Reads and heartbeats write no event and do not end it. |
+| How long did an interrupted run take to recover? | Recovery time: from the `credential.limit_reached` or `credential.signed_out` event to `credential.switched` when another credential takes over at once, and otherwise to the first event written for the task by the seat that continues it. Reads and heartbeats do not end it. |
 | How long did a task take in all? | Its `task.done` time minus the start defined in rule 7. |
 
 An open step is measured up to the present. Version 1 serves these as read-only queries and shows the per-task timeline on the task page.
@@ -357,7 +364,7 @@ A rule is data: a hook, a scope, a checker and what happens on failure. The app 
 | Field | Meaning |
 | --- | --- |
 | `key`, `name` | A stable key and the one-line name shown on the Rules tab. |
-| `hook` | The moment the rule runs. One hook per rule. |
+| `hook` | The main moment the rule runs. The give-back rule also runs on review assignment. |
 | `scope` | Which tasks it covers: all tasks, named projects, or tasks that end in given outward actions. A model-checked rule can also use "let the checker decide". |
 | `kind` | `gate` passes or fails, and a failure blocks the transition. `policy` chooses what happens at the hook and is recorded as applied. |
 | `checker` | `app`: a built-in function with typed parameters. `model`: an instruction text judged by a seat role, by default the orchestrator. |
@@ -379,10 +386,13 @@ Text and behaviour cannot drift apart. For a model-checked rule the text is the 
 | `task.before_submit` | The builder submits for review. | App and model | The submit is refused. The builder keeps the task and receives the reason. |
 | `task.before_done` | The review has passed. | App and model | It counts as a failed review with the rule as the failed criterion: the round goes up and the task returns to its builder. `review.passed` is written only when the move commits. |
 | `action.requested` | The server asks approval for an outward action. It runs once per action. | App and model | The action is stopped and a Needs you item opens. An error in the approval policy after its retry passes the action to the owner with `owner_approval`. An offline orchestrator is handled as in When a check cannot run. |
-| `review.assign` | A reviewer asks to claim a review. | App only, policy | The reviewer is refused. |
+| `review.assign` | A reviewer asks to claim a review. | App only | The reviewer is refused. |
 | `review.failed` | A review fails. | App only, policy | Not a gate. It decides who may take the rework. |
 | `question.asked` | A worker asks a question. | App, policy | Not a gate. It decides where the question goes. |
 | `cost.reported` | A seat reports spending, or a job result or a review verdict reports what it used. | App only, policy | Not a gate. It can pause the project. |
+| `comment.added` | A comment was added. | App only, policy | Not a gate. It can renew the current task claim. |
+| `task.reclaim_wait` | A task taken back by the app is still waiting in Ready. | App only, policy | Not a gate. It can open a Needs you reminder. |
+| `lease.length` | A task or review lease is granted or renewed. | App only, policy | Not a gate. It can select the length by how the agent connects. |
 
 ### How a transition is gated
 
@@ -392,7 +402,7 @@ Text and behaviour cannot drift apart. For a model-checked rule the text is the 
 4. App checkers run inside the transaction.
 5. If a blocking model checker applies, the server stores the pending transition, queues one job per check, opens a `check` step and answers "pending". A rule with the scope "let the checker decide" uses the same job: the checker may answer `not_applicable`, with its reason. There is no separate applicability job.
 6. When every check has a result and no hold is open on the task, the server validates the state and the app checkers again, and confirms that each model check's input hash still matches the current inputs. A mismatch cancels the transition and withdraws its checks, as a lost lease does. If a blocking check ended in `error`, the transition stays pending under a `check_error` hold, which opens as soon as that check ends in `error`, also while another check still runs (see When a check cannot run). Otherwise the server completes the transition if each gate passed, did not apply, was withdrawn or was overridden, and if a gate failed it refuses the transition and routes each failure.
-7. Every rule check row, gate or policy, writes a `check.finished` event. Policy rules at `question.asked` and `action.requested` always write a row. Policy rules at `review.assign`, `review.failed` and `cost.reported` write a row only when they change the outcome.
+7. Every rule check row, gate or policy, writes a `check.finished` event. Policy rules at `question.asked` and `action.requested` always write a row. Other policy hooks write a row only when a rule changes the outcome.
 
 A rule check result is one of `passed`, `failed`, `not_applicable`, `applied` (policy rules, with the effect), `error` or `withdrawn`.
 
@@ -443,6 +453,11 @@ A rule check is keyed by task, rule version, hook, round, subject and a hash of 
 | `action.requested` | The contract version, the action's kind and description |
 | `question.asked` | The question |
 
+A give-back refusal additionally hashes the ID of the release that excludes
+the seat. The app records one check per release, rule version and round when the
+rule would refuse the claim. An enabled connection-length policy records its choice once per
+task, round, seat and version and uses that choice on later renewals.
+
 The work itself lives outside the app and is not hashed.
 
 - A stored `passed` or `failed` is reused only for identical inputs. An `error` is never reused.
@@ -460,7 +475,7 @@ The work itself lives outside the app and is not hashed.
 
 ### Shipped rules
 
-Creating a workspace writes `rule.created` for each shipped rule. A workspace created before the Rule checks milestone has no rules; that milestone writes the same events for it once, through the transition function, with the app as actor, with the command Write the shipped rules, which the server runs when it starts for a workspace that has none. When a release changes a shipped rule's default, the same command, run for every workspace, moves each rule still at an earlier default that the owner has not changed to the new one, with `rule.reverted`; the rule stays on or off as it was.
+Creating a workspace writes `rule.created` for each shipped rule. When the server starts, Write the shipped rules writes `rule.created` for each missing shipped rule through the transition function, with the app as actor. When a release changes a shipped rule's default, the same command, run for every workspace, moves each rule still at an earlier default that the owner has not changed to the new one, with `rule.reverted`; the rule stays on or off as it was.
 
 | Rule | Hook | Kind | Checker | When it is off |
 | --- | --- | --- | --- | --- |
@@ -471,6 +486,35 @@ Creating a workspace writes `rule.created` for each shipped rule. A workspace cr
 | Repeated failed reviews move a task to a stronger model | `review.failed` | Policy | App. Parameter: threshold, default 2. | Rework returns to the same builder. |
 | Projects pause when they reach their budget | `cost.reported` | Policy | App | Spending continues past the budget, and the budget stops being part of claim eligibility. |
 | The orchestrator approves outward actions itself | `action.requested` | Policy | Model, the orchestrator. It approves, stops, or passes to the owner. Every approval is listed under Decided for you. | Every outward action waits for the owner. |
+| An agent that gives a task back does not get it again until you act. | `task.before_claim` | Gate | App. Also applies at `review.assign`. Ships on. | An agent can take the same task or review again. |
+| Commenting keeps a task claimed. | `comment.added` | Policy | App. Ships on. | A comment never renews the claim. |
+| Tell me when a task that was taken back is not picked up. | `task.reclaim_wait` | Policy | App. Parameter: minutes, default 30, from 1 to 1,440. Ships off. | No reminder opens. |
+| Agents lose a task after this long without a sign of life. | `lease.length` | Policy | App. Parameters: minutes for agents the app runs (15) and agents that connect on their own (40), each from 5 to 1,440. Ships off. | The workspace's lease length applies. |
+
+The task claim rules appear under the rules the app applies, with the same
+switches, parameter controls and counts as the other shipped rules.
+
+| ID | Requirement |
+| --- | --- |
+| FR-055 | A builder that gives a task back because it cannot continue is skipped by claim-next for that task. A reviewer that explicitly gives back a review is skipped for that review. Expiry, a system release and other builder release reasons leave eligibility unchanged. An owner contract edit, answer, return to Ready or promotion, or a changed work reference, clears the exclusions. A Ready task opens Refused for every agent when the rule leaves no connected builder able to take it. |
+| FR-056 | When the comment rule is on, an accepted comment from the current builder renews its live claim as a heartbeat does. Owner and reviewer comments do not affect it. A provisional claim still has no lease and an expired claim cannot be renewed. The briefing, connection instructions and MCP tool description explain the rule. |
+| FR-057 | When the reminder rule is on, a builder lease expiry followed by an uninterrupted wait in Ready opens one Needs you item once the configured time passes. It names the former agent and the elapsed wait. It closes when the task is claimed or leaves Ready. |
+| FR-058 | When the connection-length rule is on, a builder or review lease granted or renewed uses the corresponding connection length. The workspace setting applies when the rule is off. |
+
+For FR-055 a connected alternative builder has standing to take the task and
+has polled within 90 seconds, or is running under the app, with a candidate it
+can use if it needs one. An agent busy with other work still counts. The
+item has no hold. It lets the owner edit the contract, turn off the rule or cancel. It closes
+when the rule no longer excludes all connected alternatives, the owner acts
+on the task, or the task leaves Ready. The sweep also revisits availability.
+If only reviewers who gave the review back could otherwise take it, No
+reviewer is eligible offers the give-back rule's switch. With the gate
+set to Only note it, the app records the check and lets the claim proceed.
+
+For FR-057 the clock starts at the lease's effective expiry. The sweep uses
+the current threshold for any uninterrupted wait in Ready. An open item
+remains until the wait ends, even if the threshold or switch changes. Its
+reported whole minutes are calculated at read time.
 
 A task has specific details when someone who has never seen it could do it, and a reviewer could tell done from not done, from its title, its details and its acceptance criteria alone.
 
@@ -763,7 +807,7 @@ When no candidate is available:
 - **Reviews and jobs hand off like tasks.** When no candidate is left for a review, the review is released with `review.released`, caused by `credential.limit_reached` or `credential.signed_out`. The task stays In review and unassigned, and no task hold opens. A seat with no available candidate stops claiming jobs. When every enabled seat of a role has none, the role counts as offline (see When a check cannot run).
 - **A seat that connects on its own** never hands off and is never held for a credential.
 
-**Recovery time.** Recovery time is the interval between two events in the log. It starts at the event that records the interruption: `credential.limit_reached` for a limit, and `credential.signed_out` for a sign-out found during a run. It ends at `credential.switched` when another credential takes over at once, and otherwise at the first event written for that task by the seat that continues it. Reads and heartbeats write no event and do not end it. The recovery time ceiling is a workspace setting: the longest recovery time the interrupted-run scenarios may show. It has no value yet. The owner sets it before the Handoff milestone is called done.
+**Recovery time.** Recovery time is the interval between two events in the log. It starts at the event that records the interruption: `credential.limit_reached` for a limit, and `credential.signed_out` for a sign-out found during a run. It ends at `credential.switched` when another credential takes over at once, and otherwise at the first event written for that task by the seat that continues it. Reads and heartbeats do not end it. The recovery time ceiling is a workspace setting: the longest recovery time the interrupted-run scenarios may show. It has no value yet. The owner sets it before the Handoff milestone is called done.
 
 ### Restarting agents
 
@@ -1016,8 +1060,9 @@ Replaying the log into empty tables must reproduce exactly these columns:
   `workspace.hosted_account_bound`.
 - `rule_checks`: result, and override (who and when; the reason is text and outside the replay). `rules`: enabled and current version.
 - `projects`: paused and spent.
-- `seats`: automatic restart count. `inbox_items`: the restart items and
-  their state and seat.
+- `seats`: automatic restart count. `inbox_items`: the state and subject
+  of restart, claim eligibility and reclaimed-task waiting items. The
+  reclaimed-task item also rebuilds the former builder and wait at opening.
 - `task_steps`: every row.
 
 Everything else is outside the replay: text, links, the work reference, lease due times, last polled, job results, stored command outcomes, and the `credentials`, `credential_readings` and `helpers` tables, limited until included.
@@ -1036,7 +1081,7 @@ One rule covers every word the owner reads: a word on an owner-facing screen tha
 | Kanban | Six lanes driven by task state and holds, with Blocked just before Ready, with the project and agent filters, and a filter that shows cancelled tasks. A task waiting on a provider limit says on its card which account it is waiting for and when that account resets. Ready account waits include General seats with standing to build the task. In review account waits include eligible General reviewers. The app labels this screen Task board. |
 | Add task | A form: title, acceptance criteria, who it is for and what it must include or avoid, outward actions, project, priority (optional, normal by default) and an optional "Where the work is" field. Picking a project fills that field, when it is empty, with the work reference of the project's most recently added task that has one and whose content is still present. With no project, or when the project gives none, the field offers Paste link, which puts in a link or a folder path from the clipboard, and Choose folder on this Mac; the field stays editable. Saving runs `task.before_ready`. A failed check keeps the task in Backlog and shows the reason. |
 | Task page | Contract, criteria with evidence, and where the work is. Comments is the first tab and opens by default (FR-045). Activity shows the log read from events and every handoff as it happens. A Timing section lists the steps in order with durations, and a rule checklist with each rule's result, reason and time. A failed check has an Override button. A task waiting on a provider limit names the account and its reset time. A task in Backlog has a Draft contract button, which asks a planner to write its contract. |
-| Needs you | Questions passed on, approvals, stopped actions, unconfirmed outward actions, access requests, budget pauses, tasks past the round limit, tasks every agent was refused, checks past the re-run limit, rule checks that could not run, accounts signed out during a run, provider limits with no reset time, tasks no connected agent may review, and tasks an agent added whose contract needs completing. One item covers an offline orchestrator, one says when agents have added 50 open tasks, and one opens for each agent that stops repeatedly (FR-049). Every item has the choices listed under Needs you choices. The Mac app sends a macOS notification when an item opens. When notifications are off for the app, the screen says so, with a button that opens System Settings and tries to show Leverage's notification settings. |
+| Needs you | Questions passed on, approvals, stopped actions, unconfirmed outward actions, access requests, budget pauses, tasks past the round limit, tasks every agent was refused, tasks still waiting after the app takes them back, checks past the re-run limit, rule checks that could not run, accounts signed out during a run, provider limits with no reset time, tasks no connected agent may review, and tasks an agent added whose contract needs completing. One item covers an offline orchestrator, one says when agents have added 50 open tasks, and one opens for each agent that stops repeatedly (FR-049). Every item has the choices listed under Needs you choices. The Mac app sends a macOS notification when an item opens. When notifications are off for the app, the screen says so, with a button that opens System Settings and tries to show Leverage's notification settings. |
 | Decided for you | Every call the orchestrator made alone: questions it answered by deciding, not those it answered from the record, and outward actions it approved, marked when they cannot be undone: an approval once its action is done, and either once its task has ended. An approval whose action was announced as started says that it may already have gone out. The owner can overturn a decision. Overturning an approval while the action remains open stops the action. The owner can record one objection to the latest approval of an action already reported or marked done while the task is Finishing or Done. The record does not change the action. |
 | Activity | The event log as a feed, with the Important and Everything filter. No chat. Important keeps the event types the contract lists as important. |
 | Agent roster | Seats with provider, model, effort, role, permissions, on or off, and connection and restart status (FR-050). Connecting a seat the app runs picks its credential and starts it, and no token is shown. Connecting a seat that connects on its own shows its landing prompt, with the token inside, once, with a Copy button. The Connect sheet offers the two as "Native: run on my login" and "Prompt: paste into any agent", and General is the role it picks first. Changing the role of a running seat the app runs to or from General restarts it in the new role. A seat the app runs needs a login: with none, the Native choice shows a sentence and a button that opens Add credential in place of the form. If the login read fails, the sheet offers Try again. Its model is picked from a drop-down of the model catalog's models for the login's provider, and its effort from a drop-down of the efforts that model accepts, each with the tool's default first and picked; the Change sheet offers the same drop-downs. A seat that connects on its own has no model or effort field: it reports its own when it lands, and the roster shows what it reported. Connect and Change end with the three permissions, all on for a new agent. |
@@ -1213,7 +1258,7 @@ One gate stands before the contract. The contract is not started until these are
 | Turning a rule off while tasks wait on it | Those checks are withdrawn and the tasks proceed at once. | What the switch does to work in flight. |
 | Deleting | The content of a task or project can be deleted. Its timing stays. | Privacy, and what the log keeps. |
 | Cancelled tasks | Hidden from the board, shown under a filter. | The board's lanes. |
-| Is this product Campus | Decided: no. Leverage is a separate open-source product. It shares nothing with Campus, the owner's earlier tool: no code, no usage readers, no storage and no credentials. | Credentials is new work, written and tested in this repository. |
+| Is this product Campus | Decided: no. Leverage is a separate open-source product. On 2026-11-30 the owner decided that Leverage reimplements the task-claim lease behaviour of Campus, the owner's earlier tool, as rules. They share no code, usage readers, storage or credentials. | Credentials is new work, written and tested in this repository. |
 | Handoff to another provider | Decided: allowed. Handoff follows the one order, whatever the provider. | The model doing a task can change part-way through. The server records every provider that has built a task, and the provider rule refuses a reviewer from any of them. |
 | Handoff rules | Decided: fixed in version 1. Only the order can be changed. Handoff between two logins of the same provider is always automatic, with no switch. | The alternative gives each rule its own switch. Google's documentation does not support automated account rotation, and the other providers' terms are unclear (see Risks). |
 | Gemini login | Decided: Gemini keeps its login, at the owner's own risk. No warning is shown when a Gemini login is added. | Google's documentation says that driving its consumer tool from another application is not supported and can lead to suspension. Leverage runs the provider's own tool on the owner's own Mac. The alternative is a Gemini API token only. |

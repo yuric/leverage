@@ -74,14 +74,14 @@
       "prd_item": "Refused for every agent",
       "about": "task",
       "hold_reason": "claim_gate_failed",
-      "prd_choices": "Edit the contract, override the check once, turn the rule off, or cancel.",
+      "prd_choices": "Edit the contract, override the check once if offered, turn the rule off, or cancel.",
       "choices": [
         {"choice": "edit_contract", "operation_id": "edit_contract", "when": null},
         {"choice": "override_once", "operation_id": "override_check", "when": null},
         {"choice": "turn_rule_off", "operation_id": "disable_rule", "when": null},
         {"choice": "cancel", "operation_id": "cancel_task", "when": null}
       ],
-      "facts": {"type": "object", "additionalProperties": false, "properties": {"rule_id": {"type": "string", "format": "uuid"}, "rule_check_id": {"type": "string", "format": "uuid"}}, "required": ["rule_id", "rule_check_id"]},
+      "facts": {"type": "object", "additionalProperties": false, "properties": {"rule_id": {"type": "string", "format": "uuid"}, "rule_check_id": {"type": ["string", "null"], "format": "uuid"}}, "required": ["rule_id", "rule_check_id"]},
       "closes": null
     },
     {
@@ -178,7 +178,7 @@
       "prd_item": "No reviewer is eligible",
       "about": "task",
       "hold_reason": null,
-      "prd_choices": "Connect an agent from another provider, or turn the provider rule off. It closes on its own when a connected seat may review the task.",
+      "prd_choices": "Connect an agent who can review, or turn the rule off. It closes on its own when a connected seat may review the task.",
       "choices": [
         {"choice": "connect_seat", "operation_id": "connect_seat", "when": null},
         {"choice": "turn_rule_off", "operation_id": "disable_rule", "when": null}
@@ -228,6 +228,27 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
       "closes": "When completed work resets the seat’s restart count (FR-048), or the owner stops, turns off, removes or starts the agent. The completed-work event is the cause of the resolution. Start resolves with choice start. Open Agents opens the roster and leaves the item open."
+    },
+    {
+      "item": "reclaimed_task_waiting",
+      "prd_item": "A task that was taken back is still waiting",
+      "about": "task",
+      "hold_reason": null,
+      "prd_choices": "Open the task, or Open Agents. It closes on its own when the task is claimed or leaves Ready.",
+      "choices": [
+        {"choice": "open_task", "operation_id": null, "when": null},
+        {"choice": "open_agents", "operation_id": null, "when": null}
+      ],
+      "facts": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "seat_id": {"type": "string", "format": "uuid"},
+          "waited_minutes": {"type": "integer", "minimum": 0}
+        },
+        "required": ["seat_id", "waited_minutes"]
+      },
+      "closes": "When task.claimed, task.returned or task.cancelled is written. Opening the task or Agents leaves the item open."
     }
   ]
 }

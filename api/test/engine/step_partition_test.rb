@@ -182,16 +182,16 @@ class StepPartitionTest < ActiveSupport::TestCase
     items = Set.new
     installed = true
     RULE_CHECK_SEEDS.each do |seed|
-      walk = Walk.new(seed: seed, steps: STEPS).run
+      walk = Walk.new(seed: seed, steps: STEPS, historical_rule_draws: true).run
       completed.merge(walk.log.select { |step| step.answer.start_with?("completed") }.map(&:command))
       events = Event.where(workspace_id: walk.workspace_id)
-      installed &&= events.where(type: "rule.created", actor_kind: "app", command_id: nil).count == 7
+      installed &&= events.where(type: "rule.created", actor_kind: "app", command_id: nil).count == Leverage::Rules::Shipped.all.size
       timed_out.merge(events.where(type: "job.timed_out").joins("JOIN jobs ON jobs.id = events.subject_id")
         .pluck(Arel.sql("jobs.kind"), Arel.sql("CASE WHEN jobs.claimed_at IS NULL THEN 'queue' ELSE 'run' END")))
       items.merge(events.where(type: "inbox.opened").map { |event| event.payload["kind"] })
       ends.merge(waiting_ends(walk.workspace_id))
     end
-    assert installed, "every walk starts with the seven shipped rules from the one-time write"
+    assert installed, "every walk starts with the shipped rules from the one-time write"
     assert_empty RULE_CHECKS - completed.to_a, "the walks never completed these"
     assert_equal [ %w[contract_draft queue], %w[contract_draft run], %w[rule_check queue], %w[rule_check run] ],
       timed_out.select { |kind, _due| %w[contract_draft rule_check].include?(kind) }.sort,
@@ -217,8 +217,11 @@ class StepPartitionTest < ActiveSupport::TestCase
     commands = Set.new(QUESTIONS_AND_APPROVALS)
     action_events = Set.new(%w[action.requested action.lease_granted])
     timed_out = Set.new([ %w[approval queue], %w[approval run], %w[question queue], %w[question run] ])
-    walks = QUESTIONS_AND_APPROVALS_SEEDS.lazy.map { |seed| Walk.new(seed: seed, steps: STEPS).run }
-    finishing = Walk.new(seed: 10_121, steps: STEPS).run_finishing
+    # Keep the rule set these fixed outcome sequences were chosen against.
+    walks = QUESTIONS_AND_APPROVALS_SEEDS.lazy.map do |seed|
+      Walk.new(seed: seed, steps: STEPS, historical_rule_draws: true).run
+    end
+    finishing = Walk.new(seed: 10_121, steps: STEPS, historical_rule_draws: true).run_finishing
     assert_empty partition_problems(finishing.workspace_id, database_now), finishing.to_s
     assert_empty Leverage::Replay.diff(finishing.workspace_id), finishing.to_s
     assert_empty Leverage::LogAudit.call(finishing.workspace_id), finishing.to_s
@@ -253,7 +256,7 @@ class StepPartitionTest < ActiveSupport::TestCase
   test "the walks complete app round 2's commands: permissions, a seat's Add task and its reported model" do
     missing = Set.new(AGENT_OUTCOMES)
     AGENT_SEEDS.each do |seed|
-      walk = Walk.new(seed: seed, steps: STEPS, agents: true).run
+      walk = Walk.new(seed: seed, steps: STEPS, agents: true, historical_rule_draws: true).run
       assert_empty partition_problems(walk.workspace_id, database_now), walk.to_s
       assert_empty Leverage::Replay.diff(walk.workspace_id), walk.to_s
       assert_empty Leverage::LogAudit.call(walk.workspace_id), walk.to_s

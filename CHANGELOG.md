@@ -10,6 +10,12 @@ once it makes its first release.
 
 ### Added
 
+- Rules now let you keep work from going back to the agent that gave it up
+  and let a builder's progress comment keep its task claimed. Two optional
+  rules remind you when a task stays Ready after the app takes it back and
+  let you set separate time limits for agents the app runs and agents that
+  connect on their own.
+
 - Shared Leverage signup for the website and Mac. Public builds bind each
   workspace to the owner’s verified account. The hosted account service
   supports email verification, password recovery and sign-out.

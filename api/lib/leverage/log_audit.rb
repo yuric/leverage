@@ -128,7 +128,7 @@ module Leverage
     # A command's events on other tasks than its own, by command: review
     # claim-next records the provider rule's applied row for each review it
     # skips, on that review's task (RC-50, RD-12).
-    OTHER_TASK_OF = { "claim_review" => %w[check.finished] }.freeze
+    OTHER_TASK_OF = { "claim" => %w[check.finished], "claim_review" => %w[check.finished] }.freeze
     TERMINAL = %w[task.done task.cancelled].freeze
     REFUSED_MAY_WRITE = /\A(check|hold|inbox|job)\./
     # What a command writes when it is sent and then waits (RE-3).
@@ -138,7 +138,8 @@ module Leverage
       question_job_queue_timeout question_job_run_timeout
     ].freeze
     # The workspace timers and the one-time write, by what their events name.
-    ITEM_TIMERS = { "orchestrator_offline" => "orchestrator_offline", "no_reviewer_eligible" => "reviewer_eligibility" }.freeze
+    ITEM_TIMERS = { "orchestrator_offline" => "orchestrator_offline", "no_reviewer_eligible" => "reviewer_eligibility",
+                    "refused_for_every_agent" => "reviewer_eligibility" }.freeze
     # The items a workspace timer only closes: a refused add_task opens the
     # workspace cap's item under its own key, and the sweep closes it once
     # the workspace is under the cap (UX-14).
@@ -171,7 +172,7 @@ module Leverage
     # commands after it (the log before it is still folded for the tasks'
     # states), for a log whose start was built by a test's Scenario.
     def call(workspace_id, after_seq: 0)
-      audit = { states: {}, rounds: Hash.new(0), rules: {}, seen: Set.new }
+      audit = { states: {}, rounds: Hash.new(0), rules: {}, seen: Set.new, reclaim_wait_items: {} }
       states = audit.fetch(:states)
       findings = []
       groups(workspace_id).each do |group|
@@ -217,6 +218,7 @@ module Leverage
       row = command_row(workspace_id, group) if group.command_id
       label = "command #{group.command_id} (seq #{group.events.first.seq})"
       comment_metadata = comment_findings(group.events, row, label)
+      reclaim_metadata = reclaim_wait_findings(group.events, audit)
       grants, events = separate_lease_grants(group.events) unless row&.command == "grant_action_lease"
       if grants.present?
         group = Group.new(command_id: group.command_id, at: group.at, events: events)
@@ -233,7 +235,7 @@ module Leverage
       Array(grants).each do |grant|
         findings.concat(named(label, [ "grant_action_lease" ], grant, states))
       end
-      findings + comment_metadata + binding_findings(group.events, row, label, audit) + restart_findings(group.events, row)
+      findings + comment_metadata + reclaim_metadata + binding_findings(group.events, row, label, audit) + restart_findings(group.events, row)
     end
 
     def binding_findings(events, row, label, audit)
@@ -248,6 +250,71 @@ module Leverage
       return [] if valid_actor && valid_receipt && event.task_id.nil? && event.subject_id.nil?
 
       [ "#{label}: workspace binding does not match the owner or sign-in receipt" ]
+    end
+
+    def reclaim_wait_findings(events, audit)
+      checks = events.select { |event| reclaim_wait_check?(event) }
+      openings = events.select { |event| event.type == "inbox.opened" && event.payload["kind"] == ReclaimWait::ITEM }
+      unmatched = openings.dup
+      findings = checks.filter_map do |check|
+        matching = unmatched.select { |event| event.task_id == check.task_id && event.cause_id == check.payload["subject_id"] }
+        unmatched -= matching
+        ready = audit.fetch(:states)[check.task_id] == "ready"
+        next if ready && matching.one? && reclaim_wait_linked?(check, matching.first, audit.fetch(:rules))
+
+        "seq #{check.seq}: reclaim wait check does not match its expiry, rule version or Needs you item"
+      end
+      findings + unmatched.map { |event| "seq #{event.seq}: reclaim wait item has no matching check" } +
+        reclaim_wait_close_findings(events, audit.fetch(:reclaim_wait_items))
+    end
+
+    def reclaim_wait_close_findings(events, open)
+      return [] if open.empty?
+
+      events.group_by(&:task_id).filter_map do |task_id, group|
+        next unless (item_id = open[task_id])
+
+        ending = group.find { |event| ReclaimWait::ENDS_WAIT.include?(event.type) }
+        closed = group.find { |event| event.type == "inbox.resolved" && event.subject_id == item_id }
+        next if !ending && !closed
+        next if ending && closed && reclaim_wait_close_linked?(ending, closed)
+
+        "seq #{(ending || closed).seq}: reclaim wait item does not close with the end of the Ready wait"
+      end
+    end
+
+    def reclaim_wait_close_linked?(ending, closed)
+      return false unless ending.seq < closed.seq && closed.actor_kind == ending.actor_kind && closed.actor_id == ending.actor_id
+
+      if ending.type == "task.cancelled"
+        closed.payload["choice"] == "cancel"
+      else
+        closed.cause_id == ending.id && closed.payload["choice"].nil?
+      end
+    end
+
+    def reclaim_wait_check?(event)
+      event.type == "check.finished" && event.payload["hook"] == ReclaimWait::HOOK
+    end
+
+    def reclaim_wait_linked?(check, opened, rules)
+      return false unless [ check, opened ].all? { |event| event.actor_kind == "app" && event.actor_id.nil? && event.command_id.nil? }
+      return false unless check.seq < opened.seq && check.effective_at == opened.effective_at
+
+      payload = check.payload
+      expiry = task_history_before(check).where(type: ReclaimWait::READY_MOMENTS).order(:seq).last
+      return false unless expiry&.type == "task.lease_expired" && expiry.id == opened.cause_id
+      return false if task_history_before(check).exists?(type: "inbox.opened", cause_id: expiry.id)
+
+      rule = rules[payload["rule_id"]]
+      return false unless rule&.fetch(:enabled) && rule.fetch(:version_id) == payload["rule_version_id"]
+
+      version = RuleVersion.find_by(id: rule.fetch(:version_id), workspace_id: check.workspace_id, key: ReclaimWait::RULE)
+      return false unless version && check.effective_at >= expiry.effective_at + version.parameters.fetch("minutes").minutes
+
+      inputs = { "expiry_event_id" => expiry.id }
+      payload.values_at("subject_kind", "result", "effect", "input_hash") ==
+        [ "event", "applied", ReclaimWait::ITEM, Gating.input_hash(hook: ReclaimWait::HOOK, inputs: inputs) ]
     end
 
     def restart_findings(events, row)
@@ -304,12 +371,29 @@ module Leverage
       end
       receipt_matches = !row || (row.result&.fetch("comment_id", nil) == event.subject_id &&
         row.caller_kind == event.actor_kind && row.caller_id == event.actor_id)
-      if events.size == 1 && event.task_id && event.payload["task_id"] == event.task_id &&
+      checks = events.drop(1)
+      side_effects_match = events.first == event && checks.size <= 2 && checks.all? do |check|
+        comment_check?(event, check)
+      end
+      if side_effects_match && event.task_id && event.payload["task_id"] == event.task_id &&
           event.subject_kind == "comment" && event.subject_id && author_matches && receipt_matches
         return []
       end
 
       [ "#{label}: comment.added has unexpected event or receipt metadata" ]
+    end
+
+    def comment_check?(comment, check)
+      return false if comment.actor_kind != "seat" || check.type != "check.finished" || check.task_id != comment.task_id
+
+      payload = check.payload
+      case payload.values_at("hook", "effect", "subject_kind")
+      when %w[comment.added claim_renewed event]
+        check.cause_id == comment.id && payload["subject_id"] == comment.id
+      when %w[lease.length lease_length_selected seat]
+        check.actor_kind == "app" && payload["subject_id"] == comment.actor_id
+      else false
+      end
     end
 
     # Finishing may grant an approved action a lease after a command,
@@ -320,10 +404,12 @@ module Leverage
 
       own = events.reject do |event|
         next true if leases.key?(event.id)
-        next false unless event.type == "credential.switched" && leases.key?(event.cause_id)
-
-        leases.fetch(event.cause_id) << event
-        true
+        if event.type == "credential.switched" && leases.key?(event.cause_id)
+          leases.fetch(event.cause_id) << event
+        elsif event.type == "check.finished" && event.payload["hook"] == "lease.length"
+          grant = leases.values.find { |(made)| made.task_id == event.task_id && made.seq == event.seq + 1 }
+          grant&.unshift(event)
+        end
       end
       [ leases.values, own ]
     end
@@ -473,6 +559,7 @@ module Leverage
       return [ "orchestrator_offline" ] if events.any? { |event| recovered_claim_hold?(event) }
       return [ "orchestrator_offline" ] if recovered_check_attempts?(events)
       return [ "request_action" ] if events.any? { |event| action_request_event?(event) }
+      return [ "reclaim_wait" ] if events.any? { |event| reclaim_wait_check?(event) }
 
       [ credential_release(events) ].compact
     end
@@ -654,7 +741,7 @@ module Leverage
         case event.type
         when "task.released"
           state == "working" && event.actor_kind == "owner" && event.payload["reason"] == "new_prompt" &&
-            builder_before(event) == seat_id
+            Leases.builder_before(event) == seat_id
         when "review.released" then state == "in_review" && event.actor_kind == "owner" && reviewer_before(event) == seat_id
         when "check.finished" then prompt_withdrawal?(event, state, releases, seat_id)
         when "job.withdrawn"
@@ -663,7 +750,7 @@ module Leverage
               Steps.queued_for(check)&.payload&.fetch("job_id", nil) == event.subject_id
           end
         when "hold.opened"
-          state == "finishing" && event.payload["reason"] == "action_unconfirmed" && builder_before(event) == seat_id
+          state == "finishing" && event.payload["reason"] == "action_unconfirmed" && Leases.builder_before(event) == seat_id
         when "hold.closed"
           reason = event.payload["reason"]
           cause = "task.released" if Holds::SEAT_BOUND.include?(reason)
@@ -689,15 +776,7 @@ module Leverage
       return nil if releases.empty? || tasks.size > 1
       return receipt.result&.fetch("seat_id", nil) if receipt
 
-      builder_before(tasks.first) if tasks.first&.payload&.fetch("reason", nil) == "new_prompt"
-    end
-
-    # The seat the task's builder lease was last granted to before the
-    # event, read from the log (Leases.builder_grantee).
-    def builder_before(event)
-      grant = task_history_before(event).where("type = ? OR payload->>? IS NOT NULL", Leases::BUILDER_GRANT, LEASE_FIELD)
-        .order(:seq).last
-      grant && Leases.builder_grantee(grant)
+      Leases.builder_before(tasks.first) if tasks.first&.payload&.fetch("reason", nil) == "new_prompt"
     end
 
     # The seat that holds the review an event is about, read from the log:
@@ -900,6 +979,12 @@ module Leverage
       group.events.each do |event|
         audit[:bound] = true if event.type == "workspace.hosted_account_bound"
         note_rule(event, audit.fetch(:rules))
+        open = audit.fetch(:reclaim_wait_items)
+        if event.type == "inbox.opened" && event.payload["kind"] == ReclaimWait::ITEM
+          open[event.task_id] = event.subject_id
+        elsif event.type == "inbox.resolved" && open[event.task_id] == event.subject_id
+          open.delete(event.task_id)
+        end
         audit.fetch(:rounds)[event.task_id] += 1 if %w[review.failed task.returned_for_rework].include?(event.type)
       end
     end
@@ -1018,10 +1103,17 @@ module Leverage
       other = "complete_contract" if command == "add_task" && row&.caller_kind == "seat"
       command = other if other && group.events.any? { |event| event.type == GATED.fetch(other).first }
       move, hook = GATED[command]
+      if command == "claim_review"
+        move, hook = "review.started", "review.assign"
+      end
       return [] unless move
 
       group.events.select { |event| event.type == move }.flat_map do |event|
         versions = frozen(pending, audit).select { |version| blocking_gate?(version, hook) }
+        rules = audit.fetch(:rules)
+        if (exclusion = give_back_finding(event, rules))
+          next [ "#{label}: #{move} #{exclusion}" ]
+        end
         versions.reject { |version| cleared?(event, version, hook, audit.fetch(:rounds)[event.task_id]) }.map do |version|
           "#{label}: #{move} past the blocking gate of rule #{version.rule_id} (version #{version.version}) " \
             "with no check that passed, did not apply, was withdrawn or was overridden"
@@ -1042,7 +1134,35 @@ module Leverage
     end
 
     def blocking_gate?(version, hook)
-      version.hook == hook && version.kind == "gate" && version.on_fail != "warn" && Rules::AppCheckers.runs?(version)
+      version.key != Rules::Checkers::GiveBackExclusion::KEY &&
+        version.hook == hook && version.kind == "gate" && version.on_fail != "warn" && Rules::AppCheckers.runs?(version)
+    end
+
+    def give_back_finding(event, rules)
+      return unless %w[task.claimed review.started].include?(event.type)
+
+      enabled = rules.values.select { |rule| rule[:enabled] }.pluck(:version_id)
+      version = RuleVersion.find_by(id: enabled, key: Rules::Checkers::GiveBackExclusion::KEY, on_fail: "block")
+      return unless version
+
+      task = Task.find(event.task_id)
+      review_id = event.subject_id if event.type == "review.started"
+      actor_id = review_id ? event.actor_id : event.payload.fetch("seat_id")
+      releases = Rules::Checkers::GiveBackExclusion.releases(task, review_id: review_id, before: event.seq)
+      return unless releases.key?(actor_id) && give_back_scope_at?(version, task, event)
+
+      "was claimed again after a give-back with no intervening owner action"
+    end
+
+    def give_back_scope_at?(version, task, event)
+      return Rules::Scope.covers?(version, task, project_id: event.project_id) unless version.scope_kind == "action_kinds"
+
+      actions = {}
+      Event.where(workspace_id: task.workspace_id, task_id: task.id).where("seq < ?", event.seq).order(:seq).each do |earlier|
+        Replay.project_actions(actions, earlier)
+      end
+      active_ids = actions.reject { |_, row| Rules::Scope::GONE.include?(row.fetch("state")) }.keys
+      Action.exists?(task_id: task.id, id: active_ids, kind: version.scope_values)
     end
 
     def cleared?(event, version, hook, round)

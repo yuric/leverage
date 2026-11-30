@@ -56,7 +56,7 @@ for file in compose.yaml compose.test.yaml; do
   fi
 done
 
-# The eight tests, as swift test --filter names them.
+# The tests, as swift test --filter names them.
 tests=(
   "ShippedRulesEndToEndTests/testFormToDone"
   "ShippedRulesEndToEndTests/testVagueTaskStaysInBacklog"
@@ -66,6 +66,7 @@ tests=(
   "ProviderRuleEndToEndTests/testNoReviewerEligibleThenAnother"
   "DraftContractEndToEndTests/testDraftToReady"
   "GeneralAgentsEndToEndTests/testTwoGeneralAgentsFormToDone"
+  "GiveBackEndToEndTests/testGiveBackWaitsForOwner"
 )
 replies="$root/mac/Tests/StandIns/replies"
 
@@ -199,9 +200,9 @@ for test in "${tests[@]}"; do
     >"$folder/dump.sql" 2>"$folder/dump.err"
   U exec -T backup ls -l /backups >"$folder/backups.txt"
   scan=(python3 -I scripts/secret_scan.py --replies "$replies" --credentials-dump "$folder/dump.sql")
-  # The offline and draft cases add only Codex and/or Gemini logins.
+  # The offline, draft and give-back cases add only Codex and/or Gemini logins.
   case "$test" in
-    OrchestratorOfflineEndToEndTests/*|DraftContractEndToEndTests/*) ;;
+    OrchestratorOfflineEndToEndTests/*|DraftContractEndToEndTests/*|GiveBackEndToEndTests/*) ;;
     *) scan+=(--account-email "standin.owner@example.invalid") ;;
   esac
   for secrets in "$folder"/*/secrets.txt; do scan+=(--secrets "$secrets"); done

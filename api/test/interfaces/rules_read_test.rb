@@ -74,7 +74,8 @@ class RulesReadTest < CommittingTestCase
       rule = Rule.find(item.dig("rule", "id"))
       assert_equal({ "id" => rule.id, "key" => rule.key, "enabled" => rule.enabled, "current_version" => 1 }, item["rule"])
     end
-    assert_equal [ "project_budget_pause" ], body["rules"].reject { |item| item.dig("rule", "enabled") }.map { |item| item.dig("rule", "key") }
+    assert_equal %w[project_budget_pause reclaim_wait claim_lease_length],
+      body["rules"].reject { |item| item.dig("rule", "enabled") }.map { |item| item.dig("rule", "key") }
   end
 
   test "each rule carries its current version as the contract shapes it: after a Save, the new one" do
@@ -117,7 +118,7 @@ class RulesReadTest < CommittingTestCase
     assert_empty words.asked.select { |call, id| call == :sentence && model_versions.include?(id) }
   end
 
-  test "all seven shipped rules act in the production rules read" do
+  test "all shipped rules are supported in the production rules read" do
     rules = scenario.with_shipped_rules
 
     body = read(words: nil)

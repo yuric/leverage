@@ -46,8 +46,8 @@ module Leverage
     # credential hold release first (a hold due before its task's lease;
     # milestone 3 plan rule 8, HE-23); the job timers due before any lease
     # of their task; the two leases, whose end closes a credential hold due
-    # later; then the job timers the leases left (Timers.due_jobs). Then it
-    # fires seat_run_placement, which runs on every sweep (HD-4), and the
+    # later; then the job timers the leases left (Timers.due_jobs) and the waits
+    # after builder expiry. Then it fires seat_run_placement, which runs on every sweep (HD-4), and the
     # workspace timers listed above, purges the old command keys when
     # purge is true, and records the run. Returns the SweepRun.
     def sweep_workspace(workspace_id, purge: false, batch: BATCH)
@@ -59,6 +59,7 @@ module Leverage
       expired_reviews = repeat(workspace_id, Timers::REVIEW_LEASE, "expired_review_ids", batch)
       touched += Review.where(id: expired_reviews).pluck(:task_id) unless expired_reviews.empty?
       touched += job_timers(workspace_id, batch)
+      touched += repeat(workspace_id, "reclaim_wait", "notified_task_ids", batch)
       timer(workspace_id, Timers::SEAT_RUN_PLACEMENT)
       fired = 1
       WORKSPACE_TIMERS.each do |name|
@@ -138,6 +139,7 @@ module Leverage
       case command
       when Timers::BUILDER_LEASE then Timers.due_tasks(workspace_id, at, states, limit: 1).any?
       when Timers::CREDENTIAL_HOLD then Timers.due_credential_holds(workspace_id, at, states, limit: 1).any?
+      when "reclaim_wait" then ReclaimWait.due(workspace_id, at, limit: 1).any?
       when *Timers::JOB_TIMERS.keys then Timers.due_jobs(workspace_id, at, command, limit: 1).any?
       else Timers.due_reviews(workspace_id, at, states, limit: 1).any?
       end

@@ -12,8 +12,8 @@ require "time"
 # Scenario#seed, which appends the setup's events through EventLog; only the
 # trace's commands go through Transitions.apply.
 #
-# The engine makes its own ids and reads its own clock (EN-18: no clock
-# stub), so a trace's symbols are matched, not bound in advance:
+# The engine makes its own ids and reads its own clock (EN-18); the reclaim timer
+# uses an elapsed clock because its expiry event is immutable. A trace's symbols are matched, not bound in advance:
 #
 #   $kind:name  The setup's rows and the keys have TraceBinder's ids. Any
 #               other symbol ($task:1, $criterion:t1_copy, $review:t1_r0,
@@ -344,7 +344,24 @@ class TraceRunner
   def run_timer(command, index)
     request = T::Request.new(command: command.fetch("command"), workspace_id: workspace_id, caller_kind: nil,
       caller_id: nil, key: nil, request_hash: nil, params: {})
-    apply_and_compare(request, [ [ command, index ] ], label(command, index))
+    if request.command == "reclaim_wait"
+      with_reclaim_clock(command) { apply_and_compare(request, [ [ command, index ] ], label(command, index)) }
+    else
+      apply_and_compare(request, [ [ command, index ] ], label(command, index))
+    end
+  end
+
+  # Unlike a lease's stored due time, the recorded expiry time is immutable.
+  # Give this timer the clock at the elapsed time the trace specifies.
+  def with_reclaim_clock(command)
+    lock = Leverage::WorkspaceLock
+    original = lock.method(:clock)
+    expiry = Event.where(workspace_id: workspace_id, type: "task.lease_expired").order(:seq).last!
+    elapsed = seconds(command.fetch("at")) - trace_seconds(expiry.effective_at)
+    lock.define_singleton_method(:clock) { expiry.effective_at + elapsed }
+    yield
+  ensure
+    lock.define_singleton_method(:clock, original)
   end
 
   def apply_and_compare(request, expected, where)

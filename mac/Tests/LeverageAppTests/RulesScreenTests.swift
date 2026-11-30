@@ -16,8 +16,9 @@ struct RulesScreenTests {
     private typealias Fixtures = AgentFixtures
     private let headings: Set<String> = ["Orchestrator rules", "Other agent rules"]
 
-    private func loadedModel() async throws -> RulesModel {
+    private func loadedModel(withClaimRules: Bool = true) async throws -> RulesModel {
         var rows = try RulesFixtures.shippedRows()
+        if !withClaimRules { rows = Array(rows.prefix(7)) }
         rows.append(RulesFixtures.row(
             number: 50, name: "Mention the date", enabled: false,
             stats: RulesFixtures.stats(checks: 4, average: 12, tokens: 900, spend: 0, overrides: 1)))
@@ -61,7 +62,7 @@ struct RulesScreenTests {
 
     @Test("the screen groups the seven shipped rules and a custom rule by checker in their original order")
     func groupsRulesByChecker() async throws {
-        let model = try await loadedModel()
+        let model = try await loadedModel(withClaimRules: false)
         let visible = try visibleRuleList(model)
         #expect(visible == [
             "Orchestrator rules",
@@ -77,6 +78,19 @@ struct RulesScreenTests {
         ])
     }
 
+    @Test("the task claim rules appear under the rules Leverage applies")
+    func groupsTaskClaimRules() async throws {
+        let rows = Array(try RulesFixtures.shippedRows().dropFirst(7))
+        let model = await loadedModel(rows: rows)
+        #expect(try visibleRuleList(model) == [
+            "Other agent rules",
+            "An agent that gives a task back does not get it again until you act.",
+            "Commenting keeps a task claimed.",
+            "Tell me when a task that was taken back is not picked up.",
+            "Agents lose a task after this long without a sign of life.",
+        ])
+    }
+
     @Test("the screen hides empty rule sections", arguments: [RuleChecker.model, .app])
     func hidesEmptySections(_ checker: RuleChecker) async throws {
         let rows = try RulesFixtures.shippedRows().filter { $0.version.checker == checker }
@@ -89,7 +103,7 @@ struct RulesScreenTests {
     @Test("the screen draws with every rule, in both appearances")
     func drawsLoaded() async throws {
         let model = try await loadedModel()
-        #expect(model.lines.count == 8)
+        #expect(model.lines.count == 12)
         #expect(Fixtures.draws(RulesContent(model: model, change: { _ in }, add: {}), height: 900))
         #expect(Fixtures.draws(
             RulesContent(model: model, change: { _ in }, add: {}).environment(\.colorScheme, .dark), height: 900))

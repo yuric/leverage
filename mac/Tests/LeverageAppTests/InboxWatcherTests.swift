@@ -87,6 +87,20 @@ struct InboxWatcherTests {
         #expect(rig.cursor.stored.value == 6)
     }
 
+    @Test("a reclaimed task posts the former agent and elapsed wait once")
+    func announcesReclaimedTaskWait() async {
+        let item = Fixtures.reclaimedTaskWaiting(seq: 6, minutes: 1)
+        let owner = Fixtures.owner(open: Locked([item]))
+        owner.script { $0.task = { id in Fixtures.reclaimedTaskPage(id: id) } }
+        let rig = makeRig(stored: 5, owner: owner)
+        await rig.watcher.start()
+        await rig.watcher.handle(events: [Fixtures.opened(seq: 6, item: item.id, kind: item.kind)])
+        #expect(rig.notifier.posted.value.map(\.title) == ["No agent has picked up this task"])
+        let report = "“Fix the totals on the invoice page” returned to Ready. Claude, Team stopped reporting."
+        #expect(rig.notifier.posted.value.first?.body == report + " It has waited 1 minute.")
+        #expect(rig.cursor.stored.value == 6)
+    }
+
     // Review: the cursor is kept in the support folder, the log in the
     // database. After a restore or a lost volume the log's positions start
     // lower than the stored cursor, and every new item would sit below it.

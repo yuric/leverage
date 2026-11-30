@@ -147,6 +147,122 @@
       "enabled": true,
       "origin": "shipped",
       "version": 1
+    },
+    {
+      "key": "give_back_exclusion",
+      "name": "An agent that gives a task back does not get it again until you act.",
+      "prd_checker": "App. Also applies at `review.assign`. Ships on.",
+      "prd_when_off": "An agent can take the same task or review again.",
+      "hook": "task.before_claim",
+      "kind": "gate",
+      "checker": "app",
+      "scope": {
+        "kind": "all_tasks",
+        "values": []
+      },
+      "on_fail": "block",
+      "route": "owner",
+      "checker_function": "give_back_exclusion",
+      "parameters": {},
+      "instruction": null,
+      "checker_role": null,
+      "queue_timeout_seconds": null,
+      "run_timeout_seconds": null,
+      "enabled": true,
+      "origin": "shipped",
+      "version": 1
+    },
+    {
+      "key": "comment_renews_claim",
+      "name": "Commenting keeps a task claimed.",
+      "prd_checker": "App. Ships on.",
+      "prd_when_off": "A comment never renews the claim.",
+      "hook": "comment.added",
+      "kind": "policy",
+      "checker": "app",
+      "scope": {
+        "kind": "all_tasks",
+        "values": []
+      },
+      "on_fail": null,
+      "route": null,
+      "checker_function": "comment_renews_claim",
+      "parameters": {},
+      "instruction": null,
+      "checker_role": null,
+      "queue_timeout_seconds": null,
+      "run_timeout_seconds": null,
+      "enabled": true,
+      "origin": "shipped",
+      "version": 1
+    },
+    {
+      "key": "reclaim_wait",
+      "name": "Tell me when a task that was taken back is not picked up.",
+      "prd_checker": "App. Parameter: minutes, default 30, from 1 to 1,440. Ships off.",
+      "prd_when_off": "No reminder opens.",
+      "hook": "task.reclaim_wait",
+      "kind": "policy",
+      "checker": "app",
+      "scope": {
+        "kind": "all_tasks",
+        "values": []
+      },
+      "on_fail": null,
+      "route": null,
+      "checker_function": "notify_reclaimed_task_waiting",
+      "parameters": {
+        "minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 30
+        }
+      },
+      "instruction": null,
+      "checker_role": null,
+      "queue_timeout_seconds": null,
+      "run_timeout_seconds": null,
+      "enabled": false,
+      "origin": "shipped",
+      "version": 1
+    },
+    {
+      "key": "claim_lease_length",
+      "name": "Agents lose a task after this long without a sign of life.",
+      "prd_checker": "App. Parameters: minutes for agents the app runs (15) and agents that connect on their own (40), each from 5 to 1,440. Ships off.",
+      "prd_when_off": "The workspace's lease length applies.",
+      "hook": "lease.length",
+      "kind": "policy",
+      "checker": "app",
+      "scope": {
+        "kind": "all_tasks",
+        "values": []
+      },
+      "on_fail": null,
+      "route": null,
+      "checker_function": "claim_lease_length",
+      "parameters": {
+        "app_minutes": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 1440,
+          "default": 15
+        },
+        "self_connected_minutes": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 1440,
+          "default": 40
+        }
+      },
+      "instruction": null,
+      "checker_role": null,
+      "queue_timeout_seconds": null,
+      "run_timeout_seconds": null,
+      "enabled": false,
+      "origin": "shipped",
+      "version": 1
     }
   ]
 }

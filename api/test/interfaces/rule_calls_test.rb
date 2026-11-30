@@ -273,7 +273,7 @@ class RuleCallsTest < ActionDispatch::IntegrationTest
     assert_response_matches_contract
   end
 
-  test "list_rules answers the seven shipped rules as install_shipped_rules writes them, held to the contract" do
+  test "list_rules answers the shipped defaults as install_shipped_rules writes them, held to the contract" do
     install = Leverage::Timers.apply_workspace(@scenario.workspace, "install_shipped_rules", at: @scenario.database_now)
     assert install.completed?, install.inspect
 
@@ -283,6 +283,7 @@ class RuleCallsTest < ActionDispatch::IntegrationTest
     assert_response_matches_contract
     rules = response.parsed_body.fetch("rules").index_by { |item| item.dig("rule", "key") }
     assert_equal Leverage::Rules::Shipped.all.map(&:key), rules.keys
+    assert_equal %w[reclaim_wait claim_lease_length], rules.reject { |_, item| item.dig("rule", "enabled") }.keys
     approvals = rules.fetch("orchestrator_approves_actions")
     assert_equal [ "model", nil, true ], [ approvals.dig("version", "checker"), approvals["sentence"], approvals["acts"] ]
     assert Leverage::Rules::Shipped.find("orchestrator_approves_actions").instruction == approvals.dig("version", "instruction")

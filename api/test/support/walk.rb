@@ -99,6 +99,8 @@ class Walk
   # other shipped rules, for the walks to reach the later moments.
   MOMENTS = %w[task.before_ready task.before_claim task.before_submit task.before_submit task.before_done
                task.before_done action.requested].freeze
+  ORIGINAL_SHIPPED_RULES = %w[acceptance_criteria specific_details ask_orchestrator_first different_provider_review
+                              escalate_after_failed_reviews project_budget_pause orchestrator_approves_actions].freeze
   OFF = { "specific_details" => 0.6 }.freeze
   VERDICTS = [ "passed", "passed", "failed", nil ].freeze
   APPROVALS = [ "approve", "approve", "stop", "pass_to_owner", nil ].freeze
@@ -128,7 +130,7 @@ class Walk
 
   attr_reader :seed, :scenario, :log, :credential_step_problems
 
-  def initialize(seed:, steps: 60, credentials: false, agents: false)
+  def initialize(seed:, steps: 60, credentials: false, agents: false, historical_rule_draws: false)
     @seed = seed
     @random = Random.new(seed)
     @steps = steps
@@ -136,6 +138,7 @@ class Walk
     @credential_step_problems = []
     @credentials = credentials
     @agents = agents
+    @historical_rule_draws = historical_rule_draws
     @actions = ACTIONS
     @actions = @actions.merge(CREDENTIAL_ACTIONS) if credentials
     @actions = @actions.merge(AGENT_ACTIONS) if agents
@@ -567,8 +570,16 @@ class Walk
       caller_id: nil, key: nil, request_hash: nil, params: {}))
     raise "install_shipped_rules was #{outcome.outcome}" unless outcome.completed?
 
-    Rule.where(workspace_id: workspace_id).order(:created_at, :key).each do |rule|
+    # The original seven draw a switch from this stream. Leave the claim
+    # rules at their defaults so the published seeds keep the same draws.
+    Rule.where(workspace_id: workspace_id, key: ORIGINAL_SHIPPED_RULES).order(:created_at, :key).each do |rule|
       setup("disable_rule", @owner, "id" => rule.id) if chance(OFF.fetch(rule.key, 0.3))
+    end
+    if @historical_rule_draws
+      rule = Rule.find_by!(workspace_id: workspace_id, key: "give_back_exclusion")
+      params = { "id" => rule.id }
+      outcome = T.apply(request("disable_rule", @owner, params, key: "walk-#{seed}-disable-give-back"))
+      raise "disable_rule was #{outcome.outcome}" unless outcome.completed?
     end
     @random.rand(3).times do |number|
       setup("add_rule", @owner, rule_body(one(MOMENTS), number))
@@ -615,7 +626,13 @@ class Walk
     rows.sort_by { |row| [ seqs.fetch(row.id, Float::INFINITY), row.created_at ] }
   end
 
-  def rules = Rule.where(workspace_id: workspace_id, removed_at: nil).order(:created_at, :key).to_a
+  def rules
+    scope = Rule.where(workspace_id: workspace_id, removed_at: nil)
+    if @historical_rule_draws
+      scope = scope.where(key: ORIGINAL_SHIPPED_RULES).or(scope.where("key LIKE 'custom_%'"))
+    end
+    scope.order(:created_at, :key).to_a
+  end
 
   # A job seat claims a job, or answers the one it holds.
   def work_job(index, seat)
@@ -1423,11 +1440,14 @@ class Walk
     @log << Step.new(index, action, name, caller_label(caller), params, answer(request))
   end
 
-  def request(name, caller, params)
-    @count += 1
+  def request(name, caller, params, key: nil)
+    unless key
+      @count += 1
+      key = "walk-#{seed}-#{@count}"
+    end
     kind = { User => "owner", Helper => "helper" }.fetch(caller.class, "seat")
     T::Request.new(command: name, workspace_id: workspace_id, caller_kind: kind, caller_id: caller.id,
-      key: "walk-#{seed}-#{@count}", request_hash: Digest::SHA256.hexdigest(JSON.generate(params)), params: params)
+      key: key, request_hash: Digest::SHA256.hexdigest(JSON.generate(params)), params: params)
   end
 
   # What a request came to, in words: completed, refused <code>, or

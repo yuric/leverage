@@ -94,7 +94,9 @@ module Leverage
         first = ctx.events.length
         entry.perform(ctx)
         SeatRestarts.completed_work(ctx, entry.command, first_event: first, requested_at: requested_at)
+        ReclaimWait.after_command(ctx, first_event: first)
         ReviewerEligibility.after_command(ctx, entry) unless credential_bookkeeping?(entry, ctx)
+        ClaimRefusals.after_command(ctx, entry)
       end
 
       # Tests only: answers apply from the stand-in inside the block.

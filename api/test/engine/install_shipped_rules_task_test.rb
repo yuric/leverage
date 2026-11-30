@@ -23,7 +23,7 @@ class InstallShippedRulesTaskTest < ActiveSupport::TestCase
 
   def rule_events(scenario) = Event.where(workspace_id: scenario.workspace_id, type: "rule.created").order(:seq).to_a
 
-  test "a workspace with no rule gets the seven, as the app through apply_workspace; one with a rule gets none" do
+  test "both empty and partially installed workspaces get missing shipped rules as the app through apply_workspace" do
     bare = Scenario.new
     bare.owner
     bare.task(state: "backlog")
@@ -35,17 +35,19 @@ class InstallShippedRulesTaskTest < ActiveSupport::TestCase
     out, calls = install
 
     events = rule_events(bare)
-    assert_equal 7, events.size
+    assert_equal 11, events.size
     assert_equal Leverage::Rules::Shipped.all.map(&:key),
       events.map { |event| Rule.find(event.subject_id).key }
     assert_equal [ [ "app", nil, nil ] ], events.map { |event| [ event.actor_kind, event.actor_id, event.command_id ] }.uniq
-    assert_equal before, rule_events(ruled).size, "a workspace with a rule writes none"
+    added = rule_events(ruled).drop(before)
+    assert_equal Leverage::Rules::Shipped.all.map(&:key), added.map { |event| Rule.find(event.subject_id).key }
+    assert_equal [ [ "app", nil, nil ] ], added.map { |event| [ event.actor_kind, event.actor_id, event.command_id ] }.uniq
     installed = calls.map { |call| call.arguments.first.then { |workspace| workspace.respond_to?(:id) ? workspace.id : workspace } }
     assert_includes installed, bare.workspace_id
     assert_includes installed, ruled.workspace_id
     assert(calls.all? { |call| call.arguments[1].to_s == "install_shipped_rules" && call.keywords.key?(:at) })
     assert_match(/install_shipped_rules: workspace #{bare.workspace_id}: wrote shipped defaults/, out)
-    refute_match(/#{ruled.workspace_id}/, out)
+    assert_match(/install_shipped_rules: workspace #{ruled.workspace_id}: wrote shipped defaults/, out)
   end
 
   test "a second run writes nothing" do
@@ -72,7 +74,9 @@ class InstallShippedRulesTaskTest < ActiveSupport::TestCase
 
     version = workspace.current_version(rule)
     assert_equal [ 2, false, shipped.fetch("instruction") ], [ version.version, rule.enabled, version.instruction ]
-    assert_equal [ "rule.reverted" ], Event.where(workspace_id: workspace.workspace_id).where("seq > ?", before).pluck(:type)
+    events = Event.where(workspace_id: workspace.workspace_id).where("seq > ?", before).order(:seq)
+    assert_equal [ *Array.new(10, "rule.created"), "rule.reverted" ], events.pluck(:type)
+    assert_equal rule.id, events.last.subject_id
   end
 
   test "bin/docker-entrypoint runs it after db:prepare and before the server starts, as the owner role (RD-2)" do

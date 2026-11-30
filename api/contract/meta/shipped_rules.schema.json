@@ -45,6 +45,7 @@
               "properties": {
                 "type": {"enum": ["integer"]},
                 "minimum": {"type": "integer"},
+                "maximum": {"type": "integer"},
                 "default": {"type": "integer"}
               }
             }

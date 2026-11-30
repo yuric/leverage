@@ -1,6 +1,6 @@
 module Leverage
   module Rules
-    # The seven shipped rules (PRD, Shipped rules, L434, L342; milestone 4
+    # The shipped rules (PRD, Shipped rules, L434, L342; milestone 4
     # plan §2.1): each as the version fields a workspace's records are
     # written with, read once from shipped_rules.json. create_owner and
     # install_shipped_rules write them as version 1 (RuleRecords), and
@@ -31,7 +31,7 @@ module Leverage
 
       module_function
 
-      # The seven, in shipped_rules.json's order.
+      # The records, in shipped_rules.json's order.
       def all
         @all ||= Contract.shipped_rules.fetch("rules").map { |rule| record(rule) }.freeze
       end

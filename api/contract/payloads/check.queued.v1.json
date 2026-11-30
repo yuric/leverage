@@ -7,7 +7,7 @@
   "properties": {
     "hook": {
       "description": "The hook the check runs at.",
-      "enum": ["task.before_ready", "task.before_claim", "task.before_submit", "task.before_done", "action.requested", "review.assign", "review.failed", "question.asked", "cost.reported"]
+      "enum": ["task.before_ready", "task.before_claim", "task.before_submit", "task.before_done", "action.requested", "review.assign", "review.failed", "question.asked", "cost.reported", "comment.added", "task.reclaim_wait", "lease.length"]
     },
     "rule_id": {
       "description": "The rule.",

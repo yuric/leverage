@@ -26,11 +26,21 @@ module Leverage
         def perform(ctx)
           comment = Comment.create!(workspace_id: ctx.workspace.id, task_id: @task.id, author_kind: ctx.actor.first,
             author_seat_id: @seat&.id, text: @text, created_at: ctx.at)
-          ctx.emit("comment.added", task: @task, subject: comment, payload: { task_id: @task.id, author_seat_id: @seat&.id })
+          event = ctx.emit("comment.added", task: @task, subject: comment, payload: { task_id: @task.id, author_seat_id: @seat&.id })
+          renew_claim(ctx, event) if @seat && !@review && Leases.live?(@task, ctx.at)
           @result = { "comment_id" => comment.id }
         end
 
         private
+
+        def renew_claim(ctx, event)
+          hook = "comment.added"
+          return if Rules::Catalog.at(ctx.workspace.id, hook).empty?
+
+          evaluation = Gate.check_hook(ctx, @task, hook: hook, subject_kind: "event", subject_id: event.id,
+            params: { "event_id" => event.id }, cause_id: event.id)
+          Leases.renew(ctx, @task) if evaluation.effects.any? { |effect| effect.effect == "claim_renewed" }
+        end
 
         def worker_refusals(at)
           if @review

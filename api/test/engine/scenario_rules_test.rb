@@ -18,12 +18,11 @@ class ScenarioRulesTest < ActiveSupport::TestCase
     assert_empty events("rule.created")
   end
 
-  test "with_shipped_rules writes the seven, on, at version 1, each with rule.created by the owner" do
+  test "with_shipped_rules writes each default at version 1 with rule.created by the owner" do
     rules = @scenario.with_shipped_rules(off: %w[specific_details])
 
     assert_equal Leverage::Rules::Shipped.all.map(&:key), rules.map(&:key)
-    assert_equal [ false ], rules.reject(&:enabled).map(&:enabled)
-    assert_equal "specific_details", rules.reject(&:enabled).sole.key
+    assert_equal %w[specific_details reclaim_wait claim_lease_length], rules.reject(&:enabled).map(&:key)
     created = events("rule.created")
     assert_equal rules.map(&:id), created.map(&:subject_id)
     created.zip(rules).each do |event, rule|

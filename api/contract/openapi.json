@@ -392,7 +392,7 @@
       "post": {
         "operationId": "heartbeat_task",
         "summary": "Renews the lease.",
-        "description": "Writes no event. After the lease's due time it is refused with `lease_expired`. `lease_due_at` is the lease's due time; while a hold pauses the lease it is the time the lease would be due if its clock ran from now, and a provisional claimant's heartbeat (the claim waits on a check, so the seat holds the Ready task with no lease) grants nothing and answers the time a lease would be due if one ran from now (milestone 4 plan SM-14, RE-5).",
+        "description": "Renews the lease from the time of the call. It can record a lease length check. After the lease's due time it is refused with `lease_expired`. `lease_due_at` is the lease's due time; while a hold pauses the lease it is the time the lease would be due if its clock ran from now, and a provisional claimant's heartbeat (the claim waits on a check, so the seat holds the Ready task with no lease) grants nothing and answers the time a lease would be due if one ran from now (milestone 4 plan SM-14, RE-5).",
         "tags": [
           "agent"
         ],
@@ -627,7 +627,7 @@
     "/v1/tasks/{id}/comments": {
       "post": {
         "operationId": "add_comment",
-        "summary": "Adds a comment to the task.",
+        "summary": "Adds a comment to the task. When \"Commenting keeps a task claimed\" is on, the builder's comment renews its claim like a heartbeat.",
         "description": "The Holder or the reviewer holding this task's review may add a comment. Writes comment.added. This command has no gate.",
         "tags": [
           "agent"
@@ -8462,7 +8462,8 @@
           "command_key_retention",
           "seat_run_placement",
           "usage_read_due",
-          "agent_restart"
+          "agent_restart",
+          "reclaim_wait"
         ]
       },
       "Refusal": {
@@ -10615,7 +10616,10 @@
               "when a reviewer claims a review",
               "when a review fails",
               "when a worker asks a question",
-              "when spending is reported"
+              "when spending is reported",
+              "when a comment is added",
+              "when a task is still waiting",
+              "when work is started or continued"
             ],
             "description": "The hook's moment name (hooks.json)."
           },
@@ -10930,7 +10934,10 @@
               "review.assign",
               "review.failed",
               "question.asked",
-              "cost.reported"
+              "cost.reported",
+              "comment.added",
+              "task.reclaim_wait",
+              "lease.length"
             ]
           },
           "task_id": {
@@ -12012,7 +12019,10 @@
               "review.assign",
               "review.failed",
               "question.asked",
-              "cost.reported"
+              "cost.reported",
+              "comment.added",
+              "task.reclaim_wait",
+              "lease.length"
             ]
           },
           "scope": {
@@ -12386,7 +12396,10 @@
               "when a reviewer claims a review",
               "when a review fails",
               "when a worker asks a question",
-              "when spending is reported"
+              "when spending is reported",
+              "when a comment is added",
+              "when a task is still waiting",
+              "when work is started or continued"
             ],
             "description": "When it runs: its hook's moment name (hooks.json)."
           },
@@ -14750,7 +14763,8 @@
               "orchestrator_offline",
               "agent_task_incomplete",
               "agent_tasks_at_limit",
-              "agent_restart_failed"
+              "agent_restart_failed",
+              "reclaimed_task_waiting"
             ]
           },
           "about_kind": {
@@ -14807,7 +14821,8 @@
                 "complete_contract",
                 "draft_contract",
                 "start",
-                "open_agents"
+                "open_agents",
+                "open_task"
               ]
             }
           },
@@ -15494,7 +15509,10 @@
               "review.assign",
               "review.failed",
               "question.asked",
-              "cost.reported"
+              "cost.reported",
+              "comment.added",
+              "task.reclaim_wait",
+              "lease.length"
             ]
           },
           "moment_name": {
@@ -15508,7 +15526,10 @@
               "when a reviewer claims a review",
               "when a review fails",
               "when a worker asks a question",
-              "when spending is reported"
+              "when spending is reported",
+              "when a comment is added",
+              "when a task is still waiting",
+              "when work is started or continued"
             ]
           },
           "round": {
@@ -15565,6 +15586,7 @@
               "to_owner",
               "project_paused",
               "task_held",
+              "reclaimed_task_waiting",
               "approved",
               "stopped",
               "passed_to_owner",

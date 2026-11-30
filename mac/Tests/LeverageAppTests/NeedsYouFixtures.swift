@@ -57,6 +57,18 @@ enum NeedsYouFixtures {
 
     static let restartingAgent = AgentFixtures.seat(AgentFixtures.builderID, name: "Claude, Team", role: .general)
 
+    static func reclaimedTaskWaiting(seq: Int, minutes: Int = 31) -> InboxItem {
+        item(.reclaimedTaskWaiting, seq: seq, choices: [.openTask, .openAgents], facts: [
+            "seat_id": .string(restartingAgent.id.contractString), "waited_minutes": .number(Double(minutes)),
+        ])
+    }
+
+    static func reclaimedTaskPage(id: UUID) -> TaskPage {
+        TaskScreenFixtures.page(summary(id, taskTitle), names: [
+            LogName(kind: .seat, id: restartingAgent.id, name: restartingAgent.name),
+        ])
+    }
+
     static func restartFailed(seq: Int) throws -> InboxItem {
         let json = """
             {

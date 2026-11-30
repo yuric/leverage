@@ -14,7 +14,7 @@ class LogAuditTest < ActiveSupport::TestCase
   T = Leverage::Transitions
 
   test "an action reentered by a check override can stop on another failed gate" do
-    walk = Walk.new(seed: 991_672_114, steps: 120, credentials: true).run
+    walk = Walk.new(seed: 991_672_114, steps: 120, credentials: true, historical_rule_draws: true).run
     override = Command.find_by!(workspace_id: walk.workspace_id, key: "walk-991672114-100")
     assert_equal "override_check", override.command
     assert Event.exists?(workspace_id: walk.workspace_id, command_id: override.key, type: "action.stopped")
@@ -22,7 +22,7 @@ class LogAuditTest < ActiveSupport::TestCase
   end
 
   test "a check override can switch credentials when its approval grants a fresh lease" do
-    walk = Walk.new(seed: 573_846_028, steps: 120, credentials: true).run
+    walk = Walk.new(seed: 573_846_028, steps: 120, credentials: true, historical_rule_draws: true).run
     command = Command.find_by!(workspace_id: walk.workspace_id, key: "walk-573846028-121")
     assert_equal "override_check", command.command
 
@@ -53,7 +53,7 @@ class LogAuditTest < ActiveSupport::TestCase
   end
 
   test "a cost report that pauses a project can withdraw another task's provisional claim" do
-    walk = Walk.new(seed: 383_196_552, steps: 120, credentials: true).run
+    walk = Walk.new(seed: 383_196_552, steps: 120, credentials: true, historical_rule_draws: true).run
     key = "walk-383196552-121"
     command = Command.find_by!(workspace_id: walk.workspace_id, key: key)
     assert_equal "report_cost", command.command
@@ -77,7 +77,7 @@ class LogAuditTest < ActiveSupport::TestCase
   end
 
   test "a project pause does not allow withdrawal of an unrelated job on another task" do
-    walk = Walk.new(seed: 383_196_552, steps: 120, credentials: true).run
+    walk = Walk.new(seed: 383_196_552, steps: 120, credentials: true, historical_rule_draws: true).run
     written = Event.where(workspace_id: walk.workspace_id, command_id: "walk-383196552-121").order(:seq).to_a
     cost = written.find { |event| event.type == "cost.reported" }
     withdrawal = written.find { |event| event.type == "job.withdrawn" && event.task_id != cost.task_id }
@@ -90,7 +90,7 @@ class LogAuditTest < ActiveSupport::TestCase
   end
 
   test "a project pause does not allow withdrawal of an older attempt of the same check" do
-    walk = Walk.new(seed: 383_196_552, steps: 120, credentials: true).run
+    walk = Walk.new(seed: 383_196_552, steps: 120, credentials: true, historical_rule_draws: true).run
     written = Event.where(workspace_id: walk.workspace_id, command_id: "walk-383196552-121").order(:seq).to_a
     cost = written.find { |event| event.type == "cost.reported" }
     withdrawal = written.find { |event| event.type == "job.withdrawn" && event.task_id != cost.task_id }
@@ -107,7 +107,7 @@ class LogAuditTest < ActiveSupport::TestCase
   end
 
   test "releasing a lease after the last approved action was overturned leaves the stopped action" do
-    walk = Walk.new(seed: 10_101, steps: 120).run
+    walk = Walk.new(seed: 10_101, steps: 120, historical_rule_draws: true).run
     events = Event.where(workspace_id: walk.workspace_id)
     overturned = events.where(type: "action.stopped").where("payload->>'overturned' = 'true'").order(:seq).last
     assert overturned, "the walk must overturn the approval"
@@ -501,7 +501,7 @@ class LogAuditTest < ActiveSupport::TestCase
   end
 
   test "a timer and the action requests on either side of a keyed review are audited in sequence" do
-    walk = Walk.new(seed: 1057, steps: 120).run
+    walk = Walk.new(seed: 1057, steps: 120, historical_rule_draws: true).run
     requested = Event.where(workspace_id: walk.workspace_id, type: "action.requested").order(:seq).first!
     around = Event.where(workspace_id: walk.workspace_id, at: requested.at).order(:seq)
     earlier_timer = around.where(command_id: nil).where("seq < ?", requested.seq).first
@@ -516,9 +516,9 @@ class LogAuditTest < ActiveSupport::TestCase
   end
 
   test "orchestrator recovery can close an errored claim's hold without a workspace item" do
-    walk = Walk.new(seed: 632, steps: 120).run
+    walk = Walk.new(seed: 632, steps: 120, historical_rule_draws: true).run
     events = Event.where(workspace_id: walk.workspace_id)
-    close = events.find_by!(seq: 100, type: "hold.closed")
+    close = events.where(type: "hold.closed", command_id: nil).where("payload->>'reason' = 'check_error'").order(:seq).first!
     opened = events.find_by!(type: "hold.opened", subject_id: close.subject_id)
     check = events.where(type: "check.finished", subject_id: opened.payload.fetch("rule_check_id"))
       .where("seq < ?", close.seq).order(:seq).last!
@@ -532,7 +532,7 @@ class LogAuditTest < ActiveSupport::TestCase
   end
 
   test "the log of a walk, every event of it written by a command, passes from its first event" do
-    walk = Walk.new(seed: 21).run
+    walk = Walk.new(seed: 21, historical_rule_draws: true).run
     assert_empty Leverage::LogAudit.call(walk.workspace_id), walk.to_s
   end
 

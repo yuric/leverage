@@ -27,7 +27,7 @@ struct NeedsYouDecidedRenderSmokeTests {
 
     @Test("the notification settings button is present only when notifications are off", arguments: [true, false])
     func notificationSettingsButton(notificationsAreOff: Bool) {
-        let model = NeedsYouModel(api: FakeOwnerAPI(), noteRead: { _ in }, openTask: { _ in })
+        let model = NeedsYouModel(api: FakeOwnerAPI(), noteRead: { _ in }, openTask: { _, _ in })
         let content = NeedsYouContent(model: model, notificationsAreOff: notificationsAreOff)
         #expect((content.notificationSettingsButton != nil) == notificationsAreOff)
     }
@@ -52,7 +52,7 @@ struct NeedsYouDecidedRenderSmokeTests {
             $0.task = { _ in page }
             $0.listDecisions = { DecisionsList(decisions: [decision]) }
         }
-        let needs = NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { _ in })
+        let needs = NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { _, _ in })
         await needs.load()
         let row = try #require(needs.rows.first)
         // ImageRenderer omits the native scroll view. Render its populated row directly.

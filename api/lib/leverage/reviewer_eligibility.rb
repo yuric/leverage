@@ -59,6 +59,7 @@ module Leverage
     # right after it: read again after perform, the item would come after
     # the command's own events with the lease's earlier effective time.
     AFTER_PERFORM = (WAITING - %w[review.lease_expired]).freeze
+    GIVE_BACK_SETTLES = %w[review.started question.answered task.returned].freeze
 
     module_function
 
@@ -83,8 +84,10 @@ module Leverage
     def after_events(ctx)
       return [] if ctx.workspace.nil?
 
-      causes = ctx.events.select { |event| AFTER_PERFORM.include?(event.type) && event.task_id }
-        .group_by(&:task_id).transform_values(&:last)
+      causes = ctx.events.select { |event| event.task_id && AFTER_PERFORM.include?(event.type) }
+      settles = ctx.events.select { |event| event.task_id && GIVE_BACK_SETTLES.include?(event.type) }
+      causes |= settles if settles.any? && Rules::Checkers::GiveBackExclusion.blocking(ctx.workspace.id)
+      causes = causes.sort_by(&:seq).index_by(&:task_id)
       causes.flat_map { |task_id, cause| reevaluate(ctx, task_ids: [ task_id ], cause: cause) }
     end
 
@@ -97,23 +100,36 @@ module Leverage
     # Returns the Events it wrote.
     def reevaluate(ctx, task_ids: nil, cause: nil)
       workspace_id = ctx.workspace.id
-      rule = Rule.find_by(workspace_id: workspace_id, key: PROVIDER_RULE, enabled: true, removed_at: nil)
+      provider = Rule.find_by(workspace_id: workspace_id, key: PROVIDER_RULE, enabled: true, removed_at: nil)
+      give_back = Rules::Checkers::GiveBackExclusion.blocking(workspace_id)
       waiting = waiting_reviews(workspace_id, task_ids)
       items = open_items(workspace_id, task_ids)
-      return [] if items.empty? && (rule.nil? || waiting.empty?)
+      return [] if items.empty? && ((!provider && !give_back) || waiting.empty?)
 
       at = cause&.effective_at || ctx.effective_at
-      seats = rule ? reviewers(workspace_id) : []
+      seats = provider || give_back ? reviewers(workspace_id) : []
       (waiting.keys | items.keys).flat_map do |task_id|
         review = waiting[task_id]
-        nobody = rule && review && seats.none? { |seat| Eligibility.may_review?(seat, review, at: at) }
-        wanted = nobody ? review : nil
+        rule = rule_without_reviewer(review, seats, at, provider, give_back) if review
+        wanted = { "review_id" => review.id, "rule_id" => rule.id } if rule
         item = items[task_id]
         events = []
-        events << resolve_item(ctx, item, cause) if item && item.facts["review_id"] != wanted&.id
-        events << open_item(ctx, wanted, rule, cause) if wanted && item&.facts&.fetch("review_id") != wanted.id
+        events << resolve_item(ctx, item, cause) if item && item.facts != wanted
+        events << open_item(ctx, review, rule, cause) if wanted && item&.facts != wanted
         events
       end
+    end
+
+    def rule_without_reviewer(review, seats, at, provider, give_back)
+      eligible = seats.select { |seat| Eligibility.may_review?(seat, review, at: at, check_give_back: false) }
+      return provider if eligible.empty?
+      return unless give_back
+
+      task = Task.find(review.task_id)
+      return unless Rules::Scope.covers?(give_back.version, task)
+
+      releases = Rules::Checkers::GiveBackExclusion.releases(task, review_id: review.id)
+      give_back.rule if eligible.all? { |seat| releases.key?(seat.id) }
     end
 
     # The review of its current round each task In review waits on, by
@@ -175,6 +191,6 @@ module Leverage
       Contract.needs_you.fetch("items").find { |entry| entry.fetch("item") == ITEM }
     end
 
-    private_class_method :waiting_reviews, :open_items, :reviewers, :open_item, :resolve_item, :as, :choice, :needs_you
+    private_class_method :rule_without_reviewer, :waiting_reviews, :open_items, :reviewers, :open_item, :resolve_item, :as, :choice, :needs_you
   end
 end
