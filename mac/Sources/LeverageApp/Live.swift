@@ -7,8 +7,8 @@ import LeverageAppServices
 
 /// What the app reads from its own bundle, as `scripts/build_app.sh`
 /// assembles it (plan PK-1): the compose file in `Contents/Resources`, the
-/// tag of the API image it built (a key of `Info.plist`), and the helper
-/// and MCP programs next to the app's own program in `Contents/MacOS`.
+/// tag of the API image it built (a key of `Info.plist`), the release image
+/// archive if present, and the helper and MCP programs in `Contents/MacOS`.
 struct LiveSettings: Equatable, Sendable {
     /// The `Info.plist` key build_app.sh writes the image tag under.
     static let imageTagKey = "LeverageAPIImageTag"
@@ -18,15 +18,19 @@ struct LiveSettings: Equatable, Sendable {
 
     var composeSource: URL
     var imageTag: String
+    var apiImageArchive: URL?
     var helperProgram: URL
     var mcpProgram: URL
     /// The bundle the app runs from; `UserNotifier.make` decides on it
     /// (HM-27). Outside a bundle it is the program's own folder.
     var bundleURL: URL
 
-    init(info: [String: Any], resources: URL, executable: URL, bundleURL: URL? = nil) {
+    init(
+        info: [String: Any], resources: URL, executable: URL, bundleURL: URL? = nil, apiImageArchive: URL? = nil
+    ) {
         self.bundleURL = bundleURL ?? executable.deletingLastPathComponent()
         composeSource = resources.appendingPathComponent("compose.yaml")
+        self.apiImageArchive = apiImageArchive
         if let tag = info[Self.imageTagKey] as? String, Self.isImageTag(tag) {
             imageTag = tag
         } else {
@@ -45,7 +49,8 @@ struct LiveSettings: Equatable, Sendable {
             info: bundle.infoDictionary ?? [:],
             resources: bundle.resourceURL ?? executable.deletingLastPathComponent(),
             executable: executable,
-            bundleURL: bundle.bundleURL)
+            bundleURL: bundle.bundleURL,
+            apiImageArchive: bundle.url(forResource: "leverage-api", withExtension: "tar.gz"))
     }
 
     /// A Docker image tag: a letter, digit or underscore, then up to 127
@@ -128,7 +133,8 @@ enum Live {
             composeSource: settings.composeSource,
             imageTag: settings.imageTag,
             composeProject: ServerSupervisor.Configuration.composeProject(environment: environment, home: home),
-            mcpProgram: settings.mcpProgram), log: log)
+            mcpProgram: settings.mcpProgram,
+            apiImageArchive: settings.apiImageArchive), log: log)
         let helper = HelperSupervisor(configuration: .init(
             helperProgram: settings.helperProgram, supportFolder: support, environment: environment), log: log)
         return LiveRuntime(

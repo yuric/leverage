@@ -23,6 +23,21 @@ struct LiveTests {
         #expect(settings.composeSource.path == "/Applications/Made Up/Leverage.app/Contents/Resources/compose.yaml")
         #expect(settings.imageTag == "0.1.0")
         #expect(settings.helperProgram.path == "/Applications/Made Up/Leverage.app/Contents/MacOS/LeverageHelper")
+        #expect(settings.apiImageArchive == nil)
+    }
+
+    @Test("the running app finds the optional release image in its own resources")
+    func bundledAPIImage() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-live")
+        defer { folder.remove() }
+        let app = folder.path("Release.app")
+        let resources = app.appendingPathComponent("Contents/Resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        let archive = resources.appendingPathComponent("leverage-api.tar.gz")
+        try Data("made-up image".utf8).write(to: archive)
+        let bundle = try #require(Bundle(url: app))
+        #expect(LiveSettings.bundled(bundle).apiImageArchive?.standardizedFileURL.path
+            == archive.standardizedFileURL.path)
     }
 
     @Test("the bundled MCP program is next to the app executable")
