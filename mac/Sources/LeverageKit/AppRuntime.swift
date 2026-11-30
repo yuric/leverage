@@ -16,6 +16,7 @@ public enum ServerState: Equatable, Sendable {
     case dockerNotStarting
     /// The API image is not in this Mac's Docker.
     case imageMissing
+    case newerWorkspaceSchema
     /// The database is still in Docker, but the support folder lost the
     /// passwords it was made with; nothing was written or started.
     case databasePasswordsMissing
@@ -50,6 +51,11 @@ public protocol ServerSupervising: AnyObject, Sendable {
     func state() async -> ServerState
     /// Starts what is not running yet and returns the state it reached.
     func start() async -> ServerState
+    func pauseForRelease() async
+}
+
+extension ServerSupervising {
+    public func pauseForRelease() async {}
 }
 
 /// Starts, restarts and stops the helper.
@@ -144,6 +150,7 @@ public protocol SetupProgressStoring: AnyObject, Sendable {
 /// The services the app runs with.
 public protocol AppRuntime: Sendable {
     var hostedAccount: HostedAccountAccess? { get }
+    var releaseGate: ReleaseGate? { get }
     var server: any ServerSupervising { get }
     var helper: any HelperSupervising { get }
     var sessions: any SessionStoring { get }
@@ -154,6 +161,7 @@ public protocol AppRuntime: Sendable {
 
 extension AppRuntime {
     public var hostedAccount: HostedAccountAccess? { nil }
+    public var releaseGate: ReleaseGate? { nil }
 
     /// A runtime that names no notifier posts nothing.
     public var notifier: any Notifying { SilentNotifier.shared }

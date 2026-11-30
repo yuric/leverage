@@ -63,8 +63,12 @@ FROM base
 
 # The release's sign-in mode is part of the image, independent of the Mac's .env.
 ARG LEVERAGE_SIGN_IN_MODE=development
-RUN case "$LEVERAGE_SIGN_IN_MODE" in hosted|development) ;; *) exit 1 ;; esac && \
-    printf '%s\n' "$LEVERAGE_SIGN_IN_MODE" > /etc/leverage-owner-auth
+ARG LEVERAGE_RELEASE_BUILD=
+RUN case "$LEVERAGE_SIGN_IN_MODE" in \
+      hosted) printf '%s\n' "$LEVERAGE_RELEASE_BUILD" | grep -Eq '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' ;; \
+      development) test -z "$LEVERAGE_RELEASE_BUILD" ;; *) exit 1 ;; esac && \
+    printf '%s\n' "$LEVERAGE_SIGN_IN_MODE" > /etc/leverage-owner-auth && \
+    printf '%s\n' "$LEVERAGE_RELEASE_BUILD" > /etc/leverage-release-build
 
 # Run and own only the runtime files as a non-root user for security
 RUN groupadd --system --gid 1000 rails && \

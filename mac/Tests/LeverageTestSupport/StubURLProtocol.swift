@@ -50,9 +50,17 @@ public final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         case respond(@Sendable (URLRequest, Data?) -> Answer)
     }
 
+    /// A launch may script both the hosted endpoint and the same loopback URL as an earlier launch.
+    /// The session's header stays inside this protocol and identifies its own set of responses.
+    private static let scopeHeader = "X-Leverage-Test-Scope"
+    private struct Route: Hashable {
+        let host: String
+        let scope: UUID?
+    }
+
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var scripts: [String: Script] = [:]
-    nonisolated(unsafe) private static var seen: [String: [Recorded]] = [:]
+    nonisolated(unsafe) private static var scripts: [Route: Script] = [:]
+    nonisolated(unsafe) private static var seen: [Route: [Recorded]] = [:]
 
     /// Returns a session whose requests to `host` get `answer`.
     public static func session(host: String, answer: Answer) -> URLSession {
@@ -61,36 +69,38 @@ public final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 
     /// Returns a session whose requests to `host` get `answers` in order;
     /// the last one answers every request after it.
-    public static func session(host: String, answers: [Answer]) -> URLSession {
+    public static func session(host: String, scope: UUID? = nil, answers: [Answer]) -> URLSession {
         precondition(!answers.isEmpty, "give at least one answer")
-        return install(host: host, script: .answers(answers))
+        return install(host: host, scope: scope, script: .answers(answers))
     }
 
     /// Returns a session whose requests to `host` are answered by `respond`,
     /// given the request and its body.
     public static func session(
-        host: String, respond: @escaping @Sendable (URLRequest, Data?) -> Answer
+        host: String, scope: UUID? = nil, respond: @escaping @Sendable (URLRequest, Data?) -> Answer
     ) -> URLSession {
-        install(host: host, script: .respond(respond))
+        install(host: host, scope: scope, script: .respond(respond))
     }
 
     /// The last request made to `host`, if any.
     public static func lastRequest(host: String) -> URLRequest? {
-        lock.withLock { seen[host]?.last?.request }
+        lock.withLock { seen[Route(host: host, scope: nil)]?.last?.request }
     }
 
     /// Every request made to `host`, in order.
-    public static func requests(host: String) -> [Recorded] {
-        lock.withLock { seen[host] ?? [] }
+    public static func requests(host: String, scope: UUID? = nil) -> [Recorded] {
+        lock.withLock { seen[Route(host: host, scope: scope)] ?? [] }
     }
 
-    private static func install(host: String, script: Script) -> URLSession {
+    private static func install(host: String, scope: UUID?, script: Script) -> URLSession {
+        let route = Route(host: host, scope: scope)
         lock.withLock {
-            scripts[host] = script
-            seen[host] = []
+            scripts[route] = script
+            seen[route] = []
         }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubURLProtocol.self]
+        if let scope { configuration.httpAdditionalHeaders = [scopeHeader: scope.uuidString] }
         return URLSession(configuration: configuration)
     }
 
@@ -99,12 +109,13 @@ public final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     override public class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override public func startLoading() {
-        let host = request.url?.host() ?? ""
+        let scope = request.value(forHTTPHeaderField: Self.scopeHeader).flatMap(UUID.init(uuidString:))
+        let route = Route(host: request.url?.host() ?? "", scope: scope)
         let body = request.httpBody ?? Self.read(request.httpBodyStream)
         let recorded = Recorded(request: request, body: body)
         let (script, index) = Self.lock.withLock { () -> (Script?, Int) in
-            Self.seen[host, default: []].append(recorded)
-            return (Self.scripts[host], Self.seen[host, default: []].count - 1)
+            Self.seen[route, default: []].append(recorded)
+            return (Self.scripts[route], Self.seen[route, default: []].count - 1)
         }
         let answer: Answer?
         switch script {

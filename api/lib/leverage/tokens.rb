@@ -29,6 +29,7 @@ module Leverage
     # A public workspace stays available to its existing seats and helper
     # while its owner's local lease is valid. This never extends the lease.
     def require_workspace!(workspace_id)
+      ReleasePermit.check!
       raise WorkspaceLocked unless workspace_accessible?(workspace_id)
     end
 
@@ -145,6 +146,7 @@ module Leverage
     # nil: a missing, malformed, unknown or ended token, a removed seat, a
     # deleted session, or another kind's token.
     def find(token, kind:, owner_use: :access)
+      ReleasePermit.check!
       return nil unless token.is_a?(String) && FORM.match?(token) && kind_of(token) == kind
 
       hash = digest(token)

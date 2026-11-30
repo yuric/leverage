@@ -108,6 +108,7 @@ The run ends when the build is done or the owner stops it.
 - The [hosted account rollout](../infra/accounts/README.md) uses an ARM64
   web and mail worker image. Its IAM bootstrap, private database, mail delivery
   and external verification have separate operational checks.
+- The public Mac build checks the exact installed release and verifies a pre-upgrade backup before schema migration. The initial manifest has no candidate. The signed installer and site still need a rehearsal against the [release requirements](first-public-release.md).
 
 - Prevent hosted sign-in from locking out the owner, on
   `fix/hosted-sign-in-lockouts`. This follows the

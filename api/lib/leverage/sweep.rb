@@ -32,6 +32,8 @@ module Leverage
 
     # One pass over every workspace. Returns how many it swept.
     def pass(purge: true, batch: BATCH)
+      return 0 unless ReleasePermit.allowed?
+
       count = 0
       Workspace.in_batches(of: BATCH) do |workspaces|
         workspaces.pluck(:id).each do |workspace_id|

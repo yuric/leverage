@@ -263,6 +263,12 @@ def main():
     cases.check("a compose file without services fails",
                 code != 0 and output is None and "services" in messages, messages)
 
+    code, messages, public = run(original, "--public-release")
+    cases.check("public services can read the release status and only the backup service can access archives",
+                code == 0 and public.count("./release-status:/run/leverage-release:ro") == 3
+                and public.count("${LEVERAGE_BACKUP_DIR:-./backups}:/backups") == 1
+                and "release-status" not in made, messages)
+
     code, messages, _ = run(original, "--unknown")
     cases.check("an unknown argument fails", code != 0, messages)
 

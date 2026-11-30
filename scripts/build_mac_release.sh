@@ -75,4 +75,5 @@ else
 fi
 
 mv -f "$dmg" "$root/dist/$artifact.dmg"
+echo "LeverageBuildID $(plutil -extract LeverageBuildID raw -o - "$app/Contents/Info.plist")"
 shasum -a 256 "$root/dist/$artifact.dmg"

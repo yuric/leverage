@@ -10,21 +10,29 @@ tag=$1
 expected=$2
 asset=Leverage-macOS-arm64.dmg
 repo=https://github.com/yuric/leverage
-latest=https://api.github.com/repos/yuric/leverage/releases/latest
+api=https://api.github.com/repos/yuric/leverage/releases
+release_url="$api/latest"
+download_url="$repo/releases/latest/download/$asset"
+prerelease=false
+if [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]; then
+  release_url="$api/tags/$tag"
+  download_url="$repo/releases/download/$tag/$asset"
+  prerelease=true
+fi
 # --disable must be the first argument to keep local curl settings and
 # credentials out of this check. Both the initial and redirect hops use TLS.
 fetch=(curl --disable --fail --location --silent --show-error --proto '=https'
   --proto-redir '=https' --max-time 600)
 
 current_release() {
-  "${fetch[@]}" "$latest" | jq -er --arg tag "$tag" --arg asset "$asset" '
-    select(.tag_name == $tag and .draft == false and .prerelease == false)
+  "${fetch[@]}" "$release_url" | jq -er --arg tag "$tag" --arg asset "$asset" --argjson beta "$prerelease" '
+    select(.tag_name == $tag and .draft == false and .prerelease == $beta)
     | .assets[] | select(.name == $asset and .state == "uploaded") | .id | numbers
   '
 }
 
-before=$(current_release) || { echo "Latest does not contain $tag/$asset." >&2; exit 1; }
-actual=$("${fetch[@]}" "$repo/releases/latest/download/$asset" | shasum -a 256)
+before=$(current_release) || { echo "The public release does not contain $tag/$asset." >&2; exit 1; }
+actual=$("${fetch[@]}" "$download_url" | shasum -a 256)
 if [[ ${actual%% *} != "$expected" ]]; then
   echo 'The public download differs from the rehearsed DMG.' >&2
   exit 1

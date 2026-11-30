@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import LeverageKit
+@testable import LeverageKit
 import LeverageTestSupport
 import Testing
 
@@ -508,5 +508,28 @@ struct AppDelegateTests {
         #expect(replies.value.isEmpty)
         #expect(await ShellFixtures.eventually { replies.value == [true] })
         #expect(finished.value)
+    }
+}
+
+private struct ReleaseTestRuntime: AppRuntime {
+    let releaseGate: ReleaseGate?
+    let services = FakeAppRuntime()
+    var server: any ServerSupervising { services.fakeServer }
+    var helper: any HelperSupervising { services.fakeHelper }
+    var sessions: any SessionStoring { services.sessions }
+}
+
+@MainActor
+struct ReleaseStartupTests {
+    @Test func missingReleaseStopsBeforeDockerOrWorkspaceSignIn() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let gate = ReleaseGate(buildID: "", folder: folder, fetch: { Data("{}".utf8) })
+        let runtime = ReleaseTestRuntime(releaseGate: gate)
+        let model = AppModel(runtime: runtime, makeOwnerAPI: { _, _ in FakeOwnerAPI() })
+        await model.launch()
+        #expect(model.phase == .releaseBlocked(.unavailable))
+        #expect(runtime.services.fakeServer.startCount.value == 0)
+        #expect(model.screens == nil)
     }
 }

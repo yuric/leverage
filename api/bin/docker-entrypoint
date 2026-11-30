@@ -22,6 +22,9 @@ fi
 # Then every workspace that has no Imaginarium project gets it, once, the
 # same way (DB-53); one that has it is left alone.
 if $server; then
+  if [[ -f /etc/leverage-owner-auth && "$(cat /etc/leverage-owner-auth)" == hosted ]]; then
+    ./bin/rails runner 'Leverage::ReleasePermit.check!; Leverage::Backup.require_public_schema!'
+  fi
   ./bin/rails db:prepare
   ./bin/rails leverage:install_shipped_rules
   ./bin/rails leverage:install_imaginarium_project

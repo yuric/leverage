@@ -115,6 +115,47 @@ if the public data or asset identity differs.
 scripts/verify_public_mac_download.sh "$release_tag" "$rehearsed_sha256"
 ```
 
+### Release status and rollback
+
+Each signed bundle and its API image share a fresh build UUID. The packaging
+job prints `LeverageBuildID` beside the disk image checksum. To read the
+identifier from the mounted installer, run:
+
+```sh
+plutil -extract LeverageBuildID raw -o - /Volumes/Leverage/Leverage.app/Contents/Info.plist
+```
+
+Publish the reviewed `marketing-page/.well-known/leverage-releases.json` through
+the normal site workflow. Verify the response at
+<https://ageoflever.com/.well-known/leverage-releases.json> before rehearsal.
+Each change increments `revision`. Keep `format` at 1. An empty `builds` list
+allows no installation. For each staged artifact, append its lowercase UUID as
+`id`, its display `version`, a new increasing integer `sequence`, and
+`status` set to `candidate`. A candidate may run a private rehearsal.
+
+After verifying the public signed asset, mark the same identifier `approved`
+and set its `tag` to the immutable release tag, for example `v0.1.0-beta.1`.
+Set `latest_approved` to the UUID of the designated replacement. The app
+constructs the download URL for the fixed `Leverage-macOS-arm64.dmg` asset
+in the `yuric/leverage` repository. A beta link always names its tag.
+For a withdrawal, retain the row and set its status to `withdrawn`. Select
+a verified compatible replacement or set `latest_approved` to null. Raise
+`minimum_safe_sequence` only to retire all earlier builds. Preserve all UUIDs,
+tags, sequences and withdrawals across revisions and rollbacks.
+
+A first installation needs an online entry for its exact build. During a
+temporary outage an installation can use its cached positive status only within
+both the seven-day release budget and the owner's remaining offline allowance.
+On a known withdrawal the Mac stops serving work and offers the replacement,
+previously saved exports, and help. The public API and sweep also check the
+local status when the app is closed. A new build checks migration history before
+starting the API. If an existing schema needs migration, the backup service
+saves a private `before-upgrade-*.dump` under the server's backups folder and
+proves it restores, migrates and passes replay in a staging database before
+upgrading the live database. Preserve these files separately from the daily
+rotation. A downgrade facing an unrecognized migration stops. Open a
+compatible release or follow the restore procedure on a separate copy.
+
 ### Opening an existing workspace with a public build
 
 Keep the existing support folder and database. After signing in to the
