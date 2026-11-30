@@ -364,15 +364,21 @@ struct RunnerLoopTests {
         #expect(ContinuousClock.now - started >= .milliseconds(80))
     }
 
-    @Test("a task the tool cannot do three times in a row exits with code 4")
+    @Test("three refused questions followed by give-backs exit with code 4")
     func threeCannotAnswers() async throws {
         let harness = try Harness()
         let driver = ScriptedDriver { _, _ in .answer("LEVERAGE-CANNOT: the price list is missing", tokens: 2) }
         let loop = builder(harness, driver: driver)
-        harness.api.script { $0.next = { _ in NextItem(kind: .task) } }
+        harness.api.script {
+            $0.next = { _ in NextItem(kind: .task) }
+            $0.askQuestion = { _, _, key in
+                .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .askQuestion)
+            }
+        }
 
         #expect(await runToEnd(loop, deadline: .seconds(10)) == 4)
         #expect(driver.runs.count == 3)
+        #expect(harness.calls(.askQuestion).count == 3)
         #expect(harness.calls(.releaseTask).count == 3)
     }
 

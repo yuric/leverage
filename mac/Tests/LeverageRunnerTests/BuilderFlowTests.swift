@@ -33,6 +33,187 @@ struct BuilderFlowTests {
         }
     }
 
+    func scriptQuestion(
+        _ harness: Harness, questionID: UUID, text: String, answer: String,
+        outcome: @escaping @Sendable () -> QuestionOutcome = { .answered }
+    ) {
+        let taskID = self.taskID
+        harness.api.script {
+            $0.askQuestion = { _, _, key in
+                .completed(AskQuestionResult(questionID: questionID), key: key.value, command: .askQuestion)
+            }
+            $0.getQuestion = { _, _ in
+                Question(
+                    id: questionID, taskID: taskID, askingSeatID: Fixture.seatID, text: text,
+                    assumption: "", blocking: true, outcome: outcome(), answer: answer, basis: .owner)
+            }
+        }
+    }
+
+    @Test("a blocking question keeps the heartbeat running and resumes the same criterion with the answer")
+    func cannotAsksAndResumes() async throws {
+        let harness = try Harness()
+        let questionID = UUID()
+        let reason = "Where are the current prices?"
+        let answer = "Read the price list.\nThe number is 42."
+        let lines = LogLines()
+        let attempts = Counter()
+        let driver = ScriptedDriver { _, _ in
+            attempts.increment() == 1
+                ? .answer("LEVERAGE-CANNOT:  \(reason)  ", tokens: 10)
+                : .answer("LEVERAGE-EVIDENCE: proof.txt", tokens: 5)
+        }
+        let loop = harness.loop(
+            .general, driver: driver, timing: .fast(heartbeatEvery: .milliseconds(10)),
+            log: lines.log)
+        let claim = Fixture.claim(taskID, criteria: [criteria()[0]], workReference: harness.existingWork.path)
+        scriptCommands(harness)
+        scriptQuestion(harness, questionID: questionID, text: reason, answer: answer) {
+            harness.calls(.heartbeatTask).isEmpty ? .passedOn : .answered
+        }
+        harness.api.script {
+            $0.claimNextTask = { _ in .completed(claim, key: "k", command: .claim) }
+            $0.taskBriefing = { _ in
+                Self.briefingWithAnswer(claim, text: reason, answer: answer)
+            }
+        }
+        nextTaskThenNone(harness, loop: loop) {
+            !harness.calls(.submitTask).isEmpty || !harness.calls(.releaseTask).isEmpty
+        }
+
+        #expect(await runToEnd(loop, deadline: .seconds(5)) == 0)
+        let asked = try #require(harness.calls(.askQuestion).first)
+        #expect(harness.calls(.askQuestion).count == 1)
+        #expect(asked.id == taskID.contractString)
+        #expect(asked.body?["text"] == .string(reason))
+        #expect(asked.body?["blocking"] == .bool(true))
+        #expect(asked.body?["assumption"]?.stringValue != nil)
+        #expect(harness.calls(.getQuestion).allSatisfy { $0.path["qid"] == questionID.contractString })
+        #expect(!harness.calls(.heartbeatTask).isEmpty)
+        #expect(harness.calls(.passCriterion).map(\.cid) == [copyID.contractString])
+        #expect(harness.calls(.reportCost).count == 2)
+        #expect(harness.calls(.submitTask).count == 1)
+        #expect(harness.calls(.releaseTask).isEmpty)
+        let rerun = try #require(driver.runs.dropFirst().first?.prompt)
+        #expect(rerun.contains("You are doing criterion 1"))
+        #expect(Self.onlyQuoted("Read the price list.", in: rerun))
+        #expect(Self.onlyQuoted("The number is 42.", in: rerun))
+        #expect(!(driver.runs.first?.prompt.contains(answer) ?? true))
+        #expect(lines.lines.contains { $0.contains("asked") && $0.contains(questionID.contractString) })
+        #expect(lines.lines.allSatisfy { !$0.contains(reason) && !$0.contains("Read the price list.") })
+    }
+
+    static func briefingWithAnswer(
+        _ claim: TaskClaim, text: String, answer: String, builderQuestions: [String: UUID] = [:]
+    ) -> BriefingResponse {
+        let original = claim.briefing
+        let briefing = Briefing(
+            hash: original.hash, versions: original.versions, rules: original.rules,
+            roleFile: original.roleFile, contract: original.contract,
+            answers: [AnsweredQuestion(text: text, answer: answer, basis: .owner)],
+            workRules: original.workRules, builderQuestions: builderQuestions)
+        return BriefingResponse(briefing: briefing, workReference: claim.workReference)
+    }
+
+    @Test("a second cannot releases; a blank or long reason still makes a valid question",
+          arguments: ["  ", String(repeating: "🇺🇳", count: 2001)])
+    func cannotAgain(reason: String) async throws {
+        let harness = try Harness()
+        let questionID = UUID()
+        let text = reason.trimmingCharacters(in: .whitespaces).isEmpty
+            ? "What does the builder need to continue?" : String(repeating: "🇺🇳", count: 2000)
+        let answer = "Use the example."
+        let driver = ScriptedDriver { _, _ in .answer("LEVERAGE-CANNOT: \(reason)", tokens: 2) }
+        let loop = harness.loop(.builder, driver: driver)
+        let claim = Fixture.claim(taskID, criteria: [criteria()[0]], workReference: harness.existingWork.path)
+        scriptCommands(harness)
+        scriptQuestion(harness, questionID: questionID, text: text, answer: answer)
+        harness.api.script {
+            $0.claimNextTask = { _ in .completed(claim, key: "k", command: .claim) }
+            $0.taskBriefing = { _ in Self.briefingWithAnswer(claim, text: text, answer: answer) }
+        }
+        nextTaskThenNone(harness, loop: loop) { !harness.calls(.releaseTask).isEmpty }
+
+        #expect(await runToEnd(loop, deadline: .seconds(5)) == 0)
+        #expect(harness.calls(.askQuestion).map { $0.body?["text"]?.stringValue } == [text])
+        #expect(driver.runs.count == 2)
+        #expect(harness.calls(.releaseTask).map { $0.body?["reason"]?.stringValue } == ["unable_to_continue"])
+        #expect(harness.calls(.passCriterion).isEmpty)
+    }
+
+    @Test("the task or lease ending while waiting ends the flow without a release",
+          arguments: [RefusalCode.taskCancelled, .leaseExpired, .notHolder])
+    func questionWaitEnds(code: RefusalCode) async throws {
+        let harness = try Harness()
+        let driver = ScriptedDriver { _, _ in .answer("LEVERAGE-CANNOT: Which price?", tokens: 1) }
+        let loop = harness.loop(.builder, driver: driver)
+        let claim = Fixture.claim(taskID, criteria: [criteria()[0]], workReference: harness.existingWork.path)
+        scriptCommands(harness)
+        scriptQuestion(harness, questionID: UUID(), text: "Which price?", answer: "42")
+        harness.api.script {
+            $0.claimNextTask = { _ in .completed(claim, key: "k", command: .claim) }
+            $0.getQuestion = { _, _ in throw LeverageClientError.refused(Refusal(code: code, ruleID: nil, reason: nil)) }
+        }
+        nextTaskThenNone(harness, loop: loop) {
+            !harness.calls(.getQuestion).isEmpty || !harness.calls(.releaseTask).isEmpty
+        }
+
+        #expect(await runToEnd(loop, deadline: .seconds(5)) == 0)
+        #expect(harness.calls(.askQuestion).count == 1)
+        #expect(harness.calls(.getQuestion).count == 1)
+        #expect(driver.runs.count == 1)
+        #expect(harness.calls(.releaseTask).isEmpty)
+    }
+
+    @Test("an overturned answer is unusable; the retry needs a current replacement answer",
+          arguments: [true, false])
+    func overturnedAnswer(hasReplacement: Bool) async throws {
+        let harness = try Harness()
+        let reason = "Which price?"
+        let oldAnswer = "The old price is 25."
+        let replacement = "Use the new price of 42."
+        let questionID = UUID()
+        let taskID = self.taskID
+        let runs = Counter()
+        let reads = Counter()
+        let driver = ScriptedDriver { _, _ in
+            runs.increment() == 1
+                ? .answer("LEVERAGE-CANNOT \(reason)", tokens: 1)
+                : .answer("LEVERAGE-EVIDENCE: proof.txt", tokens: 1)
+        }
+        let loop = harness.loop(.builder, driver: driver)
+        let claim = Fixture.claim(taskID, criteria: [criteria()[0]], workReference: harness.existingWork.path)
+        scriptCommands(harness)
+        scriptQuestion(harness, questionID: questionID, text: reason, answer: replacement)
+        harness.api.script {
+            $0.claimNextTask = { _ in .completed(claim, key: "k", command: .claim) }
+            $0.getQuestion = { _, _ in
+                let read = reads.increment()
+                let hasCurrentAnswer = read > 1 && hasReplacement
+                return Question(
+                    id: questionID, taskID: taskID, askingSeatID: Fixture.seatID, text: reason, assumption: "",
+                    blocking: true, outcome: read > 1 && !hasReplacement ? .overturned : .answered,
+                    answer: hasCurrentAnswer ? replacement : oldAnswer, basis: hasCurrentAnswer ? .owner : .decision,
+                    overturned: read > 1 && !hasReplacement)
+            }
+            $0.taskBriefing = { _ in
+                Self.briefingWithAnswer(claim, text: reason, answer: hasReplacement ? replacement : oldAnswer)
+            }
+        }
+        nextTaskThenNone(harness, loop: loop) {
+            !harness.calls(.submitTask).isEmpty || !harness.calls(.releaseTask).isEmpty
+        }
+
+        #expect(await runToEnd(loop, deadline: .seconds(5)) == 0)
+        #expect(harness.calls(.askQuestion).count == 1)
+        #expect(harness.calls(.getQuestion).count == 2)
+        #expect(driver.runs.count == (hasReplacement ? 2 : 1))
+        let prompt = try #require(driver.runs.last?.prompt)
+        #expect(!prompt.contains(oldAnswer))
+        #expect(Self.onlyQuoted(replacement, in: prompt) == hasReplacement)
+        #expect(harness.calls(.releaseTask).count == (hasReplacement ? 0 : 1))
+    }
+
     @Test("a builder walks trace 09's builder calls in order, then reworks only the reopened criterion")
     func traceNine() async throws {
         let harness = try Harness()
@@ -176,7 +357,7 @@ struct BuilderFlowTests {
     }
 
     @Test(
-        "a tool answer with LEVERAGE-CANNOT, no marker line, or a failed run is a release (CL-22)",
+        "a refused question, no marker line, or a failed run is a release (CL-22)",
         arguments: [
             ScriptedDriver.Step.answer("LEVERAGE-CANNOT: the price list is missing", tokens: 1),
             .answer("I changed some files.", tokens: 1),
@@ -189,13 +370,25 @@ struct BuilderFlowTests {
         let loop = harness.loop(.builder, driver: driver)
         let claim = Fixture.claim(taskID, criteria: criteria(), workReference: harness.existingWork.path)
         scriptCommands(harness)
-        harness.api.script { $0.claimNextTask = { _ in .completed(claim, key: "k", command: .claim) } }
+        harness.api.script {
+            $0.claimNextTask = { _ in .completed(claim, key: "k", command: .claim) }
+            $0.askQuestion = { _, _, key in
+                .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .askQuestion)
+            }
+        }
         harness.next([NextItem(kind: .task)], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations == [
-            .getNext, .claimNextTask, .acknowledgeTaskBriefing, .startCriterion, .reportCost, .releaseTask, .getNext,
-        ])
+        let asked: Bool
+        if case .answer(let text, _) = step {
+            asked = text.hasPrefix("LEVERAGE-CANNOT:")
+        } else {
+            asked = false
+        }
+        let preparation: [ContractOperation] = [
+            .getNext, .claimNextTask, .acknowledgeTaskBriefing, .startCriterion, .reportCost,
+        ]
+        #expect(harness.operations == preparation + (asked ? [.askQuestion] : []) + [.releaseTask, .getNext])
         #expect(harness.calls(.releaseTask).first?.body?["reason"]?.stringValue == "unable_to_continue")
         #expect(harness.calls(.passCriterion).isEmpty)
     }
@@ -394,28 +587,45 @@ extension BuilderFlowTests {
         #expect(harness.calls(.releaseTask).first?.body?["reason"]?.stringValue == "unable_to_continue")
     }
 
-    @Test("blocked_by_rule, and the tool cannot do what the rule asks: the task is given back")
-    func reworkCannot() async throws {
+    @Test("a rule rework asks once and submits after an answer or releases on a second cannot",
+          arguments: [true, false])
+    func reworkCannot(canProceed: Bool) async throws {
         let harness = try Harness()
+        let reason = "The rule asks for a page I cannot name."
+        let answer = "The page is Pricing."
         let count = Counter()
         let driver = ScriptedDriver { _, _ in
-            count.increment() <= 2
+            let run = count.increment()
+            return run <= 2 || (run == 4 && canProceed)
                 ? .answer("LEVERAGE-EVIDENCE: proof.txt", tokens: 1)
-                : .answer("LEVERAGE-CANNOT: the rule asks for a page I cannot name", tokens: 1)
+                : .answer("LEVERAGE-CANNOT: \(reason)", tokens: 1)
         }
         let loop = harness.loop(.builder, driver: driver)
         let ruleID = UUID()
         let claim = ruleClaim(harness, ruleID: ruleID)
+        let submits = Counter()
         scriptCommands(harness)
+        scriptQuestion(harness, questionID: UUID(), text: reason, answer: answer)
         harness.api.script {
             $0.claimNextTask = { _ in .completed(claim, key: "k", command: .claim) }
-            $0.submitTask = { _, _, key in Self.blocked(ruleID, key: key) }
+            $0.taskBriefing = { _ in Self.briefingWithAnswer(claim, text: reason, answer: answer) }
+            $0.submitTask = { _, _, key in
+                submits.increment() == 1
+                    ? Self.blocked(ruleID, key: key) : .completed(.object([:]), key: key.value, command: .submit)
+            }
         }
-        nextTaskThenNone(harness, loop: loop) { !harness.calls(.releaseTask).isEmpty }
+        nextTaskThenNone(harness, loop: loop) {
+            submits.value == 2 || !harness.calls(.releaseTask).isEmpty
+        }
 
-        #expect(await runToEnd(loop) == 0)
-        #expect(harness.calls(.submitTask).count == 1)
-        #expect(harness.calls(.releaseTask).count == 1)
+        #expect(await runToEnd(loop, deadline: .seconds(5)) == 0)
+        let question = try #require(harness.calls(.askQuestion).first)
+        #expect(harness.calls(.askQuestion).count == 1)
+        #expect(question.key?.value.hasPrefix("runner-question-rework-") == true)
+        #expect(harness.calls(.submitTask).count == (canProceed ? 2 : 1))
+        #expect(harness.calls(.releaseTask).count == (canProceed ? 0 : 1))
+        #expect(driver.runs.count == 4)
+        #expect(Self.onlyQuoted(answer, in: try #require(driver.runs.last?.prompt)))
     }
 
     @Test("a rule's reason that reads as an instruction, in review_notes and in a blocked_by_rule refusal, reaches the builder's prompts only inside the quote block (RD-38, RD-39)")

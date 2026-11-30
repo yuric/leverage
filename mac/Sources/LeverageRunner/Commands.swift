@@ -103,9 +103,9 @@ struct FlowContext: Sendable {
     /// when the server answers again. A pending outcome is asked for by its
     /// key until it is decided.
     func command<Result: Sendable>(
-        _ name: String, _ send: @Sendable (IdempotencyKey) async throws -> CommandOutcome<Result>
+        _ name: String, key: IdempotencyKey = IdempotencyKey(),
+        _ send: @Sendable (IdempotencyKey) async throws -> CommandOutcome<Result>
     ) async throws -> Sent<Result> {
-        let key = IdempotencyKey()
         while true {
             do {
                 let outcome = try await send(key)

@@ -63,6 +63,47 @@ class BriefingTest < ActiveSupport::TestCase
     assert_matches_component("Briefing", briefing)
   end
 
+  test "the holder's runner questions can be recovered through a hold and credential switch" do
+    task = @scenario.task(state: "ready")
+    credential = @scenario.credential
+    seat = @scenario.seat(role: "builder", credential: credential)
+    claim = seat_command(seat, "claim", {})
+    assert_completed claim
+    briefing = claim.result.fetch("briefing")
+    refute briefing.key?("builder_questions")
+    acknowledge(task.reload, seat, briefing.fetch("hash"))
+    criterion_id = Criterion.find_by!(task_id: task.id, kind: "build").id
+    params = { "id" => task.id, "text" => "Where is the example?", "assumption" => "", "blocking" => true }
+    criterion_key = "runner-question-#{criterion_id}-#{SecureRandom.uuid}"
+    question = seat_command(seat, "ask_question", params, key: criterion_key)
+    assert_completed question
+    question_id = question.result.fetch("question_id")
+    Command.find_by!(workspace_id: task.workspace_id, key: criterion_key).delete
+    rework = seat_command(seat, "ask_question", params.merge("blocking" => false),
+      key: "runner-question-rework-#{SecureRandom.uuid}")
+    assert_completed rework
+    ordinary = seat_command(seat, "ask_question", params.merge("blocking" => false),
+      key: "ordinary-#{SecureRandom.uuid}")
+    assert_completed ordinary
+    expected = { criterion_id => question_id, "rework" => rework.result.fetch("question_id") }
+    held = B.response(task.reload, seat: seat).fetch("briefing")
+    assert_equal expected, held["builder_questions"]
+    assert_matches_component("Briefing", held)
+    refute B.for(task, seat: @reviewer).key?("builder_questions")
+
+    next_credential = @scenario.credential(provider: "codex")
+    @scenario.append("credential.switched", task: task, subject: next_credential,
+      payload: { from_credential_id: credential.id, model: "made-up-model", seat_id: seat.id, review_id: nil, job_id: nil })
+
+    assert_equal expected, B.response(task.reload, seat: seat).dig("briefing", "builder_questions")
+
+    @scenario.append("review.failed", task: task, subject: Review.create!(workspace_id: task.workspace_id,
+      task_id: task.id, round: 0), actor_kind: "seat", actor_id: @reviewer.id,
+      payload: { failed_criterion_ids: [], failed_rule_check_id: nil, lease_seat_id: seat.id, wait_cause: nil })
+
+    refute B.response(task.reload, seat: seat).fetch("briefing").key?("builder_questions")
+  end
+
   test "a General seat's briefing has no role file, version or hash part" do
     general = @scenario.seat(role: "general")
     parts = [
@@ -173,6 +214,7 @@ class BriefingTest < ActiveSupport::TestCase
     started = Event.where(task_id: task.id, type: "review.started").last
 
     assert_equal started.id, B.lease_event(task, seat: @reviewer, review: review).id
+    refute B.for(review, seat: @reviewer).key?("builder_questions")
     assert_equal :missing, B.acknowledgement(task, seat: @reviewer, review: review)
     acknowledge(task, @reviewer, B.hash_for(task, seat: @reviewer, review: review), review: review)
     assert_equal :current, B.acknowledgement(task, seat: @reviewer, review: review)

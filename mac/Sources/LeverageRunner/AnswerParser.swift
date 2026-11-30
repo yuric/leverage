@@ -5,7 +5,7 @@ import LeverageKit
 enum BuilderAnswer: Equatable, Sendable {
     case evidence(String)
     case cannot(String)
-    /// No marker line, or one with nothing after it.
+    /// No marker line, or an evidence marker with nothing after it.
     case none
 }
 
@@ -29,8 +29,13 @@ enum AnswerParser {
             if let value = value(of: line, after: Prompts.evidenceMarker) {
                 return value.isEmpty ? .none : .evidence(value)
             }
-            if let value = value(of: line, after: Prompts.cannotMarker) {
-                return value.isEmpty ? .none : .cannot(value)
+            if let value = value(of: line, after: Prompts.cannotMarker, limit: nil) {
+                return .cannot(value)
+            }
+            let cannot = Prompts.cannotMarker.dropLast()
+            if line == cannot || (line.hasPrefix(cannot) && line.dropFirst(cannot.count).first?.isWhitespace == true),
+               let value = value(of: line, after: String(cannot), limit: nil) {
+                return .cannot(value)
             }
         }
         return .none
@@ -82,10 +87,10 @@ enum AnswerParser {
     /// What follows `marker` at the start of `line`, trimmed of spaces and
     /// wrapping, cut to the longest kept; nil when the line does not start
     /// with it.
-    private static func value(of line: String, after marker: String) -> String? {
+    private static func value(of line: String, after marker: String, limit: Int? = maximumLength) -> String? {
         guard line.hasPrefix(marker) else { return nil }
         let value = line.dropFirst(marker.count)
             .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "*`")))
-        return String(value.prefix(maximumLength))
+        return limit.map { String(value.prefix($0)) } ?? value
     }
 }
