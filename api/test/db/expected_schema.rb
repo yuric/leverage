@@ -343,6 +343,17 @@ module ExpectedSchema
       indexes: [ idx("workspace_id"), idx("task_id"), idx("asking_seat_id") ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("asking_seat_id", "seats") ]
     },
+    "comments" => {
+      columns: OWNED.merge(
+        "task_id" => uuid,
+        "author_seat_id" => uuid(null: true),
+        "author_kind" => text,
+        "text" => text,
+        "created_at" => time(null: false)
+      ),
+      indexes: [ idx("workspace_id"), idx("task_id", "created_at", "id") ],
+      foreign_keys: [ fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("author_seat_id", "seats") ]
+    },
     "actions" => {
       columns: OWNED.merge(
         "task_id" => uuid,

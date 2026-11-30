@@ -215,6 +215,7 @@ module Leverage
     def audit_group(workspace_id, group, states, audit)
       row = command_row(workspace_id, group) if group.command_id
       label = "command #{group.command_id} (seq #{group.events.first.seq})"
+      comment_metadata = comment_findings(group.events, row, label)
       grants, events = separate_lease_grants(group.events) unless row&.command == "grant_action_lease"
       if grants.present?
         group = Group.new(command_id: group.command_id, at: group.at, events: events)
@@ -231,7 +232,26 @@ module Leverage
       Array(grants).each do |grant|
         findings.concat(named(label, [ "grant_action_lease" ], grant, states))
       end
-      findings
+      findings + comment_metadata
+    end
+
+    def comment_findings(events, row, label)
+      comments = events.select { |event| event.type == "comment.added" }
+      return [] if comments.empty?
+
+      event = comments.first
+      author_matches = case event.actor_kind
+      when "owner" then event.actor_id && event.payload.key?("author_seat_id") && event.payload["author_seat_id"].nil?
+      when "seat" then event.actor_id && event.payload["author_seat_id"] == event.actor_id
+      end
+      receipt_matches = !row || (row.result&.fetch("comment_id", nil) == event.subject_id &&
+        row.caller_kind == event.actor_kind && row.caller_id == event.actor_id)
+      if events.size == 1 && event.task_id && event.payload["task_id"] == event.task_id &&
+          event.subject_kind == "comment" && event.subject_id && author_matches && receipt_matches
+        return []
+      end
+
+      [ "#{label}: comment.added has unexpected event or receipt metadata" ]
     end
 
     # Finishing may grant an approved action a lease after a command,

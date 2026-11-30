@@ -412,6 +412,8 @@ enum TaskLog {
         case .taskLeaseExpired: return TaskPageCopy.logLeaseExpired.text
         case .holdOpened: return holdOpenedSentence(event, context)
         case .holdClosed: return holdClosedSentence(event, context)
+        case .commentAdded:
+            return event.actorKind == .owner ? TaskPageCopy.logCommentAdded.text : TaskPageCopy.logCommentAddedByAgent.filled(agent)
         case .questionAsked:
             let copy: TaskPageCopy = event.payload["blocking"]?.boolValue == true ? .logQuestionAskedWaiting : .logQuestionAsked
             return copy.filled(agent)

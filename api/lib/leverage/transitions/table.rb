@@ -11,7 +11,7 @@ module Leverage
       TASK_LOOP = %w[
         add_task complete_contract claim acknowledge_briefing acknowledge_review_briefing start_criterion pass_criterion
         submit claim_review release_review pass_review fail_review release heartbeat heartbeat_review cancel
-        allow_another_round
+        allow_another_round add_comment
       ].freeze
       TIMERS = %w[
         builder_lease_expiry review_lease_expiry command_key_retention credential_hold_release seat_run_placement

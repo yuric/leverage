@@ -11,6 +11,7 @@ module Leverage
   #   tasks         state, round, holder, builder, minimum strength rank,
   #                 contract version
   #   criteria      state       reviews  verdict       actions  state
+  #   comments      retained ids, task, author, and creation time
   #   holds         the open set with reasons
   #   rule_checks   result, and override (who and when)
   #   rules         enabled and current version
@@ -101,7 +102,8 @@ module Leverage
     # The replay columns as the log gives them, task_steps aside: a Hash of
     # table name (Symbol) to { id => { column => value } }.
     def project(workspace_id)
-      projection = { tasks: {}, criteria: {}, reviews: {}, actions: {}, holds: {}, rule_checks: {}, rules: {}, projects: {} }
+      projection = { tasks: {}, criteria: {}, reviews: {}, actions: {}, holds: {}, rule_checks: {}, rules: {}, projects: {},
+        comments: Hash.new { |tasks, id| tasks[id] = {} } }
       review_criteria = Criterion.where(workspace_id: workspace_id, kind: "review", removed_at: nil).pluck(:task_id, :id)
         .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
       settled = {}
@@ -111,6 +113,7 @@ module Leverage
         settled[event.task_id] = true if projection[:tasks][event.task_id]&.key?("claim_settled_at")
       end
       lapse_unclaimed(projection, settled, nil)
+      projection[:comments] = projection.fetch(:comments).values.reduce({}, :merge!)
       projection
     end
 
@@ -137,6 +140,7 @@ module Leverage
         tasks: rows(scope.call(Task), TASK_COLUMNS),
         criteria: rows(scope.call(Criterion), %w[state]),
         reviews: rows(scope.call(Review), %w[verdict]),
+        comments: rows(scope.call(Comment), %w[task_id author_kind author_seat_id created_at]),
         actions: rows(scope.call(Action), %w[state]),
         holds: rows(scope.call(Hold).where(closed_at: nil), %w[reason]),
         rule_checks: rows(scope.call(RuleCheck), %w[result overridden_by_user_id overridden_at]),
@@ -168,6 +172,13 @@ module Leverage
         return
       when /\Arule\./ then return rule(projection, event, payload)
       when /\Acheck\./ then return check(projection, event, payload, task)
+      when "comment.added"
+        projection[:comments][event.task_id][event.subject_id] = {
+          "task_id" => payload.fetch("task_id"), "author_kind" => event.actor_kind,
+          "author_seat_id" => payload.fetch("author_seat_id"), "created_at" => event.at
+        }
+      when "content.deleted"
+        projection[:comments].delete(event.task_id) if event.task_id
       when "project.created"
         projection[:projects][event.project_id] = { "paused" => false, "spent" => BigDecimal("0"),
           "imaginarium" => StoredEvents.imaginarium(payload["imaginarium"]) }

@@ -86,6 +86,7 @@ LIST_NAMES = {
     "review_verdicts": "ReviewVerdict",
     "question_outcomes": "QuestionOutcome",
     "question_bases": "QuestionBasis",
+    "comment_author_kinds": "CommentAuthorKind",
     "pending_transition_states": "PendingTransitionState",
     "job_states": "JobState",
     "seat_roles": "SeatRole",

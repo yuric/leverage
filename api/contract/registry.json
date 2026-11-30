@@ -29,6 +29,7 @@
     {"type": "question.asked", "group": "Questions", "subject_kinds": ["question"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "question.answered", "group": "Questions", "subject_kinds": ["question"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "question.overturned", "group": "Questions", "subject_kinds": ["question"], "schema_versions": [1], "written_as_side_event": false},
+    {"type": "comment.added", "group": "Comments", "subject_kinds": ["comment"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "action.requested", "group": "Outward actions", "subject_kinds": ["action"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "action.approved", "group": "Outward actions", "subject_kinds": ["action"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "action.lease_granted", "group": "Outward actions", "subject_kinds": ["action"], "schema_versions": [1], "written_as_side_event": true},
@@ -155,7 +156,7 @@
     "approve_action", "grant_action_lease", "stop_action", "waive_action", "return_for_rework",
     "start_action", "report_action_done", "mark_action_done", "offer_task_again", "release",
     "hold", "resume", "report_limit", "report_signed_out", "report_job_limit",
-    "report_job_signed_out", "cancel", "ask_question",
+    "report_job_signed_out", "cancel", "ask_question", "add_comment",
     "request_access", "answer_question", "overturn_answer", "overturn_approval", "report_cost",
     "change_task_priority", "change_task_project", "change_task_cap", "change_budget",
     "pause_project", "resume_project", "allow_another_round", "grant_access", "rerun_check",
@@ -182,6 +183,7 @@
     {"operation_id": "heartbeat_task", "method": "POST", "path": "/v1/tasks/{id}/heartbeat", "caller": "holder", "commands": ["heartbeat"], "tag": "agent"},
     {"operation_id": "start_criterion", "method": "POST", "path": "/v1/tasks/{id}/criteria/{cid}/start", "caller": "builder", "commands": ["start_criterion"], "tag": "agent"},
     {"operation_id": "pass_criterion", "method": "POST", "path": "/v1/tasks/{id}/criteria/{cid}/pass", "caller": "builder", "commands": ["pass_criterion"], "tag": "agent"},
+    {"operation_id": "add_comment", "method": "POST", "path": "/v1/tasks/{id}/comments", "caller": "worker", "commands": ["add_comment"], "tag": "agent"},
     {"operation_id": "ask_question", "method": "POST", "path": "/v1/tasks/{id}/questions", "caller": "holder", "commands": ["ask_question"], "tag": "agent"},
     {"operation_id": "get_question", "method": "GET", "path": "/v1/tasks/{id}/questions/{qid}", "caller": "holder", "commands": ["read"], "tag": "agent"},
     {"operation_id": "request_access", "method": "POST", "path": "/v1/tasks/{id}/access", "caller": "holder", "commands": ["request_access"], "tag": "agent"},
@@ -235,6 +237,7 @@
     {"operation_id": "offer_task_again", "method": "POST", "path": "/v1/owner/tasks/{id}/offer-again", "caller": "owner", "commands": ["offer_task_again"], "tag": "owner"},
     {"operation_id": "grant_access", "method": "POST", "path": "/v1/owner/tasks/{id}/grant-access", "caller": "owner", "commands": ["grant_access"], "tag": "owner"},
     {"operation_id": "delete_task_content", "method": "POST", "path": "/v1/owner/tasks/{id}/delete-content", "caller": "owner", "commands": ["delete_content"], "tag": "owner"},
+    {"operation_id": "add_task_comment", "method": "POST", "path": "/v1/owner/tasks/{id}/comments", "caller": "owner", "commands": ["add_comment"], "tag": "owner"},
     {"operation_id": "answer_question", "method": "POST", "path": "/v1/owner/questions/{id}/answer", "caller": "owner", "commands": ["answer_question"], "tag": "owner"},
     {"operation_id": "overturn_answer", "method": "POST", "path": "/v1/owner/questions/{id}/overturn", "caller": "owner", "commands": ["overturn_answer"], "tag": "owner"},
     {"operation_id": "approve_action", "method": "POST", "path": "/v1/owner/actions/{id}/approve", "caller": "owner", "commands": ["approve_action"], "tag": "owner"},
@@ -313,7 +316,7 @@
     "seat_disabled_by_change", "disables_seat_holding_working_task", "target_project_paused",
     "source_project_paused", "rerun_queues", "rerun_of_claim_check", "rule_on_superseded_default",
     "seat_has_landed", "seat_has_not_landed", "turns_deliver_off_holding_working_task",
-    "turns_deliver_off_with_pending_transition"
+    "turns_deliver_off_with_pending_transition", "task_content_retained", "task_content_deleted"
   ],
   "due_time_sources": [
     "tasks.lease_due_at", "reviews.lease_due_at", "rule_check_attempts.queued_at",
@@ -368,6 +371,7 @@
     "review_verdicts": ["passed", "failed"],
     "question_outcomes": ["open", "answered", "passed_on", "overturned"],
     "question_bases": ["record", "decision", "owner"],
+    "comment_author_kinds": ["owner", "seat"],
     "pending_transition_states": ["pending", "completed", "refused", "cancelled"],
     "job_states": ["queued", "claimed", "finished", "timed_out", "withdrawn"],
     "seat_roles": ["builder", "reviewer", "planner", "orchestrator", "general"],
@@ -376,12 +380,12 @@
     "actor_kinds": ["owner", "seat", "app"],
     "caller_kinds": ["seat", "owner", "helper"],
     "operation_callers": [
-      "any", "builder", "holder", "reviewer", "job_claimer", "job_holder", "creator", "owner",
+      "any", "builder", "holder", "reviewer", "worker", "job_claimer", "job_holder", "creator", "owner",
       "helper", "public"
     ],
     "operation_tags": ["agent", "owner", "helper", "infrastructure"],
     "event_subject_kinds": [
-      "criterion", "question", "rule_check", "review", "job", "rule", "hold", "action", "seat",
+      "criterion", "question", "comment", "rule_check", "review", "job", "rule", "hold", "action", "seat",
       "credential", "inbox_item", "brief_entry", "evidence"
     ],
     "check_subject_kinds": ["seat", "question", "action", "review", "event"],

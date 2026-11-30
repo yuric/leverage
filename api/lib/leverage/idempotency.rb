@@ -55,7 +55,16 @@ module Leverage
     def store(ctx, request, outcome)
       Command.create!(workspace_id: ctx.workspace.id, caller_kind: request.caller_kind, caller_id: ctx.caller_id,
         key: request.key, command: request.command, request_hash: request.request_hash, outcome: outcome.outcome.to_s,
-        refusal: stored_refusal(outcome.refusal), result: outcome.result)
+        refusal: stored_refusal(outcome.refusal), result: receipt_result(request.command, outcome.result))
+    end
+
+    # A claim receipt keeps the ordered snapshot of comment IDs. The text
+    # lives only on the comment rows that content deletion removes.
+    def receipt_result(command, result)
+      return result unless %w[claim claim_review].include?(command) && result&.dig("briefing", "comments")
+
+      briefing = result.fetch("briefing")
+      result.merge("briefing" => briefing.merge("comments" => briefing.fetch("comments").pluck("id")))
     end
 
     def stored_refusal(refusal)
@@ -139,6 +148,7 @@ module Leverage
       when "claim_job"
         result.merge("input" => JobInputs.current_task_text(result.fetch("kind"), result.fetch("input")))
       when "claim", "claim_review"
+        result = with_comment_snapshot(result, row.workspace_id)
         contract = result.dig("briefing", "contract")
         return result unless contract&.key?("goal")
 
@@ -162,6 +172,20 @@ module Leverage
       end
     end
 
+    def with_comment_snapshot(result, workspace_id)
+      briefing = result["briefing"]
+      return result unless briefing
+
+      ids = briefing.fetch("comments", [])
+      comments = if ids.empty?
+        {}
+      else
+        Comment.where(workspace_id: workspace_id, task_id: work_claim_task_id(result), id: ids).index_by(&:id)
+      end
+      snapshot = ids.filter_map { |id| Comments.shape(comments[id]) if comments.key?(id) }
+      result.merge("briefing" => briefing.merge("comments" => snapshot))
+    end
+
     def claim_material_available?(row, at)
       return !work_claim_deleted?(row) if %w[claim claim_review].include?(row.command)
       return true unless row.command == "claim_job"
@@ -175,14 +199,17 @@ module Leverage
     end
 
     def work_claim_deleted?(row)
-      task_id = row.result&.dig("task", "id") || row.result&.dig("review", "task_id")
+      task_id = work_claim_task_id(row.result)
       task_id && Task.where(workspace_id: row.workspace_id, id: task_id).where.not(content_deleted_at: nil).exists?
     end
+
+    def work_claim_task_id(result) = result&.dig("task", "id") || result&.dig("review", "task_id")
 
     def completed_claims(workspace_id)
       Command.where(workspace_id: workspace_id, caller_kind: "seat", outcome: "completed")
     end
 
-    private_class_method :unavailable_claim, :claim_snapshot, :claim_material_available?, :work_claim_deleted?, :completed_claims
+    private_class_method :unavailable_claim, :claim_snapshot, :with_comment_snapshot, :claim_material_available?,
+      :work_claim_deleted?, :work_claim_task_id, :completed_claims
   end
 end

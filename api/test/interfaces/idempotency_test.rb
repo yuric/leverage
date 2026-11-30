@@ -37,7 +37,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   TABLES = [
     Event, Command, Task, Criterion, Evidence, Review, TaskStep, Hold, BriefingAcknowledgement, Seat, Credential,
     HelperRequest, Helper, Session, User, Workspace, InboxItem, Rule, RuleVersion, RuleCheck, RuleCheckAttempt, Job,
-    PendingTransition, Action, Question, Project, BriefEntry, CredentialReading
+    PendingTransition, Action, Question, Comment, Project, BriefEntry, CredentialReading
   ].freeze
 
   # One call: who sends it and with what. Each case below returns one.
@@ -49,6 +49,8 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   CASES = {
     "create_task" => :create_task,
     "report_model" => :report_model,
+    "add_comment" => :add_comment,
+    "add_task_comment" => :add_task_comment,
     "claim_next_task" => :claim_next_task,
     "acknowledge_task_briefing" => :acknowledge_task_briefing,
     "heartbeat_task" => :heartbeat_task,
@@ -343,6 +345,14 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   end
 
   def counts = TABLES.to_h { |model| [ model.name, model.count ] }
+
+  def add_comment
+    Call.new(token: token(builder_seat), ids: { "id" => working_task.id }, body: { "text" => "A made-up builder comment." })
+  end
+
+  def add_task_comment
+    owner_call(ids: { "id" => @scenario.task.id }, body: { "text" => "A made-up owner comment." })
+  end
 
   # --- state ---------------------------------------------------------------
 

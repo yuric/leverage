@@ -6,9 +6,9 @@ import Testing
 struct ToolCatalogTests {
     @Test func catalogMatchesGeneratedAgentToolsAndAddsControlArguments() throws {
         let catalog = ToolCatalog()
-        #expect(catalog.tools.count == 27)
+        #expect(catalog.tools.count == 28)
         #expect(catalog.tools.map(\.name) == AgentTools.all.map(\.id))
-        #expect(Set(catalog.tools.map(\.name)).count == 27)
+        #expect(Set(catalog.tools.map(\.name)).count == 28)
         for tool in catalog.tools {
             #expect(tool.name.range(of: "^[a-z_]{1,64}$", options: .regularExpression) != nil)
             #expect(tool.inputSchema["type"] == .string("object"))
@@ -24,6 +24,11 @@ struct ToolCatalogTests {
         #expect(wait?["default"] == .number(20))
         let start = try #require(catalog.tool(named: "start_action"))
         #expect(start.description.contains("before carrying out"))
+        let comment = try #require(catalog.tool(named: "add_comment"))
+        #expect(comment.operation.path == "/v1/tasks/{id}/comments")
+        #expect(comment.inputSchema["required"]?.arrayValue?.contains(.string("id")) == true)
+        #expect(comment.inputSchema["required"]?.arrayValue?.contains(.string("text")) == true)
+        #expect(comment.inputSchema["properties"]?["text"]?["maxLength"] == .number(4000))
     }
 
     @Test(arguments: SeatRole.allCases)
@@ -31,7 +36,8 @@ struct ToolCatalogTests {
         let catalog = ToolCatalog(role: role)
         let names = AgentTools.all.filter { $0.roles.contains(role) }.map(\.id)
         #expect(catalog.tools.map(\.name) == names)
-        if role == .builder { #expect(names.count == 19) }
+        if role == .builder { #expect(names.count == 20) }
+        #expect((catalog.tool(named: "add_comment") != nil) == [.builder, .reviewer, .general].contains(role))
         for tool in AgentTools.all {
             #expect((catalog.tool(named: tool.id) != nil) == names.contains(tool.id))
         }

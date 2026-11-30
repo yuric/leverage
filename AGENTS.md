@@ -56,6 +56,9 @@ send it to Ready or save it to Ideas in that project
 records its catalog entry and version (`task.created` version 2) and shows
 an Imaginarium badge on the board.
 
+The task page opens to Comments beside Activity. The owner and agents
+can add task comments, and the owner can answer questions in the thread.
+
 The full workflows use stand-in tools. Developer checks also ran a
 Gemini task through the app, a Claude Code task through MCP, and checks
 and approvals with real orchestrators on Claude Code, Codex and

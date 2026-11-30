@@ -190,17 +190,18 @@ class BackupRestoreTest < CommittingTestCase
     changed
   end
 
-  # Build a genuine pre-Imaginarium-source dump, before step repair and
-  # before the hosted owner binding. Restoring it exercises all three upgrades.
+  # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
   NEWEST_MIGRATION = "20261129210000".freeze
+  COMMENTS_MIGRATION = "20261129000000".freeze
   STEP_REPAIR_MIGRATION = "20261125190000".freeze
-  IMAGINARIUM_MIGRATION = "20261125000100".freeze
+  IMAGINARIUM_SOURCE_MIGRATION = "20261125000100".freeze
   BEFORE_NEWEST_MIGRATION = <<~SQL.freeze
+    DROP TABLE comments;
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
     ALTER TABLE users DROP COLUMN hosted_account_id;
     ALTER TABLE sessions DROP COLUMN expires_at;
-    DELETE FROM schema_migrations WHERE version IN ('#{NEWEST_MIGRATION}', '#{STEP_REPAIR_MIGRATION}', '#{IMAGINARIUM_MIGRATION}');
+    DELETE FROM schema_migrations WHERE version IN ('#{NEWEST_MIGRATION}', '#{COMMENTS_MIGRATION}', '#{STEP_REPAIR_MIGRATION}', '#{IMAGINARIUM_SOURCE_MIGRATION}');
   SQL
 
   def migration_versions
@@ -226,7 +227,9 @@ class BackupRestoreTest < CommittingTestCase
     on_database(@scratch) do
       assert_includes migration_versions, NEWEST_MIGRATION
       assert_includes migration_versions, STEP_REPAIR_MIGRATION
-      assert_includes migration_versions, IMAGINARIUM_MIGRATION
+      assert_includes migration_versions, COMMENTS_MIGRATION
+      assert_includes migration_versions, IMAGINARIUM_SOURCE_MIGRATION
+      assert ActiveRecord::Base.lease_connection.table_exists?(:comments)
       assert_includes ActiveRecord::Base.lease_connection.columns("users").map(&:name), "hosted_account_id"
       assert_includes ActiveRecord::Base.lease_connection.columns("tasks").map(&:name), "imaginarium_entry_id"
       assert_equal without_xact_id(walked), without_xact_id(events_of(walk.workspace_id))

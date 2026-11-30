@@ -154,6 +154,23 @@ CREATE TABLE public.commands (
 
 
 --
+-- Name: comments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.comments (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    author_seat_id uuid,
+    author_kind text NOT NULL,
+    text text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT comments_author CHECK ((((author_kind = 'owner'::text) AND (author_seat_id IS NULL)) OR ((author_kind = 'seat'::text) AND (author_seat_id IS NOT NULL)))),
+    CONSTRAINT comments_text_length CHECK (((char_length(text) >= 1) AND (char_length(text) <= 4000)))
+);
+
+
+--
 -- Name: credential_readings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -783,6 +800,14 @@ ALTER TABLE ONLY public.commands
 
 
 --
+-- Name: comments comments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comments
+    ADD CONSTRAINT comments_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: credential_readings credential_readings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1115,6 +1140,20 @@ CREATE INDEX index_commands_on_pending_transition_id ON public.commands USING bt
 --
 
 CREATE INDEX index_commands_on_workspace_id ON public.commands USING btree (workspace_id);
+
+
+--
+-- Name: index_comments_on_task_id_and_created_at_and_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_comments_on_task_id_and_created_at_and_id ON public.comments USING btree (task_id, created_at, id);
+
+
+--
+-- Name: index_comments_on_workspace_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_comments_on_workspace_id ON public.comments USING btree (workspace_id);
 
 
 --
@@ -1995,6 +2034,14 @@ ALTER TABLE ONLY public.evidence
 
 
 --
+-- Name: comments fk_rails_6bd05453df; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comments
+    ADD CONSTRAINT fk_rails_6bd05453df FOREIGN KEY (task_id) REFERENCES public.tasks(id);
+
+
+--
 -- Name: task_steps fk_rails_6e2a215aa0; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2136,6 +2183,14 @@ ALTER TABLE ONLY public.task_steps
 
 ALTER TABLE ONLY public.criteria
     ADD CONSTRAINT fk_rails_972155c15d FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id);
+
+
+--
+-- Name: comments fk_rails_99b0bb8595; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comments
+    ADD CONSTRAINT fk_rails_99b0bb8595 FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id);
 
 
 --
@@ -2323,6 +2378,14 @@ ALTER TABLE ONLY public.briefing_acknowledgements
 
 
 --
+-- Name: comments fk_rails_e505b35d82; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comments
+    ADD CONSTRAINT fk_rails_e505b35d82 FOREIGN KEY (author_seat_id) REFERENCES public.seats(id);
+
+
+--
 -- Name: rules fk_rails_e8ee2d7013; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2426,6 +2489,7 @@ SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
 ('20261129210000'),
+('20261129000000'),
 ('20261125190000'),
 ('20261125000100'),
 ('20261124231440'),

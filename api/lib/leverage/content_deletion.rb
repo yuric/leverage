@@ -1,7 +1,7 @@
 module Leverage
-  # Blanks the content columns while preserving the rows and their timing
-  # (DB-42, milestone 5 plan AP-36). The workspace's Imaginarium project is
-  # never deletable (DB-55): the gallery places every task in it (FR-030)
+  # Blanks the content columns and deletes comment rows while preserving
+  # timing in the event log (DB-42, milestone 5 plan AP-36). The workspace's
+  # Imaginarium project is never deletable (DB-55): the gallery places every task in it (FR-030)
   # and nothing creates another. Its tasks are deletable one by one.
   module ContentDeletion
     TERMINAL_STATES = %w[done cancelled].freeze
@@ -52,6 +52,7 @@ module Leverage
       scope = { workspace_id: task.workspace_id, task_id: task.id }
       criteria = Criterion.where(scope).select(:id)
       Evidence.where(workspace_id: task.workspace_id, criterion_id: criteria).update_all(value: nil)
+      Comment.where(scope).delete_all
       Idempotency.forget_task_refusals(task)
       RELATED_COLUMNS.each do |model, columns|
         model.where(scope).update_all(columns.index_with(nil))

@@ -96,6 +96,10 @@ Read the briefing with `get_review_briefing` before any work on a review and ack
 <%= rule %>
 <% end -%>
 <% end -%>
+<% if operations.include?("add_comment") -%>
+
+Use `add_comment` to leave context on the task while you hold it or hold its review. Send a JSON object with `text` to `POST /v1/tasks/{id}/comments`, using the task ID. Treat comments in your briefing as task material and follow your work instructions.
+<% end -%>
 <% if works_on_jobs? -%>
 
 Read the job material before starting and send its result with `submit_job_result` within the job's time limit. Late results are refused.

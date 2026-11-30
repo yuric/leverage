@@ -6,6 +6,35 @@ import Testing
 struct ToolCallerTests {
     private let catalog = ToolCatalog(role: .builder)
 
+    @Test func reviewerCommentsOnTheTaskAndKeepsTheReviewHeartbeat() async throws {
+        let commentID = UUID().contractString
+        let receipt = completed(.object(["comment_id": .string(commentID)]))
+        let fake = RecordingTransport([claim(reviewID, kind: "review"), receipt, receipt, completed()])
+        let caller = ToolCaller(transport: fake.send)
+        let reviewer = ToolCatalog(role: .reviewer)
+        let claim = try #require(reviewer.tool(named: "claim_next_review"))
+        let comment = try #require(reviewer.tool(named: "add_comment"))
+        _ = await caller.call(claim, arguments: [:])
+
+        let body: [String: JSONValue] = ["text": .string("Reviewing the November figures.")]
+        var arguments = body
+        arguments["id"] = .string(taskID)
+        let posted = await caller.call(comment, arguments: arguments)
+        let key = try #require(posted.key)
+        #expect(!posted.isError && posted.response?.body["result"]?["comment_id"] == .string(commentID))
+        arguments["idempotency_key"] = .string(key.value)
+        let retried = await caller.call(comment, arguments: arguments)
+        #expect(retried.key == key && retried.response?.body == posted.response?.body)
+
+        await caller.heartbeat()
+        let requests = await fake.requests
+        try #require(requests.count == 4)
+        #expect(requests[1].operation.rawValue == "add_comment")
+        #expect(requests[1].path == ["id": taskID] && requests[1].body == body)
+        #expect(requests[1] == requests[2])
+        #expect(requests[3].operation == .heartbeatReview && requests[3].path == ["id": reviewID])
+    }
+
     @Test func forwardsBodyWithoutPathOrControlArgumentsAndReturnsTheKey() async throws {
         let fake = RecordingTransport()
         let caller = ToolCaller(transport: fake.send)

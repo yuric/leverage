@@ -174,6 +174,9 @@ public protocol OwnerAPI: Sendable {
     func grantAccess(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     /// `delete_task_content`.
     func deleteTaskContent(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    /// `add_task_comment`.
+    func addComment(taskID: UUID, _ request: AddCommentRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<AddCommentResult>
     /// `answer_question`.
     func answerQuestion(questionID: UUID, _ request: AnswerQuestionRequest, key: IdempotencyKey) async throws
         -> PlainOutcome

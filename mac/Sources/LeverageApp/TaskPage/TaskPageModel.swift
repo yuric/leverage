@@ -19,8 +19,22 @@ struct CriterionRow: Identifiable, Equatable, Sendable {
     let evidence: [EvidenceRow]
 }
 
+struct TaskThreadEntry: Identifiable {
+    enum ID: Hashable {
+        case comment(UUID)
+        case question(UUID)
+        case answer(UUID)
+    }
+
+    let id: ID
+    let at: Date
+    let author: String?
+    let text: String
+    var questionText: String? = nil
+}
+
 /// One task's page (L799, MA-9, MA-29, HM-43 to HM-49): the contract, the
-/// criteria with their evidence, where the work is, the log, and what the owner
+/// criteria with their evidence, where the work is, comments, activity, and what the owner
 /// can do: Send to agents for a task left in Backlog (MA-16), Move to Backlog
 /// for an idea, Change the task, Pause this task and Continue this task, Allow
 /// one more try and Cancel task for a task paused at the limit, and Cancel task
@@ -41,9 +55,22 @@ final class TaskPageModel {
         case signedOut
     }
 
+    enum History: Hashable {
+        case comments
+        case activity
+    }
+
+    enum HistoryAction: Equatable {
+        case comment
+        case answer(UUID)
+    }
+
     let taskID: UUID
     private(set) var state: State = .loading
     private(set) var page: TaskPage?
+    var selectedHistory: History = .comments
+    var commentText = ""
+    var answerTexts: [UUID: String] = [:]
     /// The form of a Backlog task.
     var draft = ContractDraft() {
         didSet {
@@ -56,6 +83,7 @@ final class TaskPageModel {
     private(set) var isBusy = false
     /// Why the last button did not work.
     private(set) var actionFailure: ShellCopy?
+    private var historyFailure: (action: HistoryAction, copy: ShellCopy)?
     /// The error of the last command that failed, which says whether its key is kept.
     @ObservationIgnored private var lastError: (any Error)?
     private(set) var isConfirmingCancel = false
@@ -76,6 +104,8 @@ final class TaskPageModel {
     @ObservationIgnored private var resumeKey: IdempotencyKey?
     @ObservationIgnored private var rerunKeys: [UUID: IdempotencyKey] = [:]
     @ObservationIgnored private var draftKey: IdempotencyKey?
+    @ObservationIgnored private var commentRetry: (text: String, key: IdempotencyKey)?
+    @ObservationIgnored private var answerRetries: [UUID: (text: String, key: IdempotencyKey)] = [:]
     @ObservationIgnored private var accounts: [UUID: CardAccount] = [:]
     @ObservationIgnored private var accountNames: [UUID: String] = [:]
 
@@ -174,16 +204,48 @@ final class TaskPageModel {
             accounts: accountNames, ruleChecks: page.ruleChecks, clock: clock)
     }
 
-    var questions: [TaskQuestionRow] {
+    var thread: [TaskThreadEntry] {
+        guard let page, !isContentDeleted else { return [] }
         let names = seatNames
-        return (page?.questions ?? []).map { question in
-            let answer = question.outcome == .answered ? nonEmpty(question.answer) : nil
-            return TaskQuestionRow(
-                id: question.id, question: question.text, askedBy: Self.actorName(.seat, question.askingSeatID, names: names)
-                    ?? TaskPageCopy.anAgent.text,
-                answer: answer,
-                answerBy: answer.flatMap { _ in Self.actorName(question.answeredByKind, question.answeredByID, names: names) })
+        var entries = page.comments.map { comment in
+            TaskThreadEntry(
+                id: .comment(comment.id), at: comment.createdAt,
+                author: Self.actorName(comment.authorKind == .owner ? .owner : .seat, comment.authorSeatID, names: names),
+                text: comment.text)
         }
+        for question in page.questions {
+            entries.append(TaskThreadEntry(
+                id: .question(question.id), at: question.askedAt,
+                author: Self.actorName(.seat, question.askingSeatID, names: names), text: question.text))
+            if question.outcome == .answered, let answer = nonEmpty(question.answer) {
+                entries.append(TaskThreadEntry(
+                    id: .answer(question.id), at: question.answeredAt ?? question.askedAt,
+                    author: Self.actorName(question.answeredByKind, question.answeredByID, names: names),
+                    text: answer, questionText: question.text))
+            }
+        }
+        return entries.sorted { $0.at < $1.at }
+    }
+
+    var showsCommentComposer: Bool { page != nil && !isContentDeleted }
+    var isCommentTooLong: Bool { commentText.unicodeScalars.count > AddCommentRequest.textLimit }
+    var canAddComment: Bool { showsCommentComposer && !isBusy && !isCommentTooLong && nonEmpty(commentText) != nil }
+
+    func isWaitingForAnswer(_ questionID: UUID) -> Bool {
+        guard let page, !isContentDeleted,
+              page.questions.contains(where: { $0.id == questionID && $0.outcome == .passedOn })
+        else { return false }
+        return page.inboxItems.contains {
+            $0.kind == .questionPassedOn && $0.state == .open && $0.questionID == questionID
+        }
+    }
+
+    func canAnswer(_ questionID: UUID) -> Bool {
+        !isBusy && nonEmpty(answerTexts[questionID]) != nil && isWaitingForAnswer(questionID)
+    }
+
+    func failure(for action: HistoryAction) -> ShellCopy? {
+        historyFailure?.action == action ? historyFailure?.copy : nil
     }
 
     var actions: [TaskActionRow] {
@@ -482,6 +544,43 @@ final class TaskPageModel {
 
     // MARK: commands
 
+    func addComment() async {
+        guard canAddComment else { return }
+        let text = commentText
+        let key = (commentRetry?.text == text ? commentRetry?.key : nil) ?? IdempotencyKey()
+        commentRetry = (text, key)
+        let sent = await run(historyAction: .comment) {
+            _ = try await self.api.addComment(taskID: self.taskID, AddCommentRequest(text: text), key: key)
+                .completedResult()
+        }
+        if sent {
+            commentRetry = nil
+            if commentText == text { commentText = "" }
+            await load()
+        } else if !keyIsKept {
+            commentRetry = nil
+        }
+    }
+
+    func answer(_ questionID: UUID) async {
+        guard canAnswer(questionID), let draft = answerTexts[questionID] else { return }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let retry = answerRetries[questionID]
+        let key = (retry?.text == text ? retry?.key : nil) ?? IdempotencyKey()
+        answerRetries[questionID] = (text, key)
+        let sent = await run(historyAction: .answer(questionID)) {
+            _ = try await self.api.answerQuestion(questionID: questionID, AnswerQuestionRequest(answer: text), key: key)
+                .completedResult()
+        }
+        if sent {
+            answerRetries[questionID] = nil
+            if answerTexts[questionID] == draft { answerTexts[questionID] = nil }
+            await load()
+        } else if !keyIsKept {
+            answerRetries[questionID] = nil
+        }
+    }
+
     /// Send to agents: Complete contract with the form's values (MA-16).
     func sendToAgents() async {
         guard canSend, let page else { return }
@@ -534,10 +633,11 @@ final class TaskPageModel {
     }
 
     /// Runs one command: busy while it is out, its failure kept as a plain line.
-    private func run(_ command: () async throws -> Void) async -> Bool {
+    private func run(historyAction: HistoryAction? = nil, _ command: () async throws -> Void) async -> Bool {
         guard !isBusy else { return false }
         isBusy = true
         actionFailure = nil
+        historyFailure = nil
         lastError = nil
         defer { isBusy = false }
         do {
@@ -545,7 +645,12 @@ final class TaskPageModel {
             return true
         } catch {
             lastError = error
-            actionFailure = ShellCopy.sentence(for: error)
+            let copy = ShellCopy.sentence(for: error)
+            if let historyAction {
+                historyFailure = (historyAction, copy)
+            } else {
+                actionFailure = copy
+            }
             return false
         }
     }

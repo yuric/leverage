@@ -58,7 +58,7 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
       assert(ROLES.keys.any? { |role| ROLES.fetch(role).include?(operation_id) }, operation_id)
     end
     covered = TASK_CALLS + ACTION_CALLS.keys + REVIEW_CALLS + CLAIMS.values + READS.keys + JOB_CALLS + ROLE_INDEPENDENT +
-      %w[get_question]
+      %w[get_question add_comment]
     assert_equal SERVED_AGENT.sort, covered.sort
     ROLES.each { |role, operations| assert_empty ROLE_INDEPENDENT - operations, role }
     builder_only = TASK_CALLS + ACTION_CALLS.keys + %w[get_question]
@@ -67,10 +67,35 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
       assert_empty builder_only & ROLES.fetch(role), role
     end
     REVIEW_CALLS.each { |operation_id| refute_includes ROLES.fetch("builder"), operation_id }
+    assert_equal %w[builder general reviewer], ROLES.keys.select { |role| ROLES.fetch(role).include?("add_comment") }.sort
     JOB_ROLES.each do |role|
       assert_equal (JOB_CALLS + ROLE_INDEPENDENT).sort, (ROLES.fetch(role) & SERVED_AGENT).sort, role
     end
     JOB_CALLS.each { |operation_id| %w[builder reviewer].each { |role| refute_includes ROLES.fetch(role), operation_id } }
+  end
+
+  test "add_comment accepts the task holder and the reviewer holding its review" do
+    task = working_task(@builder, acknowledge: false)
+    under_review = @scenario.task(state: "in_review")
+    open_review_of(under_review, @reviewer, acknowledge: false)
+    body = { "text" => "A made-up comment." }
+
+    { @builder => task, @reviewer => under_review }.each do |seat, target|
+      call("add_comment", token: token(seat), key: new_key, ids: { "id" => target.id }, body: body)
+      assert_response :ok
+      assert_response_matches_contract
+      comment = Comment.find(response.parsed_body.dig("result", "comment_id"))
+      assert_equal [ target.id, seat.id ], comment.values_at(:task_id, :author_seat_id)
+    end
+
+    assert_no_difference("Comment.count") do
+      refused("add_comment", @reviewer, ids: { "id" => task.id }, body: body, codes: %w[not_holder])
+      refused("add_comment", @builder, ids: { "id" => under_review.id }, body: body, codes: %w[not_holder])
+
+      wrong_role = job_seats.fetch("orchestrator")
+      held = working_task(wrong_role, acknowledge: false)
+      refused("add_comment", wrong_role, ids: { "id" => held.id }, body: body, codes: %w[forbidden])
+    end
   end
 
   test "a builder or a reviewer cannot claim a job, and a job role cannot claim a task or a review: not_eligible" do

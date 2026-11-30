@@ -278,9 +278,9 @@ class PendingTransitionsTest < ActiveSupport::TestCase
     end
   end
 
-  test "the commands a waiting seat may send are the PRD's list: heartbeat, release, report cost and report its model" do
+  test "the commands a waiting seat may send are the PRD's list" do
     allowed = Leverage::Contract.state_machine.fetch("commands").select { |entry| entry.fetch("allowed_while_pending") }
-    assert_equal %w[change_seat heartbeat heartbeat_review release release_review report_cost], allowed.pluck("command").sort
+    assert_equal %w[add_comment change_seat heartbeat heartbeat_review release release_review report_cost], allowed.pluck("command").sort
   end
 
   test "under a pending pass the reviewer's other verdict answers pending; a claimant's claim answers pending; the owner is not held back" do
