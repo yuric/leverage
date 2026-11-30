@@ -147,7 +147,7 @@
       "propertyNames": {"$ref": "#/$defs/name"},
       "properties": {
         "imaginarium_entries": {
-          "description": "Catalog entries that may be recorded in the event log, including any historical entries.",
+          "description": "Frozen vocabulary for task.created version 2. New gallery tasks use published database revisions.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,

@@ -157,7 +157,7 @@
           {
             "ref": "@event:1",
             "type": "task.created",
-            "schema_version": 2,
+            "schema_version": 3,
             "at": "@t:0",
             "effective_at": "@t:0",
             "actor_kind": "seat",
@@ -511,7 +511,7 @@
           {
             "ref": "@event:12",
             "type": "task.created",
-            "schema_version": 2,
+            "schema_version": 3,
             "at": "@t:60",
             "effective_at": "@t:60",
             "actor_kind": "seat",

@@ -1,7 +1,8 @@
 import LeverageKit
 
 enum ImaginariumCopy: OwnerFacingCopy {
-    case catalogUnavailable, headline, searchPrompts, surpriseMe, all, noMatchingPrompts
+    case loadingCatalog, emptyCatalog, catalogUnavailable
+    case headline, searchPrompts, surpriseMe, all, noMatchingPrompts
     case timeEstimate, needsImageTool, tryIt, tryPrompt, copied, copyPrompt, copyNamedPrompt
     case close, makeItYours, doneWhen, reviewCriterion, prompt
     case doneEditing, editPrompt, fillInsKeepEdits, undoEdits
@@ -10,6 +11,8 @@ enum ImaginariumCopy: OwnerFacingCopy {
 
     var text: String {
         switch self {
+        case .loadingCatalog: "Loading prompts…"
+        case .emptyCatalog: "No prompts available"
         case .catalogUnavailable: "The prompt catalog is unavailable"
         case .headline: "Make something on your Mac"
         case .searchPrompts: "Search prompts"

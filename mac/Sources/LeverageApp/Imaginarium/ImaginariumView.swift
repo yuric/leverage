@@ -1,30 +1,65 @@
+import AppKit
 import LeverageKit
 import SwiftUI
 
 struct ImaginariumView: View {
     @Environment(ScreenContext.self) private var context
-    @State private var catalog = try? ImaginariumCatalog.launch()
+    @State private var box = ScreenModelBox<ImaginariumGalleryModel>()
+    @State private var readAttempt = 0
+
+    var body: some View {
+        let model = box.model { ImaginariumGalleryModel(api: context.owner) }
+        ImaginariumContent(model: model, retry: { readAttempt += 1 })
+            .task(id: readAttempt) { await model.load() }
+    }
+}
+
+struct ImaginariumContent: View {
+    private struct Selection: Identifiable {
+        let entry: ImaginariumCatalog.Entry
+        let catalogVersion: Int
+
+        var id: String { entry.id }
+    }
+
+    let model: ImaginariumGalleryModel
+    let retry: () -> Void
+    @Environment(ScreenContext.self) private var context
     @State private var search = ""
     @State private var category: String?
-    @State private var selected: ImaginariumCatalog.Entry?
+    @State private var selected: Selection?
     @State private var copiedEntryID: String?
 
     var body: some View {
-        if let catalog {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    hero(catalog)
-                    filters(catalog)
-                    tiles(catalog)
+        Group {
+            switch model.state {
+            case .loading:
+                ProgressView(ImaginariumCopy.loadingCatalog.text)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .empty:
+                ContentUnavailableView(ImaginariumCopy.emptyCatalog.text, systemImage: "sparkles")
+            case .failed(let message):
+                ContentUnavailableView {
+                    Label(ImaginariumCopy.catalogUnavailable.text, systemImage: "sparkles")
+                } description: {
+                    Text(message.text)
+                } actions: {
+                    Button(ImaginariumCopy.tryAgain.text, action: retry)
                 }
-                .padding(.bottom, 12)
+            case .loaded(let catalog):
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        hero(catalog)
+                        filters(catalog)
+                        tiles(catalog)
+                    }
+                    .padding(.bottom, 12)
+                }
             }
-            .sheet(item: $selected) { entry in
-                ImaginariumTrySheet(entry: entry, catalogVersion: catalog.version, api: context.owner)
-                    .environment(context)
-            }
-        } else {
-            ContentUnavailableView(ImaginariumCopy.catalogUnavailable.text, systemImage: "sparkles")
+        }
+        .sheet(item: $selected) { selection in
+            ImaginariumTrySheet(entry: selection.entry, catalogVersion: selection.catalogVersion, api: context.owner)
+                .environment(context)
         }
     }
 
@@ -38,7 +73,9 @@ struct ImaginariumView: View {
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel(ImaginariumCopy.searchPrompts.text)
                 Button {
-                    selected = catalog.entries.randomElement()
+                    if let entry = catalog.entries.randomElement() {
+                        selected = Selection(entry: entry, catalogVersion: catalog.version)
+                    }
                 } label: {
                     Label(ImaginariumCopy.surpriseMe.text, systemImage: "shuffle")
                 }
@@ -86,17 +123,20 @@ struct ImaginariumView: View {
         } else {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 14, alignment: .top)], spacing: 14) {
                 ForEach(filtered) { entry in
-                    tile(entry, categoryName: catalog.categories.first { $0.id == entry.category }?.name ?? entry.category)
+                    tile(
+                        entry, categoryName: catalog.categories.first { $0.id == entry.category }?.name ?? entry.category,
+                        catalogVersion: catalog.version
+                    )
                 }
             }
         }
     }
 
-    private func tile(_ entry: ImaginariumCatalog.Entry, categoryName: String) -> some View {
+    private func tile(_ entry: ImaginariumCatalog.Entry, categoryName: String, catalogVersion: Int) -> some View {
         let copied = copiedEntryID == entry.id
         return VStack(alignment: .leading, spacing: 0) {
-            ImaginariumArt(category: entry.category)
-                .frame(height: 108)
+            ImaginariumArt(image: entry.image, category: entry.category)
+                .frame(height: 132)
                 .overlay(alignment: .topLeading) {
                     Chip(text: categoryName, tone: .plain).padding(10)
                 }
@@ -117,9 +157,11 @@ struct ImaginariumView: View {
                         .foregroundStyle(Tokens.Tone.wait.foreground)
                 }
                 HStack(spacing: 8) {
-                    Button(ImaginariumCopy.tryIt.text) { selected = entry }
-                        .buttonStyle(PrimaryButtonStyle())
-                        .accessibilityLabel(ImaginariumCopy.tryPrompt.filled(["title": entry.title]))
+                    Button(ImaginariumCopy.tryIt.text) {
+                        selected = Selection(entry: entry, catalogVersion: catalogVersion)
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .accessibilityLabel(ImaginariumCopy.tryPrompt.filled(["title": entry.title]))
                     Button {
                         Pasteboard.copy(entry.filledPrompt())
                         copiedEntryID = entry.id
@@ -164,15 +206,17 @@ struct ImaginariumTrySheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ImaginariumArt(category: model.entry.category)
-                .frame(height: 108)
+            ImaginariumArt(image: model.entry.image, category: model.entry.category)
+                .frame(height: 172)
                 .overlay(alignment: .topTrailing) {
                     Button {
                         dismiss()
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.title2)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(.black.opacity(0.68), in: Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(ImaginariumCopy.close.text)
@@ -187,7 +231,7 @@ struct ImaginariumTrySheet: View {
                 }
             }
         }
-        .frame(width: 720, height: 570)
+        .frame(width: 720, height: 634)
         .background(Tokens.Palette.sheet)
         .task(id: model.isChecking) { await model.watchStatus() }
     }
@@ -358,7 +402,8 @@ struct ImaginariumFillField: View {
     }
 }
 
-private struct ImaginariumArt: View {
+struct ImaginariumArt: View {
+    let image: Data
     let category: String
 
     private var theme: (String, Color, Color) {
@@ -375,14 +420,30 @@ private struct ImaginariumArt: View {
     }
 
     var body: some View {
+        Group {
+            if let cover = NSImage(data: image), cover.isValid {
+                GeometryReader { geometry in
+                    Image(nsImage: cover)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped()
+                }
+            } else {
+                fallback
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var fallback: some View {
         let (symbol, start, end) = theme
-        Rectangle()
+        return Rectangle()
             .fill(LinearGradient(colors: [start, end], startPoint: .topLeading, endPoint: .bottomTrailing))
             .overlay {
                 Image(systemName: symbol)
                     .font(.system(size: 36, weight: .medium))
                     .foregroundStyle(.white)
             }
-            .accessibilityHidden(true)
     }
 }

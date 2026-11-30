@@ -127,7 +127,7 @@
           {
             "ref": "@event:1",
             "type": "task.created",
-            "schema_version": 2,
+            "schema_version": 3,
             "at": "@t:0",
             "effective_at": "@t:0",
             "actor_kind": "owner",
@@ -3261,7 +3261,7 @@
           {
             "ref": "@event:70",
             "type": "task.created",
-            "schema_version": 2,
+            "schema_version": 3,
             "at": "@t:1100",
             "effective_at": "@t:1100",
             "actor_kind": "owner",
