@@ -1,0 +1,26 @@
+require_relative "boot"
+require "rails"
+require "active_record/railtie"
+require "action_controller/railtie"
+require "action_view/railtie"
+require "action_mailer/railtie"
+require "rails/test_unit/railtie"
+
+Bundler.require(*Rails.groups)
+
+module LeverageAccounts
+  class Application < Rails::Application
+    config.load_defaults 8.1
+    config.filter_parameters += %i[password token grant email_address authorization]
+    config.action_mailer.logger = nil
+    config.action_mailer.raise_delivery_errors = true
+    config.action_dispatch.default_headers.merge!(
+      "Referrer-Policy" => "no-referrer",
+      "Content-Security-Policy" => "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    )
+    config.session_store :cookie_store, key: Rails.env.production? ? "__Host-leverage_browser" : "_leverage_browser",
+      secure: Rails.env.production?, httponly: true, same_site: :lax
+    config.active_record.belongs_to_required_by_default = true
+    config.action_controller.action_on_unpermitted_parameters = false
+  end
+end

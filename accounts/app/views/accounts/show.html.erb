@@ -1,0 +1,9 @@
+<h1>Your Leverage account</h1>
+<p>Signed in as <strong><%= @user.email_address %></strong>.</p>
+<% if ENV["LEVERAGE_PUBLIC_DOWNLOAD_ENABLED"] == "true" %>
+  <p><a href="https://github.com/yuric/leverage/releases/latest/download/Leverage-macOS-arm64.dmg">Download for Mac (Apple Silicon)</a></p>
+  <p><a href="https://ageoflever.com/">Mac requirements and installation instructions</a></p>
+<% else %>
+  <p><a href="https://ageoflever.com/">Return to Age of Lever</a></p>
+<% end %>
+<%= button_to "Sign out", logout_path %>

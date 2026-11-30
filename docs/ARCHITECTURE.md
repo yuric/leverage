@@ -695,7 +695,7 @@ stand-ins play; it is not a code unit.
 ### Allowed dependency directions
 
 Code imports only along these directions (rule AR-005). Each code unit is a
-Swift target or the Rails application; "may import" lists the other code
+Swift target or a Rails application; "may import" lists the other code
 units it may import, and nothing else of ours. Platform modules and
 libraries are not code units: rule AR-004 covers them. Across components,
 the Mac side reaches the API only over HTTP, through LeverageKit, and the
@@ -724,6 +724,7 @@ and [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-an
 | `LeverageAppTests` | `mac/Tests/LeverageAppTests/` | `LeverageKit`, `LeverageApp`, `LeverageTestSupport` |
 | `LeverageEndToEndTests` | `mac/Tests/LeverageEndToEndTests/` | `LeverageKit`, `LeverageTestSupport` |
 | `api` | `api/` | nothing |
+| `accounts` | `accounts/` | nothing |
 
 `python3 scripts/check_imports.py` checks the code against this table.
 

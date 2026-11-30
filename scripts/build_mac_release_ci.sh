@@ -28,7 +28,7 @@ notary_password=$LEVERAGE_NOTARY_PASSWORD
 unset LEVERAGE_CERT_P12_BASE64 LEVERAGE_CERT_PASSWORD LEVERAGE_NOTARY_APPLE_ID
 unset LEVERAGE_NOTARY_TEAM_ID LEVERAGE_NOTARY_PASSWORD
 key_password=$(openssl rand -hex 32)
-printf '%s' "$p12" | /usr/bin/base64 -D > "$dir/identity.p12"
+printf '%s' "$p12" | openssl base64 -d -A > "$dir/identity.p12"
 security create-keychain -p "$key_password" "$keychain"
 security set-keychain-settings -lut 10800 "$keychain"
 security unlock-keychain -p "$key_password" "$keychain"

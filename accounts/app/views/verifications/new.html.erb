@@ -1,0 +1,7 @@
+<h1>Resend verification email</h1>
+<%= form_with url: verification_resend_path, scope: :verification do |form| %>
+  <%= form.label :email_address, "Email address" %>
+  <%= form.email_field :email_address, required: true, autocomplete: "email" %>
+  <%= form.submit "Send verification email" %>
+<% end %>
+<%= render "shared/links" %>

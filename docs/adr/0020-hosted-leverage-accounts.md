@@ -18,8 +18,11 @@ The browser uses a host-only protected cookie. The native app stores its
 own revocable token in Keychain. Marketing links go to the canonical
 hosted form. Password recovery and email changes retain the UUID.
 
-The local API verifies the native token with the hosted service before
-binding a new workspace to that UUID or issuing a local session. A public
+The app uses its native token at the hosted service to obtain a workspace
+grant valid for one minute and one redemption. The local API redeems that
+grant with the hosted service before binding a workspace to the verified
+UUID or issuing a local session. The native token stays between the app
+and the hosted service. A public
 build must refuse development password setup and login. Boards and agent
 credentials stay on the device. Production recovery, offline use and
 acceptance criteria are in the [release PRD](../first-public-release.md).

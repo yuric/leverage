@@ -1,0 +1,19 @@
+Rails.application.routes.draw do
+  root "accounts#show"
+  get "/account", to: "accounts#show"
+  resource :registration, only: %i[new create]
+  get "/signup", to: "registrations#new"
+  resource :session, only: %i[new create show destroy]
+  post "/logout", to: "sessions#destroy"
+
+  get "/verification/new", to: "verifications#new"
+  post "/verification/resend", to: "verifications#resend_email"
+  get "/verification", to: "verifications#show"
+  post "/verification", to: "verifications#confirm"
+  resource :password_reset, only: %i[new create edit]
+  get "/forgot-password", to: "password_resets#new"
+  post "/password_reset/complete", to: "password_resets#complete"
+  post "/workspace_grants", to: "workspace_grants#create"
+  post "/workspace_grants/redeem", to: "workspace_grants#redeem"
+  get "/up", to: "rails/health#show"
+end

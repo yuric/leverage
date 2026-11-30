@@ -29,6 +29,22 @@ jobs:
       - run: node --test scripts/test_marketing_demo.mjs
       - run: bash scripts/test_deploy_marketing_page.sh
       - run: bash scripts/test_verify_public_mac_download.sh
+      - run: bash scripts/test_mac_release_credentials.sh
+
+  accounts:
+    name: Hosted Leverage account tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: accounts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose -f compose.test.yaml run --build --rm test
+      - if: always()
+        run: docker compose -f compose.test.yaml down --volumes
 
   subscription-preview:
     name: Subscription preview tests
