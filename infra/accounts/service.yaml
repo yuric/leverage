@@ -1,0 +1,238 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Production Leverage accounts web, mail worker, database bootstrap, TLS listener and DNS.
+Parameters:
+  ImageDigest:
+    Type: String
+    AllowedPattern: 'sha256:[a-f0-9]{64}'
+  DesiredCount:
+    Type: Number
+    Default: 0
+    AllowedValues: [0, 1]
+  Publish:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['false', 'true']
+  EnableDownload:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['false', 'true']
+Conditions:
+  PublishDNS: !Equals [!Ref Publish, 'true']
+Resources:
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties: {ClusterName: leverage-accounts-production}
+  Logs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: {LogGroupName: /leverage/accounts/production, RetentionInDays: 30}
+  EdgeGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTPS for accounts.ageoflever.com
+      VpcId: vpc-08f3894fd2ed09418
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 3000, ToPort: 3000, DestinationSecurityGroupId: !ImportValue LeverageAccountsTasksGroup}
+  EdgeToTasks:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !ImportValue LeverageAccountsTasksGroup, IpProtocol: tcp, FromPort: 3000, ToPort: 3000, SourceSecurityGroupId: !Ref EdgeGroup}
+  Edge:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Type: application
+      Scheme: internet-facing
+      Subnets: [subnet-02c915cda2678f80c, subnet-0d798df4179d633f7]
+      SecurityGroups: [!Ref EdgeGroup]
+      LoadBalancerAttributes:
+        - {Key: routing.http.drop_invalid_header_fields.enabled, Value: 'true'}
+        - {Key: routing.http.desync_mitigation_mode, Value: strictest}
+  Target:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: vpc-08f3894fd2ed09418
+      TargetType: ip
+      Port: 3000
+      Protocol: HTTP
+      HealthCheckPath: /up
+      Matcher: {HttpCode: '200'}
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - {Key: deregistration_delay.timeout_seconds, Value: '20'}
+  Https:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Edge
+      Protocol: HTTPS
+      Port: 443
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      Certificates: [{CertificateArn: !ImportValue LeverageAccountsCertificate}]
+      DefaultActions:
+        - Type: fixed-response
+          FixedResponseConfig: {StatusCode: '404', ContentType: text/plain}
+  HostRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref Https
+      Priority: 1
+      Conditions:
+        - Field: host-header
+          HostHeaderConfig: {Values: [accounts.ageoflever.com]}
+      Actions: [{Type: forward, TargetGroupArn: !Ref Target}]
+  Alias:
+    Type: AWS::Route53::RecordSet
+    Condition: PublishDNS
+    Properties:
+      HostedZoneId: Z05370861RWOS1TNTSYYZ
+      Name: accounts.ageoflever.com.
+      Type: A
+      AliasTarget: {DNSName: !GetAtt Edge.DNSName, HostedZoneId: !GetAtt Edge.CanonicalHostedZoneID, EvaluateTargetHealth: true}
+  WebTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: leverage-accounts-production-web
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      RuntimePlatform: {CpuArchitecture: ARM64, OperatingSystemFamily: LINUX}
+      Cpu: '256'
+      Memory: '512'
+      ExecutionRoleArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-accounts-production-exec'
+      ContainerDefinitions:
+        - Name: web
+          Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/leverage-accounts-production@${ImageDigest}'
+          Essential: true
+          LinuxParameters: {InitProcessEnabled: true}
+          PortMappings: [{ContainerPort: 3000, Protocol: tcp}]
+          Environment:
+            - {Name: PGHOST, Value: !ImportValue LeverageAccountsDBHost}
+            - {Name: PGDATABASE, Value: leverage_accounts}
+            - {Name: PGUSER, Value: leverage_app}
+            - {Name: PGSSLMODE, Value: verify-full}
+            - {Name: PGSSLROOTCERT, Value: /rails/config/rds-us-east-1-bundle.crt}
+            - {Name: DATABASE_URL, Value: 'postgresql:///leverage_accounts'}
+            - {Name: ACCOUNTS_MAIL_TRANSPORT, Value: ses_v2}
+            - {Name: ACCOUNTS_MAIL_FROM, Value: accounts@ageoflever.com}
+            - {Name: LEVERAGE_PUBLIC_DOWNLOAD_ENABLED, Value: !Ref EnableDownload}
+          Secrets:
+            - {Name: PGPASSWORD, ValueFrom: !ImportValue LeverageAccountsDBAppSecret}
+            - {Name: SECRET_KEY_BASE, ValueFrom: !ImportValue LeverageAccountsRailsSecret}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref 'AWS::Region'
+              awslogs-stream-prefix: web
+  WorkerTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: leverage-accounts-production-worker
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      RuntimePlatform: {CpuArchitecture: ARM64, OperatingSystemFamily: LINUX}
+      Cpu: '256'
+      Memory: '512'
+      ExecutionRoleArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-accounts-production-exec'
+      TaskRoleArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-accounts-production-worker'
+      ContainerDefinitions:
+        - Name: worker
+          Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/leverage-accounts-production@${ImageDigest}'
+          Essential: true
+          LinuxParameters: {InitProcessEnabled: true}
+          Command: [bin/mail-worker]
+          Environment:
+            - {Name: PGHOST, Value: !ImportValue LeverageAccountsDBHost}
+            - {Name: PGDATABASE, Value: leverage_accounts}
+            - {Name: PGUSER, Value: leverage_app}
+            - {Name: PGSSLMODE, Value: verify-full}
+            - {Name: PGSSLROOTCERT, Value: /rails/config/rds-us-east-1-bundle.crt}
+            - {Name: DATABASE_URL, Value: 'postgresql:///leverage_accounts'}
+            - {Name: ACCOUNTS_MAIL_TRANSPORT, Value: ses_v2}
+            - {Name: ACCOUNTS_MAIL_FROM, Value: accounts@ageoflever.com}
+          Secrets:
+            - {Name: PGPASSWORD, ValueFrom: !ImportValue LeverageAccountsDBAppSecret}
+            - {Name: SECRET_KEY_BASE, ValueFrom: !ImportValue LeverageAccountsRailsSecret}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref 'AWS::Region'
+              awslogs-stream-prefix: worker
+  BootstrapTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: leverage-accounts-production-bootstrap
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      RuntimePlatform: {CpuArchitecture: ARM64, OperatingSystemFamily: LINUX}
+      Cpu: '256'
+      Memory: '512'
+      ExecutionRoleArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-accounts-production-bootstrap-exec'
+      ContainerDefinitions:
+        - Name: bootstrap
+          Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/leverage-accounts-production@${ImageDigest}'
+          Essential: true
+          LinuxParameters: {InitProcessEnabled: true}
+          Command: [bin/prepare-production-db]
+          Environment:
+            - {Name: PGHOST, Value: !ImportValue LeverageAccountsDBHost}
+            - {Name: PGDATABASE, Value: leverage_accounts}
+            - {Name: PGUSER, Value: leverage_admin}
+            - {Name: PGSSLMODE, Value: verify-full}
+            - {Name: PGSSLROOTCERT, Value: /rails/config/rds-us-east-1-bundle.crt}
+          Secrets:
+            - {Name: PGPASSWORD, ValueFrom: !ImportValue LeverageAccountsDBAdminSecret}
+            - {Name: ACCOUNTS_DB_APP_PASSWORD, ValueFrom: !ImportValue LeverageAccountsDBAppSecret}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref 'AWS::Region'
+              awslogs-stream-prefix: bootstrap
+  WebService:
+    Type: AWS::ECS::Service
+    DependsOn: [HostRule, EdgeToTasks]
+    Properties:
+      ServiceName: leverage-accounts-web
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref WebTask
+      DesiredCount: !Ref DesiredCount
+      LaunchType: FARGATE
+      PlatformVersion: '1.4.0'
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
+        DeploymentCircuitBreaker: {Enable: true, Rollback: true}
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          SecurityGroups: [!ImportValue LeverageAccountsTasksGroup]
+          Subnets: [subnet-02c915cda2678f80c, subnet-0d798df4179d633f7]
+      HealthCheckGracePeriodSeconds: 60
+      LoadBalancers: [{ContainerName: web, ContainerPort: 3000, TargetGroupArn: !Ref Target}]
+  WorkerService:
+    Type: AWS::ECS::Service
+    Properties:
+      ServiceName: leverage-accounts-worker
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref WorkerTask
+      DesiredCount: !Ref DesiredCount
+      LaunchType: FARGATE
+      PlatformVersion: '1.4.0'
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
+        DeploymentCircuitBreaker: {Enable: true, Rollback: true}
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          SecurityGroups: [!ImportValue LeverageAccountsTasksGroup]
+          Subnets: [subnet-02c915cda2678f80c, subnet-0d798df4179d633f7]
+Outputs:
+  Cluster: {Value: !Ref Cluster}
+  WebTask: {Value: !Ref WebTask}
+  BootstrapTask: {Value: !Ref BootstrapTask}
+  LoadBalancerHost: {Value: !GetAtt Edge.DNSName}
+  TargetGroup: {Value: !Ref Target}

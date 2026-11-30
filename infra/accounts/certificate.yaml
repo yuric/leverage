@@ -1,0 +1,12 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Regional certificate for the production Leverage account service.
+Resources:
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: accounts.ageoflever.com
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - {DomainName: accounts.ageoflever.com, HostedZoneId: Z05370861RWOS1TNTSYYZ}
+Outputs:
+  CertificateArn: {Value: !Ref Certificate, Export: {Name: LeverageAccountsCertificate}}

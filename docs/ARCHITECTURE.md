@@ -1331,3 +1331,4 @@ Recorded so far:
 - [0016. An overturned approval that changes nothing is an event](adr/0016-an-overturned-approval-that-changes-nothing-is-an-event.md)
 - [0019. Direct Mac releases on notarized disk images](adr/0019-mac-release-disk-images.md)
 - [0020. One hosted Leverage account for web and Mac](adr/0020-hosted-leverage-accounts.md)
+- [0021. Host the account service on AWS](adr/0021-host-the-account-service-on-aws.md)

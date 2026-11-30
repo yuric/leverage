@@ -1,0 +1,102 @@
+# Production Leverage accounts
+
+The canonical web host is `accounts.ageoflever.com`. The [deployment decision](../../docs/adr/0021-host-the-account-service-on-aws.md)
+covers hosting. The [service guide](../../accounts/README.md) lists HTTP routes
+and handling for verification, recovery, sessions and workspace grants.
+
+## Provisioning order
+
+Use the production account in us-east-1. Select the authorized AWS CLI
+profile explicitly and check `aws sts get-caller-identity` before deployment.
+The job and backup scripts require `AWS_PROFILE` and verify the account.
+The deployment operator needs AWS CLI v2, Docker with ARM64 build support,
+Bash and jq. Use change sets to review before executing. On an existing
+installation, inspect replacements before updating any stateful resource.
+
+| Stack | Template | Responsibility |
+| --- | --- | --- |
+| `leverage-accounts-iam-bootstrap` | [IAM bootstrap](iam-bootstrap.yaml) | An IAM administrator creates three dedicated roles and authorizes the bot to pass them to ECS tasks. |
+| `leverage-accounts-registry` | [Registry](registry.yaml) | Retained ECR image repository with scanning and immutable tags. |
+| `leverage-accounts-certificate` | [Certificate](certificate.yaml) | DNS validation for the account host in the authoritative public zone. |
+| `leverage-accounts-data` | [Data](data.yaml) | Private subnets, isolated routes, security groups, generated secrets and the protected RDS instance. |
+| `leverage-accounts-production` | [Service](service.yaml) | Web and worker services, database bootstrap task, HTTPS listener, host rule and conditional DNS alias. |
+
+1. Confirm `ageoflever.com` is an SES verified sender with successful DKIM and
+   production access in us-east-1. The permitted From address is
+   `accounts@ageoflever.com`.
+2. Have the IAM administrator review and execute the IAM bootstrap stack. The
+   execution roles load dedicated secrets. The web task receives its app DB
+   password and signing secret. The bootstrap task alone receives the database
+   administrator password. The mail worker task role permits SES sending from
+   the single configured address. The web task has no AWS application role.
+3. Provision the registry and certificate. Build the accounts Dockerfile for
+   `linux/arm64` from the reviewed commit, label it with the Git revision, and
+   tag it with the full commit SHA. Push to the dedicated ECR repository.
+   Record its immutable digest. Inspect scan findings for the ARM64 manifest.
+4. Confirm the two private CIDRs and existing public subnet IDs in the templates
+   are available in the designated VPC. Create the data stack with
+   `PostgresVersion` set to a supported 17.x minor release orderable for
+   `db.t4g.micro` with gp3 in this region. The initial release was prepared
+   against 17.12. Enable termination protection on this stack. Confirm the DB
+   has private addressing, encryption, 14-day automated backups and deletion
+   protection. The generated passwords stay in Secrets Manager.
+5. Create the service stack with the image digest, `DesiredCount=0`,
+   `Publish=false` and `EnableDownload=false`. ALB and tasks use existing public
+   subnets. The tasks' inbound port accepts the ALB security group. Public IPs
+   give tasks access to ECR, CloudWatch Logs, Secrets Manager and SES.
+6. From the repository root, run these release tasks in order.
+
+   ```sh
+   infra/accounts/run-job.sh bootstrap
+   infra/accounts/run-job.sh migrate
+   infra/accounts/run-job.sh check
+   ```
+
+7. Update the service stack to `DesiredCount=1`. Wait for both ECS services to
+   stabilize, inspect stopped reasons, verify one healthy web target, and test
+   the listener using the canonical host and its certificate before setting the
+   public alias. Obtain the load balancer hostname from the stack outputs.
+
+   ```sh
+   curl --connect-to "accounts.ageoflever.com:443:${load_balancer_host}:443" \
+     --fail --silent --show-error https://accounts.ageoflever.com/up >/dev/null
+   ```
+
+8. Update `Publish=true` and check the public HTTPS health response and the
+   signup and password reset forms. Have the release tester complete email
+   verification and password recovery. Check SES delivery and the worker
+   backlog. Keep `EnableDownload=false` until the signed installer and
+   download requirements are ready.
+9. For later releases, retain the old immutable image digest. Apply compatible
+   migrations before starting newer tasks and roll back the service to its
+   previous digest if health fails. A database change that is incompatible
+   with the previous version needs its own migration and rollback plan.
+
+## Backup and restore verification
+
+Run `infra/accounts/check-backup.sh` after RDS finishes initial backup
+processing. It checks encryption, private addressing, deletion protection,
+retention and a nonempty point-in-time restore window. A successful restore
+drill also demonstrates that backup data can be used.
+
+1. Record the original database endpoint, source identifier and restorable
+   timestamp. Choose a new restore identifier and create a dedicated temporary
+   security group accessible only from a temporary verification task in the
+   isolated network. Keep the serving tasks pointed to their original endpoint.
+2. Use RDS point-in-time restore to create the new instance inside the
+   production private database subnet group with that temporary group,
+   private addressing and encrypted storage. Use a timestamp returned by
+   the preflight. Match the source engine and choose a compatible instance class.
+3. Once the clone is available, run a dedicated read-only verification task
+   against the clone. Verify the latest applied Rails schema version and
+   expected record counts without printing personal account data. Do not
+   run the mail worker against a restored outbox during a drill.
+4. Record the restore point, observed recovery duration, source and clone IDs,
+   and the outcome. Retire only the temporary verification resources after the
+   authorized operator checks their identifiers. A production recovery needs
+   a separate cutover decision and coordination of secret versions, worker
+   restart and session revocation.
+
+RDS CA certificates in the image come from the
+[public us-east-1 RDS trust bundle](https://truststore.pki.rds.amazonaws.com/us-east-1/us-east-1-bundle.pem).
+Review the CA bundle and its validity before rotating the RDS server CA.

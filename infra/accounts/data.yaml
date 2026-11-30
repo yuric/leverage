@@ -1,0 +1,109 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Isolated database subnets, dedicated credentials and encrypted PostgreSQL for Leverage accounts.
+Parameters:
+  PostgresVersion:
+    Type: String
+    AllowedPattern: '17\.[0-9]+'
+    Description: Minor release verified orderable for PostgreSQL db.t4g.micro with gp3 in us-east-1.
+Resources:
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: vpc-08f3894fd2ed09418
+      AvailabilityZone: !Sub '${AWS::Region}a'
+      CidrBlock: 172.31.96.0/27
+      MapPublicIpOnLaunch: false
+      Tags: [{Key: Name, Value: leverage-accounts-db-a}]
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: vpc-08f3894fd2ed09418
+      AvailabilityZone: !Sub '${AWS::Region}b'
+      CidrBlock: 172.31.96.32/27
+      MapPublicIpOnLaunch: false
+      Tags: [{Key: Name, Value: leverage-accounts-db-b}]
+  PrivateRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: vpc-08f3894fd2ed09418
+      Tags: [{Key: Name, Value: leverage-accounts-db-isolated}]
+  RouteA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PrivateSubnetA, RouteTableId: !Ref PrivateRoutes}
+  RouteB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PrivateSubnetB, RouteTableId: !Ref PrivateRoutes}
+  Tasks:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Leverage accounts application tasks
+      VpcId: vpc-08f3894fd2ed09418
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: AWS service HTTPS}
+        - {IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 172.31.96.0/26, Description: Dedicated database subnets}
+  DatabaseGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Only Leverage accounts tasks may connect to PostgreSQL
+      VpcId: vpc-08f3894fd2ed09418
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref Tasks}
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 127.0.0.1/32, Description: Local only}
+  PrivateDatabaseNetwork:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Leverage accounts isolated subnets
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+  AdminSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: leverage-accounts-production/db-admin
+      GenerateSecretString: {PasswordLength: 48, ExcludePunctuation: true}
+  AppSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: leverage-accounts-production/db-app
+      GenerateSecretString: {PasswordLength: 48, ExcludePunctuation: true}
+  RailsSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: leverage-accounts-production/rails
+      GenerateSecretString: {PasswordLength: 128, ExcludePunctuation: true}
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    DependsOn: [RouteA, RouteB]
+    Properties:
+      DBInstanceIdentifier: leverage-accounts-production
+      Engine: postgres
+      EngineVersion: !Ref PostgresVersion
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: '20'
+      StorageType: gp3
+      StorageEncrypted: true
+      CopyTagsToSnapshot: true
+      AutoMinorVersionUpgrade: true
+      BackupRetentionPeriod: 14
+      DeleteAutomatedBackups: false
+      DeletionProtection: true
+      PubliclyAccessible: false
+      MultiAZ: false
+      DBName: leverage_accounts
+      MasterUsername: leverage_admin
+      MasterUserPassword: !Sub '{{resolve:secretsmanager:${AdminSecret}:SecretString}}'
+      DBSubnetGroupName: !Ref PrivateDatabaseNetwork
+      VPCSecurityGroups: [!Ref DatabaseGroup]
+Outputs:
+  DBHost: {Value: !GetAtt Database.Endpoint.Address, Export: {Name: LeverageAccountsDBHost}}
+  TasksSecurityGroup: {Value: !Ref Tasks, Export: {Name: LeverageAccountsTasksGroup}}
+  AdminSecretArn: {Value: !Ref AdminSecret, Export: {Name: LeverageAccountsDBAdminSecret}}
+  AppSecretArn: {Value: !Ref AppSecret, Export: {Name: LeverageAccountsDBAppSecret}}
+  RailsSecretArn: {Value: !Ref RailsSecret, Export: {Name: LeverageAccountsRailsSecret}}
