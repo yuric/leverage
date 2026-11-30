@@ -16,8 +16,11 @@ private final class CancelOnSave: SessionStoring {
 
 @MainActor
 @Suite("Hosted sign-in on the Mac", .serialized)
-struct HostedSignInTests {
+final class HostedSignInTests {
+    private var scope = UUID()
     private let host = "hosted-account-flow.test"
+    private var accountRequests: [StubURLProtocol.Recorded] { StubURLProtocol.requests(host: host, scope: scope) }
+    private var workspaceRequests: [StubURLProtocol.Recorded] { StubURLProtocol.requests(host: "127.0.0.1", scope: scope) }
     private let user = #"{"id":"5b9144b7-3c5f-4425-90e9-11bf3c65521a","email_address":"owner@example.invalid","email_verified":true}"#
     nonisolated private static let grant = "lwg_" + String(repeating: "w", count: 43)
     private var grantReply: StubURLProtocol.Answer {
@@ -35,8 +38,9 @@ struct HostedSignInTests {
         credentialStore: (any SessionStoring)? = nil, leaseStore: (any SessionStoring)? = nil,
         clock: (wall: Locked<Date>, elapsed: Locked<TimeInterval>)? = nil
     ) -> (AppModel, FakeAppRuntime) {
-        let session = StubURLProtocol.session(host: host, answers: replies)
-        _ = StubURLProtocol.session(host: "127.0.0.1") { request, body in
+        scope = UUID()
+        let session = StubURLProtocol.session(host: host, scope: scope, answers: replies)
+        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { request, body in
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/v1/owner/hosted_session")
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer \(Self.grant)")
@@ -61,7 +65,7 @@ struct HostedSignInTests {
             $0.systemHealth = { ShellFixtures.health() }
             $0.signOut = { key in .completed(.object([:]), key: key.value, command: .signOut) }
         }
-        let app = AppModel(runtime: runtime, makeOwnerAPI: { _, token in
+        let app = AppModel(runtime: runtime, makeOwnerAPI: { [owner] _, token in
             #expect(token == ShellFixtures.madeUpSessionToken)
             return owner
         }, hostedCheckInterval: interval, networkChanges: networkChanges)
@@ -89,7 +93,7 @@ struct HostedSignInTests {
         #expect(accountStore.token.value == nil)
         #expect(localStore.token.value == nil)
         #expect(owner.calls.map(\.operation) == [.signOutOwner])
-        let sent = StubURLProtocol.requests(host: host)
+        let sent = accountRequests
         #expect(sent.map(\.method) == ["POST", "POST", "DELETE"])
         #expect(sent.map { $0.url?.path } == ["/session", "/workspace_grants", "/session"])
         #expect(sent.map { $0.header("Authorization") } == [nil, "Bearer synthetic-account", "Bearer synthetic-account"])
@@ -115,7 +119,7 @@ struct HostedSignInTests {
         #expect(runtime.fakeHelper.starts.value.isEmpty)
         #expect(owner.calls.map(\.operation) == [.signOutOwner])
         #expect(localStore.token.value != nil)
-        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["POST", "POST", "DELETE"])
+        #expect(accountRequests.map(\.method) == ["POST", "POST", "DELETE"])
 
         accountStore.failure.value = nil
         let (next, _) = model([.failure(.notConnectedToInternet)])
@@ -147,7 +151,7 @@ struct HostedSignInTests {
         #expect(runtime.fakeHelper.starts.value.isEmpty)
         #expect(owner.calls.map(\.operation) == [.signOutOwner])
         #expect(localStore.token.value == nil)
-        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["POST", "POST", "DELETE"])
+        #expect(accountRequests.map(\.method) == ["POST", "POST", "DELETE"])
     }
 
     @Test("relaunch validates the hosted session, restores the workspace, and locks when the account is disabled")
@@ -162,7 +166,7 @@ struct HostedSignInTests {
         #expect(await ShellFixtures.eventually { app.phase == .signIn })
         #expect(app.signIn?.failure == .hostedRejected)
         #expect(accountStore.token.value == nil)
-        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET", "POST", "GET"])
+        #expect(accountRequests.map(\.method) == ["GET", "POST", "GET"])
         #expect(await ShellFixtures.eventually { owner.calls.map(\.operation) == [.signOutOwner] })
     }
 
@@ -186,9 +190,9 @@ struct HostedSignInTests {
         network.continuation.yield(true)
         #expect(await ShellFixtures.eventually { second.offlineDeadline == nil })
         #expect(second.screens === board)
-        let exchange = try #require(StubURLProtocol.requests(host: "127.0.0.1").last)
+        let exchange = try #require(workspaceRequests.last)
         #expect(exchange.header("X-Leverage-Owner-Session") == ShellFixtures.madeUpSessionToken)
-        #expect(StubURLProtocol.requests(host: host).allSatisfy { $0.header("X-Leverage-Owner-Session") == nil })
+        #expect(accountRequests.allSatisfy { $0.header("X-Leverage-Owner-Session") == nil })
         network.continuation.finish()
         await second.prepareToQuit()
     }
@@ -212,7 +216,7 @@ struct HostedSignInTests {
         let (again, _) = model([.failure(.notConnectedToInternet)])
         await again.launch()
         #expect(again.phase == .signIn)
-        #expect(StubURLProtocol.requests(host: host).isEmpty)
+        #expect(accountRequests.isEmpty)
         #expect(localStore.token.value == nil)
     }
 
@@ -233,11 +237,11 @@ struct HostedSignInTests {
     @Test("losing the workspace reply obtains a fresh grant and a fresh idempotency key")
     func lostExchangeReply() async throws {
         let secondGrant = "lwg_" + String(repeating: "z", count: 43)
-        let session = StubURLProtocol.session(host: host, answers: [
+        let session = StubURLProtocol.session(host: host, scope: scope, answers: [
             grantReply, .init(status: 201, json: #"{"grant":"\#(secondGrant)"}"#),
         ])
         let count = Locked(0)
-        _ = StubURLProtocol.session(host: "127.0.0.1") { request, _ in
+        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { request, _ in
             if count.update({ $0 += 1; return $0 }) == 1 { return .failure(.networkConnectionLost) }
             let key = request.value(forHTTPHeaderField: "Idempotency-Key") ?? ""
             return .init(status: 200, body: try! LeverageJSON.encoder().encode(
@@ -245,9 +249,9 @@ struct HostedSignInTests {
         }
         let client = HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(host)/session")!)
         #expect(try await client.exchange("synthetic-account", at: ShellFixtures.apiURL).sessionToken == ShellFixtures.madeUpSessionToken)
-        let remote = StubURLProtocol.requests(host: host)
+        let remote = accountRequests
         #expect(remote.map { $0.url?.path } == ["/workspace_grants", "/workspace_grants"])
-        let local = StubURLProtocol.requests(host: "127.0.0.1")
+        let local = workspaceRequests
         #expect(local.map { $0.header("Authorization") } == ["Bearer \(Self.grant)", "Bearer \(secondGrant)"])
         #expect(Set(local.compactMap { $0.header("Idempotency-Key") }).count == 2)
     }
@@ -271,7 +275,7 @@ struct HostedSignInTests {
             .init(status: 200, json: #"{"user":\#(user)}"#), grantReply,
         ])
         let attempts = Locked(0)
-        _ = StubURLProtocol.session(host: "127.0.0.1") { request, _ in
+        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { request, _ in
             if attempts.update({ $0 += 1; return $0 }) <= 2 {
                 return .init(status: 422,
                     json: #"{"error":{"code":"local_password_required","message":"Enter this Mac's earlier password."}}"#)
@@ -290,8 +294,8 @@ struct HostedSignInTests {
         #expect(form.password.isEmpty)
         #expect(accountStore.token.value == "synthetic-account")
         #expect(runtime.fakeHelper.starts.value.isEmpty)
-        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["POST", "POST"])
-        #expect(StubURLProtocol.requests(host: "127.0.0.1").first?.body == nil)
+        #expect(accountRequests.map(\.method) == ["POST", "POST"])
+        #expect(workspaceRequests.first?.body == nil)
 
         form.localPassword = "wrong-synthetic-proof"
         await form.submit()
@@ -301,12 +305,12 @@ struct HostedSignInTests {
         form.localPassword = "correct-synthetic-proof"
         await form.submit()
         #expect(app.phase == .ready)
-        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["POST", "POST", "GET", "POST", "GET", "POST"])
-        let proofs = try StubURLProtocol.requests(host: "127.0.0.1").dropFirst().map {
+        #expect(accountRequests.map(\.method) == ["POST", "POST", "GET", "POST", "GET", "POST"])
+        let proofs = try workspaceRequests.dropFirst().map {
             try JSONDecoder().decode([String: String].self, from: #require($0.body))
         }
         #expect(proofs == [["local_password": "wrong-synthetic-proof"], ["local_password": "correct-synthetic-proof"]])
-        #expect(StubURLProtocol.requests(host: host).allSatisfy { request in
+        #expect(accountRequests.allSatisfy { request in
             request.body.map { !String(decoding: $0, as: UTF8.self).contains("synthetic-proof") } ?? true
         })
         await app.prepareToQuit()
@@ -318,7 +322,7 @@ struct HostedSignInTests {
             .init(status: 201, json: #"{"token":"synthetic-account","user":\#(user)}"#), grantReply,
             .init(status: 200, json: #"{"user":\#(user)}"#), grantReply,
         ])
-        _ = StubURLProtocol.session(host: "127.0.0.1", answers: [
+        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope, answers: [
             .init(status: 422, json: #"{"error":{"code":"local_password_required","message":"Enter this Mac's earlier password."}}"#),
             .init(status: 429, json: #"{"error":{"code":"local_password_rate_limited","message":"Wait and try again."}}"#,
                 headers: ["Retry-After": "120"]),
@@ -351,7 +355,7 @@ struct HostedSignInTests {
         await app.launch()
         #expect(app.phase == .ready)
         #expect(accountStore.token.value == "synthetic-account")
-        let exchange = try #require(StubURLProtocol.requests(host: "127.0.0.1").first)
+        let exchange = try #require(workspaceRequests.first)
         #expect(exchange.header("X-Leverage-Owner-Session") == nil)
         await app.prepareToQuit()
     }
@@ -391,13 +395,33 @@ struct HostedSignInTests {
         #expect(app.screens === board)
         #expect(runtime.fakeHelper.stopCount.value == 0)
         #expect(accountStore.token.value == "synthetic-account")
-        #expect(StubURLProtocol.requests(host: "127.0.0.1").map { $0.url?.path } == ["/v1/owner/hosted_session"])
+        #expect(workspaceRequests.map { $0.url?.path } == ["/v1/owner/hosted_session"])
 
         clock.elapsed.value = 604_801
         #expect(await ShellFixtures.eventually { app.phase == .signIn })
         #expect(await ShellFixtures.eventually { runtime.fakeHelper.stopCount.value == 1 })
         #expect(accountStore.token.value == "synthetic-account")
         await app.prepareToQuit()
+    }
+
+    @Test("a late request from the previous launch uses that launch's account and workspace responses")
+    func requestsStayWithTheirLaunch() async throws {
+        accountStore.token.value = "synthetic-account"
+        let login = StubURLProtocol.Answer(status: 200, json: #"{"user":\#(user)}"#)
+        let (previous, _) = model([login, grantReply], localStatus: 403)
+        let (current, _) = model([login, grantReply])
+
+        await previous.launch()
+        #expect(previous.signIn?.failure == .wrongOwner)
+        #expect(accountRequests.isEmpty)
+        #expect(workspaceRequests.isEmpty)
+        await previous.prepareToQuit()
+
+        await current.launch()
+        #expect(current.isSignedIn)
+        #expect(accountRequests.map(\.method) == ["GET", "POST"])
+        #expect(workspaceRequests.count == 1)
+        await current.prepareToQuit()
     }
 
     @Test("an offline relaunch after a rollback can sign out the hosted and workspace sessions")
@@ -407,19 +431,20 @@ struct HostedSignInTests {
         let clock = (wall: Locked(start), elapsed: Locked(0.0))
         let (first, _) = model([.init(status: 200, json: #"{"user":\#(user)}"#), grantReply], clock: clock)
         await first.launch()
+        try #require(first.isSignedIn)
         await first.prepareToQuit()
         clock.wall.value = start.addingTimeInterval(-3600)
         let (next, _) = model([.failure(.notConnectedToInternet), .init(status: 204, json: "")], clock: clock)
         await next.launch()
         #expect(next.isSignedIn && next.canSignOut)
         #expect(accountStore.token.value == "synthetic-account")
-        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET"])
+        #expect(accountRequests.map(\.method) == ["GET"])
         await next.signOut()
         #expect(!next.isSignedIn && !next.canSignOut)
         #expect(localStore.token.value == nil)
         #expect(accountStore.token.value == nil)
         #expect(owner.calls.filter { $0.operation == .signOutOwner }.count == 1)
-        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET", "DELETE"])
+        #expect(accountRequests.map(\.method) == ["GET", "DELETE"])
     }
 
     @Test("sign-out clears the hosted session after a forward clock step expires offline access")
@@ -444,7 +469,7 @@ struct HostedSignInTests {
         #expect(accountStore.token.value == nil)
         #expect(localStore.token.value == nil)
         #expect(next.phase == .signIn)
-        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET", "DELETE"])
+        #expect(accountRequests.map(\.method) == ["GET", "DELETE"])
         await next.prepareToQuit()
     }
 
@@ -466,8 +491,8 @@ struct HostedSignInTests {
         #expect(next.isSignedIn)
         #expect(next.offlineDeadline == nil)
         #expect(owner.calls.allSatisfy { $0.operation != .signOutOwner })
-        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET", "POST"])
-        let exchange = try #require(StubURLProtocol.requests(host: "127.0.0.1").first)
+        #expect(accountRequests.map(\.method) == ["GET", "POST"])
+        let exchange = try #require(workspaceRequests.first)
         #expect(exchange.header("X-Leverage-Owner-Session") == ShellFixtures.madeUpSessionToken)
         let renewed = try JSONDecoder().decode(HostedWorkspaceLease.self, from: Data(#require(localStore.token.value).utf8))
         let account = try #require(runtime.hostedAccount)
@@ -490,7 +515,7 @@ struct HostedSignInTests {
         clock.wall.value = start.addingTimeInterval(60)
         clock.elapsed.value = 604_801
         let (next, _) = model(replies, clock: clock)
-        _ = StubURLProtocol.session(host: "127.0.0.1") { request, _ in
+        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { request, _ in
             guard request.value(forHTTPHeaderField: "X-Leverage-Owner-Session") == nil else {
                 return .init(status: 401, json: "{}")
             }
@@ -504,8 +529,8 @@ struct HostedSignInTests {
         #expect(next.offlineDeadline == nil)
         #expect(accountStore.token.value == "synthetic-account")
         #expect(owner.calls.map(\.operation) == [.signOutOwner])
-        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET", "POST"])
-        let exchange = try #require(StubURLProtocol.requests(host: "127.0.0.1").first)
+        #expect(accountRequests.map(\.method) == ["GET", "POST"])
+        let exchange = try #require(workspaceRequests.first)
         #expect(exchange.header("X-Leverage-Owner-Session") == nil)
         await next.prepareToQuit()
     }
@@ -516,7 +541,7 @@ struct HostedSignInTests {
         let clock = (wall: Locked(Date()), elapsed: Locked(0.0))
         let replies: [StubURLProtocol.Answer] = [.init(status: 200, json: #"{"user":\#(user)}"#), grantReply]
         let (app, _) = model(replies, clock: clock)
-        _ = StubURLProtocol.session(host: "127.0.0.1") { request, _ in
+        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { request, _ in
             let key = request.value(forHTTPHeaderField: "Idempotency-Key") ?? ""
             // The device API's wall clock is eight days behind the Mac's.
             let expiry = clock.wall.value.addingTimeInterval(-86_400)
@@ -541,7 +566,7 @@ struct HostedSignInTests {
 
         let secondGrant = "lwg_" + String(repeating: "x", count: 43)
         let (next, _) = model(replies + [.init(status: 201, json: #"{"grant":"\#(secondGrant)"}"#)], clock: clock)
-        _ = StubURLProtocol.session(host: "127.0.0.1") { request, _ in
+        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { request, _ in
             if request.value(forHTTPHeaderField: "X-Leverage-Owner-Session") != nil {
                 let code = knownExpired ? "device_session_expired" : "unauthenticated"
                 return .init(status: 401, json: #"{"error":{"code":"\#(code)","message":"Sign in again."}}"#)
@@ -556,8 +581,8 @@ struct HostedSignInTests {
 
         #expect(next.isSignedIn == knownExpired)
         #expect(accountStore.token.value == "synthetic-account")
-        #expect(StubURLProtocol.requests(host: host).map(\.method) == ["GET", "POST", "POST"])
-        let exchanges = StubURLProtocol.requests(host: "127.0.0.1")
+        #expect(accountRequests.map(\.method) == ["GET", "POST", "POST"])
+        let exchanges = workspaceRequests
         #expect(exchanges.map { $0.header("Authorization") } == ["Bearer \(Self.grant)", "Bearer \(secondGrant)"])
         let oldBearer = ShellFixtures.madeUpSessionToken
         #expect(exchanges.map { $0.header("X-Leverage-Owner-Session") } == [oldBearer, knownExpired ? nil : oldBearer])
