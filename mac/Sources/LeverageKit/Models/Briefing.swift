@@ -125,11 +125,14 @@ public struct Briefing: Codable, Equatable, Sendable {
     public let answers: [AnsweredQuestion]
     /// Questions asked by the reference runner during the current builder lease.
     public let builderQuestions: [String: UUID]
+    /// The task's comments, oldest first. They do not change the briefing hash.
+    public let comments: [TaskComment]
 
     public init(
         hash: String, versions: BriefingVersions, rules: [BriefingRule] = [], brief: [BriefEntry] = [],
         roleFile: String?, contract: BriefingContract, answers: [AnsweredQuestion] = [], workRules: [String]? = nil,
-        builderQuestions: [String: UUID] = [:]
+        builderQuestions: [String: UUID] = [:],
+        comments: [TaskComment] = []
     ) {
         self.hash = hash
         self.versions = versions
@@ -140,10 +143,11 @@ public struct Briefing: Codable, Equatable, Sendable {
         self.contract = contract
         self.answers = answers
         self.builderQuestions = builderQuestions
+        self.comments = comments
     }
 
     enum CodingKeys: String, CodingKey {
-        case hash, versions, rules, brief, contract, answers
+        case hash, versions, rules, brief, contract, answers, comments
         case roleFile = "role_file"
         case workRules = "work_rules"
         case builderQuestions = "builder_questions"
@@ -160,6 +164,7 @@ public struct Briefing: Codable, Equatable, Sendable {
         contract = try container.decode(BriefingContract.self, forKey: .contract)
         answers = try container.decode([AnsweredQuestion].self, forKey: .answers)
         builderQuestions = try container.decodeIfPresent([String: UUID].self, forKey: .builderQuestions) ?? [:]
+        comments = try container.decodeIfPresent([TaskComment].self, forKey: .comments) ?? []
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -175,6 +180,7 @@ public struct Briefing: Codable, Equatable, Sendable {
         if !builderQuestions.isEmpty {
             try container.encode(builderQuestions.mapValues(\.contractString), forKey: .builderQuestions)
         }
+        try container.encode(comments, forKey: .comments)
     }
 }
 

@@ -60,6 +60,7 @@ enum ContractDocument {
 
     // Milestone 5 (Questions and approvals).
     static let questionsAndApprovals: [String] = [
+        "add_comment", "add_task_comment",
         "ask_question", "get_question", "request_access", "report_cost",
         "start_action", "report_action_done", "list_decisions", "list_projects",
         "create_project", "edit_brief", "pause_project", "resume_project",
@@ -148,6 +149,7 @@ struct ContractExamplesTests {
         "HeartbeatTaskCompleted": decodes(CommandOutcome<HeartbeatResult>.self),
         "HeartbeatReviewCompleted": decodes(CommandOutcome<HeartbeatResult>.self),
         "AddTaskCompleted": decodes(CommandOutcome<TaskCreatedResult>.self),
+        "AddCommentCompleted": decodes(CommandOutcome<AddCommentResult>.self),
         "AgentTaskCreatedCompleted": decodes(CommandOutcome<AgentTaskCreated>.self),
         "ReportedModelCompleted": decodes(CommandOutcome<ReportedModel>.self),
         "AddCredentialCompleted": decodes(CommandOutcome<AddCredentialResult>.self),
@@ -185,7 +187,7 @@ struct ContractExamplesTests {
 
     @Test("every served operation is in the registry and the interface schema")
     func servedOperationsExist() {
-        #expect(ContractDocument.served.count == 111)
+        #expect(ContractDocument.served.count == 113)
         #expect(ContractDocument.handoff.first == "report_limit")
         #expect(ContractDocument.handoff.last == "change_seat")
         #expect(ContractDocument.ruleChecks.first == "claim_next_job")

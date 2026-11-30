@@ -1,0 +1,57 @@
+module Leverage
+  module Transitions
+    module Entries
+      class AddComment < Entry
+        def load(ctx)
+          @task = Task.find_by(id: ctx.request.params["id"], workspace_id: ctx.workspace.id) ||
+            raise(NotFound, "No such task")
+          @text = ctx.request.params.fetch("text").gsub(/\A[[:space:]]+|[[:space:]]+\z/, "")
+          raise Invalid, "Enter comment text between 1 and 4000 characters." unless (1..4000).cover?(@text.length) && !@text.include?("\0")
+
+          return unless ctx.request.caller_kind == "seat"
+
+          @seat = Seat.find_by(id: ctx.request.caller_id, workspace_id: ctx.workspace.id) ||
+            raise(NotFound, "No such seat")
+          @review = Review.find_by(workspace_id: ctx.workspace.id, task_id: @task.id, round: @task.round) if @task.state == "in_review"
+        end
+
+        def refusals(ctx)
+          guard = @task.content_deleted_at.nil? ? "task_content_retained" : "task_content_deleted"
+          codes = [ state_refusal(nil, [ guard ]) ].compact
+          return codes unless @seat
+
+          codes + worker_refusals(ctx.at)
+        end
+
+        def perform(ctx)
+          comment = Comment.create!(workspace_id: ctx.workspace.id, task_id: @task.id, author_kind: ctx.actor.first,
+            author_seat_id: @seat&.id, text: @text, created_at: ctx.at)
+          ctx.emit("comment.added", task: @task, subject: comment, payload: { task_id: @task.id, author_seat_id: @seat&.id })
+          @result = { "comment_id" => comment.id }
+        end
+
+        private
+
+        def worker_refusals(at)
+          if @review
+            codes = Eligibility.review_refusals(@review, @seat)
+            codes << "not_holder" if codes.empty? && !Leases.live?(@review, at)
+          else
+            codes = Eligibility.task_refusals(@task, @seat)
+            codes << "not_holder" if codes.empty? && !live_task_hold?(at)
+          end
+          codes
+        end
+
+        def live_task_hold?(at)
+          if @task.state == "ready"
+            claim = PendingTransitions.of(@task)
+            claim && claim.command == "claim" && claim.requester_kind == "seat" && claim.requester_id == @seat.id
+          else
+            %w[working finishing].include?(@task.state) && Leases.live?(@task, at)
+          end
+        end
+      end
+    end
+  end
+end

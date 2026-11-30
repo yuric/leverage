@@ -321,6 +321,11 @@ extension OwnerClient {
         try await transport.command(.deleteTaskContent, path: ["id": taskID.contractString], key: key)
     }
 
+    public func addComment(taskID: UUID, _ request: AddCommentRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<AddCommentResult> {
+        try await transport.command(.addTaskComment, path: ["id": taskID.contractString], body: request, key: key)
+    }
+
     public func answerQuestion(questionID: UUID, _ request: AnswerQuestionRequest, key: IdempotencyKey) async throws
         -> PlainOutcome {
         try await transport.command(

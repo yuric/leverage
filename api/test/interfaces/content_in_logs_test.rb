@@ -56,6 +56,10 @@ class ContentInLogsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "comment text that looks like an ID is still filtered" do
+    assert_equal({ "id" => ID, "text" => "[FILTERED]" }, filter.filter({ "id" => ID, "text" => ID }))
+  end
+
   test "the request log of a task's add and its contract holds none of its text" do
     scenario = Scenario.new
     headers = { "Authorization" => "Bearer #{scenario.owner_token}", "Content-Type" => "application/json" }

@@ -146,12 +146,11 @@ struct TaskPageBody: View {
                 if model.showsContractForm { contractForm } else { contract }
                 criteria
                 if !model.actions.isEmpty { ActionsSection(rows: model.actions) }
-                if !model.questions.isEmpty { QuestionsSection(rows: model.questions) }
                 if !model.checks.isEmpty { RuleChecklist(model: model) }
                 work
             }
             if let timing = model.timing { TimingSection(timing: timing) }
-            log
+            history
         }
     }
 
@@ -356,8 +355,25 @@ struct TaskPageBody: View {
         }
     }
 
+    private var history: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker(TaskPageCopy.history.text, selection: $model.selectedHistory) {
+                Text(TaskPageCopy.comments.text).tag(TaskPageModel.History.comments)
+                Text(TaskPageCopy.activity.text).tag(TaskPageModel.History.activity)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 240)
+
+            switch model.selectedHistory {
+            case .comments: TaskCommentsSection(model: model)
+            case .activity: log
+            }
+        }
+    }
+
     private var log: some View {
-        section(.sectionLog) {
+        Group {
             if model.log.isEmpty {
                 Text(TaskPageCopy.emptyLog.text)
                     .font(.system(size: Tokens.FontSize.body))

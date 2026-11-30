@@ -14,7 +14,8 @@ module Leverage
   # order: only a change to a part of this task's briefing changes it, so
   # saving, switching or removing a rule in it does, and nothing else
   # about rules does. General work instructions, the work reference,
-  # review notes, answered questions and the builder's question ids are outside it.
+  # review notes, answered questions, the builder's question ids and task
+  # comments are outside it.
   #
   # The answer's rules carry each rule's version id, key, name and text: a
   # model rule's instruction, or an app rule's sentence (Rules::Sentences,
@@ -67,7 +68,8 @@ module Leverage
         "role_file" => role_file,
         **(work_rules ? { "work_rules" => work_rules } : {}),
         "contract" => contract(task),
-        "answers" => answers(task)
+        "answers" => answers(task),
+        "comments" => Comments.for_task(task)
       }
     end
 

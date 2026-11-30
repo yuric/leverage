@@ -44,10 +44,14 @@ struct TaskPageQuestionsApprovalsTests {
             id: UUID(), taskID: taskID, askingSeatID: agentID, text: "Which heading?",
             assumption: "", blocking: true, outcome: .open)
         let (model, _) = await loaded(page(.working, questions: [answered, fromSeat, waiting]))
-        #expect(model.questions.map(\.question) == ["Which preview?", "Which folder?", "Which heading?"])
-        #expect(model.questions.map(\.askedBy) == ["Example agent", "Example agent", "Example agent"])
-        #expect(model.questions.map(\.answer) == ["Use the second", "The preview folder", nil])
-        #expect(model.questions.map(\.answerBy) == ["You", "Example agent", nil])
+        #expect(model.thread.map(\.id) == [
+            .question(answered.id), .answer(answered.id), .question(fromSeat.id), .answer(fromSeat.id), .question(waiting.id)
+        ])
+        #expect(model.thread.map(\.text) == [
+            "Which preview?", "Use the second", "Which folder?", "The preview folder", "Which heading?"
+        ])
+        #expect(model.thread.map(\.author) == ["Example agent", "You", "Example agent", "Example agent", "Example agent"])
+        #expect(model.thread.map(\.questionText) == [nil, "Which preview?", nil, "Which folder?", nil])
     }
 
     @Test("What goes out is listed in contract order, with the state and the approver")

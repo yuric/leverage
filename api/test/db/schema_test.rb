@@ -64,7 +64,7 @@ class SchemaTest < ActiveSupport::TestCase
   # plan HB-4).
   test "the database has exactly the tables of the Data model and the three the plan adds" do
     assert_equal ExpectedSchema::TABLES.keys.sort, public_tables.sort
-    assert_equal 30, ExpectedSchema::TABLES.size
+    assert_equal 31, ExpectedSchema::TABLES.size
   end
 
   ExpectedSchema::TABLES.each do |table, expected|

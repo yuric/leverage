@@ -67,6 +67,9 @@ public protocol AgentAPI: Sendable {
 
     // Questions, access, cost and outward actions.
 
+    /// `add_comment`.
+    func addComment(taskID: UUID, _ request: AddCommentRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<AddCommentResult>
     /// `ask_question`.
     func askQuestion(taskID: UUID, _ request: AskQuestionRequest, key: IdempotencyKey) async throws
         -> CommandOutcome<AskQuestionResult>
@@ -84,6 +87,11 @@ public protocol AgentAPI: Sendable {
 }
 
 extension AgentAPI {
+    public func addComment(taskID: UUID, _ request: AddCommentRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<AddCommentResult> {
+        throw LeverageClientError.unsupportedOperation(.addComment)
+    }
+
     public func join() async throws -> JoinInstructions {
         try await join(connection: .http)
     }

@@ -40,6 +40,7 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case reportJobSignedOut = "report_job_signed_out"
     case cancel
     case askQuestion = "ask_question"
+    case addComment = "add_comment"
     case requestAccess = "request_access"
     case answerQuestion = "answer_question"
     case overturnAnswer = "overturn_answer"
@@ -144,6 +145,7 @@ public enum EventType: String, Codable, CaseIterable, Sendable {
     case questionAsked = "question.asked"
     case questionAnswered = "question.answered"
     case questionOverturned = "question.overturned"
+    case commentAdded = "comment.added"
     case actionRequested = "action.requested"
     case actionApproved = "action.approved"
     case actionLeaseGranted = "action.lease_granted"
@@ -439,6 +441,12 @@ public enum OutcomeKind: String, Codable, CaseIterable, Sendable {
     case refused
 }
 
+/// registry.json `lists.comment_author_kinds`.
+public enum CommentAuthorKind: String, Codable, CaseIterable, Sendable {
+    case owner
+    case seat
+}
+
 /// registry.json `lists.credential_kinds`.
 public enum CredentialKind: String, Codable, CaseIterable, Sendable {
     case login
@@ -468,6 +476,7 @@ public enum CriterionState: String, Codable, CaseIterable, Sendable {
 public enum EventSubjectKind: String, Codable, CaseIterable, Sendable {
     case criterion
     case question
+    case comment
     case ruleCheck = "rule_check"
     case review
     case job
@@ -580,6 +589,7 @@ public enum OperationCaller: String, Codable, CaseIterable, Sendable {
     case builder
     case holder
     case reviewer
+    case worker
     case jobClaimer = "job_claimer"
     case jobHolder = "job_holder"
     case creator
@@ -817,6 +827,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case heartbeatTask = "heartbeat_task"
     case startCriterion = "start_criterion"
     case passCriterion = "pass_criterion"
+    case addComment = "add_comment"
     case askQuestion = "ask_question"
     case getQuestion = "get_question"
     case requestAccess = "request_access"
@@ -869,6 +880,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case offerTaskAgain = "offer_task_again"
     case grantAccess = "grant_access"
     case deleteTaskContent = "delete_task_content"
+    case addTaskComment = "add_task_comment"
     case answerQuestion = "answer_question"
     case overturnAnswer = "overturn_answer"
     case approveAction = "approve_action"
@@ -932,6 +944,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .heartbeatTask: return (.post, "/v1/tasks/{id}/heartbeat", .holder, .agent)
         case .startCriterion: return (.post, "/v1/tasks/{id}/criteria/{cid}/start", .builder, .agent)
         case .passCriterion: return (.post, "/v1/tasks/{id}/criteria/{cid}/pass", .builder, .agent)
+        case .addComment: return (.post, "/v1/tasks/{id}/comments", .worker, .agent)
         case .askQuestion: return (.post, "/v1/tasks/{id}/questions", .holder, .agent)
         case .getQuestion: return (.get, "/v1/tasks/{id}/questions/{qid}", .holder, .agent)
         case .requestAccess: return (.post, "/v1/tasks/{id}/access", .holder, .agent)
@@ -984,6 +997,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .offerTaskAgain: return (.post, "/v1/owner/tasks/{id}/offer-again", .owner, .owner)
         case .grantAccess: return (.post, "/v1/owner/tasks/{id}/grant-access", .owner, .owner)
         case .deleteTaskContent: return (.post, "/v1/owner/tasks/{id}/delete-content", .owner, .owner)
+        case .addTaskComment: return (.post, "/v1/owner/tasks/{id}/comments", .owner, .owner)
         case .answerQuestion: return (.post, "/v1/owner/questions/{id}/answer", .owner, .owner)
         case .overturnAnswer: return (.post, "/v1/owner/questions/{id}/overturn", .owner, .owner)
         case .approveAction: return (.post, "/v1/owner/actions/{id}/approve", .owner, .owner)

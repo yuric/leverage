@@ -101,6 +101,7 @@ SEAT_CALLERS = {
     "Builder": "builder",
     "Holder": "holder",
     "Reviewer": "reviewer",
+    "Holder or reviewer": "worker",
     "Orchestrator, planner": "job_claimer",
     "Job holder": "job_holder",
     "Creator": "creator",

@@ -254,7 +254,7 @@ module Leverage
       result = if row&.command == "add_task" && outcome.completed?
         { "task_id" => pending.task_id, "state" => Task.find(pending.task_id).state }
       else
-        outcome.result
+        Idempotency.receipt_result(row&.command, outcome.result)
       end
       row&.update!(outcome: outcome.outcome.to_s, result: result, refusal: Idempotency.stored_refusal(outcome.refusal),
         notify: true, read_at: nil)

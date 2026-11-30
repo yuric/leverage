@@ -10,6 +10,7 @@ module V1
       def release = run("release_task", "release", ids: [ :id ])
       def access = run("request_access", "request_access", ids: [ :id ])
       def cost = run("report_cost", "report_cost", ids: [ :id ])
+      def add_comment = run("add_comment", "add_comment", ids: [ :id ])
 
       # GET /v1/tasks/{id}/briefing: the briefing the holder reads, the work
       # reference, and the notes of the task's failed reviews (Q-9), which

@@ -1,7 +1,7 @@
 require "test_helper"
 
 # Test 3 (PRD L836) for the task loop (milestone 2 plan WP3): for each of the
-# seventeen commands of Transitions::Table::TASK_LOOP and every task state,
+# commands of Transitions::Table::TASK_LOOP and every task state,
 # the state_machine.json row's move and events, or invalid_state. The cases
 # come from StateTableCases, so nothing here retypes the table.
 #
@@ -59,7 +59,11 @@ class StateTableTest < ActiveSupport::TestCase
   def assert_row(kase)
     caller, params, task = prepare(kase.command, kase.from, valid: true, guard: kase.guard)
     outcome = apply(kase.command, caller, params)
-    assert outcome.completed?, "#{kase.name}: #{outcome.refusal&.code}"
+    if kase.refusal
+      assert_equal kase.refusal, outcome.refusal&.code, kase.name
+    else
+      assert outcome.completed?, "#{kase.name}: #{outcome.refusal&.code}"
+    end
 
     types = Event.where(command_id: @key).order(:seq).pluck(:type)
     first = CANCELLED_FIRST.fetch([ kase.command, kase.from ], [])
@@ -129,6 +133,10 @@ class StateTableTest < ActiveSupport::TestCase
     when "add_task" then [ @owner, add_task_params(guard.include?("adds_to_ideas") ? "ideas" : "backlog"), nil ]
     when "complete_contract" then [ @owner, contract_params(task_in(from)), task_in(from) ]
     when "cancel" then [ @owner, { "id" => task_in(from).id }, task_in(from) ]
+    when "add_comment"
+      task = task_in("cancelled")
+      apply("delete_content", @owner, "task_id" => task.id) if guard.include?("task_content_deleted")
+      [ @owner, { "id" => task.id, "text" => "A made-up comment." }, task ]
     when "allow_another_round"
       task = task_in("working")
       hold_for_rounds(task) if valid
