@@ -21,7 +21,8 @@ module Leverage
           raise NotFound, "The owner's sign-in already exists" if User.exists?
 
           @email_address = ctx.request.params.fetch("email_address")
-          @password = ctx.request.params.fetch("password")
+          @hosted_account_id = ctx.request.params["hosted_account_id"]
+          @password = @hosted_account_id ? SecureRandom.urlsafe_base64(32) : ctx.request.params.fetch("password")
           return if @password.length >= MINIMUM_PASSWORD_LENGTH
 
           raise Invalid, "The password must have at least #{MINIMUM_PASSWORD_LENGTH} characters"
@@ -34,7 +35,7 @@ module Leverage
         def perform(ctx)
           workspace = Workspace.create!(created_at: ctx.at, updated_at: ctx.at)
           ctx.use_workspace(workspace)
-          user = User.create!(workspace_id: workspace.id, email_address: @email_address, password: @password,
+          user = User.create!(workspace_id: workspace.id, email_address: @email_address, hosted_account_id: @hosted_account_id, password: @password,
             created_at: ctx.at, updated_at: ctx.at)
           ctx.caller_id = user.id
           RuleRecords.install_shipped(ctx)

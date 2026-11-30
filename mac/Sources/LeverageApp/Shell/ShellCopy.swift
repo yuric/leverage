@@ -34,6 +34,7 @@ enum ShellCopy: OwnerFacingCopy {
     case refusalNotEligible, refusalAddTaskLimit
 
     // One sentence for each transport error.
+    case transportAccountMismatch, transportServiceUnavailable
     case transportMalformed, transportUnauthenticated, transportNotFound, transportKeyReused, transportInvalid
 
     // Anything else.
@@ -115,6 +116,8 @@ enum ShellCopy: OwnerFacingCopy {
         case .refusalAddTaskLimit: "The agent reached a limit on adding tasks."
         case .refusalNotEligible: "That agent can't take this task."
 
+        case .transportAccountMismatch: SignInCopy.wrongOwner.text
+        case .transportServiceUnavailable: SignInCopy.accountsUnavailable.text
         case .transportMalformed: "That request was not understood. Try again."
         case .transportUnauthenticated: "Your sign-in ended. Sign in again."
         case .transportNotFound: "That is no longer there."
@@ -150,6 +153,8 @@ enum ShellCopy: OwnerFacingCopy {
     /// The sentence for a transport error's code.
     static func transport(_ code: TransportErrorCode) -> ShellCopy {
         switch code {
+        case .accountMismatch: .transportAccountMismatch
+        case .serviceUnavailable: .transportServiceUnavailable
         case .malformed: .transportMalformed
         case .unauthenticated: .transportUnauthenticated
         case .notFound: .transportNotFound

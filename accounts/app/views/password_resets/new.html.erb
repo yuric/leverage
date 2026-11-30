@@ -1,0 +1,7 @@
+<h1>Reset your password</h1>
+<%= form_with url: password_reset_path, scope: :password_reset do |form| %>
+  <%= form.label :email_address, "Email address" %>
+  <%= form.email_field :email_address, required: true, autocomplete: "email" %>
+  <%= form.submit "Send reset email" %>
+<% end %>
+<%= render "shared/links" %>

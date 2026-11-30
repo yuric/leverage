@@ -2021,7 +2021,7 @@
       "get": {
         "operationId": "get_setup_state",
         "summary": "Says whether the owner's sign-in exists yet.",
-        "description": "No sign-in: the Mac app asks it on a new installation to show either Create your sign-in or Sign in (milestone 2 plan IN-2). It says nothing else.",
+        "description": "No sign-in: the Mac app asks it on a new installation to show either Create your sign-in or Sign in (milestone 2 plan IN-2). It says nothing else. Available in development images only.",
         "tags": [
           "owner"
         ],
@@ -2040,13 +2040,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         }
       },
       "post": {
         "operationId": "create_owner",
         "summary": "Creates the workspace, its one owner and a session.",
-        "description": "No sign-in, and allowed once: with an email address and a password it creates the workspace with default settings and no rule, the one owner and a session, in one transaction (milestone 2 plan IN-2). Once an owner exists a new key is answered 404 `not_found`; a repeat of the key that created it answers its stored outcome. The session token is returned once and never stored in a command outcome.",
+        "description": "No sign-in, and allowed once: with an email address and a password it creates the workspace with default settings and no rule, the one owner and a session, in one transaction (milestone 2 plan IN-2). Once an owner exists a new key is answered 404 `not_found`; a repeat of the key that created it answers its stored outcome. The session token is returned once and never stored in a command outcome. Available in development images only.",
         "tags": [
           "owner"
         ],
@@ -2163,7 +2166,7 @@
       "post": {
         "operationId": "sign_in_owner",
         "summary": "Signs the owner in and returns a bearer session.",
-        "description": "The one owner call that needs no session. The session token is returned once and never stored in a command outcome. Wrong passwords are counted: after ten inside a minute every sign-in, the right password included, is answered 401 `unauthenticated` with a message that says to wait, until a minute has passed since the oldest.",
+        "description": "The one owner call that needs no session. The session token is returned once and never stored in a command outcome. Wrong passwords are counted: after ten inside a minute every sign-in, the right password included, is answered 401 `unauthenticated` with a message that says to wait, until a minute has passed since the oldest. Available in development images only.",
         "tags": [
           "owner"
         ],
@@ -2226,6 +2229,9 @@
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         }
       }
@@ -7734,6 +7740,102 @@
           }
         }
       }
+    },
+    "/v1/owner/hosted_session": {
+      "post": {
+        "operationId": "exchange_hosted_session",
+        "summary": "Exchange a single-use hosted workspace grant for a local owner session.",
+        "description": "The public Mac release redeems the single-use grant at the accounts service. A retry requires a new grant. First sign-in binds the workspace to the stable hosted account ID. A fresh exchange without a local bearer replaces the prior bearer. Agents and the helper stay locked until the Mac uses the new bearer for an authenticated owner request. A renewal requires a matching, unexpired local bearer and never creates a replacement. The local deadline is seven days after successful online verification.",
+        "tags": [
+          "owner"
+        ],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": [
+          "create_owner",
+          "sign_in"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "name": "X-Leverage-Owner-Session",
+            "in": "header",
+            "required": false,
+            "description": "Present the current local bearer to renew it after a fresh grant is verified. An expired, revoked or unrecognized bearer is rejected with 401.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "security": [
+          {
+            "workspaceGrant": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The command completed. The first answer for the key carries the token in `result` (OwnerSession); a repeat of the key answers 200 with the same envelope and OwnerSessionRepeated, without the token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerSessionCompleted"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "403": {
+            "description": "This workspace is bound to a different identity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The accounts service could not verify the session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportError"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7752,6 +7854,11 @@
         "type": "http",
         "scheme": "bearer",
         "description": "The helper's own token, issued by the owner."
+      },
+      "workspaceGrant": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A short-lived, single-use workspace grant issued by the hosted Leverage accounts service."
       }
     },
     "parameters": {
@@ -8041,7 +8148,7 @@
       "TransportError": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Transport errors (IF-3), outside the registry refusals: 400 malformed, 401 unauthenticated, 404 not_found, 422 key_reused (same key, different body) or invalid (a body that fails its schema, including a link or work reference carrying sign-in details).",
+        "description": "Transport errors (IF-3), outside the registry refusals: 400 malformed, 401 unauthenticated, 404 not_found, 422 key_reused (same key, different body) or invalid (a body that fails its schema, including a link or work reference carrying sign-in details). Hosted sign-in can also return 403 account_mismatch or 503 service_unavailable.",
         "properties": {
           "error": {
             "type": "object",
@@ -8054,7 +8161,9 @@
                   "unauthenticated",
                   "not_found",
                   "key_reused",
-                  "invalid"
+                  "invalid",
+                  "account_mismatch",
+                  "service_unavailable"
                 ]
               },
               "message": {
@@ -12708,6 +12817,11 @@
             "type": "string",
             "minLength": 1
           },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Only present for a hosted account session."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -17071,6 +17185,11 @@
           "user_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Only present for a hosted account session."
           },
           "created_at": {
             "type": "string",

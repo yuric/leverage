@@ -638,7 +638,8 @@ CREATE TABLE public.sessions (
     token_hash text NOT NULL,
     last_used_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    expires_at timestamp with time zone
 );
 
 
@@ -726,7 +727,8 @@ CREATE TABLE public.users (
     email_address text NOT NULL,
     password_digest text NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    hosted_account_id uuid
 );
 
 
@@ -1736,6 +1738,13 @@ CREATE UNIQUE INDEX index_users_on_email_address ON public.users USING btree (em
 
 
 --
+-- Name: index_users_on_hosted_account_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_users_on_hosted_account_id ON public.users USING btree (hosted_account_id);
+
+
+--
 -- Name: index_users_on_workspace_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2479,6 +2488,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261129210000'),
 ('20261129000000'),
 ('20261125190000'),
 ('20261125000100'),

@@ -16,6 +16,21 @@ struct LiveTests {
     private var resources: URL { bundle.appendingPathComponent("Contents/Resources", isDirectory: true) }
     private var executable: URL { bundle.appendingPathComponent("Contents/MacOS/LeverageApp") }
 
+    @Test("the compiled release selects hosted accounts independently of its launch environment")
+    func compiledAccountMode() throws {
+        guard Live.servicesAreBuilt else { return }
+        let folder = try TemporaryFolder(prefix: "leverage-live")
+        defer { folder.remove() }
+        let settings = LiveSettings(info: [:], resources: resources, executable: executable)
+        let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
+        let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
+        #if LEVERAGE_PUBLIC_RELEASE
+        #expect(runtime.hostedAccount != nil)
+        #else
+        #expect(runtime.hostedAccount == nil)
+        #endif
+    }
+
     @Test("the bundle's compose file, image tag and helper are where build_app.sh puts them")
     func settingsFromTheBundle() {
         let settings = LiveSettings(
@@ -23,6 +38,21 @@ struct LiveTests {
         #expect(settings.composeSource.path == "/Applications/Made Up/Leverage.app/Contents/Resources/compose.yaml")
         #expect(settings.imageTag == "0.1.0")
         #expect(settings.helperProgram.path == "/Applications/Made Up/Leverage.app/Contents/MacOS/LeverageHelper")
+        #expect(settings.apiImageArchive == nil)
+    }
+
+    @Test("the running app finds the optional release image in its own resources")
+    func bundledAPIImage() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-live")
+        defer { folder.remove() }
+        let app = folder.path("Release.app")
+        let resources = app.appendingPathComponent("Contents/Resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        let archive = resources.appendingPathComponent("leverage-api.tar.gz")
+        try Data("made-up image".utf8).write(to: archive)
+        let bundle = try #require(Bundle(url: app))
+        #expect(LiveSettings.bundled(bundle).apiImageArchive?.standardizedFileURL.path
+            == archive.standardizedFileURL.path)
     }
 
     @Test("the bundled MCP program is next to the app executable")

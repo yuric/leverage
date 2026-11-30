@@ -7,7 +7,7 @@ module V1
       include AuthenticatesOwner
       include RunsCommands
 
-      skip_before_action :authenticate_owner!, only: :create
+      skip_before_action :authenticate_owner!, only: %i[create hosted]
 
       def show
         no_store
@@ -23,6 +23,8 @@ module V1
       # to wait. The password is left out of the request hash and of the
       # command's params (IN-9).
       def create
+        raise NotFound, "Use hosted sign-in" if Leverage::HostedAccount::HOSTED
+
         body = Leverage::Http::RequestSchema.body!("sign_in_owner", request.raw_post)
         user = Leverage::Http::SignInThrottle.check do
           User.authenticate_by(email_address: body.fetch("email_address"), password: body.fetch("password"))
@@ -33,6 +35,46 @@ module V1
           caller_id: user.id, workspace_id: user.workspace_id)
       end
 
+      # POST /v1/owner/hosted_session. Verify before taking any database lock.
+      # The setup lock serializes competing first sign-ins, including repeats.
+      def hosted
+        raise NotFound, "Hosted sign-in is unavailable" unless Leverage::HostedAccount::HOSTED
+
+        no_store
+        checked_body("exchange_hosted_session")
+        key = request.headers["Idempotency-Key"]
+        grant = bearer_token
+        local_token = request.headers["X-Leverage-Owner-Session"]
+        raise Malformed, "Use a fresh idempotency key" unless Leverage::Idempotency.valid_key?(key)
+        raise Malformed, "Use a fresh idempotency key" if [ grant, local_token ].any? { |secret| secret.present? && key.include?(secret) }
+
+        identity = Leverage::HostedAccount.redeem(grant)
+        expires_at = Time.current + Leverage::HostedAccount::SESSION_LIFETIME
+
+        User.transaction do
+          Leverage::WorkspaceLock.take_setup
+          owner = User.first
+          raise AccountMismatch, "This workspace belongs to a different account" if owner && owner.hosted_account_id != identity.id
+
+          if local_token
+            # Sign-out takes this same workspace lock. Check even repeated
+            # keys before the pipeline can return an earlier command receipt.
+            raise Unauthenticated unless owner
+
+            Leverage::WorkspaceLock.take(owner.workspace_id)
+            caller = Leverage::Tokens.find(local_token, kind: :owner)
+            raise Unauthenticated unless caller && caller.id == owner.id
+          end
+          run_command(hosted_command(owner, key), caller_kind: "owner", caller_id: owner&.id, workspace_id: owner&.workspace_id,
+            params: { "email_address" => identity.email, "hosted_account_id" => identity.id,
+              "local_token" => local_token, "renewing_session_id" => caller&.record&.id, "expires_at" => expires_at })
+        end
+      rescue Leverage::HostedAccount::InvalidToken
+        raise Unauthenticated
+      rescue Leverage::HostedAccount::Unavailable
+        raise ServiceUnavailable, "Hosted sign-in service unavailable"
+      end
+
       # POST /v1/owner/session/sign-out. A session another sign-out ended
       # first is 401, like the repeat of this call's key.
       def sign_out
@@ -40,6 +82,16 @@ module V1
         run_command("sign_out", params: { "session_id" => current_session.id })
       rescue Leverage::Transitions::Entries::SignOut::SessionEnded
         raise Unauthenticated
+      end
+
+      private
+
+      # On a retry, keep the original setup command name in the receipt.
+      def hosted_command(owner, key)
+        return "create_owner" unless owner
+        return "create_owner" if Command.exists?(caller_kind: "owner", caller_id: owner.id, key: key, command: "create_owner")
+
+        "sign_in"
       end
     end
   end

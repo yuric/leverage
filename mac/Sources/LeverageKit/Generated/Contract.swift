@@ -851,6 +851,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case createOwner = "create_owner"
     case getOwnerIdentity = "get_owner_identity"
     case signInOwner = "sign_in_owner"
+    case exchangeHostedSession = "exchange_hosted_session"
     case signOutOwner = "sign_out_owner"
     case getOwnerCommand = "get_owner_command"
     case listEvents = "list_events"
@@ -968,6 +969,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .createOwner: return (.post, "/v1/owner/setup", .`public`, .owner)
         case .getOwnerIdentity: return (.get, "/v1/owner/session", .owner, .owner)
         case .signInOwner: return (.post, "/v1/owner/session", .owner, .owner)
+        case .exchangeHostedSession: return (.post, "/v1/owner/hosted_session", .owner, .owner)
         case .signOutOwner: return (.post, "/v1/owner/session/sign-out", .owner, .owner)
         case .getOwnerCommand: return (.get, "/v1/owner/commands/{key}", .owner, .owner)
         case .listEvents: return (.get, "/v1/owner/events", .owner, .owner)
@@ -1065,6 +1067,8 @@ public enum TransportErrorCode: String, Codable, CaseIterable, Sendable {
     case notFound = "not_found"
     case keyReused = "key_reused"
     case invalid
+    case accountMismatch = "account_mismatch"
+    case serviceUnavailable = "service_unavailable"
 }
 
 /// A check the helper runs for a request. (openapi.json HelperCheckProgress.check)

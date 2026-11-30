@@ -138,6 +138,8 @@ public struct TransportError: Error, Codable, Equatable, Sendable {
     /// The HTTP status the code is answered with.
     public var status: Int {
         switch code {
+        case .accountMismatch: 403
+        case .serviceUnavailable: 503
         case .malformed: 400
         case .unauthenticated: 401
         case .notFound: 404
@@ -224,7 +226,10 @@ public struct OwnerSession: Codable, Equatable, Sendable, HidesToken {
     public let sessionToken: String
     public let createdAt: Date
 
-    public init(userID: UUID, sessionToken: String, createdAt: Date) {
+    public let expiresAt: Date?
+
+    public init(userID: UUID, sessionToken: String, createdAt: Date, expiresAt: Date? = nil) {
+        self.expiresAt = expiresAt
         self.userID = userID
         self.sessionToken = sessionToken
         self.createdAt = createdAt
@@ -233,6 +238,7 @@ public struct OwnerSession: Codable, Equatable, Sendable, HidesToken {
     enum CodingKeys: String, CodingKey {
         case userID = "user_id"
         case sessionToken = "session_token"
+        case expiresAt = "expires_at"
         case createdAt = "created_at"
     }
 

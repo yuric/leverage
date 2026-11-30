@@ -696,7 +696,7 @@ stand-ins play; it is not a code unit.
 ### Allowed dependency directions
 
 Code imports only along these directions (rule AR-005). Each code unit is a
-Swift target or the Rails application; "may import" lists the other code
+Swift target or a Rails application; "may import" lists the other code
 units it may import, and nothing else of ours. Platform modules and
 libraries are not code units: rule AR-004 covers them. Across components,
 the Mac side reaches the API only over HTTP, through LeverageKit, and the
@@ -725,6 +725,7 @@ and [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-an
 | `LeverageAppTests` | `mac/Tests/LeverageAppTests/` | `LeverageKit`, `LeverageApp`, `LeverageTestSupport` |
 | `LeverageEndToEndTests` | `mac/Tests/LeverageEndToEndTests/` | `LeverageKit`, `LeverageTestSupport` |
 | `api` | `api/` | nothing |
+| `accounts` | `accounts/` | nothing |
 
 `python3 scripts/check_imports.py` checks the code against this table.
 
@@ -1251,7 +1252,7 @@ Each choice is recorded in the ADR named beside it.
 | Continuous integration | GitHub Actions: `ubuntu-24.04` for the API, the import check and the `e2e` job (the whole loop, with the helper and the runner built for Linux), `macos-26` for Swift and the app bundle | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md), [ADR 0005](adr/0005-code-units-of-the-core-loop.md) |
 | Code units | `api`, and the Swift units `LeverageKit`, `LeverageRunner`, `LeverageHelper`, `LeverageAppServices`, `LeverageApp`, with their test units, under [Components](#allowed-dependency-directions); build subsets by `LEVERAGE_ONLY` | [ADR 0005](adr/0005-code-units-of-the-core-loop.md) |
 | The contract | JSON data files with JSON Schema 2020-12, OpenAPI 3.1, `structure.sql`, the `leverage_app` role, `json_schemer` 2.5.0 | [ADR 0003](adr/0003-contract-format.md) |
-| Packaging | One app bundle built on the owner's Mac, ad-hoc signed, that starts the server through Docker Desktop and the helper as its child | [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md) |
+| Packaging | One app bundle starts the server through Docker Desktop and the helper as its child. Direct Apple Silicon distribution uses a signed disk image with the matching API image inside the app. | [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md), [ADR 0019](adr/0019-mac-release-disk-images.md) |
 | Owner sign-in and tokens | `bcrypt` 3.1.22 for the password; opaque prefixed tokens stored as SHA-256; plain HTTP on loopback | [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) |
 | Timers and the database login | A `sweep` service from the API's image, no job runner; long polls by looking again; the server and the sweep log in as `leverage_api` | [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) |
 | Handoff between accounts | A run on one account for its whole life; the server asks the helper for a run on the account the work is recorded on; the runner tells the helper by exit code 5 and one line | [ADR 0008](adr/0008-how-a-run-moves-to-another-account.md) |
@@ -1316,3 +1317,5 @@ Recorded so far:
 - [0014. The MCP server is a Swift program over standard input and output](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md)
 - [0015. One method decides what a Finishing task does next](adr/0015-one-method-decides-what-a-finishing-task-does-next.md)
 - [0016. An overturned approval that changes nothing is an event](adr/0016-an-overturned-approval-that-changes-nothing-is-an-event.md)
+- [0019. Direct Mac releases on notarized disk images](adr/0019-mac-release-disk-images.md)
+- [0020. One hosted Leverage account for web and Mac](adr/0020-hosted-leverage-accounts.md)

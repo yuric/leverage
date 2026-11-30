@@ -22,6 +22,10 @@ module AuthenticatesOwner
 
   def authenticate_owner!
     authenticate!(:owner)
+    # Cleanup can discard a fresh bearer whose local persistence failed.
+    # Signing it out must never briefly authorize agents or the helper.
+    return if Leverage::HostedAccount::HOSTED && action_name == "sign_out"
+
     Leverage::Transitions::RecordPoll.session(current_session)
   end
 end

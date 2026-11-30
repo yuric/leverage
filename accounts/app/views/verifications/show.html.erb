@@ -1,0 +1,9 @@
+<h1>Verify your email</h1>
+<p>Enter the password you chose when you signed up.</p>
+<%= form_with url: verification_path, scope: :verification do |form| %>
+  <%= form.hidden_field :token, value: @token %>
+  <%= form.label :password, "Signup password" %>
+  <%= form.password_field :password, required: true, autocomplete: "current-password" %>
+  <%= form.submit "Verify email" %>
+<% end %>
+<%= render "shared/links" %>

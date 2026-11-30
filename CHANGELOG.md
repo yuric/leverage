@@ -10,6 +10,13 @@ once it makes its first release.
 
 ### Added
 
+- Shared Leverage signup for the website and Mac. Public builds bind each
+  workspace to the owner’s verified account. The hosted account service
+  supports email verification, password recovery and sign-out.
+
+- Release packaging for an Apple Silicon disk image with the matching local
+  API image bundled, and an anonymous check of the promoted download.
+
 - Task pages open to Comments, where you can read and add comments and
   answer questions waiting for you. Agents can read and add task comments.
 - `scripts/check_home_paths.py` fails CI when a tracked file names a real

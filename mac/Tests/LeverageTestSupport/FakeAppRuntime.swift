@@ -13,7 +13,8 @@ public final class FakeAppRuntime: AppRuntime, @unchecked Sendable {
     public let fakeInboxCursor = FakeInboxCursorStore()
     public let fakeSetupProgress = FakeSetupProgressStore()
 
-    public init() {}
+    public let hostedAccount: HostedAccountAccess?
+    public init(hostedAccount: HostedAccountAccess? = nil) { self.hostedAccount = hostedAccount }
 
     public var server: any ServerSupervising { fakeServer }
     public var helper: any HelperSupervising { fakeHelper }

@@ -80,8 +80,16 @@ final class FakeDocker: @unchecked Sendable {
                     [ -f "$state/engine-running" ] && { echo 29.0.0-made-up; exit 0; }
                     echo "Cannot connect to the Docker daemon" >&2; exit 1 ;;
                   image)
-                    [ -f "$state/image-present" ] && { echo sha256:made-up; exit 0; }
-                    echo "Error: No such image" >&2; exit 1 ;;
+                    case "$2" in
+                      inspect)
+                        [ -f "$state/image-present" ] && { echo sha256:made-up; exit 0; }
+                        echo "Error: No such image" >&2; exit 1 ;;
+                      load)
+                        [ "$3" = --input ] && [ -f "$4" ] || { echo "archive missing" >&2; exit 2; }
+                        [ -f "$state/image-load-fails" ] && { echo "unreadable image archive" >&2; exit 1; }
+                        [ -f "$state/image-load-wrong-tag" ] || touch "$state/image-present"
+                        exit 0 ;;
+                    esac ;;
                   volume)
                     [ -f "$state/volume-present" ] && { echo '[{"Name":"made-up"}]'; exit 0; }
                     echo "Error response from daemon: get made-up: no such volume" >&2; exit 1 ;;

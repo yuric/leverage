@@ -1,0 +1,15 @@
+#!/usr/bin/env ruby
+require_relative "../config/environment"
+
+stopping = false
+%w[TERM INT].each { |signal| Signal.trap(signal) { stopping = true } }
+next_cleanup = Time.current
+until stopping
+  if Time.current >= next_cleanup
+    WorkspaceGrant.where("expires_at <= ?", Time.current).delete_all
+    RequestLimit.where("expires_at <= ?", Time.current).delete_all
+    UserSession.where("expires_at <= ?", Time.current).delete_all
+    next_cleanup = 1.hour.from_now
+  end
+  sleep 1 unless Rails.application.executor.wrap { AccountMailRequest.deliver_next }
+end

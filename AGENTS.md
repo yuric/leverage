@@ -81,6 +81,8 @@ research, and the following code and checks.
   and updates rules that still match an earlier shipped default, and
   `bin/rails leverage:install_imaginarium_project` (run after it) creates
   the Imaginarium project of every workspace that has none;
+- `accounts/`: the hosted Rails service for shared web and Mac signup,
+  with its own database and separately revocable sessions.
 - `api/contract/`: the contract every part is built against (the fixed
   lists, event payloads, state and step tables, hooks, jobs, roles, timers,
   Needs you, the interface schema and the golden traces), described in its
@@ -111,7 +113,9 @@ research, and the following code and checks.
   the API's port in automated runs) and `.env.example`, whose three
   secrets are empty: `scripts/make_env.py` makes `.env` from it;
 - `scripts/`: besides the checks below, `build_app.sh` (builds
-  `dist/Leverage.app`), `smoke_app.sh`, `e2e_core_loop.sh` (the whole loop
+  `dist/Leverage.app`), `build_mac_release.sh` (packages the Apple Silicon
+  installer), `verify_public_mac_download.sh` (compares the public download with
+  the rehearsed disk image), `smoke_app.sh`, `e2e_core_loop.sh` (the whole loop
   with stand-in tools, including the Prompt connection, model report, task
   creation and Deliver cases), `e2e_handoff.sh`
   (six runs interrupted by a limit or a sign-out, with stand-in tools),

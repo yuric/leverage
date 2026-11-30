@@ -17,7 +17,7 @@ class OpenapiTest < Minitest::Test
   ONE_TIME_OPERATIONS = {
     "issue_seat_token" => %w[SeatTokenPickup seat_token], "issue_landing_prompt" => %w[LandingPromptIssued seat_token],
     "issue_helper_token" => %w[HelperTokenIssued helper_token], "sign_in_owner" => %w[OwnerSession session_token],
-    "create_owner" => %w[OwnerSession session_token]
+    "exchange_hosted_session" => %w[OwnerSession session_token], "create_owner" => %w[OwnerSession session_token]
   }.freeze
   # The owner reads whose shapes wait for track F's queries (IF-18), and the
   # helper request's progress (milestone 2 plan, IN-23). The events tail,
@@ -149,7 +149,10 @@ class OpenapiTest < Minitest::Test
     refute_empty mutating
     mutating.each do |_, _, op|
       headers = op.fetch("parameters", []).map { |parameter| deref(parameter) }.select { |p| p["in"] == "header" }
-      assert_equal [ "Idempotency-Key" ], headers.map { |h| h["name"] }, op["operationId"]
+      expected = [ "Idempotency-Key" ]
+      expected << "X-Leverage-Owner-Session" if op["operationId"] == "exchange_hosted_session"
+      assert_equal expected, headers.pluck("name"), op["operationId"]
+      refute headers.last["required"] if op["operationId"] == "exchange_hosted_session"
       assert headers.first["required"], op["operationId"]
       %w[200 202 409].each { |status| assert op["responses"].key?(status), "#{op["operationId"]} lacks #{status}" }
     end
@@ -171,7 +174,7 @@ class OpenapiTest < Minitest::Test
 
   def test_transport_errors_are_outside_the_registry
     codes = schemas.fetch("TransportError").dig("properties", "error", "properties", "code", "enum")
-    assert_equal %w[malformed unauthenticated not_found key_reused invalid], codes
+    assert_equal %w[malformed unauthenticated not_found key_reused invalid account_mismatch service_unavailable], codes
     assert_empty codes & registry.fetch("refusals").map { |refusal| refusal["code"] }
     operations.each do |path, method, op|
       responses = op.fetch("responses")
@@ -243,11 +246,12 @@ class OpenapiTest < Minitest::Test
 
   def test_security_schemes_follow_the_caller
     schemes = doc.dig("components", "securitySchemes")
-    assert_equal %w[helperBearer ownerSession seatBearer], schemes.keys.sort
+    assert_equal %w[helperBearer ownerSession seatBearer workspaceGrant], schemes.keys.sort
     schemes.each_value { |scheme| assert_equal({ "type" => "http", "scheme" => "bearer" }, scheme.slice("type", "scheme")) }
     operations.each do |_, _, op|
       expected =
         if op["operationId"] == "sign_in_owner" || op["x-leverage-caller"] == "public" then []
+        elsif op["operationId"] == "exchange_hosted_session" then [ { "workspaceGrant" => [] } ]
         else [ { { "agent" => "seatBearer", "owner" => "ownerSession", "helper" => "helperBearer" }.fetch(op["tags"].first) => [] } ]
         end
       assert_equal expected, op["security"], op["operationId"]
@@ -388,7 +392,7 @@ class OpenapiTest < Minitest::Test
 
       refs = [ op["responses"].fetch("200") ].map { |response| json_schema(response)["$ref"] }.compact.map { |ref| ref.split("/").last }
       one_time = refs & ONE_TIME_RESPONSES.map { |name| "#{name}Completed" }
-      allowed = %w[issue_seat_token issue_landing_prompt issue_helper_token sign_in_owner create_owner]
+      allowed = %w[issue_seat_token issue_landing_prompt issue_helper_token sign_in_owner create_owner exchange_hosted_session]
       assert_equal allowed.include?(op["operationId"]), !one_time.empty?, op["operationId"]
     end
     # Only the four one-time responses may name a token at all (C17).

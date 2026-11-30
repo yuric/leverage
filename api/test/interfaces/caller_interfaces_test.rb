@@ -51,7 +51,7 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
     assert_match(/\Alvh_/, @tokens.fetch(:helper))
   end
 
-  (SERVED - [ SIGN_IN ]).each do |operation_id|
+  (SERVED - [ SIGN_IN, "exchange_hosted_session" ]).each do |operation_id|
     interface = interface(operation_id)
     next if interface == :public
 
@@ -69,6 +69,13 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
 
       send_with(operation_id, @tokens.fetch(interface))
       refute_equal 401, response.status, "#{operation_id}: the #{interface}'s own token: #{response.body}"
+    end
+  end
+
+  test "development mode refuses the hosted exchange for every local token" do
+    [ nil, *@tokens.values ].each do |token|
+      call("exchange_hosted_session", token: token, key: new_key)
+      assert_response :not_found
     end
   end
 

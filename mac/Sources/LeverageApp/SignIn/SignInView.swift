@@ -1,3 +1,4 @@
+import LeverageKit
 import SwiftUI
 
 /// Create the sign-in on a new installation, or sign in (IN-2, MA-5).
@@ -39,6 +40,13 @@ struct SignInView: View {
                 }
             }
 
+            if model.mode == .hosted {
+                HStack(spacing: 16) {
+                    Link(SignInCopy.signup.text, destination: HostedSessionClient.signupURL)
+                    Link(SignInCopy.recover.text, destination: HostedSessionClient.recoveryURL)
+                }
+            }
+
             if let failure = model.failure {
                 Text(failure.text)
                     .font(.system(size: Tokens.FontSize.body, weight: .medium))
@@ -77,8 +85,20 @@ struct SignInView: View {
         Task { await model.submit() }
     }
 
-    private var title: SignInCopy { model.mode == .create ? .createTitle : .signInTitle }
-    private var body_: SignInCopy { model.mode == .create ? .createBody : .signInBody }
+    private var title: SignInCopy {
+        switch model.mode {
+        case .hosted: .hostedTitle
+        case .create: .createTitle
+        case .signIn: .signInTitle
+        }
+    }
+    private var body_: SignInCopy {
+        switch model.mode {
+        case .hosted: .hostedBody
+        case .create: .createBody
+        case .signIn: .signInBody
+        }
+    }
     private var buttonCopy: SignInCopy { model.mode == .create ? .createButton : .signInButton }
 
     private func field<Content: View>(_ label: SignInCopy, @ViewBuilder content: () -> Content) -> some View {

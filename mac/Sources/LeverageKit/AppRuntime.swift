@@ -143,6 +143,7 @@ public protocol SetupProgressStoring: AnyObject, Sendable {
 
 /// The services the app runs with.
 public protocol AppRuntime: Sendable {
+    var hostedAccount: HostedAccountAccess? { get }
     var server: any ServerSupervising { get }
     var helper: any HelperSupervising { get }
     var sessions: any SessionStoring { get }
@@ -152,6 +153,8 @@ public protocol AppRuntime: Sendable {
 }
 
 extension AppRuntime {
+    public var hostedAccount: HostedAccountAccess? { nil }
+
     /// A runtime that names no notifier posts nothing.
     public var notifier: any Notifying { SilentNotifier.shared }
     /// A runtime that names no cursor store keeps the cursor in memory.

@@ -8,8 +8,11 @@ module V1
       include AuthenticatesOwner
 
       def index
-        render json: Leverage::Reads::Inbox.call(current_caller.workspace_id, after_seq: integer(:after_seq, 0, 0..),
-          wait: integer(:wait, 0, 0..30))
+        page = Leverage::Reads::Inbox.call(current_caller.workspace_id, after_seq: integer(:after_seq, 0, 0..),
+          wait: integer(:wait, 0, 0..30)) do
+          ActiveRecord::Base.uncached { authenticate!(:owner) } if Leverage::HostedAccount::HOSTED
+        end
+        render json: page
       end
 
       private

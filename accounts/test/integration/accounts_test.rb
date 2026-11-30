@@ -1,0 +1,200 @@
+require "test_helper"
+
+class AccountsTest < ActionDispatch::IntegrationTest
+  EMAIL = "member@example.test"
+  PASSWORD = "a long example passphrase"
+
+  def register
+    post "/registration", params: { registration: { email_address: EMAIL.upcase, password: PASSWORD } }, as: :json
+    assert_response :accepted
+    assert_nil response.get_header("Set-Cookie")
+  end
+
+  def native_login(password = PASSWORD)
+    post "/session", params: { session: { email_address: EMAIL, password: password } }, as: :json
+  end
+
+  def verify_email
+    url = next_mail_link
+    assert_equal "accounts.example.test", url.host
+    assert_equal "https", url.scheme
+    token = Rack::Utils.parse_query(url.query).fetch("token")
+    submit_form url.request_uri, "/verification", verification: { token: token, password: PASSWORD }
+    assert_redirected_to "/session/new"
+  end
+
+  def bearer(token)
+    { "Authorization" => "Bearer #{token}", "Accept" => "application/json" }
+  end
+
+  test "verified identity is shared across clients, with isolated session carriers and logout" do
+    register
+    native_login
+    assert_response :unauthorized
+    verify_email
+    native_login
+    assert_response :created
+    assert_nil response.get_header("Set-Cookie")
+    native = response.parsed_body.fetch("token")
+    identity = response.parsed_body.fetch("user")
+    assert_equal EMAIL, identity.fetch("email_address")
+    assert_equal true, identity.fetch("email_verified")
+    assert_match(/\A[0-9a-f-]{36}\z/, identity.fetch("id"))
+    refute_equal native, UserSession.sole.token_digest
+    get "/session", headers: bearer(native)
+    assert_equal identity, response.parsed_body.fetch("user")
+
+    submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
+    assert_redirected_to "/account"
+    assert_match(/HttpOnly/i, response.get_header("Set-Cookie").to_s)
+    assert_match(/SameSite=Lax/i, response.get_header("Set-Cookie").to_s)
+    get "/account"
+    assert_select "h1", "Your Leverage account"
+    assert_select "body", /member@example.test/
+    get "/session", as: :json
+    assert_response :unauthorized
+    delete "/session", headers: bearer(native)
+    assert_response :no_content
+    get "/session", headers: bearer(native)
+    assert_response :unauthorized
+    get "/account"
+    assert_response :success
+    delete "/session"
+    assert_response :unprocessable_entity
+    submit_form "/account", "/logout"
+    assert_redirected_to "/session/new"
+    assert_empty UserSession.all
+  end
+
+  test "carrier is checked at the database boundary and disabled owners cannot authenticate" do
+    user = User.create!(email_address: EMAIL, password: PASSWORD, verified_at: Time.current)
+    native_login
+    native = response.parsed_body.fetch("token")
+    assert_nil UserSession.lookup(native, "browser")
+    browser = UserSession.issue(user, "browser")
+    get "/session", headers: bearer(browser)
+    assert_response :unauthorized
+    travel 31.days do
+      get "/session", headers: bearer(native)
+      assert_response :unauthorized
+    end
+    user.update!(disabled_at: Time.current)
+    native_login
+    assert_response :unauthorized
+    get "/session", headers: bearer(native)
+    assert_response :unauthorized
+  end
+
+  test "registration and recovery resist login CSRF and return neutral acknowledgements" do
+    post "/registration", params: { registration: { email_address: EMAIL, password: PASSWORD } }
+    assert_response :unprocessable_entity
+    assert_empty User.all
+    register
+    first = response.parsed_body
+    register
+    assert_equal first, response.parsed_body
+    assert_equal 1, User.count
+    post "/password_reset", params: { password_reset: { email_address: EMAIL } }, as: :json
+    assert_response :accepted
+    existing = response.parsed_body
+    post "/password_reset", params: { password_reset: { email_address: "unknown@example.test" } }, as: :json
+    assert_equal existing, response.parsed_body
+    post "/session", params: { session: { email_address: EMAIL, password: PASSWORD } }
+    assert_response :unprocessable_entity
+  end
+
+  test "verification requires signup password, expires, and supports resend" do
+    register
+    url = next_mail_link
+    token = Rack::Utils.parse_query(url.query)["token"]
+    submit_form url.request_uri, "/verification", verification: { token: token, password: "wrong" }
+    assert_response :unprocessable_entity
+    assert_nil User.sole.verified_at
+    travel 25.hours do
+      submit_form url.request_uri, "/verification", verification: { token: token, password: PASSWORD }
+      assert_response :unprocessable_entity
+      post "/verification/resend", params: { verification: { email_address: EMAIL } }, as: :json
+      assert_response :accepted
+      verify_email
+    end
+  end
+
+  test "password recovery is single-use, preserves identity and revokes existing sessions" do
+    register
+    verify_email
+    native_login
+    native = response.parsed_body.fetch("token")
+    original_id = User.sole.id
+    post "/password_reset", params: { password_reset: { email_address: EMAIL } }, as: :json
+    url = next_mail_link
+    token = Rack::Utils.parse_query(url.query)["token"]
+    changed = { password_reset: { token: token, password: "a different long passphrase" } }
+    submit_form url.request_uri, "/password_reset/complete", changed
+    assert_redirected_to "/session/new"
+    submit_form url.request_uri, "/password_reset/complete", changed
+    assert_response :unprocessable_entity
+    get "/session", headers: bearer(native)
+    assert_response :unauthorized
+    native_login
+    assert_response :unauthorized
+    native_login(changed[:password_reset][:password])
+    assert_response :created
+    assert_equal original_id, response.parsed_body.dig("user", "id")
+  end
+
+  test "mailbox owner can recover an unverified signup without accepting the original password" do
+    register
+    confirmation = next_mail_link
+    post "/password_reset", params: { password_reset: { email_address: EMAIL } }, as: :json
+    reset = next_mail_link
+    recovery_token = Rack::Utils.parse_query(reset.query).fetch("token")
+    new_password = "a different private passphrase"
+    travel 21.minutes do
+      post "/password_reset/complete", params: { password_reset: { token: recovery_token, password: new_password } }, as: :json
+      assert_response :unprocessable_entity
+    end
+    post "/password_reset/complete", params: { password_reset: { token: recovery_token, password: new_password } }, as: :json
+    assert_response :success
+    old_token = Rack::Utils.parse_query(confirmation.query).fetch("token")
+    post "/verification", params: { verification: { token: old_token, password: PASSWORD } }, as: :json
+    assert_response :unprocessable_entity
+    native_login
+    assert_response :unauthorized
+    native_login(new_password)
+    assert_response :created
+  end
+
+  test "hosted signup and recovery entry points supply working forms" do
+    submit_form "/signup", "/registration", registration: { email_address: EMAIL, password: PASSWORD }
+    assert_response :accepted
+    assert_equal EMAIL, User.sole.email_address
+    submit_form "/forgot-password", "/password_reset", password_reset: { email_address: EMAIL }
+    assert_response :accepted
+    assert_equal %w[recover verify], AccountMailRequest.order(:purpose).pluck(:purpose)
+  end
+
+  test "signed-in download follows the release gate" do
+    User.create!(email_address: EMAIL, password: PASSWORD, verified_at: Time.current)
+    submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
+    previous = ENV.delete("LEVERAGE_PUBLIC_DOWNLOAD_ENABLED")
+    get "/account"
+    assert_select "a", text: "Download for Mac (Apple Silicon)", count: 0
+    ENV["LEVERAGE_PUBLIC_DOWNLOAD_ENABLED"] = "true"
+    get "/account"
+    assert_select "a[href=?]", "https://github.com/yuric/leverage/releases/latest/download/Leverage-macOS-arm64.dmg", text: "Download for Mac (Apple Silicon)"
+    assert_select "a[href^=?]", "https://ageoflever.com/", text: /requirements/i
+  ensure
+    ENV["LEVERAGE_PUBLIC_DOWNLOAD_ENABLED"] = previous
+  end
+
+  test "failed login attempts throttle and become eligible again" do
+    10.times { native_login("bad"); assert_response :unauthorized }
+    native_login("bad")
+    assert_response :too_many_requests
+    assert response.headers["Retry-After"].to_i.positive?
+    travel 16.minutes do
+      native_login("bad")
+      assert_response :unauthorized
+    end
+  end
+end

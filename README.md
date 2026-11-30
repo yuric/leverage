@@ -28,6 +28,7 @@ from them.
 |------|---------|
 | [docs/PRD.md](docs/PRD.md) | Product requirements. The source of truth for what gets built. |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The architecture rules every pull request answers, and the system design, filled in as requirements settle. |
+| [Hosted Leverage accounts](accounts/README.md) | Shared signup, verified email and web and Mac sessions for the first public release. |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | How to run and operate Leverage on the owner's Mac. |
 | [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) | Where the build stands, milestone by milestone. |
 | `docs/adr/` | Architecture decision records, listed in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#architecture-decision-records). |

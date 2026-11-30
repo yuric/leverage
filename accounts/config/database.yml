@@ -1,0 +1,16 @@
+default: &default
+  adapter: postgresql
+  encoding: unicode
+  pool: <%= ENV.fetch("RAILS_MAX_THREADS", 5) %>
+
+development:
+  <<: *default
+  database: leverage_accounts_development
+
+test:
+  <<: *default
+  database: leverage_accounts_test
+
+production:
+  <<: *default
+  url: <%= ENV.fetch("DATABASE_URL") if Rails.env.production? %>

@@ -98,7 +98,7 @@
         "properties": {
           "operation_id": {"$ref": "#/$defs/name"},
           "method": {"enum": ["GET", "POST"]},
-          "path": {"type": "string", "pattern": "^/v1(/([a-z0-9-]+|\\{[a-z]+\\}))+$"},
+          "path": {"type": "string", "pattern": "^/v1(/([a-z0-9_-]+|\\{[a-z]+\\}))+$"},
           "caller": {"$ref": "#/$defs/name"},
           "commands": {"$ref": "#/$defs/names"},
           "tag": {"$ref": "#/$defs/name"}
