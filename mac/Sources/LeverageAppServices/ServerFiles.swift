@@ -98,6 +98,8 @@ public struct ServerFiles: Sendable {
         return ServerSettings(folder: folder, port: port)
     }
 
+    public var installedImageTag: String? { readEnv()["API_IMAGE_TAG"] }
+
     /// Whether `.env` still holds the database owner's password. Without it
     /// `prepare` makes a new one, which a database already in Docker refuses.
     public func hasDatabasePassword() -> Bool {

@@ -4,7 +4,7 @@ import Darwin
 #endif
 
 /// A wall time paired with the sleep-inclusive monotonic clock of the current boot.
-fileprivate struct HostedLeaseClock: Codable, Sendable {
+struct HostedLeaseClock: Codable, Sendable {
     let boot: UUID
     let wall: Date
     let uptime: TimeInterval
@@ -106,6 +106,12 @@ public final class HostedAccountAccess {
     private func loadLease() throws -> HostedWorkspaceLease? {
         guard let stored = try leases.load() else { return nil }
         return try JSONDecoder().decode(HostedWorkspaceLease.self, from: Data(stored.utf8))
+    }
+
+    /// An unavailable release service can use the signed-in owner's existing allowance.
+    public func offlineReleaseDeadline() -> Date? {
+        guard let lease = try? loadLease(), let (observed, _) = try? checkpoint(lease) else { return nil }
+        return observed.offlineDeadline
     }
 
     private func save(_ lease: HostedWorkspaceLease) throws {

@@ -10,8 +10,10 @@ struct RootView: View {
         ZStack {
             Backdrop().ignoresSafeArea()
             switch model.phase {
+            case .releaseBlocked(let decision):
+                ReleaseBlockedView(model: model, decision: decision)
             case .starting, .dockerMissing, .dockerStarting, .dockerNotStarting, .imageMissing, .serverFailed,
-                .servicesUnavailable, .databasePasswordsMissing, .cannotReachServer:
+                .servicesUnavailable, .databasePasswordsMissing, .cannotReachServer, .newerWorkspaceSchema:
                 StartupView(model: model)
             case .createSignIn, .signIn:
                 if let signIn = model.signIn {

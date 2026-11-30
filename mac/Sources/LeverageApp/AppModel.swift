@@ -13,10 +13,12 @@ final class AppModel {
     enum Phase: Equatable, Sendable {
         /// Asking the server supervisor.
         case starting
+        case releaseBlocked(ReleaseDecision)
         case dockerMissing
         case dockerStarting
         case dockerNotStarting
         case imageMissing
+        case newerWorkspaceSchema
         case serverFailed
         /// The app's own services could not be made, as when its support
         /// folder cannot be used: nothing to do with Docker.
@@ -52,6 +54,7 @@ final class AppModel {
     @ObservationIgnored private var rawOwner: (any OwnerAPI)?
     @ObservationIgnored private var activeSessionGeneration: UUID?
     @ObservationIgnored private var helperStart: Task<Void, Never>?
+    @ObservationIgnored private var releasePause: Task<Void, Never>?
     @ObservationIgnored private var helperStop: Task<Void, Never>?
     private(set) var offlineDeadline: Date?
     @ObservationIgnored private var hostedLease: HostedWorkspaceLease?
@@ -93,6 +96,8 @@ final class AppModel {
     func start() async {
         guard phase != .ready else { return }
         phase = .starting
+        await releasePause?.value
+        guard await releaseAllowsWork() else { return }
         let state = await startServer()
         switch state {
         case .running(let url): await openSession(at: url)
@@ -100,10 +105,41 @@ final class AppModel {
         case .dockerStarting: phase = .dockerStarting
         case .dockerNotStarting: phase = .dockerNotStarting
         case .imageMissing: phase = .imageMissing
+        case .newerWorkspaceSchema: phase = .newerWorkspaceSchema
         case .notStarted: phase = .servicesUnavailable
         case .databasePasswordsMissing: phase = .databasePasswordsMissing
         case .starting, .failed: phase = .serverFailed
         }
+    }
+
+    /// Check before touching Docker, and before an active workspace is revalidated.
+    private func releaseAllowsWork() async -> Bool {
+        guard let gate = runtime.releaseGate else { return true }
+        let decision = await gate.check { runtime.hostedAccount?.offlineReleaseDeadline() }
+        guard !Task.isCancelled else { return false }
+        guard decision != .allowed else { return true }
+        activeSessionGeneration = nil
+        hostedCheck?.cancel()
+        hostedRecovery?.cancel()
+        leaseDeadline?.cancel()
+        connectivity?.cancel()
+        checkingAccount = false
+        screens?.feed.stop()
+        screens = nil
+        signIn = nil
+        rawOwner = nil
+        hostedLease = nil
+        offlineDeadline = nil
+        phase = .releaseBlocked(decision)
+        let stopping = stopHelper()
+        let server = runtime.server
+        let pause = Task {
+            await stopping.value
+            await server.pauseForRelease()
+        }
+        releasePause = pause
+        await pause.value
+        return false
     }
 
     /// The start-up screens' Check again and Try again.
@@ -132,6 +168,7 @@ final class AppModel {
         case .dockerStarting: phase = .dockerStarting
         case .dockerNotStarting: phase = .dockerNotStarting
         case .imageMissing: phase = .imageMissing
+        case .newerWorkspaceSchema: phase = .newerWorkspaceSchema
         case .starting: phase = .starting
         case .notStarted, .running, .failed, .databasePasswordsMissing: break
         }
@@ -208,22 +245,22 @@ final class AppModel {
     private func beginHostedSignIn(_ account: HostedAccountAccess, url: URL) {
         hasHostedSession = (try? account.sessions.load()) != nil
         signIn = SignInModel(hosted: { [weak self] request in
-            self?.hostedRecovery?.cancel()
-            defer { self?.hasHostedSession = (try? account.sessions.load()) != nil }
+            guard let self, await self.releaseAllowsWork() else { throw CancellationError() }
+            self.hostedRecovery?.cancel()
+            defer { self.hasHostedSession = (try? account.sessions.load()) != nil }
             let access = try await account.signIn(request, at: url, revoking: { stale in
-                guard let self else { throw CancellationError() }
                 try await self.revokeLocal(stale, at: url)
             })
-            self?.apply(access)
+            self.apply(access)
             return access.lease.localToken
         }, adopt: { [weak self] proof in
-            self?.hostedRecovery?.cancel()
-            defer { self?.hasHostedSession = (try? account.sessions.load()) != nil }
+            guard let self, await self.releaseAllowsWork() else { throw CancellationError() }
+            self.hostedRecovery?.cancel()
+            defer { self.hasHostedSession = (try? account.sessions.load()) != nil }
             guard let access = try await account.restore(at: url, localPassword: proof, revoking: { stale in
-                guard let self else { throw CancellationError() }
                 try await self.revokeLocal(stale, at: url)
             }) else { throw HostedSessionError.rejected }
-            self?.apply(access)
+            self.apply(access)
             return access.lease.localToken
         }, onSignedIn: { [weak self] local in
             self?.enterReady(url: url, token: local)
@@ -320,6 +357,9 @@ final class AppModel {
         leaseDeadline = Task { [weak self] in
             while !Task.isCancelled, let lease = self?.hostedLease {
                 do {
+                    if let deadline = self?.runtime.releaseGate?.deadline, deadline <= Date() {
+                        guard await self?.releaseAllowsWork() == true else { return }
+                    }
                     let (observed, remaining) = try account.checkpoint(lease)
                     self?.hostedLease = observed
                     if self?.offlineDeadline != nil { self?.offlineDeadline = observed.offlineDeadline }
@@ -345,6 +385,7 @@ final class AppModel {
         guard activeSessionGeneration == generation, !checkingAccount else { return }
         checkingAccount = true
         defer { if activeSessionGeneration == generation { checkingAccount = false } }
+        guard await releaseAllowsWork(), activeSessionGeneration == generation else { return }
         do {
             let access = try await account.restore(at: url, revoking: { try await self.revokeLocal($0, at: url) })
             guard let access else { throw HostedSessionError.rejected }
@@ -388,6 +429,7 @@ final class AppModel {
                     let delay = min(regularInterval, .seconds(60))
                     try await Task.sleep(for: delay)
                     guard let self, self.signIn?.mode == .hosted, self.signIn?.isBusy == false else { return }
+                    guard await self.releaseAllowsWork(), !Task.isCancelled else { return }
                     let access = try await self.restoredAccess(account, at: url, revoking: {
                         try await self.revokeLocal($0, at: url)
                     })

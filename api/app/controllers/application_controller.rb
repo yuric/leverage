@@ -89,6 +89,7 @@ class ApplicationController < ActionController::API
 
   # The engine's errors, by the transport error each one is.
   ENGINE_ERRORS = {
+    "Leverage::ReleasePermit::Denied" => ServiceUnavailable,
     "Leverage::Tokens::WorkspaceLocked" => WorkspaceLocked,
     "Leverage::Tokens::ExpiredDeviceSession" => ExpiredDeviceSession,
     "Leverage::Idempotency::KeyReused" => KeyReused,
@@ -102,6 +103,8 @@ class ApplicationController < ActionController::API
 
   # The transport code of a status Rails maps an exception to.
   CODES = { 400 => "malformed", 401 => "unauthenticated", 404 => "not_found", 422 => "invalid" }.freeze
+
+  before_action { Leverage::ReleasePermit.check! }
 
   rescue_from StandardError, with: :render_error
 
