@@ -138,7 +138,7 @@ constructs the download URL for the fixed `Leverage-macOS-arm64.dmg` asset
 in the `yuric/leverage` repository. A beta link always names its tag.
 For a withdrawal, retain the row and set its status to `withdrawn`. Select
 a verified compatible replacement or set `latest_approved` to null. Raise
-`minimum_safe_sequence` only to retire *all* earlier builds. Preserve all UUIDs,
+`minimum_safe_sequence` only to retire all earlier builds. Preserve all UUIDs,
 tags, sequences and withdrawals across revisions and rollbacks.
 
 A first installation needs an online entry for its exact build. During a
