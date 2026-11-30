@@ -131,6 +131,22 @@ public actor ServerSupervisor: ServerSupervising {
         return health.status == "ok"
     }
 
+    /// Only stop existing writers. A denied build may run before Docker or the workspace exist.
+    public func pauseForRelease() async {
+        guard let docker = locator.locate() else { return }
+        _ = await stopExistingWriters(docker)
+        current = .notStarted
+    }
+
+    private func stopExistingWriters(_ docker: URL) async -> Bool {
+        let folder = ServerFiles(supportFolder: configuration.supportFolder).folder.path
+        guard FileManager.default.fileExists(atPath: folder + "/compose.yaml") else { return true }
+        let result = await self.docker(docker, ["compose", "--project-directory", folder, "-f", folder + "/compose.yaml",
+                                       "-p", configuration.composeProject, "stop", "api", "sweep"],
+                              workingDirectory: folder, timeLimit: .seconds(30))
+        return result?.succeeded == true
+    }
+
     // MARK: - The steps
 
     private func move(to state: ServerState) -> ServerState {
@@ -179,6 +195,12 @@ public actor ServerSupervisor: ServerSupervising {
             }
         }
 
+        // The older image might predate release permits. Quiesce it before
+        // taking the upgrade backup or replacing its compose configuration.
+        if configuration.apiImageArchive != nil, let installed = files.installedImageTag,
+           installed != configuration.imageTag, !(await stopExistingWriters(docker)) {
+            return failed("could not stop the previous workspace before changing builds")
+        }
         let settings: ServerSettings
         do {
             settings = try files.prepare(
@@ -192,6 +214,19 @@ public actor ServerSupervisor: ServerSupervising {
         let folder = settings.folder.path
         var environment = DockerLocator.environment(docker: docker, home: configuration.home)
         environment[EnvironmentKeys.mcpCommand] = configuration.mcpProgram?.path
+        if publicBuildID != nil {
+            let compose = ["compose", "--project-directory", folder, "-f", folder + "/compose.yaml", "-p", configuration.composeProject]
+            let db = await self.docker(docker, compose + ["up", "-d", "--wait", "db"], workingDirectory: folder,
+                                       environment: environment, timeLimit: configuration.composeTimeLimit)
+            guard db?.succeeded == true else { return failed("could not start the local database") }
+            let checked = await self.docker(docker, compose + ["run", "--rm", "--no-deps", "backup", "bin/rails",
+                                                              "runner", "Leverage::Backup.prepare_public_upgrade!"],
+                                            workingDirectory: folder, environment: environment, timeLimit: configuration.composeTimeLimit)
+            guard checked?.succeeded == true else {
+                if incompatibleSchema(files) { return move(to: .newerWorkspaceSchema) }
+                return failed("could not verify the workspace schema and its upgrade backup")
+            }
+        }
         let up = await self.docker(
             docker,
             ["compose", "--project-directory", folder, "-f", folder + "/compose.yaml",
@@ -199,11 +234,13 @@ public actor ServerSupervisor: ServerSupervising {
             workingDirectory: folder, environment: environment, timeLimit: configuration.composeTimeLimit)
         guard let up else { return failed("docker compose up could not be started") }
         guard up.succeeded else {
+            if incompatibleSchema(files) { return move(to: .newerWorkspaceSchema) }
             return failed("docker compose up failed (\(up.exitDescription)): \(up.lastLine)")
         }
 
         let deadline = ContinuousClock.now + configuration.healthTimeout
         while true {
+            if incompatibleSchema(files) { return move(to: .newerWorkspaceSchema) }
             if await healthCheck(settings.apiBaseURL) {
                 log.info("the server answers at \(settings.apiBaseURL.absoluteString)")
                 return move(to: .running(apiBaseURL: settings.apiBaseURL))
@@ -212,6 +249,18 @@ public actor ServerSupervisor: ServerSupervising {
             try? await Task.sleep(for: configuration.pollInterval)
         }
         return failed("the server did not answer its health check at \(settings.apiBaseURL.absoluteString)")
+    }
+
+    private var publicBuildID: String? {
+        let tag = configuration.imageTag
+        guard tag.hasPrefix("release-"), tag.hasSuffix("-arm64") else { return nil }
+        let id = String(tag.dropFirst("release-".count).dropLast("-arm64".count))
+        return UUID(uuidString: id) == nil ? nil : id
+    }
+
+    private func incompatibleSchema(_ files: ServerFiles) -> Bool {
+        guard let id = publicBuildID else { return false }
+        return FileManager.default.fileExists(atPath: files.backupsFolder.appendingPathComponent(".incompatible-\(id)").path)
     }
 
     /// True when the engine answers, opening Docker Desktop first if needed;

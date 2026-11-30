@@ -118,6 +118,7 @@ module Leverage
         timing = { lock_wait: 0.0, writes: 0.0, gate: 0.0 }
         outcome = ActiveRecord::Base.transaction(requires_new: true) do
           ctx = context(request, timing)
+          ReleasePermit.check! unless request.by_app?
           # Recheck under the same lock as local sign-out. A queued command
           # cannot start work after its earlier HTTP authentication expires.
           if ctx.workspace && !request.by_app? && !%w[create_owner sign_in sign_out].include?(request.command)

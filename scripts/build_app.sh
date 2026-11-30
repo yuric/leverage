@@ -62,8 +62,8 @@ if [ "$bundle_image" = 1 ]; then
   commit=$(git -C "$root" rev-parse --verify HEAD)
   changes=$(git -C "$root" status --porcelain --untracked-files=all)
   [ -z "$changes" ] || { echo "build_app: use a clean checkout of the release commit" >&2; exit 1; }
-  api_tree=$(git -C "$root" rev-parse "$commit:api")
-  tag="release-$api_tree-arm64"
+  build_id=$(uuidgen | tr "[:upper:]" "[:lower:]")
+  tag="release-$build_id-arm64"
   source="$work/source"
   mkdir "$source"
   git -C "$root" archive "$commit" api compose.yaml mac scripts/app_compose.py | tar -xf - -C "$source"
@@ -88,7 +88,7 @@ if [ "$image" = 1 ]; then
     || { echo "build_app: compose.yaml does not pin exactly one postgres image by digest" >&2; exit 1; }
   say "building the API image leverage-api:$tag"
   if [ "$bundle_image" = 1 ]; then
-    docker build --platform linux/arm64 --build-arg LEVERAGE_SIGN_IN_MODE=hosted --load --tag "leverage-api:$tag" "$source/api"
+    docker build --platform linux/arm64 --build-arg LEVERAGE_SIGN_IN_MODE=hosted --build-arg "LEVERAGE_RELEASE_BUILD=$build_id" --load --tag "leverage-api:$tag" "$source/api"
   else
     docker build --tag "leverage-api:$tag" "$source/api"
     say "pulling $postgres"
@@ -120,8 +120,12 @@ plutil -replace CFBundleVersion -string "$version" "$contents/Info.plist"
 plutil -replace LeverageAPIImageTag -string "$tag" "$contents/Info.plist"
 printf 'APPL????' > "$contents/PkgInfo"
 
-python3 -I "$source/scripts/app_compose.py" --input "$source/compose.yaml" --output "$contents/Resources/compose.yaml"
+compose_args=()
+if [ "$bundle_image" = 1 ]; then compose_args=(--public-release); fi
+python3 -I "$source/scripts/app_compose.py" --input "$source/compose.yaml" --output "$contents/Resources/compose.yaml" \
+  ${compose_args[@]+"${compose_args[@]}"}
 if [ "$bundle_image" = 1 ]; then
+  plutil -insert LeverageBuildID -string "$build_id" "$contents/Info.plist"
   plutil -insert LeverageSourceCommit -string "$commit" "$contents/Info.plist"
   say "bundling the API image leverage-api:$tag"
   [ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "leverage-api:$tag")" = linux/arm64 ] \

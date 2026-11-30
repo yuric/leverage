@@ -1,0 +1,20 @@
+.help-content {
+  width: min(42rem, calc(100% - 3rem));
+  margin-inline: auto;
+  padding-block: clamp(2.5rem, 8vw, 6rem);
+  line-height: 1.6;
+}
+
+.help-content h1 {
+  max-width: 16ch;
+  font-size: clamp(2.5rem, 7vw, 4.5rem);
+  line-height: 1;
+  letter-spacing: -.05em;
+}
+
+.help-content h2 { margin-top: 2.5rem; line-height: 1.2; }
+.help-content p, .help-content li { margin-top: 1rem; color: var(--secondary); }
+.help-content ol { padding-left: 1.5rem; }
+.help-content li { padding-left: .3rem; }
+.help-content strong { color: var(--text); }
+.help-content a { color: var(--blue); text-decoration: underline; text-underline-offset: .2em; }

@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: node --test scripts/test_marketing_demo.mjs
+      - run: node --test scripts/test_marketing_demo.mjs scripts/test_beta_download.mjs
       - run: bash scripts/test_deploy_marketing_page.sh
       - run: bash scripts/test_verify_public_mac_download.sh
       - run: bash scripts/test_mac_release_credentials.sh

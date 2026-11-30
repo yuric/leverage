@@ -23,6 +23,9 @@ enum ShellCopy: OwnerFacingCopy {
     case dockerStartingTitle, dockerStartingBody
     case dockerNotStartingTitle, dockerNotStartingBody
     case imageMissingTitle, imageMissingBody
+    case updateRequired, approvedReplacement, noReplacement, downloadReplacement, findSavedExport
+    case releaseUnavailable, retryReleaseCheck, releaseHelp, showSavedExport, chooseSavedExport
+    case newerSchemaTitle, newerSchemaBody
     case serverFailedTitle, serverFailedBody, servicesUnavailableTitle, servicesUnavailableBody
     case databasePasswordsMissingTitle, databasePasswordsMissingBody
     case cannotReachTitle, cannotReachBody
@@ -90,6 +93,18 @@ enum ShellCopy: OwnerFacingCopy {
             "Open Docker Desktop yourself and wait until it says it is running, then check again."
         case .imageMissingTitle: "This copy of Leverage was not built on this Mac."
         case .imageMissingBody: "The server it needs is not in Docker on this Mac. Build the app again on this Mac, then open it."
+        case .updateRequired: "Update required"
+        case .approvedReplacement: "Download the approved replacement and install it from Finder."
+        case .noReplacement: "This build has been withdrawn or is too old. A replacement is not available yet."
+        case .downloadReplacement: "Download for Mac"
+        case .findSavedExport: "Find a saved export"
+        case .releaseUnavailable: "Could not verify this build"
+        case .retryReleaseCheck: "Connect to the internet and try again. Your workspace is still on this Mac."
+        case .releaseHelp: "Get help"
+        case .showSavedExport: "Show in Finder"
+        case .chooseSavedExport: "Choose a workspace export you previously saved."
+        case .newerSchemaTitle: "A newer version of Leverage is required"
+        case .newerSchemaBody: "This build cannot open the database on this Mac. Install a compatible release from Finder. Your workspace has been preserved."
         case .serverFailedTitle: "Leverage could not start"
         case .serverFailedBody:
             "Something stopped the server from starting. Check that Docker Desktop is running, then try again. The reason is in logs/app.log in Leverage's support folder."

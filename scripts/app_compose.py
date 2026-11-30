@@ -38,7 +38,7 @@ class ComposeShapeError(Exception):
     """The compose file is not of the shape this script knows how to change."""
 
 
-def make(text):
+def make(text, public_release=False):
     """Return the bundle's compose text made from `text`."""
     lines = text.splitlines(keepends=True)
 
@@ -78,6 +78,16 @@ def make(text):
             raise ComposeShapeError(f'service "{name}" already sets pull_policy')
         indent = body[0][: len(body[0]) - len(body[0].lstrip(" "))]
         newline = "\r\n" if lines[key].endswith("\r\n") else "\n"
+        permit = f"{indent}  - ./release-status:/run/leverage-release:ro{newline}"
+        if public_release and name == "backup":
+            volumes = [index for index in range(key + 1, stop) if lines[index].strip() == "volumes:"]
+            if len(volumes) != 1:
+                raise ComposeShapeError('service "backup" must mount its backup folder')
+            lines.insert(volumes[0] + 1, permit)
+        elif public_release:
+            if any(line.strip().startswith("volumes:") for line in body):
+                raise ComposeShapeError(f'service "{name}" already sets volumes')
+            lines[key + 1:key + 1] = [f"{indent}volumes:{newline}", permit]
         lines.insert(key + 1, f"{indent}{PULL_POLICY}{newline}")
 
     return "".join(lines)
@@ -88,6 +98,7 @@ def main(arguments=None):
     parser.add_argument("--input", type=Path, default=ROOT / "compose.yaml",
                         help="the repository's compose file (default: compose.yaml)")
     parser.add_argument("--output", type=Path, help="where to write it (default: standard output)")
+    parser.add_argument("--public-release", action="store_true", help="mount the release permit read-only for packaged services")
     options = parser.parse_args(arguments)
 
     try:
@@ -96,7 +107,7 @@ def main(arguments=None):
         print(f"app_compose: cannot read {options.input}: {error.strerror}", file=sys.stderr)
         return 1
     try:
-        made = make(text)
+        made = make(text, options.public_release)
     except ComposeShapeError as error:
         print(f"app_compose: {options.input}: {error}", file=sys.stderr)
         return 1

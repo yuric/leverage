@@ -10,6 +10,8 @@ once it makes its first release.
 
 ### Added
 
+- Public Mac builds check release status, offer an approved replacement for withdrawn builds, and verify a restorable backup before upgrading a workspace.
+
 - Shared Leverage signup for the website and Mac. Public builds bind each
   workspace to the owner’s verified account. The hosted account service
   supports email verification, password recovery and sign-out.

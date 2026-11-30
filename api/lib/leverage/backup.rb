@@ -1,3 +1,4 @@
+require "digest"
 require "open3"
 require "pg"
 
@@ -87,6 +88,65 @@ module Leverage
     SPAWN = ->(env, argv, **redirects) { Process.spawn(env, *argv, **redirects) }
 
     module_function
+
+    # Before public-server startup, do not let db:prepare touch an unknown
+    # schema. For an upgrade, keep a separate, private dump outside daily
+    # pruning and prove it restores and replays with this candidate first.
+    def prepare_public_upgrade!(folder: FOLDER, target: Target.current)
+      ReleasePermit.check!
+      marker = File.join(folder, ".incompatible-#{ReleasePermit::BUILD}")
+      return FileUtils.rm_f(marker) unless database_exists?(target)
+
+      connected_to(target) do
+        begin
+          pending = pending_public_upgrade?
+        rescue Refused
+          File.write(marker, "Open this workspace with a compatible newer release.\n", perm: 0o600)
+          raise
+        end
+        FileUtils.rm_f(marker)
+        return unless pending
+
+        # Preserve the first verified pre-upgrade archive. If the live upgrade
+        # fails and is retried, replace only the retry file, after proving it.
+        schema = ActiveRecord::Base.connection_pool.migration_context.get_all_versions.sort.join("-")
+        prefix = "before-upgrade-#{ReleasePermit::BUILD}-#{Digest::SHA256.hexdigest(schema)[0, 12]}"
+        path = File.join(folder, "#{prefix}.dump")
+        path = File.join(folder, "#{prefix}-retry.dump") if File.exist?(path)
+        partial = "#{path}.#{SecureRandom.hex(4)}#{PARTIAL}"
+        staging = target.with(database: "#{target.database}#{STAGING}#{SecureRandom.hex(4)}")
+        begin
+          dump(target, partial, SPAWN)
+          File.chmod(0o600, partial)
+          restore_into(staging, partial, nil, SPAWN)
+          File.rename(partial, path)
+        ensure
+          remove_quietly(partial)
+          drop_quietly(staging, SPAWN)
+        end
+        ReleasePermit.check!
+        migrate!
+      end
+    end
+
+    # A Docker restart bypasses the Mac preflight. Only a new database or a
+    # schema already checked and upgraded by the backup service may start.
+    def require_public_schema!
+      return unless database_exists?(Target.current)
+
+      raise Refused, "Restart Leverage to verify a backup before upgrading this workspace" if pending_public_upgrade?
+    end
+
+    def pending_public_upgrade?
+      pool = ActiveRecord::Base.connection_pool
+      context = pool.migration_context
+      known = context.migrations.map(&:version)
+      versions = context.get_all_versions
+      if (versions - known).any? || (versions.empty? && pool.with_connection { |db| db.tables.any? })
+        raise Refused, "This workspace has a schema that this release does not recognize"
+      end
+      versions.any? && (known - versions).any?
+    end
 
     # Whether the database holds something to keep and no backup_runs row
     # is newer than every_hours, by the database's clock. A database with

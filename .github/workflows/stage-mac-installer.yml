@@ -32,7 +32,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^[[:space:]]*VERSION = "\([^"]*\)"[[:space:]]*$/\1/p' api/config/application.rb)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$TAG" == "v$version" ]]
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$TAG" != "v$version" ]]; then
+            [[ "$TAG" == "v$version-beta."* && ${TAG#"v$version-beta."} =~ ^[1-9][0-9]*$ ]]
+          fi
           [[ "$(git rev-parse --verify "refs/tags/$TAG^{commit}")" == "$GITHUB_SHA" ]]
           for workflow in ci.yml docs.yml; do
             result=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
@@ -68,7 +71,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/leverage-artifacts/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           cd "$RUNNER_TEMP/leverage-artifacts/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          cp "$GITHUB_WORKSPACE/dist/Leverage-${TAG#v}-macOS-arm64.dmg" Leverage-macOS-arm64.dmg
+          version=${TAG#v}
+          cp "$GITHUB_WORKSPACE/dist/Leverage-${version%%-beta.*}-macOS-arm64.dmg" Leverage-macOS-arm64.dmg
           shasum -a 256 Leverage-macOS-arm64.dmg > SHA256SUMS
       - name: Create the private draft for rehearsal
         env:
@@ -76,6 +80,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd "$RUNNER_TEMP/leverage-artifacts/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+          options=()
+          if [[ "$TAG" == *-beta.* ]]; then options+=(--prerelease --latest=false); fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft "${options[@]}" \
             --title "Leverage $TAG" --notes "Installer staged for the first-user rehearsal." \
             Leverage-macOS-arm64.dmg SHA256SUMS

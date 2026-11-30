@@ -220,6 +220,42 @@ class BackupRestoreTest < CommittingTestCase
        '#{STEP_REPAIR_MIGRATION}', '#{IMAGINARIUM_SOURCE_MIGRATION}');
   SQL
 
+  test "a packaged upgrade proves its private backup restores before migration and refuses a newer workspace" do
+    out, status = Open3.capture2e(tool_env, "createdb", *tool_args, "--maintenance-db=postgres", @scratch)
+    assert status.success?, out
+    out, status = Open3.capture2e(tool_env, "psql", *tool_args, "--dbname", @scratch, "--quiet",
+      "--set", "ON_ERROR_STOP=1", "--file", Rails.root.join("db/structure.sql").to_s)
+    assert status.success?, out
+    id = on_database(@scratch) { Walk.new(seed: 606).run.workspace_id }
+    psql!(@scratch, BEFORE_NEWEST_MIGRATION)
+    on_database(@scratch) { assert_raises(B::Refused) { B.require_public_schema! } }
+    capture_io { B.prepare_public_upgrade!(folder: @folder, target: target(@scratch)) }
+    dump = Dir[File.join(@folder, "before-upgrade-*.dump")].sole
+    assert_equal 0o600, File.stat(dump).mode & 0o777
+    on_database(@scratch) do
+      assert_includes migration_versions, NEWEST_MIGRATION
+      B.require_public_schema!
+      assert_empty Leverage::Replay.diff(id)
+    end
+    psql!(@scratch, "INSERT INTO schema_migrations(version) VALUES ('29991231000000')")
+    assert_raises(B::Refused) { B.prepare_public_upgrade!(folder: @folder, target: target(@scratch)) }
+    on_database(@scratch) do
+      assert_includes migration_versions, "29991231000000"
+      assert_empty Leverage::Replay.diff(id)
+    end
+    assert_equal [ dump ], Dir[File.join(@folder, "before-upgrade-*.dump")]
+    assert File.exist?(File.join(@folder, ".incompatible-#{Leverage::ReleasePermit::BUILD}"))
+    recovery = "#{@scratch}_recovered"
+    capture_io { B.restore(dump, target: target(recovery)) }
+    on_database(recovery) do
+      assert_empty Leverage::Replay.diff(id)
+      assert_includes migration_versions, LEASE_BUDGET_MIGRATION
+      refute_includes migration_versions, "29991231000000"
+    end
+  ensure
+    Open3.capture2e(tool_env, "dropdb", *tool_args, "--if-exists", recovery) if recovery
+  end
+
   def migration_versions
     ActiveRecord::Base.lease_connection.select_values("SELECT version FROM schema_migrations")
   end
