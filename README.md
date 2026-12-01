@@ -1,5 +1,7 @@
 # Leverage
 
+[Download for Mac (Apple Silicon)](https://ageoflever.com/download/mac) · [Installation help](https://ageoflever.com/help.html)
+
 Leverage is a Mac app for coordinating AI agents from multiple providers
 without opening a terminal. Connect provider accounts and add a task in a
 form. Leverage is built to keep work moving when a provider hits a limit or
