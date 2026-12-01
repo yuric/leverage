@@ -159,7 +159,7 @@ class StateTableTimersTest < ActiveSupport::TestCase
       assert_equal %w[inbox.opened], written, "no event of its own: the item opens as a side event"
       assert_empty written - side_events(kase)
     else
-      job = due_job(kase.command, kase.guard == %w[second_miss])
+      job = due_job(kase.command, kase.guard.include?("second_miss"))
       before = last_seq
       outcome = nil
       with_writers { outcome = timer(kase.command, "job_id" => job.id) }
