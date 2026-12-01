@@ -7,6 +7,7 @@ import io
 import json
 import hashlib
 import importlib.util
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -278,6 +279,73 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(["https://ageoflever.com/download/mac", "https://www.ageoflever.com/download/mac"], urls)
                 with self.assertRaisesRegex(RuntimeError, "wrong download"):
                     store.check_edges(channel.DOWNLOAD, row=None)
+
+
+DRILL = Path(__file__).with_name("fixtures") / "release-withdrawal"
+
+
+class WithdrawalDrillTest(unittest.TestCase):
+    """Runs the withdrawal drill's channel commands and checks each published catalog.
+
+    The Mac app's ReleaseGate tests and the website's download test read the
+    same catalog files. LEVERAGE_WRITE_DRILL=1 rewrites them after a
+    deliberate change to the channel tool.
+    """
+
+    def setUp(self):
+        self.store = ChannelFixture()
+        channel.run(self.store, "init")
+        self.steps = json.loads((DRILL / "drill.json").read_text())["steps"]
+
+    def act(self, action, key, replacement=None):
+        tag, data = ASSETS[key]
+        if action == "withdraw":
+            return channel.run(self.store, action, key, replacement=replacement)
+        return channel.run(self.store, action, key, tag, digest(data))
+
+    def refused(self, pattern, *args, **kwargs):
+        before = (copy.deepcopy(self.store.record), self.store.binary)
+        with self.assertRaisesRegex(ValueError, pattern):
+            self.act(*args, **kwargs)
+        self.assertEqual(before, (self.store.record, self.store.binary))
+
+    def test_withdrawal_drill_publishes_the_shared_catalogs(self):
+        write = os.environ.get("LEVERAGE_WRITE_DRILL") == "1"
+        for step in self.steps:
+            with self.subTest(step["catalog"]):
+                self.act(step["action"], step["build"], step["replacement"])
+                published = json.dumps(self.store.record, indent=2) + "\n"
+                file = DRILL / step["catalog"]
+                if write:
+                    file.write_text(published)
+                self.assertEqual(file.read_text(), published)
+                self.assertNotIn("pending_download", self.store.record)
+                served = step["download"]
+                self.assertEqual(self.store.record["latest_approved"], served)
+                self.assertEqual(self.store.binary, ASSETS[served][1] if served else channel.EMPTY)
+                self.assertEqual(set(step["apps"]), set(ASSETS))
+            if step["catalog"].startswith("03-"):
+                # A withdrawn build stays withdrawn: it cannot be promoted or registered again.
+                self.refused("ineligible", "promote", ONE)
+                self.refused("withdrawn build cannot become", "candidate", ONE)
+            if step["catalog"].startswith("07-"):
+                # Nor can it be named as the replacement in a rollback.
+                self.refused("ineligible", "withdraw", THREE, replacement=ONE)
+        self.refused("ineligible", "promote", THREE)
+        self.refused("ineligible", "promote", ONE)
+        self.assertEqual({row["id"]: row["status"] for row in self.store.record["builds"]},
+                         {ONE: "withdrawn", TWO: "approved", THREE: "withdrawn"})
+
+    def test_a_hand_edited_catalog_cannot_put_a_withdrawn_build_back_on_the_download(self):
+        for step in self.steps:
+            self.act(step["action"], step["build"], step["replacement"])
+        forged = copy.deepcopy(self.store.record)
+        forged["latest_approved"] = THREE
+        with self.assertRaisesRegex(ValueError, "withdrawn"):
+            channel.validate(forged)
+        self.store.record = forged
+        with self.assertRaisesRegex(ValueError, "withdrawn"):
+            self.act("promote", TWO)
 
 
 if __name__ == "__main__":

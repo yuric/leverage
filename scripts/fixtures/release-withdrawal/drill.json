@@ -1,0 +1,101 @@
+{
+  "about": "Release withdrawal drill. Each step runs one release channel command; its catalog file is the manifest that command publishes. download names the build whose bytes /download/mac serves, or null for the availability page. apps gives each installed build's decision when it checks every step in order.",
+  "steps": [
+    {
+      "catalog": "01-first-candidate.json",
+      "action": "candidate",
+      "build": "00000000-0000-4000-8000-000000000001",
+      "replacement": null,
+      "download": null,
+      "apps": {
+        "00000000-0000-4000-8000-000000000001": "allowed",
+        "00000000-0000-4000-8000-000000000002": "unavailable",
+        "00000000-0000-4000-8000-000000000003": "unavailable"
+      }
+    },
+    {
+      "catalog": "02-first-approved.json",
+      "action": "promote",
+      "build": "00000000-0000-4000-8000-000000000001",
+      "replacement": null,
+      "download": "00000000-0000-4000-8000-000000000001",
+      "apps": {
+        "00000000-0000-4000-8000-000000000001": "allowed",
+        "00000000-0000-4000-8000-000000000002": "unavailable",
+        "00000000-0000-4000-8000-000000000003": "unavailable"
+      }
+    },
+    {
+      "catalog": "03-first-withdrawn.json",
+      "action": "withdraw",
+      "build": "00000000-0000-4000-8000-000000000001",
+      "replacement": null,
+      "download": null,
+      "apps": {
+        "00000000-0000-4000-8000-000000000001": "update-required",
+        "00000000-0000-4000-8000-000000000002": "unavailable",
+        "00000000-0000-4000-8000-000000000003": "unavailable"
+      }
+    },
+    {
+      "catalog": "04-replacement-candidate.json",
+      "action": "candidate",
+      "build": "00000000-0000-4000-8000-000000000002",
+      "replacement": null,
+      "download": null,
+      "apps": {
+        "00000000-0000-4000-8000-000000000001": "update-required",
+        "00000000-0000-4000-8000-000000000002": "allowed",
+        "00000000-0000-4000-8000-000000000003": "unavailable"
+      }
+    },
+    {
+      "catalog": "05-replacement-approved.json",
+      "action": "promote",
+      "build": "00000000-0000-4000-8000-000000000002",
+      "replacement": null,
+      "download": "00000000-0000-4000-8000-000000000002",
+      "apps": {
+        "00000000-0000-4000-8000-000000000001": "update-required-with-replacement",
+        "00000000-0000-4000-8000-000000000002": "allowed",
+        "00000000-0000-4000-8000-000000000003": "unavailable"
+      }
+    },
+    {
+      "catalog": "06-next-candidate.json",
+      "action": "candidate",
+      "build": "00000000-0000-4000-8000-000000000003",
+      "replacement": null,
+      "download": "00000000-0000-4000-8000-000000000002",
+      "apps": {
+        "00000000-0000-4000-8000-000000000001": "update-required-with-replacement",
+        "00000000-0000-4000-8000-000000000002": "allowed",
+        "00000000-0000-4000-8000-000000000003": "allowed"
+      }
+    },
+    {
+      "catalog": "07-next-approved.json",
+      "action": "promote",
+      "build": "00000000-0000-4000-8000-000000000003",
+      "replacement": null,
+      "download": "00000000-0000-4000-8000-000000000003",
+      "apps": {
+        "00000000-0000-4000-8000-000000000001": "update-required-with-replacement",
+        "00000000-0000-4000-8000-000000000002": "allowed",
+        "00000000-0000-4000-8000-000000000003": "allowed"
+      }
+    },
+    {
+      "catalog": "08-rolled-back.json",
+      "action": "withdraw",
+      "build": "00000000-0000-4000-8000-000000000003",
+      "replacement": "00000000-0000-4000-8000-000000000002",
+      "download": "00000000-0000-4000-8000-000000000002",
+      "apps": {
+        "00000000-0000-4000-8000-000000000001": "update-required-with-replacement",
+        "00000000-0000-4000-8000-000000000002": "allowed",
+        "00000000-0000-4000-8000-000000000003": "update-required-with-replacement"
+      }
+    }
+  ]
+}

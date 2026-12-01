@@ -36,7 +36,7 @@ final class HostedSignInTests {
         _ replies: [StubURLProtocol.Answer], localStatus: Int = 200, interval: Duration = .seconds(900),
         networkChanges: @escaping @Sendable () -> AsyncStream<Bool> = { AsyncStream { $0.finish() } },
         credentialStore: (any SessionStoring)? = nil, leaseStore: (any SessionStoring)? = nil,
-        clock: (wall: Locked<Date>, elapsed: Locked<TimeInterval>)? = nil
+        clock: (wall: Locked<Date>, elapsed: Locked<TimeInterval>)? = nil, releaseGate: ReleaseGate? = nil
     ) -> (AppModel, FakeAppRuntime) {
         scope = UUID()
         let session = StubURLProtocol.session(host: host, scope: scope, answers: replies)
@@ -59,7 +59,7 @@ final class HostedSignInTests {
         } else {
             account = HostedAccountAccess(client: client, sessions: credentialStore ?? accountStore, leases: leaseStore ?? localStore)
         }
-        let runtime = FakeAppRuntime(hostedAccount: account)
+        let runtime = FakeAppRuntime(hostedAccount: account, releaseGate: releaseGate)
         runtime.fakeSessions.token.value = "old-development-session"
         owner.script {
             $0.systemHealth = { ShellFixtures.health() }
@@ -98,6 +98,52 @@ final class HostedSignInTests {
         #expect(sent.map { $0.url?.path } == ["/session", "/workspace_grants", "/session"])
         #expect(sent.map { $0.header("Authorization") } == [nil, "Bearer synthetic-account", "Bearer synthetic-account"])
 
+    }
+
+    @Test("withdrawing the running build closes the board, stops the helper and pauses the server")
+    func withdrawalStopsRunningWorkspace() async throws {
+        // The release withdrawal drill's catalogs, published by scripts/test_mac_release_channel.py.
+        let drill = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("scripts/fixtures/release-withdrawal")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let manifest = Locked(try Data(contentsOf: drill.appendingPathComponent("02-first-approved.json")))
+        let gate = ReleaseGate(buildID: "00000000-0000-4000-8000-000000000001", folder: folder,
+                               fetch: { manifest.value })
+        let network = AsyncStream<Bool>.makeStream()
+        let (app, runtime) = model([
+            .init(status: 201, json: #"{"token":"synthetic-account","user":\#(user)}"#), grantReply,
+        ], networkChanges: { network.stream }, releaseGate: gate)
+        await app.launch()
+        let form = try #require(app.signIn)
+        form.email = ShellFixtures.madeUpEmail
+        form.password = ShellFixtures.madeUpPassword
+        await form.submit()
+        #expect(app.phase == .ready)
+        #expect(await ShellFixtures.eventually { runtime.fakeHelper.starts.value.count == 1 })
+        #expect(runtime.fakeServer.releasePauses.value == 0)
+        let sent = accountRequests.count
+
+        // The next online check after the withdrawal, here on reconnection.
+        manifest.value = try Data(contentsOf: drill.appendingPathComponent("05-replacement-approved.json"))
+        network.continuation.yield(false)
+        network.continuation.yield(true)
+        let replacement = ReleaseDecision.updateRequired(replacement: ReleaseGate.downloadURL)
+        #expect(await ShellFixtures.eventually { app.phase == .releaseBlocked(replacement) })
+        #expect(await ShellFixtures.eventually { runtime.fakeServer.releasePauses.value == 1 })
+        #expect(runtime.fakeHelper.stopCount.value >= 1)
+        #expect(app.screens == nil)
+        #expect(app.signIn == nil)
+        #expect(accountRequests.count == sent)
+
+        // Try again, even against the catalog from before the withdrawal, keeps the board closed.
+        manifest.value = try Data(contentsOf: drill.appendingPathComponent("02-first-approved.json"))
+        await app.checkAgain()
+        #expect(app.phase == .releaseBlocked(replacement))
+        #expect(runtime.fakeServer.startCount.value == 1)
+        network.continuation.finish()
+        await app.prepareToQuit()
     }
 
     @Test("a saved development session alone cannot open a hosted workspace on launch")
