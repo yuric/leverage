@@ -54,11 +54,16 @@ The Settings window, opened from the Leverage menu (⌘ ,) or the account
 menu, sets the appearance: Same as this Mac, Light or Dark. An account
 row at the foot of the side pane shows the signed-in owner's email and
 the subscription's plan, "No subscription" or "Card declined", and
-opens a menu headed by the plan and its price, with Settings and Sign
-out; its Subscription entry is disabled. The subscription's state is
-kept on the Mac, outside the event log, and a failed payment opens a
-Subscription item in Needs you that the app opens itself. No
-subscription service is connected yet: a stand-in reports no
+opens a menu headed by the plan and its price, with Subscription,
+Settings and Sign out. Subscription opens the Subscription page: the
+three plans and Stripe Checkout in the browser, or the plan, next
+payment, payment method, receipts link, Change plan and Cancel
+subscription through Stripe's customer portal. The subscription's state
+and payment method summary are kept on the Mac, outside the event log,
+and a failed payment opens a Subscription item in Needs you that the app
+opens itself, whose buttons open Stripe's payment page and the
+Subscription page. The public build reaches the subscription service
+with the hosted session; other builds have none and show no
 subscription. Every workspace has an
 Imaginarium project. The Imaginarium tab, below Handoff, loads the published prompt catalog from
 the local API. The first revision has 32 illustrated prompts. The owner can

@@ -8,8 +8,9 @@ public enum SubscriptionStoreError: Error, Equatable, Sendable {
 
 /// `SubscriptionStoring` on one small JSON file in the support folder, mode
 /// 0600: the subscription's state as this Mac last learned it (FR-023). It
-/// is kept outside the event log. It holds no card detail, which the app
-/// never receives (FR-016), and no secret. A new store on the same folder
+/// is kept outside the event log. Of the payment method it holds only the
+/// summary of FR-016 (its kind, and for a card its brand, last four digits
+/// and expiry date), and it holds no secret. A new store on the same folder
 /// reads what the last one wrote, so the account row shows the plan at once
 /// when the app opens.
 public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
@@ -26,25 +27,25 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
         file = folder.appendingPathComponent(Self.fileName)
     }
 
-    /// The stored state; `.none` when the file is missing or cannot be read
-    /// as a state.
-    public func load() -> SubscriptionState {
+    /// The stored snapshot; `.none` when the file is missing or cannot be read
+    /// as a snapshot.
+    public func load() -> SubscriptionSnapshot {
         lock.withLock {
             guard let data = FileManager.default.contents(atPath: file.path),
-                  let state = try? JSONDecoder.subscription.decode(SubscriptionState.self, from: data)
+                  let snapshot = try? JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: data)
             else { return .none }
-            return state
+            return snapshot
         }
     }
 
-    /// Writes the state. The file is written beside its place and moved in,
+    /// Writes the snapshot. The file is written beside its place and moved in,
     /// so a failed write keeps the state that was there.
-    public func save(_ state: SubscriptionState) throws {
+    public func save(_ snapshot: SubscriptionSnapshot) throws {
         try lock.withLock {
             do {
                 try FileManager.default.createDirectory(
                     at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                try JSONEncoder.subscription.encode(state).write(to: file, options: .atomic)
+                try JSONEncoder.subscription.encode(snapshot).write(to: file, options: .atomic)
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
             } catch {
                 throw SubscriptionStoreError.writeFailed(path: file.path)

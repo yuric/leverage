@@ -15,6 +15,16 @@ make.
 
 ### Added
 
+- The Subscription page, opened from the account menu: with no
+  subscription it offers Pro, Starter and Plus and opens Stripe Checkout
+  in the browser, waits there with Open checkout again and Cancel, and
+  says "You're on [plan]" by itself once the payment goes through. With a
+  subscription it shows the plan, the next payment, the payment method
+  and a failed payment's deadline, and opens Stripe's pages for Update,
+  receipts, Change plan and Cancel subscription. The Needs you item's
+  Update payment method and Open Subscription now work. The app reaches
+  the subscription service with the hosted sign-in and never sees a card.
+
 - The database now refuses a second login of a provider that allows one
   login per workspace (Gemini and Grok), as the provider's descriptor
   says. Upgrading stops, naming the logins to remove, if a workspace

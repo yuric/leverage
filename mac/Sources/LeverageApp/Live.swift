@@ -148,20 +148,26 @@ enum Live {
         #if LEVERAGE_PUBLIC_RELEASE
         let releaseGate: ReleaseGate? = ReleaseGate(buildID: settings.buildID, folder: support.appendingPathComponent("server/release-status"))
         let accountKey = SupportFolder(environment: environment, home: home).isolationSuffix ?? "owner"
+        let hostedSessions = KeychainSessionStore(service: "com.ageoflever.accounts", account: accountKey)
         let hostedAccount: HostedAccountAccess? = HostedAccountAccess(
-            sessions: KeychainSessionStore(service: "com.ageoflever.accounts", account: accountKey),
+            sessions: hostedSessions,
             leases: KeychainSessionStore(service: "com.ageoflever.workspaces", account: accountKey))
         let sessions: any SessionStoring = MemorySessionStore()
+        // The subscription service, with the hosted session's bearer (ADR 0023).
+        let subscriptionService: any SubscriptionServiceClient = HostedSubscriptionClient(sessions: hostedSessions)
         #else
         let releaseGate: ReleaseGate? = nil
         let hostedAccount: HostedAccountAccess? = nil
         let sessions = SessionStores.make(environment: environment, home: home)
+        // No hosted session, so no subscription service: no subscription,
+        // and the page says subscriptions are not available.
+        let subscriptionService: any SubscriptionServiceClient = NoSubscriptionService()
         #endif
         return LiveRuntime(
             releaseGate: releaseGate, hostedAccount: hostedAccount, server: server, helper: helper, sessions: sessions,
             notifier: UserNotifier.make(bundleURL: settings.bundleURL, environment: environment),
             inboxCursor: InboxCursorStore(folder: support), setupProgress: SetupProgressStore(folder: support),
-            subscriptionStore: SubscriptionStore(folder: support), subscriptionService: NoSubscriptionService(),
+            subscriptionStore: SubscriptionStore(folder: support), subscriptionService: subscriptionService,
             lock: lock)
         #else
         return UnavailableRuntime()
@@ -198,9 +204,9 @@ private struct LiveRuntime: AppRuntime {
     let notifier: any Notifying
     let inboxCursor: any InboxCursorStoring
     let setupProgress: any SetupProgressStoring
-    /// The subscription's state, kept in the support folder (FR-023). The
-    /// service is a stand-in that reports no subscription until the
-    /// subscription service exists (ADR 0023).
+    /// The subscription's state, kept in the support folder (FR-023), and the
+    /// subscription service at the account host in the public build, where
+    /// the hosted session is (ADR 0023).
     let subscriptionStore: any SubscriptionStoring
     let subscriptionService: any SubscriptionServiceClient
     let lock: AppLock

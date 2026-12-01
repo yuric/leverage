@@ -167,3 +167,37 @@ configuration and reachability checks against the separate live environment
 before turning it on.
 [PRD acceptance criteria](../PRD.md#acceptance-criteria-for-subscription),
 [Stripe sandbox testing](https://docs.stripe.com/billing/testing).
+
+## What the Mac does
+
+The Mac app's side of FR-007 to FR-020 is built against the service's
+routes. It reaches them only in the public build, which holds the hosted
+session; other builds show no subscription and say subscriptions are not
+available.
+
+- [x] A client of the service at the account host with the native session
+  bearer: the state read with the payment method summary of FR-016, kept
+  in `subscription.json`; Checkout, Cancel and the portal; each refusal
+  told apart (401, 409, the service's own 502 and 503, a proxy's 5xx).
+  Stripe's page URLs go to the browser and into no log.
+- [x] The plans, the Subscribe sheet, Checkout in the default browser, the
+  waiting sheet with Open checkout again and Cancel, and "You're on
+  [plan]" once the payment goes through. The app reads the subscription
+  every three seconds while waiting and each time it comes to the front.
+- [x] The Subscription page: the plan and price, the next payment (the
+  plan's price; the service does not report the next invoice), what the
+  plan includes, the payment method, a failed payment's banner and
+  deadline, and Cancel subscription with its end date.
+- [x] Update, View receipts, Change plan and Cancel subscription open the
+  customer portal at its payment method, front page, plan change and
+  cancellation flows. The account menu's Subscription entry and the Needs
+  you item's two buttons open the page and Stripe's payment page.
+- [ ] Receipts listed in the app, each with View (FR-012, FR-013): the
+  service has no receipts route, so View receipts opens the portal's own
+  list.
+- [ ] A plan change applied from the plan the owner chose (FR-014): the
+  service opens the portal's plan change without a plan, so Stripe asks
+  again.
+- [ ] Cancel at the end of the period from the app's own question (FR-015):
+  the service has no cancel route, so the portal confirms it too.
+- [ ] Checked by a person in the running app, and the sandbox checks below.
