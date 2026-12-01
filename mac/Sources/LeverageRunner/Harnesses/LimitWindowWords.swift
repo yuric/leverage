@@ -1,13 +1,15 @@
 import Foundation
+import LeverageKit
 
 /// The one list of words that name a limit's window (plan HD-7), shared by
-/// the four detectors. A structured field is read by `window(named:)`; free
-/// text by `windows(in:)`, which takes only whole words.
+/// the harness translations' detection. A structured field is read by
+/// `window(named:)`; free text by `windows(in:)`, which takes only whole
+/// words.
 ///
 /// No tool's limit reply has been seen (`inventory-providers.md` §7), so
 /// beyond the contract's own four words these are a guess at what a reply
 /// might say.
-public enum LimitWindowWords {
+enum LimitWindowWords {
     private static let table: [LimitWindow: [String]] = [
         .fiveHour: ["five_hour", "five-hour", "five hour", "5-hour", "5 hour"],
         .weekly: ["weekly"],
@@ -16,18 +18,18 @@ public enum LimitWindowWords {
     ]
 
     /// The words that name `window`, the contract's own word first.
-    public static func words(for window: LimitWindow) -> [String] { table[window] ?? [] }
+    static func words(for window: LimitWindow) -> [String] { table[window] ?? [] }
 
     /// The window a structured field's value names: one of the words, in any
     /// case, with no other text around it.
-    public static func window(named field: String) -> LimitWindow? {
+    static func window(named field: String) -> LimitWindow? {
         let value = field.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return LimitWindow.allCases.first { words(for: $0).contains(value) }
     }
 
     /// Every window the text names by a whole word, in the order of its
     /// first mention.
-    public static func windows(in text: String) -> [LimitWindow] {
+    static func windows(in text: String) -> [LimitWindow] {
         let lower = text.lowercased()
         var first: [(LimitWindow, String.Index)] = []
         for window in LimitWindow.allCases {
@@ -38,7 +40,7 @@ public enum LimitWindowWords {
     }
 
     /// The window the text names first, if any.
-    public static func window(in text: String) -> LimitWindow? { windows(in: text).first }
+    static func window(in text: String) -> LimitWindow? { windows(in: text).first }
 
     private static func firstWholeWord(_ word: String, in text: String) -> String.Index? {
         var searchFrom = text.startIndex

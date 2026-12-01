@@ -29,6 +29,12 @@ the milestone's plan HD-7, HD-8 and HE-32.
    rate limit, signed out, or failed. They read a run only when it failed,
    in one order: sign-out, then limit, then short rate limit, then
    failure. A run Leverage itself ended is always a failure.
+   [ADR 0022](0022-providers-and-harnesses.md) moved them: each is now
+   part of its harness's translation in the runner
+   (`mac/Sources/LeverageRunner/Harnesses/`), with `ReplyReading` and
+   `LimitWindowWords` beside them. The `Detector` protocol and
+   `RunOutcome` stay in LeverageKit. The rest of this decision is
+   unchanged.
 2. **What a limit is.** A refused run whose reply names one of the four
    windows, in a structured field where the tool gives one, else by the
    fixed words of `LimitWindowWords` next to the word "limit" or "quota". A

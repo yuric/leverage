@@ -140,7 +140,7 @@ final class RunnerLoop: @unchecked Sendable {
         let api = context.api
         let builder = BuilderFlow(context: context)
         let reviewer = ReviewerFlow(
-            context: context, canRunReview: role != .general || RunnerConfiguration.reviews(context.interruption.provider))
+            context: context, canRunReview: role != .general || ProviderTables.generated.canReview(context.interruption.provider))
         let jobs = JobFlow(context: context)
         if let continuing {
             let settled = await settle {

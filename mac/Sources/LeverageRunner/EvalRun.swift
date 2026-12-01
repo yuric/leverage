@@ -327,9 +327,10 @@ enum EvalRun {
                 }
             }
             guard let name = values["--provider"] else { throw Refusal(reason: "--provider is missing") }
-            // A provider that a harness runs and whose tool this runner drives.
-            guard let provider = Provider(rawValue: name), RunConfiguration.harness(for: provider) != nil,
-                  ProviderShapes.shape(for: provider) != nil else {
+            // A provider that a command-line harness runs; every such harness
+            // has its translation.
+            guard let provider = Provider(rawValue: name),
+                  ProviderTables.generated.harness(for: provider)?.runtime == .cliTool else {
                 throw Refusal(reason: "\(name) is not a login this runner drives")
             }
             guard let mode = Mode(rawValue: values["--mode"] ?? Mode.orchestrator.rawValue) else {

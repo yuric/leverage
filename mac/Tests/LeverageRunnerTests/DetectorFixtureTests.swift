@@ -3,27 +3,59 @@ import LeverageTestSupport
 import Testing
 
 @testable import LeverageKit
+@testable import LeverageRunner
 
-/// The detectors against every reply file under `mac/Tests/StandIns/replies/`
-/// (plan HD-7, HD-8): each file's `meta.expect` is the outcome its
-/// provider's detector must give, or, for a status command's reply, the
-/// answer `SignInStatus` must read from it. The same files are what the
+/// The harness translations' detection against every reply file under
+/// `mac/Tests/StandIns/replies/` (plan HD-7, HD-8, PRD FR-068): each run
+/// file's `meta.expect` is the outcome the translation of the harness that
+/// runs its provider must give, or, for a status command's reply, the
+/// answer `SignInStatus` must read from it. The tests run over every
+/// harness and every login it accepts. The same files are what the
 /// stand-ins play (HD-11), which the last tests here run.
-@Suite("Detectors against the reply files", .timeLimit(.minutes(Patience.minutes(2))))
+@Suite("Harness translations against the reply files", .timeLimit(.minutes(Patience.minutes(2))))
 struct DetectorFixtureTests {
     /// The reset time every limit reply that states one is filled in with,
     /// and the moment the run ended, an hour before it.
     static let resetAt = Date(timeIntervalSince1970: 1_795_000_000)
     static let endedAt = resetAt.addingTimeInterval(-3600)
 
-    @Test("every reply file gives the outcome its meta expects", arguments: ReplyFile.paths)
+    /// One harness and one login it accepts.
+    struct Accepted: Sendable, CustomTestStringConvertible {
+        let harness: LeverageKit.Harness
+        let provider: Provider
+        var testDescription: String { "\(harness.rawValue) on \(provider.rawValue)" }
+    }
+
+    /// Every harness with every login it accepts (ADR 0022).
+    static let accepted: [Accepted] = LeverageKit.Harness.allCases.flatMap { harness in
+        harness.descriptor.acceptedLogins.map { Accepted(harness: harness, provider: $0) }
+    }
+
+    /// The translation of the harness that runs `provider`'s credential.
+    static func translation(for provider: Provider) throws -> any HarnessTranslation {
+        let harness = try #require(ProviderTables.generated.harness(for: provider)?.harness, "\(provider)")
+        return HarnessTranslations.translation(for: harness)
+    }
+
+    @Test("every harness is a command-line tool with a translation, and every login runs on one")
+    func everyLoginHasATranslation() {
+        for harness in LeverageKit.Harness.allCases {
+            #expect(harness.descriptor.runtime == .cliTool, "\(harness)")
+        }
+        #expect(Set(Self.accepted.map(\.provider)) == Set(Provider.allCases.filter { $0.kind == .login }))
+        #expect(HarnessTranslations.translation(for: .claudeCode) is ClaudeCodeTranslation)
+        #expect(HarnessTranslations.translation(for: .codex) is CodexTranslation)
+        #expect(HarnessTranslations.translation(for: .agy) is AgyTranslation)
+        #expect(HarnessTranslations.translation(for: .grok) is GrokTranslation)
+    }
+
+    @Test("every reply file gives the outcome its meta expects", arguments: RecordedReply.paths)
     func replyFile(path: String) throws {
-        let reply = try ReplyFile(path: path)
+        let reply = try RecordedReply(path: path)
         let record = reply.record(resetAt: Self.resetAt)
         switch reply.meta.kind {
         case "run":
-            let detector = try #require(Detectors.detector(for: reply.provider))
-            let outcome = detector.outcome(of: record, at: Self.endedAt)
+            let outcome = try Self.translation(for: reply.provider).outcome(of: record, at: Self.endedAt)
             #expect(outcome == (try reply.expectedOutcome(resetAt: Self.resetAt)), "\(path)")
         case "status":
             let entry = try #require(ProviderCatalog.entry(for: reply.provider.rawValue))
@@ -38,20 +70,21 @@ struct DetectorFixtureTests {
         }
     }
 
-    @Test("each provider has a limit, a short rate limit, a sign-out and a plain failure to test against",
-          arguments: Provider.allCases.filter { $0.kind == .login })
-    func coverage(provider: Provider) throws {
-        let runs = try ReplyFile.all().filter { $0.provider == provider && $0.meta.kind == "run" }
+    @Test("each harness has a limit, a short rate limit, a sign-out and a failure for each login it accepts",
+          arguments: accepted)
+    func coverage(_ accepted: Accepted) throws {
+        let provider = accepted.provider
+        let runs = try RecordedReply.all().filter { $0.provider == provider && $0.meta.kind == "run" }
         let expected = Set(runs.map(\.meta.expect))
-        #expect(expected == ["limit", "rate_limited", "signed_out", "failed"], "\(provider)")
+        #expect(expected == ["limit", "rate_limited", "signed_out", "failed"], "\(accepted.testDescription)")
     }
 
-    @Test("a detector's rules name every run reply of its provider, with the file's basis",
-          arguments: Provider.allCases.filter { $0.kind == .login })
-    func rulesNameTheirFiles(provider: Provider) throws {
-        let detector = try #require(Detectors.detector(for: provider))
-        #expect(detector.provider == provider)
-        let runs = try ReplyFile.all().filter { $0.provider == provider && $0.meta.kind == "run" }
+    @Test("a translation's rules name every run reply of each login it accepts, with the file's basis",
+          arguments: accepted)
+    func rulesNameTheirFiles(_ accepted: Accepted) throws {
+        let provider = accepted.provider
+        let detector = HarnessTranslations.translation(for: accepted.harness)
+        let runs = try RecordedReply.all().filter { $0.provider == provider && $0.meta.kind == "run" }
         let byName = Dictionary(uniqueKeysWithValues: runs.map { ($0.fileName, $0) })
         #expect(Set(detector.rules.map(\.replyFile)) == Set(byName.keys), "\(provider)")
         #expect(detector.rules.count == byName.count, "\(provider): one rule per reply file")
@@ -62,11 +95,11 @@ struct DetectorFixtureTests {
         }
     }
 
-    @Test("a detector was tested against the tool versions of its recorded replies",
-          arguments: Provider.allCases.filter { $0.kind == .login })
-    func testedVersions(provider: Provider) throws {
-        let detector = try #require(Detectors.detector(for: provider))
-        let recorded = try ReplyFile.all().filter {
+    @Test("a translation was tested against the tool versions of its recorded replies", arguments: accepted)
+    func testedVersions(_ accepted: Accepted) throws {
+        let provider = accepted.provider
+        let detector = HarnessTranslations.translation(for: accepted.harness)
+        let recorded = try RecordedReply.all().filter {
             $0.provider == provider && $0.meta.kind == "run" && $0.meta.basis == "recorded_no_login"
         }
         #expect(detector.testedToolVersions == Array(Set(recorded.map(\.meta.toolVersion))).sorted(), "\(provider)")
@@ -74,17 +107,17 @@ struct DetectorFixtureTests {
 
     @Test("a reply that does not end the account is never read as stopping it")
     func onlyLimitsAndSignOutsStop() throws {
-        for reply in try ReplyFile.all() where reply.meta.kind == "run" {
-            let detector = try #require(Detectors.detector(for: reply.provider))
+        for reply in try RecordedReply.all() where reply.meta.kind == "run" {
+            let detector = try Self.translation(for: reply.provider)
             let outcome = detector.outcome(of: reply.record(resetAt: Self.resetAt), at: Self.endedAt)
             #expect(outcome.stopsTheAccount == ["limit", "signed_out"].contains(reply.meta.expect), "\(reply.path)")
         }
     }
 
-    @Test("an empty run, and a run that exited 0 with an empty answer, are plain failures",
-          arguments: Provider.allCases.filter { $0.kind == .login })
-    func emptyRuns(provider: Provider) throws {
-        let detector = try #require(Detectors.detector(for: provider))
+    @Test("an empty run, and a run that exited 0 with an empty answer, are plain failures", arguments: accepted)
+    func emptyRuns(_ accepted: Accepted) throws {
+        let provider = accepted.provider
+        let detector = HarnessTranslations.translation(for: accepted.harness)
         for status: Int32 in [0, 1, 2] {
             let record = ToolRunRecord(termination: .exited(status), standardOutput: Data(), standardError: Data())
             #expect(detector.outcome(of: record, at: Self.endedAt) == .failed, "\(provider) \(status)")
@@ -148,7 +181,7 @@ struct DetectorFixtureTests {
 
     @Test("a reply a guard keeps from being read is a plain failure", arguments: inline)
     func guards(_ case_: Inline) throws {
-        let detector = try #require(Detectors.detector(for: case_.provider))
+        let detector = try Self.translation(for: case_.provider)
         let record = ToolRunRecord(
             termination: .exited(case_.exit), standardOutput: Data(case_.stdout.utf8),
             standardError: Data(case_.stderr.utf8), endedBy: case_.endedBy)
@@ -157,13 +190,13 @@ struct DetectorFixtureTests {
 
     // Review: a run killed by a signal Leverage did not send (a crash, an
     // outside kill) ended before it finished its reply: never read.
-    @Test("a run killed by a signal is never read, whatever it printed", arguments: try ReplyFile.all().filter {
+    @Test("a run killed by a signal is never read, whatever it printed", arguments: try RecordedReply.all().filter {
         $0.meta.kind == "run" && ["limit", "signed_out"].contains($0.meta.expect)
     }.map(\.path))
     func signaled(path: String) throws {
-        let reply = try ReplyFile(path: path)
+        let reply = try RecordedReply(path: path)
         let record = reply.record(resetAt: Self.resetAt)
-        let detector = try #require(Detectors.detector(for: reply.provider))
+        let detector = try Self.translation(for: reply.provider)
         for signal: Int32 in [9, 15] {
             let killed = ToolRunRecord(
                 termination: .signaled(signal), standardOutput: record.standardOutput,
@@ -229,13 +262,13 @@ struct DetectorFixtureTests {
             + #"{"type":"turn.failed","error":{"message":"You've hit your usage limit."}}"#
         let record = ToolRunRecord(
             termination: .exited(1), standardOutput: Data(stdout.utf8), standardError: Data(), endedBy: nil)
-        let detector = try #require(Detectors.detector(for: .codex))
+        let detector = try Self.translation(for: .codex)
         #expect(detector.outcome(of: record, at: Self.endedAt) == .limit(window: .fiveHour, resetAt: nil))
     }
 
     // MARK: The stand-ins play the same files
 
-    /// One tool's work prompt as its driver runs it, closely enough for the
+    /// One tool's work prompt as its translation runs it, closely enough for the
     /// stand-in: the prompt and the flags the stand-in reads.
     static func workPrompt(_ tool: String, folder: URL) -> [String] {
         let prompt = "Work on criterion 1. End with LEVERAGE-EVIDENCE: <where> or LEVERAGE-CANNOT: <why>."
@@ -262,7 +295,7 @@ struct DetectorFixtureTests {
         Played(provider: .codex, reply: "codex/run-rate-limited.json", expect: .rateLimited),
     ]
 
-    @Test("a reply a stand-in plays by a directive is what the detector reads, with the reset it was given",
+    @Test("a reply a stand-in plays by a directive is what the translation reads, with the reset it was given",
           arguments: played)
     func standInPlays(_ case_: Played) async throws {
         let folder = try TemporaryFolder(prefix: "detector-standin")
@@ -285,7 +318,7 @@ struct DetectorFixtureTests {
             environment: environment, workingDirectory: work.path, timeLimit: Patience.scaled(.seconds(30)),
             gracePeriod: .seconds(2)))
         let ended = Date()
-        let detector = try #require(Detectors.detector(for: case_.provider))
+        let detector = try Self.translation(for: case_.provider)
         let outcome = detector.outcome(of: ToolRunRecord(result), at: ended)
 
         switch (outcome, case_.expect) {
@@ -307,7 +340,7 @@ struct DetectorFixtureTests {
         #expect(again.succeeded)
     }
 
-    @Test("a sign-out directive gives the recorded signed-out reply, which the detector reads as a sign-out",
+    @Test("a sign-out directive gives the recorded signed-out reply, which the translation reads as a sign-out",
           arguments: ["claude", "codex"])
     func standInSignsOut(tool: String) async throws {
         let folder = try TemporaryFolder(prefix: "detector-standin")
@@ -325,14 +358,15 @@ struct DetectorFixtureTests {
             environment: environment, workingDirectory: work.path, timeLimit: Patience.scaled(.seconds(30)),
             gracePeriod: .seconds(2)))
         let provider = try #require(Provider(rawValue: tool))
-        let detector = try #require(Detectors.detector(for: provider))
+        let detector = try Self.translation(for: provider)
         #expect(detector.outcome(of: ToolRunRecord(result), at: Date()) == .signedOut)
         #expect(!tools.isSignedIn(tool, accountFolder: account))
     }
 }
 
-/// One reply file, read as the detector tests need it.
-struct ReplyFile: Sendable {
+/// One reply file, read as the detection tests need it. (`ReplyFile`, in
+/// InterruptionTests.swift, is the shorter form the flow tests use.)
+struct RecordedReply: Sendable {
     struct Meta: Decodable, Sendable {
         let provider: String
         let toolVersion: String
@@ -371,9 +405,9 @@ struct ReplyFile: Sendable {
             .sorted()
     }()
 
-    static func all() throws -> [ReplyFile] {
-        let files = try paths.map(ReplyFile.init(path:))
-        if files.isEmpty { throw ReplyFileError("no reply file under \(StandIns.replies.path)") }
+    static func all() throws -> [RecordedReply] {
+        let files = try paths.map(RecordedReply.init(path:))
+        if files.isEmpty { throw RecordedReplyError("no reply file under \(StandIns.replies.path)") }
         return files
     }
 
@@ -384,7 +418,7 @@ struct ReplyFile: Sendable {
             Contents.self, from: Data(contentsOf: StandIns.replies.appendingPathComponent(path)))
         guard let provider = Provider(rawValue: contents.meta.provider),
             path.hasPrefix("\(provider.rawValue)/")
-        else { throw ReplyFileError("\(path): provider \(contents.meta.provider) is not its folder") }
+        else { throw RecordedReplyError("\(path): provider \(contents.meta.provider) is not its folder") }
         self.path = path
         self.provider = provider
         meta = contents.meta
@@ -393,7 +427,7 @@ struct ReplyFile: Sendable {
         stderr = contents.stderr
     }
 
-    /// The run as a detector is given it, with the reset time filled in as
+    /// The run as a translation is given it, with the reset time filled in as
     /// the stand-in fills it in.
     func record(resetAt: Date) -> ToolRunRecord {
         func filled(_ text: String) -> Data {
@@ -410,22 +444,61 @@ struct ReplyFile: Sendable {
         switch meta.expect {
         case "limit":
             guard let name = meta.expectWindow, let window = LimitWindow(rawValue: name) else {
-                throw ReplyFileError("\(path): a limit names no window")
+                throw RecordedReplyError("\(path): a limit names no window")
             }
             switch meta.expectReset {
             case "stated": return .limit(window: window, resetAt: resetAt)
             case "none": return .limit(window: window, resetAt: nil)
-            default: throw ReplyFileError("\(path): expect_reset must be stated or none")
+            default: throw RecordedReplyError("\(path): expect_reset must be stated or none")
             }
         case "rate_limited": return .rateLimited
         case "signed_out": return .signedOut
         case "failed": return .failed
-        default: throw ReplyFileError("\(path): unknown expectation \(meta.expect)")
+        default: throw RecordedReplyError("\(path): unknown expectation \(meta.expect)")
         }
     }
 }
 
-struct ReplyFileError: Error, CustomStringConvertible {
+struct RecordedReplyError: Error, CustomStringConvertible {
     let description: String
     init(_ description: String) { self.description = description }
+}
+
+/// The words that name a limit's window (plan HD-7), which every
+/// translation's detection reads.
+@Suite("Limit window words")
+struct LimitWindowWordsTests {
+    @Test("a structured field names a window by the contract's word, in any case")
+    func windowNamed() {
+        #expect(LimitWindowWords.window(named: "five_hour") == .fiveHour)
+        #expect(LimitWindowWords.window(named: "WEEKLY") == .weekly)
+        #expect(LimitWindowWords.window(named: "per-model") == .perModel)
+        #expect(LimitWindowWords.window(named: " spend ") == .spend)
+        #expect(LimitWindowWords.window(named: "daily") == nil)
+        #expect(LimitWindowWords.window(named: "") == nil)
+    }
+
+    @Test("every window has its words, and the contract's own word is among them")
+    func everyWindowHasWords() {
+        for window in LimitWindow.allCases {
+            #expect(LimitWindowWords.words(for: window).contains(window.rawValue), "\(window)")
+        }
+    }
+
+    @Test("free text names a window only by a whole word", arguments: [
+        ("You've reached your 5-hour limit.", [LimitWindow.fiveHour]),
+        ("five hour usage limit reached", [.fiveHour]),
+        ("Weekly limit reached; per-model limit also reached", [.weekly, .perModel]),
+        ("per model limit, then the weekly one", [.perModel, .weekly]),
+        ("monthly spend cap reached", [.spend]),
+        ("Rate limited. Try again in 5 seconds.", []),
+        ("You are spending fast", []),
+        ("biweekly report", []),
+        ("five_hourly", []),
+        ("", []),
+    ])
+    func windowsInText(text: String, windows: [LimitWindow]) {
+        #expect(LimitWindowWords.windows(in: text) == windows)
+        #expect(LimitWindowWords.window(in: text) == windows.first)
+    }
 }

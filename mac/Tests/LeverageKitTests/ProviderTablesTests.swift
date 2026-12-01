@@ -23,6 +23,23 @@ struct ProviderTablesTests {
         for provider in tokens { #expect(tables.harness(for: provider) == nil, "\(provider)") }
     }
 
+    // The runner and the helper ask this one question (ADR 0022): a provider
+    // whose logins two harnesses accept has no harness, so no run starts on
+    // a guess.
+    @Test("a provider that two harnesses accept runs on neither")
+    func twoHarnessesAccept() throws {
+        let generated = ProviderTables.generated
+        let codex = try #require(generated.harness(for: .codex))
+        let both = HarnessDescriptor(
+            harness: codex.harness, displayName: codex.displayName, runtime: codex.runtime,
+            acceptedLogins: codex.acceptedLogins + [.claude], acceptedTokenWireFamilies: [],
+            canReview: codex.canReview, canAct: codex.canAct, canRunCommands: codex.canRunCommands, tool: codex.tool)
+        let made = ProviderTables(
+            providers: generated.providers, harnesses: generated.harnesses.map { $0.harness == .codex ? both : $0 })
+        #expect(made.harness(for: .claude) == nil)
+        #expect(made.harness(for: .codex)?.harness == .codex)
+    }
+
     @Test("a provider runs work and is a single login as its descriptor says")
     func providerFacts() {
         for provider in Provider.allCases {

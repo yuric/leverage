@@ -115,9 +115,10 @@ research, and the following code and checks.
   the golden traces), described in its
   [README](api/contract/README.md); `api/db/`: the migrations and
   `structure.sql` for every table of the Data model;
-- `mac/`: a Swift package with the library LeverageKit (with one limit
-  and sign-out detector per provider), the reference runner
-  LeverageRunner, the MCP server LeverageMCP, the helper LeverageHelper,
+- `mac/`: a Swift package with the library LeverageKit, the reference
+  runner LeverageRunner (with one translation per harness: its command
+  line, its output reading and its limit and sign-out detector), the MCP
+  server LeverageMCP, the helper LeverageHelper,
   the app's services
   LeverageAppServices and the Mac app LeverageApp, with Swift Testing tests,
   stand-in provider tools in `mac/Tests/StandIns/` and the provider replies

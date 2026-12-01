@@ -1,11 +1,12 @@
 import Foundation
+import LeverageKit
 
-/// What the four detectors share (plan HD-7): finding JSON in a tool's
-/// output, a time a reply states, and the one order in which a refusal's
-/// text is read. Foundation only, so it builds on Linux too.
+/// What the harness translations' detection shares (plan HD-7): finding
+/// JSON in a tool's output, a time a reply states, and the one order in
+/// which a refusal's text is read. Foundation only, so it builds on Linux too.
 ///
 /// It is given the tool's error text only, never the agent's answer: each
-/// detector picks that text out of its tool's output first.
+/// translation picks that text out of its tool's output first.
 enum ReplyReading {
     /// The JSON objects in `text`: the whole of it as one object, or else
     /// each line that is one (JSON lines).

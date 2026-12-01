@@ -45,14 +45,14 @@
       "evidence": "PRD"
     },
     "runtime": {
-      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:198-293",
+      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:106-211",
       "evidence": "PRD",
       "note": "ProcessToolDriver starts the tool as a child process (PRD, Clients)."
     },
     "accepts.logins": {
-      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:134",
+      "source": "mac/Sources/LeverageRunner/Harnesses/HarnessTranslation.swift:41",
       "evidence": "PRD",
-      "note": "ProviderShapes gives this login's credential this tool (PRD, Two kinds)."
+      "note": "Its translation runs this login's tool (PRD, Two kinds)."
     },
     "accepts.api_token_wire_families": {
       "source": "mac/Sources/LeverageRunner/RunnerConfiguration.swift:103-106",
@@ -60,7 +60,7 @@
       "note": "No token carries out work (PRD, Open decisions)."
     },
     "can_review": {
-      "source": "mac/Sources/LeverageRunner/RunnerConfiguration.swift:226-232",
+      "source": "mac/Sources/LeverageRunner/Harnesses/Grok/GrokTranslation.swift:38",
       "evidence": "unverified",
       "note": "Its plan mode has never run: Grok was not signed in on the Mac that took the facts."
     },
