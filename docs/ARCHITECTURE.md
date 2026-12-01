@@ -936,6 +936,7 @@ the stability rules.
 | The transition function and rule gating, in process | `Leverage::Gating` (`api/lib/leverage/gating.rb`) and the conformance suite `api/test/support/gating_conformance.rb` |
 | Credential readers | `api/contract/readers.json` |
 | Models and efforts | `api/contract/models.json` and its generated Swift copy in `mac/Sources/LeverageKit/Generated/ModelCatalog.swift` |
+| Provider and harness descriptors | `api/contract/providers/<provider>.json` and `api/contract/harnesses/<harness>.json` ([ADR 0022](adr/0022-providers-and-harnesses.md)), generated into `mac/Sources/LeverageKit/Generated/Contract.swift` and `mac/Tests/StandIns/providers.json`; [the guide to adding a provider](../api/contract/providers/README.md) |
 | Expected behavior, end to end | `api/contract/traces/` (25 golden traces, all run whole) |
 | Agent MCP tools | `api/contract/openapi.json`, `api/contract/roles.json` and the session behavior in [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md) |
 | The provider's tool | Its command line, driven by the runner (see [Providers' tools](#providers-tools)) |
@@ -975,7 +976,9 @@ refuses malformed lines and uses a payload-free diagnostic.
 
 The runner and the helper drive four login providers' tools from one table,
 `ProviderCatalog` in LeverageKit and one driver per provider in
-`LeverageRunner`. The API validates model and effort against the same
+`LeverageRunner`. The harness descriptors in `api/contract/harnesses/`
+state the same tool facts; nothing reads them at run time yet, and
+`ProviderDescriptorTests` fails when the two differ. The API validates model and effort against the same
 [model catalog](#interfaces) that supplies the Mac app's choices. Each
 tool fact below carries how far it is proven: `probe` ran on the
 owner's Mac on 2026-11-19 under the allow-listed environment; `help` is in
