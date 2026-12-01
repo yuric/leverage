@@ -1,7 +1,5 @@
 class SessionsController < ApplicationController
   def new
-    # A same-origin form POST must carry an Origin Rails can verify.
-    response.set_header("Referrer-Policy", "same-origin")
   end
 
   def create
