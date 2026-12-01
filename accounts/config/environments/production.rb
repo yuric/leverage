@@ -10,7 +10,7 @@ Rails.application.configure do
   config.action_mailer.default_url_options = { host: "accounts.ageoflever.com", protocol: "https" }
   if ENV.fetch("ACCOUNTS_MAIL_TRANSPORT", "smtp") == "ses_v2"
     config.action_mailer.delivery_method = :ses_v2
-    config.action_mailer.ses_v2_settings = { region: ENV.fetch("AWS_REGION") }
+    config.action_mailer.ses_v2_settings = { region: ENV.fetch("AWS_REGION"), http_open_timeout: 5, http_read_timeout: 10, retry_limit: 0 }
   else
     config.action_mailer.delivery_method = :smtp
     config.action_mailer.smtp_settings = {

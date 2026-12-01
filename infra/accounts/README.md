@@ -67,9 +67,13 @@ installation, inspect replacements before updating any stateful resource.
    verification and password recovery. Check SES delivery and the worker
    backlog. Keep `EnableDownload=false` until the signed installer and
    download requirements are ready.
-9. For later releases, retain the old immutable image digest. Apply compatible
-   migrations before starting newer tasks and roll back the service to its
-   previous digest if health fails. A database change that is incompatible
+9. For later releases, retain the serving digest. With the old web and worker
+   still running, run `infra/accounts/run-job.sh migrate "$candidate_digest"`
+   and then `infra/accounts/run-job.sh check "$candidate_digest"`. Each command
+   registers a temporary task revision with the candidate image from the same
+   repository and the web task's network and credentials. After both succeed,
+   update the service stack to that exact digest. Roll back the services to
+   their previous digest if health fails. A database change that is incompatible
    with the previous version needs its own migration and rollback plan.
 
 ## Backup and restore verification

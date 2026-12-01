@@ -31,7 +31,7 @@ class AccountMailRequest < ApplicationRecord
     end
     destroy!
   rescue Net::SMTPError, IOError, SystemCallError, Timeout::Error, SocketError, OpenSSL::SSL::SSLError,
-    Aws::SESV2::Errors::ServiceError, Seahorse::Client::NetworkingError => error
+    Aws::SESV2::Errors::ServiceError, Aws::Errors::MissingCredentialsError, Seahorse::Client::NetworkingError => error
     Rails.logger.warn("Account mail delivery failed (#{error.class.name}); retry scheduled")
     update!(attempts: attempts + 1, available_at: [2**[attempts, 10].min, 900].min.seconds.from_now)
   end

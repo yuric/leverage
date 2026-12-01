@@ -12,13 +12,19 @@ class SesDeliveryTest < ActiveSupport::TestCase
     client.stub_responses(:send_email, "TooManyRequestsException")
     assert AccountMailRequest.deliver_next
     assert_equal 1, AccountMailRequest.sole.attempts
-    client.stub_responses(:send_email, { message_id: "example-response" })
+    client.stub_responses(:send_email, ->(_) { raise Aws::Errors::MissingCredentialsError })
     travel 2.seconds do
+      assert AccountMailRequest.deliver_next
+      assert_equal 2, AccountMailRequest.sole.attempts
+    end
+    client.stub_responses(:send_email, { message_id: "example-response" })
+    travel 6.seconds do
       assert AccountMailRequest.deliver_next
       assert_empty AccountMailRequest.all
     end
     request = client.api_requests.last
     assert_equal :send_email, request[:operation_name]
+    assert_equal "accounts@ageoflever.com", request[:params].fetch(:from_email_address)
     assert_equal [user.email_address], request[:params].dig(:destination, :to_addresses)
     assert_includes request[:params].dig(:content, :raw, :data), "accounts@ageoflever.com"
   ensure

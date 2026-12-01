@@ -4,6 +4,10 @@ set -euo pipefail
 : "${AWS_PROFILE:?Set the authorized AWS CLI profile}"
 aws_cmd=(aws --profile "$AWS_PROFILE" --region us-east-1)
 [[ "$("${aws_cmd[@]}" sts get-caller-identity --query Account --output text)" == 138035228493 ]]
+if (( $# > 2 )) || { (( $# == 2 )) && [[ "$1" == bootstrap || ! "$2" =~ ^sha256:[0-9a-f]{64}$ ]]; }; then
+  echo 'Expected bootstrap or migrate/check with an optional sha256 image digest.' >&2
+  exit 2
+fi
 case "${1:-}" in
   bootstrap) task=BootstrapTask; overrides='{}' ;;
   migrate) task=WebTask; overrides='{"containerOverrides":[{"name":"web","command":["bin/rails","db:migrate"]}]}' ;;
@@ -16,6 +20,19 @@ stack_output() {
     --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue | [0]" --output text
 }
 definition=$(stack_output leverage-accounts-production "$task")
+if (( $# == 2 )); then
+  # Clone the deployed web definition so migration and validation can use the
+  # candidate image before either serving service is updated.
+  candidate=$("${aws_cmd[@]}" ecs describe-task-definition --task-definition "$definition" --output json |
+    jq -ce --arg digest "$2" '.taskDefinition
+      | select((.containerDefinitions | length) == 1 and .containerDefinitions[0].name == "web")
+      | del(.taskDefinitionArn,.revision,.status,.requiresAttributes,.compatibilities,.registeredAt,.registeredBy,.deregisteredAt)
+      | .family = "leverage-accounts-production-migrate"
+      | .containerDefinitions[0].image |= (split("@")[0] + "@" + $digest)')
+  definition=$("${aws_cmd[@]}" ecs register-task-definition --cli-input-json "$candidate" \
+    --query taskDefinition.taskDefinitionArn --output text)
+  trap '"${aws_cmd[@]}" ecs deregister-task-definition --task-definition "$definition" >/dev/null' EXIT
+fi
 tasks_group=$(stack_output leverage-accounts-data TasksSecurityGroup)
 network="awsvpcConfiguration={subnets=[subnet-02c915cda2678f80c,subnet-0d798df4179d633f7],securityGroups=[$tasks_group],assignPublicIp=ENABLED}"
 result=$("${aws_cmd[@]}" ecs run-task --cluster leverage-accounts-production --task-definition "$definition" \
