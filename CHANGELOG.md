@@ -10,6 +10,12 @@ once it makes its first release.
 
 ### Added
 
+- The hosted account service has a subscription service for Stripe
+  sandbox billing: Checkout for the Starter, Plus and Pro plans, Stripe's
+  customer portal, the owner's subscription state, and signed Stripe
+  events, including a failed payment due 14 days after the first failed
+  attempt. It stays off until its Stripe keys and Prices are set.
+
 - All 32 Imaginarium prompts have individual cover images. The gallery
   reads prompts, descriptions and artwork from the local database, so
   catalog revisions can be published without rebuilding the Mac app.

@@ -9,6 +9,7 @@ until stopping
     WorkspaceGrant.where("expires_at <= ?", Time.current).delete_all
     RequestLimit.where("expires_at <= ?", Time.current).delete_all
     UserSession.where("expires_at <= ?", Time.current).delete_all
+    StripeEvent.where("created_at <= ?", StripeEvent::RETENTION.ago).delete_all
     next_cleanup = 1.hour.from_now
   end
   sleep 1 unless Rails.application.executor.wrap { AccountMailRequest.deliver_next }
