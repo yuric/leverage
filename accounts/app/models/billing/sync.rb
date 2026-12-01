@@ -15,7 +15,12 @@ module Billing
       end
 
       def subscription!(subscription_id)
-        remote = Billing.client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND })
+        apply!(Billing.client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND }))
+      end
+
+      # Replaces the snapshot with a subscription Stripe answered with,
+      # expanded with EXPAND: one it was asked for, or the result of a change.
+      def apply!(remote)
         binding = binding_for(remote.customer)
         return unless binding
 

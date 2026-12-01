@@ -20,6 +20,9 @@ Rails.application.routes.draw do
   post "/subscription/checkout", to: "subscriptions#create_checkout"
   delete "/subscription/checkout", to: "subscriptions#destroy_checkout"
   post "/subscription/portal", to: "subscriptions#create_portal"
+  get "/subscription/receipts", to: "subscriptions#receipts"
+  post "/subscription/plan", to: "subscriptions#change_plan"
+  post "/subscription/cancel", to: "subscriptions#cancel"
   get "/subscription/return", to: "subscription_returns#show", as: :subscription_return
   post "/stripe/webhook", to: "stripe_webhooks#create"
   get "/up", to: "rails/health#show"
