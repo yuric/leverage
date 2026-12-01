@@ -161,6 +161,7 @@ enum Live {
             releaseGate: releaseGate, hostedAccount: hostedAccount, server: server, helper: helper, sessions: sessions,
             notifier: UserNotifier.make(bundleURL: settings.bundleURL, environment: environment),
             inboxCursor: InboxCursorStore(folder: support), setupProgress: SetupProgressStore(folder: support),
+            subscriptionStore: SubscriptionStore(folder: support), subscriptionService: NoSubscriptionService(),
             lock: lock)
         #else
         return UnavailableRuntime()
@@ -197,6 +198,11 @@ private struct LiveRuntime: AppRuntime {
     let notifier: any Notifying
     let inboxCursor: any InboxCursorStoring
     let setupProgress: any SetupProgressStoring
+    /// The subscription's state, kept in the support folder (FR-023). The
+    /// service is a stand-in that reports no subscription until the
+    /// subscription service exists (ADR 0023).
+    let subscriptionStore: any SubscriptionStoring
+    let subscriptionService: any SubscriptionServiceClient
     let lock: AppLock
 }
 #endif

@@ -25,6 +25,23 @@ struct NeedsYouDecidedRenderSmokeTests {
         #expect(drawsSomething(DecidedView().environment(context)))
     }
 
+    @Test("the Subscription item, with its chip, and the account row with Card declined draw (FR-001, FR-018)")
+    func subscriptionDraws() async throws {
+        let rig = ShellRig()
+        rig.scriptSignIn(ownerExists: true)
+        rig.runtime.fakeSessions.token.value = "stored-made-up-token"
+        rig.runtime.fakeSubscriptionStore.stored.value = .paymentDue(SubscriptionModelTests.declined)
+        let app = rig.makeModel()
+        await app.start()
+        let context = try #require(app.screens)
+        let row = try #require(context.subscription.needsYouRow)
+        let needs = NeedsYouModel(
+            api: FakeOwnerAPI(), noteRead: { _ in }, openTask: { _, _ in }, localRows: { [row] })
+        #expect(drawsSomething(NeedsYouRowView(row: row, model: needs)))
+        #expect(drawsSomething(NeedsYouRowView(row: row, model: needs).environment(\.colorScheme, .dark)))
+        #expect(drawsSomething(AccountMenu(context: context, settingsAreOpen: false, signOut: {})))
+    }
+
     @Test("the notification settings button is present only when notifications are off", arguments: [true, false])
     func notificationSettingsButton(notificationsAreOff: Bool) {
         let model = NeedsYouModel(api: FakeOwnerAPI(), noteRead: { _ in }, openTask: { _, _ in })

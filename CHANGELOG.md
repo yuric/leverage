@@ -10,6 +10,14 @@ once it makes its first release.
 
 ### Added
 
+- The account row shows the subscription's plan, "No subscription", or
+  "Card declined" under the email, and its menu shows the plan with its
+  price. A subscription payment that does not go through opens one
+  Subscription item in Needs you, with a notification, and the item
+  clears when the payment is made. The subscription's state stays on
+  this Mac and out of the task log. Until the subscription service is
+  connected, the app shows "No subscription".
+
 - File > Export Workspace… saves your projects, tasks and their results
   into a new private folder on your Mac, as a readable Markdown file and a
   versioned JSON file. It holds no passwords, tokens, sign-ins or deleted

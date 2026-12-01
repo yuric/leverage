@@ -243,8 +243,8 @@ class OpenapiTest < Minitest::Test
     assert_equal registry.fetch("event_types").map { |e| e["type"] }, enum_of("Event", "type")
     assert_equal %w[id workspace_id seq at effective_at type schema_version actor_kind actor_id project_id task_id round
       subject_kind subject_id cause_id command_id payload].sort, schemas.fetch("Event").fetch("required").sort
-    assert_equal registry.dig("lists", "inbox_choices"), enum_of("InboxItem", "choices")
-    assert_equal registry.fetch("needs_you_items"), enum_of("InboxItem", "kind")
+    assert_equal server_inbox_choices, enum_of("InboxItem", "choices")
+    assert_equal logged_needs_you_items, enum_of("InboxItem", "kind")
   end
 
   def test_the_other_owner_reads_are_provisional

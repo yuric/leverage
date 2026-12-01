@@ -36,24 +36,19 @@ module Leverage
         task = Task.find_by(id: task_id)
         return true unless task && on?(task)
 
-        !ProviderRecord.groups(task.id).include?(ProviderRecord.group(provider))
+        !ProviderRecord.groups(task.id).include?(Providers.group(provider))
       end
 
       # Whether the rule keeps the task's review from the seat now, judged
       # on the account its run is on.
       def refuses?(seat, task)
-        !allowed?(task.id, review_provider(seat))
+        !allowed?(task.id, Providers.run_review_provider(seat))
       end
 
       # The provider of the account the seat's review would run on: its
       # run's credential, or the seat's own provider when it connects on
-      # its own (RD-50).
-      def review_provider(seat)
-        credential_id = SeatRuns.run_credential_id(seat)
-        return seat.provider unless credential_id
-
-        Credential.where(workspace_id: seat.workspace_id, id: credential_id).pick(:provider) || seat.provider
-      end
+      # its own (RD-50; Providers.run_review_provider).
+      def review_provider(seat) = Providers.run_review_provider(seat)
 
       # The account the seat's review would run on at time at, or nil when
       # it has none (RD-51): a seat that connects on its own reviews on its
