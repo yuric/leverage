@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Release-channel transitions, interrupted writes, and anonymous byte checks."""
+
+import copy
+import hashlib
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+# CI uses -I. Load the module directly from this checkout.
+spec = importlib.util.spec_from_file_location("channel", Path(__file__).with_name("mac_release_channel.py"))
+channel = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(channel)
+ONE = "00000000-0000-4000-8000-000000000001"
+TWO = "00000000-0000-4000-8000-000000000002"
+ASSETS = {ONE: ("v0.1.0-beta.1", b"first DMG"), TWO: ("v0.1.0-beta.2", b"second DMG")}
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class ChannelFixture:
+    def __init__(self):
+        self.record = None
+        self.etag = None
+        self.binary = None
+        self.headers = None
+        self.interrupt_on = None
+        self.corrupt_asset = False
+        self.compete = False
+
+    def catalog(self):
+        return copy.deepcopy(self.record), self.etag
+
+    def alias(self):
+        return copy.deepcopy(self.headers)
+
+    def save(self, record, previous):
+        if self.compete:
+            self.compete = False
+            self.etag = "competing-change"
+        assert previous == self.etag, "concurrent catalog write refused"
+        record["revision"] += 1
+        channel.validate(record)
+        self.record = copy.deepcopy(record)
+        self.etag = str(record["revision"])
+        return self.etag
+
+    def artifact(self, row):
+        if self.corrupt_asset:
+            raise ValueError("release checksum mismatch")
+        return ASSETS[row["id"]][1] if row else channel.EMPTY
+
+    def project(self, row, content, previous):
+        assert previous == (self.headers or {}).get("ETag"), "concurrent alias write refused"
+        self.binary = content
+        self.headers = {"ETag": digest(content), "Metadata": {"sha256": digest(content)}}
+
+    def check_edges(self, key, *, row=None, catalog=None):
+        if key == self.interrupt_on:
+            self.interrupt_on = None
+            raise ValueError("interrupted public check")
+        if key == channel.CATALOG:
+            assert self.record == catalog
+        else:
+            assert self.binary == (ASSETS[row["id"]][1] if row else channel.EMPTY)
+
+
+class ReleaseTest(unittest.TestCase):
+    def setUp(self):
+        self.store = ChannelFixture()
+        channel.run(self.store, "init")
+
+    def change(self, action, key):
+        tag, data = ASSETS[key]
+        channel.run(self.store, action, key=key, tag=tag, sha=digest(data))
+
+    def test_init_preserves_catalog_and_candidate_cannot_change_download(self):
+        self.assertEqual(1, self.store.record["revision"])
+        self.change("candidate", ONE)
+        before = copy.deepcopy(self.store.record)
+        self.change("candidate", ONE)
+        channel.run(self.store, "init")
+        self.assertEqual(before, self.store.record)
+        self.assertIsNone(self.store.record["latest_approved"])
+        self.assertEqual(channel.EMPTY, self.store.binary)
+        with self.assertRaisesRegex(ValueError, "different tag or checksum"):
+            channel.run(self.store, "candidate", ONE, ASSETS[ONE][0], "0" * 64)
+
+    def test_promote_and_withdraw_can_roll_back_to_previously_approved_bytes(self):
+        for key in (ONE, TWO):
+            self.change("candidate", key)
+            self.change("promote", key)
+            self.assertEqual(key, self.store.record["latest_approved"])
+            self.assertEqual(ASSETS[key][1], self.store.binary)
+        revision = self.store.record["revision"]
+        self.change("promote", TWO)
+        self.assertEqual(revision, self.store.record["revision"])
+        channel.run(self.store, "withdraw", TWO, replacement=ONE)
+        self.assertEqual(ONE, self.store.record["latest_approved"])
+        self.assertEqual(ASSETS[ONE][1], self.store.binary)
+        channel.run(self.store, "withdraw", TWO, replacement=ONE)
+        with self.assertRaisesRegex(ValueError, "ineligible"):
+            self.change("promote", TWO)
+        channel.run(self.store, "withdraw", ONE)
+        self.assertIsNone(self.store.record["latest_approved"])
+        self.assertEqual(channel.EMPTY, self.store.binary)
+
+    def test_bad_or_below_floor_candidate_cannot_replace_active_build(self):
+        self.change("candidate", ONE)
+        self.change("candidate", TWO)
+        self.change("promote", TWO)
+        before = copy.deepcopy(self.store.record)
+        self.store.corrupt_asset = True
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            self.change("promote", ONE)
+        self.assertEqual(before, self.store.record)
+        self.assertEqual(ASSETS[TWO][1], self.store.binary)
+        self.store.record["minimum_safe_sequence"] = 2
+        with self.assertRaisesRegex(ValueError, "ineligible"):
+            self.change("promote", ONE)
+
+    def test_interrupted_switch_resumes_without_overwriting_competing_work(self):
+        self.change("candidate", ONE)
+        self.store.interrupt_on = channel.DOWNLOAD
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            self.change("promote", ONE)
+        self.assertEqual("promote", self.store.record["pending_download"]["action"])
+        with self.assertRaisesRegex(ValueError, "pending"):
+            self.change("candidate", TWO)
+        self.change("promote", ONE)
+        self.assertEqual(ONE, self.store.record["latest_approved"])
+        self.assertNotIn("pending_download", self.store.record)
+
+        self.store.compete = True
+        with self.assertRaisesRegex(AssertionError, "concurrent catalog"):
+            self.change("candidate", TWO)
+        self.assertEqual([ONE], [row["id"] for row in self.store.record["builds"]])
+
+    def test_wait_checks_both_domains_and_rejects_html_in_place_of_download(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = object.__new__(channel.Storage)
+            store.folder = Path(folder)
+            store.aws = Mock(side_effect=[{"Invalidation": {"Id": "I"}}, None] * 2)
+            urls = []
+
+            def fetch(args, check):
+                urls.append(args[-1])
+                Path(args[args.index("--output") + 1]).write_bytes(b"dmg")
+                Path(args[args.index("--dump-header") + 1]).write_text(
+                    "cache-control: no-store\ncontent-disposition: attachment\n")
+
+            with patch.object(channel.subprocess, "run", side_effect=fetch):
+                store.check_edges(channel.DOWNLOAD, row={"sha256": digest(b"dmg")})
+                self.assertEqual(["https://ageoflever.com/download/mac", "https://www.ageoflever.com/download/mac"], urls)
+                with self.assertRaisesRegex(RuntimeError, "wrong download"):
+                    store.check_edges(channel.DOWNLOAD, row=None)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -8,7 +8,7 @@ struct ReleaseGateTests {
     static let id = "e00e0000-0000-4000-8000-000000000001"
     static let other = "e00e0000-0000-4000-8000-000000000002"
 
-    let betaAsset = URL(string: "https://github.com/yuric/leverage/releases/download/v0.1.1-beta.1/Leverage-macOS-arm64.dmg")!
+    let currentDownload = URL(string: "https://ageoflever.com/download/mac")!
 
     func manifest(_ revision: Int = 1, status: String = "candidate", minimum: Int = 1, latest: Bool = false) -> Data {
         Data("""
@@ -24,11 +24,11 @@ struct ReleaseGateTests {
         let gate = ReleaseGate(buildID: Self.id, folder: dir, fetch: { body.value })
         #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
         body.value = manifest(2, status: "withdrawn", latest: true)
-        #expect(await gate.check(offlineDeadline: { nil }) == .updateRequired(replacement: betaAsset))
+        #expect(await gate.check(offlineDeadline: { nil }) == .updateRequired(replacement: currentDownload))
         body.value = manifest()
-        #expect(await gate.check(offlineDeadline: { .distantFuture }) == .updateRequired(replacement: betaAsset))
+        #expect(await gate.check(offlineDeadline: { .distantFuture }) == .updateRequired(replacement: currentDownload))
         let offline = ReleaseGate(buildID: Self.id, folder: dir, fetch: { throw URLError(.notConnectedToInternet) })
-        #expect(await offline.check(offlineDeadline: { .distantFuture }) == .updateRequired(replacement: betaAsset))
+        #expect(await offline.check(offlineDeadline: { .distantFuture }) == .updateRequired(replacement: currentDownload))
     }
 
     @Test func offlineBoundariesAndMalformedReply() async throws {
@@ -66,7 +66,7 @@ struct ReleaseGateTests {
         #expect(await gate.check(offlineDeadline: { .distantFuture }) == .unavailable)
     }
 
-    @Test func rollbackKeepsBothBuildsAndNamesTheEarlierApprovedTag() async throws {
+    @Test func rollbackKeepsBothBuildsAndOffersTheCurrentDownload() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let two = String(decoding: manifest(1, latest: true), as: UTF8.self)
@@ -79,8 +79,7 @@ struct ReleaseGateTests {
             .replacingOccurrences(of: #""status":"approved","tag":"v0.1.1-beta.1""#,
                                   with: #""status":"withdrawn","tag":"v0.1.1-beta.1""#)
         body.value = Data(rollback.utf8)
-        let stable = URL(string: "https://github.com/yuric/leverage/releases/download/v0.1.0/Leverage-macOS-arm64.dmg")
-        #expect(await gate.check(offlineDeadline: { nil }) == .updateRequired(replacement: stable))
+        #expect(await gate.check(offlineDeadline: { nil }) == .updateRequired(replacement: currentDownload))
     }
 
     @Test func releaseAndOwnerBudgetsRemainSeparateDuringOutage() async throws {
