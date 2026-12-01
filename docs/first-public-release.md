@@ -183,6 +183,10 @@ simulated boot change.
 | Withdrawal rehearsal | With a controlled manifest and disposable workspace, withdraw an installed build, show the user how to get the replacement, refuse a newer schema and restore a pre-migration backup. Independently trigger a checksum mismatch alert and a missed verification-mail alert. Record evidence that the operator received both. |
 | Private user help | Open the privacy and terms pages from the real signup entry, request help without GitHub, and complete verified deletion of a disposable identity end to end. Inspect the local listener addresses and confirm production authentication protects workspace routes. Inspect the shipped app and its bundled API to establish that development login and setup cannot grant access. Verify with disposable credentials that database dumps, exports and logs contain no provider secrets. |
 
+Mac release packaging runs [the bundle access check](../scripts/check_release_bundle_access.sh)
+before creating the disk image to verify hosted sign-in settings and the
+loopback-only API binding.
+
 ## If launch fails
 
 Pause invitations. If an artifact is defective, roll the channel back to the last verified compatible release, check its anonymous download and checksum again, and withdraw the bad asset under the release owner’s control. On the first release, take the defective download out of service at GitHub as well as on the site. Mark the affected installed build as withdrawn in the release manifest and contact invited users privately using the agreed support channel. For a signup outage, show an availability message at the affected entry points and preserve existing accounts and workspaces. Redeploy the site through its normal workflow, verify both hostnames after cache invalidation, and repeat the failed journey before resuming. Preserve local data on rollback. Never start an older app against an incompatible workspace schema.

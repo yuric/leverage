@@ -108,6 +108,10 @@ research, and the following code and checks.
   account page or from Settings on the Mac, which then signs out and keeps
   the workspace on disk, locked.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
+  It also holds the subscription service (ADR 0023): Stripe Checkout,
+  the customer portal, the owner's subscription state and signed Stripe
+  events, tested with Stripe stubbed and off until its Stripe secrets and
+  Prices are set. The Mac app does not call it yet.
 - `infra/accounts/`: the CloudFormation templates and operator checks for
   the [production account service](infra/accounts/README.md).
 - `api/contract/`: the contract every part is built against (the fixed
@@ -142,7 +146,8 @@ research, and the following code and checks.
   secrets are empty: `scripts/make_env.py` makes `.env` from it;
 - `scripts/`: besides the checks below, `build_app.sh` (builds
   `dist/Leverage.app`), `build_mac_release.sh` (packages the Apple Silicon
-  installer), `deploy_mac_beta.py` (runs signing, CAIO verification and live beta promotion),
+  installer and checks its access settings), `deploy_mac_beta.py` (runs
+  signing, CAIO verification and live beta promotion),
   `verify_public_mac_download.sh` (compares the public download with
   the rehearsed disk image), `smoke_app.sh`, `e2e_core_loop.sh` (the whole loop
   with stand-in tools, including the Prompt connection, model report, task
@@ -329,6 +334,7 @@ bash scripts/test_real_approval_check.sh             # the approval check agains
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
 bash scripts/test_deploy_marketing_page.sh           # the marketing deployment script, against stand-ins
+bash scripts/test_check_release_bundle_access.sh    # public bundle access settings, against stand-in bundles
 ```
 
 After changing anything under `api/contract/registry.json` or the

@@ -16,8 +16,48 @@ Parameters:
     Type: String
     Default: 'false'
     AllowedValues: ['false', 'true']
+  EnableBilling:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['false', 'true']
+    Description: Gives the web task the Stripe secrets and Prices. Create both secrets first (README, Billing).
+  StripeApiKeySecretArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '(arn:aws:secretsmanager:us-east-1:[0-9]{12}:secret:leverage-accounts-production/stripe-api-key-[A-Za-z0-9]{6})?'
+  StripeWebhookSecretArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '(arn:aws:secretsmanager:us-east-1:[0-9]{12}:secret:leverage-accounts-production/stripe-webhook-secret-[A-Za-z0-9]{6})?'
+  StripePriceStarter:
+    Type: String
+    Default: ''
+    AllowedPattern: '(price_[A-Za-z0-9]+)?'
+  StripePricePlus:
+    Type: String
+    Default: ''
+    AllowedPattern: '(price_[A-Za-z0-9]+)?'
+  StripePricePro:
+    Type: String
+    Default: ''
+    AllowedPattern: '(price_[A-Za-z0-9]+)?'
+Rules:
+  BillingNeedsPrices:
+    RuleCondition: !Equals [!Ref EnableBilling, 'true']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref StripeApiKeySecretArn, '']]
+        AssertDescription: Set StripeApiKeySecretArn to the full ARN of the Stripe API key secret.
+      - Assert: !Not [!Equals [!Ref StripeWebhookSecretArn, '']]
+        AssertDescription: Set StripeWebhookSecretArn to the full ARN of the webhook signing secret.
+      - Assert: !Not [!Equals [!Ref StripePriceStarter, '']]
+        AssertDescription: Set StripePriceStarter to the Starter plan's Price id.
+      - Assert: !Not [!Equals [!Ref StripePricePlus, '']]
+        AssertDescription: Set StripePricePlus to the Plus plan's Price id.
+      - Assert: !Not [!Equals [!Ref StripePricePro, '']]
+        AssertDescription: Set StripePricePro to the Pro plan's Price id.
 Conditions:
   PublishDNS: !Equals [!Ref Publish, 'true']
+  Billing: !Equals [!Ref EnableBilling, 'true']
 Resources:
   Cluster:
     Type: AWS::ECS::Cluster
@@ -116,9 +156,20 @@ Resources:
             - {Name: ACCOUNTS_MAIL_TRANSPORT, Value: ses_v2}
             - {Name: ACCOUNTS_MAIL_FROM, Value: accounts@ageoflever.com}
             - {Name: LEVERAGE_PUBLIC_DOWNLOAD_ENABLED, Value: !Ref EnableDownload}
+            - {Name: STRIPE_PRICE_STARTER, Value: !Ref StripePriceStarter}
+            - {Name: STRIPE_PRICE_PLUS, Value: !Ref StripePricePlus}
+            - {Name: STRIPE_PRICE_PRO, Value: !Ref StripePricePro}
           Secrets:
             - {Name: PGPASSWORD, ValueFrom: !ImportValue LeverageAccountsDBAppSecret}
             - {Name: SECRET_KEY_BASE, ValueFrom: !ImportValue LeverageAccountsRailsSecret}
+            - !If
+              - Billing
+              - {Name: STRIPE_SECRET_KEY, ValueFrom: !Ref StripeApiKeySecretArn}
+              - !Ref AWS::NoValue
+            - !If
+              - Billing
+              - {Name: STRIPE_WEBHOOK_SECRET, ValueFrom: !Ref StripeWebhookSecretArn}
+              - !Ref AWS::NoValue
           LogConfiguration:
             LogDriver: awslogs
             Options:

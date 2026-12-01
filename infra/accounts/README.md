@@ -19,7 +19,7 @@ installation, inspect replacements before updating any stateful resource.
 | `leverage-accounts-registry` | [Registry](registry.yaml) | Retained ECR image repository with scanning and immutable tags. |
 | `leverage-accounts-certificate` | [Certificate](certificate.yaml) | DNS validation for the account host in the authoritative public zone. |
 | `leverage-accounts-data` | [Data](data.yaml) | Private subnets, isolated routes, security groups, generated secrets and the protected RDS instance. |
-| `leverage-accounts-production` | [Service](service.yaml) | Web and worker services, database bootstrap task, HTTPS listener, host rule and conditional DNS alias. |
+| `leverage-accounts-production` | [Service](service.yaml) | Web and worker services, database bootstrap task, HTTPS listener, host rule, conditional DNS alias and the web task's optional Stripe configuration. |
 
 1. Confirm `ageoflever.com` is an SES verified sender with successful DKIM and
    production access in us-east-1. The permitted From address is
@@ -75,6 +75,56 @@ installation, inspect replacements before updating any stateful resource.
    update the service stack to that exact digest. Roll back the services to
    their previous digest if health fails. A database change that is incompatible
    with the previous version needs its own migration and rollback plan.
+
+## Billing
+
+The web task runs the subscription service of ADR 0023. It starts with
+billing off: `EnableBilling=false`, no Stripe secret, and the billing calls
+answer 503. Only the web task receives the Stripe secrets; the worker and
+bootstrap tasks never do. Use a Stripe sandbox until the owner's go-live,
+and never put a live key in a test.
+
+1. In the Stripe sandbox, create one recurring monthly Price in US dollars
+   per plan: Starter $7, Plus $20 and Pro $100. Turn on Stripe Tax and set
+   the origin address. In Checkout and the customer portal, turn on cards,
+   Link and Apple Pay. In the portal configuration, allow updating the
+   payment method, switching between the three Prices with
+   `create_prorations` and cancelling at the end of the period. Under
+   revenue recovery, set Smart Retries to 2 weeks and "Cancel the
+   subscription" when the retries fail.
+2. Create a restricted API key with write access to Customers, Checkout
+   Sessions and Customer portal, and read access to Subscriptions, Invoices
+   and Payment methods. Use the secret key only if those permissions
+   cannot cover the calls.
+3. Add a webhook endpoint at `https://accounts.ageoflever.com/stripe/webhook`
+   for `checkout.session.completed`, `checkout.session.expired`,
+   `customer.subscription.created`, `customer.subscription.updated`,
+   `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`
+   and `customer.updated`, and reveal its signing secret.
+4. Store each value in Secrets Manager from a file that only you can read,
+   never on the command line, and remove the files afterwards. Record both
+   ARNs from the output.
+
+   ```sh
+   aws --profile "$AWS_PROFILE" --region us-east-1 secretsmanager create-secret \
+     --name leverage-accounts-production/stripe-api-key --secret-string file://stripe-api-key.txt
+   aws --profile "$AWS_PROFILE" --region us-east-1 secretsmanager create-secret \
+     --name leverage-accounts-production/stripe-webhook-secret --secret-string file://stripe-webhook-secret.txt
+   ```
+
+   To change a value later, use `put-secret-value` with the same names, then
+   restart the web service. The IAM bootstrap stack already lets the
+   execution role read these two names.
+5. Update the service stack with `EnableBilling=true`,
+   `StripeApiKeySecretArn`, `StripeWebhookSecretArn`, `StripePriceStarter`,
+   `StripePricePlus` and `StripePricePro`. The stack refuses billing without
+   all five. Wait for the web service to stabilize.
+6. Send a test event from the Stripe dashboard and confirm a 200 delivery.
+   Then run the sandbox checks of the
+   [billing handoff](../../docs/subscription/billing-handoff.md#owner-decisions-and-sandbox-acceptance).
+
+To turn billing off, update the stack with `EnableBilling=false`. Stored
+subscription rows stay.
 
 ## Backup and restore verification
 
