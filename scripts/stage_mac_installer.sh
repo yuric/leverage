@@ -37,10 +37,7 @@ jq -e --arg tag "$tag" '.isDraft and .tagName == $tag' "$tmp/release.json" >/dev
   echo 'Staging requires an unpublished draft.' >&2; exit 1;
 }
 if jq -e '[.assets[].name] | sort == ["Leverage-macOS-arm64.dmg","SHA256SUMS","build.json"]' "$tmp/release.json" >/dev/null; then
-  gh release download "$tag" -R "$repo" -p build.json -D "$tmp"
-  jq -e --arg tag "$tag" --arg source "$source_commit" '.tag == $tag and .source_commit == $source and (.sha256 | test("^[0-9a-f]{64}$"))' "$tmp/build.json" >/dev/null
-  checksum=$(jq -r '.sha256' "$tmp/build.json")
-  jq -e --arg digest "sha256:$checksum" '.assets[] | select(.name == "Leverage-macOS-arm64.dmg" and .digest == $digest)' "$tmp/release.json" >/dev/null
+  python3 -I scripts/mac_draft_assets.py verify "$tag" "$source_commit" "$tmp"
   echo "The notarized draft for $tag is staged."
   exit 0
 fi

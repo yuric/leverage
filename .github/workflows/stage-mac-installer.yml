@@ -35,7 +35,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify checked source and download the private draft
+      - name: Verify checked source and resume the private draft
+        id: draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -49,23 +50,19 @@ jobs:
               --jq '.workflow_runs[0].conclusion')
             [[ "$result" == success ]] || exit 1
           done
-          gh release view "$TAG" --json isDraft,assets | jq -e --arg digest "sha256:$CANDIDATE_SHA256" \
-            '.isDraft and any(.assets[]; .name == "Leverage-signed-candidate.dmg" and .digest == $digest)' >/dev/null
-          gh release download "$TAG" -p Leverage-signed-candidate.dmg -D "$RUNNER_TEMP"
+          needs_notary=$(python3 -I scripts/mac_draft_assets.py prepare "$TAG" "$revision" "$RUNNER_TEMP" --candidate "$CANDIDATE_SHA256")
+          echo "needs_notary=$needs_notary" >> "$GITHUB_OUTPUT"
           echo "SOURCE_COMMIT=$revision" >> "$GITHUB_ENV"
       - name: Verify signature, notarize and staple
+        if: steps.draft.outputs.needs_notary == 'true'
         env:
           LEVERAGE_NOTARY_APPLE_ID: ${{ secrets.LEVERAGE_NOTARY_APPLE_ID }}
           LEVERAGE_NOTARY_TEAM_ID: ${{ secrets.LEVERAGE_NOTARY_TEAM_ID }}
           LEVERAGE_NOTARY_PASSWORD: ${{ secrets.LEVERAGE_NOTARY_PASSWORD }}
         run: scripts/notarize_mac_candidate.sh "$RUNNER_TEMP/Leverage-signed-candidate.dmg" "$RUNNER_TEMP/final"
       - name: Finalize the draft for rehearsal
+        if: steps.draft.outputs.needs_notary == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$TAG" --json isDraft,assets | jq -e --arg digest "sha256:$CANDIDATE_SHA256" \
-            '.isDraft and any(.assets[]; .name == "Leverage-signed-candidate.dmg" and .digest == $digest)' >/dev/null
-          for file in Leverage-macOS-arm64.dmg SHA256SUMS build.json; do
-            gh release upload "$TAG" "$RUNNER_TEMP/final/$file" --clobber
-          done
-          gh release delete-asset "$TAG" Leverage-signed-candidate.dmg --yes
+          python3 -I scripts/mac_draft_assets.py finish "$TAG" "$SOURCE_COMMIT" "$RUNNER_TEMP/final" --candidate "$CANDIDATE_SHA256"
