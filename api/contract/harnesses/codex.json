@@ -49,14 +49,14 @@
       "evidence": "PRD"
     },
     "runtime": {
-      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:198-293",
+      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:106-211",
       "evidence": "PRD",
       "note": "ProcessToolDriver starts the tool as a child process (PRD, Clients)."
     },
     "accepts.logins": {
-      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:132",
+      "source": "mac/Sources/LeverageRunner/Harnesses/HarnessTranslation.swift:40",
       "evidence": "PRD",
-      "note": "ProviderShapes gives this login's credential this tool (PRD, Two kinds)."
+      "note": "Its translation runs this login's tool (PRD, Two kinds)."
     },
     "accepts.api_token_wire_families": {
       "source": "mac/Sources/LeverageRunner/RunnerConfiguration.swift:103-106",
@@ -64,7 +64,7 @@
       "note": "No token carries out work (PRD, Open decisions)."
     },
     "can_review": {
-      "source": "mac/Sources/LeverageRunner/RunnerConfiguration.swift:226-232",
+      "source": "mac/Sources/LeverageRunner/Harnesses/Codex/CodexTranslation.swift:31",
       "evidence": "unverified",
       "note": "Its read-only sandbox is offered reviews; a real reviewer run is not yet verified (AGENTS.md, Current state)."
     },

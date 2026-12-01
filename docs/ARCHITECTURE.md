@@ -504,10 +504,12 @@ adds the MCP server.
   `Redaction`; `ProviderCatalog` (with the model each tool names as its
   default, where it names one); `EnvironmentKeys`; and the protocols the
   app's screens depend on (`AppRuntime`, with `Notifying`,
-  `InboxCursorStoring` and `SetupProgressStoring`). `Detection/` holds one detector per provider,
-  which reads a failed tool run and answers limit (with its window and
+  `InboxCursorStoring` and `SetupProgressStoring`). `Detection/` holds the
+  `Detector` protocol, its rules' reply files, the record of a failed tool
+  run and the `RunOutcome` a detector answers: limit (with its window and
   stated reset time), short rate limit, signed out or failed
-  ([ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md));
+  ([ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md)); the
+  detectors themselves are the runner's harness translations;
   `SignInStatus` asks a tool's status command whether an account is
   signed in and keeps nothing of its output; `RunEndReport` is the one line
   a runner prints when its account stops, naming the task, the review or
@@ -529,9 +531,11 @@ adds the MCP server.
   briefing, heartbeats the lease, runs the provider's tool for each open
   criterion (a builder) or once per review (a reviewer), reads the marker
   lines `LEVERAGE-EVIDENCE`, `LEVERAGE-CANNOT`, `LEVERAGE-CRITERION` and
-  `LEVERAGE-NOTES` from the answer, and sends the calls. One driver per
-  provider gives the tool's arguments (see
-  [Providers' tools](#providers-tools)). `LeverageRunner probe` runs one
+  `LEVERAGE-NOTES` from the answer, and sends the calls. One translation
+  per harness, in `Harnesses/<Harness>/<Harness>Translation.swift`, gives
+  the tool's arguments, reads its answer and holds its limit and sign-out
+  rules; `HarnessTranslations.translation(for:)` switches over every
+  harness with no `default` (see [Providers' tools](#providers-tools)). `LeverageRunner probe` runs one
   test prompt, for the helper's `test_prompt` check. On a stop signal it
   ends the tool's process group, gives back what it holds and exits 0.
   A failed tool run or a work reference that names no folder on this Mac
@@ -543,7 +547,8 @@ adds the MCP server.
   work back, end the runner with code 4, which the helper reports as a
   run stopped with `error`.
   After a failed tool run of a seat with a credential, `Interruption` asks
-  the provider's detector and, when that settles nothing, `SignInStatus`;
+  the detection of the harness's translation and, when that settles
+  nothing, `SignInStatus`;
   it retries a short rate limit after 5, 15 and 45 seconds. On a limit or
   a sign-out it stops heartbeating, gives back nothing, prints one
   `RunEndReport` line on standard output and exits 5. Started with work to
@@ -759,7 +764,7 @@ the first change that needs one chooses it and adds it here.
 | Persistence | Active Record on PostgreSQL; the record of each backup is the `backup_runs` table. | `KeychainSessionStore` keeps the owner's session. API calls keep nothing on disk: `HTTPTransport.uncachedSession` has no URL cache and no cookies. The bundled helper uses `KeychainTokenVault` for one item per verified API token. Development and smoke helpers use the memory vault. External MCP client settings may contain a self-connected seat's token. The app keeps the appearance choice in macOS preferences through SwiftUI's `@AppStorage` (key `appAppearance`); nothing else is kept there. The subscription's state is a file in the support folder, `subscription.json`, kept by `SubscriptionStore` in LeverageAppServices, as the inbox cursor and the setup choice are kept by their stores. Export Workspace (FR-085) writes only through `WorkspaceExportWriter`, into a new folder the owner picks, readable by the owner alone. [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md) |
 | Notifications | None. | `Notifying` in LeverageKit's `AppRuntime`; the real one is `UserNotifier` in LeverageAppServices, on the platform's `UserNotifications`, made only by `UserNotifier.make(bundleURL:environment:)` and only for a `.app` bundle with `LEVERAGE_NOTIFICATIONS` not `off`; everywhere else, tests included, the form that posts nothing. `InboxWatcher` in LeverageApp is its caller for the server's items, and `SubscriptionModel` for the Subscription item the app opens itself. |
 | Backups | `Leverage::Backup` (`api/lib/leverage/backup.rb`), run by `api/bin/backup` in the `backup` service and by `api/bin/restore` ([ADR 0010](adr/0010-daily-backup-and-restore.md)). | None: the app only makes the folder (`ServerFiles`). |
-| How a run ends for a reason | `report_limit` and `report_signed_out` (`report_job_limit` and `report_job_signed_out` for a job's run) through the transition function; `Leverage::Handoff` decides what follows. | The provider's detector and `SignInStatus` in LeverageKit, asked by the runner's `Interruption`; exit code 5 with one `RunEndReport` line on standard output; the helper's `InterruptionReporter` sends the report ([ADR 0008](adr/0008-how-a-run-moves-to-another-account.md)). |
+| How a run ends for a reason | `report_limit` and `report_signed_out` (`report_job_limit` and `report_job_signed_out` for a job's run) through the transition function; `Leverage::Handoff` decides what follows. | The harness translation's detection in LeverageRunner and `SignInStatus` in LeverageKit, asked by the runner's `Interruption`; exit code 5 with one `RunEndReport` line on standard output; the helper's `InterruptionReporter` sends the report ([ADR 0008](adr/0008-how-a-run-moves-to-another-account.md)). |
 | Child processes | None. | `Subprocess` in LeverageKit uses an absolute program path, an allow-listed environment, its own process group, drained outputs and a time limit or stop that ends the group. Standard input defaults to `/dev/null`. The session form keeps input open for the helper channel and Codex app-server. `ProviderCatalog.toolEnvironment` builds the tool environment and `HelperSupervisor` builds the helper's environment. Docker gets only `HOME` and `PATH`. |
 | Requests to a provider's API | None. | The helper's `ProviderHTTP` uses an ephemeral `URLSession` for a single bounded GET and returns only the catalog's allowed response headers. The Leverage API's `HTTPTransport` uses separate authentication and exposes no headers. |
 | App to helper | Helper work is queued through the owner interface. | `HelperSupervisor` starts and stops the helper and sends the two messages in [Interfaces](#interfaces) on standard input. The support folder holds the pending cleanup queue described in [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md). |
@@ -984,7 +989,7 @@ refuses malformed lines and uses a payload-free diagnostic.
 The runner and the helper drive four login providers' tools from the
 harness descriptors in `api/contract/harnesses/`, read through
 `ProviderCatalog` in LeverageKit, which builds each login's entry from
-them, and one driver per provider in `LeverageRunner`. The app and the
+them, and one translation per harness in `LeverageRunner`. The app and the
 helper ask `ProviderTables` which harness runs a provider and what it can
 do. The API validates model and effort against the same
 [model catalog](#interfaces) that supplies the Mac app's choices. Each
@@ -1304,7 +1309,7 @@ Each choice is recorded in the ADR named beside it.
 | Owner sign-in and tokens | `bcrypt` 3.1.22 for the password; opaque prefixed tokens stored as SHA-256; plain HTTP on loopback | [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) |
 | Timers and the database login | A `sweep` service from the API's image, no job runner; long polls by looking again; the server and the sweep log in as `leverage_api` | [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) |
 | Handoff between accounts | A run on one account for its whole life; the server asks the helper for a run on the account the work is recorded on; the runner tells the helper by exit code 5 and one line | [ADR 0008](adr/0008-how-a-run-moves-to-another-account.md) |
-| Limit and sign-out detection | One detector per provider in LeverageKit, written to recorded and made reply files kept under `mac/Tests/StandIns/replies/` | [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md) |
+| Limit and sign-out detection | One detector per harness, in its translation in LeverageRunner ([ADR 0022](adr/0022-providers-and-harnesses.md)), written to recorded and made reply files kept under `mac/Tests/StandIns/replies/` | [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md) |
 | Backups | A `backup` service from the API's image: `pg_dump` once a day to a folder on the host, `bin/restore` with the replay test; no new dependency | [ADR 0010](adr/0010-daily-backup-and-restore.md) |
 | Notifications | The platform's `UserNotifications`, a module of macOS, not a dependency to pin | No ADR: nothing is chosen beyond the platform the Mac app already targets |
 | Rule gating | The engine reads and decides; `Transitions::Gate` and four writers write; a waiting command is stored whole and finished by its own entry as its requester; no new dependency | [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md) |

@@ -24,10 +24,12 @@ public struct ProviderTables: Sendable {
         providers.first { $0.provider == provider }
     }
 
-    /// The harness that runs the provider's logins; nil when none accepts
-    /// them, as for every API token today (FR-071).
+    /// The one harness that runs the provider's logins; nil when none
+    /// accepts them, as for every API token today (FR-071), or when more
+    /// than one does. The runner, the helper and the app all ask here.
     public func harness(for provider: Provider) -> HarnessDescriptor? {
-        harnesses.first { $0.acceptedLogins.contains(provider) }
+        let accepting = harnesses.filter { $0.acceptedLogins.contains(provider) }
+        return accepting.count == 1 ? accepting[0] : nil
     }
 
     /// Whether a credential of the provider carries out work, so an agent
