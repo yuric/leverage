@@ -115,6 +115,34 @@ flow into a live payment.
   repository, operational logs and Leverage event log. Keep raw webhook bodies,
   receipt URLs and hosted session URLs out of logs.
 
+## What is built
+
+The subscription service runs inside the hosted account service
+(`accounts/`), as ADR 0023 decides. Its routes, configuration and state
+shape are in the [service guide](../../accounts/README.md#subscription-routes),
+and turning it on is in [Billing](../../infra/accounts/README.md#billing).
+
+- [x] The `stripe` gem pinned to 21.1.0, its pinned API version, and the
+  key and signing secret read from the environment, which the web task
+  fills from Secrets Manager.
+- [x] Tables of its own: the Customer binding per account and environment,
+  the subscription snapshot with the payment-due deadline (first failed
+  attempt plus 14 days), Checkout attempts and handled event ids. No card
+  number or security code.
+- [x] Checkout per plan in subscription mode with Stripe Tax, one open
+  attempt per owner, reopening for the same plan and expiry for another or
+  on Cancel; the customer portal, with optional flows for the payment
+  method, a plan change and cancellation; the state read the Mac decodes.
+- [x] Idempotency keys on every write to Stripe.
+- [x] The webhook: signature over the raw body, environment match,
+  deduplication by event id, and reconciliation from Stripe's current
+  objects for Checkout, subscription, invoice and Customer events.
+- [x] Tests with Stripe stubbed at the HTTP layer, including a scan of the
+  logs and rows for keys, page URLs, bearers and event bodies.
+- [ ] The Mac's client of the service, the Subscription page and its
+  buttons.
+- [ ] The Stripe sandbox setup and the sandbox checks below.
+
 ## Owner decisions and sandbox acceptance
 
 The owner settles plan inclusions, subscriber support, use without a

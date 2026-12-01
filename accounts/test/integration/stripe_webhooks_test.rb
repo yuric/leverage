@@ -1,0 +1,170 @@
+require "test_helper"
+
+# Stripe's events (ADR 0023, FR-017 to FR-019): signature, environment,
+# deduplication, and the state each event settles to.
+class StripeWebhooksTest < ActionDispatch::IntegrationTest
+  include StripeStub
+
+  setup do
+    @user = User.create!(email_address: "subscriber@example.test", password: "example secure passphrase", verified_at: Time.current)
+    @token = UserSession.issue(@user, "native")
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+  end
+
+  def state
+    get "/subscription", headers: { "Authorization" => "Bearer #{@token}" }
+    assert_response :success
+    response.parsed_body.fetch("subscription")
+  end
+
+  def subscription_event(type = "customer.subscription.updated", **attributes)
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(**attributes))
+    deliver event_payload(type, { id: "sub_test_1", object: "subscription" })
+    assert_response :ok
+  end
+
+  def invoice_event(type, created:, **attributes)
+    stub_stripe(:get, "/invoices/in_test_1", invoice_object(**attributes))
+    deliver event_payload(type, { id: "in_test_1", object: "invoice" }, created: created)
+    assert_response :ok
+  end
+
+  test "an event without a valid signature is refused and not recorded" do
+    payload = event_payload("customer.subscription.updated", { id: "sub_test_1", object: "subscription" })
+    deliver payload, signature: signature_for(payload, secret: "whsec_" + SecureRandom.alphanumeric(32))
+    assert_response :bad_request
+    deliver payload, signature: ""
+    assert_response :bad_request
+    deliver payload, signature: signature_for(payload, at: 10.minutes.ago)
+    assert_response :bad_request
+    deliver payload.sub("sub_test_1", "sub_test_2"), signature: signature_for(payload)
+    assert_response :bad_request
+    assert_equal 0, StripeEvent.count
+    assert_not_requested :any, /api\.stripe\.com/
+  end
+
+  test "an event from the other Stripe environment is refused" do
+    deliver event_payload("customer.subscription.updated", { id: "sub_test_1", object: "subscription" }, livemode: true)
+    assert_response :bad_request
+    assert_equal 0, StripeEvent.count
+  end
+
+  test "a repeated event id is answered and does nothing" do
+    retrieve = stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
+    payload = event_payload("customer.subscription.created", { id: "sub_test_1", object: "subscription" }, id: "evt_test_once")
+    deliver payload
+    assert_response :ok
+    deliver payload
+    assert_response :ok
+    assert_requested retrieve, times: 1
+    assert_equal ["evt_test_once"], StripeEvent.pluck(:id)
+  end
+
+  test "a failure while handling answers an error and leaves the event for the next delivery" do
+    stub_stripe(:get, "/subscriptions/sub_test_1", { error: { type: "api_error", message: "unavailable" } }, status: 500)
+    payload = event_payload("customer.subscription.created", { id: "sub_test_1", object: "subscription" }, id: "evt_test_retry")
+    deliver payload
+    assert_response :service_unavailable
+    assert_equal 0, StripeEvent.count
+
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
+    deliver payload
+    assert_response :ok
+    assert_equal "active", state.fetch("status")
+  end
+
+  test "checkout completion records the attempt and the subscription" do
+    CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", stripe_session_id: "cs_test_1", expires_at: 1.day.from_now)
+    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "complete", subscription: "sub_test_1"))
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(plan: "pro"))
+
+    deliver event_payload("checkout.session.completed", { id: "cs_test_1", object: "checkout.session" })
+    assert_response :ok
+    assert_equal "complete", CheckoutAttempt.sole.status
+    assert_equal({ "status" => "active", "plan" => "pro", "renews_on" => "2027-01-15T00:00:00Z",
+      "payment_method" => { "kind" => "card", "brand" => "visa", "last4" => "4242", "exp_month" => 12, "exp_year" => 2030 } }, state)
+  end
+
+  test "checkout expiry closes the attempt" do
+    CheckoutAttempt.create!(user: @user, livemode: false, plan: "plus", stripe_session_id: "cs_test_1", expires_at: 1.day.from_now)
+    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "expired"))
+    deliver event_payload("checkout.session.expired", { id: "cs_test_1", object: "checkout.session" })
+    assert_response :ok
+    assert_equal "expired", CheckoutAttempt.sole.status
+    assert_equal "none", state.fetch("status")
+  end
+
+  test "a failed payment is due fourteen days after the first failed attempt, and clears when paid" do
+    subscription_event("customer.subscription.created")
+    first_failure = Time.utc(2027, 1, 15, 9, 0, 0)
+    subscription_event(status: "past_due")
+    invoice_event("invoice.payment_failed", created: first_failure)
+    expected = { "status" => "payment_due", "payment_due" => { "plan" => "plus", "amount_cents" => 2000,
+      "declined_on" => "2027-01-15T09:00:00Z", "pay_by" => "2027-01-29T09:00:00Z" } }
+    assert_equal expected, state.except("payment_method")
+
+    invoice_event("invoice.payment_failed", created: first_failure + 3.days, attempt_count: 2)
+    assert_equal expected, state.except("payment_method")
+
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
+    invoice_event("invoice.paid", created: first_failure + 4.days, status: "paid")
+    assert_equal({ "status" => "active", "plan" => "plus", "renews_on" => "2027-01-15T00:00:00Z" }, state.except("payment_method"))
+    row = Subscription.sole
+    assert_nil row.failed_invoice_id
+    assert_nil row.payment_due_by
+  end
+
+  test "a late failure event for an invoice already paid changes nothing" do
+    subscription_event("customer.subscription.created")
+    invoice_event("invoice.payment_failed", created: 1.day.ago, status: "paid")
+    assert_equal "active", state.fetch("status")
+  end
+
+  test "cancelling at the period end shows the end date, and deletion ends the subscription" do
+    subscription_event("customer.subscription.created")
+    subscription_event(cancel_at_period_end: true)
+    assert_equal({ "status" => "cancelled", "plan" => "plus", "ends_on" => "2027-01-15T00:00:00Z" }, state.except("payment_method"))
+
+    subscription_event("customer.subscription.deleted", status: "canceled")
+    assert_equal({ "status" => "none" }, state)
+  end
+
+  test "a failed payment at the deadline ends with the subscription" do
+    subscription_event("customer.subscription.created")
+    invoice_event("invoice.payment_failed", created: 14.days.ago)
+    assert_equal "payment_due", state.fetch("status")
+    subscription_event("customer.subscription.deleted", status: "canceled")
+    assert_equal({ "status" => "none" }, state)
+    assert_nil Subscription.sole.payment_due_by
+  end
+
+  test "a late event about an ended subscription never replaces a newer one" do
+    subscription_event("customer.subscription.created", created: 1.day.ago)
+    stub_stripe(:get, "/subscriptions/sub_test_old", subscription_object("sub_test_old", status: "canceled", created: 30.days.ago))
+    deliver event_payload("customer.subscription.deleted", { id: "sub_test_old", object: "subscription" })
+    assert_response :ok
+    assert_equal "sub_test_1", Subscription.sole.stripe_subscription_id
+    assert_equal "active", state.fetch("status")
+  end
+
+  test "a change of the default payment method refreshes the summary" do
+    subscription_event("customer.subscription.created")
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(payment_method: card_method(wallet: "apple_pay")))
+    deliver event_payload("customer.updated", customer_object)
+    assert_response :ok
+    assert_equal "apple_pay", state.dig("payment_method", "kind")
+  end
+
+  test "an event for a customer the service does not know is answered and ignored" do
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(customer: "cus_test_unknown"))
+    deliver event_payload("customer.subscription.created", { id: "sub_test_1", object: "subscription" })
+    assert_response :ok
+    assert_equal 0, Subscription.count
+  end
+
+  test "without Stripe configured the webhook answers 503" do
+    ENV.delete("STRIPE_WEBHOOK_SECRET")
+    deliver event_payload("customer.subscription.created", { id: "sub_test_1", object: "subscription" })
+    assert_response :service_unavailable
+  end
+end
