@@ -83,8 +83,7 @@
     {"type": "credential.removed", "group": "Credentials", "subject_kinds": ["credential"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "credential.order_changed", "group": "Credentials", "subject_kinds": ["credential"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "credential.limit_reached", "group": "Credentials", "subject_kinds": ["credential"], "schema_versions": [1], "written_as_side_event": false},
-    {"type": "credential.switched", "group": "Credentials", "subject_kinds": ["credential"], "schema_versions": [1], "written_as_side_event": true},
-    {"type": "credential.ceiling_changed", "group": "Credentials", "subject_kinds": ["credential"], "schema_versions": [1], "written_as_side_event": false}
+    {"type": "credential.switched", "group": "Credentials", "subject_kinds": ["credential"], "schema_versions": [1], "written_as_side_event": true}
   ],
   "hold_reasons": [
     {"reason": "owner_question", "lease_clock": "pauses", "in_blocked": true, "step": "wait_owner", "needs_you_item": "question_passed_on"},

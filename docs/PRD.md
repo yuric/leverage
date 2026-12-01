@@ -299,7 +299,7 @@ The log is one table that the server appends to. No row is ever updated or delet
 | Projects and seats | `project.created`, `project.paused`, `project.resumed`, `brief.changed`, `seat.connected`, `seat.paused`, `seat.resumed`, `seat.changed`, `seat.removed`, `seat.run_restart_queued`, `seat.run_restart_exhausted`, `seat.run_restart_reset` |
 | Workspace | `workspace.settings_changed`, `content.deleted`, `workspace.hosted_account_bound` |
 | Needs you | `inbox.opened`, `inbox.resolved` |
-| Credentials | `credential.added`, `credential.verified`, `credential.signed_out` (also written when a sign-out is found during a run), `credential.renamed`, `credential.removed`, `credential.order_changed`, `credential.limit_reached`, `credential.switched`, `credential.ceiling_changed`. The id of the credential that did the work is also carried in `task.claimed`, `review.started` and `job.claimed`. |
+| Credentials | `credential.added`, `credential.verified`, `credential.signed_out` (also written when a sign-out is found during a run), `credential.renamed`, `credential.removed`, `credential.order_changed`, `credential.limit_reached`, `credential.switched`. The id of the credential that did the work is also carried in `task.claimed`, `review.started` and `job.claimed`. |
 
 Reads and heartbeats write no event of their own. A heartbeat moves the lease's expiry time and can record the app's lease length check. A report from the helper is a command: it writes an event only through the transition function. A usage reading is not an event.
 

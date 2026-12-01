@@ -205,7 +205,6 @@ public enum EventType: String, Codable, CaseIterable, Sendable {
     case credentialOrderChanged = "credential.order_changed"
     case credentialLimitReached = "credential.limit_reached"
     case credentialSwitched = "credential.switched"
-    case credentialCeilingChanged = "credential.ceiling_changed"
 }
 
 /// registry.json `hold_reasons`.

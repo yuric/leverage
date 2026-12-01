@@ -1110,11 +1110,11 @@ pull requests build against; no token runs work yet (FR-071).
   `scripts/refresh_models.py`, run by the maintainer only, rewrites a
   snapshot's ids and dates from the provider's listing.
 - `credential.added` version 2 carries the credential's `model` and a
-  token's `run_spend_ceiling`; `credential.ceiling_changed` version 1
-  records a new ceiling. The owner command that writes it,
-  `set_spend_ceiling`, comes with the server's implementation: the server
-  holds every registered command and operation to an implementation and a
-  route, so its registry entries, state-table row and path land together.
+  token's `run_spend_ceiling`. The owner command that changes a ceiling,
+  `set_spend_ceiling`, and its event `credential.ceiling_changed` come with
+  the server's implementation: the contract tests hold every registered
+  command to a transitions entry and a route, and every event type to a
+  state-table row that writes it, so they land together.
   `AddCredentialRequest` takes `run_spend_ceiling`; `report_cost` takes
   `run_ceiling_reached`; `HelperRequestParams` names a start's `harness`
   beside its `credential_kind`.

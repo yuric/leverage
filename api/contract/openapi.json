@@ -14645,8 +14645,7 @@
               "credential.removed",
               "credential.order_changed",
               "credential.limit_reached",
-              "credential.switched",
-              "credential.ceiling_changed"
+              "credential.switched"
             ]
           },
           "schema_version": {
@@ -17574,8 +17573,7 @@
               "credential.removed",
               "credential.order_changed",
               "credential.limit_reached",
-              "credential.switched",
-              "credential.ceiling_changed"
+              "credential.switched"
             ]
           },
           "actor_kind": {

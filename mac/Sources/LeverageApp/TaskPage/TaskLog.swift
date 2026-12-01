@@ -445,8 +445,6 @@ enum TaskLog {
         case .credentialRenamed:
             return TaskPageCopy.logCredentialRenamed.filled(["account": context.account(context.credentialID(event))])
         case .credentialRemoved: return TaskPageCopy.logCredentialRemoved.text
-        case .credentialCeilingChanged:
-            return TaskPageCopy.logCredentialCeilingChanged.filled(["account": context.account(context.credentialID(event))])
         case .credentialOrderChanged:
             return TaskPageCopy.logCredentialOrderChanged.filled(["account": context.account(context.credentialID(event))])
         case .credentialLimitReached: return limitSentence(event, context)

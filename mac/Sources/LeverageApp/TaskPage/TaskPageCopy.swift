@@ -47,8 +47,7 @@ enum TaskPageCopy: OwnerFacingCopy {
     case logActionRequested, logActionApproved, logActionApprovedByOwner, logActionApprovedByAgent, logActionLeaseGranted
     case logActionStopped, logActionStarted, logActionReportedDone, logActionMarkedDone
     case logActionWaived, logActionWithdrawn, logActionRevoked, logActionOverturnRecorded
-    case logCredentialAdded, logCredentialRenamed, logCredentialRemoved, logCredentialOrderChanged,
-        logCredentialCeilingChanged
+    case logCredentialAdded, logCredentialRenamed, logCredentialRemoved, logCredentialOrderChanged
     case logSeatConnected, logSeatRemoved
     case logSeatRestartQueued, logSeatRestartExhausted, logSeatRestartReset, logChoseStart
     case logRuleCreated, logRuleChanged, logRuleEnabled, logRuleDisabled, logRuleReverted, logRuleRemoved
@@ -243,7 +242,6 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .logCredentialRenamed: "You renamed {account}."
         case .logCredentialRemoved: "You removed an account."
         case .logCredentialOrderChanged: "You moved {account} in the handoff order."
-        case .logCredentialCeilingChanged: "You changed the spend ceiling per run of {account}."
         case .logSeatConnected: "{agent} was connected."
         case .logSeatRemoved: "{agent} was removed."
         case .logSeatRestartQueued: "Leverage will start {agent} again."
