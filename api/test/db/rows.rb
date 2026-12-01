@@ -69,7 +69,7 @@ module DbRows
     @positions = (@positions || 0) + 1
     row = { workspace_id: workspace, kind: "login", provider: "claude",
       name: "account #{@positions}", position: @positions }.merge(values)
-    insert("credentials", { single_login: Credential.single_login?(row.fetch(:provider)) }.merge(row))
+    insert("credentials", { single_login: Leverage::Providers.single_login?(row.fetch(:provider)) }.merge(row))
   end
 
   def next_seq

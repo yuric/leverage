@@ -73,11 +73,17 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   `provider_tool.py` (account variables, reply folders).
 - `scripts/check_reply_fixtures.py` (login providers, allowed response
   headers).
+- The server, only through `Leverage::Providers`
+  (`api/lib/leverage/providers.rb`): a provider's group, kind, whether it
+  carries out work, whether it allows a single login, its display name,
+  the harness that accepts it and whether that harness can review or is a
+  command-line tool. No other Ruby under `api/lib/` or `api/app/` names a
+  provider; `api/test/contract/provider_names_test.rb` fails when one does.
 
-The app, the helper, the runner and the server still read hand-written
-copies of the same facts: `ProviderCatalog` in LeverageKit, the drivers'
-`ProviderShapes`, `RunnerConfiguration.reviews`, and constants in Ruby and
-the app. Until the later steps move them, change both. The Swift tests
+The app, the helper and the runner still read hand-written copies of the
+same facts: `ProviderCatalog` in LeverageKit, the drivers'
+`ProviderShapes`, `RunnerConfiguration.reviews`, and constants in the app.
+Until the later steps move them, change both. The Swift tests
 `ProviderDescriptorTests` and `RunnerConfigurationTests` fail when a
 descriptor and `ProviderCatalog` or `RunnerConfiguration.reviews`
 disagree.
@@ -182,18 +188,18 @@ schemas' wire family lists, its adapter and stand-in, and a recipe here.
 4. A harness that accepts it: a new one (previous recipe) or an existing
    one's `accepts.logins`.
 5. Regenerate.
-6. Until the server and the app read the tables:
+6. Until the app reads the tables (the server and the database read both
+   facts from the descriptors):
    - a single login: `oneForTheMac` in
-     `mac/Sources/LeverageApp/Credentials/AddCredentialModel.swift`. The
-     server and the database read `single_login` from the descriptor, so
-     a new provider needs no migration (FR-064). Changing an existing
-     provider's `single_login` does not change rows already added: that
-     needs a migration that checks for duplicates and sets the column, as
+     `mac/Sources/LeverageApp/Credentials/AddCredentialModel.swift`. A new
+     single-login provider needs no migration (FR-064). Changing an
+     existing provider's `single_login` does not change rows already
+     added: that needs a migration that checks for duplicates and sets the
+     column, as
      `api/db/migrate/20261201010000_add_single_login_to_credentials.rb`
      does;
-   - a harness that cannot review: the Gemini checks in
-     `api/lib/leverage/candidates.rb` and `api/lib/leverage/eligibility.rb`
-     and the app's Connect, Change and setup assistant models;
+   - a harness that cannot review: the app's Connect, Change and setup
+     assistant models;
    - `ProviderNames.swift`, `TokenReaders.read`'s login case list,
      `ProviderCatalog.loginUsage`, and, if its usage or plan is read,
      `UsageReaders` and `AccountFacts` in the helper.

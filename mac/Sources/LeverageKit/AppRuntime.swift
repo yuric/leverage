@@ -157,6 +157,10 @@ public protocol AppRuntime: Sendable {
     var notifier: any Notifying { get }
     var inboxCursor: any InboxCursorStoring { get }
     var setupProgress: any SetupProgressStoring { get }
+    /// The subscription's state on this Mac (FR-023).
+    var subscriptionStore: any SubscriptionStoring { get }
+    /// What answers "what is this owner's subscription?" (FR-021).
+    var subscriptionService: any SubscriptionServiceClient { get }
 }
 
 extension AppRuntime {
@@ -169,6 +173,10 @@ extension AppRuntime {
     public var inboxCursor: any InboxCursorStoring { InMemoryInboxCursor.shared }
     /// A runtime that names no setup store keeps the choice in memory.
     public var setupProgress: any SetupProgressStoring { InMemorySetupProgress.shared }
+    /// A runtime that names no subscription store keeps the state in memory.
+    public var subscriptionStore: any SubscriptionStoring { InMemorySubscriptionStore.shared }
+    /// A runtime that names no subscription service has no subscription.
+    public var subscriptionService: any SubscriptionServiceClient { NoSubscriptionService() }
 }
 
 /// The notifier that posts nothing. Permission is never given, so the app's

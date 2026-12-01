@@ -88,7 +88,7 @@ module Leverage
           unless @params["credential_id"] == @credential.id
             raise Invalid, "The path and the body name the same credential."
           end
-          unless @credential.kind == "login" && @credential.last_verified_at
+          unless Providers.runs_work?(@credential.provider) && @credential.last_verified_at
             raise Invalid, "Only an added login is reported on."
           end
           raise Invalid, "A seat that connects on its own has no account the app reports on." unless @seat.credential_id

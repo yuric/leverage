@@ -16,12 +16,12 @@ module Leverage
       # request carries (the provider's default the app fills in).
       #
       # A provider must match the kind, and only tokens carry the fixed
-      # mask. A second login of a provider whose descriptor says
-      # single_login (Gemini, Grok) and a used credential id are invalid.
-      # The row carries that single_login, and the database's partial
-      # unique index refuses a second such login with the same message
-      # if this check is ever passed over (FR-064). Duplicate names are
-      # checked within the provider and kind, including adds still running.
+      # mask. A second login of a provider that allows a single login
+      # (Providers.single_login?: Gemini and Grok) and a used credential id
+      # are invalid. The row carries that single_login, and the database's
+      # partial unique index refuses a second such login with the same
+      # message if this check is ever passed over (FR-064). Duplicate names
+      # are checked within the provider and kind, including adds still running.
       #
       # Params: "credential_id", "kind", "provider", "name", "masked_label",
       # "model", "effort", "strength_rank".
@@ -39,7 +39,7 @@ module Leverage
           raise Invalid, "The masked label does not match the credential kind" unless params["masked_label"] == expected_label
           @name = Credential.trim_name(@name)
           raise Invalid, "A credential needs a name" if @name.blank?
-          if @kind == "login" && Credential.single_login?(@provider) && existing_login?(ctx)
+          if Providers.login?(@provider) && Providers.single_login?(@provider) && existing_login?(ctx)
             raise Invalid, one_login_message
           end
           raise Invalid, "That credential id is taken" if credential_id_taken?(ctx)
@@ -67,7 +67,7 @@ module Leverage
           Credential.create!(id: @id, workspace_id: ctx.workspace.id, kind: @kind, provider: @provider,
             name: @name, masked_label: params["masked_label"], model: params["model"], effort: params["effort"],
             strength_rank: params["strength_rank"] || 1, position: next_position(ctx), state: "signed_out",
-            last_verified_at: nil, single_login: Credential.single_login?(@provider))
+            last_verified_at: nil, single_login: Providers.single_login?(@provider))
         rescue ActiveRecord::RecordNotUnique => error
           raise unless error.message.include?(SINGLE_LOGIN_INDEX)
 
@@ -75,7 +75,7 @@ module Leverage
         end
 
         def one_login_message
-          "A Mac holds one #{Credential.provider_descriptor(@provider).fetch("display_name")} login"
+          "A Mac holds one #{Providers.display_name(@provider)} login"
         end
 
         def validate_model(model, effort)
@@ -90,10 +90,7 @@ module Leverage
           raise Invalid, problem if problem
         end
 
-        def provider_matches_kind?
-          Contract.registry.fetch("credential_providers")
-            .any? { |entry| entry.fetch("provider") == @provider && entry.fetch("kind") == @kind }
-        end
+        def provider_matches_kind? = !@kind.nil? && Providers.kind(@provider) == @kind
 
         def existing_login?(ctx)
           Credential.exists?(workspace_id: ctx.workspace.id, kind: "login", provider: @provider)

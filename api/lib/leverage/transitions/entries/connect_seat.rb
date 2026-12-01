@@ -61,7 +61,7 @@ module Leverage
 
         def load_login(ctx, credential_id)
           @credential = Credential.find_by(id: credential_id, workspace_id: ctx.workspace.id)
-          raise Invalid, "A seat's credential must be a login" if @credential && @credential.kind != "login"
+          raise Invalid, "A seat's credential must be a login" if @credential && !Providers.runs_work?(@credential.provider)
           raise NotFound, "No such login" unless @credential&.last_verified_at
           raise Invalid, "The seat's provider is its login's" if @provider && @provider != @credential.provider
 

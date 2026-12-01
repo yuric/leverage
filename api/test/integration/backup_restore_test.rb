@@ -297,7 +297,7 @@ class BackupRestoreTest < CommittingTestCase
     on_database(@scratch) do
       assert_includes migration_versions, NEWEST_MIGRATION
       refute_empty Credential.all
-      assert_equal Credential.all.map { |row| Credential.single_login?(row.provider) }, Credential.all.map(&:single_login),
+      assert_equal Credential.all.map { |row| Leverage::Providers.single_login?(row.provider) }, Credential.all.map(&:single_login),
         "FR-064: the restore sets single_login from the descriptors"
       assert_includes migration_versions, IMAGINARIUM_CATALOG_MIGRATION
       assert_includes migration_versions, ADOPTION_LIMIT_MIGRATION

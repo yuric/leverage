@@ -22,7 +22,7 @@ struct SidePane: View {
                 ForEach(Self.tabs, id: \.place) { entry in
                     row(
                         entry.copy.text, symbol: entry.symbol, selected: context.navigator.place == entry.place,
-                        badge: entry.place == .needsYou ? Self.badge(for: context.inbox.openCount) : nil,
+                        badge: entry.place == .needsYou ? Self.badge(for: context.needsYouCount) : nil,
                         rainbowOutline: entry.place == .imaginarium
                     ) {
                         context.navigator.show(entry.place)
@@ -54,6 +54,7 @@ struct SidePane: View {
         .glass(.nav, radius: Tokens.Radius.window - Tokens.Spacing.window)
         .task { await context.health.run() }
         .task { await context.loadOwnerIdentity() }
+        .task { await context.subscription.watch() }
         .task(id: projectListAttempt) { await context.watchProjects() }
     }
 

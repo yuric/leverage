@@ -61,7 +61,7 @@ class SecretsTest < ActionDispatch::IntegrationTest
     helper_token = Leverage::Tokens.issue(:helper)
     helper = Helper.create!(workspace_id: workspace_id, name: "Made-up Mac", token_hash: Leverage::Tokens.digest(helper_token))
     credential = Credential.create!(workspace_id: workspace_id, kind: "login", provider: "claude", name: "Made-up account",
-      position: 1, state: "active", single_login: Credential.single_login?("claude"))
+      position: 1, state: "active", single_login: Leverage::Providers.single_login?("claude"))
     seat = Seat.create!(workspace_id: workspace_id, role: "builder", credential_id: credential.id, provider: "claude",
       name: "Made-up builder", model: "", effort: "", strength_rank: 1)
     start = HelperRequest.create!(workspace_id: workspace_id, kind: "start_seat", seat_id: seat.id, state: "picked_up",

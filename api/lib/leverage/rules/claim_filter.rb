@@ -68,7 +68,7 @@ module Leverage
           .where(workspace_id: seat.workspace_id, verdict: nil, tasks: { state: "in_review" }).pluck(:id, :task_id)
         return [] if reviews.empty?
 
-        provider = ProviderRule.review_provider(seat)
+        provider = Providers.run_review_provider(seat)
         allowed = reviews.map(&:last).uniq.to_h { |task_id| [ task_id, ProviderRule.allowed?(task_id, provider) ] }
         reviews.reject { |_, task_id| allowed.fetch(task_id) }.map(&:first)
       end
