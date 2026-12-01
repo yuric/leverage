@@ -1,0 +1,145 @@
+import Foundation
+import LeverageTestSupport
+import SwiftUI
+import Testing
+
+@testable import LeverageApp
+@testable import LeverageKit
+
+@MainActor
+@Suite("Delete account in Settings", .serialized)
+final class AccountDeletionTests {
+    private var scope = UUID()
+    private let host = "account-deletion-flow.test"
+    private var accountRequests: [StubURLProtocol.Recorded] { StubURLProtocol.requests(host: host, scope: scope) }
+    private let user = #"{"id":"5b9144b7-3c5f-4425-90e9-11bf3c65521a","email_address":"owner@example.invalid","email_verified":true}"#
+    nonisolated private static let grant = "lwg_" + String(repeating: "d", count: 43)
+    private let localStore = FakeSessionStore()
+    private let accountStore = FakeSessionStore()
+    private let owner = FakeOwnerAPI()
+
+    /// A signed-in app whose account service answers the launch check, then `deletion`.
+    private func signedIn(deletion: StubURLProtocol.Answer) async -> AppModel {
+        scope = UUID()
+        accountStore.token.value = "synthetic-account"
+        let session = StubURLProtocol.session(host: host, scope: scope, answers: [
+            .init(status: 200, json: #"{"user":\#(user)}"#),
+            .init(status: 201, json: #"{"grant":"\#(Self.grant)"}"#),
+            deletion,
+        ])
+        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { request, _ in
+            let key = request.value(forHTTPHeaderField: "Idempotency-Key") ?? ""
+            let outcome = ShellFixtures.sessionAnswer(key: key, command: .signIn, expiresAt: Date().addingTimeInterval(604_800))
+            return .init(status: 200, body: try! LeverageJSON.encoder().encode(outcome))
+        }
+        let client = HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(host)/session")!)
+        let account = HostedAccountAccess(client: client, sessions: accountStore, leases: localStore)
+        owner.script {
+            $0.systemHealth = { ShellFixtures.health() }
+            $0.signOut = { key in .completed(.object([:]), key: key.value, command: .signOut) }
+        }
+        let app = AppModel(runtime: FakeAppRuntime(hostedAccount: account), makeOwnerAPI: { [owner] _, _ in owner },
+                           networkChanges: { AsyncStream { $0.finish() } })
+        await app.launch()
+        return app
+    }
+
+    @Test("deleting the account signs this Mac out, forgets both sessions and says the account is deleted")
+    func deletes() async throws {
+        let app = await signedIn(deletion: .init(status: 204, json: ""))
+        #expect(app.phase == .ready)
+        #expect(app.canDeleteHostedAccount)
+        #expect(localStore.token.value != nil)
+
+        try await app.deleteHostedAccount(password: ShellFixtures.madeUpPassword)
+
+        #expect(app.phase == .signIn)
+        #expect(!app.canDeleteHostedAccount)
+        #expect(!app.canSignOut)
+        #expect(app.signIn?.failure == .accountDeleted)
+        #expect(app.signIn?.mode == .hosted)
+        #expect(accountStore.token.value == nil)
+        #expect(localStore.token.value == nil)
+        #expect(owner.calls.map(\.operation).last == .signOutOwner)
+        let sent = accountRequests
+        #expect(sent.map(\.method) == ["GET", "POST", "POST"])
+        #expect(sent.map { $0.url?.path } == ["/session", "/workspace_grants", "/account_deletion"])
+        #expect(sent.last?.header("Authorization") == "Bearer synthetic-account")
+        #expect(StubURLProtocol.requests(host: "127.0.0.1", scope: scope).allSatisfy { $0.body.map {
+            !String(decoding: $0, as: UTF8.self).contains(ShellFixtures.madeUpPassword)
+        } ?? true })
+    }
+
+    @Test("a wrong password changes nothing on this Mac")
+    func wrongPassword() async throws {
+        let app = await signedIn(deletion: .init(status: 403, json: #"{"error":"Check your password."}"#))
+        let lease = localStore.token.value
+        await #expect(throws: HostedSessionError.passwordRejected) {
+            try await app.deleteHostedAccount(password: "not-the-password")
+        }
+        #expect(app.phase == .ready)
+        #expect(accountStore.token.value == "synthetic-account")
+        #expect(localStore.token.value == lease)
+        #expect(!owner.calls.contains { $0.operation == .signOutOwner })
+    }
+
+    @Test("an ended sign-in locks the workspace as a refused check does, without saying the account is deleted")
+    func sessionEnded() async throws {
+        let app = await signedIn(deletion: .init(status: 401, json: #"{"error":"Sign in to Leverage again."}"#))
+        await #expect(throws: HostedSessionError.rejected) {
+            try await app.deleteHostedAccount(password: ShellFixtures.madeUpPassword)
+        }
+        #expect(app.phase == .signIn)
+        #expect(app.signIn?.failure == .hostedRejected)
+        #expect(accountStore.token.value == nil)
+        #expect(await ShellFixtures.eventually { self.localStore.token.value == nil })
+    }
+
+    @Test("the sheet deletes only with a password and a confirmation, and offers export first when it can")
+    func sheetModel() async {
+        let passwords = Locked<[String]>([])
+        let exports = Locked(0)
+        let model = AccountDeletionModel(delete: { passwords.value.append($0) }, export: { exports.value += 1 })
+        #expect(model.canExport)
+        #expect(!model.canDelete)
+        model.password = "made-up"
+        #expect(!model.canDelete)
+        model.understood = true
+        #expect(model.canDelete)
+        await model.exportWorkspace()
+        #expect(exports.value == 1)
+        await model.submit()
+        #expect(passwords.value == ["made-up"])
+        #expect(model.password.isEmpty)
+        #expect(model.state == .deleted)
+        #expect(!model.canDelete)
+        #expect(!AccountDeletionModel(delete: { _ in }).canExport)
+    }
+
+    @Test("each refusal has its own line", arguments: [
+        (HostedSessionError.passwordRejected, AccountSettingsCopy.wrongPassword),
+        (HostedSessionError.rejected, AccountSettingsCopy.signedOut),
+        (HostedSessionError.rateLimited, AccountSettingsCopy.rateLimited),
+        (HostedSessionError.unavailable, AccountSettingsCopy.unconfirmed),
+        (HostedSessionError.invalidResponse, AccountSettingsCopy.unconfirmed),
+    ])
+    func refusals(error: HostedSessionError, line: AccountSettingsCopy) async {
+        let model = AccountDeletionModel(delete: { _ in throw error })
+        model.password = "made-up"
+        model.understood = true
+        await model.submit()
+        #expect(model.failure == line)
+        #expect(model.password.isEmpty)
+        #expect(!model.canDelete)
+        model.password = "again"
+        #expect(model.canDelete)
+    }
+
+    @Test("the account section and the sheet draw", arguments: [false, true])
+    func render(withExport: Bool) {
+        let export: (@MainActor () async -> Void)? = withExport ? { @MainActor in } : nil
+        let model = AccountDeletionModel(delete: { _ in }, export: export)
+        #expect(AgentFixtures.draws(AccountDeletionSheet(model: model, close: {}), width: 440, height: 420))
+        #expect(AgentFixtures.draws(AccountSettingsView(makeDeletion: { model }), width: 460, height: 120))
+    }
+}

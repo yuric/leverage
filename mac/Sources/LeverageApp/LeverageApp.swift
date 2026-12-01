@@ -39,7 +39,15 @@ struct LeverageApp: App {
         }
 
         Settings {
-            AppearanceSettingsView(selection: $appearance)
+            VStack(spacing: 0) {
+                AppearanceSettingsView(selection: $appearance)
+                if model.canDeleteHostedAccount {
+                    AccountSettingsView(makeDeletion: { [model] in
+                        AccountDeletionModel(delete: { try await model.deleteHostedAccount(password: $0) },
+                                             export: { await WorkspaceExportFlow.run(api: model.screens?.owner) })
+                    })
+                }
+            }
                 .preferredColorScheme(appearance.colorScheme)
                 .onChange(of: appearance, initial: true) { _, chosen in chosen.apply() }
                 .background { SettingsWindowPresence(isOpen: $settingsAreOpen).frame(width: 0, height: 0) }

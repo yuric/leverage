@@ -1,6 +1,7 @@
 Rails.application.routes.draw do
   root "accounts#show"
   get "/account", to: "accounts#show"
+  resource :account_deletion, only: %i[new create]
   resource :registration, only: %i[new create]
   get "/signup", to: "registrations#new"
   resource :session, only: %i[new create show destroy]

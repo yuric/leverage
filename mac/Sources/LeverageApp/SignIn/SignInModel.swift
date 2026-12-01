@@ -73,6 +73,15 @@ final class SignInModel {
         }
     }
 
+    /// After Delete account in Settings (FR-086).
+    func showAccountDeleted() {
+        mode = .hosted
+        email = ""
+        password = ""
+        localPassword = ""
+        state = .failed(.accountDeleted)
+    }
+
     func useAnotherAccount() {
         mode = .hosted
         localPassword = ""
