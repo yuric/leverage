@@ -33,7 +33,7 @@ Ticked when the task's pull request is merged.
   ([#61](https://github.com/yuric/leverage/pull/61))
 - [x] H3 Fix the change_seat random-walk failure
   ([#81](https://github.com/yuric/leverage/pull/81))
-- [ ] H4 Make the walk determinism test reproducible and fix it
+- [x] H4 Make the walk determinism test reproducible and fix it ([#88](https://github.com/yuric/leverage/pull/88))
 - [x] H5 Changelog fragments in changelog.d/
   ([#84](https://github.com/yuric/leverage/pull/84))
 - [x] A1 Provider and harness descriptors and the guide
@@ -50,15 +50,15 @@ Ticked when the task's pull request is merged.
 - [x] A7 Runner split ([#72](https://github.com/yuric/leverage/pull/72))
 - [x] A8 Harness translations
   ([#80](https://github.com/yuric/leverage/pull/80))
-- [ ] A9 `ProviderHTTP` executor
+- [x] A9 `ProviderHTTP` executor
   ([#83](https://github.com/yuric/leverage/pull/83))
-- [ ] A10 Pinned descriptor sources and the provider-name lint
+- [x] A10 Pinned descriptor sources and the provider-name lint
   ([#85](https://github.com/yuric/leverage/pull/85))
 - [x] B1 Export workspace (FR-085)
   ([#64](https://github.com/yuric/leverage/pull/64))
 - [x] B2 Account deletion (FR-086)
   ([#67](https://github.com/yuric/leverage/pull/67))
-- [ ] B3 Privacy and Terms pages (drafts with owner placeholders)
+- [x] B3 Privacy and Terms pages (drafts with owner placeholders)
   ([#73](https://github.com/yuric/leverage/pull/73))
 - [x] C1 Offline-lease clock checks
   ([#63](https://github.com/yuric/leverage/pull/63))
@@ -74,9 +74,9 @@ Ticked when the task's pull request is merged.
   ([#68](https://github.com/yuric/leverage/pull/68))
 - [x] D3b Account deletion while Stripe still bills
   ([#82](https://github.com/yuric/leverage/pull/82))
-- [ ] D4 Mac subscription screens
+- [x] D4 Mac subscription screens
   ([#78](https://github.com/yuric/leverage/pull/78))
-- [ ] D5 Subscription service gaps D4 found
+- [x] D5 Subscription service gaps D4 found ([#87](https://github.com/yuric/leverage/pull/87))
 
 ## The prompt
 
@@ -316,10 +316,19 @@ is one of: manual step, bottleneck, bug, missing rule, doc gap, tool limit.
 | I-9 | run | C2, B3, A5 | manual step | `codex exec` started in the background waited for standard input and did nothing for 30 to 60 minutes. | Restarted with `< /dev/null`. | Always close standard input when starting a tool headless. | fixed in practice |
 | I-10 | run | A3, #67, #68 | bug | Two open PRs added a migration with the same version; with both merged the account service would not start. | Renumbered one before merge. | A CI check that migration versions are unique across open PRs, or versions from a timestamp. | open |
 | I-11 | run | A1, A3, A4 | doc gap | Descriptor sources cited live line numbers that went stale as code moved. | Pinned to permalinks (#85). | Generator refuses unpinned sources (#85). | fixed |
-| I-12 | run | #80, #78 | bug | Random walks found two engine faults on main: a no-op `change_seat` opened a Needs you item (#81), and two walks with the same seed differed. | #81; H4 for the second. | Print the seed in every walk failure. | in progress |
+| I-12 | run | #80, #78 | bug | Random walks found two engine faults on main: a no-op `change_seat` opened a Needs you item (#81), and jobs queued together were claimed in random-UUID order, so two walks with one seed differed (#88). | #81, #88. | Every walk failure prints its seed (#88). | fixed |
 | I-13 | run | #83 | bottleneck | A PR built on another PR's branch conflicted in 13 files after the base PR was squash-merged. | Merged main, taking a clean replay of its own commits. | Build dependent work only after the base merges, or stack with a tool that rebases. | open |
 | I-14 | run | all | ops | Agents left compose projects running and Docker ran out of network address pools. | Stopped finished projects and removed empty networks. | Every agent runs `docker compose down -v` when it finishes. | open |
 | I-15 | run | #68 | mistake | The orchestrator committed CHANGELOG conflict markers when the merge helper stopped on other files. | Fixed; the helper now always resolves CHANGELOG and refuses to push with markers. | Same. | fixed |
+
+## Outcome
+
+All 29 tasks were done between 2026-11-30 and 2026-12-01: PR #56 merged, the
+stale branches deleted, and 28 pull requests merged, every one from PR #60 to
+PR #88 except PR #69, which was not from this run. What remains is the
+owner's: ADR 0023 and its addendum, the Stripe sandbox, the Privacy and Terms
+placeholders and legal review, the open questions listed in the pull requests,
+and the choice of path 2a or 2b for Providers phase 2.
 
 ## Manual steps
 
@@ -330,7 +339,7 @@ need. The run is a success when a rerun's table is empty.
 | --- | --- | --- | --- | --- |
 | M-1 | Verify, commit and open a PR for each Codex task | orchestrator | Codex's sandbox cannot commit or run Docker (I-8) | open |
 | M-2 | Merge main into open PRs after each merge | orchestrator | CHANGELOG conflicts (I-7) | #84 |
-| M-3 | Re-run a flaky CI job | orchestrator | Walk nondeterminism (I-12) | H4 |
+| M-3 | Re-run a flaky CI job | orchestrator | Walk nondeterminism (I-12) | #88 |
 | M-4 | Renumber a duplicate migration | orchestrator | I-10 | open |
 
 ## The audit
