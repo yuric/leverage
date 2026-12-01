@@ -18,7 +18,8 @@ struct NeedsYouView: View {
                 // Stripe's page, Open Subscription the Subscription page.
                 localRows: { [subscription = context.subscription] in subscription.needsYouRows },
                 openPaymentUpdate: { [context] in Task { await context.updateSubscriptionPaymentMethod() } },
-                openSubscription: { [navigator = context.navigator] in navigator.show(.subscription) })
+                openSubscription: { [navigator = context.navigator] in navigator.show(.subscription) },
+                helper: context.runtime.helper)
         }
         NeedsYouContent(model: model, notificationsAreOff: context.inbox.notificationsAreOff)
             .task {
@@ -135,7 +136,7 @@ struct NeedsYouRowView: View {
             }
             if let rule = row.ruleName { detail(NeedsYouCopy.ruleLabel.text, rule) }
             if let reason = row.reason { detail(NeedsYouCopy.reasonLabel.text, reason) }
-            if let waiting = model.signInWaitingLine(row.id) {
+            if let waiting = model.progressLine(row.id) {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(verbatim: waiting)
@@ -153,6 +154,17 @@ struct NeedsYouRowView: View {
                     HStack(spacing: 8) {
                         Button(NeedsYouCopy.cancelConfirm.text) { Task { await model.confirmCancel() } }
                         Button(NeedsYouCopy.cancelKeep.text) { model.dismissCancel() }
+                    }
+                }
+            } else if model.confirmingRemove == row.id, let question = model.removeQuestion(for: row.id) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: question)
+                        .font(.system(size: Tokens.FontSize.body, weight: .medium))
+                    Text(CredentialsCopy.removeMessage.text)
+                        .foregroundStyle(Tokens.Palette.text2)
+                    HStack(spacing: 8) {
+                        Button(CredentialsCopy.remove.text, role: .destructive) { Task { await model.confirmRemove() } }
+                        Button(NeedsYouCopy.cancelKeep.text) { model.dismissRemove() }
                     }
                 }
             } else if model.letThroughRow == row.id {
@@ -212,8 +224,10 @@ struct NeedsYouRowView: View {
         ForEach(Array(row.buttons.enumerated()), id: \.element.id) { index, button in
             if index == 0 {
                 Button(button.label) { run(button) }.buttonStyle(PrimaryButtonStyle())
+                    .accessibilityLabel(button.accessibilityLabel ?? button.label)
             } else {
                 Button(button.label) { run(button) }
+                    .accessibilityLabel(button.accessibilityLabel ?? button.label)
             }
         }
     }

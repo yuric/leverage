@@ -45,7 +45,7 @@ private struct AgentSwitchRow: View {
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: row.login.label)
+                Text(verbatim: row.credential.offerLabel)
                     .font(.system(size: Tokens.FontSize.body, weight: .semibold))
                 AssistantMuted(text: line)
                 if row.cannotReview {
@@ -63,9 +63,9 @@ private struct AgentSwitchRow: View {
                     .foregroundStyle(Tokens.Palette.text2)
                     .accessibilityHidden(true)
                 Toggle(
-                    isOn: Binding(get: { row.isOn }, set: { model.setAgent(row.login.id, on: $0) })
+                    isOn: Binding(get: { row.isOn }, set: { model.setAgent(row.credential.id, on: $0) })
                 ) {
-                    Text(SetupAssistantCopy.agentSwitch.filled(["login": row.login.label]))
+                    Text(SetupAssistantCopy.agentSwitch.filled(["login": row.credential.label]))
                 }
                 .toggleStyle(.switch)
                 .labelsHidden()
@@ -79,7 +79,7 @@ private struct AgentSwitchRow: View {
     }
 
     private var line: String {
-        let state = row.isOn ? AgentsCopy.runsOn.filled(["login": row.login.label]) : AgentsCopy.stateOff.text
+        let state = row.isOn ? AgentsCopy.runsOn.filled(["login": row.credential.label]) : AgentsCopy.stateOff.text
         return AgentsCopy.roleLine.filled(["role": AgentsCopy.roleGeneral.text, "state": state])
     }
 }

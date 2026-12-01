@@ -4,7 +4,7 @@ import SwiftUI
 
 struct CredentialRow: Identifiable, Equatable, Sendable {
     enum Action: Hashable, CaseIterable, Sendable {
-        case rename, verify, signInAgain, remove
+        case rename, changeCeiling, verify, signInAgain, remove
     }
 
     let id: UUID
@@ -23,13 +23,31 @@ struct CredentialRow: Identifiable, Equatable, Sendable {
     let readingLine: String?
     let modelLine: String?
     let tokenLine: String?
+    /// Whether work runs on it: always for a login whose provider runs
+    /// work, and for a token whose provider does once it has a model.
+    let runsWork: Bool
+    /// A working token's per-run spend ceiling (FR-077), and its line.
+    let ceiling: Decimal?
+    let ceilingLine: String?
+    /// For a working token whose harness does not hide the key from the
+    /// commands it runs: one line that says so (FR-069, ADR 0024 item 9).
+    let keyLine: String?
 
     var canSignInAgain: Bool { kind == .login && isSignedOut }
-    var actions: [Action] { Action.allCases.filter { kind == .login || $0 != .signInAgain } }
+    /// A token never signs in again; only a working token's ceiling can be changed.
+    var actions: [Action] {
+        Action.allCases.filter { action in
+            switch action {
+            case .signInAgain: kind == .login
+            case .changeCeiling: kind == .apiToken && runsWork
+            case .rename, .verify, .remove: true
+            }
+        }
+    }
 
     init(
         _ entry: CredentialWithReading, now: Date, calendar: Calendar = .current, locale: Locale = .current,
-        testedVersions: [String]? = nil
+        testedVersions: [String]? = nil, tables: ProviderTables = .generated
     ) {
         let credential = entry.credential
         let clock = ResetClock(now: { now }, calendar: calendar, locale: locale)
@@ -58,15 +76,37 @@ struct CredentialRow: Identifiable, Equatable, Sendable {
 
         figures = entry.reading?.figures.map { FigureTile.Content($0, clock: clock) } ?? []
         ageLine = entry.reading.flatMap { Self.ageLine(observedAt: $0.observedAt, now: now, locale: locale) }
+        runsWork = credential.runsWork(tables)
         if credential.kind == .login {
             resetsLine = Self.resetsLine(entry.reading?.resets, clock: clock)
             modelLine = credential.model.map { CredentialsCopy.handoffModel.filled(["model": $0]) }
             tokenLine = nil
+            ceiling = nil
+            ceilingLine = nil
+            keyLine = nil
+        } else if runsWork, let model = credential.model {
+            resetsLine = nil
+            modelLine = CredentialsCopy.tokenModel.filled(["model": model])
+            tokenLine = nil
+            ceiling = credential.runSpendCeiling.flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) }
+            ceilingLine = ceiling.map { CredentialsCopy.tokenCeiling.filled(["amount": Self.dollars($0)]) }
+            let hidden = tables.harness(for: credential.provider)?.keyHiddenFromCommands?.value
+            keyLine = hidden == false ? CredentialsCopy.tokenKeyReadable.text : nil
         } else {
             resetsLine = nil
             modelLine = nil
-            tokenLine = CredentialsCopy.tokenUse.text
+            // A token runs no work while its provider does not (FR-071), or
+            // while it has no model (ADR 0024 item 7).
+            tokenLine = (tables.runsWork(credential.provider) ? CredentialsCopy.tokenNoModel : .tokenUse).text
+            ceiling = nil
+            ceilingLine = nil
+            keyLine = nil
         }
+    }
+
+    /// "$2.00": US dollars, as the spending screens show them.
+    static func dollars(_ amount: Decimal) -> String {
+        amount.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")))
     }
 
     private static func readingLine(
@@ -129,6 +169,7 @@ struct CredentialRowView: View {
     let row: CredentialRow
     let model: CredentialsModel
     let rename: () -> Void
+    var changeCeiling: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -164,6 +205,8 @@ struct CredentialRowView: View {
             if let line = row.resetsLine { detail(line) }
             if let line = row.ageLine { detail(line) }
             if let line = row.modelLine { detail(line) }
+            if let line = row.ceilingLine { detail(line) }
+            if let line = row.keyLine { detail(line) }
             if let line = row.tokenLine { detail(line) }
             if let line = model.progress(for: row.id) {
                 HStack(spacing: 6) {
@@ -200,6 +243,8 @@ struct CredentialRowView: View {
                 switch action {
                 case .rename:
                     Button(CredentialsCopy.rename.text, action: rename)
+                case .changeCeiling:
+                    Button(CredentialsCopy.changeCeiling.text, action: changeCeiling)
                 case .verify:
                     Button(CredentialsCopy.verify.text) { Task { await model.verify(row.id) } }
                         .disabled(!model.canVerify(row.id))

@@ -39,6 +39,11 @@ struct AgentSettingChoice {
         return current.lexicographicallyPrecedes(required)
     }
 
+    /// A token's seat runs the token's own model, and no other (ADR 0024 item 7).
+    static func tokenModel(_ model: String) -> [Self] {
+        [Self(value: model, label: model, enabled: true)]
+    }
+
     static func models(provider: Provider, installed: String?, stored: String? = nil) -> [Self] {
         let models = ModelCatalog.entry(for: provider)?.models ?? []
         var choices = [toolDefault]

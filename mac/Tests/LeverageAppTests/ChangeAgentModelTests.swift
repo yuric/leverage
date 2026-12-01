@@ -14,11 +14,11 @@ private typealias Fixtures = AgentFixtures
 @MainActor
 @Suite("ChangeAgentModel")
 struct ChangeAgentModelTests {
-    private let claudeLogin = ConnectAgentModel.LoginChoice(
+    private let claudeLogin = ConnectAgentModel.CredentialChoice(
         id: AgentFixtures.loginID, provider: .claude, label: "Claude, Personal")
-    private let codexLogin = ConnectAgentModel.LoginChoice(
+    private let codexLogin = ConnectAgentModel.CredentialChoice(
         id: AgentFixtures.secondLoginID, provider: .codex, label: "Codex, Team")
-    private let geminiLogin = ConnectAgentModel.LoginChoice(
+    private let geminiLogin = ConnectAgentModel.CredentialChoice(
         id: AgentFixtures.geminiLoginID, provider: .gemini, label: "Gemini, Work")
 
     private func appSeat(
@@ -37,11 +37,11 @@ struct ChangeAgentModelTests {
     }
 
     private func makeModel(
-        _ owner: FakeOwnerAPI, seat: Seat? = nil, logins: [ConnectAgentModel.LoginChoice]? = nil,
+        _ owner: FakeOwnerAPI, seat: Seat? = nil, logins: [ConnectAgentModel.CredentialChoice]? = nil,
         done: Locked<Int> = Locked(0)
     ) -> ChangeAgentModel {
         ChangeAgentModel(
-            api: owner, seat: seat ?? appSeat(), logins: logins ?? [claudeLogin, codexLogin, geminiLogin],
+            api: owner, seat: seat ?? appSeat(), credentials: logins ?? [claudeLogin, codexLogin, geminiLogin],
             onChanged: { done.update { $0 += 1 } })
     }
 
@@ -161,10 +161,10 @@ struct ChangeAgentModelTests {
     @Test("a reviewer is not offered a Gemini login, and the sheet says why")
     func reviewerHidesGemini() {
         let builder = makeModel(owner())
-        #expect(builder.loginChoices.map(\.label) == ["Claude, Personal", "Codex, Team", "Gemini, Work"])
+        #expect(builder.credentialChoices.map(\.label) == ["Claude, Personal", "Codex, Team", "Gemini, Work"])
         #expect(!builder.geminiHiddenForReviewer)
         let reviewer = makeModel(owner(), seat: appSeat(role: .reviewer))
-        #expect(reviewer.loginChoices.map(\.label) == ["Claude, Personal", "Codex, Team"])
+        #expect(reviewer.credentialChoices.map(\.label) == ["Claude, Personal", "Codex, Team"])
         #expect(reviewer.geminiHiddenForReviewer)
     }
 
@@ -173,7 +173,7 @@ struct ChangeAgentModelTests {
     @Test("General can change to a Gemini login")
     func generalOffersGemini() {
         let model = makeModel(owner(), seat: appSeat(role: .general))
-        #expect(model.loginChoices.map(\.id).contains(geminiLogin.id))
+        #expect(model.credentialChoices.map(\.id).contains(geminiLogin.id))
         #expect(!model.geminiHiddenForReviewer)
     }
 
@@ -212,7 +212,7 @@ struct ChangeAgentModelTests {
     @Test("a new login is sent as its id; the agent's other fields stay out of the body")
     func newLogin() async {
         let owner = owner()
-        let other = ConnectAgentModel.LoginChoice(id: UUID(), provider: .claude, label: "Other Claude")
+        let other = ConnectAgentModel.CredentialChoice(id: UUID(), provider: .claude, label: "Other Claude")
         let sameProvider = makeModel(owner, logins: [claudeLogin, other])
         sameProvider.credentialID = other.id
         await sameProvider.save()
@@ -408,7 +408,7 @@ extension ChangeAgentModelTests {
         let owner = owner()
         let seat = Seat(id: UUID(), name: "Builder One", provider: .claude, role: .builder,
                         credentialID: Fixtures.loginID, permissions: SeatPermissions(work: false))
-        let model = ChangeAgentModel(api: owner, seat: seat, logins: [claudeLogin], holdsTask: true, onChanged: {})
+        let model = ChangeAgentModel(api: owner, seat: seat, credentials: [claudeLogin], holdsTask: true, onChanged: {})
         #expect(model.permissions == SeatPermissions(work: false))
         #expect(model.deliverNote == nil)
         model.permissions.deliver = false
@@ -458,7 +458,7 @@ extension ChangeAgentModelTests {
 
     @Test("Clearing has no action on a Prompt agent, a Native driver without effort or an unlisted model")
     func cannotClearUnavailableEffort() {
-        let grokLogin = ConnectAgentModel.LoginChoice(id: UUID(), provider: .grok, label: "Grok, Work")
+        let grokLogin = ConnectAgentModel.CredentialChoice(id: UUID(), provider: .grok, label: "Grok, Work")
         let seats = [
             Fixtures.seat(Fixtures.ownID, name: "Prompt", provider: .gemini, model: "gemini-4-neon", effort: "high"),
             appSeat(provider: .codex, credential: Fixtures.secondLoginID, model: "gpt-6.2-astra"),

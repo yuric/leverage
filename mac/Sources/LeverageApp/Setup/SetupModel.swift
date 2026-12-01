@@ -39,11 +39,19 @@ final class SetupModel {
         case done
     }
 
-    /// A login the owner added: "Claude, Personal".
-    struct Login: Identifiable, Equatable, Sendable {
+    /// A credential an agent can run on: a login, or a token once its
+    /// provider carries out work (FR-071). "Claude, Personal".
+    struct WorkCredential: Identifiable, Equatable, Sendable {
         let id: UUID
         let provider: Provider
         let label: String
+        /// A token's model, which its agent runs; nil for a login.
+        var tokenModel: String?
+
+        /// How it is offered: a token with its model (ADR 0024 item 7).
+        var offerLabel: String {
+            tokenModel.map { AgentsCopy.tokenChoice.filled(["account": label, "model": $0]) } ?? label
+        }
     }
 
     /// A connected agent.
@@ -64,8 +72,9 @@ final class SetupModel {
 
     /// What is true in the workspace.
     struct Facts: Equatable, Sendable {
-        /// Logins only, in the handoff order. An API token runs no agent.
-        var logins: [Login] = []
+        /// The credentials that run work, in the handoff order: the logins,
+        /// and a token only once its provider carries out work (FR-071).
+        var credentials: [WorkCredential] = []
         var agents: [Agent] = []
         /// A task has left Ideas and Backlog: it was sent to agents.
         var hasSentTask = false
@@ -79,12 +88,12 @@ final class SetupModel {
         /// The review rule ships on, so setup asks for two providers.
         static let providersNeeded = 2
 
-        var loginProviders: [Provider] { Self.distinct(logins.map(\.provider)) }
+        var credentialProviders: [Provider] { Self.distinct(credentials.map(\.provider)) }
         var agentProviders: [Provider] { Self.distinct(agents.map(\.provider)) }
 
         func isDone(_ step: Step) -> Bool {
             switch step {
-            case .logins: loginProviders.count >= Self.providersNeeded
+            case .logins: credentialProviders.count >= Self.providersNeeded
             case .agents: agentProviders.count >= Self.providersNeeded
             case .firstTask: hasSentTask
             case .done: doneTask != nil
@@ -96,14 +105,14 @@ final class SetupModel {
         /// The first step that is not done; nil when all four are.
         var current: Step? { Step.allCases.first { !isDone($0) } }
         /// Nothing has been set up: no login, no agent and no task.
-        var isEmpty: Bool { logins.isEmpty && agents.isEmpty && !hasAnyTask }
+        var isEmpty: Bool { credentials.isEmpty && agents.isEmpty && !hasAnyTask }
         /// Everything the assistant asks for is there.
         var assistantHasNothingLeft: Bool { isDone(.logins) && isDone(.agents) && isDone(.firstTask) }
         /// A name for a new agent on `login`: the login's own name, or the
         /// first of "{login} 2", "{login} 3" that no agent has and `taken`
         /// does not hold. The server lets two agents share a name, so the app
         /// keeps them apart.
-        func freeAgentName(for login: Login, besides taken: [String] = []) -> String {
+        func freeAgentName(for login: WorkCredential, besides taken: [String] = []) -> String {
             let used = Set(agents.map(\.name) + taken)
             if !used.contains(login.label) { return login.label }
             var copy = 2
@@ -112,8 +121,8 @@ final class SetupModel {
         }
 
         /// The first login no agent runs on, in the handoff order.
-        var nextLoginWithoutAgent: Login? {
-            logins.first { login in !agents.contains { $0.credentialID == login.id } }
+        var nextCredentialWithoutAgent: WorkCredential? {
+            credentials.first { login in !agents.contains { $0.credentialID == login.id } }
         }
 
         private static func distinct(_ providers: [Provider]) -> [Provider] {
@@ -125,10 +134,14 @@ final class SetupModel {
         init() {}
 
         /// The facts of one read of the Credentials list, the roster and the board.
-        init(credentials: [Credential], seats: [Seat], tasks: [TaskSummary]) {
-            logins = credentials.filter { ProviderTables.generated.runsWork($0.provider) }
+        init(credentials list: [Credential], seats: [Seat], tasks: [TaskSummary], tables: ProviderTables = .generated) {
+            credentials = list.filter { $0.runsWork(tables) }
                 .sorted { $0.position < $1.position }
-                .map { Login(id: $0.id, provider: $0.provider, label: ProviderNames.account($0)) }
+                .map {
+                    WorkCredential(
+                        id: $0.id, provider: $0.provider, label: ProviderNames.account($0),
+                        tokenModel: $0.kind == .apiToken ? $0.model : nil)
+                }
             agents = seats.filter { $0.removedAt == nil }
                 .map { Agent(id: $0.id, name: $0.name, provider: $0.provider, credentialID: $0.credentialID) }
             hasAnyTask = !tasks.isEmpty
@@ -160,8 +173,14 @@ final class SetupModel {
     /// The first read failed and the app was shown as it is.
     @ObservationIgnored private(set) var shownWithoutFacts = false
 
-    init(api: any OwnerAPI, store: any SetupProgressStoring, noteRead: @escaping @MainActor (Int) -> Void = { _ in }) {
+    @ObservationIgnored private let tables: ProviderTables
+
+    init(
+        api: any OwnerAPI, store: any SetupProgressStoring, noteRead: @escaping @MainActor (Int) -> Void = { _ in },
+        tables: ProviderTables = .generated
+    ) {
         self.api = api
+        self.tables = tables
         self.store = store
         self.noteRead = noteRead
     }
@@ -198,7 +217,7 @@ final class SetupModel {
             guard mine == generation else { return }
             facts = Facts(
                 credentials: credentials.credentials.map(\.credential), seats: seats.seats,
-                tasks: board.tasks.map(\.task))
+                tasks: board.tasks.map(\.task), tables: tables)
             // Only the first read seeds the events tail; later ones would rewind it.
             if presentation == .undecided { noteRead(min(credentials.asOfSeq, seats.asOfSeq, board.asOfSeq)) }
             decide()

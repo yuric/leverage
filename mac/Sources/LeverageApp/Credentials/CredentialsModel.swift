@@ -66,6 +66,8 @@ final class CredentialsModel {
     @ObservationIgnored private var verifyKeys: [UUID: IdempotencyKey] = [:]
     @ObservationIgnored private var signInKeys: [UUID: IdempotencyKey] = [:]
     @ObservationIgnored private var renameKeys: [UUID: (name: String, key: IdempotencyKey)] = [:]
+    @ObservationIgnored private var ceilingKeys: [UUID: (ceiling: String, key: IdempotencyKey)] = [:]
+    @ObservationIgnored private let tables: ProviderTables
     @ObservationIgnored private var removeKeys: [UUID: IdempotencyKey] = [:]
     @ObservationIgnored private var batchKeys: [Batch: IdempotencyKey] = [:]
     @ObservationIgnored private var subscription: EventFeed.Subscription?
@@ -74,9 +76,10 @@ final class CredentialsModel {
     init(
         api: any OwnerAPI, noteRead: @escaping @MainActor (Int) -> Void, now: @escaping () -> Date = Date.init,
         timing: FollowTiming = .normal, calendar: Calendar = .current, locale: Locale = .current,
-        helper: any HelperSupervising
+        helper: any HelperSupervising, tables: ProviderTables = .generated
     ) {
         self.api = api
+        self.tables = tables
         self.helper = helper
         self.noteRead = noteRead
         self.now = now
@@ -129,7 +132,9 @@ final class CredentialsModel {
             let list = try await api.credentials()
             guard mine == generation, !Task.isCancelled else { return }
             let at = now()
-            rows = list.credentials.map { CredentialRow($0, now: at, calendar: calendar, locale: locale) }
+            rows = list.credentials.map {
+                CredentialRow($0, now: at, calendar: calendar, locale: locale, tables: tables)
+            }
             for entry in list.credentials {
                 let id = entry.credential.id
                 if let failure = refreshFailures[id], let reading = entry.reading,
@@ -178,6 +183,45 @@ final class CredentialsModel {
             if CommandKey.wasAnswered(error) { renameKeys[id] = nil }
             return ShellCopy.sentence(for: error).text
         }
+    }
+
+    /// Change spend ceiling, on a token that carries out work: sends the
+    /// owner's amount, in US dollars, as `set_spend_ceiling` and reads again
+    /// (FR-077, ADR 0024 item 17). Returns the line to show, or nil when done.
+    func setCeiling(_ id: UUID, to draft: String) async -> String? {
+        guard let row = rows.first(where: { $0.id == id }), row.actions.contains(.changeCeiling),
+              !removing.contains(id) else {
+            return ShellCopy.transportNotFound.text
+        }
+        let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let amount = SpendingAmount.parse(typed, locale: locale), amount > 0 else {
+            return AddTokenCopy.ceilingInvalid.text
+        }
+        let ceiling = SpendingAmount.fieldText(amount, locale: Locale(identifier: "en_US_POSIX"))
+        let key: IdempotencyKey
+        if let previous = ceilingKeys[id], previous.ceiling == ceiling {
+            key = previous.key
+        } else {
+            key = IdempotencyKey()
+        }
+        ceilingKeys[id] = (ceiling, key)
+        do {
+            let outcome = try await api.setSpendCeiling(credentialID: id, ceiling: ceiling, key: key)
+            _ = try outcome.completedResult()
+            ceilingKeys[id] = nil
+            await load()
+            return nil
+        } catch is CancellationError {
+            return ShellCopy.somethingWentWrong.text
+        } catch {
+            if CommandKey.wasAnswered(error) { ceilingKeys[id] = nil }
+            return ShellCopy.sentence(for: error).text
+        }
+    }
+
+    /// The ceiling's field as the Change spend ceiling sheet opens it.
+    func ceilingFieldText(_ row: CredentialRow) -> String {
+        SpendingAmount.fieldText(row.ceiling, locale: locale)
     }
 
     func askToRemove(_ id: UUID) {
@@ -328,9 +372,7 @@ final class CredentialsModel {
 
     private func verificationFailure(_ request: HelperRequest, row: CredentialRow) -> String {
         guard row.kind == .apiToken else { return CredentialsCopy.failureLine(for: request, provider: row.provider) }
-        let failure = request.failedCheck?.failure
-        if failure == .rejected || failure == .notSignedIn { return CredentialsCopy.tokenStopped.text }
-        return AddTokenCopy.failureLine(for: failure, provider: row.providerName)
+        return AddTokenCopy.verifyFailureLine(for: request.failedCheck?.failure, provider: row.providerName)
     }
 
     /// Verify: asks the helper to run the checks again, follows the request,

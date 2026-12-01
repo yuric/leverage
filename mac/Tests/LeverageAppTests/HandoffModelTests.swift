@@ -119,6 +119,28 @@ struct HandoffModelTests {
         #expect(model.rows.filter { $0.id == thirdID }.map(\.state) == ["Not used for work yet"])
     }
 
+    @Test("a token whose provider runs work has a state and hands off like a login, and a credential hands off to the next one below that runs work (ADR 0024 item 19)")
+    func workingTokenHandsOff() async {
+        let tokenID = UUID()
+        let model = HandoffModel(
+            api: owner([
+                Fixtures.account(Fixtures.loginID, name: "Personal", position: 1),
+                Fixtures.token(thirdID, name: "Key", provider: .claudeApi, position: 2),
+                Fixtures.account(UUID(), name: "Other", provider: .openrouter, kind: .apiToken, position: 3),
+                Fixtures.token(tokenID, name: "Old", provider: .claudeApi, state: .signedOut, model: nil, position: 4),
+                Fixtures.account(Fixtures.secondLoginID, name: "Team", provider: .codex, position: 5),
+                Fixtures.token(UUID(), name: "Last", provider: .claudeApi, position: 6),
+            ]),
+            noteRead: { _ in }, now: { now }, calendar: Fixtures.utc, locale: Fixtures.usEnglish,
+            tables: .madeUp(tokensRunWork: [.claudeApi]))
+        await model.load()
+        #expect(model.rows.map(\.handsOff) == [
+            "Hands off to Claude API, Key", "Hands off to Codex, Team", "Not used for work yet",
+            "Not used for work yet", "Hands off to Claude API, Last", "Hands off to nobody",
+        ])
+        #expect(model.rows.map(\.state) == ["Ready", "Ready", "Not used for work yet", "Not used for work yet", "Ready", "Ready"])
+    }
+
     // MARK: states (HM-34)
 
     @Test("a row's state is Ready, Working, At its limit until a time, At its limit, or Signed out")

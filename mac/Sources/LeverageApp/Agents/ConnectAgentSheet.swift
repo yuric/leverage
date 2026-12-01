@@ -172,15 +172,15 @@ struct ConnectAgentForm: View {
 
     @ViewBuilder
     private var loginField: some View {
-        if model.logins.isEmpty {
+        if model.credentials.isEmpty {
             addLoginPrompt(AgentsCopy.geminiHidden.text)
         } else {
             FormField(
-                label: AgentsCopy.loginLabel.text,
+                label: model.credentialLabel,
                 hint: model.geminiHiddenForReviewer ? AgentsCopy.geminiHidden.text : nil
             ) {
-                Picker(AgentsCopy.loginLabel.text, selection: $model.credentialID) {
-                    ForEach(model.logins) { login in
+                Picker(model.credentialLabel, selection: $model.credentialID) {
+                    ForEach(model.credentials) { login in
                         Text(verbatim: login.label).tag(Optional(login.id))
                     }
                 }

@@ -154,8 +154,9 @@ final class RosterModel {
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let timing: FollowTiming
     @ObservationIgnored private let testedProviders: [Provider]
+    @ObservationIgnored private let tables: ProviderTables
     @ObservationIgnored private var seats: [UUID: Seat] = [:]
-    @ObservationIgnored private var logins: [ConnectAgentModel.LoginChoice] = []
+    @ObservationIgnored private var credentials: [ConnectAgentModel.CredentialChoice] = []
     @ObservationIgnored private var workingTaskHolders: Set<UUID> = []
     @ObservationIgnored private var keys: [Action: IdempotencyKey] = [:]
     @ObservationIgnored private var subscription: EventFeed.Subscription?
@@ -164,9 +165,11 @@ final class RosterModel {
     init(
         api: any OwnerAPI, noteRead: @escaping @MainActor (Int) -> Void,
         now: @escaping () -> Date = Date.init,
-        timing: FollowTiming = .normal, testedProviders: [Provider] = ContractLists.orchestratorTestedProviders
+        timing: FollowTiming = .normal, testedProviders: [Provider] = ContractLists.orchestratorTestedProviders,
+        tables: ProviderTables = .generated
     ) {
         self.api = api
+        self.tables = tables
         self.noteRead = noteRead
         self.now = now
         self.timing = timing
@@ -180,7 +183,7 @@ final class RosterModel {
 
     // MARK: reading
 
-    /// Reads the agents, and the logins and the board for what each row says
+    /// Reads the agents, and the credentials and the board for what each row says
     /// about them. The last two are a nicety: the roster shows without them.
     func load() async {
         generation += 1
@@ -191,15 +194,15 @@ final class RosterModel {
             var loginNames: [UUID: String] = [:]
             var accounts: [Credential] = []
             var doing: [UUID: String] = [:]
-            var loginChoices: [ConnectAgentModel.LoginChoice] = []
+            var credentialChoices: [ConnectAgentModel.CredentialChoice] = []
             var workingTaskHolders: Set<UUID> = []
             do {
                 let list = try await api.credentials()
                 loginNames = Dictionary(
                     list.credentials.map { ($0.credential.id, $0.credential.name) }, uniquingKeysWith: { first, _ in first })
                 accounts = list.credentials.map(\.credential)
-                loginChoices = list.credentials.filter { ProviderTables.generated.runsWork($0.credential.provider) }
-                    .sorted { $0.credential.position < $1.credential.position }.map(ConnectAgentModel.LoginChoice.init)
+                credentialChoices = list.credentials.filter { $0.credential.runsWork(tables) }
+                    .sorted { $0.credential.position < $1.credential.position }.map(ConnectAgentModel.CredentialChoice.init)
                 position = min(position, list.asOfSeq)
             } catch let error as TransportError where error.code == .unauthenticated {
                 throw error
@@ -223,11 +226,11 @@ final class RosterModel {
             let at = now()
             let present = seats.seats.filter { $0.removedAt == nil }
             self.seats = Dictionary(present.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            logins = loginChoices
+            credentials = credentialChoices
             self.workingTaskHolders = workingTaskHolders
             rows = present.map { seat in
                 // The row says it only for an agent that is on and running.
-                let waiting = AgentWait.account(for: seat, in: accounts, at: at).map(ProviderNames.account)
+                let waiting = AgentWait.account(for: seat, in: accounts, at: at, tables: tables).map(ProviderNames.account)
                 return RosterRow(
                     seat: seat, loginName: seat.credentialID.flatMap { loginNames[$0] }, doing: doing[seat.id],
                     waitingFor: waiting, now: at, testedProviders: testedProviders)
@@ -280,16 +283,16 @@ final class RosterModel {
         await run(.resume(id), working: .resuming)
     }
 
-    /// Change: opens the sheet with this agent's values and the logins it can
+    /// Change: opens the sheet with this agent's values and the credentials it can
     /// move to. A saved change closes it and reads the roster again.
     func beginChange(_ id: UUID) {
         guard let seat = seats[id], rows.contains(where: { $0.id == id }) else { return }
         changing = ChangeAgentModel(
-            api: api, seat: seat, logins: logins, holdsTask: workingTaskHolders.contains(id),
+            api: api, seat: seat, credentials: credentials, holdsTask: workingTaskHolders.contains(id),
             onChanged: { [weak self] in
                 self?.changing = nil
                 await self?.load()
-            })
+            }, tables: tables)
     }
 
     func cancelChange() { changing = nil }

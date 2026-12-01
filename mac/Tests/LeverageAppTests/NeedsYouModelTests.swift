@@ -55,6 +55,160 @@ struct NeedsYouModelTests {
         #expect(row?.buttons.map(\.action) == [.signInAgain])
     }
 
+    // MARK: Token stopped working (FR-065)
+
+    private nonisolated static let tokenID = UUID(uuidString: "c2c2c2c2-2222-4222-8222-c2c2c2c2c2c2")!
+
+    private func tokenOwner(_ items: [InboxItem]) -> FakeOwnerAPI {
+        var list = Fixtures.credentials()
+        list = CredentialsList(
+            credentials: list.credentials + [AgentFixtures.token(Self.tokenID, name: "Work", state: .signedOut, position: 2)],
+            asOfSeq: list.asOfSeq)
+        return Fixtures.owner(open: Locked(items), credentials: list)
+    }
+
+    private func tokenStopped(seq: Int, choices: [InboxChoice] = [.verify, .remove]) -> InboxItem {
+        Fixtures.item(.tokenStopped, seq: seq, credential: Self.tokenID, choices: choices)
+    }
+
+    private func tokenModel(_ owner: FakeOwnerAPI, runtime: FakeAppRuntime = FakeAppRuntime()) -> NeedsYouModel {
+        NeedsYouModel(
+            api: owner, noteRead: { _ in }, openTask: { _, _ in }, timing: .quick, locale: Locale(identifier: "en_US"),
+            helper: runtime.helper)
+    }
+
+    @Test("Token stopped working: the token named, the task, what to do, and two buttons, Verify and Remove, each labelled for VoiceOver (FR-065)")
+    func tokenStoppedWords() async throws {
+        #expect(NeedsYouWords.isShown(.tokenStopped))
+        let model = tokenModel(tokenOwner([tokenStopped(seq: 5)]))
+        await model.load()
+        let row = try #require(model.rows.first)
+        #expect(row.kind == .tokenStopped)
+        #expect(row.credentialID == Self.tokenID)
+        #expect(row.heading == "Claude API, Work stopped working")
+        #expect(row.body == "Fix the totals on the invoice page stopped because Claude API, Work no longer works. If you fixed it at Claude API, choose Verify and the task continues. If not, remove it.")
+        #expect(row.buttons.map(\.action) == [.verify, .remove])
+        #expect(row.buttons.map(\.label) == ["Verify", "Remove"])
+        #expect(row.buttons.map(\.accessibilityLabel) == ["Verify Claude API, Work", "Remove Claude API, Work"])
+        let text = ([row.heading, row.body] + row.buttons.map(\.label)).joined(separator: " ")
+        #expect(BannedTerms.found(in: text).isEmpty, "\(text)")
+        #expect(NeedsYouWords.settledHeading(kind: .tokenStopped) == "A token stopped working")
+    }
+
+    @Test("Token stopped working never offers Sign in again, even when the item lists it")
+    func tokenStoppedNeverSignsIn() async {
+        let model = tokenModel(tokenOwner([tokenStopped(seq: 5, choices: [.signInAgain, .verify])]))
+        await model.load()
+        #expect(model.rows.first?.buttons.map(\.action) == [.verify])
+        let signedOut = tokenModel(tokenOwner([Fixtures.item(.accountSignedOut, seq: 6, credential: Self.tokenID, choices: [.verify, .remove])]))
+        await signedOut.load()
+        #expect(signedOut.rows.first?.buttons.isEmpty == true)
+    }
+
+    @Test("Verify sends verify_credential for the token, follows the request and reads again; a failed check says so on the row")
+    func tokenVerify() async throws {
+        let owner = tokenOwner([tokenStopped(seq: 5)])
+        let request = Fixtures.requestID
+        let passes = Locked(false)
+        owner.script {
+            $0.verifyCredential = { _, key in AgentFixtures.plain(.verifyCredential, key: key, helperRequest: request) }
+            $0.helperRequest = { _, _, _ in
+                if passes.value {
+                    return AgentFixtures.request(
+                        request, kind: .verify, state: .finished, result: AgentFixtures.finished(), updated: 2,
+                        credential: Self.tokenID)
+                }
+                return AgentFixtures.request(
+                    request, kind: .verify, state: .failed,
+                    result: AgentFixtures.finished(.failed, failing: [HelperCheckResult(check: .tokenWorks, passed: false, failure: .rejected)]),
+                    updated: 2, credential: Self.tokenID)
+            }
+        }
+        let model = tokenModel(owner)
+        await model.load()
+        let id = try #require(model.rows.first?.id)
+        owner.forgetCalls()
+        await model.perform(.verify, on: id)
+        let sent = Fixtures.calls(owner, .verifyCredential)
+        #expect(sent.count == 1)
+        #expect(sent.first?.path["id"] == Self.tokenID.contractString)
+        #expect(model.failure(for: id) == "This token no longer works. Remove it and add it again.")
+        #expect(Fixtures.calls(owner, .listInbox).count == 1)
+        passes.value = true
+        await model.perform(.verify, on: id)
+        #expect(model.failure(for: id) == nil)
+        #expect(Fixtures.calls(owner, .signInAgain).isEmpty)
+    }
+
+    @Test("Remove asks first and sends nothing; after the owner confirms it removes the token and forgets it on this Mac")
+    func tokenRemove() async throws {
+        let open = Locked([tokenStopped(seq: 5)])
+        var list = Fixtures.credentials()
+        list = CredentialsList(
+            credentials: list.credentials + [AgentFixtures.token(Self.tokenID, name: "Work", state: .signedOut, position: 2)],
+            asOfSeq: list.asOfSeq)
+        let owner = Fixtures.owner(open: open, credentials: list)
+        owner.script {
+            $0.removeCredential = { _, key in
+                open.value = []
+                return AgentFixtures.plain(.removeCredential, key: key)
+            }
+        }
+        let runtime = FakeAppRuntime()
+        let model = tokenModel(owner, runtime: runtime)
+        await model.load()
+        let id = try #require(model.rows.first?.id)
+        await model.perform(.remove, on: id)
+        #expect(model.confirmingRemove == id)
+        #expect(Fixtures.calls(owner, .removeCredential).isEmpty)
+        #expect(model.removeQuestion(for: id) == "Remove Claude API, Work?")
+        model.dismissRemove()
+        #expect(model.confirmingRemove == nil)
+        await model.perform(.remove, on: id)
+        await model.confirmRemove()
+        let sent = Fixtures.calls(owner, .removeCredential)
+        #expect(sent.count == 1)
+        #expect(sent.first?.path["id"] == Self.tokenID.contractString)
+        let messages = runtime.fakeHelper.messages.value
+        let forgotTheToken = if messages.count == 1, case .forget(let forgotten) = messages[0] {
+            forgotten == Self.tokenID
+        } else {
+            false
+        }
+        #expect(forgotTheToken)
+        #expect(model.rows.isEmpty)
+    }
+
+    @Test("a refused Remove forgets nothing on this Mac and says why on the row")
+    func tokenRemoveRefused() async throws {
+        let owner = tokenOwner([tokenStopped(seq: 5)])
+        owner.script {
+            $0.removeCredential = { _, key in
+                .refused(Refusal(code: .credentialInUse, ruleID: nil, reason: nil), key: key.value, command: .removeCredential)
+            }
+        }
+        let runtime = FakeAppRuntime()
+        let model = tokenModel(owner, runtime: runtime)
+        await model.load()
+        let id = try #require(model.rows.first?.id)
+        await model.perform(.remove, on: id)
+        await model.confirmRemove()
+        #expect(runtime.fakeHelper.messages.value.isEmpty)
+        #expect(model.failure(for: id) == ShellCopy.refusalCredentialInUse.text)
+    }
+
+    @Test("the Token stopped working row draws, light and dark, and with Remove's question open")
+    func tokenStoppedDraws() async throws {
+        let model = tokenModel(tokenOwner([tokenStopped(seq: 5)]))
+        await model.load()
+        let row = try #require(model.rows.first)
+        for scheme in [ColorScheme.light, .dark] {
+            #expect(AgentFixtures.draws(NeedsYouRowView(row: row, model: model).environment(\.colorScheme, scheme), width: 520, height: 240))
+        }
+        await model.perform(.remove, on: row.id)
+        #expect(AgentFixtures.draws(NeedsYouRowView(row: row, model: model), width: 520, height: 240))
+    }
+
     @Test("Limit with no reset time: says what to do, and has no button")
     func limitWithNoResetTime() async {
         let model = makeModel(owner([Fixtures.limit(seq: 6)]))

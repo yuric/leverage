@@ -25,7 +25,7 @@ struct AssistantRig {
     ) async -> AssistantRig {
         let owner = Fixtures.owner(seats: seats, credentials: credentials, board: SetupFixtures.board(tasks))
         let store = FakeSetupProgressStore(stored: choice)
-        let setup = SetupModel(api: owner, store: store)
+        let setup = SetupModel(api: owner, store: store, tables: tables)
         await setup.load()
         let navigator = Navigator()
         navigator.show(.agents)
@@ -160,7 +160,7 @@ struct SetupAssistantModelTests {
         await rig.model.signIn()
         // The screen shows a finished attempt's checks in place of the tiles.
         #expect(rig.model.attempt?.step == .done)
-        #expect(rig.model.facts.logins.isEmpty)
+        #expect(rig.model.facts.credentials.isEmpty)
         #expect(!rig.model.canContinue)
     }
 
@@ -175,7 +175,7 @@ struct SetupAssistantModelTests {
         attempt?.name = "Personal"
         await rig.model.signIn()
         #expect(rig.model.attempt == nil)
-        #expect(rig.setup.facts.logins.map(\.label) == ["Claude, Personal"])
+        #expect(rig.setup.facts.credentials.map(\.label) == ["Claude, Personal"])
         #expect(!rig.model.showsTiles)
         #expect(rig.model.canContinue)
         guard case .object(let fields)? = Fixtures.calls(rig.owner, .addCredential).first?.body else {
@@ -241,7 +241,7 @@ struct SetupAssistantModelTests {
         rig.model.pick(.codex)
         rig.model.attempt?.name = "Team"
         await rig.model.signIn()
-        #expect(rig.setup.facts.logins.map(\.label) == ["Claude, Personal", "Codex, Team"])
+        #expect(rig.setup.facts.credentials.map(\.label) == ["Claude, Personal", "Codex, Team"])
         #expect(rig.model.canContinue)
         rig.model.next()
         #expect(rig.model.screen == .agents)
@@ -255,7 +255,7 @@ struct SetupAssistantModelTests {
         #expect(rig.model.showsOneSubscription)
         rig.model.continueWithOne()
         #expect(rig.model.screen == .agents)
-        #expect(rig.model.agentRows.map(\.login.label) == ["Claude, Personal"])
+        #expect(rig.model.agentRows.map(\.credential.label) == ["Claude, Personal"])
         #expect(rig.model.agentNote == .oneProvider)
     }
 

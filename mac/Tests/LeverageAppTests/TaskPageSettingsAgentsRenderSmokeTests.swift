@@ -86,7 +86,7 @@ struct TaskPageSettingsAgentsRenderSmokeTests {
 
         let change = ChangeAgentModel(
             api: owner, seat: AgentFixtures.seat(AgentFixtures.ownID, name: "Example agent", strengthRank: 2),
-            logins: [], onChanged: {})
+            credentials: [], onChanged: {})
         #expect(AgentFixtures.draws(ChangeAgentForm(model: change, cancel: {}), width: 580, height: 540))
         connect.finish()
     }

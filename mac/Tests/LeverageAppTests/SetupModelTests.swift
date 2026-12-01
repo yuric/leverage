@@ -75,10 +75,10 @@ struct SetupModelTests {
                 Fixtures.credential(Fixtures.secondLoginID, name: "Work", provider: .claude, position: 2),
             ], asOfSeq: 1)
         #expect(!facts(credentials: sameProvider).isDone(.logins))
-        #expect(facts(credentials: sameProvider).loginProviders == [.claude])
+        #expect(facts(credentials: sameProvider).credentialProviders == [.claude])
         #expect(!facts(credentials: SetupFixtures.oneLogin).isDone(.logins))
         #expect(facts(credentials: SetupFixtures.twoLogins).isDone(.logins))
-        #expect(facts(credentials: SetupFixtures.twoLogins).logins.map(\.label) == ["Claude, Personal", "Codex, Team"])
+        #expect(facts(credentials: SetupFixtures.twoLogins).credentials.map(\.label) == ["Claude, Personal", "Codex, Team"])
     }
 
     @Test("an API token is not a login an agent can run on")
@@ -86,7 +86,7 @@ struct SetupModelTests {
         let token = CredentialWithReading(credential: Credential(
             id: UUID(), kind: .apiToken, provider: .openrouter, name: "Spare", position: 2))
         let list = CredentialsList(credentials: SetupFixtures.oneLogin.credentials + [token], asOfSeq: 1)
-        #expect(facts(credentials: list).logins.count == 1)
+        #expect(facts(credentials: list).credentials.count == 1)
         #expect(!facts(credentials: list).isDone(.logins))
         #expect(!facts(credentials: list).isEmpty)
     }
@@ -102,13 +102,13 @@ struct SetupModelTests {
     }
 
     @Test("the next login without an agent is the first in the handoff order that no agent runs on")
-    func nextLoginWithoutAgent() {
+    func nextCredentialWithoutAgent() {
         let none = facts(credentials: SetupFixtures.twoLogins)
-        #expect(none.nextLoginWithoutAgent?.label == "Claude, Personal")
+        #expect(none.nextCredentialWithoutAgent?.label == "Claude, Personal")
         let one = facts(
             credentials: SetupFixtures.twoLogins, seats: SeatsList(seats: [SetupFixtures.twoAgents.seats[0]], asOfSeq: 1))
-        #expect(one.nextLoginWithoutAgent?.label == "Codex, Team")
-        #expect(facts(credentials: SetupFixtures.twoLogins, seats: SetupFixtures.twoAgents).nextLoginWithoutAgent == nil)
+        #expect(one.nextCredentialWithoutAgent?.label == "Codex, Team")
+        #expect(facts(credentials: SetupFixtures.twoLogins, seats: SetupFixtures.twoAgents).nextCredentialWithoutAgent == nil)
     }
 
     @Test("a task counts as sent once it has left Ideas and Backlog, and as done once it is Done")
@@ -153,7 +153,7 @@ struct SetupModelTests {
 
     @Test("a free agent name is the login's own, or the first copy no agent has and none is planned")
     func freeAgentName() {
-        let login = SetupModel.Login(id: Fixtures.loginID, provider: .claude, label: "Claude, Personal")
+        let login = SetupModel.WorkCredential(id: Fixtures.loginID, provider: .claude, label: "Claude, Personal")
         #expect(facts().freeAgentName(for: login) == "Claude, Personal")
         let taken = facts(seats: SeatsList(
             seats: [
@@ -284,11 +284,11 @@ struct SetupModelTests {
         let model = SetupModel(api: owner, store: store, noteRead: { feed.noteRead(asOfSeq: $0) })
         model.attach(to: feed)
         await model.load()
-        #expect(model.facts.logins.isEmpty)
+        #expect(model.facts.credentials.isEmpty)
 
         owner.script { $0.credentials = { SetupFixtures.oneLogin } }
         batches.update { $0.append(EventsPage(events: [ShellFixtures.event(seq: 12)], nextAfterSeq: 12)) }
-        #expect(await ShellFixtures.eventually { model.facts.logins.count == 1 })
+        #expect(await ShellFixtures.eventually { model.facts.credentials.count == 1 })
         model.detach()
         feed.stop()
     }

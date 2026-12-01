@@ -10,6 +10,11 @@ import Observation
 /// After a failed check, Retry sends Add with the same credential id and a
 /// new key (IN-24). An unanswered Add keeps its key. An accepted token Add
 /// keeps following its existing check.
+///
+/// A token whose provider has models in the catalog also carries the model
+/// it runs and its per-run spend ceiling (FR-077, FR-082, ADR 0024 items 7
+/// and 17). Both go in the Add request, which is what starts the token's
+/// check, so the owner sets them in step 2 beside the token.
 @MainActor
 @Observable
 final class AddCredentialModel {
@@ -38,6 +43,12 @@ final class AddCredentialModel {
         var id: HelperCheck { check }
     }
 
+    /// One model a token can run, with its price per million input and output tokens.
+    struct TokenModelChoice: Identifiable, Equatable, Sendable {
+        let id: String
+        let label: String
+    }
+
     /// The question a missing tool asks, or the plain sentence when Leverage cannot install it.
     struct InstallAsk: Equatable, Sendable {
         let text: String
@@ -55,6 +66,13 @@ final class AddCredentialModel {
         didSet { if name != oldValue { nameLine = nil } }
     }
     private(set) var nameLine: String?
+    /// The token's provider's priced models that support tools; empty for a
+    /// login, or for a provider the catalog lists none for.
+    private(set) var tokenModels: [TokenModelChoice] = []
+    /// The model the token runs, one of `tokenModels`.
+    var tokenModel = ""
+    /// The per-run spend ceiling as typed, in US dollars.
+    var ceiling = ""
     private(set) var checks: [CheckLine] = []
     private(set) var signInNote: String?
     private(set) var installAsk: InstallAsk?
@@ -78,13 +96,24 @@ final class AddCredentialModel {
     @ObservationIgnored private var installTask: Task<Void, Never>?
 
     @ObservationIgnored private let tables: ProviderTables
+    @ObservationIgnored private let locale: Locale
+    @ObservationIgnored private let catalogModels: @Sendable (Provider) -> [CatalogTokenModel]
+
+    /// The ceiling Add offers (ADR 0024 item 17).
+    static let offeredCeiling: Decimal = 2
 
     init(
         api: any OwnerAPI, credentialID: UUID = UUID(), onAdded: @escaping @MainActor () -> Void,
-        timing: FollowTiming = .normal, helper: any HelperSupervising, tables: ProviderTables = .generated
+        timing: FollowTiming = .normal, helper: any HelperSupervising, tables: ProviderTables = .generated,
+        locale: Locale = .current,
+        tokenModels: @escaping @Sendable (Provider) -> [CatalogTokenModel] = {
+            ModelCatalog.tokenEntry(for: $0)?.models ?? []
+        }
     ) {
         self.api = api
         self.tables = tables
+        self.locale = locale
+        self.catalogModels = tokenModels
         self.helper = helper
         self.credentialID = credentialID
         self.onAdded = onAdded
@@ -124,7 +153,50 @@ final class AddCredentialModel {
         selection = selected
         failure = nil
         resetChecks()
+        offerTokenModels()
         step = .nameIt
+    }
+
+    /// The models a seat may run on the picked token: priced in the catalog
+    /// and able to use tools (ADR 0024 item 14). The first is picked, and
+    /// $2.00 is offered as the ceiling.
+    private func offerTokenModels() {
+        guard let selection, selection.kind == .apiToken else {
+            tokenModels = []
+            tokenModel = ""
+            return
+        }
+        let price = { (amount: Decimal) in amount.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))) }
+        tokenModels = catalogModels(selection.provider).filter(\.supportsTools).map { model in
+            TokenModelChoice(id: model.id, label: AddTokenCopy.modelPrice.filled([
+                "model": model.id, "input": price(model.price.rates.input), "output": price(model.price.rates.output),
+            ]))
+        }
+        tokenModel = tokenModels.first?.id ?? ""
+        ceiling = SpendingAmount.fieldText(Self.offeredCeiling, locale: locale)
+    }
+
+    /// Whether step 2 asks for the token's model and ceiling.
+    var offersTokenModel: Bool { isToken && !tokenModels.isEmpty }
+
+    private var enteredCeiling: Decimal? {
+        let typed = ceiling.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let amount = SpendingAmount.parse(typed, locale: locale), amount > 0 else { return nil }
+        return amount
+    }
+
+    /// The line under the ceiling while it is not an amount more than 0.
+    var ceilingLine: String? {
+        offersTokenModel && enteredCeiling == nil ? AddTokenCopy.ceilingInvalid.text : nil
+    }
+
+    /// The ceiling as the request carries it: a decimal string with two places.
+    private var ceilingValue: String? {
+        enteredCeiling.map { SpendingAmount.fieldText($0, locale: Locale(identifier: "en_US_POSIX")) }
+    }
+
+    private var tokenSettingsAreValid: Bool {
+        !offersTokenModel || (tokenModels.contains { $0.id == tokenModel } && enteredCeiling != nil)
     }
 
     func back() {
@@ -146,7 +218,7 @@ final class AddCredentialModel {
     }
 
     var canAddToken: Bool {
-        isToken && !trimmedName.isEmpty && !trimmedToken.isEmpty && canStartChecks
+        isToken && !trimmedName.isEmpty && !trimmedToken.isEmpty && tokenSettingsAreValid && canStartChecks
     }
 
     /// A failed try is showing, and nothing is running.
@@ -203,7 +275,8 @@ final class AddCredentialModel {
         }
         let request = AddCredentialRequest(
             credentialID: credentialID, kind: .apiToken, provider: provider, name: trimmedName,
-            maskedLabel: MaskedLabel.forToken(trimmedToken))
+            maskedLabel: MaskedLabel.forToken(trimmedToken), model: offersTokenModel ? tokenModel : nil,
+            runSpendCeiling: offersTokenModel ? ceilingValue : nil)
         await startChecks(request)
     }
 
