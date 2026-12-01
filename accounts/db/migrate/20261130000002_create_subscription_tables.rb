@@ -6,8 +6,9 @@ class CreateSubscriptionTables < ActiveRecord::Migration[8.1]
 
   def change
     # The binding of a hosted account to its Stripe Customer, per Stripe
-    # environment. No cascade: what happens to the Customer when an account is
-    # deleted is open in ADR 0023, so deleting a bound account is refused.
+    # environment. No cascade: account deletion removes these rows itself,
+    # after checking that Stripe no longer bills (ADR 0023), and any other
+    # delete of a bound account is refused.
     create_table :stripe_customers do |t|
       t.references :user, type: :uuid, null: false, foreign_key: true, index: false
       t.boolean :livemode, null: false

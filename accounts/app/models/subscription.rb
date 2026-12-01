@@ -33,6 +33,18 @@ class Subscription < ApplicationRecord
     payment_due_by.present?
   end
 
+  # Whether Stripe would still charge this subscription: it has not ended
+  # and either a payment is due or another period follows. One set to end
+  # at or before its period's end takes no further payment, so deleting the
+  # account forfeits only the rest of the paid period (owner, 2026-11-30).
+  def still_billed?
+    return false unless ongoing?
+    return true if payment_due? || %w[past_due unpaid].include?(status)
+
+    ends_with_period = cancel_at_period_end || (cancel_at && current_period_end && cancel_at <= current_period_end)
+    !ends_with_period
+  end
+
   def clear_payment_due
     assign_attributes(failed_invoice_id: nil, failed_amount_cents: nil, failed_currency: nil,
       first_failed_at: nil, payment_due_by: nil)
