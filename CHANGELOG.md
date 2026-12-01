@@ -16,6 +16,8 @@ once it makes its first release.
   events, including a failed payment due 14 days after the first failed
   attempt. It stays off until its Stripe keys and Prices are set.
 
+- The Mac download uses one permanent URL across the website, GitHub README and app. Beta releases are verified on CAIO before promotion.
+
 - All 32 Imaginarium prompts have individual cover images. The gallery
   reads prompts, descriptions and artwork from the local database, so
   catalog revisions can be published without rebuilding the Mac app.

@@ -92,60 +92,79 @@ Xcode and a Developer ID Application identity. Set
 private rehearsal build, run `scripts/build_mac_release.sh --local-candidate`.
 Its filename identifies it as unnotarized.
 
-For public releases, use **Stage signed Mac installer** from `main`.
-Register a dedicated Apple Silicon runner with Xcode, Docker and GitHub CLI
-under the `leverage-release` label. Restrict the `leverage-mac-release`
-environment to protected `main` with release-owner approval. Set its
-`LEVERAGE_SIGNING_IDENTITY` variable and these environment secrets:
-
-- `LEVERAGE_CERT_P12_BASE64` and `LEVERAGE_CERT_PASSWORD` for the Developer ID identity.
-- `LEVERAGE_NOTARY_APPLE_ID`, `LEVERAGE_NOTARY_TEAM_ID` and `LEVERAGE_NOTARY_PASSWORD` for Apple notarization.
-
-Use a dedicated runner without untrusted jobs. The job imports credentials
-into a temporary Keychain, signs the installer and deletes the Keychain.
-It stages the DMG and checksum in a GitHub draft release. The tag must
-match the application version and checked-out main commit. If a draft
-already exists after an interruption, inspect its assets before retrying.
-Never replace previously rehearsed bytes under the same tag.
-
-The [release requirements](first-public-release.md) specify the draft
-rehearsal, identity checks and order for enabling public entry points.
-Upload the exact approved bytes as `Leverage-macOS-arm64.dmg`. After
-promoting Latest, run the following with the tag and SHA-256 recorded
-during the rehearsal. The command checks the file anonymously and fails
-if the public data or asset identity differs.
+From the trusted Apple Silicon build Mac, run the full beta release:
 
 ```sh
-scripts/verify_public_mac_download.sh "$release_tag" "$rehearsed_sha256"
+scripts/deploy_mac_beta.py
 ```
+
+The command selects checked `main`, allocates the next
+`v<version>-beta.<number>` tag, and stages a single immutable release.
+The operator stores the in-flight source, tag, build UUID and checksum in
+its private release directory. A retry resumes that release even if
+another change has merged. The source must still belong to checked main. Run from a checkout
+of this repository with GitHub CLI authenticated for releases and AWS
+CLI profile `bot-profile` configured for the production account.
+
+The build Mac reads the identity name from the GitHub environment variable
+`LEVERAGE_SIGNING_IDENTITY` and signs locally with its unlocked Keychain.
+Configure `LEVERAGE_NOTARY_APPLE_ID`, `LEVERAGE_NOTARY_TEAM_ID` and
+`LEVERAGE_NOTARY_PASSWORD` once as environment secrets. The protected
+`leverage-mac-release` environment supplies the Apple notarization
+credentials to an ephemeral GitHub-hosted macOS job. The job staples the
+ticket and stores the signed DMG, final checksum and build metadata in a
+GitHub draft. Rotate expired or revoked credentials in the release
+environment. Routine deployments reuse the stored authorization. Use the
+trusted build Mac only for reviewed, checked main code when signing.
+GitHub uses its existing website deployment role to refresh the two
+CloudFront paths when the local AWS identity lacks invalidation access.
+
+The operator command records a candidate, installs the exact disk image on
+the designated physical test Mac, and checks Gatekeeper and first launch.
+For the installer beta, first launch must reach the hosted sign-in screen.
+Public signup has separate [acceptance criteria](first-public-release.md).
+Keep [CAIO available for the release rehearsal](mac-release-rehearsal.md). Run the same command after
+resolving a failed prerequisite.
 
 ### Release status and rollback
 
-Each signed bundle and its API image share a fresh build UUID. The packaging
-job prints `LeverageBuildID` beside the disk image checksum. To read the
-identifier from the mounted installer, run:
+The production channel owns the download at `/download/mac` and the
+[build manifest](https://ageoflever.com/.well-known/leverage-releases.json).
+The marketing deploy preserves both objects. A draft candidate gets a
+build UUID and sequence before its first launch. The release command
+publishes the rehearsed GitHub asset, verifies its SHA-256 anonymously,
+and promotes it. CAIO downloads the GitHub asset and the apex and www
+URLs and checks that their bytes match the tested DMG. The public
+release record includes its source commit and build identifier.
+
+To withdraw a release or select a previously approved compatible build,
+use the same production profile and the release channel tool:
 
 ```sh
-plutil -extract LeverageBuildID raw -o - /Volumes/Leverage/Leverage.app/Contents/Info.plist
+scripts/mac_release_channel.py withdraw --build-id "$withdrawn_build" --replacement "$approved_build"
 ```
 
-Publish the reviewed `marketing-page/.well-known/leverage-releases.json` through
-the normal site workflow. Verify the response at
-<https://ageoflever.com/.well-known/leverage-releases.json> before rehearsal.
-Each change increments `revision`. Keep `format` at 1. An empty `builds` list
-allows no installation. For each staged artifact, append its lowercase UUID as
-`id`, its display `version`, a new increasing integer `sequence`, and
-`status` set to `candidate`. A candidate may run a private rehearsal.
+Inspect an interrupted switch with `scripts/mac_release_channel.py pending`.
+To reject a build during promotion, run `scripts/mac_release_channel.py
+abort --build-id "$withdrawn_build"` on the original release Mac. The
+channel restores its previous S3 object version. Back up the release
+directory, including the random `channel-operator` identifier. Retire
+the original writer before restoring that identifier to another Mac.
+After a deliberate abort, archive the matching `in-flight.json` with
+the receipts and start the next deployment from a corrected commit.
 
-After verifying the public signed asset, mark the same identifier `approved`
-and set its `tag` to the immutable release tag, for example `v0.1.0-beta.1`.
-Set `latest_approved` to the UUID of the designated replacement. The app
-constructs the download URL for the fixed `Leverage-macOS-arm64.dmg` asset
-in the `yuric/leverage` repository. A beta link always names its tag.
-For a withdrawal, retain the row and set its status to `withdrawn`. Select
-a verified compatible replacement or set `latest_approved` to null. Raise
-`minimum_safe_sequence` only to retire all earlier builds. Preserve all UUIDs,
-tags, sequences and withdrawals across revisions and rollbacks.
+Omit `--replacement` when withdrawing the current build with no safe
+alternative. The permanent link then serves availability information.
+Preserve build IDs, withdrawals, sequences and release history. Verify
+the anonymous download on both hostnames after rollback.
+
+The production bucket has S3 versioning enabled. When rolling back the
+website itself, publish the earlier static files with the current deploy
+script so it preserves both release keys. If a legacy sync overwrites a
+key or adds a delete marker, inspect the S3 versions for both keys and
+restore the matching last approved catalog and DMG by version ID. Check
+the build ID and SHA-256 against the CAIO receipts, then refresh and
+verify both HTTPS hosts before resuming promotions.
 
 A first installation needs an online entry for its exact build. During a
 temporary outage an installation can use its cached positive status only within
