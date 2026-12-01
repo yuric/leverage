@@ -1200,6 +1200,8 @@ public enum RuleEffect: String, Codable, CaseIterable, Sendable {
     case projectPaused = "project_paused"
     case taskHeld = "task_held"
     case reclaimedTaskWaiting = "reclaimed_task_waiting"
+    case claimRenewed = "claim_renewed"
+    case leaseLengthSelected = "lease_length_selected"
     case approved
     case stopped
     case passedToOwner = "passed_to_owner"

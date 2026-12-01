@@ -30,6 +30,12 @@ class OpenapiTest < Minitest::Test
   def doc = Leverage::Contract.openapi
   def schemas = doc.fetch("components").fetch("schemas")
 
+  def test_task_rule_checks_support_all_policy_effects
+    expected = Leverage::Contract.registry.fetch("policy_effects").values.flatten.uniq.sort
+    actual = schemas.fetch("TaskRuleCheck").fetch("properties").fetch("effect").fetch("enum")
+    assert_equal expected, actual.compact.sort
+  end
+
   def operations
     doc.fetch("paths").flat_map do |path, item|
       item.select { |method, _| HTTP_METHODS.include?(method) }.map { |method, op| [ path, method, op ] }

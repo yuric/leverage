@@ -66,9 +66,10 @@ module Leverage
       open_items(ctx.workspace.id).where(about_id: causes.keys).order(:opened_at, :id).each do |item|
         cause = causes.fetch(item.about_id)
         task = Task.find(item.about_id)
-        actor_kind, actor_id = ctx.actor
+        actor_kind, actor_id = cause.actor_kind, cause.actor_id
         item.update!(state: "resolved", resolved_by_kind: actor_kind, resolved_by_id: actor_id, resolved_at: ctx.at)
-        ctx.emit("inbox.resolved", task: task, subject: item, cause_id: cause.id, payload: { choice: nil })
+        ctx.emit("inbox.resolved", task: task, subject: item, actor_kind: actor_kind, actor_id: actor_id, command_id: cause.command_id,
+          cause_id: cause.id, payload: { choice: nil })
       end
     end
 

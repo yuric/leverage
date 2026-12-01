@@ -40,10 +40,38 @@ class ReclaimWaitTest < ActiveSupport::TestCase
     assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: @setup_seq)
   end
 
+  test "a pending claim closes the reminder as its requester when the owner disables the last gate" do
+    enable_rule
+    task, expiry = reclaim
+    sweep(expiry.effective_at + 1800)
+    gate = model_rule(hook: "task.before_claim")
+    with_time(expiry.effective_at + 1900) do
+      assert_equal :pending, seat_command(@builder, "claim").outcome
+      assert_completed(owner_command("disable_rule", { "id" => gate.id }))
+    end
+    assert_equal "working", task.reload.state
+    claimed = event("task.claimed", task)
+    closed = event("inbox.resolved", task)
+    assert_equal [ claimed.actor_kind, @builder.id, claimed.command_id, claimed.id ],
+      [ closed.actor_kind, closed.actor_id, closed.command_id, closed.cause_id ]
+    assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: @setup_seq)
+  end
+
   test "while the rule is off, a reclaimed task never opens an item" do
     _task, expiry = reclaim
     sweep(expiry.effective_at + 3600)
     assert_empty items
+  end
+
+  test "a late reminder follows the latest task event even if it became due earlier" do
+    task, expiry = reclaim
+    with_time(expiry.effective_at + 2400) do
+      assert_completed(owner_command("add_comment", { "id" => task.id, "text" => "Checking progress." }))
+      enable_rule
+    end
+    sweep(expiry.effective_at + 2500)
+    assert_equal event("comment.added", task).effective_at, event("inbox.opened", task).effective_at
+    assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: @setup_seq)
   end
 
   test "ordinary releases never open an item" do

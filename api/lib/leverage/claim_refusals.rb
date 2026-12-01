@@ -27,15 +27,18 @@ module Leverage
       end
       items = items.index_by(&:about_id)
       rule = EXCLUSION.blocking(ctx.workspace.id)
-      ready = scope.where(state: "ready", holder_seat_id: nil).where(id: released_tasks(ctx.workspace.id)) if rule
+      ready = scope.where(state: "ready", holder_seat_id: nil).where(id: EXCLUSION.active_releases(ctx.workspace.id).select(:task_id)) if rule
       tasks = scope.where(id: items.keys)
       tasks = tasks.or(scope.where(id: ready.select(:id))) if ready
       seats = builders(ctx.workspace.id) if rule
-      tasks.each { |task| reconcile(ctx, task, rule, seats, items[task.id], changes[task.id]) }
+      excluded_tasks = Hash.new do |cache, seat_id|
+        cache[seat_id] = Gating.claimable_filter(seat_id: seat_id, kind: :task).excluded_task_ids.to_set
+      end
+      tasks.each { |task| reconcile(ctx, task, rule, seats, items[task.id], changes[task.id], excluded_tasks) }
     end
 
-    def reconcile(ctx, task, rule, seats, item, cause)
-      wanted = rule && task.state == "ready" && Rules::Scope.covers?(rule.version, task) && refused?(task, seats, ctx.at)
+    def reconcile(ctx, task, rule, seats, item, cause, excluded_tasks)
+      wanted = rule && task.state == "ready" && Rules::Scope.covers?(rule.version, task) && refused?(task, seats, ctx.at, excluded_tasks)
       if wanted && !item
         item = InboxItem.create!(workspace_id: task.workspace_id, kind: ITEM, about_kind: "task", about_id: task.id,
           facts: { "rule_id" => rule.rule.id, "rule_check_id" => nil }, opened_at: ctx.at, choices: CHOICES)
@@ -52,14 +55,14 @@ module Leverage
       end
     end
 
-    def refused?(task, seats, at)
+    def refused?(task, seats, at, excluded_tasks)
       releases = EXCLUSION.releases(task)
       return false if releases.empty?
 
       standing = seats.select { |seat| Eligibility.claim_standing?(seat, task) }
       standing.any? { |seat| releases.key?(seat.id) } && standing.none? do |seat|
         !releases.key?(seat.id) && connected?(seat, task, at) &&
-          !Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids.include?(task.id)
+          !excluded_tasks[seat.id].include?(task.id)
       end
     end
 
@@ -70,16 +73,11 @@ module Leverage
       (recent || seat.run_state == "running") && Candidates.first_available(seat, task, at).present?
     end
 
-    def released_tasks(workspace_id)
-      Event.where(workspace_id: workspace_id, type: "task.released", actor_kind: "seat")
-        .where("payload->>'reason' = 'unable_to_continue'").select(:task_id)
-    end
-
     def builders(workspace_id)
       Seat.where(workspace_id: workspace_id, enabled: true, paused: false, removed_at: nil,
         role: Roles.roles_acting_as("builder"))
     end
 
-    private_class_method :reconcile, :refused?, :connected?, :released_tasks, :builders
+    private_class_method :reconcile, :refused?, :connected?, :builders
   end
 end

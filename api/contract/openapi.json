@@ -15850,6 +15850,8 @@
               "project_paused",
               "task_held",
               "reclaimed_task_waiting",
+              "claim_renewed",
+              "lease_length_selected",
               "approved",
               "stopped",
               "passed_to_owner",

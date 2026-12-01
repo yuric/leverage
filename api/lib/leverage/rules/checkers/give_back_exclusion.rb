@@ -6,7 +6,6 @@ module Leverage
       module GiveBackExclusion
         KEY = "give_back_exclusion".freeze
         OWNER_RESETS = %w[task.contract_changed task.ready task.promoted task.returned_for_rework question.answered].freeze
-        HISTORY = [ *OWNER_RESETS, "task.submitted", "task.released", "review.released" ].freeze
 
         module_function
 
@@ -15,31 +14,29 @@ module Leverage
         end
 
         def releases(task, review_id: nil, before: nil)
-          by_seat = {}
-          history = Event.where(workspace_id: task.workspace_id, task_id: task.id, type: HISTORY).order(:seq)
-          history = history.where("seq < ?", before) if before
-          history.each do |event|
-            if reset?(event)
-              by_seat.clear
-            elsif event.actor_kind == "seat" && released?(event, review_id)
-              by_seat[event.actor_id] = event.id
-            end
-          end
-          by_seat
+          active_releases(task.workspace_id, review_id: review_id, before: before)
+            .where(task_id: task.id).order(:seq).pluck(:actor_id, :id).to_h
         end
 
-        def reset?(event)
-          return event.payload["work_reference_changed"] if event.type == "task.submitted"
-
-          event.actor_kind == "owner" && OWNER_RESETS.include?(event.type)
-        end
-
-        def released?(event, review_id)
-          if review_id
-            event.type == "review.released" && event.subject_id == review_id && event.cause_id.nil?
+        # A release stops excluding its seat when the owner changes the task
+        # or the builder submits a new work reference. Historical audits must
+        # see only resets that had occurred by the event they are checking.
+        def active_releases(workspace_id, review_id: nil, before: nil)
+          releases = Event.where(workspace_id: workspace_id, actor_kind: "seat")
+          releases = if review_id
+            releases.where(type: "review.released", subject_id: review_id, cause_id: nil)
           else
-            event.type == "task.released" && event.payload["reason"] == "unable_to_continue"
+            releases.where(type: "task.released").where("payload->>'reason' = 'unable_to_continue'")
           end
+          resets = Event.from("events AS resets").select("1")
+            .where("resets.workspace_id = events.workspace_id AND resets.task_id = events.task_id AND resets.seq > events.seq")
+            .where("(resets.actor_kind = 'owner' AND resets.type IN (?)) OR " \
+                   "(resets.type = 'task.submitted' AND resets.payload->>'work_reference_changed' = 'true')", OWNER_RESETS)
+          if before
+            releases = releases.where("events.seq < ?", before)
+            resets = resets.where("resets.seq < ?", before)
+          end
+          releases.where.not(resets.arel.exists)
         end
 
         def call(version:, request:, task:)
