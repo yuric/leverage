@@ -50,7 +50,7 @@ is its own pull request, after the open decision is settled.
 | --- | --- |
 | Provider name, kind, group | `api/contract/registry.json` |
 | Display name, carries out work, single login, a token's API (base address, token header, validity request, reader kind, allowed response headers) | `api/contract/providers/<provider>.json` |
-| Runtime, accepted logins and wire families, can review, can act, can run commands, the tool (program, version, account folder variable, status check, sign-in, installer, extra environment) | `api/contract/harnesses/<harness>.json` |
+| Runtime, accepted logins and wire families, can review, can act, can run commands, the tool (program, version, account folder variable, status check, sign-in, installer, extra environment, extra search folders) | `api/contract/harnesses/<harness>.json` |
 | Models, efforts, default model, whether the driver passes an effort | `api/contract/models.json` |
 | Usage figures and tested tool versions | `api/contract/readers.json` |
 | Field names, closed values, the base-address host allow-list | `api/contract/meta/providers.schema.json`, `harnesses.schema.json` |
@@ -165,7 +165,11 @@ schemas' wire family lists, its adapter and stand-in, and a recipe here.
    logins it `accepts`, `can_review`, `can_act`, `can_run_commands` and
    the `tool` block, each with its source. A harness today runs a login,
    so it comes with a login provider (next recipe) or replaces an
-   existing provider's harness.
+   existing provider's harness. `tool.extra_search_folders` lists the
+   folders, relative to the home folder and with no `.` or `..` part,
+   where only this tool is looked for and which only its `PATH` holds,
+   after the folders every tool shares; `[]` when the shared ones are
+   enough. Never add a folder there for another harness's tool.
 2. Regenerate; the generated `Harness` enum gains the case.
 3. Until the translation file exists: a `ProviderShape` in
    `mac/Sources/LeverageRunner/<Name>Driver.swift` and its case in

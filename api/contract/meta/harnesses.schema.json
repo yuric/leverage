@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "harnesses/<id>.json",
-  "description": "A harness descriptor (ADR 0022, PRD FR-059): what carries out the work on a credential. Its runtime is cli_tool, a provider's own command-line tool that the runner starts, or leverage_loop, a loop Leverage runs over a provider's API (not built). It names the logins and the token wire families it accepts, what work it can do, and for cli_tool the tool: its program, version arguments, account folder variable, sign-in status check, sign-in command, installer and extra environment. Each fact cites its source under sources. providers_contract_test.rb checks the files against the registry and the provider files; scripts/generate_swift_contract.py refuses an unknown schema_version.",
+  "description": "A harness descriptor (ADR 0022, PRD FR-059): what carries out the work on a credential. Its runtime is cli_tool, a provider's own command-line tool that the runner starts, or leverage_loop, a loop Leverage runs over a provider's API (not built). It names the logins and the token wire families it accepts, what work it can do, and for cli_tool the tool: its program, version arguments, account folder variable, sign-in status check, sign-in command, installer, extra environment and extra search folders. Each fact cites its source under sources. providers_contract_test.rb checks the files against the registry and the provider files; scripts/generate_swift_contract.py refuses an unknown schema_version.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "harness", "display_name", "runtime", "accepts", "can_review", "can_act", "can_run_commands", "sources"],
@@ -26,7 +26,7 @@
       "description": "A cli_tool harness's tool. Absent for leverage_loop.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "version_arguments", "account_folder_variable", "status", "sign_in", "installer", "environment"],
+      "required": ["name", "version_arguments", "account_folder_variable", "status", "sign_in", "installer", "environment", "extra_search_folders"],
       "properties": {
         "name": {"description": "The tool's program.", "type": "string", "pattern": "^[a-z][a-z0-9_-]*$"},
         "version_arguments": {"$ref": "#/$defs/arguments"},
@@ -63,7 +63,8 @@
             {"type": "null"}
           ]
         },
-        "environment": {"description": "The variables the tool gets besides the base environment and its account folder variable, each without a secret.", "type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/variable"}}
+        "environment": {"description": "The variables the tool gets besides the base environment and its account folder variable, each without a secret.", "type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/variable"}},
+        "extra_search_folders": {"description": "Folders under the home folder where this tool alone is looked for and which only its PATH holds, after the folders every tool shares (ADR 0022). Each is relative to the home folder, with no . or .. part.", "type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/home_folder"}}
       }
     },
     "sources": {
@@ -77,6 +78,7 @@
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"},
     "arguments": {"type": "array", "items": {"type": "string", "minLength": 1}},
     "variable": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
+    "home_folder": {"description": "A folder relative to the home folder: names joined by /, none of them . or ..", "type": "string", "pattern": "^(?!(.*/)?\\.\\.?(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"},
     "knowledge": {"enum": ["yes", "no", "unknown"]},
     "https": {"type": "string", "pattern": "^https://[a-z0-9.-]+(/\\S*)?$"},
     "hosts": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9.-]+$"}},

@@ -1267,7 +1267,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: false,
                 canAct: true,
                 canRunCommands: true,
-                tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced(nil, .help), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe)))
+                tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced(nil, .help), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd)))
         case .claudeCode: return HarnessDescriptor(
                 harness: .claudeCode,
                 displayName: "Claude Code",
@@ -1277,7 +1277,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: true,
                 canAct: true,
                 canRunCommands: true,
-                tool: HarnessTool(name: "claude", accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe), signIn: Evidenced(SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!, allowedHosts: ["claude.ai"]), .documented), environment: Evidenced(["USER"], .probe)))
+                tool: HarnessTool(name: "claude", accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe), signIn: Evidenced(SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!, allowedHosts: ["claude.ai"]), .documented), environment: Evidenced(["USER"], .probe), extraSearchFolders: Evidenced([], .prd)))
         case .codex: return HarnessDescriptor(
                 harness: .codex,
                 displayName: "Codex",
@@ -1287,7 +1287,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: true,
                 canAct: true,
                 canRunCommands: true,
-                tool: HarnessTool(name: "codex", accountFolderVariable: Evidenced("CODEX_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["login", "status"], reading: .signedOutText("Not logged in")), .probe), signIn: Evidenced(SignIn(arguments: ["login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!, allowedHosts: ["chatgpt.com"]), .documented), environment: Evidenced([], .probe)))
+                tool: HarnessTool(name: "codex", accountFolderVariable: Evidenced("CODEX_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["login", "status"], reading: .signedOutText("Not logged in")), .probe), signIn: Evidenced(SignIn(arguments: ["login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!, allowedHosts: ["chatgpt.com"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd)))
         case .grok: return HarnessDescriptor(
                 harness: .grok,
                 displayName: "Grok Build",
@@ -1297,7 +1297,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: true,
                 canAct: true,
                 canRunCommands: true,
-                tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(nil, .unverified), environment: Evidenced([], .unverified)))
+                tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(nil, .unverified), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .unverified)))
         }
     }
 }
@@ -1366,6 +1366,9 @@ public struct HarnessTool: Equatable, Sendable {
     public let installer: Evidenced<Installer?>
     /// The variables the tool gets besides the base environment and its account folder variable.
     public let environment: Evidenced<[String]>
+    /// Folders relative to the home folder where only this tool is looked
+    /// for and which only its `PATH` holds, after the shared ones.
+    public let extraSearchFolders: Evidenced<[String]>
 }
 
 /// A harness descriptor (api/contract/harnesses/<id>.json, ADR 0022): what
