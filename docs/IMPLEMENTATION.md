@@ -140,7 +140,8 @@ The run ends when the build is done or the owner stops it.
   are in [the PRD](PRD.md#admin-page) as FR-087 to FR-103, with the design,
   screen decisions and what ships first in
   [docs/admin/PRD.md](admin/PRD.md). Codex is building it on `codex/admin-v1`
-  from `main`. Claude reviews the pull request and approves it before merge. Hosted apps stay a proposal in
+  from `main` in [#105](https://github.com/yuric/leverage/pull/105).
+  Claude reviews and approves it before merge. Hosted apps stay a proposal in
   [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) until a Lambda spike and a
   second eng review.
 
@@ -3271,6 +3272,19 @@ skeleton's pull request description, as rule AR-004 asks.
     **Alternative.** Accept item 20 as the FR-075 decision and switch
     OpenRouter on in a pull request of its own.
 
+30. **Admin v1.** The owner specified that the web task retries a pending
+    Stripe Customer email on the next admin save, on Retry, or through
+    `accounts:sync_stripe_emails`. An automatic retry in the mail worker
+    would require giving that worker Stripe secrets. Should a future release
+    schedule a separate web task for these retries?
+    The deletion notice for an admin deletion reads “Your Leverage account
+    was deleted by the Leverage team.” The owner reviews that wording.
+    The existing sign-in page sends `Referrer-Policy: no-referrer`. In
+    the browser check its form posted with a null Origin and Rails
+    rejected it. Should the sign-in page and admin pages use `same-origin`
+    so browsers can submit their CSRF tokens with a verifiable origin?
+    The admin plan failure uses the States table’s typographic apostrophe.
+
 ## Waiting for the owner
 
 Merged pull requests keep both AI-assistance boxes unticked until the owner
@@ -3279,6 +3293,7 @@ run is also listed here until the owner has read it.
 
 | Item | What is waiting |
 | --- | --- |
+| [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105) and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | Claude reviews and approves the change. The owner reads the profile storage decision and the questions in item 30. |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102) and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and acknowledge the PR after review. |
 | [ADR 0024](adr/0024-tokens-through-opencode.md) | The owner chose path 2a on 2026-12-01 and delegated its decisions. Read the ADR: the per-credential harness, the token on standard input, the inline opencode configuration, the key that build commands can read, the per-run spend ceiling and its budget hold. Merging it as `Accepted` is the review |
 | A real opencode run on a real token | The maintainer's developer check: install opencode 2, add a Claude API, OpenAI API, Gemini API or Grok API token in the app with a small per-run ceiling, connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |

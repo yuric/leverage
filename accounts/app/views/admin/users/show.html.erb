@@ -1,0 +1,113 @@
+<% content_for :title, "#{@user.display_name} · Leverage Admin" %>
+<%= render "breadcrumbs", user: @user, profile: true %>
+<% values = @values || {} %>
+
+<div class="profile-heading">
+  <div>
+    <h1><%= @user.display_name %></h1>
+    <% if @user.disabled_at? %><p class="locked-tag">Locked</p><% end %>
+  </div>
+  <%= render "actions", user: @user, profile: true %>
+</div>
+
+<div class="profile-grid">
+  <%= form_with url: admin_user_path(@user), method: :patch, scope: :user, multipart: true, class: "admin-panel profile-form" do |form| %>
+    <%# Enter in a text field submits Save instead of the first per-field button. %>
+    <button type="submit" hidden>Save</button>
+    <div class="profile-image">
+      <%= render "avatar", user: @user %>
+      <div>
+        <%= form.label :image, "Profile image" %>
+        <%= form.file_field :image, accept: "image/png,image/jpeg", aria: admin_field_validity(:image) %>
+        <%= admin_field_error(:image) %>
+        <div class="field-actions">
+          <%= form.button "Upload image", name: "only", value: "image", formnovalidate: true, class: "button" %>
+          <% if @user.image.attached? %>
+            <%= button_tag "Use default", form: "use-default-image", class: "button button-plain" %>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="name-fields">
+      <div>
+        <%= form.label :first_name, "First name" %>
+        <%= form.text_field :first_name, value: values.fetch(:first_name, @user.first_name), autocomplete: "off", aria: admin_field_validity(:first_name) %>
+        <%= admin_field_error(:first_name) %>
+        <%= form.button "Save first name", name: "only", value: "first_name", formnovalidate: true, class: "button button-plain" %>
+      </div>
+
+      <div>
+        <%= form.label :last_name, "Last name" %>
+        <%= form.text_field :last_name, value: values.fetch(:last_name, @user.last_name), autocomplete: "off", aria: admin_field_validity(:last_name) %>
+        <%= admin_field_error(:last_name) %>
+        <%= form.button "Save last name", name: "only", value: "last_name", formnovalidate: true, class: "button button-plain" %>
+      </div>
+    </div>
+
+    <div>
+      <div class="label-line">
+        <%= form.label :email_address, "Email" %>
+        <span class="verification"><%= @user.verified_at? ? "Verified" : "Unverified" %></span>
+      </div>
+      <%= form.email_field :email_address, value: values.fetch(:email_address, @user.email_address), autocomplete: "off", required: true,
+        aria: admin_field_validity(:email_address) %>
+      <%= admin_field_error(:email_address) %>
+      <%= form.button "Save email", name: "only", value: "email_address", formnovalidate: true, class: "button button-plain" %>
+      <% if @user.stripe_email_pending? %>
+        <div class="stripe-warning">
+          <p role="status">Stripe still has the old email.</p>
+          <%= button_tag "Retry", form: "retry-stripe-email", class: "button" %>
+        </div>
+      <% end %>
+    </div>
+
+    <div>
+      <%= form.label :password, "New password" %>
+      <%= form.password_field :password, autocomplete: "new-password", aria: admin_field_validity(:password).reverse_merge(describedby: "password-help") %>
+      <p class="field-help" id="password-help">Use at least 12 characters.</p>
+      <%= admin_field_error(:password) %>
+      <%= form.button "Set new password", name: "only", value: "password", formnovalidate: true, class: "button" %>
+    </div>
+
+    <div>
+      <%= form.label :role, "Role" %>
+      <%= form.select :role, admin_role_options(@user), { selected: values.fetch(:role, @user.role) }, aria: admin_field_validity(:role),
+        disabled: @user.id == current_admin.id %>
+      <%= admin_field_error(:role) %>
+      <% unless @user.id == current_admin.id %>
+        <%= form.button "Save role", name: "only", value: "role", formnovalidate: true, class: "button button-plain" %>
+      <% end %>
+    </div>
+
+    <p class="field-help">Changing the email or password signs this account out everywhere.</p>
+    <div class="form-actions">
+      <%= form.button "Save", class: "button-primary" %>
+      <%= link_to "Cancel", admin_users_path, class: "button" %>
+    </div>
+  <% end %>
+
+  <aside class="profile-summary">
+    <section class="admin-panel" id="plan" aria-labelledby="plan-title">
+      <h2 id="plan-title">Plan</h2>
+      <%= render "plan", user: @user, row: false %>
+    </section>
+    <section class="admin-panel" aria-labelledby="sign-in-title">
+      <h2 id="sign-in-title">Sign-in activity</h2>
+      <dl class="tabular">
+        <div><dt>Last sign-in</dt><dd><%= admin_sign_in_time(@user.last_sign_in_at) %></dd></div>
+        <div><dt>Sign-ins</dt><dd><%= number_with_delimiter(@user.sign_in_count) %></dd></div>
+      </dl>
+    </section>
+  </aside>
+</div>
+
+<% if @user.image.attached? %>
+  <%= form_with url: image_admin_user_path(@user), method: :delete, id: "use-default-image", html: { hidden: true } do %><% end %>
+<% end %>
+<% if @user.stripe_email_pending? %>
+  <%= form_with url: admin_user_path(@user), method: :patch, id: "retry-stripe-email", html: { hidden: true } do |form| %>
+    <%= form.hidden_field :only, value: "retry" %>
+  <% end %>
+<% end %>
+<%= render "dialogs", user: @user, return_to: nil unless @user.id == current_admin.id %>

@@ -24,6 +24,9 @@ class AccountDeletionsController < ApplicationController
     outcome = false
     return unless throttle("sign-in/failures", 10) { outcome = User.delete_with_password(user_session, password) }
     return problem("Check your password.", :forbidden) unless outcome
+    if outcome == :admin_self_deletion
+      return refuse("You cannot delete your own admin account.", "admin_self_deletion", :forbidden)
+    end
     return refuse(User::SUBSCRIPTION_RUNNING, "subscription_running", :conflict) if outcome == :subscription_running
     if outcome == :billing_unavailable
       response.set_header("Retry-After", "60")

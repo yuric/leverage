@@ -1,0 +1,93 @@
+require "test_helper"
+require "active_job/test_helper"
+require_relative "../support/admin_browser"
+
+class AdminProfileImagesTest < ActionDispatch::IntegrationTest
+  include AdminBrowser
+  include ActiveJob::TestHelper
+
+  setup do
+    @operator = account("image-admin@example.test", role: "admin")
+    @owner = account("image-owner@example.test", first_name: "Ada", last_name: "Lane")
+    @profile = admin_user_path(@owner)
+    @image = image_admin_user_path(@owner)
+    sign_in(@operator)
+  end
+
+  test "PNG and JPEG are saved from bytes and stream only to an admin browser" do
+    admin_patch @profile, user: { first_name: "Alice", image: fixture_file_upload("profile.png", "image/jpeg", true) }
+    assert_response :see_other
+    assert_equal "Alice", @owner.reload.first_name
+    old = @owner.image.blob
+    assert_image_response("profile.png", "image/png")
+
+    perform_enqueued_jobs do
+      put @image, params: { user: { image: fixture_file_upload("profile.jpg", "image/png", true) }, authenticity_token: admin_token }
+    end
+    assert_response :see_other
+    assert_not old.service.exist?(old.key)
+    assert_image_response("profile.jpg", "image/jpeg")
+
+    blob = @owner.reload.image.blob
+    get "/rails/active_storage/blobs/redirect/#{blob.signed_id}/#{blob.filename}"
+    assert_response :not_found
+    get @image, headers: { "Authorization" => "Bearer synthetic" }
+    assert_response :not_acceptable
+    open_session do |visitor|
+      visitor.host! "accounts.example.test"
+      visitor.get @image
+      visitor.assert_redirected_to new_session_path
+    end
+    sign_in(@owner)
+    get @image
+    assert_response :forbidden
+  end
+
+  test "rejected profile image preserves every saved field and the stored image" do
+    put @image, params: { user: { image: fixture_file_upload("profile.png", "image/png", true) }, authenticity_token: admin_token }
+    assert_response :see_other
+    old = @owner.reload.image.blob
+
+    ["<svg/>".b, File.binread(file_fixture("profile.png")) + "x" * 5.megabytes].each do |bytes|
+      Tempfile.create(binmode: true) do |file|
+        file.write(bytes)
+        file.flush
+        uploaded = Rack::Test::UploadedFile.new(file.path, "image/png", true, original_filename: "profile.png")
+        assert_no_difference("AdminChange.count") do
+          admin_patch @profile, user: { first_name: "Changed", image: uploaded }
+        end
+      end
+      assert_response :unprocessable_entity
+      assert_select "p", "Use a PNG or JPEG up to 5 MB."
+      assert_equal "Ada", @owner.reload.first_name
+      assert_equal old.id, @owner.image.blob.id
+      assert old.service.exist?(old.key)
+    end
+  end
+
+  test "Use default purges the stored file and returns to the initials" do
+    put @image, params: { user: { image: fixture_file_upload("profile.png", "image/png", true) }, authenticity_token: admin_token }
+    assert_response :see_other
+    current = @owner.reload.image.blob
+
+    perform_enqueued_jobs { admin_delete @image }
+    assert_response :see_other
+    assert_not @owner.reload.image.attached?
+    assert_not current.service.exist?(current.key)
+    follow_redirect!
+    assert_select ".avatar", "AL"
+    get @image
+    assert_response :not_found
+    assert_equal ["image", "image"], AdminChange.where(target_id: @owner.id).pluck(:field)
+  end
+
+  private
+
+  def assert_image_response(filename, type)
+    get @image
+    assert_response :success
+    assert_equal type, response.media_type
+    assert_equal "nosniff", response.headers["X-Content-Type-Options"]
+    assert_equal File.binread(file_fixture(filename)), response.body.b
+  end
+end

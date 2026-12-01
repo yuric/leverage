@@ -140,6 +140,7 @@ Resources:
       Cpu: '256'
       Memory: '512'
       ExecutionRoleArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-accounts-production-exec'
+      TaskRoleArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-accounts-production-web'
       ContainerDefinitions:
         - Name: web
           Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/leverage-accounts-production@${ImageDigest}'
@@ -156,6 +157,7 @@ Resources:
             - {Name: ACCOUNTS_MAIL_TRANSPORT, Value: ses_v2}
             - {Name: ACCOUNTS_MAIL_FROM, Value: accounts@ageoflever.com}
             - {Name: LEVERAGE_PUBLIC_DOWNLOAD_ENABLED, Value: !Ref EnableDownload}
+            - {Name: ACCOUNTS_PROFILE_IMAGES_BUCKET, Value: !ImportValue LeverageAccountsProfileImagesBucket}
             - {Name: STRIPE_PRICE_STARTER, Value: !Ref StripePriceStarter}
             - {Name: STRIPE_PRICE_PLUS, Value: !Ref StripePricePlus}
             - {Name: STRIPE_PRICE_PRO, Value: !Ref StripePricePro}

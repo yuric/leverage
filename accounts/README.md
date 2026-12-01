@@ -36,6 +36,7 @@ the deployment's secret store.
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | SMTP submission credentials. |
 | `ACCOUNTS_MAIL_FROM` | Authorized verification and recovery sender. Defaults to `accounts@ageoflever.com`. |
 | `LEVERAGE_PUBLIC_DOWNLOAD_ENABLED` | The signed-in account page shows the release download only when set to exactly `true`. Defaults off. |
+| `ACCOUNTS_PROFILE_IMAGES_BUCKET` | Private S3 bucket for admin profile images. Set on the production web task. |
 | `STRIPE_SECRET_KEY` | Web process only. Stripe API key of one environment: a sandbox key (`sk_test_`, `rk_test_`) or, after go-live, a live key. A live key switches the service to live mode. |
 | `STRIPE_WEBHOOK_SECRET` | Web process only. Signing secret of that environment's webhook endpoint (`whsec_`). |
 | `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | The recurring monthly Price id of each plan in that environment. Not secret. |
@@ -49,7 +50,8 @@ and the webhook answer 503.
 Run `bin/rails db:prepare` as a release task before starting the web process.
 The default command starts Puma on port 3000. Run `bin/mail-worker` in a second
 supervised process with the same image and configuration. It reads PostgreSQL
-mail requests and account deletion confirmations, retries transient SMTP
+mail requests, notices to former addresses and account deletion confirmations,
+retries transient SMTP
 failures with backoff and prunes expired
 sessions, grants and rate counters. Monitor pending mail age, delivery errors
 and both processes. A worker interruption immediately after SMTP acceptance
@@ -67,6 +69,34 @@ Enable the signed-in Download action after the public release asset and the
 requirements on Age of Lever are verified. Restart web replicas after changing
 the setting. The fixed URL is the latest GitHub release's
 `Leverage-macOS-arm64.dmg` asset. Unset the flag to hide it again.
+
+## Admin routes
+
+A verified, unlocked admin signs in through the browser at `/session/new`
+and opens `/admin`. Promote an existing account with `accounts:make_admin`
+and `EMAIL` in the environment. The
+[production runbook](../infra/accounts/README.md) covers the first admin
+and profile image storage. Development and tests use disk storage.
+
+| Method | Route | Use |
+| --- | --- | --- |
+| GET | `/admin`, `/admin/users` | List, search and page through hosted accounts. |
+| GET, PATCH | `/admin/users/:id` | Read or save the profile. |
+| GET | `/admin/users/:id/edit` | Open the profile editor. |
+| PATCH | `/admin/users/:id/set_password` | Set a new password and end the account’s sessions. |
+| GET, PUT, DELETE | `/admin/users/:id/image` | Read, upload or remove the profile image. |
+| GET, PATCH | `/admin/users/:id/change_plan` | Review the price and confirm a subscription change. |
+| GET, PATCH | `/admin/users/:id/lock` | Review and confirm Lock. |
+| PATCH | `/admin/users/:id/unlock` | Restore access. |
+| GET | `/admin/users/:id/confirm_delete` | Open the email confirmation for Delete. |
+| DELETE | `/admin/users/:id` | Delete after checking the typed email and billing. |
+| GET, PATCH | `/admin/settings` | Read or save the live apps per account setting. |
+
+A changed email stays verified. The mail worker delivers a notice to the
+former address. When a Stripe Customer email update is pending, Retry on
+the profile, save the profile again, or run `bin/rails accounts:sync_stripe_emails`
+with the web task’s billing configuration. The change log keeps the acting
+admin’s ID, the target ID when applicable, the field and the time.
 
 ## Account routes
 

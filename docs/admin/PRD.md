@@ -106,7 +106,7 @@ Decided in the design review on 1 December 2026.
 | Plan | Changing | The button reads "Changing plan…" and is disabled |
 | Plan | Stripe failure | "Stripe didn’t answer, so the plan is unchanged. Try again." |
 | Image | Rejected | "Use a PNG or JPEG up to 5 MB." The old image stays |
-| Delete | Refused while billed | "Ada still has a running subscription. Choose No plan, then delete after the paid period ends." |
+| Delete | Refused while billed | "Ada still has a running subscription. Choose No plan first, then delete the account." |
 
 ## What ships first
 

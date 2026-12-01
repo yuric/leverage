@@ -1,0 +1,8 @@
+<% unless user.disabled_at? %>
+  <dialog id="lock-<%= user.id %>" aria-labelledby="lock-title-<%= user.id %>">
+    <%= render "confirmation_form", user: user, action: "lock", inside_dialog: true, return_to: return_to %>
+  </dialog>
+<% end %>
+<dialog id="delete-<%= user.id %>" aria-labelledby="delete-title-<%= user.id %>">
+  <%= render "confirmation_form", user: user, action: "delete", inside_dialog: true, return_to: return_to %>
+</dialog>

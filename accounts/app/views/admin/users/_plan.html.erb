@@ -1,0 +1,9 @@
+<% current, plans = admin_plan_control(user) %>
+<% select_id = "plan-#{user.id}" %>
+<%= form_with url: change_plan_admin_user_path(user), method: :get, class: (row ? "row-form" : "plan-form") do |form| %>
+  <%= form.label :plan, "Plan for #{user.display_name}", for: select_id, class: "visually-hidden" %>
+  <%= form.select :plan, [[current, ""]] + plans, {}, id: select_id, required: true, disabled: plans.empty? %>
+  <% if plans.any? %>
+    <%= form.button "Review", class: "button-plain", aria: { label: "Review plan change for #{user.display_name}" } %>
+  <% end %>
+<% end %>

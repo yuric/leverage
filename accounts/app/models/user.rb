@@ -1,12 +1,15 @@
 class User < ApplicationRecord
+  include ProfileImage
+
   has_secure_password reset_token: false
   normalizes :email_address, with: ->(email) { email.strip.downcase }
   validates :email_address, format: URI::MailTo::EMAIL_REGEXP, length: { maximum: 254 }
+  validates :role, inclusion: { in: %w[user admin] }
   validates :password, length: { minimum: 12 }, allow_nil: true
 
   # The billing rows go with the account (ADR 0023). Their foreign keys
   # still refuse any other delete of an account that has them; only
-  # delete_with_password removes them, after checking that Stripe no longer
+  # delete_now removes them, after checking that Stripe no longer
   # bills. The Stripe Customer itself stays in Stripe.
   has_many :stripe_customers, dependent: :delete_all
   has_many :subscriptions, dependent: :delete_all
@@ -58,15 +61,25 @@ class User < ApplicationRecord
   # workspace grant in the same transaction, and the billing rows go with
   # them. Returns :deleted, :subscription_running when Stripe would still
   # bill the account's subscription, :billing_unavailable when an open
-  # Checkout Session could not be expired in Stripe, or false.
+  # Checkout Session could not be expired in Stripe, :admin_self_deletion
+  # for an admin acting on their own account, or false for an invalid credential.
   def self.delete_with_password(user_session, password)
     user = user_session.user
     return false unless password.is_a?(String) && password.bytesize <= 72 && user.authenticate(password)
 
     digest = user.password_digest
+    delete_now(user) do |locked|
+      next false unless locked.password_digest == digest && UserSession.exists?(user_session.id)
+      locked.admin? ? :admin_self_deletion : true
+    end
+  rescue ActiveRecord::RecordNotFound
+    false
+  end
+
+  def self.delete_now(user, by_admin: false)
     user.with_lock do
-      # A password reset or another deletion since the check wins.
-      next false unless user.password_digest == digest && UserSession.exists?(user_session.id)
+      precondition = yield(user)
+      next precondition unless precondition == true
       # Billing sync takes the same row lock, so no subscription changes
       # between this check and the delete.
       next :subscription_running if user.billed_subscription?
@@ -76,7 +89,7 @@ class User < ApplicationRecord
       Billing::Checkout.cancel(user) if CheckoutAttempt.open_for(user)
       next :subscription_running if user.billed_subscription?
 
-      AccountDeletionNotice.create!(email_address: user.email_address, available_at: Time.current)
+      AccountDeletionNotice.create!(email_address: user.email_address, available_at: Time.current, by_admin: by_admin)
       user.destroy!
       :deleted
     end
@@ -96,6 +109,49 @@ class User < ApplicationRecord
 
   def usable?
     verified_at? && !disabled_at?
+  end
+
+  def admin? = role == "admin"
+
+  def display_name
+    [first_name.presence, last_name.presence].compact.join(" ").presence || email_address
+  end
+
+  def initials
+    names = [first_name.presence, last_name.presence].compact
+    names = [email_address] if names.empty?
+    names.map { |name| name.strip.first }.join.upcase
+  end
+
+  # Called while holding the user's row lock. Workspace grants cascade
+  # from the sessions, and queued account links are revoked as well.
+  def end_sessions!
+    UserSession.where(user: self).delete_all
+    AccountMailRequest.where(user: self).delete_all
+  end
+
+  # Serialize the remote update with later profile saves so an old retry
+  # cannot overwrite a newer address. A repeat change back to the same
+  # address has a new revision, while retries of this change share a key.
+  def sync_stripe_email!
+    with_lock do
+      next true unless stripe_email_pending?
+      next false unless Billing.configured?
+
+      customer = StripeCustomer.for(self)
+      if customer
+        key = "email-#{id}-#{email_revision}-#{Digest::SHA256.hexdigest(email_address)}"
+        Billing.client.v1.customers.update(customer.customer_id, { email: email_address }, { idempotency_key: key })
+      end
+      update!(stripe_email_pending: false)
+      true
+    end
+  rescue Stripe::StripeError, Billing::NotConfigured => error
+    Rails.logger.warn("Customer email sync failed (#{error.class.name}); retry pending")
+    false
+  rescue ActiveRecord::RecordNotFound
+    # Account deletion completed between the profile save and the retry.
+    true
   end
 
   def public_identity

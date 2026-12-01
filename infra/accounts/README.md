@@ -15,10 +15,10 @@ installation, inspect replacements before updating any stateful resource.
 
 | Stack | Template | Responsibility |
 | --- | --- | --- |
-| `leverage-accounts-iam-bootstrap` | [IAM bootstrap](iam-bootstrap.yaml) | An IAM administrator creates three dedicated roles and authorizes the bot to pass them to ECS tasks. |
+| `leverage-accounts-iam-bootstrap` | [IAM bootstrap](iam-bootstrap.yaml) | An IAM administrator creates four dedicated roles and authorizes the bot to pass them to ECS tasks. |
 | `leverage-accounts-registry` | [Registry](registry.yaml) | Retained ECR image repository with scanning and immutable tags. |
 | `leverage-accounts-certificate` | [Certificate](certificate.yaml) | DNS validation for the account host in the authoritative public zone. |
-| `leverage-accounts-data` | [Data](data.yaml) | Private subnets, isolated routes, security groups, generated secrets and the protected RDS instance. |
+| `leverage-accounts-data` | [Data](data.yaml) | Private subnets, isolated routes, security groups, generated secrets, the protected RDS instance and the retained profile image bucket. |
 | `leverage-accounts-production` | [Service](service.yaml) | Web and worker services, database bootstrap task, HTTPS listener, host rule, conditional DNS alias and the web task's optional Stripe configuration. |
 
 1. Confirm `ageoflever.com` is an SES verified sender with successful DKIM and
@@ -28,7 +28,8 @@ installation, inspect replacements before updating any stateful resource.
    execution roles load dedicated secrets. The web task receives its app DB
    password and signing secret. The bootstrap task alone receives the database
    administrator password. The mail worker task role permits SES sending from
-   the single configured address. The web task has no AWS application role.
+   the single configured address. The web task role permits reading, writing
+   and deleting objects in the profile image bucket.
 3. Provision the registry and certificate. Build the accounts Dockerfile for
    `linux/arm64` from the reviewed commit, label it with the Git revision, and
    tag it with the full commit SHA. Push to the dedicated ECR repository.
@@ -39,11 +40,12 @@ installation, inspect replacements before updating any stateful resource.
    `db.t4g.micro` with gp3 in this region. The initial release was prepared
    against 17.12. Enable termination protection on this stack. Confirm the DB
    has private addressing, encryption, 14-day automated backups and deletion
-   protection. The generated passwords stay in Secrets Manager.
+   protection. The generated passwords stay in Secrets Manager. Confirm the
+   retained profile image bucket blocks public access and requires HTTPS.
 5. Create the service stack with the image digest, `DesiredCount=0`,
    `Publish=false` and `EnableDownload=false`. ALB and tasks use existing public
    subnets. The tasks' inbound port accepts the ALB security group. Public IPs
-   give tasks access to ECR, CloudWatch Logs, Secrets Manager and SES.
+   give tasks access to ECR, CloudWatch Logs, Secrets Manager, S3 and SES.
 6. From the repository root, run these release tasks in order.
 
    ```sh
@@ -72,9 +74,31 @@ installation, inspect replacements before updating any stateful resource.
    and then `infra/accounts/run-job.sh check "$candidate_digest"`. Each command
    registers a temporary task revision with the candidate image from the same
    repository and the web task's network and credentials. After both succeed,
-   update the service stack to that exact digest. Roll back the services to
-   their previous digest if health fails. A database change that is incompatible
-   with the previous version needs its own migration and rollback plan.
+   update the service stack to that exact digest. For the Admin v1 upgrade,
+   the IAM administrator updates the IAM bootstrap stack first, then the
+   operator updates the data stack before running the candidate migration.
+   Update the service stack after migration and promote the first admin as
+   described below. Roll back the services to their previous digest if health
+   fails. A database change incompatible with the previous version needs its
+   own migration and rollback plan.
+
+## First admin
+
+After the Admin v1 web service stabilizes, promote an existing verified,
+unlocked account. Enter its email address when prompted. The task takes the
+address in its environment and returns a nonzero exit code if the account
+does not exist.
+
+```sh
+(
+  printf 'First admin email address: '
+  read -r EMAIL
+  export EMAIL
+  infra/accounts/run-job.sh make-admin
+)
+```
+
+Sign in to the web account, then open `/admin`.
 
 ## Billing
 
@@ -93,8 +117,8 @@ and never put a live key in a test.
    revenue recovery, set Smart Retries to 2 weeks and "Cancel the
    subscription" when the retries fail.
 2. Create a restricted API key with write access to Customers, Checkout
-   Sessions and Customer portal, and read access to Subscriptions, Invoices
-   and Payment methods. Use the secret key only if those permissions
+   Sessions and Customer portal, and read access to Subscriptions, Invoices,
+   Payment methods and Prices. Use the secret key only if those permissions
    cannot cover the calls.
 3. Add a webhook endpoint at `https://accounts.ageoflever.com/stripe/webhook`
    for `checkout.session.completed`, `checkout.session.expired`,

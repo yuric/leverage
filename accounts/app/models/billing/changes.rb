@@ -13,7 +13,7 @@ module Billing
         user.with_lock do
           row = Subscription.for(user)
           next :no_subscription unless row&.ongoing?
-          next :ending if ending?(row)
+          next :ending if row.ending?
 
           remote = Billing.client.v1.subscriptions.retrieve(row.stripe_subscription_id, { expand: Sync::EXPAND })
           Sync.apply!(remote)
@@ -40,7 +40,7 @@ module Billing
         user.with_lock do
           row = Subscription.for(user)
           next :no_subscription unless row&.ongoing?
-          next :changed if ending?(row)
+          next :changed if row.ending?
 
           params = { cancel_at_period_end: true, expand: Sync::EXPAND }
           Sync.apply!(Billing.client.v1.subscriptions.update(row.stripe_subscription_id, params,
@@ -50,10 +50,6 @@ module Billing
       end
 
       private
-
-      def ending?(row)
-        row.cancel_at_period_end || row.cancel_at.present?
-      end
 
       # Derived from the snapshot row and the moment it last changed, so a
       # retry of the same request repeats its key, and a later change, made

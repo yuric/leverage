@@ -1,0 +1,23 @@
+<% content_for :title, "Change #{@user.display_name}’s plan · Leverage Admin" %>
+<%= render "breadcrumbs", user: @user, profile: false %>
+<section class="admin-panel confirmation-panel">
+  <h1>Change <%= @user.display_name %>’s plan?</h1>
+  <% if @plan == "none" && @price.present? %>
+    <p><strong>No plan</strong> (<%= @price %>) ends the subscription at the end of its paid period.</p>
+  <% elsif @price.present? %>
+    <p><strong><%= @plan.capitalize %></strong> costs <strong><%= @price %></strong>. Stripe prorates the change.</p>
+  <% end %>
+
+  <% if @confirmation.present? %>
+    <%= form_with url: change_plan_admin_user_path(@user), method: :patch, data: { changing_plan: true }, class: "confirmation-form" do |form| %>
+      <%= form.hidden_field :plan, value: @plan %>
+      <%= form.hidden_field :confirmation, value: @confirmation %>
+      <div class="form-actions">
+        <%= link_to "Cancel", admin_user_path(@user, anchor: "plan"), class: "button" %>
+        <%= form.button "Change plan", class: "button-primary" %>
+      </div>
+    <% end %>
+  <% else %>
+    <%= link_to "Return to profile", admin_user_path(@user, anchor: "plan"), class: "button" %>
+  <% end %>
+</section>

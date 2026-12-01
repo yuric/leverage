@@ -84,6 +84,11 @@ The same service runs the subscription service: its web task alone holds
 the Stripe API key and webhook signing secret, loaded from Secrets Manager
 (see [Billing](../infra/accounts/README.md#billing)). Billing stays off until
 both secrets and the three Price ids are set.
+Profile images are held in the retained S3 bucket described in
+[ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md).
+Follow the [account service runbook](../infra/accounts/README.md) to
+provision the bucket and web role, migrate the database and promote the
+first admin. An operator with a verified browser session opens `/admin`.
 Both marketing hostnames link to the same HTTPS signup form. Web sessions
 use host-only cookies. The Mac app uses a separately revocable bearer token.
 The workspace API and its database run locally on each Mac. See

@@ -21,6 +21,10 @@ class Subscription < ApplicationRecord
     ONGOING.include?(status)
   end
 
+  def ending?
+    cancel_at_period_end? || cancel_at.present?
+  end
+
   def ended?
     !ongoing? && status != "incomplete"
   end
@@ -56,7 +60,7 @@ class Subscription < ApplicationRecord
       # cancelled while the payment is due.
       due[:period_ends_on] = time(current_period_end) if current_period_end
       { status: "payment_due", payment_due: due }
-    elsif cancel_at_period_end || cancel_at
+    elsif ending?
       { status: "cancelled", plan: plan, ends_on: time(cancel_at || current_period_end) }
     else
       { status: "active", plan: plan, renews_on: time(current_period_end) }

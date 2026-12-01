@@ -1,6 +1,6 @@
 source "https://rubygems.org"
 
-%w[railties activerecord actionpack actionview actionmailer].each do |component|
+%w[railties activerecord actionpack actionview actionmailer activejob activestorage].each do |component|
   gem component, "8.1.4.1"
 end
 
@@ -8,6 +8,7 @@ gem "bcrypt", "3.1.22"
 gem "pg", "1.7.0"
 gem "puma", "8.1.2"
 gem "aws-actionmailer-ses", "1.2.0"
+gem "aws-sdk-s3", "1.246.0"
 gem "stripe", "21.1.0"
 
 group :test do

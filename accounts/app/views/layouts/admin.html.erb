@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= content_for(:title) || "Leverage Admin" %></title>
+  <%= csrf_meta_tags %>
+  <link rel="stylesheet" href="/account.css">
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/admin.js" defer></script>
+</head>
+<body class="admin">
+  <header class="admin-header">
+    <nav class="admin-nav" aria-label="Admin navigation">
+      <%= link_to "Admin", admin_root_path, class: "admin-brand" %>
+      <%= link_to "Users", admin_users_path, aria: { current: ("page" if controller_name == "users" && action_name == "index") } %>
+      <%= link_to "Settings", admin_settings_path, aria: { current: ("page" if controller_name == "settings") } %>
+    </nav>
+  </header>
+  <main class="admin-main">
+    <% if flash[:notice] %>
+      <p class="admin-status" role="status"><%= flash[:notice] %></p>
+    <% end %>
+    <% if flash[:alert] %>
+      <p class="admin-status admin-status-warning" role="status"><%= flash[:alert] %></p>
+    <% end %>
+    <%= yield %>
+  </main>
+</body>
+</html>

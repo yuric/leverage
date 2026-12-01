@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Isolated database subnets, dedicated credentials and encrypted PostgreSQL for Leverage accounts.
+Description: Private PostgreSQL and profile image storage for Leverage accounts.
 Parameters:
   PostgresVersion:
     Type: String
@@ -101,9 +101,38 @@ Resources:
       MasterUserPassword: !Sub '{{resolve:secretsmanager:${AdminSecret}:SecretString}}'
       DBSubnetGroupName: !Ref PrivateDatabaseNetwork
       VPCSecurityGroups: [!Ref DatabaseGroup]
+  ProfileImages:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub 'leverage-accounts-profile-images-${AWS::AccountId}'
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+  ProfileImagesPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ProfileImages
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt ProfileImages.Arn, !Sub '${ProfileImages.Arn}/*']
+            Condition: {Bool: {'aws:SecureTransport': 'false'}}
 Outputs:
   DBHost: {Value: !GetAtt Database.Endpoint.Address, Export: {Name: LeverageAccountsDBHost}}
   TasksSecurityGroup: {Value: !Ref Tasks, Export: {Name: LeverageAccountsTasksGroup}}
   AdminSecretArn: {Value: !Ref AdminSecret, Export: {Name: LeverageAccountsDBAdminSecret}}
   AppSecretArn: {Value: !Ref AppSecret, Export: {Name: LeverageAccountsDBAppSecret}}
   RailsSecretArn: {Value: !Ref RailsSecret, Export: {Name: LeverageAccountsRailsSecret}}
+  ProfileImagesBucket: {Value: !Ref ProfileImages, Export: {Name: LeverageAccountsProfileImagesBucket}}
