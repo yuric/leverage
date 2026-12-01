@@ -6,9 +6,9 @@
     <p class="account-count tabular"><%= number_with_delimiter(@total_accounts) %> <%= "account".pluralize(@total_accounts) %> · <%= number_with_delimiter(@locked_count) %> locked</p>
   </div>
   <%= form_with url: admin_users_path, method: :get, class: "search-form" do |form| %>
-    <%= form.label :q, "Search name or email" %>
+    <%= form.label :q, "Search name or email", class: "visually-hidden" %>
     <div class="search-fields">
-      <%= form.search_field :q, value: @query, autocomplete: "off" %>
+      <%= form.search_field :q, value: @query, placeholder: "Search name or email", autocomplete: "off" %>
       <%= form.submit "Search", class: "button-primary" %>
     </div>
   <% end %>

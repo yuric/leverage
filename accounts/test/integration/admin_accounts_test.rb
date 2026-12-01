@@ -48,6 +48,22 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "sign-in and admin form pages preserve same-origin submissions while protecting cross-site requests" do
+    get "/session/new"
+    assert_equal "same-origin", response.headers["Referrer-Policy"]
+    sign_in(@admin)
+    get @path
+    assert_equal "same-origin", response.headers["Referrer-Policy"]
+    token = css_select("meta[name=csrf-token]").sole["content"]
+    patch @path, params: { user: { first_name: "Wrong origin" }, authenticity_token: token },
+      headers: { "Origin" => "https://elsewhere.example.test" }
+    assert_response :unprocessable_entity
+    assert_equal "Ada", @ada.reload.first_name
+    get "/account"
+    assert_equal "no-referrer", response.headers["Referrer-Policy"]
+    assert_equal ACCOUNT_CSP, response.headers["Content-Security-Policy"]
+  end
+
   test "users page searches prefixes, counts all accounts and pages newest first" do
     40.times { |i| account("test#{i}@example.test") }
     @ada.update!(disabled_at: Time.current)

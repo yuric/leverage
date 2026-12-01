@@ -67,15 +67,17 @@ whose apps are running and to take one down.
 
 Decided in the design review on 1 December 2026.
 
-- **Layout and navigation.** `/admin` uses its own layout, up to 72rem
-  wide, with a top bar: Admin, Users, Settings. Detail pages show a back
-  trail, such as Users › Ada Lane › Pocket to-do. The live apps setting has
-  its own Settings page.
-- **Visual system.** `account.css` moves its colors into CSS variables
-  (`--ink`, `--surface`, `--line`, `--action`, `--focus`, plus new `--warn`
-  and `--ok`); `admin.css` builds the table and dialogs on them. Body text
-  is 16px, counts and dates use tabular digits, and no new font is added.
-  The existing account pages keep their look.
+- **Layout and navigation.** The admin layout is up to 72rem wide. Its
+  toolbar carries the Leverage mark and wordmark, with Users and Settings
+  in a floating segmented control. Detail pages show a back trail, such
+  as Users › Ada Lane › Pocket to-do. The live apps setting has its own
+  Settings page.
+- **Visual system.** The admin layout follows the Mac app's glass design,
+  with a blue and lavender backdrop, a frosted toolbar, and nearly opaque
+  surfaces for lists, forms, and dialogs. The palette follows the browser's
+  light or dark appearance. Reduced transparency uses solid surfaces.
+  Body text is 16px, headings use the system font, and counts and dates
+  use tabular digits. The existing account pages keep their look.
 - **Row actions.** Each users-list row shows four buttons: Apps, Edit, Lock
   (Unlock on a locked row) and Delete.
 - **Narrow windows.** Below 48rem each users-list row becomes two lines:

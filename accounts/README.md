@@ -92,6 +92,9 @@ and profile image storage. Development and tests use disk storage.
 | DELETE | `/admin/users/:id` | Delete after checking the typed email and billing. |
 | GET, PATCH | `/admin/settings` | Read or save the live apps per account setting. |
 
+The sign-in and admin pages use a same-origin referrer policy so browsers
+can submit forms with a verifiable Origin and a Rails CSRF token.
+
 A changed email stays verified. The mail worker delivers a notice to the
 former address. When a Stripe Customer email update is pending, Retry on
 the profile, save the profile again, or run `bin/rails accounts:sync_stripe_emails`

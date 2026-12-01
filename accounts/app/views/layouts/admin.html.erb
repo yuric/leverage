@@ -1,21 +1,28 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="admin-document">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title><%= content_for(:title) || "Leverage Admin" %></title>
   <%= csrf_meta_tags %>
+  <link rel="icon" href="/leverage.png" type="image/png">
   <link rel="stylesheet" href="/account.css">
   <link rel="stylesheet" href="/admin.css">
   <script src="/admin.js" defer></script>
 </head>
 <body class="admin">
   <header class="admin-header">
-    <nav class="admin-nav" aria-label="Admin navigation">
-      <%= link_to "Admin", admin_root_path, class: "admin-brand" %>
-      <%= link_to "Users", admin_users_path, aria: { current: ("page" if controller_name == "users" && action_name == "index") } %>
-      <%= link_to "Settings", admin_settings_path, aria: { current: ("page" if controller_name == "settings") } %>
-    </nav>
+    <div class="admin-toolbar">
+      <%= link_to admin_root_path, class: "admin-brand" do %>
+        <img src="/leverage.png" width="38" height="38" alt="">
+        <span>Leverage</span>
+        <span class="admin-context">Admin</span>
+      <% end %>
+      <nav class="admin-nav" aria-label="Admin navigation">
+        <%= link_to "Users", admin_users_path, aria: { current: (action_name == "index" ? "page" : "location" if controller_name == "users") } %>
+        <%= link_to "Settings", admin_settings_path, aria: { current: ("page" if controller_name == "settings") } %>
+      </nav>
+    </div>
   </header>
   <main class="admin-main">
     <% if flash[:notice] %>

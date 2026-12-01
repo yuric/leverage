@@ -5,7 +5,12 @@
 <div class="profile-heading">
   <div>
     <h1><%= @user.display_name %></h1>
-    <% if @user.disabled_at? %><p class="locked-tag">Locked</p><% end %>
+    <% if @user.display_name != @user.email_address || @user.disabled_at? %>
+      <div class="profile-identity">
+        <% if @user.display_name != @user.email_address %><p><%= @user.email_address %></p><% end %>
+        <% if @user.disabled_at? %><span class="locked-tag">Locked</span><% end %>
+      </div>
+    <% end %>
   </div>
   <%= render "actions", user: @user, profile: true %>
 </div>
@@ -32,16 +37,20 @@
     <div class="name-fields">
       <div>
         <%= form.label :first_name, "First name" %>
-        <%= form.text_field :first_name, value: values.fetch(:first_name, @user.first_name), autocomplete: "off", aria: admin_field_validity(:first_name) %>
+        <div class="profile-field-control">
+          <%= form.text_field :first_name, value: values.fetch(:first_name, @user.first_name), autocomplete: "off", aria: admin_field_validity(:first_name) %>
+          <%= form.button "Save", name: "only", value: "first_name", formnovalidate: true, class: "button-plain", aria: { label: "Save first name" } %>
+        </div>
         <%= admin_field_error(:first_name) %>
-        <%= form.button "Save first name", name: "only", value: "first_name", formnovalidate: true, class: "button button-plain" %>
       </div>
 
       <div>
         <%= form.label :last_name, "Last name" %>
-        <%= form.text_field :last_name, value: values.fetch(:last_name, @user.last_name), autocomplete: "off", aria: admin_field_validity(:last_name) %>
+        <div class="profile-field-control">
+          <%= form.text_field :last_name, value: values.fetch(:last_name, @user.last_name), autocomplete: "off", aria: admin_field_validity(:last_name) %>
+          <%= form.button "Save", name: "only", value: "last_name", formnovalidate: true, class: "button-plain", aria: { label: "Save last name" } %>
+        </div>
         <%= admin_field_error(:last_name) %>
-        <%= form.button "Save last name", name: "only", value: "last_name", formnovalidate: true, class: "button button-plain" %>
       </div>
     </div>
 
@@ -50,10 +59,12 @@
         <%= form.label :email_address, "Email" %>
         <span class="verification"><%= @user.verified_at? ? "Verified" : "Unverified" %></span>
       </div>
-      <%= form.email_field :email_address, value: values.fetch(:email_address, @user.email_address), autocomplete: "off", required: true,
-        aria: admin_field_validity(:email_address) %>
+      <div class="profile-field-control">
+        <%= form.email_field :email_address, value: values.fetch(:email_address, @user.email_address), autocomplete: "off", required: true,
+          aria: admin_field_validity(:email_address) %>
+        <%= form.button "Save", name: "only", value: "email_address", formnovalidate: true, class: "button-plain", aria: { label: "Save email" } %>
+      </div>
       <%= admin_field_error(:email_address) %>
-      <%= form.button "Save email", name: "only", value: "email_address", formnovalidate: true, class: "button button-plain" %>
       <% if @user.stripe_email_pending? %>
         <div class="stripe-warning">
           <p role="status">Stripe still has the old email.</p>
@@ -64,24 +75,28 @@
 
     <div>
       <%= form.label :password, "New password" %>
-      <%= form.password_field :password, autocomplete: "new-password", aria: admin_field_validity(:password).reverse_merge(describedby: "password-help") %>
+      <div class="profile-field-control">
+        <%= form.password_field :password, autocomplete: "new-password", aria: admin_field_validity(:password).reverse_merge(describedby: "password-help") %>
+        <%= form.button "Set new password", name: "only", value: "password", formnovalidate: true, class: "button-plain" %>
+      </div>
       <p class="field-help" id="password-help">Use at least 12 characters.</p>
       <%= admin_field_error(:password) %>
-      <%= form.button "Set new password", name: "only", value: "password", formnovalidate: true, class: "button" %>
     </div>
 
     <div>
       <%= form.label :role, "Role" %>
-      <%= form.select :role, admin_role_options(@user), { selected: values.fetch(:role, @user.role) }, aria: admin_field_validity(:role),
-        disabled: @user.id == current_admin.id %>
+      <div class="profile-field-control">
+        <%= form.select :role, admin_role_options(@user), { selected: values.fetch(:role, @user.role) }, aria: admin_field_validity(:role),
+          disabled: @user.id == current_admin.id %>
+        <% unless @user.id == current_admin.id %>
+          <%= form.button "Save", name: "only", value: "role", formnovalidate: true, class: "button-plain", aria: { label: "Save role" } %>
+        <% end %>
+      </div>
       <%= admin_field_error(:role) %>
-      <% unless @user.id == current_admin.id %>
-        <%= form.button "Save role", name: "only", value: "role", formnovalidate: true, class: "button button-plain" %>
-      <% end %>
     </div>
 
     <p class="field-help">Changing the email or password signs this account out everywhere.</p>
-    <div class="form-actions">
+    <div class="form-actions profile-save">
       <%= form.button "Save", class: "button-primary" %>
       <%= link_to "Cancel", admin_users_path, class: "button" %>
     </div>

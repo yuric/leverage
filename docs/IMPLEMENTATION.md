@@ -3279,10 +3279,9 @@ skeleton's pull request description, as rule AR-004 asks.
     schedule a separate web task for these retries?
     The deletion notice for an admin deletion reads “Your Leverage account
     was deleted by the Leverage team.” The owner reviews that wording.
-    The existing sign-in page sends `Referrer-Policy: no-referrer`. In
-    the browser check its form posted with a null Origin and Rails
-    rejected it. Should the sign-in page and admin pages use `same-origin`
-    so browsers can submit their CSRF tokens with a verifiable origin?
+    The browser check found that the sign-in form sent a null Origin with
+    `Referrer-Policy: no-referrer` and Rails refused it. The owner approved
+    `same-origin` on the sign-in and admin pages. CSRF checks stay active.
     The admin plan failure uses the States table’s typographic apostrophe.
 
 ## Waiting for the owner
