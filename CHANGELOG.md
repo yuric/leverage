@@ -10,6 +10,9 @@ once it makes its first release.
 
 ### Added
 
+- Draft Privacy and Terms pages and a private support contact placeholder
+  on the Age of Lever site.
+
 - All 32 Imaginarium prompts have individual cover images. The gallery
   reads prompts, descriptions and artwork from the local database, so
   catalog revisions can be published without rebuilding the Mac app.

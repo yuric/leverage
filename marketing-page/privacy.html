@@ -1,0 +1,63 @@
+<!doctype html>
+<!-- Owner placeholders: OPERATOR_LEGAL_NAME, OPERATOR_ADDRESS (if needed),
+     SUPPORT_EMAIL, EFFECTIVE_DATE. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080b16">
+  <title>Privacy · Age of Lever</title>
+  <link rel="icon" href="./assets/leverage.png" type="image/png">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./help.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="page-width header-inner">
+      <a class="wordmark" href="./"><img src="./assets/leverage.png" width="30" height="30" alt=""><span>Age of Lever</span></a>
+    </div>
+  </header>
+
+  <main id="main" class="help-content">
+    <h1>Privacy</h1>
+    <p><strong>Beta draft awaiting legal approval.</strong></p>
+    <p>[Effective date — to be filled by the owner]</p>
+    <p>The hosted Leverage account service is operated by <strong>[Operator legal name — to be filled by the owner]</strong>.</p>
+    <p>[Operator address, if required — to be filled by the owner]</p>
+
+    <h2>Your Leverage account</h2>
+    <p>We store your email address, a password hash, an account ID, and account status and timestamps. We use these records to verify your email, sign you in, help you reset your password, and confirm that you own the workspace you’re opening. The service keeps records of browser and Mac sign-in sessions and short-lived workspace grants. It stores hashes of the session and grant tokens, along with expiry times.</p>
+    <p>We use your IP address to rate-limit signup, sign-in, verification resend, and password recovery. The rate-limit records store a keyed hash, an attempt count, and an expiry time. Browser sign-in uses a session cookie.</p>
+    <p>The account service is hosted on Amazon Web Services in the United States (us-east-1). Amazon Simple Email Service (SES) receives your email address to deliver verification and password reset messages.</p>
+
+    <h2>Your Mac and your AI providers</h2>
+    <p>Your board, workspace files, and local backups are stored on your Mac. Leverage stores the AI-provider API tokens it manages in macOS Keychain. Provider sign-ins stay in the providers’ own tools. We keep board contents, workspace files, and AI-provider credentials out of the hosted account service.</p>
+    <p>When you run a task, the selected AI provider receives prompts through your own provider account. Prompts can include task details, acceptance criteria, and answers you’ve supplied. The provider’s tool can read files in the work folder and send relevant contents to the provider. The provider’s terms and privacy policy apply to what it receives.</p>
+
+    <h2>Payments</h2>
+    <p>Leverage subscriptions are paid through Stripe. Stripe receives your payment details directly; Leverage never sees or stores your card number. The account service keeps your Stripe customer reference, your plan, its status and renewal or payment-due dates. Stripe keeps its own customer and payment records under its privacy policy, including after you delete your Leverage account.</p>
+
+    <h2>Retention</h2>
+    <p>We keep your account record while you have an account. The service periodically removes expired sessions, grants, and rate-limit records. After deletion, copies of hosted account records may remain in encrypted automated database backups for up to 14 days.</p>
+
+    <h2>Export or delete</h2>
+    <p>To keep a readable copy of your work, choose <strong>File › Export Workspace</strong> in Leverage for Mac. It saves your projects, tasks and results into a private folder on your Mac and never includes passwords, tokens or sign-ins.</p>
+    <p>To delete your Leverage account, use <strong>Settings › Leverage account</strong> on the Mac or the account page on the web. You confirm with your password. While a subscription will still be charged, cancel it first; a subscription already set to end loses the rest of its paid period.</p>
+    <p>Once the private contact address is available, use it to ask for help saving your work or deleting your account. Keep a copy of the work you need before requesting deletion. Deleting your hosted account leaves the workspace on your Mac and can prevent you from reopening it.</p>
+
+    <h2>Contact</h2>
+    <p>For privacy requests or questions about your data, contact us privately at <strong>[Support email — to be filled by the owner]</strong>.</p>
+  </main>
+
+  <footer class="site-footer">
+    <div class="page-width footer-inner">
+      <a class="wordmark" href="./"><img src="./assets/leverage.png" width="26" height="26" alt=""><span>Age of Lever</span></a>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="./terms.html">Terms</a>
+        <a href="./help.html#contact">Contact</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
