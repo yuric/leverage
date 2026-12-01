@@ -469,6 +469,45 @@ struct OpenCodeTranslationTests {
         #expect(!dumped.contains(Self.marker))
     }
 
+    /// Every token provider the contract says opencode runs. A provider added
+    /// by data alone (FR-076, scripts/made_up_provider_check.py) is in it
+    /// with no edit here.
+    static let tokenProviders: [Provider] = Provider.allCases.filter {
+        $0.kind == .apiToken && ProviderTables.generated.harness(for: $0)?.harness == .opencode
+    }
+
+    @Test("every token provider's build through ProcessToolDriver on the stand-in reaches an answer, priced by its own model",
+          arguments: tokenProviders)
+    func standInRunEveryTokenProvider(_ provider: Provider) async throws {
+        let model = try #require(
+            ModelCatalog.tokenEntry(for: provider)?.models.first { $0.supportsTools }, "\(provider.rawValue): a priced model")
+        let setup = try Setup()
+        let run = try setup.run(provider: provider.rawValue, model: model.id)
+        let driver = try setup.driver(run)
+
+        let result = try await driver.execute(prompt: Self.buildPrompt, in: setup.work, purpose: .build)
+
+        guard case .answered(let answer) = result else {
+            Issue.record("\(provider.rawValue): the run did not answer: \(result)")
+            return
+        }
+        #expect(answer.text.hasPrefix("LEVERAGE-EVIDENCE: criterion-1.txt"), "\(provider.rawValue)")
+        #expect(answer.usage == RunUsage(inputTokens: 4400, outputTokens: 60, cacheReadTokens: 2048))
+        // The stand-in's two requests, each at the model's own rates (reasoning tokens count as output);
+        // the stand-in's cost of 99 dollars a step is never read.
+        let rates = model.price.rates
+        let first = Decimal(2100) * rates.input + Decimal(40) * rates.output
+        let second = Decimal(2300) * rates.input + Decimal(20) * rates.output + Decimal(2048) * rates.cacheRead
+        #expect(answer.spend == (first + second) / 1_000_000, "\(provider.rawValue)")
+
+        let call = try #require(try setup.tools.calls().last)
+        #expect(call.tool == "opencode")
+        #expect(call.argv == ["run", "--standalone", "--format", "json", "--model", "leverage/\(model.id)",
+                              "--agent", "leverage-build"], "\(provider.rawValue)")
+        #expect(call.env["LEVERAGE_OPENCODE_API_KEY"] == "[token]", "\(provider.rawValue)")
+        #expect(try setup.filesHoldingTheToken() == [], "\(provider.rawValue)")
+    }
+
     @Test("an error line the stand-in plays is a failure the provider's rules judge, and no log line holds the token")
     func standInErrorLine() async throws {
         let setup = try Setup()

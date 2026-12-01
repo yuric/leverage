@@ -263,6 +263,36 @@ jobs:
       - name: Speed smoke run
         run: scripts/speed_run.sh --smoke
 
+  # The data-only claim (FR-076): a made-up token provider is added to a
+  # copy of the contract by the guide's data steps alone (a registry row, a
+  # descriptor, reply files, a priced model, the PRD's two rows), the Swift
+  # contract is regenerated in the copy, the runner is built there, and the
+  # conformance suites and a stand-in opencode run of the new provider to an
+  # answer pass. A step the copy needs that
+  # api/contract/providers/README.md does not name fails the job.
+  made-up-provider:
+    name: Made-up provider added by data alone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show the toolchain
+        run: |
+          swift --version
+          docker --version
+      - name: Self-test of the made-up provider check
+        run: python3 -I scripts/test_made_up_provider_check.py
+      - name: Make the configuration
+        run: python3 -I scripts/make_env.py
+      - name: Build the API image
+        run: docker compose build api
+      - name: Add the made-up provider, build the runner on Linux, run the suites
+        env:
+          LEVERAGE_TEST_PATIENCE: "4"
+        run: python3 -I scripts/made_up_provider_check.py --api-contract
+
   # The eval suites of "Every task needs specific details" and the
   # approval of outward actions (milestone 4 plan RV-1 to RV-6, AV-1 to
   # AV-6): the scorer's, the check's and the run script's self-tests, none

@@ -188,6 +188,9 @@ research, and the following code and checks.
   `refresh_models.py` (the maintainer rewrites a token provider's model
   snapshot from its listing; it refuses under CI),
   `restore_drill.sh` (a backup restored into an emptied cluster),
+  `made_up_provider_check.py` (adds a made-up token provider to a copy of the
+  contract by the provider guide's data steps alone, regenerates, builds the
+  runner and runs the conformance suites and a stand-in run of it; FR-076),
   `speed_run.sh`, `secret_scan.py`, `make_env.py` (makes `.env` with
   values of its own), `check_home_paths.py`, `generate_swift_contract.py`,
   `app_compose.py`, `changelog.py` (checks, renders and releases the
@@ -200,7 +203,7 @@ research, and the following code and checks.
   reply-file check, the capture self-test, app bundle, on Linux the end-to-end runs (`e2e_core_loop.sh`,
   `e2e_handoff.sh`, `e2e_rule_checks.sh`, `e2e_questions_approvals.sh`, `e2e_credentials.sh`,
   `e2e_tokens.sh`)
-  and the restore drill, and the
+  and the restore drill, on Linux the made-up provider check, and the
   eval suite's checks (`check_evals.py` and the self-tests of the eval
   scripts), the marketing page and deployment tests, and the subscription
   preview's mock model tests, on every pull request;
@@ -347,6 +350,7 @@ python3 -I scripts/generate_swift_contract.py --check  # Swift copy of the contr
 python3 -I scripts/test_generate_swift_contract.py   # self-test of the generator
 python3 -I scripts/check_model_catalog.py            # model catalog and its use agree
 python3 -I scripts/test_check_model_catalog.py       # self-test of the catalog check
+python3 -I scripts/test_made_up_provider_check.py    # the data-only claim, quick (copy, add a provider, regenerate, check)
 python3 -I scripts/test_refresh_models.py            # self-test of the maintainer's snapshot refresh
 python3 -I scripts/test_app_compose.py               # self-test of the bundle's compose file
 python3 -I scripts/test_secret_scan.py               # self-test of the secret scan
@@ -490,6 +494,7 @@ scripts/e2e_questions_approvals.sh                   # eight runs with stand-ins
 scripts/e2e_credentials.sh                          # three stand-in Credentials cases
 scripts/e2e_tokens.sh                                # six stand-in cases of tokens that carry out work
 scripts/restore_drill.sh                             # back up, empty the cluster, restore, replay
+python3 -I scripts/made_up_provider_check.py         # a made-up provider by data alone: build the runner lane, run its suites
 scripts/speed_run.sh                                 # 50 seats for 120 s; prints the speed table
 scripts/build_app.sh && scripts/smoke_app.sh         # build dist/Leverage.app, open it, check its server
 ```
