@@ -1,0 +1,153 @@
+import AppKit
+import Foundation
+import LeverageKit
+import Observation
+
+/// The time, calendar and locale the subscription's words are written
+/// against, so a test can fix them.
+struct SubscriptionClock: Sendable {
+    var now: @Sendable () -> Date
+    var calendar: Calendar
+    var locale: Locale
+
+    static let system = SubscriptionClock(now: { Date() }, calendar: .current, locale: .current)
+}
+
+/// The account row's second line (FR-001): a problem is drawn in the stop colour.
+struct SubscriptionLine: Equatable, Sendable {
+    let text: String
+    let isProblem: Bool
+}
+
+/// Leverage's own subscription as this Mac knows it (FR-023): the state kept
+/// in the support folder, outside the event log, and read again from the
+/// subscription service. It gives the account row its second line, the
+/// menu its plan, and Needs you its Subscription item (FR-017 to FR-019).
+///
+/// The app opens and closes that item itself, from this state: the server
+/// never stores it and no event names it, so the log carries no
+/// subscription state (FR-023; `opened_by: app` in `needs_you.json`). The
+/// macOS notification of every Needs you item is posted once for each
+/// failed payment the Mac learns of, also when it learns of it at launch.
+@MainActor
+@Observable
+final class SubscriptionModel {
+    /// The Subscription item's id, on the Needs you screen and in its notification.
+    static let itemID = UUID(uuidString: "5B5C61B0-0000-4000-8000-000000000018")!
+
+    private(set) var state: SubscriptionState
+
+    @ObservationIgnored private let store: any SubscriptionStoring
+    @ObservationIgnored private let service: any SubscriptionServiceClient
+    @ObservationIgnored private let notifier: any Notifying
+    @ObservationIgnored private let clock: SubscriptionClock
+    @ObservationIgnored private let log = Log(component: "subscription")
+
+    init(
+        store: any SubscriptionStoring, service: any SubscriptionServiceClient, notifier: any Notifying,
+        clock: SubscriptionClock = .system
+    ) {
+        self.store = store
+        self.service = service
+        self.notifier = notifier
+        self.clock = clock
+        state = store.load()
+    }
+
+    // MARK: what the window shows
+
+    var rowLine: SubscriptionLine { Self.rowLine(for: state, clock: clock) }
+    var menuLine: String { Self.menuLine(for: state, clock: clock) }
+    var paymentDue: SubscriptionPaymentDue? {
+        if case .paymentDue(let due) = state { return due }
+        return nil
+    }
+
+    var needsYouRow: NeedsYouRow? { Self.needsYouRow(for: state, clock: clock) }
+    var needsYouRows: [NeedsYouRow] { needsYouRow.map { [$0] } ?? [] }
+
+    /// The plan the owner has now: none once a cancelled subscription has ended.
+    private static func currentPlan(of state: SubscriptionState, clock: SubscriptionClock) -> SubscriptionPlan? {
+        if case .cancelled(_, let endsOn) = state, endsOn <= clock.now() { return nil }
+        return state.plan
+    }
+
+    static func rowLine(for state: SubscriptionState, clock: SubscriptionClock) -> SubscriptionLine {
+        if case .paymentDue = state { return SubscriptionLine(text: SubscriptionCopy.cardDeclined.text, isProblem: true) }
+        let text = currentPlan(of: state, clock: clock)?.name ?? SubscriptionCopy.noSubscription.text
+        return SubscriptionLine(text: text, isProblem: false)
+    }
+
+    static func menuLine(for state: SubscriptionState, clock: SubscriptionClock) -> String {
+        currentPlan(of: state, clock: clock).map(SubscriptionCopy.planWithPrice) ?? SubscriptionCopy.noSubscription.text
+    }
+
+    static func needsYouRow(for state: SubscriptionState, clock: SubscriptionClock) -> NeedsYouRow? {
+        guard case .paymentDue(let due) = state else { return nil }
+        var row = NeedsYouRow(
+            id: itemID, kind: .subscriptionPaymentFailed, taskID: nil, credentialID: nil,
+            heading: SubscriptionCopy.paymentFailedHeading.text,
+            body: SubscriptionCopy.paymentFailedBody(due, clock: clock),
+            buttons: [
+                NeedsYouButton(action: .updatePaymentMethod, label: SubscriptionCopy.updatePaymentMethod.text),
+                NeedsYouButton(action: .openSubscription, label: SubscriptionCopy.openSubscription.text),
+            ])
+        row.chip = SubscriptionCopy.chip.text
+        return row
+    }
+
+    // MARK: reading
+
+    /// Asks the service for the subscription, shows the answer and keeps it on
+    /// this Mac. A read that fails keeps the state the Mac had. A failed
+    /// payment that was not already kept is announced once.
+    func refresh() async {
+        let read: SubscriptionState
+        do {
+            read = try await service.subscription()
+        } catch {
+            if !(error is CancellationError) { log.warning("the subscription could not be read: \(error.localizedDescription)") }
+            return
+        }
+        guard !Task.isCancelled else { return }
+        let previous = state
+        state = read
+        if read != previous {
+            do {
+                try store.save(read)
+            } catch {
+                log.warning("the subscription could not be kept on this Mac: \(error.localizedDescription)")
+            }
+        }
+        if case .paymentDue(let due) = read, previous != read, Self.newFailure(due, after: previous),
+           let row = needsYouRow {
+            await notifier.post(OwnerNotification(itemID: row.id, title: row.heading, body: row.body))
+        }
+    }
+
+    /// Whether `due` is a failure the Mac did not know of: another day, or
+    /// none before.
+    private static func newFailure(_ due: SubscriptionPaymentDue, after previous: SubscriptionState) -> Bool {
+        guard case .paymentDue(let known) = previous else { return true }
+        return known.declinedOn != due.declinedOn
+    }
+
+    /// Reads the subscription now and each time the app comes to the front,
+    /// until the task is cancelled. The shell runs it while the owner is
+    /// signed in.
+    func watch(activationCenter: NotificationCenter = .default) async {
+        let (activations, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let observer = activationCenter.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil
+        ) { _ in signal.yield() }
+        defer {
+            activationCenter.removeObserver(observer)
+            signal.finish()
+        }
+        await refresh()
+        for await _ in activations {
+            if Task.isCancelled { return }
+            await refresh()
+        }
+    }
+}

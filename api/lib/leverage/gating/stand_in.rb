@@ -117,11 +117,11 @@ module Leverage
       end
 
       def built_by_providers(task_id:)
-        @built_by.fetch(task_id, []).map { |provider| provider_group(provider) }.uniq
+        @built_by.fetch(task_id, []).map { |provider| Providers.group!(provider) }.uniq
       end
 
       def provider_allowed?(task_id:, provider:)
-        group = provider_group(provider)
+        group = Providers.group!(provider)
         return true if rules_at("review.assign").empty?
 
         !built_by_providers(task_id: task_id).include?(group)
@@ -226,13 +226,6 @@ module Leverage
 
         provider = @seat_providers[seat_id]
         provider.nil? || provider_allowed?(task_id: task_id, provider: provider)
-      end
-
-      def provider_group(provider)
-        entry = Contract.registry.fetch("credential_providers").find { |candidate| candidate["provider"] == provider }
-        raise ArgumentError, "unknown provider #{provider.inspect}" unless entry
-
-        entry.fetch("provider_group")
       end
     end
   end

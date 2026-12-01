@@ -508,6 +508,13 @@ def doctored_contract_cases(contract):
     case("the reclaimed task navigation choice dropped from the structured list", open_task_dropped,
          ["Needs you", "A task that was taken back is still waiting", "navigation", "`open_task`"])
 
+    def subscription_navigation_dropped(c):
+        item = entry(c["needs_you.json"]["items"], "item", "subscription_payment_failed")
+        item["choices"] = [ch for ch in item["choices"] if ch["choice"] != "update_payment_method"]
+    case("the subscription item's Update payment method dropped from the structured list",
+         subscription_navigation_dropped,
+         ["Needs you", "Subscription payment failed", "navigation", "`update_payment_method`"])
+
     def next_kinds(c):
         kinds = c["registry.json"]["next_kinds"]
         kinds[0], kinds[1] = kinds[1], kinds[0]

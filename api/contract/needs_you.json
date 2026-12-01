@@ -249,6 +249,20 @@
         "required": ["seat_id", "waited_minutes"]
       },
       "closes": "When task.claimed, task.returned or task.cancelled is written. Opening the task or Agents leaves the item open."
+    },
+    {
+      "item": "subscription_payment_failed",
+      "prd_item": "Subscription payment failed",
+      "about": "workspace",
+      "hold_reason": null,
+      "opened_by": "app",
+      "prd_choices": "Update payment method, which opens Stripe's page, or Open Subscription. The app opens it from the subscription's state on this Mac, and it closes on its own when the payment is made.",
+      "choices": [
+        {"choice": "update_payment_method", "operation_id": null, "when": null},
+        {"choice": "open_subscription", "operation_id": null, "when": null}
+      ],
+      "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
+      "closes": "On its own when the subscription's state on this Mac is no longer payment due: the payment was made (FR-019), or the subscription was cancelled or ended. Update payment method and Open Subscription leave it open. The app opens and closes it from that state; the server never stores it and no event names it, so the log carries no subscription state (FR-023)."
     }
   ]
 }

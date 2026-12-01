@@ -357,7 +357,7 @@ class ReportLimitTest < ActiveSupport::TestCase
 
   test "a credential that is not an added login, a seat with no credential, and not exactly one id are 422 invalid" do
     trace_11
-    token = scenario.credential(kind: "api_token", provider: "claude")
+    token = scenario.token_credential(provider: "claude_api")
     adding = scenario.credential(provider: "codex", added: false)
     own = scenario.seat(role: "builder", provider: "codex")
     own_task = scenario.task(state: "working", builder: own)

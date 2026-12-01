@@ -19,11 +19,14 @@ struct NeedsYouRow: Identifiable, Equatable, Sendable {
     var ruleID: UUID?
     var checkID: UUID?
     var actionMayHaveStarted = false
+    /// The chip above the heading; only Leverage's own Subscription item has one (FR-018).
+    var chip: String?
 }
 
 /// The Needs you screen (HM-21, HM-24): the open items from `list_inbox`, a
 /// row for each, and the commands of its buttons. An item of a kind the app
-/// cannot read in full remains visible.
+/// cannot read in full remains visible. The items the app opens itself
+/// (the Subscription item, FR-018) come first, from `localRows`.
 @MainActor
 @Observable
 final class NeedsYouModel {
@@ -36,7 +39,9 @@ final class NeedsYouModel {
     }
 
     private(set) var state: State = .loading
-    private(set) var rows: [NeedsYouRow] = []
+    /// Every row: the app's own items, then the server's.
+    var rows: [NeedsYouRow] { localRows() + listedRows }
+    private var listedRows: [NeedsYouRow] = []
     @ObservationIgnored private var items: [UUID: InboxItem] = [:]
     /// The row whose Cancel task is waiting for the owner's answer.
     private(set) var confirmingCancel: UUID?
@@ -52,6 +57,9 @@ final class NeedsYouModel {
     @ObservationIgnored private let timing: FollowTiming
     private let locale: Locale
     @ObservationIgnored private let openAgents: @MainActor () -> Void
+    @ObservationIgnored private let localRows: @MainActor () -> [NeedsYouRow]
+    @ObservationIgnored private let openPaymentUpdate: @MainActor () -> Void
+    @ObservationIgnored private let openSubscription: @MainActor () -> Void
     /// The key of each command sent, kept until the server has answered it.
     @ObservationIgnored private var keys: [String: IdempotencyKey] = [:]
     @ObservationIgnored private var names = NeedsYouNames()
@@ -65,12 +73,18 @@ final class NeedsYouModel {
     init(
         api: any OwnerAPI, noteRead: @escaping @MainActor (Int) -> Void,
         openTask: @escaping @MainActor (UUID, Bool) -> Void, openAgents: @escaping @MainActor () -> Void = {},
-        timing: FollowTiming = .normal, locale: Locale = .current
+        timing: FollowTiming = .normal, locale: Locale = .current,
+        localRows: @escaping @MainActor () -> [NeedsYouRow] = { [] },
+        openPaymentUpdate: @escaping @MainActor () -> Void = {},
+        openSubscription: @escaping @MainActor () -> Void = {}
     ) {
         self.api = api
         self.noteRead = noteRead
         self.openTask = openTask
         self.openAgents = openAgents
+        self.localRows = localRows
+        self.openPaymentUpdate = openPaymentUpdate
+        self.openSubscription = openSubscription
         self.timing = timing
         self.locale = locale
     }
@@ -166,7 +180,7 @@ final class NeedsYouModel {
             names = readNames
             items = Dictionary(uniqueKeysWithValues: open.map { ($0.id, $0) })
             (checkNotes, ruleNames) = notes
-            rows = open.map { row(for: $0) }
+            listedRows = open.map { row(for: $0) }
             let live = Set(rows.map(\.id))
             failures = failures.filter { live.contains($0.key) }
             if let confirming = confirmingCancel, !live.contains(confirming) { confirmingCancel = nil }
@@ -388,6 +402,9 @@ final class NeedsYouModel {
             guard row.ruleID != nil else { return }
             confirmingTurnOff = rowID
         case .connectAgent, .openAgents: openAgents()
+        // Both leave the item open: it closes when the payment is made (FR-019).
+        case .updatePaymentMethod: openPaymentUpdate()
+        case .openSubscription: openSubscription()
         case .startAgent:
             guard let id = items[rowID]?.aboutID else { return }
             await run(on: rowID, command: .startSeat, subject: id) { try await self.api.startSeat(seatID: id, key: $0) }

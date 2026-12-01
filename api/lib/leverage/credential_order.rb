@@ -11,7 +11,7 @@ module Leverage
     # already reserved a position, which does not determine where it lands.
     def place(credential)
       others = @credentials.where.not(id: credential.id)
-      first_token = others.added.tokens.order(:position).first if credential.kind == "login"
+      first_token = others.added.tokens.order(:position).first if Providers.login?(credential.provider)
       position = if first_token
         others.where(position: first_token.position..).update_all("position = position + 1")
         first_token.position

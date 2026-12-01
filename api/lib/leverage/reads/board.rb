@@ -231,7 +231,7 @@ module Leverage
           end
           if seat.role == "general"
             account = Candidates.first_available(seat, nil, @now)
-            return false if Eligibility.gemini_review?(seat, account&.provider)
+            return false if Eligibility.general_cannot_review?(seat, account&.provider)
           end
 
           Candidates.for(seat, work: review).any?

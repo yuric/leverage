@@ -9,10 +9,11 @@ module Leverage
   module Candidates
     module_function
 
-    # Rule 1: every added login whose position is at or after the seat's
-    # own credential's, in position order, its own first. A seat with no
-    # credential (one that connects on its own) has none. API tokens keep
-    # their place in the order but are no candidate (L672).
+    # Rule 1: every added credential that carries out work (Providers,
+    # FR-061: today every login and no API token) whose position is at or
+    # after the seat's own credential's, in position order, its own first.
+    # A seat with no credential (one that connects on its own) has none.
+    # API tokens keep their place in the order but are no candidate (L672).
     #
     # With work, keep only the candidates allowed by rule 3.
     def for(seat, work: nil)
@@ -21,7 +22,8 @@ module Leverage
       own = Credential.find_by(id: seat.credential_id, workspace_id: seat.workspace_id)
       return [] unless own
 
-      candidates = Credential.added.where(workspace_id: seat.workspace_id, kind: "login").where(position: own.position..)
+      candidates = Credential.added.where(workspace_id: seat.workspace_id, provider: Providers.working)
+        .where(position: own.position..)
         .order(:position, :id).to_a
       work ? candidates.select { |credential| passes_for_work?(seat, credential, work) } : candidates
     end
@@ -132,7 +134,7 @@ module Leverage
     # Whether credential is of the seat's provider group (L588: "the same
     # provider"). A seat with no credential is of its own provider's.
     def same_group?(seat, credential)
-      credential.nil? || provider_group(credential.provider) == provider_group(seat.provider)
+      credential.nil? || Providers.group(credential.provider) == Providers.group(seat.provider)
     end
 
     # HE-35: the cause of a wait_ready step that opens now for task:
@@ -160,7 +162,8 @@ module Leverage
     # Rule 3: for one piece of work, a credential of another provider group
     # whose strength rank is below the task's minimum is passed over (a
     # credential with no rank has none); for a review, so is one the
-    # provider rule refuses (Gating.provider_allowed?, HE-41).
+    # provider rule refuses (Gating.provider_allowed?, HE-41), and, for a
+    # General seat, one whose harness cannot review (GA-9, FR-063).
     def passes_for_work?(seat, credential, work)
       return true unless work
 
@@ -170,7 +173,7 @@ module Leverage
       return false if minimum && rank && rank < minimum && !same_group?(seat, credential)
       return true unless work.is_a?(Review)
 
-      return false if seat.role == "general" && credential.provider == "gemini"
+      return false if seat.role == "general" && Providers.cannot_review?(credential.provider)
 
       Gating.provider_allowed?(task_id: task.id, provider: credential.provider)
     end
@@ -193,15 +196,6 @@ module Leverage
       !Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids.include?(task.id)
     end
 
-    # The provider group of a credential_providers value; a provider the
-    # registry does not list is its own group.
-    def provider_group(provider)
-      @provider_groups ||= Contract.registry.fetch("credential_providers")
-        .to_h { |entry| [ entry.fetch("provider"), entry.fetch("provider_group") ] }.freeze
-      @provider_groups.fetch(provider, provider)
-    end
-
-    private_class_method :usable?, :passes_for_work?, :task_of, :last_effective_at, :eligible_but_for_accounts?,
-      :provider_group
+    private_class_method :usable?, :passes_for_work?, :task_of, :last_effective_at, :eligible_but_for_accounts?
   end
 end
