@@ -10,10 +10,13 @@ struct HandoffRow: Identifiable, Equatable, Sendable {
     let number: Int
     /// "Claude, Personal"
     let name: String
-    /// The login's availability or the token's "Not used for work yet".
+    /// The credential's availability, or "Not used for work yet" for one
+    /// that runs no work: a token whose provider does not carry out work
+    /// (FR-071) or that has no model (ADR 0024 item 7).
     let state: String
     let tone: Tokens.Tone
-    /// The next login for a login, or why the token stays in the order.
+    /// The next credential below that runs work, or why this one stays in
+    /// the order without running any (ADR 0024 item 19).
     let handsOff: String
 }
 
@@ -59,12 +62,14 @@ final class HandoffModel {
     @ObservationIgnored private var credentials: [Credential] = []
     @ObservationIgnored private var working: Set<UUID> = []
     @ObservationIgnored private var unanswered: (order: [UUID], key: IdempotencyKey)?
+    @ObservationIgnored private let tables: ProviderTables
 
     init(
         api: any OwnerAPI, noteRead: @escaping @MainActor (Int) -> Void, now: @escaping () -> Date = Date.init,
-        calendar: Calendar = .current, locale: Locale = .current
+        calendar: Calendar = .current, locale: Locale = .current, tables: ProviderTables = .generated
     ) {
         self.api = api
+        self.tables = tables
         self.noteRead = noteRead
         self.now = now
         self.calendar = calendar
@@ -207,21 +212,21 @@ final class HandoffModel {
     private func updateRows() {
         let at = now()
         let clock = ResetClock(now: { at }, calendar: calendar, locale: locale)
-        var nextLogin: String?
+        var nextWorking: String?
         var fromLast: [HandoffRow] = []
         for (index, credential) in credentials.enumerated().reversed() {
             let name = ProviderNames.account(credential)
             let state: String
             let tone: Tokens.Tone
             let handsOff: String
-            if !ProviderTables.generated.runsWork(credential.provider) {
+            if !credential.runsWork(tables) {
                 state = HandoffCopy.notUsedForWorkYet.text
                 tone = .plain
                 handsOff = state
             } else {
                 (state, tone) = Self.stateWords(of: credential, working: working.contains(credential.id), at: at, clock: clock)
-                handsOff = nextLogin.map { HandoffCopy.handsOffTo.filled(["account": $0]) } ?? HandoffCopy.handsOffToNobody.text
-                nextLogin = name
+                handsOff = nextWorking.map { HandoffCopy.handsOffTo.filled(["account": $0]) } ?? HandoffCopy.handsOffToNobody.text
+                nextWorking = name
             }
             fromLast.append(HandoffRow(
                 id: credential.id, number: index + 1, name: name, state: state, tone: tone, handsOff: handsOff))

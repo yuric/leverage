@@ -58,12 +58,12 @@ final class SetupAssistantModel {
 
     /// One row of the Agents screen: a login, and the General agent that runs on it.
     struct AgentRow: Identifiable, Equatable, Sendable {
-        let login: SetupModel.Login
+        let credential: SetupModel.WorkCredential
         let isOn: Bool
         let isConnected: Bool
         /// Its harness cannot review (FR-063): Antigravity's, today.
         let cannotReview: Bool
-        var id: UUID { login.id }
+        var id: UUID { credential.id }
     }
 
     /// The wait-toned note under the agents.
@@ -137,7 +137,7 @@ final class SetupAssistantModel {
 
     /// Where the assistant opens: on the first thing that is not there yet.
     static func opening(for facts: SetupModel.Facts) -> Screen {
-        if facts.logins.isEmpty { return .welcome }
+        if facts.credentials.isEmpty { return .welcome }
         if !facts.isDone(.logins) { return .secondLogin }
         if !facts.isDone(.agents) { return .agents }
         return .firstTask
@@ -153,8 +153,8 @@ final class SetupAssistantModel {
     var canContinue: Bool {
         switch screen {
         case .welcome: true
-        case .firstLogin: !facts.logins.isEmpty && attempt == nil
-        case .secondLogin: facts.loginProviders.count >= SetupModel.Facts.providersNeeded && attempt == nil
+        case .firstLogin: !facts.credentials.isEmpty && attempt == nil
+        case .secondLogin: facts.credentialProviders.count >= SetupModel.Facts.providersNeeded && attempt == nil
         case .agents: agentsStarted && !isStartingAgents
         case .firstTask: canSend
         }
@@ -189,7 +189,7 @@ final class SetupAssistantModel {
 
     /// The four logins; an API token runs no agent, so none is offered here.
     var tiles: [ProviderTile] {
-        let added = facts.loginProviders
+        let added = facts.credentialProviders
         return ProviderNames.logins.map { provider in
             ProviderTile(
                 provider: provider, name: ProviderNames.name(provider), tool: ProviderNames.tool(provider),
@@ -201,8 +201,8 @@ final class SetupAssistantModel {
     /// The tiles show until this screen's login is there.
     var showsTiles: Bool {
         switch screen {
-        case .firstLogin: facts.logins.isEmpty
-        case .secondLogin: facts.loginProviders.count < SetupModel.Facts.providersNeeded
+        case .firstLogin: facts.credentials.isEmpty
+        case .secondLogin: facts.credentialProviders.count < SetupModel.Facts.providersNeeded
         case .welcome, .agents, .firstTask: false
         }
     }
@@ -253,10 +253,10 @@ final class SetupAssistantModel {
         guard finished.step == .done else { return }
         for _ in 0..<3 {
             await setup.load()
-            if facts.logins.contains(where: { $0.id == finished.credentialID }) { break }
+            if facts.credentials.contains(where: { $0.id == finished.credentialID }) { break }
             try? await Task.sleep(for: .milliseconds(300))
         }
-        guard attempt === finished, facts.logins.contains(where: { $0.id == finished.credentialID }) else { return }
+        guard attempt === finished, facts.credentials.contains(where: { $0.id == finished.credentialID }) else { return }
         attempt = nil
         showsOneSubscription = false
     }
@@ -267,16 +267,16 @@ final class SetupAssistantModel {
 
     /// Continue with one provider: on to the agents.
     func continueWithOne() {
-        guard screen == .secondLogin, !facts.logins.isEmpty else { return }
+        guard screen == .secondLogin, !facts.credentials.isEmpty else { return }
         go(to: .agents)
     }
 
     // MARK: agents
 
     var agentRows: [AgentRow] {
-        facts.logins.map { login in
+        facts.credentials.map { login in
             AgentRow(
-                login: login, isOn: !agentsOff.contains(login.id), isConnected: isConnected(login.id),
+                credential: login, isOn: !agentsOff.contains(login.id), isConnected: isConnected(login.id),
                 cannotReview: !tables.canReview(login.provider))
         }
     }
@@ -302,11 +302,11 @@ final class SetupAssistantModel {
         let rows = onRows
         guard !rows.isEmpty else { return .turnOnOne }
         var providers: [Provider] = []
-        for row in rows where !providers.contains(row.login.provider) { providers.append(row.login.provider) }
+        for row in rows where !providers.contains(row.credential.provider) { providers.append(row.credential.provider) }
         if providers.count < SetupModel.Facts.providersNeeded { return .oneProvider }
         let others = rows.filter { !$0.cannotReview }
         if rows.contains(where: \.cannotReview), others.count == 1, let other = others.first {
-            return .geminiReviews(other: other.login.label)
+            return .geminiReviews(other: other.credential.label)
         }
         return nil
     }
@@ -323,12 +323,12 @@ final class SetupAssistantModel {
         agentFailure = nil
         var named: [String] = []
         for row in onRows where !row.isConnected {
-            let login = row.login
+            let login = row.credential
             let kept = sentAgents[login.id]
             let name = kept?.request.name ?? facts.freeAgentName(for: login, besides: named)
             named.append(name)
             let request = ConnectSeatRequest(
-                name: name, role: .general, provider: login.provider, model: "", effort: "",
+                name: name, role: .general, provider: login.provider, model: login.tokenModel ?? "", effort: "",
                 strengthRank: AgentStrength.standard.rawValue, credentialID: login.id)
             let key = (kept?.request == request ? kept?.key : nil) ?? IdempotencyKey()
             sentAgents[login.id] = (request, key)

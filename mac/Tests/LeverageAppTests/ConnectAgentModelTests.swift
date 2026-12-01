@@ -58,7 +58,7 @@ struct ConnectAgentModelTests {
     func logins() async {
         let model = makeModel(owner())
         await model.load()
-        #expect(model.logins.map(\.label) == ["Claude, Personal", "Codex, Team"])
+        #expect(model.credentials.map(\.label) == ["Claude, Personal", "Codex, Team"])
         #expect(model.credentialID == Fixtures.loginID)
         #expect(!model.canConnect)
         model.name = "  "
@@ -73,7 +73,7 @@ struct ConnectAgentModelTests {
         let model = makeModel(owner)
         #expect(!model.needsLogin, "wait until Credentials confirms the list is empty")
         await model.load()
-        #expect(model.logins.isEmpty)
+        #expect(model.credentials.isEmpty)
         #expect(model.credentialID == nil)
         model.name = "Builder one"
         #expect(!model.canConnect)
@@ -155,7 +155,7 @@ struct ConnectAgentModelTests {
         await model.load()
         model.name = "Example agent"
         model.role = .reviewer
-        #expect(model.logins.isEmpty)
+        #expect(model.credentials.isEmpty)
         #expect(!model.needsLogin)
         #expect(model.chosenProvider == nil)
         #expect(model.geminiHiddenForReviewer)
@@ -173,15 +173,15 @@ struct ConnectAgentModelTests {
         let model = makeModel(owner(logins: list))
         await model.load()
         #expect(model.role == .general)
-        #expect(model.logins.contains { $0.id == Fixtures.geminiLoginID })
+        #expect(model.credentials.contains { $0.id == Fixtures.geminiLoginID })
         model.credentialID = Fixtures.geminiLoginID
         model.role = .reviewer
-        #expect(model.logins.map(\.id) == [Fixtures.loginID, Fixtures.secondLoginID])
+        #expect(model.credentials.map(\.id) == [Fixtures.loginID, Fixtures.secondLoginID])
         #expect(model.credentialID == Fixtures.loginID)
         #expect(model.geminiHiddenForReviewer)
         model.role = .builder
         #expect(!model.geminiHiddenForReviewer)
-        #expect(model.logins.count == 3)
+        #expect(model.credentials.count == 3)
     }
 
     @Test("General is offered first alongside the four dedicated roles")
@@ -328,7 +328,7 @@ struct ConnectAgentModelTests {
             let owner = owner(logins: list)
             let model = await orchestratorModel(tested: [], owner: owner)
             model.role = role
-            #expect(model.logins.count == 3, "\(role)")
+            #expect(model.credentials.count == 3, "\(role)")
             #expect(!model.geminiHiddenForReviewer)
             model.credentialID = Fixtures.geminiLoginID
             model.modelName = "claude-opus-5-5"
@@ -351,9 +351,9 @@ struct ConnectAgentModelTests {
         ]
         let model = await orchestratorModel(tested: [], logins: list)
         model.role = .reviewer
-        #expect(model.logins.count == 2)
+        #expect(model.credentials.count == 2)
         model.role = .orchestrator
-        #expect(model.logins.count == 3)
+        #expect(model.credentials.count == 3)
     }
 
     @Test("an orchestrator that connects on its own is connected like a builder: no login, its provider, and a landing prompt")
@@ -737,7 +737,7 @@ struct ConnectAgentModelTests {
         let model = makeModel(owner)
         await model.load()
         #expect(model.failure == ShellCopy.cannotReach.text)
-        #expect(model.logins.isEmpty)
+        #expect(model.credentials.isEmpty)
         #expect(!model.needsLogin)
         model.mode = .connectsOnItsOwn
         model.name = "Example agent"
@@ -891,7 +891,7 @@ extension ConnectAgentModelTests {
         let login = Fixtures.credential(Fixtures.loginID, name: "Personal", toolVersion: "Claude Code 2.9.0")
         let model = makeModel(owner(logins: [login]))
         await model.load()
-        #expect(model.logins.first?.toolVersion == "Claude Code 2.9.0")
+        #expect(model.credentials.first?.toolVersion == "Claude Code 2.9.0")
     }
 
     @Test("A model requiring a newer tool is listed with the exact requirement")

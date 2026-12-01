@@ -22,12 +22,17 @@ public struct Credential: Codable, Equatable, Sendable {
     /// time. Limited means this is set and `limitedUntil` is nil or later
     /// than now (HE-3).
     public let limitedSince: Date?
+    /// An API token's per-run spend ceiling in US dollars, as a decimal
+    /// string; nil for a login, or where the server does not send it
+    /// (FR-077, ADR 0024 item 17).
+    public let runSpendCeiling: String?
 
     public init(
         id: UUID, kind: CredentialKind = .login, provider: Provider, name: String, maskedLabel: String? = nil,
         plan: String? = nil, accountEmail: String? = nil, state: CredentialState = .active,
         limitedUntil: Date? = nil, limitedSince: Date? = nil, position: Int, model: String? = nil,
-        effort: String? = nil, strengthRank: Int? = nil, lastVerifiedAt: Date? = nil
+        effort: String? = nil, strengthRank: Int? = nil, lastVerifiedAt: Date? = nil,
+        runSpendCeiling: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -44,6 +49,7 @@ public struct Credential: Codable, Equatable, Sendable {
         self.effort = effort
         self.strengthRank = strengthRank
         self.lastVerifiedAt = lastVerifiedAt
+        self.runSpendCeiling = runSpendCeiling
     }
 
     enum CodingKeys: String, CodingKey {
@@ -54,6 +60,7 @@ public struct Credential: Codable, Equatable, Sendable {
         case limitedSince = "limited_since"
         case strengthRank = "strength_rank"
         case lastVerifiedAt = "last_verified_at"
+        case runSpendCeiling = "run_spend_ceiling"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -73,6 +80,7 @@ public struct Credential: Codable, Equatable, Sendable {
         try container.encode(effort, forKey: .effort)
         try container.encode(strengthRank, forKey: .strengthRank)
         try container.encode(lastVerifiedAt, forKey: .lastVerifiedAt)
+        try container.encodeIfPresent(runSpendCeiling, forKey: .runSpendCeiling)
     }
 }
 

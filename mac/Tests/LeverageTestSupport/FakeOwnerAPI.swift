@@ -32,6 +32,8 @@ public struct FakeCall: Equatable, Sendable {
 /// What a fake answers when the test has not said: every call throws it.
 public enum FakeAPIError: Error, Equatable, Sendable {
     case notScripted(ContractOperation)
+    /// An owner operation the contract does not list yet, by its id.
+    case notScriptedOperation(String)
 }
 
 /// The calls a fake recorded, and the answers a test scripted, behind one
@@ -153,6 +155,11 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
             throw FakeAPIError.notScripted(.reorderCredentials)
         }
         public var signInAgain: IDCommand = { _, _ in throw FakeAPIError.notScripted(.signInAgain) }
+        /// `set_spend_ceiling` is not in the contract yet, so its calls are
+        /// kept in `spendCeilingCalls`, not in `calls`.
+        public var setSpendCeiling: @Sendable (UUID, String, IdempotencyKey) async throws -> PlainOutcome = { _, _, _ in
+            throw FakeAPIError.notScriptedOperation("set_spend_ceiling")
+        }
         public var installTool: @Sendable (Provider, IdempotencyKey) async throws -> PlainOutcome = { _, _ in
             throw FakeAPIError.notScripted(.installTool)
         }
@@ -250,8 +257,19 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
     }
 
     private let state = FakeState(Answers())
+    private let spendCeilingLog = Locked<[SpendCeilingCall]>([])
 
     public init() {}
+
+    /// One `set_spend_ceiling` the fake was asked to send.
+    public struct SpendCeilingCall: Equatable, Sendable {
+        public let credentialID: UUID
+        public let ceiling: String
+        public let key: IdempotencyKey
+    }
+
+    /// Every `set_spend_ceiling` asked for so far, in order.
+    public var spendCeilingCalls: [SpendCeilingCall] { spendCeilingLog.value }
 
     /// Changes the scripted answers.
     public func script(_ change: (inout Answers) -> Void) { state.script(change) }
@@ -447,6 +465,16 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
 
     public func signInAgain(credentialID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
         try await record(.signInAgain, Self.id(credentialID), key: key).signInAgain(credentialID, key)
+    }
+
+    public func setSpendCeiling(credentialID: UUID, ceiling: String, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        spendCeilingLog.update { $0.append(SpendCeilingCall(credentialID: credentialID, ceiling: ceiling, key: key)) }
+        var answer: @Sendable (UUID, String, IdempotencyKey) async throws -> PlainOutcome = { _, _, _ in
+            throw FakeAPIError.notScriptedOperation("set_spend_ceiling")
+        }
+        state.script { answer = $0.setSpendCeiling }
+        return try await answer(credentialID, ceiling, key)
     }
 
     public func installTool(provider: Provider, key: IdempotencyKey) async throws -> PlainOutcome {

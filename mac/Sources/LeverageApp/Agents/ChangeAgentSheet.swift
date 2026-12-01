@@ -44,11 +44,11 @@ struct ChangeAgentForm: View {
             }
             if model.offersLogin {
                 FormField(
-                    label: AgentsCopy.loginLabel.text,
+                    label: model.credentialLabel,
                     hint: model.geminiHiddenForReviewer ? AgentsCopy.geminiHidden.text : nil
                 ) {
-                    Picker(AgentsCopy.loginLabel.text, selection: $model.credentialID) {
-                        ForEach(model.loginChoices) { login in
+                    Picker(model.credentialLabel, selection: $model.credentialID) {
+                        ForEach(model.credentialChoices) { login in
                             Text(verbatim: login.label).tag(Optional(login.id))
                         }
                     }

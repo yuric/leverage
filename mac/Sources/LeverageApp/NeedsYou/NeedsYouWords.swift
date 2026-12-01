@@ -125,10 +125,13 @@ struct NeedsYouButton: Identifiable, Equatable, Sendable {
         case markDone(UUID), waive(UUID)
         case grantAccess, raiseCap, changeBudget, resumeProject
         case updatePaymentMethod, openSubscription
+        case verify, remove
     }
 
     let action: Action
     let label: String
+    /// What VoiceOver reads where the label alone does not say what it acts on.
+    var accessibilityLabel: String?
     var id: Action { action }
 }
 
@@ -146,10 +149,8 @@ enum NeedsYouWords {
         // The app opens this item itself (SubscriptionModel); the server
         // never lists it, and one it listed would offer nothing.
         case .subscriptionPaymentFailed: false
-        // A token that stopped working (FR-065): the server opens none until
-        // tokens carry out work, and its words and choices come with the app's
-        // token pull request (ADR 0024).
-        case .tokenStopped: false
+        // A token that stopped working during a run (FR-065, ADR 0024 item 13).
+        case .tokenStopped: true
         }
     }
 
@@ -209,7 +210,7 @@ enum NeedsYouWords {
             return NeedsYouCopy.agentRestartFailedHeading.filled(["agent": name])
         case .reclaimedTaskWaiting: return NeedsYouCopy.reclaimedTaskWaitingHeading.text
         case .subscriptionPaymentFailed: return SubscriptionCopy.paymentFailedHeading.text
-        case .tokenStopped: return NeedsYouCopy.kindOther.text
+        case .tokenStopped: return NeedsYouCopy.tokenStoppedHeading.filled(["account": account])
         case .questionPassedOn:
             let page = names.page(for: item)
             let agent = agentName(question(in: item, page: page)?.askingSeatID, page: page, names: names)
@@ -255,7 +256,10 @@ enum NeedsYouWords {
         case .agentTaskIncomplete: return NeedsYouCopy.agentTaskIncompleteBody.filled(["task": task])
         case .agentTasksAtLimit: return NeedsYouCopy.agentTasksAtLimitBody.text
         case .agentRestartFailed: return NeedsYouCopy.agentRestartFailedBody.text
-        case .subscriptionPaymentFailed, .tokenStopped: return ""
+        case .subscriptionPaymentFailed: return ""
+        case .tokenStopped:
+            let provider = names.provider(of: credential).map(ProviderNames.name) ?? NeedsYouCopy.itsProvider.text
+            return NeedsYouCopy.tokenStoppedBody.filled(["task": task, "account": account, "provider": provider])
         case .reclaimedTaskWaiting:
             let seat = item.facts["seat_id"]?.stringValue.flatMap(UUID.init(uuidString:))
             let agent = agentName(seat, page: names.page(for: item), names: names)
@@ -321,10 +325,20 @@ enum NeedsYouWords {
         if needsTaskPage(kind) || kind == .projectBudgetReached {
             return milestoneFiveButtons(for: item, names: names)
         }
+        let account = names.accountName(credentialID(of: item))
         return item.choices.compactMap { choice in
             switch choice {
             case .signInAgain where kind == .accountSignedOut:
                 return NeedsYouButton(action: .signInAgain, label: NeedsYouCopy.signInAgain.text)
+            // A token never signs in again: Verify or Remove (FR-065).
+            case .verify where kind == .tokenStopped:
+                return NeedsYouButton(
+                    action: .verify, label: NeedsYouCopy.verify.text,
+                    accessibilityLabel: NeedsYouCopy.verifyAccount.filled(["account": account]))
+            case .remove where kind == .tokenStopped:
+                return NeedsYouButton(
+                    action: .remove, label: NeedsYouCopy.remove.text,
+                    accessibilityLabel: NeedsYouCopy.removeAccount.filled(["account": account]))
             case .allowAnotherRound where kind == .pastRoundLimit:
                 return NeedsYouButton(action: .allowAnotherTry, label: NeedsYouCopy.letItTryOnceMore.text)
             case .editContract where [.pastRoundLimit, .refusedForEveryAgent, .checkPastRerunLimit].contains(kind):
@@ -530,7 +544,7 @@ enum NeedsYouWords {
             NeedsYouCopy.agentRestartFailedHeading.filled(["agent": NeedsYouCopy.anAgent.text])
         case .reclaimedTaskWaiting: NeedsYouCopy.reclaimedTaskWaitingHeading.text
         case .subscriptionPaymentFailed: SubscriptionCopy.paymentFailedHeading.text
-        case .tokenStopped: NeedsYouCopy.kindOther.text
+        case .tokenStopped: NeedsYouCopy.kindTokenStopped.text
         case .questionPassedOn: NeedsYouCopy.kindQuestion.text
         case .approval: NeedsYouCopy.kindApproval.text
         case .stoppedAction: NeedsYouCopy.kindStopped.text

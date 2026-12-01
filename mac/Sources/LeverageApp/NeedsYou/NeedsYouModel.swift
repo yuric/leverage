@@ -60,6 +60,8 @@ final class NeedsYouModel {
     @ObservationIgnored private let localRows: @MainActor () -> [NeedsYouRow]
     @ObservationIgnored private let openPaymentUpdate: @MainActor () -> Void
     @ObservationIgnored private let openSubscription: @MainActor () -> Void
+    /// Told to forget a token removed from its item, as Credentials does.
+    @ObservationIgnored private let helper: (any HelperSupervising)?
     /// The key of each command sent, kept until the server has answered it.
     @ObservationIgnored private var keys: [String: IdempotencyKey] = [:]
     @ObservationIgnored private var names = NeedsYouNames()
@@ -76,9 +78,11 @@ final class NeedsYouModel {
         timing: FollowTiming = .normal, locale: Locale = .current,
         localRows: @escaping @MainActor () -> [NeedsYouRow] = { [] },
         openPaymentUpdate: @escaping @MainActor () -> Void = {},
-        openSubscription: @escaping @MainActor () -> Void = {}
+        openSubscription: @escaping @MainActor () -> Void = {},
+        helper: (any HelperSupervising)? = nil
     ) {
         self.api = api
+        self.helper = helper
         self.noteRead = noteRead
         self.openTask = openTask
         self.openAgents = openAgents
@@ -137,7 +141,40 @@ final class NeedsYouModel {
         }
     }
 
+    // MARK: Remove, on a token that stopped working
+
+    /// The row whose Remove is waiting for the owner's answer.
+    private(set) var confirmingRemove: UUID?
+    /// The rows whose Verify is following the helper's checks.
+    private(set) var verifying: Set<UUID> = []
+
+    /// "Remove Claude API, Work?", as Credentials asks it.
+    func removeQuestion(for id: UUID) -> String? {
+        guard let row = rows.first(where: { $0.id == id }) else { return nil }
+        return CredentialsCopy.removeTitle.filled(["name": names.accountName(row.credentialID)])
+    }
+
+    func dismissRemove() { confirmingRemove = nil }
+
+    /// Remove, after the owner confirmed: removes the token, then tells the
+    /// helper to forget it on this Mac. The helper records that before it
+    /// sends, so the cleanup resumes when it starts if it is not running now.
+    func confirmRemove() async {
+        guard let id = confirmingRemove, let credential = rows.first(where: { $0.id == id })?.credentialID else { return }
+        confirmingRemove = nil
+        await command(on: id, name: "remove", reads: false) { key in
+            _ = try await self.api.removeCredential(credentialID: credential, key: key).completedResult()
+            try? await self.helper?.send(.forget(credentialID: credential))
+        }
+        await load()
+    }
+
     func isWaitingForSignIn(_ id: UUID) -> Bool { waitingForSignIn.contains(id) }
+
+    /// The line a row shows while its Sign in again or its Verify runs.
+    func progressLine(_ id: UUID) -> String? {
+        signInWaitingLine(id) ?? (verifying.contains(id) ? CredentialsCopy.verifying.text : nil)
+    }
     /// The line a row shows while Sign in again waits for the owner, or nil:
     /// a tool with no sign-in command (Antigravity) opens no window.
     func signInWaitingLine(_ id: UUID) -> String? {
@@ -185,6 +222,7 @@ final class NeedsYouModel {
             let live = Set(rows.map(\.id))
             failures = failures.filter { live.contains($0.key) }
             if let confirming = confirmingCancel, !live.contains(confirming) { confirmingCancel = nil }
+            if let confirming = confirmingRemove, !live.contains(confirming) { confirmingRemove = nil }
             if let asking = letThroughRow, !live.contains(asking) { dismissLetThrough() }
             if let asking = confirmingTurnOff, !live.contains(asking) { confirmingTurnOff = nil }
             if let prompt, !hasChoice(prompt.action, on: prompt.id) { dismissPrompt() }
@@ -385,6 +423,8 @@ final class NeedsYouModel {
         else { return }
         switch action {
         case .signInAgain: await signInAgain(row)
+        case .verify: await verifyToken(row)
+        case .remove: confirmingRemove = rowID
         case .allowAnotherTry: await allowAnotherTry(row)
         case .changeTask, .completeContract: if let task = row.taskID { openTask(task, true) }
         case .openTask: if let task = row.taskID { openTask(task, false) }
@@ -492,6 +532,28 @@ final class NeedsYouModel {
             if let request = try await follower.follow(requestID, giveUpAfter: self.timing.giveUpAfter),
                !request.succeeded {
                 self.failures[row.id] = CredentialsCopy.failureLine(for: request, provider: provider ?? ProviderTables.generated.defaultProvider)
+            }
+        }
+        await load()
+    }
+
+    /// Verify, on a token that stopped working: runs the token's check again,
+    /// follows the request to its end and reads again. A token found working
+    /// closes the item (FR-065).
+    private func verifyToken(_ row: NeedsYouRow) async {
+        guard let credential = row.credentialID else { return }
+        let provider = names.provider(of: credential).map(ProviderNames.name) ?? NeedsYouCopy.itsProvider.text
+        await command(on: row.id, name: "verify", reads: false) { key in
+            let outcome = try await self.api.verifyCredential(credentialID: credential, key: key)
+            _ = try outcome.completedResult()
+            guard let requestID = outcome.helperRequestID else { return }
+            self.keys["verify-\(row.id)"] = nil
+            self.verifying.insert(row.id)
+            defer { self.verifying.remove(row.id) }
+            let follower = HelperRequestFollower(api: self.api, timing: self.timing)
+            if let request = try await follower.follow(requestID, giveUpAfter: self.timing.giveUpAfter),
+               !request.succeeded {
+                self.failures[row.id] = AddTokenCopy.verifyFailureLine(for: request.failedCheck?.failure, provider: provider)
             }
         }
         await load()

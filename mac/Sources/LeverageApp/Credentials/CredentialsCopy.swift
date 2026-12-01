@@ -15,6 +15,8 @@ enum CredentialsCopy: OwnerFacingCopy {
     case noTokens, active, rowActions, rename, renaming, renameField, remove, removing
     case removeTitle, removeMessage, inUse, cleanupFailed
     case unavailable, noReader, untestedVersion, lookedSignedOut, tokenStopped, tokenUse, handoffModel
+    // A token that carries out work (FR-069, FR-077, FR-082).
+    case tokenModel, tokenCeiling, tokenKeyReadable, tokenNoModel, changeCeiling, saveCeiling, savingCeiling
     case percentUsed, resetsAt, resetsAvailable, resetCount, resetExpiry, readAge
     case resetFiveHour, resetWeekly, resetPerModel, resetFull
     // At its limit, and Sign in again on a signed-out login (HM-45, HM-47).
@@ -69,6 +71,13 @@ enum CredentialsCopy: OwnerFacingCopy {
         case .tokenStopped: "This token no longer works. Remove it and add it again."
         case .tokenUse: "Not used for work yet. Leverage checks it and shows what its provider reports."
         case .handoffModel: "Uses {model} when work moves here from another provider"
+        case .tokenModel: "Runs {model}"
+        case .tokenCeiling: "A run stops when it has spent {amount}."
+        case .tokenKeyReadable: "Commands a build runs can read this token."
+        case .tokenNoModel: "Not used for work: it has no model. Remove it and add it again to choose one."
+        case .changeCeiling: "Change spend ceiling"
+        case .saveCeiling: "Save"
+        case .savingCeiling: "Saving…"
         case .percentUsed: "{percent} used"
         case .resetsAt: "Resets {time}."
         case .resetsAvailable: "Available resets: {resets}"

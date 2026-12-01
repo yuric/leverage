@@ -33,6 +33,7 @@ struct CredentialsContent: View {
     let model: CredentialsModel
     let add: () -> Void
     @State private var renaming: CredentialRow?
+    @State private var changingCeiling: CredentialRow?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -68,12 +69,15 @@ struct CredentialsContent: View {
                         }
                     }
                 }
+                .sheet(item: $changingCeiling) { row in
+                    SpendCeilingSheet(model: model, row: row)
+                }
             }
         }
         .sheet(item: $renaming) { row in
             RenameCredentialSheet(model: model, row: row)
         }
-        .setupSheetOpen(renaming != nil || model.pendingRemoval != nil)
+        .setupSheetOpen(renaming != nil || changingCeiling != nil || model.pendingRemoval != nil)
         .confirmationDialog(
             model.pendingRemoval.map { CredentialsCopy.removeTitle.filled(["name": $0.name]) } ?? "",
             isPresented: removing, titleVisibility: .visible, presenting: model.pendingRemoval
@@ -106,7 +110,8 @@ struct CredentialsContent: View {
                         .foregroundStyle(Tokens.Palette.text2)
                         .accessibilityAddTraits(.isHeader)
                     ForEach(group.rows) { row in
-                        CredentialRowView(row: row, model: model, rename: { renaming = row })
+                        CredentialRowView(
+                            row: row, model: model, rename: { renaming = row }, changeCeiling: { changingCeiling = row })
                     }
                 }
             }
