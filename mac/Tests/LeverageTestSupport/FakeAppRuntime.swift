@@ -12,6 +12,8 @@ public final class FakeAppRuntime: AppRuntime, @unchecked Sendable {
     public let fakeNotifier = FakeNotifier()
     public let fakeInboxCursor = FakeInboxCursorStore()
     public let fakeSetupProgress = FakeSetupProgressStore()
+    public let fakeSubscriptionStore = FakeSubscriptionStore()
+    public let fakeSubscriptionService = FakeSubscriptionService()
 
     public let hostedAccount: HostedAccountAccess?
     public init(hostedAccount: HostedAccountAccess? = nil) { self.hostedAccount = hostedAccount }
@@ -22,6 +24,8 @@ public final class FakeAppRuntime: AppRuntime, @unchecked Sendable {
     public var notifier: any Notifying { fakeNotifier }
     public var inboxCursor: any InboxCursorStoring { fakeInboxCursor }
     public var setupProgress: any SetupProgressStoring { fakeSetupProgress }
+    public var subscriptionStore: any SubscriptionStoring { fakeSubscriptionStore }
+    public var subscriptionService: any SubscriptionServiceClient { fakeSubscriptionService }
 }
 
 /// A value shared between the test and the code under test, behind a lock.

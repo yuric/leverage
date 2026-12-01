@@ -527,9 +527,12 @@ struct ContractExamplesTests {
         ("BriefEntry", ["author_kind"], ActorKind.allCases.map(\.rawValue)),
         ("Hold", ["reason"], HoldReason.allCases.map(\.rawValue)),
         ("BoardTask", ["hold_reasons", "items"], HoldReason.allCases.map(\.rawValue)),
-        ("InboxItem", ["kind"], NeedsYouItem.allCases.map(\.rawValue)),
+        // The Subscription item and its choices are the app's own (opened_by
+        // app in needs_you.json): the server never lists them (FR-023).
+        ("InboxItem", ["kind"], NeedsYouItem.allCases.filter { $0 != .subscriptionPaymentFailed }.map(\.rawValue)),
         ("InboxItem", ["about_kind"], InboxAboutKind.allCases.map(\.rawValue)),
-        ("InboxItem", ["choices", "items"], InboxChoice.allCases.map(\.rawValue)),
+        ("InboxItem", ["choices", "items"],
+         InboxChoice.allCases.filter { ![.updatePaymentMethod, .openSubscription].contains($0) }.map(\.rawValue)),
         ("InboxItem", ["state"], InboxState.allCases.map(\.rawValue)),
         ("Event", ["type"], EventType.allCases.map(\.rawValue)),
         ("Event", ["actor_kind"], ActorKind.allCases.map(\.rawValue)),

@@ -248,7 +248,7 @@ class ChangeSeatTest < ActiveSupport::TestCase
 
   test "a login whose add is still running, or an API token, is 422 invalid" do
     pending_add = scenario.credential(added: false)
-    token = scenario.credential(kind: "api_token")
+    token = scenario.token_credential
     assert_raises(T::Invalid) { change(@builder, credential_id: pending_add.id) }
     assert_raises(T::Invalid) { change(@builder, credential_id: token.id) }
   end

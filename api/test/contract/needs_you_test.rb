@@ -53,6 +53,9 @@ class NeedsYouTest < Minitest::Test
         elsif choice["choice"] == "open_task"
           assert_equal "reclaimed_task_waiting", entry["item"]
           assert_nil choice["operation_id"]
+        elsif %w[update_payment_method open_subscription].include?(choice["choice"])
+          assert_equal "subscription_payment_failed", entry["item"]
+          assert_nil choice["operation_id"]
         else
           op = operation(choice["operation_id"])
           refute_nil op, "#{entry["item"]}: #{choice["operation_id"]}"
@@ -99,6 +102,33 @@ class NeedsYouTest < Minitest::Test
     assert_equal %w[complete_contract draft_contract cancel_task], entry["choices"].map { |choice| choice["operation_id"] }
     assert_equal %w[seat_id], entry.dig("facts", "required")
     refute_nil entry["closes"]
+  end
+
+  # FR-017 to FR-019, FR-023: a failed subscription payment. The Mac app
+  # opens and closes the item from the subscription's state on the owner's
+  # Mac, so it stores no fact: the plan, amount and dates stay off the log.
+  def test_a_subscription_payment_that_did_not_go_through
+    entry = item("subscription_payment_failed")
+    refute_nil entry, "no item subscription_payment_failed"
+    assert_equal [ "workspace", nil, "app" ], entry.values_at("about", "hold_reason", "opened_by")
+    assert_equal [ [ "update_payment_method", nil, nil ], [ "open_subscription", nil, nil ] ],
+      entry["choices"].map { |choice| choice.values_at("choice", "operation_id", "when") }
+    assert_equal({ "type" => "object", "additionalProperties" => false, "properties" => {}, "required" => [] }, entry["facts"])
+    refute_nil entry["closes"]
+    assert_includes entry["prd_item"].downcase, "subscription", "FR-025: Leverage's own items say subscription"
+  end
+
+  # An item the app opens is never written by the server: no other contract
+  # file names it, so no event, trace, state table row or read can carry it.
+  def test_an_item_the_app_opens_is_named_only_by_the_registry_and_this_file
+    names = app_opened_needs_you_items.map { |entry| entry["item"] }
+    refute_empty names
+    Dir.glob(File.join(CONTRACT_ROOT, "**", "*.json")).each do |path|
+      next if %w[registry.json needs_you.json].include?(File.basename(path))
+
+      text = File.read(path)
+      names.each { |name| refute_includes text, name, "#{path} names #{name}" }
+    end
   end
 
   # UX-14: the workspace cap on open tasks agents added; no choice, it

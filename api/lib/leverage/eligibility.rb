@@ -153,8 +153,8 @@ module Leverage
       return [ nil, [] ] unless may_claim?(seat, :review, at: at)
 
       excluded = Gating.claimable_filter(seat_id: seat.id, kind: :review).excluded_review_ids
-      provider = review_provider(seat)
-      return [ nil, [] ] if gemini_review?(seat, provider)
+      provider = Providers.seat_review_provider(seat)
+      return [ nil, [] ] if general_cannot_review?(seat, provider)
 
       skipped = []
       rule = Rules::Checkers::GiveBackExclusion.blocking(seat.workspace_id)
@@ -192,7 +192,7 @@ module Leverage
       return Gating.provider_allowed?(task_id: review.task_id, provider: seat.provider) unless seat.credential_id
 
       account = Candidates.first_available(seat, nil, at)
-      !account.nil? && !gemini_review?(seat, account.provider) && Gating.provider_allowed?(task_id: review.task_id, provider: account.provider) &&
+      !account.nil? && !general_cannot_review?(seat, account.provider) && Gating.provider_allowed?(task_id: review.task_id, provider: account.provider) &&
         Candidates.first_available(seat, review, at)&.id == account.id
     end
 
@@ -275,9 +275,10 @@ module Leverage
       tasks.where(live, at).exists? || reviews.where(live, at).exists? || Jobs.held(seat, at).present?
     end
 
-    # A General runner on a Gemini login cannot take a review (GA-9).
-    def gemini_review?(seat, provider)
-      seat.role == "general" && seat.credential_id.present? && provider == "gemini"
+    # A General runner whose login's harness cannot review cannot take a
+    # review (GA-9, FR-063): today a Gemini login's, Antigravity.
+    def general_cannot_review?(seat, provider)
+      seat.role == "general" && seat.credential_id.present? && Providers.cannot_review?(provider)
     end
 
     # HD-4: a seat that connects on its own always; a seat the app runs
@@ -302,13 +303,6 @@ module Leverage
         .where.not(task_id: open_hold_task_ids(seat.workspace_id))
         .where.not(task_id: built_by(seat))
         .order("reviews.created_at", "reviews.id")
-    end
-
-    # RD-50: the provider of the account the seat's review would run on now.
-    def review_provider(seat)
-      return seat.provider unless seat.credential_id
-
-      Credential.find_by(id: SeatRuns.run_credential_id(seat), workspace_id: seat.workspace_id)&.provider || seat.provider
     end
 
     # RD-14: the ids of those tasks on which the seat has a failed
@@ -377,7 +371,7 @@ module Leverage
     end
 
     private_class_method :lost_task_refusal, :lost_review_refusal, :open_reviews, :builder_at_rank?, :reviewed?,
-      :review_provider, :overridden_claim_task_ids, :claim_hash, :open_hold_task_ids, :held_when_cancelled?,
+      :overridden_claim_task_ids, :claim_hash, :open_hold_task_ids, :held_when_cancelled?,
       :reviewed_when_cancelled?
   end
 end

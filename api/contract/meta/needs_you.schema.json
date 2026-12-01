@@ -47,6 +47,12 @@
               }
             ]
           },
+          "opened_by": {
+            "description": "Who opens and closes the item. Absent means the server, which stores it and writes inbox.opened and inbox.resolved. app means the Mac app opens it from state kept on the owner's Mac: the server never stores it and no event names it.",
+            "enum": [
+              "app"
+            ]
+          },
           "prd_choices": {
             "type": "string",
             "minLength": 1
