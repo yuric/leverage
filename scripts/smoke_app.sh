@@ -145,6 +145,7 @@ env -i \
   LEVERAGE_SESSION_STORE=memory \
   LEVERAGE_TOKEN_STORE=memory \
   LEVERAGE_NOTIFICATIONS=off \
+  LEVERAGE_UPDATE_CHECK=off \
   LEVERAGE_TOOL_DIR="$support/tools" \
   "$program" >"$output" 2>&1 &
 pid=$!

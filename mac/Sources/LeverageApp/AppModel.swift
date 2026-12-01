@@ -60,6 +60,8 @@ final class AppModel {
     @ObservationIgnored private let installer = AppUpdateInstaller()
     @ObservationIgnored private let sourceUpdate: @MainActor () async -> ReleaseUpdate?
     @ObservationIgnored private var sourceCheckGeneration = 0
+    @ObservationIgnored private var nextSourceCheck: ContinuousClock.Instant?
+    private static let sourceCheckInterval: Duration = .seconds(6 * 3600)
     private(set) var offlineDeadline: Date?
     @ObservationIgnored private var hostedLease: HostedWorkspaceLease?
     @ObservationIgnored private var leaseDeadline: Task<Void, Never>?
@@ -121,8 +123,12 @@ final class AppModel {
     /// Check before touching Docker, and before an active workspace is revalidated.
     private func releaseAllowsWork() async -> Bool {
         guard let gate = runtime.releaseGate else { return true }
+        let generation = activeSessionGeneration
+        let previousPhase = phase
         let decision = await gate.check { runtime.hostedAccount?.offlineReleaseDeadline() }
-        guard !Task.isCancelled else { return false }
+        guard !Task.isCancelled, !isQuitting, generation == activeSessionGeneration, phase == previousPhase else {
+            return false
+        }
         availableUpdate = gate.availableUpdate
         guard decision != .allowed else { return true }
         activeSessionGeneration = nil
@@ -151,23 +157,26 @@ final class AppModel {
     }
 
     private static func bundledSourceUpdate() async -> ReleaseUpdate? {
-        guard Bundle.main.bundleIdentifier == "local.leverage.app",
+        guard ProcessInfo.processInfo.environment["LEVERAGE_UPDATE_CHECK"] != "off",
+              Bundle.main.bundleIdentifier == "local.leverage.app",
               let info = Bundle.main.infoDictionary,
               let version = info["CFBundleShortVersionString"] as? String else { return nil }
         return await ReleaseGate.sourceUpdate(version: version, revision: info["LeverageSourceRevision"] as? Int)
     }
 
     @discardableResult
-    func refreshUpdate() async -> ReleaseUpdate? {
+    func refreshUpdate(forceSourceCheck: Bool = true) async -> ReleaseUpdate? {
         guard isSignedIn, !isQuitting, let generation = activeSessionGeneration else { return nil }
         if runtime.releaseGate != nil {
             guard await releaseAllowsWork() else { return nil }
         } else {
+            if !forceSourceCheck, let nextSourceCheck, nextSourceCheck > .now { return availableUpdate }
             sourceCheckGeneration += 1
             let attempt = sourceCheckGeneration
             let update = await sourceUpdate()
             guard !Task.isCancelled, attempt == sourceCheckGeneration,
                   generation == activeSessionGeneration, !isQuitting else { return nil }
+            nextSourceCheck = .now.advanced(by: Self.sourceCheckInterval)
             availableUpdate = update
         }
         return generation == activeSessionGeneration && !isQuitting ? availableUpdate : nil
@@ -177,9 +186,12 @@ final class AppModel {
     /// when the window becomes active and every six hours it stays active.
     func watchSourceUpdates() async {
         guard runtime.releaseGate == nil else { return }
-        while !Task.isCancelled {
-            await refreshUpdate()
-            do { try await Task.sleep(for: .seconds(6 * 3600)) } catch { return }
+        while !Task.isCancelled, isSignedIn, !isQuitting {
+            await refreshUpdate(forceSourceCheck: false)
+            guard isSignedIn, !isQuitting else { return }
+            // An explicit refresh can supersede this fetch before setting a deadline.
+            let wake = nextSourceCheck ?? .now.advanced(by: Self.sourceCheckInterval)
+            do { try await Task.sleep(until: wake, clock: .continuous) } catch { return }
         }
     }
 
@@ -558,6 +570,7 @@ final class AppModel {
         guard phase == .ready, activeSessionGeneration == generation, let url = apiURL else { return }
         activeSessionGeneration = nil
         availableUpdate = nil
+        nextSourceCheck = nil
         hostedCheck?.cancel()
         hostedCheck = nil
         leaseDeadline?.cancel()
@@ -598,6 +611,7 @@ final class AppModel {
     /// stop, which stops the runs (PK-8). The owner stays signed in.
     func prepareToQuit() async {
         isQuitting = true
+        await installer.prepareToQuit()
         if let lease = hostedLease { _ = try? runtime.hostedAccount?.checkpoint(lease, flush: true) }
         hostedCheck?.cancel()
         hostedRecovery?.cancel()

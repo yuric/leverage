@@ -75,6 +75,7 @@ def probe_dmg(dmg: Path) -> dict[str, object]:
                 "minimum_system_version": info.get("LSMinimumSystemVersion"),
                 "public_key": info.get("SUPublicEDKey"),
                 "requires_signed_feed": info.get("SURequireSignedFeed"),
+                "allows_automatic_updates": info.get("SUAllowsAutomaticUpdates"),
                 "automatic_checks": info.get("SUEnableAutomaticChecks"),
                 "automatic_downloads": info.get("SUAutomaticallyUpdate"),
                 "verify_before_extraction": info.get("SUVerifyUpdateBeforeExtraction"),
@@ -174,7 +175,8 @@ def inspect_dmg(dmg: Path, *, tag: str, version: str, commit: str,
             "Staged app minimum macOS version must be 14.0.")
     require(info.get("public_key") == key,
             "Staged app does not use the Leverage Sparkle public key.")
-    require(info.get("automatic_checks") is False
+    require(info.get("allows_automatic_updates") is False
+            and info.get("automatic_checks") is False
             and info.get("automatic_downloads") is False,
             "Staged app must not auto-check or auto-download updates.")
     require(info.get("requires_signed_feed") is True

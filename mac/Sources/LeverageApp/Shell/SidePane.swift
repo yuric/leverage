@@ -13,45 +13,54 @@ struct SidePane: View {
     @State private var openingUpdate = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            ViewThatFits(in: .vertical) {
-                navigation(scrollProjects: true)
-                ScrollView { navigation(scrollProjects: false) }
-            }
-
-            if SetupProgressPill.shows(context.setup) {
-                SetupProgressPill(doneCount: context.setup.facts.doneCount) {
-                    SetupProgressPill.open(context.navigator)
+        GeometryReader { geometry in
+            VStack(alignment: .leading, spacing: 14) {
+                if geometry.size.height >= Self.fixedNavigationMinimumHeight {
+                    VStack(alignment: .leading, spacing: 14) {
+                        navigationHeader()
+                        projects(scrolls: true)
+                            .frame(maxHeight: .infinity, alignment: .top)
+                    }
+                } else {
+                    ScrollView { navigation(scrollProjects: false) }
                 }
-                .padding(.horizontal, 6)
-            }
 
-            VStack(alignment: .leading, spacing: 8) {
-                HealthLineView(model: context.health)
+                if SetupProgressPill.shows(context.setup) {
+                    SetupProgressPill(doneCount: context.setup.facts.doneCount) {
+                        SetupProgressPill.open(context.navigator)
+                    }
                     .padding(.horizontal, 6)
-                Divider().padding(.horizontal, 6)
-                if let app, let update = app.availableUpdate {
-                    UpdateAppButton(release: update.tag) {
-                        guard !openingUpdate else { return }
-                        openingUpdate = true
-                        Task {
-                            defer { openingUpdate = false }
-                            switch await app.activateUpdate(update) {
-                            case .failed: updateNotice = .updateOpenFailed
-                            case .unavailable: updateNotice = .updateNoLongerAvailable
-                            case .started, .downloadedInBrowser, .busy: break
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HealthLineView(model: context.health)
+                        .padding(.horizontal, 6)
+                    Divider().padding(.horizontal, 6)
+                    if let app, let update = app.availableUpdate {
+                        UpdateAppButton(release: update.tag) {
+                            guard !openingUpdate else { return }
+                            openingUpdate = true
+                            Task {
+                                defer { openingUpdate = false }
+                                switch await app.activateUpdate(update) {
+                                case .failed: updateNotice = .updateOpenFailed
+                                case .bundleChangedOnDisk: updateNotice = .updateBundleChanged
+                                case .unavailable: updateNotice = .updateNoLongerAvailable
+                                case .busy: updateNotice = .updateBusy
+                                case .started, .downloadedInBrowser: break
+                                }
                             }
                         }
+                        .id(update.buildID)
+                        .disabled(openingUpdate)
+                        .padding(.horizontal, 6)
                     }
-                    .id(update.buildID)
-                    .disabled(openingUpdate)
-                    .padding(.horizontal, 6)
+                    AccountMenu(context: context, settingsAreOpen: settingsAreOpen, signOut: signOut)
                 }
-                AccountMenu(context: context, settingsAreOpen: settingsAreOpen, signOut: signOut)
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 12)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 12)
         .frame(width: Tokens.sidePaneWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .glass(.nav, radius: Tokens.Radius.window - Tokens.Spacing.window)
@@ -66,9 +75,11 @@ struct SidePane: View {
         .task(id: projectListAttempt) { await context.watchProjects() }
     }
 
-    /// At short heights the navigation scrolls together so the footer keeps
-    /// its full height. At other heights only the project list scrolls.
-    private func navigation(scrollProjects: Bool) -> some View {
+    /// This leaves room for the brand, nine tab rows, the Projects heading and
+    /// two project rows, plus the roughly 180-point setup and account footer.
+    private static let fixedNavigationMinimumHeight: CGFloat = 720
+
+    private func navigationHeader() -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 AppIconView(size: 24)
@@ -90,6 +101,12 @@ struct SidePane: View {
                 }
             }
 
+        }
+    }
+
+    private func navigation(scrollProjects: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            navigationHeader()
             projects(scrolls: scrollProjects)
         }
     }
@@ -151,6 +168,7 @@ struct SidePane: View {
 
             if scrolls {
                 ScrollView { projectRows }
+                    .frame(minHeight: 72, idealHeight: 72, maxHeight: .infinity)
             } else {
                 projectRows
             }
@@ -245,18 +263,20 @@ struct UpdateAppButton: View {
         }
         .buttonStyle(PrimaryButtonStyle())
         .overlay {
-            if !reduceMotion {
-                GeometryReader { geometry in
-                    LinearGradient(colors: [.clear, .white.opacity(0.26), .clear],
-                                   startPoint: .leading, endPoint: .trailing)
-                        .frame(width: 44)
-                        .rotationEffect(.degrees(16))
-                        .offset(x: swept ? geometry.size.width + 12 : -56)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.control))
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-                .task {
+            GeometryReader { geometry in
+                LinearGradient(colors: [.clear, .white.opacity(0.26), .clear],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 44)
+                    .rotationEffect(.degrees(16))
+                    .offset(x: reduceMotion ? geometry.size.width * 0.72 : (swept ? geometry.size.width + 12 : -56))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.control))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .task(id: reduceMotion) {
+                if reduceMotion {
+                    swept = false
+                } else {
                     withAnimation(.easeInOut(duration: 1.1)) { swept = true }
                 }
             }

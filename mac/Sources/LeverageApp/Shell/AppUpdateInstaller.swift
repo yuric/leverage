@@ -8,7 +8,7 @@ import Sparkle
 @MainActor
 final class AppUpdateInstaller {
     enum Outcome: Equatable {
-        case started, downloadedInBrowser, unavailable, failed, busy
+        case started, downloadedInBrowser, unavailable, failed, busy, bundleChangedOnDisk
     }
 
     struct Installation: Equatable {
@@ -38,7 +38,7 @@ final class AppUpdateInstaller {
         }
 
         func matches(version: String, displayVersion: String, assetURL: URL?, signedFeed: Bool) -> Bool {
-            signedFeed && self.version == version && self.displayVersion == displayVersion && self.assetURL == assetURL
+            signedFeed && self.version == version && self.displayVersion == displayVersion && self.assetURL == assetURL?.absoluteURL
         }
     }
 
@@ -50,6 +50,7 @@ final class AppUpdateInstaller {
     private let openDownload: @MainActor (URL) -> Bool
     private let startInPlace: Start?
     private var activating = false
+    private var quitting = false
     #if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
     private var session: SparkleSession?
     #endif
@@ -71,34 +72,42 @@ final class AppUpdateInstaller {
     }
 
     func activate(_ update: ReleaseUpdate, currentOffer: @escaping @MainActor () async -> ReleaseUpdate?) async -> Outcome {
+        guard !quitting else { return .unavailable }
         guard !activating else { return .busy }
         activating = true
         defer { activating = false }
-        guard await currentOffer() == update, !Task.isCancelled else { return .unavailable }
+        guard await currentOffer() == update, !quitting, !Task.isCancelled else { return .unavailable }
         guard let original else { return openDownload(ReleaseGate.downloadURL) ? .downloadedInBrowser : .failed }
-        guard installation() == original else { return .failed }
+        guard installation() == original else { return .bundleChangedOnDisk }
         guard let revision = update.sourceRevision, revision > original.sourceRevision, let target = Target(update) else {
             return openDownload(ReleaseGate.downloadURL) ? .downloadedInBrowser : .failed
         }
         let authorize: Authorization = { [weak self] in
-            guard let self, self.installation() == original, await currentOffer() == update, !Task.isCancelled else {
+            guard let self, !self.quitting, self.installation() == original, await currentOffer() == update, !Task.isCancelled else {
                 return false
             }
-            return self.installation() == original
+            return !self.quitting && self.installation() == original
         }
         if let startInPlace { return startInPlace(target, authorize) }
         #if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
         if session?.isActive == true { return .busy }
-        let newSession = SparkleSession(bundle: .main, target: target, authorize: authorize)
+        let updater = session ?? SparkleSession(bundle: .main)
+        session = updater
         do {
-            try newSession.start()
-            session = newSession
+            try updater.check(target: target, authorize: authorize)
             return .started
         } catch {
             return .failed
         }
         #else
         return .failed
+        #endif
+    }
+
+    func prepareToQuit() async {
+        quitting = true
+        #if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
+        await session?.prepareToQuit()
         #endif
     }
 
@@ -116,14 +125,17 @@ final class AppUpdateInstaller {
         let developerID = "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
         var running: SecCode?
         var runningStatic: SecStaticCode?
+        var runningRequirement: SecRequirement?
         var onDisk: SecStaticCode?
         guard SecRequirementCreateWithString(developerID as CFString, noFlags, &requirement) == errSecSuccess,
               let requirement,
               SecCodeCopySelf(noFlags, &running) == errSecSuccess, let running,
               SecCodeCheckValidity(running, noFlags, requirement) == errSecSuccess,
               SecCodeCopyStaticCode(running, noFlags, &runningStatic) == errSecSuccess, let runningStatic,
+              SecCodeCopyDesignatedRequirement(runningStatic, noFlags, &runningRequirement) == errSecSuccess,
+              let runningRequirement,
               SecStaticCodeCreateWithPath(bundleURL as CFURL, noFlags, &onDisk) == errSecSuccess, let onDisk,
-              SecStaticCodeCheckValidity(onDisk, identityFlags, requirement) == errSecSuccess,
+              SecStaticCodeCheckValidity(onDisk, identityFlags, runningRequirement) == errSecSuccess,
               let runningInfo = signingInformation(runningStatic), let diskInfo = signingInformation(onDisk),
               let codeHash = runningInfo[kSecCodeInfoUnique as String] as? Data,
               codeHash == diskInfo[kSecCodeInfoUnique as String] as? Data,
@@ -150,26 +162,37 @@ final class AppUpdateInstaller {
 #if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
 @MainActor
 private final class SparkleSession: NSObject, SPUUpdaterDelegate {
-    private let target: AppUpdateInstaller.Target
     private let driver: FreshUpdateDriver
     private var updater: SPUUpdater!
+    private var started = false
     var isActive: Bool { updater.sessionInProgress }
 
-    init(bundle: Bundle, target: AppUpdateInstaller.Target, authorize: @escaping AppUpdateInstaller.Authorization) {
-        self.target = target
-        driver = FreshUpdateDriver(bundle: bundle, target: target, authorize: authorize)
+    init(bundle: Bundle) {
+        driver = FreshUpdateDriver(hostBundle: bundle, delegate: nil)
         super.init()
         updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: driver, delegate: self)
     }
 
-    func start() throws {
-        try updater.start()
-        updater.automaticallyChecksForUpdates = false
-        updater.automaticallyDownloadsUpdates = false
+    func check(target: AppUpdateInstaller.Target, authorize: @escaping AppUpdateInstaller.Authorization) throws {
+        driver.configure(target: target, authorize: authorize)
+        if !started {
+            try updater.start()
+            started = true
+            updater.automaticallyChecksForUpdates = false
+            updater.automaticallyDownloadsUpdates = false
+        }
         updater.checkForUpdates()
     }
 
-    func feedURLString(for updater: SPUUpdater) -> String? { target.feedURL.absoluteString }
+    func prepareToQuit() async {
+        await driver.prepareToQuit(sessionInProgress: isActive)
+    }
+
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+        driver.updateCycleFinished()
+    }
+
+    func feedURLString(for updater: SPUUpdater) -> String? { driver.target?.feedURL.absoluteString }
 
     func updater(_ updater: SPUUpdater, shouldProceedWithUpdate item: SUAppcastItem, updateCheck: SPUUpdateCheck) throws {
         guard driver.matches(item) else { throw FreshUpdateDriver.invalidRelease }
@@ -179,10 +202,18 @@ private final class SparkleSession: NSObject, SPUUpdaterDelegate {
 }
 
 @MainActor
-private final class FreshUpdateDriver: SPUStandardUserDriver {
-    private let target: AppUpdateInstaller.Target
-    private let authorize: AppUpdateInstaller.Authorization
+class FreshUpdateDriver: SPUStandardUserDriver {
+    typealias Reply = (SPUUserUpdateChoice) -> Void
+    private(set) var target: AppUpdateInstaller.Target?
+    private var authorize: AppUpdateInstaller.Authorization?
     private var matchedItem = false
+    private var quitting = false
+    private var promptID: UUID?
+    private var pendingReply: Reply?
+    private var confirmation: Task<Void, Never>?
+    private var cancelDownload: (() -> Void)?
+    private var quitWaiters: [CheckedContinuation<Void, Never>] = []
+    private var mayHaveStagedUpdate = false
     private(set) var authorizedToInstall = false
 
     static var invalidRelease: NSError {
@@ -191,59 +222,147 @@ private final class FreshUpdateDriver: SPUStandardUserDriver {
         ])
     }
 
-    init(bundle: Bundle, target: AppUpdateInstaller.Target, authorize: @escaping AppUpdateInstaller.Authorization) {
+    func configure(target: AppUpdateInstaller.Target, authorize: @escaping AppUpdateInstaller.Authorization) {
         self.target = target
         self.authorize = authorize
-        super.init(hostBundle: bundle, delegate: nil)
+        // Sparkle probes for an already staged installation before starting a fresh feed request.
+        mayHaveStagedUpdate = true
+        matchedItem = false
+        authorizedToInstall = false
     }
 
     func matches(_ item: SUAppcastItem) -> Bool {
-        item.installationType == "application" && !item.isInformationOnlyUpdate && target.matches(version: item.versionString,
+        item.installationType == "application" && !item.isInformationOnlyUpdate && target?.matches(version: item.versionString,
             displayVersion: item.displayVersionString, assetURL: item.fileURL,
-            signedFeed: item.signingValidationStatus == .succeeded)
+            signedFeed: item.signingValidationStatus == .succeeded) == true
     }
 
-    override func showUpdateFound(with item: SUAppcastItem, state: SPUUserUpdateState,
-                                  reply: @escaping (SPUUserUpdateChoice) -> Void) {
+    override func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {
+        mayHaveStagedUpdate = false
+        if quitting { cancellation(); return }
+        super.showUserInitiatedUpdateCheck(cancellation: cancellation)
+    }
+
+    override func showUpdateFound(with item: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping Reply) {
+        offer(item, stage: state.stage, reply: reply) { super.showUpdateFound(with: item, state: state, reply: $0) }
+    }
+
+    func offer(_ item: SUAppcastItem, stage: SPUUserUpdateStage, reply: @escaping Reply,
+               present: (@escaping Reply) -> Void) {
         matchedItem = matches(item)
-        guard matchedItem, state.stage != .installing else {
-            reject(reply)
+        mayHaveStagedUpdate = stage == .installing
+        guard matchedItem, stage != .installing, !quitting else {
+            reply(.skip)
+            if !quitting { reportUnavailable() }
             return
         }
-        super.showUpdateFound(with: item, state: state) { [weak self] choice in
-            guard let self, choice == .install else { reply(choice); return }
-            self.confirm(readyToInstall: false, reply)
-        }
+        ask(ready: false, reply: reply, present: present)
     }
 
-    override func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        super.showReady(toInstallAndRelaunch: { [weak self] choice in
-            // Sparkle treats dismissal at this stage as install-on-quit.
-            guard let self, choice == .install else { reply(.skip); return }
-            self.confirm(readyToInstall: true, reply)
+    override func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        if quitting { cancellation(); return }
+        cancelDownload = cancellation
+        super.showDownloadInitiated(cancellation: { [weak self] in
+            self?.cancelDownload = nil
+            cancellation()
         })
     }
 
-    private func confirm(readyToInstall: Bool, _ reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        Task { [weak self] in
-            guard let self else { reply(.skip); return }
-            if self.matchedItem, await self.authorize(), self.matchedItem {
-                self.authorizedToInstall = readyToInstall
-                reply(.install)
-            } else {
-                self.reject(reply)
+    override func showDownloadDidStartExtractingUpdate() {
+        cancelDownload = nil
+        super.showDownloadDidStartExtractingUpdate()
+    }
+
+    override func showReady(toInstallAndRelaunch reply: @escaping Reply) {
+        mayHaveStagedUpdate = true
+        ask(ready: true, reply: reply, present: presentReady)
+    }
+
+    func presentReady(_ reply: @escaping Reply) {
+        super.showReady(toInstallAndRelaunch: reply)
+    }
+
+    private func ask(ready: Bool, reply: @escaping Reply, present: (@escaping Reply) -> Void) {
+        guard !quitting else { reply(.skip); return }
+        let id = UUID()
+        promptID = id
+        pendingReply = reply
+        present { [weak self] choice in
+            guard let self, self.promptID == id, !self.quitting else { return }
+            self.promptID = nil
+            guard choice == .install else {
+                // Dismissing a ready update in Sparkle would schedule installation on quit.
+                self.answer(ready ? .skip : choice)
+                return
+            }
+            self.confirmation = Task {
+                guard self.matchedItem, !Task.isCancelled, let authorize = self.authorize, await authorize(),
+                      !Task.isCancelled, !self.quitting, self.pendingReply != nil else {
+                    if !Task.isCancelled && !self.quitting {
+                        self.answer(.skip)
+                        self.reportUnavailable()
+                    }
+                    return
+                }
+                self.mayHaveStagedUpdate = true
+                self.authorizedToInstall = ready
+                self.answer(.install)
             }
         }
     }
 
-    private func reject(_ reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        reply(.skip)
-        Task { @MainActor in NSAlert(error: Self.invalidRelease).runModal() }
+    private func answer(_ choice: SPUUserUpdateChoice) {
+        promptID = nil
+        let reply = pendingReply
+        pendingReply = nil
+        reply?(choice)
+    }
+
+    private func reportUnavailable() {
+        Task { @MainActor in
+            if !quitting { NSAlert(error: Self.invalidRelease).runModal() }
+        }
+    }
+
+    func prepareToQuit(sessionInProgress: Bool) async {
+        quitting = true
+        confirmation?.cancel()
+        answer(.skip)
+        let cancel = cancelDownload
+        cancelDownload = nil
+        cancel?()
+        // Sparkle sends a ready reply to its installer asynchronously. During extraction
+        // the reply hasn't arrived yet. Keep the host alive until Sparkle ends that cycle.
+        if sessionInProgress && mayHaveStagedUpdate && !authorizedToInstall {
+            await withCheckedContinuation { quitWaiters.append($0) }
+        }
+    }
+
+    func updateCycleFinished() {
+        mayHaveStagedUpdate = false
+        for waiter in quitWaiters { waiter.resume() }
+        quitWaiters.removeAll()
+    }
+
+    override func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        mayHaveStagedUpdate = false
+        if quitting { acknowledgement(); return }
+        super.showUpdaterError(error, acknowledgement: acknowledgement)
+    }
+
+    override func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        mayHaveStagedUpdate = false
+        if quitting { acknowledgement(); return }
+        super.showUpdateNotFoundWithError(error, acknowledgement: acknowledgement)
     }
 
     override func dismissUpdateInstallation() {
+        confirmation?.cancel()
+        confirmation = nil
+        promptID = nil
+        pendingReply = nil
+        cancelDownload = nil
         matchedItem = false
-        authorizedToInstall = false
         super.dismissUpdateInstallation()
     }
 }

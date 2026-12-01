@@ -94,7 +94,8 @@ public final class ReleaseGate {
             // The optional source revision is only meaningful online. Older
             // apps already cached these manifests without that release metadata.
             let latestID = manifest.latest_approved
-            if !container.contains(.pending_download),
+            let pending = try container.contains(.pending_download) && !container.decodeNil(forKey: .pending_download)
+            if !pending,
                let row = manifest.builds.first(where: { $0.id == latestID }), let tag = row.tag {
                 // Optional updater fields cannot revoke access to a workspace
                 // whose existing release permit is otherwise valid.
@@ -130,6 +131,8 @@ public final class ReleaseGate {
     private let elapsed: @MainActor () -> TimeInterval
     private let boot: UUID
     private let fetch: @MainActor () async throws -> Data
+    private var fetchInProgress: Task<Result<Data, Error>, Never>?
+    private var fetchGeneration = 0
     public private(set) var deadline: Date?
     public private(set) var availableUpdate: ReleaseUpdate?
     private var recordURL: URL { folder.appendingPathComponent("status.json") }
@@ -151,9 +154,32 @@ public final class ReleaseGate {
     }
 
     public func check(offlineDeadline: () -> Date?) async -> ReleaseDecision {
-        let result: Result<Data, Error>
-        do { result = .success(try await fetch()) } catch { result = .failure(error) }
-        guard !Task.isCancelled else { return .unavailable }
+        while !Task.isCancelled {
+            let task: Task<Result<Data, Error>, Never>
+            if let current = fetchInProgress {
+                task = current
+            } else {
+                task = Task { [fetch] in
+                    do { return .success(try await fetch()) } catch { return .failure(error) }
+                }
+                fetchGeneration += 1
+                fetchInProgress = task
+            }
+            let generation = fetchGeneration
+            let result = await task.value
+            // A newer fetch may already have started while another waiter was
+            // resuming. Join it before allowing an older result to touch the permit.
+            guard generation == fetchGeneration else { continue }
+            fetchInProgress = nil
+            guard !Task.isCancelled else { return .unavailable }
+            // Share the network response only. Each caller supplies its own
+            // deadline and the permit is evaluated under the current clock.
+            return apply(result, offlineDeadline: offlineDeadline)
+        }
+        return .unavailable
+    }
+
+    private func apply(_ result: Result<Data, Error>, offlineDeadline: () -> Date?) -> ReleaseDecision {
         let clock = HostedLeaseClock(boot: boot, wall: now(), uptime: elapsed())
         let current = clock.wall.timeIntervalSince1970
         var record: Record?

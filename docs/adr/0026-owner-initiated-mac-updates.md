@@ -24,7 +24,9 @@ both the appcast and the stapled DMG to the installed public key.
 The app checks availability separately from installation. It compares
 public release sequences. A clean mainline source build can compare its
 first-parent revision count with the approved build. Builds without that
-metadata can compare marketing versions. Only an eligible Developer ID
+metadata can compare marketing versions. A signed build replaced with another
+build of the same source revision uses the download because Sparkle requires
+a higher bundle version. Only an eligible Developer ID
 installation can replace itself. Source builds use the permanent download
 and keep their local workspace access policy.
 

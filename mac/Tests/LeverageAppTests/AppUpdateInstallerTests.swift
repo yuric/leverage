@@ -41,7 +41,7 @@ struct AppUpdateInstallerTests {
         onDisk = AppUpdateInstaller.Installation(bundleURL: installed.bundleURL,
             buildID: installed.buildID, sourceRevision: installed.sourceRevision, codeHash: Data([2]))
         #expect(await authorize?() == false)
-        #expect(await driver.activate(update, currentOffer: { update }) == .failed)
+        #expect(await driver.activate(update, currentOffer: { update }) == .bundleChangedOnDisk)
     }
 
     @Test func inPlaceInstallUsesExactSignedReleaseURLsAndVersion() async throws {
@@ -76,3 +76,166 @@ struct AppUpdateInstallerTests {
         #expect(await driver.activate(legacy, currentOffer: { legacy }) == .downloadedInBrowser)
     }
 }
+
+#if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
+import Sparkle
+
+@MainActor
+private final class FixtureFeed: NSObject, SPUUpdaterDelegate {
+    var item: SUAppcastItem?
+    var finished = false
+    var error: Error?
+
+    func updater(_ updater: SPUUpdater, didFinishLoading appcast: SUAppcast) {
+        item = appcast.items.first
+    }
+
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+        finished = true
+        self.error = error
+    }
+
+    // Generated with the pinned Sparkle tools and a disposable key in test_sparkle_signing.py.
+    static let publicKey = "Xelgjo4SeNX8o9DpUjXVze6r21P8tEhpomCnTAe0vTc="
+    static let xml = """
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Leverage</title>
+        <item>
+            <title>0.1.0</title>
+            <pubDate>Tue, 01 Dec 2026 15:32:54 -0700</pubDate>
+            <sparkle:version>123</sparkle:version>
+            <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/yuric/leverage/releases/download/v0.1.0-beta.2/Leverage-macOS-arm64.dmg" length="22482" type="application/octet-stream" sparkle:edSignature="8CS6amIKXzwzrONmthhvfbT0xrsQz9J0S/hoLtnzyWtjEiquR6sOjf4DdfavgqePofFE8ZoS65n289QX91VYBQ=="></enclosure>
+        </item>
+    </channel>
+</rss><!-- sparkle-signatures:
+edSignature: 58gLqfOqFUZQTX3tuEI3ee4NohaT1iNf8Ty0xKfgM2nvVXYMNHzpWRKWdcLzgaS/mNw2HXuG+2n8l7w0p+yiDg==
+length: 1130
+-->
+
+"""
+
+    func load(in folder: URL) async throws -> SUAppcastItem {
+        let app = folder.appendingPathComponent("Test.app")
+        let contents = app.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let feed = folder.appendingPathComponent("test.xml")
+        try Data(Self.xml.utf8).write(to: feed)
+        // Sparkle accepts HTTP(S) feeds. Bind a random loopback port and serve only the fixture.
+        let server = Process()
+        server.currentDirectoryURL = folder
+        server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        server.arguments = ["-I", "-c", """
+        from http.server import SimpleHTTPRequestHandler, HTTPServer
+        from pathlib import Path
+        with HTTPServer(('127.0.0.1', 0), SimpleHTTPRequestHandler) as server:
+            Path('port').write_text(str(server.server_port))
+            server.serve_forever()
+        """]
+        server.standardError = FileHandle.nullDevice
+        try server.run()
+        defer {
+            if server.isRunning { server.terminate() }
+            server.waitUntilExit()
+        }
+        let portFile = folder.appendingPathComponent("port")
+        try #require(await ShellFixtures.eventually { FileManager.default.fileExists(atPath: portFile.path) })
+        let port = try #require(Int(String(contentsOf: portFile, encoding: .utf8)))
+        let info: [String: Any] = [
+            "CFBundleIdentifier": "test.leverage.update." + UUID().uuidString, "CFBundleVersion": "1",
+            "CFBundlePackageType": "APPL", "CFBundleName": "Leverage Test", "SUFeedURL": "http://127.0.0.1:\(port)/test.xml",
+            "SUPublicEDKey": Self.publicKey, "SURequireSignedFeed": true, "SUVerifyUpdateBeforeExtraction": true,
+            "SUEnableAutomaticChecks": false, "SUAllowsAutomaticUpdates": false
+        ]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        let bundle = try #require(Bundle(url: app))
+        let driver = SPUStandardUserDriver(hostBundle: bundle, delegate: nil)
+        let updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: driver, delegate: self)
+        try updater.start()
+        // Subsequent owner checks reuse a started updater after the first cycle terminates.
+        for _ in 0..<2 {
+            finished = false
+            item = nil
+            updater.checkForUpdateInformation()
+            try #require(await ShellFixtures.eventually { self.finished })
+            if let error, item == nil { throw error }
+            try #require(item != nil)
+        }
+        return try #require(item)
+    }
+}
+
+@MainActor
+private final class PromptDriver: FreshUpdateDriver {
+    var choice: ((SPUUserUpdateChoice) -> Void)?
+    override func presentReady(_ reply: @escaping (SPUUserUpdateChoice) -> Void) { choice = reply }
+}
+
+@MainActor
+extension AppUpdateInstallerTests {
+    @Test func frameworkParsesSignedFeedAndQuitCancelsUnansweredOrSuspendedReadyReply() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let item = try await FixtureFeed().load(in: folder)
+        let offer = ReleaseUpdate(buildID: update.buildID, version: update.version, tag: update.tag,
+                                  sequence: 2, sourceRevision: 123)
+        let target = try #require(AppUpdateInstaller.Target(offer))
+        #expect(item.signingValidationStatus == .succeeded)
+        #expect(target.assetURL == item.fileURL?.absoluteURL)
+        for quitStage in ["download", "ready", "authorizing", "authorized"] {
+            let driver = PromptDriver(hostBundle: .main, delegate: nil)
+            var authorizationCount = 0
+            var delayed: CheckedContinuation<Bool, Never>?
+            driver.configure(target: target) {
+                authorizationCount += 1
+                if authorizationCount == 2 && quitStage == "authorizing" {
+                    return await withCheckedContinuation { delayed = $0 }
+                }
+                return true
+            }
+            #expect(driver.matches(item))
+            var replies: [SPUUserUpdateChoice] = []
+            driver.offer(item, stage: .notDownloaded, reply: { replies.append($0) }, present: { $0(.install) })
+            try #require(await ShellFixtures.eventually { !replies.isEmpty })
+            #expect(replies == [.install])
+            var quitStarted = false
+            var allowedToTerminate = false
+            func quit() {
+                Task { @MainActor in
+                    quitStarted = true
+                    await driver.prepareToQuit(sessionInProgress: true)
+                    allowedToTerminate = true
+                }
+            }
+            if quitStage == "download" {
+                quit()
+                try #require(await ShellFixtures.eventually { quitStarted })
+            }
+            driver.showReady(toInstallAndRelaunch: { replies.append($0) })
+            if quitStage == "authorizing" {
+                driver.choice?(.install)
+                try #require(await ShellFixtures.eventually { delayed != nil })
+            } else if quitStage == "authorized" {
+                driver.choice?(.install)
+                try #require(await ShellFixtures.eventually { replies.count == 2 })
+            }
+            if !quitStarted { quit() }
+            try #require(await ShellFixtures.eventually { quitStarted })
+            #expect(allowedToTerminate == (quitStage == "authorized"))
+            driver.choice?(.install)
+            delayed?.resume(returning: true)
+            await Task.yield()
+            #expect(replies == [.install, quitStage == "authorized" ? .install : .skip])
+            #expect(driver.authorizedToInstall == (quitStage == "authorized"))
+            driver.updateCycleFinished()
+            try #require(await ShellFixtures.eventually { allowedToTerminate })
+        }
+    }
+}
+#endif

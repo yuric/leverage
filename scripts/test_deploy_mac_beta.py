@@ -113,8 +113,10 @@ class MacBetaReleaseTest(unittest.TestCase):
                 (folder / DMG).write_bytes(b"changed after rehearsal" if wrong_bytes else BODY)
                 (folder / "build.json").write_bytes(RECEIPT)
                 event = "download"
-            elif args[:3] == ("gh", "release", "upload"):
-                file = Path(args[-1])
+            elif args[:2] == ("gh", "api") and "POST" in args:
+                self.assertEqual(f"https://uploads.github.com/repos/yuric/leverage/releases/13/assets?name={APPCAST}", args[2])
+                file = Path(args[args.index("--input") + 1])
+                self.assertIn(f"Content-Length: {file.stat().st_size}", args)
                 self.assertEqual(APPCAST, file.name)
                 self.assertNotIn("--clobber", args)
                 self.assertFalse(any(a["name"] == APPCAST for a in assets))

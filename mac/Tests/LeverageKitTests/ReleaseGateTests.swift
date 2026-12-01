@@ -31,6 +31,69 @@ struct ReleaseGateTests {
         #expect(try offer(original) == nil)
         #expect(try offer(String(decoding: manifest(), as: UTF8.self)) == nil)
         #expect(try offer(indexed.replacingOccurrences(of: #""format":1,"#, with: #""format":1,"pending_download":{},"#)) == nil)
+        let explicitNull = indexed.replacingOccurrences(of: #""format":1,"#, with: #""format":1,"pending_download":null,"#)
+        #expect(try offer(explicitNull)?.sourceRevision == 42)
+    }
+
+    @Test func overlappingChecksCannotApplyAnOlderReplyAfterANewerOne() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let firstFetch = AsyncStream<Void>.makeStream()
+        let secondCheck = AsyncStream<Void>.makeStream()
+        let releaseFirstFetch = AsyncStream<Void>.makeStream()
+        var calls = 0
+        let gate = ReleaseGate(buildID: Self.id, folder: dir, fetch: {
+            calls += 1
+            if calls == 1 {
+                firstFetch.continuation.finish()
+                for await _ in releaseFirstFetch.stream {}
+                return manifest(1, latest: true)
+            }
+            return manifest(2, status: "withdrawn", latest: true)
+        })
+
+        let first = Task { await gate.check { nil } }
+        for await _ in firstFetch.stream {}
+        let second = Task {
+            secondCheck.continuation.finish()
+            return await gate.check { nil }
+        }
+        for await _ in secondCheck.stream {}
+        releaseFirstFetch.continuation.finish()
+        #expect(await first.value == .allowed)
+        #expect(await second.value == .allowed)
+        #expect(calls == 1)
+        #expect(gate.availableUpdate?.buildID == Self.other)
+        #expect(await gate.check { nil } == .updateRequired(replacement: currentDownload))
+        #expect(gate.availableUpdate == nil)
+    }
+
+    @Test func overlappingOfflineChecksKeepTheirOwnAuthorization() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let failedFetch = AsyncStream<Void>.makeStream()
+        let secondCheck = AsyncStream<Void>.makeStream()
+        let releaseFailure = AsyncStream<Void>.makeStream()
+        var calls = 0
+        let gate = ReleaseGate(buildID: Self.id, folder: dir, fetch: {
+            calls += 1
+            if calls == 1 { return manifest() }
+            failedFetch.continuation.finish()
+            for await _ in releaseFailure.stream {}
+            throw URLError(.notConnectedToInternet)
+        })
+        #expect(await gate.check { nil } == .allowed)
+        let allowed = Task { await gate.check { .distantFuture } }
+        for await _ in failedFetch.stream {}
+        let denied = Task {
+            secondCheck.continuation.finish()
+            return await gate.check { nil }
+        }
+        for await _ in secondCheck.stream {}
+        releaseFailure.continuation.finish()
+        #expect(await allowed.value == .allowed)
+        #expect(await denied.value == .unavailable)
+        #expect(calls == 2)
     }
 
     @Test func invalidUpdateMetadataHidesTheOfferWithoutLockingTheInstalledWorkspace() async throws {

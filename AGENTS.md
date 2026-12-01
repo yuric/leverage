@@ -76,8 +76,10 @@ row at the foot of the side pane shows the signed-in owner's email and
 the subscription's plan, "No subscription" or "Card declined", and
 opens a menu headed by the plan and its price, with Subscription,
 Settings and Sign out. A newer approved Mac build shows Update App just
-above that row. Eligible signed copies update in place with Sparkle. Source
-builds open the verified download. Subscription opens the Subscription page: the
+above that row. Source builds open the verified download. Signed builds
+use Sparkle's install and relaunch dialog. A full upgrade between two
+Developer ID builds still awaits rehearsal on a separate Mac.
+Subscription opens the Subscription page: the
 three plans and Stripe Checkout in the browser, or the plan, the next
 payment with the amount Stripe will charge, the payment method with
 Update through Stripe's customer portal, the receipts with View, and
@@ -173,8 +175,9 @@ research, and the following code and checks.
 - `scripts/`: besides the checks below, `build_app.sh` (builds
   `dist/Leverage.app`), `build_mac_release.sh` (packages the Apple Silicon
   installer and checks its access settings), `deploy_mac_beta.py` (runs
-  signing, CAIO verification and live beta promotion),
-  `verify_public_mac_download.sh` (compares the public download with
+  signing, CAIO verification and live beta promotion), `source_revision.py`
+  (identifies clean mainline builds), `sparkle_appcast.py` (signs and checks
+  the final installer and its per-tag feed), `verify_public_mac_download.sh` (compares the public download with
   the rehearsed disk image), `smoke_app.sh`, `e2e_core_loop.sh` (the whole loop
   with stand-in tools, including the Prompt connection, model report, task
   creation and Deliver cases), `e2e_handoff.sh`
@@ -379,8 +382,17 @@ node --test scripts/test_marketing_demo.mjs          # the marketing page and it
 bash scripts/test_deploy_marketing_page.sh           # the marketing deployment script, against stand-ins
 bash scripts/test_check_release_bundle_access.sh    # public bundle access settings, against stand-in bundles
 python3 -I scripts/test_mac_release_channel.py       # the release channel and the withdrawal drill's catalogs
+python3 -I scripts/test_source_revision.py           # mainline source revision and legacy builds
+python3 -I scripts/test_sparkle_appcast.py           # appcast contract and atomic signing
+python3 -I scripts/test_deploy_mac_beta.py           # signing, retry and promotion against stand-ins
 node --test scripts/test_beta_download.mjs           # the website's Download buttons follow those catalogs
 ```
+
+On a Mac, build the public variant with `LEVERAGE_PUBLIC_RELEASE=1` and
+run `python3 -I scripts/test_sparkle_signing.py --sparkle-bin
+mac/.build/artifacts/sparkle/Sparkle/bin`. This signs a disposable
+installer and appcast with the pinned tools. When building in a Swift
+scratch folder, use its `artifacts/sparkle/Sparkle/bin` directory.
 
 After changing anything under `api/contract/registry.json` or the
 interface schema's enums, run `python3 scripts/generate_swift_contract.py`

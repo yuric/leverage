@@ -213,7 +213,9 @@ def stage_appcast(tag, version, commit, revision, dmg, build, digest, release_id
             raise ValueError("The finalized draft changed before the appcast upload.")
         if feed_id is not None:
             run("gh", "api", f"repos/{REPO}/releases/assets/{feed_id}", "-X", "DELETE", "--silent")
-        run("gh", "release", "upload", tag, "-R", REPO, str(saved))
+        upload_url = f"https://uploads.github.com/repos/{REPO}/releases/{release_id}/assets?name={APPCAST}"
+        run("gh", "api", upload_url, "-X", "POST", "--input", str(saved),
+            "-H", "Content-Type: application/xml", "-H", f"Content-Length: {saved.stat().st_size}", "--silent")
         uploaded_draft, uploaded = release_assets(release_id, tag, base_hashes)
         if not uploaded_draft or any(uploaded[n] != assets[n] for n in BASE_ASSETS) \
                 or uploaded.get(APPCAST, (None, None))[1] != checksum:

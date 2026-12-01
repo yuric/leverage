@@ -150,7 +150,13 @@ An installation directly in Applications or the owner's Applications folder
 can install a newer approved build in place. Sparkle presents the update and
 asks the owner to install and relaunch. The helper stops as part of the
 ordinary quit sequence. A source build opens the verified download. A release
-withdrawal still uses the Update required screen.
+withdrawal still uses the Update required screen. Development checks cover
+the dialog callbacks, signed feed and installer bytes. A complete upgrade
+between two Developer ID builds, including workspace migration after relaunch,
+is awaiting rehearsal on a separate Mac. An ordinary quit cancels an
+unconfirmed staged update. A crash can still leave Sparkle to finish a
+previously staged installation. On relaunch, the new app checks its own
+release status before it opens the workspace.
 
 Public builds embed Sparkle 2.9.5 and Leverage's Ed25519 public key. On the
 trusted release Mac, use the pinned Sparkle distribution's `generate_keys`
@@ -802,6 +808,7 @@ sets:
 | `LEVERAGE_API_URL` | helper, runner, tests | The API's address, default `http://127.0.0.1:3000`. A value that is not an `http` or `https` URL with a host is ignored. |
 | `LEVERAGE_SUPPORT_DIR` | app, helper | Replaces `~/Library/Application Support/leverage`. Any other folder gets a compose project `leverage-app-<suffix>` and a Keychain account `owner-session-<suffix>` of its own, eight hex digits drawn from the folder's path, so that it never takes over the owner's server or session. |
 | `LEVERAGE_COMPOSE_PROJECT` | app | The compose project, in place of `leverage-app` or `leverage-app-<suffix>`. |
+| `LEVERAGE_UPDATE_CHECK` | source app | `off` disables optional Mac update checks, as in the isolated app smoke test. Public builds always check their release status. |
 | `LEVERAGE_SESSION_STORE` | app | `memory` keeps the owner's session out of the Keychain. |
 | `LEVERAGE_TOOL_DIR` | helper | When set, the only folder searched for providers' tools (the stand-ins in tests). |
 | `LEVERAGE_ONLY` | `mac/Package.swift` | Builds one lane of the package: `kit`, `runner`, `helper`, `services`, `app`, `mcp` or `e2e`. |

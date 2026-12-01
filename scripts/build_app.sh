@@ -158,6 +158,7 @@ if [ "$public_release" = 1 ]; then
     fi
   }
   set_plist_bool SUEnableAutomaticChecks false
+  set_plist_bool SUAllowsAutomaticUpdates false
   set_plist_bool SUAutomaticallyUpdate false
   set_plist_bool SUVerifyUpdateBeforeExtraction true
   set_plist_bool SURequireSignedFeed true
@@ -240,6 +241,7 @@ if [ "$public_release" = 1 ]; then
   if [ "$bundle_image" = 1 ]; then
     [ "$(plutil -extract SUPublicEDKey raw -o - "$contents/Info.plist")" = "$public_key" ]
     [ "$(plutil -extract SUEnableAutomaticChecks raw -o - "$contents/Info.plist")" = false ]
+    [ "$(plutil -extract SUAllowsAutomaticUpdates raw -o - "$contents/Info.plist")" = false ]
     [ "$(plutil -extract SUAutomaticallyUpdate raw -o - "$contents/Info.plist")" = false ]
     [ "$(plutil -extract SUVerifyUpdateBeforeExtraction raw -o - "$contents/Info.plist")" = true ]
     [ "$(plutil -extract SURequireSignedFeed raw -o - "$contents/Info.plist")" = true ]
