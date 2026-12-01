@@ -1238,6 +1238,36 @@ class OpenCode(StandInTestCase):
         envs = [json.loads(line)["env"].get(self.KEY) for line in text.splitlines()]
         self.assertEqual(envs, ["[token]", None, "[not a token]"])
 
+    def test_what_its_parent_shows_of_a_token_is_recorded_and_never_the_token(self):
+        def parent_of_last_call():
+            with open(self.state("calls.jsonl")) as handle:
+                text = handle.read()
+            self.assertNotIn(self.TOKEN, text)
+            return json.loads(text.splitlines()[-1])["parent"]
+
+        self.run_opencode("Reply with the single word ready.")
+        clean = parent_of_last_call()
+        # The parent's program name is whatever the system reports for this
+        # Python: "python3.15" from a plain build, "Python" from a macOS
+        # framework build, as on GitHub's runner. Only that it is read matters.
+        self.assertTrue(clean["program"])
+        self.assertTrue(clean["read"])
+        self.assertFalse(clean["holds_token"])
+
+        # A parent whose own environment holds the token, as a runner that
+        # kept it there would; its child's does not.
+        script = ("import os, subprocess, sys; "
+                  "env = {k: v for k, v in os.environ.items() if k != 'PLANTED'}; "
+                  "sys.exit(subprocess.run(sys.argv[1:], input='ready?', text=True, env=env,"
+                  " capture_output=True).returncode)")
+        subprocess.run([sys.executable, "-c", script, os.path.join(self.root, "bin", "opencode"), *self.ARGV],
+                       env=self.opencode_env(PLANTED=self.TOKEN), cwd=self.work, timeout=30, check=True)
+        self.assertTrue(parent_of_last_call()["holds_token"])
+        # A login tool records no parent.
+        self.run_tool("claude", "--version")
+        with open(self.state("calls.jsonl")) as handle:
+            self.assertNotIn("parent", json.loads(handle.read().splitlines()[-1]))
+
     def test_any_other_command_line_or_configuration_is_refused(self):
         base = list(self.ARGV)
         cases = [

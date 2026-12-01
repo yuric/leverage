@@ -141,10 +141,13 @@ module Leverage
     # and effort only when the catalog lists them for the target
     # credential's provider. Across a login and a token of one vendor the
     # model names differ, and a token always runs on a model, so an empty
-    # seat model is kept only on the seat's own provider.
+    # seat model is kept only on the seat's own provider, and never on a
+    # token: a seat connected to a token with no model of its own runs the
+    # token's (ADR 0024 item 7).
     def keeps_seat_choices?(seat, credential)
       return false unless same_group?(seat, credential)
-      return true if credential.nil? || credential.provider == seat.provider
+      return true if credential.nil?
+      return true if credential.provider == seat.provider && !(credential.token? && seat.model.blank?)
 
       model = seat.model.presence
       return false unless model && ModelCatalog.models(credential.provider).include?(model)

@@ -246,11 +246,22 @@ class ChangeSeatTest < ActiveSupport::TestCase
     assert_equal @builder.credential_id, @builder.reload.credential_id
   end
 
-  test "a login whose add is still running, or an API token, is 422 invalid" do
+  test "a login whose add is still running, or an API token with no model or no ceiling, is 422 invalid" do
     pending_add = scenario.credential(added: false)
-    token = scenario.token_credential
     assert_raises(T::Invalid) { change(@builder, credential_id: pending_add.id) }
-    assert_raises(T::Invalid) { change(@builder, credential_id: token.id) }
+    [ scenario.token_credential, scenario.token_credential(provider: "claude_api", model: "claude-sonnet-5-5"),
+      scenario.token_credential(provider: "claude_api", run_spend_ceiling: "2.00") ].each do |token|
+      assert_raises(T::Invalid) { change(@builder, credential_id: token.id) }
+    end
+    assert_equal @login.id, @builder.reload.credential_id
+  end
+
+  test "FR-071: an API token with its model and ceiling becomes the seat's credential" do
+    token = scenario.token_credential(provider: "claude_api", model: "claude-sonnet-5-5",
+      run_spend_ceiling: "2.00")
+
+    assert_completed(change(@builder, credential_id: token.id).first)
+    assert_equal [ token.id, "claude_api" ], [ @builder.reload.credential_id, @builder.provider ]
   end
 
   test "an unknown login, or one of another workspace, is not found" do

@@ -76,10 +76,22 @@ class ProvidersContractTest < Minitest::Test
     end
   end
 
-  # FR-071: every token provider ships saying it does not carry out work.
-  def test_no_token_provider_carries_out_work
+  # FR-071, ADR 0024 item 21: a token provider carries out work only when
+  # its descriptor names a chat endpoint with documented evidence and one
+  # harness accepts its wire family.
+  def test_a_token_provider_carries_out_work_only_on_a_documented_endpoint_that_a_harness_accepts
     tokens = registry_providers.select { |entry| entry["kind"] == "api_token" }.map { |entry| entry["provider"] }
-    tokens.each { |name| assert_equal false, providers.fetch(name)["runs_work"], name }
+    tokens.each do |name|
+      descriptor = providers.fetch(name)
+      next unless descriptor["runs_work"]
+
+      spoken = descriptor.dig("api", "wire_families") || []
+      takers = harnesses.select { |_, harness| harness.dig("accepts", "api_token_wire_families").intersect?(spoken) }
+      assert_equal 1, takers.size, name
+      %w[api.wire_families api.chat_base_url].each do |fact|
+        assert_equal "documented", descriptor.dig("sources", fact, "evidence"), "#{name}: #{fact}"
+      end
+    end
   end
 
   def test_only_a_login_allows_a_single_login
@@ -97,7 +109,13 @@ class ProvidersContractTest < Minitest::Test
     accepted = harnesses.values.flat_map { |harness| harness.dig("accepts", "logins") }
     assert_empty accepted - logins, "a harness accepts a provider that is no registry login"
     workers = providers.select { |_, descriptor| descriptor["runs_work"] }.keys
-    assert_equal workers.sort, accepted.sort
+    tokens = workers.reject { |name| logins.include?(name) }
+    assert_equal (workers - tokens).sort, accepted.sort
+    tokens.each do |name|
+      spoken = providers.fetch(name).dig("api", "wire_families") || []
+      takers = harnesses.select { |_, harness| harness.dig("accepts", "api_token_wire_families").intersect?(spoken) }
+      assert_equal 1, takers.size, name
+    end
   end
 
   # ADR 0024 item 5: a token's harness follows from its provider, so no two

@@ -1,12 +1,14 @@
 require "fileutils"
 require "tmpdir"
 
-# A copy of the contract in which an API token carries out work, as it will
-# once a token provider's descriptor is switched on (FR-071, ADR 0024 item
-# 21): OpenRouter's descriptor says runs_work, and a made-up command-line
-# harness "madeup_chat" accepts its wire family, openai_chat, with the
-# capabilities a test gives it. Nothing here names a real harness, so the
-# server's checks are proven from the files alone (FR-084).
+# Copies of the contract for the server's token checks (FR-071, ADR 0024
+# item 21). In tokens_run_work, OpenRouter's descriptor says runs_work, and
+# a made-up command-line harness "madeup_chat", the only one that accepts
+# its wire family, openai_chat, has the capabilities a test gives it.
+# Nothing there names a real harness, so the server's checks are proven
+# from the files alone (FR-084). In tokens_switched_off, every token
+# provider says it carries out no work, as each did before its switch-on
+# pull request.
 #
 #   include TokenWorld
 #   setup { tokens_run_work(can_act: false) }
@@ -26,11 +28,19 @@ module TokenWorld
     end
   end
 
+  def tokens_switched_off
+    root = copy_contract
+    root.glob("providers/*.json").each do |file|
+      descriptor = JSON.parse(file.read)
+      next unless descriptor["api"]
+
+      file.write(JSON.pretty_generate(descriptor.merge("runs_work" => false)))
+    end
+    Leverage::Contract.root = @token_world
+  end
+
   def tokens_run_work(can_act: true, can_run_commands: true, can_review: true)
-    @token_world = Dir.mktmpdir("contract")
-    REAL_CONTRACT.children.reject { |child| child.basename.to_s == "traces" }
-      .each { |child| FileUtils.cp_r(child, @token_world) }
-    root = Pathname.new(@token_world)
+    root = copy_contract
     descriptor = root.join("providers/#{PROVIDER}.json")
     descriptor.write(JSON.pretty_generate(JSON.parse(descriptor.read).merge("runs_work" => true)))
     # The made-up harness is the only one that accepts openai_chat, so the
@@ -45,6 +55,13 @@ module TokenWorld
       "accepts" => { "logins" => [], "api_token_wire_families" => [ "openai_chat" ] },
       "can_review" => can_review, "can_act" => can_act, "can_run_commands" => can_run_commands, "sources" => {}))
     Leverage::Contract.root = @token_world
+  end
+
+  def copy_contract
+    @token_world = Dir.mktmpdir("contract")
+    REAL_CONTRACT.children.reject { |child| child.basename.to_s == "traces" }
+      .each { |child| FileUtils.cp_r(child, @token_world) }
+    Pathname.new(@token_world)
   end
 
   # An added OpenRouter token with a model and a per-run spend ceiling, so

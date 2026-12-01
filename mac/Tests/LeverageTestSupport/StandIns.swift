@@ -343,10 +343,26 @@ public struct StandInScenario: Encodable, Sendable {
 
 /// One run of a provider's stand-in tool.
 public struct StandInCall: Decodable, Sendable {
+    /// What the process that started a token harness's run shows of a
+    /// token (FR-069): its program's name, whether its arguments and
+    /// environment were read, and whether either holds a made-up token.
+    public struct Parent: Decodable, Sendable {
+        public let program: String
+        public let read: Bool
+        public let holdsToken: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case program, read
+            case holdsToken = "holds_token"
+        }
+    }
+
     public let tool: String
     public let argv: [String]
     public let cwd: String
     public let env: [String: String]
+    /// Recorded for a token harness only; nil for a login's tool.
+    public let parent: Parent?
 }
 
 /// One start of the stand-in runner.
