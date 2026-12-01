@@ -38,14 +38,14 @@ credential, with token Add, Refresh, Verify all,
 Rename and Remove. Confirmed local credential cleanup resumes when the
 helper starts. The Handoff tab supports reordering. Codex CLI 0.169.0 is
 the only registered login usage reader. The five API token readers have
-stand-in coverage. The server hands work to an API token once its
-provider's descriptor says it carries out work, which none does yet
-(ADR 0024); a token's model and per-run spend ceiling are set at Add
-credential, and the ceiling is changed with `set_spend_ceiling`. Each token provider's descriptor names its
+stand-in coverage. Each token provider's descriptor names its
 OpenAI-compatible chat endpoint and the rules that judge its failed
 requests, and the model catalog holds a priced model snapshot for each
 ([ADR 0024](docs/adr/0024-tokens-through-opencode.md)); no token carries
-out work yet.
+out work yet. The server hands work to an API token once its provider's
+descriptor says it carries out work; a token's model and per-run spend
+ceiling are set at Add credential, and the ceiling is changed with
+`set_spend_ceiling`.
 
 Add task and Edit contract use the task's title and details. Upgrading
 folds existing task goals into their details. Add task can fill the work

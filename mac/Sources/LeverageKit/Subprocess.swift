@@ -8,7 +8,8 @@ import Glibc
 
 // The one way the Mac side runs a child process (plan CL-10, CL-23): the
 // environment is exactly the one given, built from an allow-list and never
-// the parent's. Standard input is /dev/null unless started as a session.
+// the parent's. Standard input is /dev/null unless started as a session or
+// with bytes to read once.
 // The child leads a process group of its own. Both outputs are read while
 // it runs, so output larger than a pipe's buffer cannot stall it. A time
 // limit or a stop ends the group, first asking (SIGTERM) and then forcing
@@ -121,6 +122,22 @@ public enum Subprocess {
         try RunningSubprocess(request, keepsInputOpen: true)
     }
 
+    /// Starts the child with `input` as the whole of its standard input:
+    /// the bytes are written once and the input is closed at once, so the
+    /// child reads them and then end of file. The bytes are never logged
+    /// and not kept once written. A failed write stops the child.
+    public static func start(_ request: SubprocessRequest, input: Data) async throws -> RunningSubprocess {
+        let child = try RunningSubprocess(request, keepsInputOpen: true)
+        do {
+            try await child.writeInput(input)
+        } catch {
+            child.stop()
+            throw error
+        }
+        child.closeInput()
+        return child
+    }
+
     /// Runs the child to its end. Cancelling the calling task stops it.
     public static func run(_ request: SubprocessRequest) async throws -> SubprocessResult {
         let child = try start(request)
@@ -207,13 +224,18 @@ public final class RunningSubprocess: @unchecked Sendable {
     /// Sends one line to a session, appending the terminating LF. The
     /// bytes supplied by the caller must contain neither CR nor LF.
     public func writeLine(_ line: Data) async throws {
-        guard let input else { throw SubprocessInputError.closed }
+        guard input != nil else { throw SubprocessInputError.closed }
         guard !line.contains(0x0A), !line.contains(0x0D) else {
             throw SubprocessInputError.invalidLine
         }
         var framed = line
         framed.append(0x0A)
-        let bytes = framed
+        try await writeInput(framed)
+    }
+
+    /// Writes `bytes` to the child's standard input as they are.
+    fileprivate func writeInput(_ bytes: Data) async throws {
+        guard let input else { throw SubprocessInputError.closed }
         try await withTaskCancellationHandler {
             try await input.write(bytes)
         } onCancel: {
