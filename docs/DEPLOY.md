@@ -140,6 +140,15 @@ use the same production profile and the release channel tool:
 scripts/mac_release_channel.py withdraw --build-id "$withdrawn_build" --replacement "$approved_build"
 ```
 
+Inspect an interrupted switch with `scripts/mac_release_channel.py pending`.
+To reject a build during promotion, run `scripts/mac_release_channel.py
+abort --build-id "$withdrawn_build"` on the original release Mac. The
+channel restores its previous S3 object version. Back up the release
+directory, including the random `channel-operator` identifier. Retire
+the original writer before restoring that identifier to another Mac.
+After a deliberate abort, archive the matching `in-flight.json` with
+the receipts and start the next deployment from a corrected commit.
+
 Omit `--replacement` when withdrawing the current build with no safe
 alternative. The permanent link then serves availability information.
 Preserve build IDs, withdrawals, sequences and release history. Verify
