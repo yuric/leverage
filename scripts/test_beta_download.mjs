@@ -37,3 +37,19 @@ test('an in-flight switch preserves the selected download until the first approv
   assert.equal(betaDownloadURL({...pending, latest_approved: null}), null);
   assert.equal(betaDownloadURL(pending), 'https://ageoflever.com/download/mac');
 });
+
+test('the withdrawal drill opens and closes both download buttons with the release channel', () => {
+  // The catalogs are what scripts/test_mac_release_channel.py publishes in its drill.
+  const drill = new URL('./fixtures/release-withdrawal/', import.meta.url);
+  const { steps } = JSON.parse(readFileSync(new URL('drill.json', drill), 'utf8'));
+  assert.equal(steps.length, 8);
+  for (const step of steps) {
+    const published = JSON.parse(readFileSync(new URL(step.catalog, drill), 'utf8'));
+    const expected = step.download === null ? null : 'https://ageoflever.com/download/mac';
+    assert.equal(betaDownloadURL(published), expected, step.catalog);
+  }
+  const rolledBack = JSON.parse(readFileSync(new URL(steps.at(-1).catalog, drill), 'utf8'));
+  for (const build of rolledBack.builds.filter(build => build.status === 'withdrawn')) {
+    assert.equal(betaDownloadURL({...rolledBack, latest_approved: build.id}), null);
+  }
+});

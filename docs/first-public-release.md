@@ -183,6 +183,28 @@ simulated boot change.
 | Withdrawal rehearsal | With a controlled manifest and disposable workspace, withdraw an installed build, show the user how to get the replacement, refuse a newer schema and restore a pre-migration backup. Independently trigger a checksum mismatch alert and a missed verification-mail alert. Record evidence that the operator received both. |
 | Private user help | Open the privacy and terms pages from the real signup entry, request help without GitHub, and complete verified deletion of a disposable identity end to end. Inspect the local listener addresses and confirm production authentication protects workspace routes. Inspect the shipped app and its bundled API to establish that development login and setup cannot grant access. Verify with disposable credentials that database dumps, exports and logs contain no provider secrets. |
 
+The channel and app part of the withdrawal rehearsal runs in CI with stand-ins
+and no network. `scripts/test_mac_release_channel.py` drives the release
+channel tool through a first release, its withdrawal with no replacement, a
+replacement, and a rollback. It publishes the catalogs in
+`scripts/fixtures/release-withdrawal/`. The tool must refuse to promote,
+register again or select a withdrawn build as a replacement. The permanent
+download must serve the approved bytes or the availability page.
+`scripts/test_beta_download.mjs` checks that both website Download buttons
+follow those catalogs. The `ReleaseWithdrawalDrillTests` in LeverageKit read
+the same catalogs as installed and first-install builds. A withdrawn build
+must stay withdrawn and offer the replacement once one is approved. The
+local permit that the API and sweep read must close. A malformed, stale or
+missing catalog must end the cached permit, and an outage may use it only within
+both offline allowances. A LeverageApp test withdraws the build of a signed-in
+workspace and checks that the board closes, the helper stops and the API
+and sweep pause.
+
+The rest of the gate stays manual on a disposable workspace: the installed
+app's Update required screen, the newer-schema refusal, the pre-migration
+backup restore, and both operator alerts. A withdrawal cannot be reversed. A
+replacement build restores the download and the workspace.
+
 ## If launch fails
 
 Pause invitations. If an artifact is defective, roll the channel back to the last verified compatible release, check its anonymous download and checksum again, and withdraw the bad asset under the release owner’s control. On the first release, take the defective download out of service at GitHub as well as on the site. Mark the affected installed build as withdrawn in the release manifest and contact invited users privately using the agreed support channel. For a signup outage, show an availability message at the affected entry points and preserve existing accounts and workspaces. Redeploy the site through its normal workflow, verify both hostnames after cache invalidation, and repeat the failed journey before resuming. Preserve local data on rollback. Never start an older app against an incompatible workspace schema.

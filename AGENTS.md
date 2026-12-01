@@ -318,6 +318,8 @@ bash scripts/test_real_approval_check.sh             # the approval check agains
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
 bash scripts/test_deploy_marketing_page.sh           # the marketing deployment script, against stand-ins
+python3 -I scripts/test_mac_release_channel.py       # the release channel and the withdrawal drill's catalogs
+node --test scripts/test_beta_download.mjs           # the website's Download buttons follow those catalogs
 ```
 
 After changing anything under `api/contract/registry.json` or the
