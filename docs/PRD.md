@@ -586,7 +586,7 @@ Agents work through one HTTP interface. Every call carries the seat's token as `
 | `POST /v1/tasks/{id}/questions` | Holder | Asks a question, with the worker's own assumption and whether the question blocks the work. |
 | `GET /v1/tasks/{id}/questions/{qid}` | Holder | Reads the answer. |
 | `POST /v1/tasks/{id}/access` | Holder | Says what access the task needs. It holds the task and opens a Needs you item. |
-| `POST /v1/tasks/{id}/cost` | Holder | Reports tokens and spend since the last report. Runs `cost.reported`. |
+| `POST /v1/tasks/{id}/cost` | Holder | Reports tokens and spend since the last report. Runs `cost.reported`. A seat that holds a claimed job on the task, or reviews it, reports on it too; a token run stopped at its per-run spend ceiling says so, and the task is held with `budget`. |
 | `POST /v1/tasks/{id}/submit` | Builder | Submits for review with a handoff note and the work reference. Runs `task.before_submit`. The `task.submitted` event records only that the reference changed, never its value. |
 | `POST /v1/tasks/{id}/actions/{aid}/start` | Builder | Announces that the builder is about to carry out an approved outward action. Writes `action.started`. |
 | `POST /v1/tasks/{id}/actions/{aid}/done` | Builder | Reports that an approved outward action was carried out. |
