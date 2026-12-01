@@ -112,8 +112,10 @@ ticket and stores the signed DMG, final checksum and build metadata in a
 GitHub draft. Rotate expired or revoked credentials in the release
 environment. Routine deployments reuse the stored authorization. Use the
 trusted build Mac only for reviewed, checked main code when signing.
-GitHub uses its existing website deployment role to refresh the two
-CloudFront paths when the local AWS identity lacks invalidation access.
+The existing **Deploy Age of Lever** workflow refreshes the two CloudFront
+paths if the local AWS identity lacks invalidation access. Its release
+job assumes the website role with a session restricted to invalidating
+this distribution. The ordinary site publish retains its checked-main gate.
 
 The operator command records a candidate, installs the exact disk image on
 the designated physical test Mac, and checks Gatekeeper and first launch.
@@ -147,7 +149,9 @@ channel restores its previous S3 object version. Back up the release
 directory, including the random `channel-operator` identifier. Retire
 the original writer before restoring that identifier to another Mac.
 After a deliberate abort, archive the matching `in-flight.json` with
-the receipts and start the next deployment from a corrected commit.
+the receipts and start the next deployment from a corrected commit. If
+CAIO rejects a candidate before promotion, withdraw its registered UUID
+and archive that file before starting the corrected release.
 
 Omit `--replacement` when withdrawing the current build with no safe
 alternative. The permanent link then serves availability information.
@@ -374,6 +378,7 @@ folder under your home folder, are not refused.
 | The daily backups | `<support folder>/backups/leverage-<UTC time>.dump`, folder mode 0700, each file 0600 |
 | The last Needs you item the app announced | `<support folder>/inbox-cursor`, one number, mode 0600 |
 | Where the owner stands with first-run setup | `<support folder>/setup-progress`, one word, mode 0600 |
+| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription.json`, mode 0600: the status, the plan and its dates, and a failed payment's amount and dates |
 | The API | `http://127.0.0.1:<port>`, the first free port from 47130 to 47139, kept in `API_PORT` in the server folder's `.env` |
 | A Claude or Codex login's settings | `<support folder>/accounts/<credential id>/` |
 | Pending local credential cleanup | `<support folder>/pending-removals/<credential id>`, empty files |

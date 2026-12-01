@@ -16,15 +16,14 @@ module Leverage
       # request carries (the provider's default the app fills in).
       #
       # A provider must match the kind, and only tokens carry the fixed
-      # mask. A second Gemini or Grok login and a used credential id
+      # mask. A second login of a provider that allows a single login
+      # (Providers.single_login?: Gemini and Grok) and a used credential id
       # are invalid. Duplicate names are checked within the provider
       # and kind, including adds still running.
       #
       # Params: "credential_id", "kind", "provider", "name", "masked_label",
       # "model", "effort", "strength_rank".
       class AddCredential < Entry
-        SINGLE_LOGIN_PROVIDERS = { "gemini" => "Gemini", "grok" => "Grok" }.freeze
-
         def load(ctx)
           params = ctx.request.params
           @id, @kind, @provider, @name = params.values_at("credential_id", "kind", "provider", "name")
@@ -36,8 +35,8 @@ module Leverage
           raise Invalid, "The masked label does not match the credential kind" unless params["masked_label"] == expected_label
           @name = Credential.trim_name(@name)
           raise Invalid, "A credential needs a name" if @name.blank?
-          if (provider_name = SINGLE_LOGIN_PROVIDERS[@provider]) && existing_login?(ctx)
-            raise Invalid, "A Mac holds one #{provider_name} login"
+          if Providers.login?(@provider) && Providers.single_login?(@provider) && existing_login?(ctx)
+            raise Invalid, "A Mac holds one #{Providers.display_name(@provider)} login"
           end
           raise Invalid, "That credential id is taken" if credential_id_taken?(ctx)
         end
@@ -75,10 +74,7 @@ module Leverage
           raise Invalid, problem if problem
         end
 
-        def provider_matches_kind?
-          Contract.registry.fetch("credential_providers")
-            .any? { |entry| entry.fetch("provider") == @provider && entry.fetch("kind") == @kind }
-        end
+        def provider_matches_kind? = !@kind.nil? && Providers.kind(@provider) == @kind
 
         def existing_login?(ctx)
           Credential.exists?(workspace_id: ctx.workspace.id, kind: "login", provider: @provider)

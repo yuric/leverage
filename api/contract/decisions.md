@@ -1651,6 +1651,25 @@ is not deletable) and DB-56 (the shape of `task.created`).
   builder, so the reminder needs no new expiry payload fields and no
   names or task content in the log.
 
+## Subscription
+
+- **Who opens the Subscription item (FR-017, FR-018, FR-023).**
+  `[reading]` FR-018 adds the item to `needs_you.json` and to Needs you
+  choices, and FR-023 keeps the subscription's state, a payment due among
+  it, outside the event log, with no event payload carrying any of it.
+  An `inbox.opened` naming `subscription_payment_failed` would record that
+  a payment is due, so the Mac app opens and closes the item itself, from
+  the state it keeps in the support folder, and the server never stores
+  it. `needs_you.json` marks it `opened_by: app`; its facts are empty;
+  `inbox.opened`, `InboxItem` and `inbox.resolved` leave it and its two
+  choices out, and a contract test fails if any other contract file names
+  it. Both choices only open a page: Update payment method opens Stripe's
+  page, and Open Subscription the Subscription page. This settles the
+  question ADR 0023 left open, of how the local API learns that a payment
+  is due: it does not need to. Alternative: a helper or owner command that
+  opens a server item with empty facts, accepting that the item's kind
+  records the state.
+
 ## Coverage index
 
 Every gap ID, with the decision that settles it.

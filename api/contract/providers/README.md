@@ -73,6 +73,12 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   `provider_tool.py` (account variables, reply folders).
 - `scripts/check_reply_fixtures.py` (login providers, allowed response
   headers).
+- The server, only through `Leverage::Providers`
+  (`api/lib/leverage/providers.rb`): a provider's group, kind, whether it
+  carries out work, whether it allows a single login, its display name,
+  the harness that accepts it and whether that harness can review or is a
+  command-line tool. No other Ruby under `api/lib/` or `api/app/` names a
+  provider; `api/test/contract/provider_names_test.rb` fails when one does.
 - The Mac app and the helper, through `ProviderTables` in
   `mac/Sources/LeverageKit/ProviderTables.swift`: which harness runs a
   provider, `runsWork`, `singleLogin`, `canReview` and whether the tool
@@ -87,11 +93,10 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   and `ProviderCatalog.loginUsage`, `UsageReaders` and `AccountFacts` are
   keyed by harness.
 
-The runner and the server still read hand-written copies of some facts:
-the drivers' `ProviderShapes`, `RunnerConfiguration.reviews`, and
-constants in Ruby. Until the later steps move them, change both.
-`RunnerConfigurationTests` fails when a descriptor and
-`RunnerConfiguration.reviews` disagree.
+The runner still reads hand-written copies of some facts: the drivers'
+`ProviderShapes` and `RunnerConfiguration.reviews`. Until the later steps
+move them, change both. `RunnerConfigurationTests` fails when a
+descriptor and `RunnerConfiguration.reviews` disagree.
 
 ## Rules every descriptor follows
 
@@ -193,13 +198,10 @@ schemas' wire family lists, its adapter and stand-in, and a recipe here.
 4. A harness that accepts it: a new one (previous recipe) or an existing
    one's `accepts.logins`.
 5. Regenerate.
-6. Until the server and the app read the tables:
-   - a single login: `SINGLE_LOGIN_PROVIDERS` in
-     `api/lib/leverage/transitions/entries/add_credential.rb` (the app
-     reads `single_login`);
-   - a harness that cannot review: the Gemini checks in
-     `api/lib/leverage/candidates.rb` and `api/lib/leverage/eligibility.rb`
-     (the app reads `can_review`);
+6. Until the database reads the tables (the server and the app read both
+   facts from the descriptors):
+   - a single login: the database's partial unique index, which covers
+     Gemini only;
    - if its usage or plan is read, a reader in `UsageReaders` and
      `AccountFacts` in the helper, keyed by its harness.
 7. Documents: the PRD tables above, ARCHITECTURE's Providers' tools, and
