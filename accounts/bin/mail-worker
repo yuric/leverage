@@ -12,5 +12,5 @@ until stopping
     StripeEvent.where("created_at <= ?", StripeEvent::RETENTION.ago).delete_all
     next_cleanup = 1.hour.from_now
   end
-  sleep 1 unless Rails.application.executor.wrap { AccountMailRequest.deliver_next }
+  sleep 1 unless Rails.application.executor.wrap { AccountMailRequest.deliver_next || AccountDeletionNotice.deliver_next }
 end

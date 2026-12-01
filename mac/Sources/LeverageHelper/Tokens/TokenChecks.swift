@@ -53,7 +53,7 @@ struct TokenChecks: Sendable {
         switch reply.status {
         case 401, 403: return .rejected
         case 200:
-            guard provider == .grokApi else { return nil }
+            guard provider.descriptor.api?.reader == .xaiKey else { return nil }
             guard let blocked = TokenReaders.grokBlocked(in: reply.body) else { return .noAnswer }
             return blocked ? .rejected : nil
         default: return .noAnswer

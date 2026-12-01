@@ -48,7 +48,8 @@ state, and the other subscription calls and the webhook answer 503.
 Run `bin/rails db:prepare` as a release task before starting the web process.
 The default command starts Puma on port 3000. Run `bin/mail-worker` in a second
 supervised process with the same image and configuration. It reads PostgreSQL
-mail requests, retries transient SMTP failures with backoff and prunes expired
+mail requests and account deletion confirmations, retries transient SMTP
+failures with backoff and prunes expired
 sessions, grants and rate counters. Monitor pending mail age, delivery errors
 and both processes. A worker interruption immediately after SMTP acceptance
 can deliver a duplicate email.
@@ -75,6 +76,18 @@ Verification links require the original signup password. A mailbox owner who
 did not choose that password can recover the account with a fresh email link.
 A password change revokes every session and preserves the identity UUID.
 
+`/account` also links to `/account_deletion/new`, which explains what is
+deleted and what stays on the Mac. Deletion needs a signed-in session, the
+current password and an explicit confirmation. It removes the account row,
+and the database removes every browser and native session and every unused
+workspace grant in the same transaction. A confirmation email goes to the
+address, which is kept in `account_deletion_notices` only until that email
+is delivered. Wrong passwords use the client's sign-in failure allowance.
+The address can sign up again as a new account with a new UUID, which
+cannot open a workspace bound to the deleted one. Encrypted database backups
+keep the deleted row until they expire. A restore from a backup taken before
+a deletion brings the account back, so repeat the deletion after any restore.
+
 Native clients use `Content-Type: application/json` for JSON request bodies
 and `Accept: application/json`. Supply credentials through the Authorization
 header only. Errors have a string `error` field.
@@ -87,6 +100,10 @@ header only. Errors have a string `error` field.
 | `DELETE /session` | Native session bearer | 204 |
 | `POST /workspace_grants` | Native session bearer | 201 with `grant` |
 | `POST /workspace_grants/redeem` | One-time workspace grant as bearer | 200 with `user` |
+| `POST /account_deletion` | Native session bearer; `account_deletion` with `password` and `confirmation` set to `delete` | 204 |
+
+Account deletion answers 401 when the session has ended, 403 with
+`Check your password.` for a wrong password and 422 without the confirmation.
 
 The `user` object contains `id` (UUID), `email_address` and `email_verified`
 (true). `GET /session` renews an active native session under the
@@ -143,8 +160,8 @@ Stripe. It handles `checkout.session.completed` and `.expired`,
 event ids after 30 days. A Stripe failure answers 502 to the app and 503 to
 Stripe, which delivers the event again.
 
-Browser and native sign-in share an allowance of ten failed attempts per client
-IP address in 15 minutes. Registration, password reset and verification resend
+Browser and native sign-in, and wrong account deletion passwords, share an
+allowance of ten failed attempts per client IP address in 15 minutes. Registration, password reset and verification resend
 each allow five requests per client IP address in 15 minutes. Rate-limited
 requests return 429 with a Retry-After header. Mail requests for the same account,
 purpose and link state coalesce within 15 minutes.

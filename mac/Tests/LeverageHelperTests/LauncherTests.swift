@@ -261,6 +261,33 @@ struct LauncherTests {
         #expect(rig.calls(.issueSeatToken).isEmpty)
     }
 
+    // ADR 0022: the launcher branches on the harness's runtime before it
+    // locates anything. Only a command-line tool is run today.
+    @Test("every login runs on a command-line harness; an API token runs on none")
+    func runtimeOfEachProvider() {
+        for provider in Provider.allCases {
+            #expect(Launcher.harnessRuntime(for: provider) == (provider.kind == .login ? .cliTool : nil), "\(provider)")
+        }
+    }
+
+    @Test("a seat whose harness runs on Leverage's own loop is refused before anything is located or asked for")
+    func leverageLoopStartsNothing() async throws {
+        let rig = try HelperRig()
+        let launcher = Launcher(
+            api: rig.api, settings: rig.settings, timings: fastTimings, log: quietLog, runtime: { _ in .leverageLoop })
+
+        let result = await launcher.start(try startRequest(rig, Seat()))
+
+        #expect(result.outcome == .failed)
+        #expect(result.checks.isEmpty)
+        #expect(result.toolVersion == nil)
+        #expect(rig.calls(.issueSeatToken).isEmpty)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try rig.tools.runnerStarts().isEmpty)
+        #expect(rig.calls(.reportRunStarted).isEmpty)
+        #expect(await launcher.runningSeats().isEmpty)
+    }
+
     @Test("a Claude seat whose login has no folder fails to start: the helper never falls back to the Mac's sign-in")
     func missingFolderStartsNothing() async throws {
         let rig = try HelperRig()

@@ -8,15 +8,19 @@ import LeverageKit
 /// logged: only whether it answered, or how it failed.
 enum Probe {
     static func run(environment: [String: String], log: Log) async -> Int32 {
-        let driver: ProcessToolDriver
+        let configuration: RunConfiguration
+        let driver: any ToolDriver
         do {
-            driver = try ProcessToolDriver(
-                tool: ToolConfiguration(environment: environment, defaultTimeout: ToolConfiguration.probeTimeoutSeconds))
+            configuration = try RunConfiguration(
+                environment: environment, defaultTimeout: RunConfiguration.probeTimeoutSeconds)
+            // The driver of the harness's runtime (ADR 0022).
+            driver = try RunDrivers.driver(for: configuration)
         } catch {
             log.error("probe: \(error)")
             return 1
         }
-        let base = driver.tool.parentEnvironment[EnvironmentKeys.tmpdir].map { URL(fileURLWithPath: $0) }
+        let provider = configuration.provider.rawValue
+        let base = configuration.parentEnvironment[EnvironmentKeys.tmpdir].map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.temporaryDirectory
         let folder = base.appendingPathComponent("leverage-probe-\(UUID().uuidString.lowercased())", isDirectory: true)
         do {
@@ -31,13 +35,13 @@ enum Probe {
         do {
             let answer = try await driver.run(prompt: Prompts.ready, in: folder, purpose: .check)
             guard AnswerParser.isReady(answer.text) else {
-                log.warning("probe: \(driver.tool.provider.rawValue) answered something other than the word asked for")
+                log.warning("probe: \(provider) answered something other than the word asked for")
                 return 1
             }
-            log.info("probe: \(driver.tool.provider.rawValue) answered")
+            log.info("probe: \(provider) answered")
             return 0
         } catch let failure as ToolFailure {
-            log.warning("probe: \(driver.tool.provider.rawValue): \(failure)")
+            log.warning("probe: \(provider): \(failure)")
             return 1
         } catch {
             log.warning("probe: stopped")

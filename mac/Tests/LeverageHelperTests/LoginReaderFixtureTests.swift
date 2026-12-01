@@ -77,6 +77,16 @@ struct LoginReaderFixtureTests {
         #expect(UsageReaders.reader(for: provider) == nil)
     }
 
+    @Test("the reader and the usage source follow the harness that runs the login; a token has neither")
+    func readersFollowTheHarness() {
+        for provider in Provider.allCases {
+            let harness = ProviderTables.generated.harness(for: provider)?.harness
+            #expect((UsageReaders.reader(for: provider) is CodexUsageReader) == (harness == .codex), "\(provider)")
+            #expect(ProviderCatalog.entry(for: provider.rawValue)?.harness == harness, "\(provider)")
+        }
+        #expect(ProviderCatalog.loginUsage(for: .codex).arguments.value == ["app-server"])
+    }
+
     private func claudeReading(_ reply: Reply) throws -> UsageReading {
         if let settings = reply.settings {
             let now = try #require(reply.meta.now)

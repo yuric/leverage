@@ -3,11 +3,10 @@ import Testing
 
 @testable import LeverageKit
 
-/// The generated provider and harness descriptors (ADR 0022, PRD FR-059)
-/// state today's facts. Until the app, helper and runner read them, the
-/// hand-written `ProviderCatalog` still holds the same facts, so each one is
-/// held equal here, evidence included: a change to one home without the
-/// other fails.
+/// The generated provider and harness descriptors (ADR 0022, PRD FR-059,
+/// FR-062) state today's facts, and `ProviderCatalog`'s login entries are
+/// read from them: each entry's facts are its harness's tool, evidence
+/// included.
 @Suite("Provider and harness descriptors")
 struct ProviderDescriptorTests {
     private func harness(for provider: Provider) throws -> HarnessDescriptor {
@@ -35,7 +34,7 @@ struct ProviderDescriptorTests {
         #expect(Harness.allCases.allSatisfy { $0.descriptor.acceptedTokenWireFamilies.isEmpty })
     }
 
-    @Test("a login's harness tool is its ProviderCatalog entry")
+    @Test("a login's ProviderCatalog entry is its harness tool")
     func loginToolsMatchTheCatalog() throws {
         for entry in ProviderCatalog.entries {
             let provider = try #require(Provider(rawValue: entry.id))
@@ -59,22 +58,5 @@ struct ProviderDescriptorTests {
             let provider = try #require(Provider(rawValue: entry.id))
             #expect(provider.descriptor.singleLogin == (entry.accountFolderVariable.value == nil), "\(provider)")
         }
-    }
-
-    @Test("a token's API is its ProviderCatalog token entry")
-    func tokenAPIsMatchTheCatalog() throws {
-        for entry in ProviderCatalog.tokenEntries {
-            let descriptor = entry.provider.descriptor
-            let api = try #require(descriptor.api)
-            #expect(descriptor.displayName == entry.displayName)
-            #expect(api.validityURL == entry.url.value)
-            #expect(api.baseURL.evidence == entry.url.evidence)
-            #expect(api.validityPath.evidence == entry.url.evidence)
-            #expect(api.validityMethod == entry.method)
-            #expect(api.authentication == entry.authentication)
-            #expect(api.requestHeaders == entry.extraHeaders)
-            #expect(api.responseHeaders == entry.responseHeaders)
-        }
-        #expect(ProviderCatalog.tokenEntries.map(\.provider) == Provider.allCases.filter { $0.kind == .apiToken })
     }
 }
