@@ -14,10 +14,13 @@ struct AccountMenu: View {
             HStack(spacing: 8) {
                 avatar
                     .accessibilityHidden(true)
-                Text(verbatim: context.ownerEmail ?? ShellCopy.account.text)
-                    .font(.system(size: Tokens.FontSize.body, weight: .semibold))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: context.ownerEmail ?? ShellCopy.account.text)
+                        .font(.system(size: Tokens.FontSize.body, weight: .semibold))
+                        .lineLimit(1)
+                    secondLine
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: Tokens.FontSize.small))
                     .accessibilityHidden(true)
@@ -41,11 +44,38 @@ struct AccountMenu: View {
             return .handled
         }
         .accessibilityLabel(ShellCopy.accountMenu.text)
-        .accessibilityValue(Text(verbatim: context.ownerEmail ?? ""))
+        .accessibilityValue(
+            Text(verbatim: Self.accessibilityValue(email: context.ownerEmail, line: context.subscription.rowLine.text)))
         .accessibilityAddTraits(settingsAreOpen ? .isSelected : [])
         .onChange(of: context.ownerEmail) { _, email in
             anchor.updateTitle(email ?? ShellCopy.account.text)
         }
+        .onChange(of: context.subscription.menuLine) { _, line in
+            anchor.updatePlanLine(line)
+        }
+    }
+
+    /// The plan's name, "No subscription", or "Card declined" in the stop
+    /// colour when a payment has failed (FR-001).
+    private var secondLine: some View {
+        let line = context.subscription.rowLine
+        return HStack(spacing: 4) {
+            if line.isProblem {
+                Circle()
+                    .fill(Tokens.Tone.stop.foreground)
+                    .frame(width: 6, height: 6)
+            }
+            Text(verbatim: line.text)
+                .font(.system(size: Tokens.FontSize.small, weight: line.isProblem ? .semibold : .regular))
+                .foregroundStyle(line.isProblem ? Tokens.Tone.stop.foreground : Tokens.Palette.text2)
+                .lineLimit(1)
+        }
+    }
+
+    /// What VoiceOver reads after the row's label: the email and the second
+    /// line (FR-003).
+    static func accessibilityValue(email: String?, line: String) -> String {
+        [email, line].compactMap { $0 }.joined(separator: ", ")
     }
 
     private var avatar: some View {
@@ -69,7 +99,8 @@ struct AccountMenu: View {
             Task { await context.loadOwnerIdentity() }
         }
         Self.perform(
-            anchor.showMenu(title: context.ownerEmail ?? ShellCopy.account.text),
+            anchor.showMenu(
+                title: context.ownerEmail ?? ShellCopy.account.text, planLine: context.subscription.menuLine),
             openSettings: { openSettings() }, signOut: signOut)
     }
 
@@ -109,21 +140,26 @@ final class AccountMenuAnchor: NSView {
     /// The item the owner chose in the menu last shown.
     private(set) var choice: Choice?
     private weak var header: NSMenuItem?
+    private weak var planItem: NSMenuItem?
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func showMenu(title: String) -> Choice? {
+    func showMenu(title: String, planLine: String) -> Choice? {
         guard window != nil else { return nil }
-        let menu = makeMenu(title: title)
-        defer { header = nil }
+        let menu = makeMenu(title: title, planLine: planLine)
+        defer {
+            header = nil
+            planItem = nil
+        }
         let top = NSPoint(x: bounds.minX, y: bounds.maxY + menu.size.height)
         _ = menu.popUp(positioning: nil, at: top, in: self)
         return choice
     }
 
-    /// The menu under the email: Subscription, not yet available, then
-    /// Settings ⌘ , and Sign out (FR-002). A choice is recorded in `choice`.
-    func makeMenu(title: String) -> NSMenu {
+    /// The menu: a header of the email and the plan with its price, then
+    /// Subscription, not yet available, Settings ⌘ , and Sign out (FR-002).
+    /// A choice is recorded in `choice`.
+    func makeMenu(title: String, planLine: String) -> NSMenu {
         choice = nil
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -131,6 +167,10 @@ final class AccountMenuAnchor: NSView {
         let heading = NSMenuItem.sectionHeader(title: title)
         header = heading
         menu.addItem(heading)
+        let plan = NSMenuItem(title: planLine, action: nil, keyEquivalent: "")
+        plan.isEnabled = false
+        planItem = plan
+        menu.addItem(plan)
 
         let subscription = NSMenuItem(title: ShellCopy.subscription.text, action: nil, keyEquivalent: "")
         subscription.image = NSImage(systemSymbolName: "creditcard", accessibilityDescription: nil)
@@ -152,6 +192,10 @@ final class AccountMenuAnchor: NSView {
 
     func updateTitle(_ title: String) {
         header?.title = title
+    }
+
+    func updatePlanLine(_ line: String) {
+        planItem?.title = line
     }
 
     @objc private func chooseSettings() { choice = .settings }

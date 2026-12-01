@@ -354,6 +354,7 @@ public enum NeedsYouItem: String, Codable, CaseIterable, Sendable {
     case agentTasksAtLimit = "agent_tasks_at_limit"
     case agentRestartFailed = "agent_restart_failed"
     case reclaimedTaskWaiting = "reclaimed_task_waiting"
+    case subscriptionPaymentFailed = "subscription_payment_failed"
 }
 
 /// registry.json `credential_providers`.
@@ -565,6 +566,8 @@ public enum InboxChoice: String, Codable, CaseIterable, Sendable {
     case start
     case openAgents = "open_agents"
     case openTask = "open_task"
+    case updatePaymentMethod = "update_payment_method"
+    case openSubscription = "open_subscription"
 }
 
 /// registry.json `lists.inbox_states`.
