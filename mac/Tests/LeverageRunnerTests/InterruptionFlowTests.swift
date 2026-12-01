@@ -339,8 +339,8 @@ struct InterruptionStandInTests {
 
     var log: Log { Log(component: "interruption-test", write: lines.add) }
 
-    func tool() throws -> ToolConfiguration {
-        try ToolConfiguration(environment: setup.environment(claude))
+    func runConfiguration() throws -> RunConfiguration {
+        try RunConfiguration(environment: setup.environment(claude))
     }
 
     func scenario(_ directives: [StandInScenario.Directive]) throws {
@@ -373,7 +373,7 @@ struct InterruptionStandInTests {
         try scenario([.reply("claude/run-limit-five-hour.json", tool: "claude", account: setup.account,
                              onPrompt: 1, resetInSeconds: 3600)])
         let marker = try ReplyFile("claude", "run-limit-five-hour.json").marker
-        let result = try await run(.runner(tool: try tool(), credentialID: UUID(), log: log))
+        let result = try await run(.runner(run: try runConfiguration(), credentialID: UUID(), log: log))
         guard case .accountStopped(let report) = result else {
             Issue.record("expected the account to stop, got \(result)")
             return
@@ -391,7 +391,7 @@ struct InterruptionStandInTests {
         try setup.signIn(claude)
         try scenario([.reply("claude/run-failed.json", tool: "claude", account: setup.account, onPrompt: 1)])
         let marker = try ReplyFile("claude", "run-failed.json").marker
-        let result = try await run(.runner(tool: try tool(), credentialID: UUID(), log: log))
+        let result = try await run(.runner(run: try runConfiguration(), credentialID: UUID(), log: log))
         #expect(result == .failed(.exited(1)))
         #expect(try statusCalls() == 1)
         try expectQuiet([marker])
@@ -400,7 +400,7 @@ struct InterruptionStandInTests {
     @Test("a failed run whose status command says signed out is a sign-out, and logs nothing it printed")
     func failedSignedOut() async throws {
         let reply = try ReplyFile("claude", "run-failed.json")
-        let interruption = Interruption.runner(tool: try tool(), credentialID: UUID(), log: log)
+        let interruption = Interruption.runner(run: try runConfiguration(), credentialID: UUID(), log: log)
         #expect(await interruption.decide(after: reply.record, at: Date()) == .accountStopped(.signedOut))
         #expect(try statusCalls() == 1)
         try expectQuiet([reply.marker, try ReplyFile("claude", "status-signed-out.json").marker])
@@ -408,7 +408,7 @@ struct InterruptionStandInTests {
 
     @Test("a signed-out run of the stand-in stops the account without asking the status")
     func signedOutRun() async throws {
-        let result = try await run(.runner(tool: try tool(), credentialID: UUID(), log: log))
+        let result = try await run(.runner(run: try runConfiguration(), credentialID: UUID(), log: log))
         guard case .accountStopped(let report) = result else {
             Issue.record("expected the account to stop, got \(result)")
             return
@@ -423,7 +423,7 @@ struct InterruptionStandInTests {
         try setup.signIn(claude)
         try scenario([.reply("claude/run-limit-five-hour.json", tool: "claude", account: setup.account,
                              onPrompt: 1, resetInSeconds: 3600)])
-        let result = try await run(.runner(tool: try tool(), credentialID: nil, log: log))
+        let result = try await run(.runner(run: try runConfiguration(), credentialID: nil, log: log))
         #expect(result == .failed(.exited(1)))
         #expect(try statusCalls() == 0)
     }
