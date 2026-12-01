@@ -24,8 +24,8 @@ enum SubscriptionCopy: OwnerFacingCopy {
     case yourSubscription, activeChip, paymentDueChip, cancelledChip
     case plan, changePlan, nextPayment, paymentDue, ends, includes
     case paymentMethod, update, updateNote, noPaymentMethod, otherPaymentMethod
-    case receipts, receiptsNote, viewReceipts
-    case cancelSubscription, keepSubscription, cancelTitle, cancelOpensStripe
+    case receipts, readingReceipts, noReceipts, receiptsNote, viewReceipts, paid, view
+    case cancelSubscription, keepSubscription, cancelTitle
     case changePlanTitle, changePlanNote, yourPlan
     case bannerHeading
     // Failures
@@ -83,16 +83,17 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .noPaymentMethod: "No payment method on file"
         case .otherPaymentMethod: "A payment method kept by Stripe"
         case .receipts: "Receipts"
-        case .receiptsNote: "Stripe keeps your receipts. View receipts opens them in your browser."
+        case .readingReceipts: "Reading your receipts…"
+        case .noReceipts: "No receipts yet."
+        case .receiptsNote: "Your receipts could not be read. View receipts opens them in your browser."
         case .viewReceipts: "View receipts"
+        case .paid: "Paid"
+        case .view: "View"
         case .cancelSubscription: "Cancel subscription"
         case .keepSubscription: "Keep subscription"
         case .cancelTitle: "Cancel subscription?"
-        case .cancelOpensStripe: "Stripe opens in your browser to confirm."
         case .changePlanTitle: "Change plan"
-        case .changePlanNote:
-            "Choosing a plan opens Stripe in your browser to confirm the change. "
-                + "The difference in price is added to or taken off your next payment."
+        case .changePlanNote: "The difference in price is added to or taken off your next payment."
         case .yourPlan: "Your plan"
         case .bannerHeading: "Your subscription payment didn't go through."
         case .notSetUp: "Subscriptions aren't available yet. Everything in Leverage keeps working without one."
@@ -157,7 +158,12 @@ enum SubscriptionCopy: OwnerFacingCopy {
 
     /// An amount of US cents, as "$20.00".
     static func money(cents: Int, clock: SubscriptionClock) -> String {
-        (Decimal(cents) / 100).formatted(.currency(code: "USD").locale(clock.locale))
+        money(cents: cents, currency: "usd", clock: clock)
+    }
+
+    /// An amount in cents of a lowercase ISO currency, as Stripe reports it.
+    static func money(cents: Int, currency: String, clock: SubscriptionClock) -> String {
+        (Decimal(cents) / 100).formatted(.currency(code: currency.uppercased()).locale(clock.locale))
     }
 
     static func date(_ date: Date, clock: SubscriptionClock) -> String {
@@ -167,11 +173,22 @@ enum SubscriptionCopy: OwnerFacingCopy {
         return date.formatted(style)
     }
 
-    /// "$20.00 on January 15, 2027". The amount is the plan's price; the
-    /// service does not report the next invoice (tax or a plan change can
-    /// make it differ).
-    static func nextPaymentLine(_ plan: SubscriptionPlan, on day: Date, clock: SubscriptionClock) -> String {
-        "\(money(cents: plan.monthlyDollars * 100, clock: clock)) on \(date(day, clock: clock))"
+    /// "$21.63 on January 15, 2027": the amount Stripe will charge, with tax,
+    /// proration and credit, when the service reports it in US dollars;
+    /// otherwise the plan's price.
+    static func nextPaymentLine(
+        _ plan: SubscriptionPlan, payment: SubscriptionNextPayment?, on day: Date, clock: SubscriptionClock
+    ) -> String {
+        let cents = payment.flatMap { $0.currency.lowercased() == "usd" ? $0.amountCents : nil }
+            ?? plan.monthlyDollars * 100
+        return "\(money(cents: cents, clock: clock)) on \(date(day, clock: clock))"
+    }
+
+    /// A receipt's amount and plan: "$20.00, Plus", or the amount alone when
+    /// its price is not one of the plans.
+    static func receiptAmount(_ receipt: SubscriptionReceipt, clock: SubscriptionClock) -> String {
+        let amount = money(cents: receipt.amountCents, currency: receipt.currency, clock: clock)
+        return receipt.plan.map { "\(amount), \($0.name)" } ?? amount
     }
 
     /// "$20.00, declined on December 15, 2026"

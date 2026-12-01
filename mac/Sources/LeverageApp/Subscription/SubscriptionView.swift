@@ -39,6 +39,7 @@ struct SubscriptionContent: View {
             if isWaiting { await model.waitForPayment() }
         }
         .onChange(of: model.subscription.snapshot) { _, _ in model.noteSubscription() }
+        .task(id: model.receiptsKey) { await model.loadReceipts() }
     }
 
     private var isWaiting: Bool {
@@ -262,26 +263,69 @@ private struct SubscriptionDetailsSection: View {
         }
     }
 
+    /// The receipts, newest first (FR-012); View opens Stripe's (FR-013).
+    /// When they cannot be read, View receipts opens Stripe's portal.
     private var receiptsPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
             panelHeader(SubscriptionCopy.receipts.text) { EmptyView() }
-            Divider()
-            HStack(spacing: 12) {
-                Text(SubscriptionCopy.receiptsNote.text)
-                    .font(.system(size: Tokens.FontSize.small))
-                    .foregroundStyle(Tokens.Palette.text2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                Button { Task { await model.viewReceipts() } } label: {
-                    Label(SubscriptionCopy.viewReceipts.text, systemImage: "arrow.up.forward.square")
-                        .labelStyle(.titleAndIcon)
+            switch model.receipts {
+            case .loading:
+                Divider()
+                receiptsLine(SubscriptionCopy.readingReceipts.text)
+            case .loaded(let receipts) where receipts.isEmpty:
+                Divider()
+                receiptsLine(SubscriptionCopy.noReceipts.text)
+            case .loaded(let receipts):
+                ForEach(receipts) { receipt in
+                    Divider()
+                    receiptRow(receipt)
                 }
-                .disabled(model.isWorking)
+            case .failed:
+                Divider()
+                HStack(spacing: 12) {
+                    receiptsText(SubscriptionCopy.receiptsNote.text)
+                    Spacer()
+                    Button { Task { await model.viewReceipts() } } label: {
+                        Label(SubscriptionCopy.viewReceipts.text, systemImage: "arrow.up.forward.square")
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .disabled(model.isWorking)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
         }
         .subscriptionPanel()
+    }
+
+    private func receiptRow(_ receipt: SubscriptionReceipt) -> some View {
+        let clock = model.subscription.clock
+        return HStack(spacing: 12) {
+            Text(verbatim: SubscriptionCopy.date(receipt.paidOn, clock: clock))
+                .foregroundStyle(Tokens.Palette.text2)
+                .frame(width: 140, alignment: .leading)
+            Text(verbatim: SubscriptionCopy.receiptAmount(receipt, clock: clock))
+            Spacer()
+            Chip(text: SubscriptionCopy.paid.text, tone: .done)
+            Button(SubscriptionCopy.view.text) { model.viewReceipt(receipt) }
+                .buttonStyle(.link)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func receiptsLine(_ text: String) -> some View {
+        receiptsText(text)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+    }
+
+    private func receiptsText(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.system(size: Tokens.FontSize.small))
+            .foregroundStyle(Tokens.Palette.text2)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func panelHeader(_ title: String, @ViewBuilder trailing: () -> some View) -> some View {
@@ -334,7 +378,7 @@ struct SubscriptionSheet: View {
         .font(.system(size: Tokens.FontSize.body))
         .padding(Tokens.Spacing.sheet)
         .frame(width: sheetWidth)
-        .interactiveDismissDisabled(isWaiting)
+        .interactiveDismissDisabled(isWaiting || model.isWorking)
     }
 
     private var isWaiting: Bool {
@@ -433,7 +477,6 @@ struct SubscriptionSheet: View {
         return VStack(alignment: .leading, spacing: 10) {
             title(SubscriptionCopy.cancelTitle.text)
             note(SubscriptionCopy.cancelBody(endsOn: endsOn, clock: model.subscription.clock))
-            note(SubscriptionCopy.cancelOpensStripe.text)
         }
     }
 
@@ -465,9 +508,11 @@ struct SubscriptionSheet: View {
             case .changePlan:
                 Button(SubscriptionCopy.cancel.text) { model.dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(model.isWorking)
             case .confirmCancel:
                 Button(SubscriptionCopy.keepSubscription.text) { model.dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(model.isWorking)
                 Button(SubscriptionCopy.cancelSubscription.text, role: .destructive) {
                     Task { await model.confirmCancel() }
                 }

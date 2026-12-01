@@ -19,7 +19,11 @@ enum SubscriptionPageContent: Equatable {
         case .active(_, let renewsOn):
             return .subscription(SubscriptionDetails(
                 plan: plan, chip: .activeChip, chipTone: .done,
-                rows: [.init(label: .nextPayment, value: SubscriptionCopy.nextPaymentLine(plan, on: renewsOn, clock: clock)), includes],
+                rows: [
+                    .init(label: .nextPayment, value: SubscriptionCopy.nextPaymentLine(
+                        plan, payment: snapshot.nextPayment, on: renewsOn, clock: clock)),
+                    includes,
+                ],
                 banner: nil, methodTitle: SubscriptionCopy.methodTitle(method),
                 methodDetail: SubscriptionCopy.methodDetail(method), methodDetailIsProblem: false,
                 updateIsPrimary: false, canChangePlan: true, canCancel: true, endsOn: renewsOn,
@@ -31,8 +35,8 @@ enum SubscriptionPageContent: Equatable {
                 banner: SubscriptionCopy.bannerBody(payBy: due.payBy, clock: clock),
                 methodTitle: SubscriptionCopy.methodTitle(method),
                 methodDetail: SubscriptionCopy.declinedOn(due.declinedOn, clock: clock), methodDetailIsProblem: true,
-                updateIsPrimary: true, canChangePlan: true, canCancel: true, endsOn: nil,
-                cancelNote: SubscriptionCopy.cancelNote(endsOn: nil, clock: clock)))
+                updateIsPrimary: true, canChangePlan: true, canCancel: true, endsOn: due.periodEndsOn,
+                cancelNote: SubscriptionCopy.cancelNote(endsOn: due.periodEndsOn, clock: clock)))
         case .cancelled(_, let endsOn):
             return .subscription(SubscriptionDetails(
                 plan: plan, chip: .cancelledChip, chipTone: .wait,
@@ -74,13 +78,15 @@ struct SubscriptionDetails: Equatable {
 }
 
 /// The Subscription page and its sheets: choosing a plan and paying in the
-/// browser (FR-007 to FR-011), and Update payment method, receipts, Change
-/// plan and Cancel subscription through Stripe's customer portal (FR-012 to
-/// FR-015, FR-018). It lives as long as the signed-in window, so Checkout
-/// still waits when the owner looks at another tab.
+/// browser (FR-007 to FR-011), the receipts (FR-012, FR-013), Change plan
+/// and Cancel subscription, which the service carries out (FR-014, FR-015),
+/// and Update payment method through Stripe's customer portal (FR-013,
+/// FR-018). It lives as long as the signed-in window, so Checkout still
+/// waits when the owner looks at another tab.
 ///
 /// Stripe's pages open in the default browser; the app never sees a card
 /// (FR-016). Their URLs are passed to the browser and nowhere else.
+/// Receipts are kept in this model only, never on disk (ADR 0023).
 @MainActor
 @Observable
 final class SubscriptionPageModel {
@@ -97,11 +103,29 @@ final class SubscriptionPageModel {
         case confirmCancel
     }
 
+    /// The receipts list: being read, read (newest first), or not readable,
+    /// when View receipts opens Stripe's portal instead.
+    enum Receipts: Equatable {
+        case loading
+        case loaded([SubscriptionReceipt])
+        case failed
+    }
+
+    /// What the receipts are read again for: the subscription the page shows
+    /// and each answer of the service, also one that changed nothing.
+    struct ReceiptsKey: Equatable {
+        let snapshot: SubscriptionSnapshot
+        let answers: Int
+    }
+
     /// A call that failed, so Try again can make it again.
     private enum Call: Equatable {
         case checkout(SubscriptionPlan)
         case cancelCheckout
         case portal(SubscriptionPortalFlow?)
+        case changePlan(SubscriptionPlan)
+        case cancelSubscription
+        case page(URL)
     }
 
     let subscription: SubscriptionModel
@@ -109,8 +133,11 @@ final class SubscriptionPageModel {
     /// A call to the service is under way; the buttons that make one wait.
     private(set) var isWorking = false
     private(set) var failure: SubscriptionCopy?
+    private(set) var receipts: Receipts = .loading
 
     @ObservationIgnored private var failedCall: Call?
+    @ObservationIgnored private var receiptReads = 0
+    @ObservationIgnored private let log = Log(component: "subscription")
     @ObservationIgnored private let service: any SubscriptionServiceClient
     @ObservationIgnored private let openURL: @MainActor (URL) -> Bool
     @ObservationIgnored private let pollInterval: Duration
@@ -139,9 +166,11 @@ final class SubscriptionPageModel {
     }
 
     /// Closes a sheet that has nothing open in the browser. Waiting for
-    /// Checkout closes only through Cancel, which expires the session.
+    /// Checkout closes only through Cancel, which expires the session; a
+    /// plan change or a cancel under way finishes first.
     func dismiss() {
         if case .waiting = sheet { return }
+        if isWorking, sheet == .changePlan || sheet == .confirmCancel { return }
         clearFailure()
         sheet = nil
     }
@@ -218,27 +247,56 @@ final class SubscriptionPageModel {
         sheet = .subscribed(plan)
     }
 
-    // MARK: Stripe's customer portal (FR-012 to FR-015, FR-018)
+    // MARK: receipts (FR-012, FR-013)
 
-    /// Opens Stripe's page for changing the payment method. Returns whether
-    /// it opened; when not, `failure` says why.
-    @discardableResult
-    func updatePaymentMethod() async -> Bool { await openPortal(.paymentMethodUpdate) }
+    /// While the page shows a subscription, what its receipts are read for.
+    var receiptsKey: ReceiptsKey? {
+        guard case .subscription = content else { return nil }
+        return ReceiptsKey(snapshot: subscription.snapshot, answers: subscription.answers)
+    }
 
-    /// Opens Stripe's portal at its front page, which lists the receipts.
+    /// Reads the receipts, newest first, while the page shows a subscription.
+    /// A list already shown stays until the new one comes; only the latest
+    /// read is shown. A read that fails leaves View receipts.
+    func loadReceipts() async {
+        guard receiptsKey != nil else { return }
+        receiptReads += 1
+        let read = receiptReads
+        do {
+            let list = try await service.receipts()
+            guard read == receiptReads else { return }
+            receipts = .loaded(list.sorted { $0.paidOn > $1.paidOn })
+        } catch {
+            guard read == receiptReads, !(error is CancellationError) else { return }
+            log.warning("the receipts could not be read: \(error.localizedDescription)")
+            receipts = .failed
+        }
+    }
+
+    /// View opens the receipt's Stripe page in the browser (FR-013).
+    func viewReceipt(_ receipt: SubscriptionReceipt) { openPage(receipt.url) }
+
+    private func openPage(_ url: URL) {
+        clearFailure()
+        if !openURL(url) { fail(.browserFailed, retry: .page(url)) }
+    }
+
+    /// When the receipts cannot be read, opens Stripe's portal at its front
+    /// page, which lists them.
     func viewReceipts() async { await openPortal(nil) }
+
+    // MARK: changing the plan and cancelling (FR-014, FR-015)
 
     func showChangePlan() {
         clearFailure()
         sheet = .changePlan
     }
 
-    /// Choosing another plan opens Stripe's page for changing the plan,
-    /// where the owner confirms it (FR-014). The service opens that page
-    /// without a plan, so Stripe asks for the plan again.
+    /// Choosing another plan changes the subscription to it; the difference
+    /// in price is on the next payment (FR-014).
     func changePlan(to plan: SubscriptionPlan) async {
         guard plan != subscription.currentPlan else { return }
-        if await openPortal(.subscriptionUpdate) { sheet = nil }
+        await manage(.changePlan(plan)) { [service] in try await service.changePlan(to: plan) }
     }
 
     func askToCancel() {
@@ -246,11 +304,40 @@ final class SubscriptionPageModel {
         sheet = .confirmCancel
     }
 
-    /// Confirming opens Stripe's page for cancelling at the end of the paid
-    /// period, where Stripe confirms it (FR-015).
+    /// Confirming cancels the subscription at the end of the paid period
+    /// (FR-015).
     func confirmCancel() async {
-        if await openPortal(.subscriptionCancel) { sheet = nil }
+        await manage(.cancelSubscription) { [service] in try await service.cancelSubscription() }
     }
+
+    /// Makes a plan change or a cancel, shows and keeps the subscription the
+    /// service answers with, and closes the sheet. When the service finds no
+    /// subscription to change, the sheet closes and the subscription is read
+    /// again.
+    private func manage(_ call: Call, _ perform: @Sendable () async throws -> SubscriptionSnapshot) async {
+        guard !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        clearFailure()
+        do {
+            let answer = try await perform()
+            await subscription.adopt(answer)
+            sheet = nil
+        } catch SubscriptionServiceError.nothingToManage {
+            sheet = nil
+            failure = .nothingToManage
+            await subscription.refresh()
+        } catch {
+            fail(error, retry: call)
+        }
+    }
+
+    // MARK: Stripe's customer portal (FR-013, FR-018)
+
+    /// Opens Stripe's page for changing the payment method. Returns whether
+    /// it opened; when not, `failure` says why.
+    @discardableResult
+    func updatePaymentMethod() async -> Bool { await openPortal(.paymentMethodUpdate) }
 
     @discardableResult
     private func openPortal(_ flow: SubscriptionPortalFlow?) async -> Bool {
@@ -280,6 +367,9 @@ final class SubscriptionPageModel {
         case .checkout(let plan): await checkout(plan)
         case .cancelCheckout: await cancelCheckout()
         case .portal(let flow): await openPortal(flow)
+        case .changePlan(let plan): await changePlan(to: plan)
+        case .cancelSubscription: await confirmCancel()
+        case .page(let url): openPage(url)
         }
     }
 

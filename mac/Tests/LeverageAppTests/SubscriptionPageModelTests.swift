@@ -15,9 +15,21 @@ import Testing
 struct SubscriptionPageModelTests {
     typealias Fixture = SubscriptionModelTests
 
-    static let renews = Fixture.day("2027-02-15")
+    nonisolated static let renews = Fixture.day("2027-02-15")
     nonisolated static let checkoutPage = URL(string: "https://checkout.stripe.com/c/pay/cs_test_made_up")!
     nonisolated static let portalPage = URL(string: "https://billing.stripe.com/p/session/test_made_up")!
+    nonisolated static let receiptPage = URL(string: "https://invoice.stripe.com/i/made_up_2")!
+    static let receipts = [
+        SubscriptionReceipt(
+            id: "in_made_up_1", paidOn: Fixture.day("2026-12-15"), amountCents: 2000, currency: "usd", plan: .plus,
+            url: URL(string: "https://invoice.stripe.com/i/made_up_1")!),
+        SubscriptionReceipt(
+            id: "in_made_up_2", paidOn: Fixture.day("2027-01-15"), amountCents: 2163, currency: "usd", plan: .plus,
+            url: receiptPage),
+        SubscriptionReceipt(
+            id: "in_made_up_0", paidOn: Fixture.day("2026-11-15"), amountCents: 700, currency: "usd", plan: nil,
+            url: URL(string: "https://invoice.stripe.com/i/made_up_0")!),
+    ]
     static let visa = SubscriptionPaymentMethod(kind: .card, brand: "visa", last4: "4242", expMonth: 12, expYear: 2030)
 
     /// A page on a subscription that starts at `stored`, whose service and
@@ -87,6 +99,37 @@ struct SubscriptionPageModelTests {
         #expect(details.endsOn == Self.renews)
         #expect(details.cancelNote == "Cancelling ends your subscription on February 15, 2027, and you are not charged "
             + "again. Your tasks, rules and history stay on this Mac.")
+    }
+
+    @Test("the next payment shows the amount Stripe will charge when the service reports it in dollars (FR-012)")
+    func nextPaymentAmount() throws {
+        let charged = Rig(stored: SubscriptionSnapshot(
+            .active(plan: .plus, renewsOn: Self.renews),
+            nextPayment: SubscriptionNextPayment(amountCents: 2163, currency: "usd")))
+        #expect(try details(charged).rows.first == .init(label: .nextPayment, value: "$21.63 on February 15, 2027"))
+        let credited = Rig(stored: SubscriptionSnapshot(
+            .active(plan: .pro, renewsOn: Self.renews),
+            nextPayment: SubscriptionNextPayment(amountCents: 0, currency: "usd")))
+        #expect(try details(credited).rows.first == .init(label: .nextPayment, value: "$0.00 on February 15, 2027"))
+        let other = Rig(stored: SubscriptionSnapshot(
+            .active(plan: .plus, renewsOn: Self.renews),
+            nextPayment: SubscriptionNextPayment(amountCents: 1999, currency: "eur")))
+        #expect(try details(other).rows.first == .init(label: .nextPayment, value: "$20.00 on February 15, 2027"),
+                "an amount in another currency falls back to the plan's price")
+    }
+
+    @Test("while a payment is due, the cancel note gives the end of the paid period when the service reports it (FR-015)")
+    func paymentDuePeriodEnd() throws {
+        let due = SubscriptionPaymentDue(
+            plan: .plus, amountCents: 2000, declinedOn: Fixture.day("2027-01-15"), payBy: Fixture.day("2027-01-29"),
+            periodEndsOn: Self.renews)
+        let rig = Rig(stored: SubscriptionSnapshot(.paymentDue(due)))
+        let details = try details(rig)
+        #expect(details.endsOn == Self.renews)
+        #expect(details.cancelNote == "Cancelling ends your subscription on February 15, 2027, and you are not charged "
+            + "again. Your tasks, rules and history stay on this Mac.")
+        let without = try self.details(Rig(stored: SubscriptionSnapshot(.paymentDue(Fixture.declined))))
+        #expect(without.cancelNote?.hasPrefix("Cancelling ends your subscription at the end of the period you paid for") == true)
     }
 
     @Test("while a payment is due, the banner gives the date to update by and Update is the main button (FR-017)")
@@ -327,7 +370,7 @@ struct SubscriptionPageModelTests {
 
     // MARK: Stripe's customer portal (FR-012 to FR-015)
 
-    @Test("Update opens Stripe's page for the payment method; View receipts opens the portal")
+    @Test("Update opens Stripe's page for the payment method; View receipts, the fallback, opens the portal")
     func portal() async {
         let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
         #expect(await rig.page.updatePaymentMethod())
@@ -336,30 +379,111 @@ struct SubscriptionPageModelTests {
         #expect(rig.opened.value == [Self.portalPage, Self.portalPage])
     }
 
-    @Test("Change plan shows the plans with this one marked, and another opens Stripe's plan change (FR-014)")
+    @Test("Change plan shows the plans with this one marked; another changes the plan in the app and closes (FR-014)")
     func changePlan() async {
-        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews), paymentMethod: Self.visa))
+        let changed = SubscriptionSnapshot(
+            .active(plan: .pro, renewsOn: Self.renews), paymentMethod: Self.visa,
+            nextPayment: SubscriptionNextPayment(amountCents: 18_000, currency: "usd"))
+        rig.service.planChangeAnswer.value = { _ in changed }
         rig.page.showChangePlan()
         #expect(rig.page.sheet == .changePlan)
         #expect(SubscriptionCopy.yourPlan.text == "Your plan")
         await rig.page.changePlan(to: .plus)
-        #expect(rig.service.portals.value.isEmpty, "the plan the owner has is not a change")
+        #expect(rig.service.planChanges.value.isEmpty, "the plan the owner has is not a change")
         await rig.page.changePlan(to: .pro)
-        #expect(rig.service.portals.value == [.subscriptionUpdate])
-        #expect(rig.page.sheet == nil)
+        #expect(rig.service.planChanges.value == [.pro])
+        #expect(rig.page.sheet == nil && rig.page.failure == nil)
+        #expect(rig.subscription.snapshot == changed)
+        #expect(rig.store.stored.value == changed, "the answer is kept on this Mac as a read is")
+        #expect(rig.service.portals.value.isEmpty && rig.opened.value.isEmpty, "no Stripe page opens")
     }
 
-    @Test("Cancel subscription asks once, with the end date, then opens Stripe's cancellation (FR-015)")
+    @Test("a plan change that fails keeps the sheet with the reason, and Try again changes it")
+    func changePlanFails() async {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        rig.service.planChangeAnswer.value = { _ in throw SubscriptionServiceError.stripeFailed }
+        rig.page.showChangePlan()
+        await rig.page.changePlan(to: .starter)
+        #expect(rig.page.sheet == .changePlan)
+        #expect(rig.page.failure == .stripeFailed && rig.page.canRetry)
+        #expect(rig.subscription.currentPlan == .plus)
+        rig.service.planChangeAnswer.value = { SubscriptionSnapshot(.active(plan: $0, renewsOn: Self.renews)) }
+        await rig.page.retry()
+        #expect(rig.service.planChanges.value == [.starter, .starter])
+        #expect(rig.page.sheet == nil && rig.page.failure == nil)
+        #expect(rig.subscription.currentPlan == .starter)
+    }
+
+    @Test("pressing a plan twice changes it once")
+    func changePlanTwice() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        rig.service.planChangeAnswer.value = { SubscriptionSnapshot(.active(plan: $0, renewsOn: Self.renews)) }
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.gate.value = gate
+        rig.page.showChangePlan()
+        let first = Task { await rig.page.changePlan(to: .pro) }
+        try #require(await ShellFixtures.eventually { rig.service.planChanges.value.count == 1 })
+        #expect(rig.page.isWorking)
+        await rig.page.changePlan(to: .starter)
+        rig.page.dismiss()
+        #expect(rig.page.sheet == .changePlan, "the sheet stays while the change is under way")
+        release.finish()
+        await first.value
+        #expect(rig.service.planChanges.value == [.pro])
+        #expect(rig.subscription.currentPlan == .pro)
+    }
+
+    @Test("a plan change the service refuses for want of a subscription closes the sheet and reads it again")
+    func changePlanNothingToManage() async {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        rig.service.planChangeAnswer.value = { _ in throw SubscriptionServiceError.nothingToManage }
+        rig.service.answer(.cancelled(plan: .plus, endsOn: Self.renews))
+        rig.page.showChangePlan()
+        await rig.page.changePlan(to: .pro)
+        #expect(rig.page.sheet == nil)
+        #expect(rig.page.failure == .nothingToManage && !rig.page.canRetry)
+        #expect(rig.subscription.state == .cancelled(plan: .plus, endsOn: Self.renews))
+    }
+
+    @Test("Cancel subscription asks once, with the end date, then cancels in the app and closes (FR-015)")
     func cancelSubscription() async {
         let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        rig.service.cancelSubscriptionAnswer.value = { SubscriptionSnapshot(.cancelled(plan: .plus, endsOn: Self.renews)) }
         rig.page.askToCancel()
         #expect(rig.page.sheet == .confirmCancel)
-        #expect(rig.service.portals.value.isEmpty)
+        #expect(rig.service.subscriptionCancels.value == 0)
         #expect(SubscriptionCopy.cancelBody(endsOn: Self.renews, clock: Fixture.clock)
             == "Your subscription ends on February 15, 2027. No further payment is taken. "
             + "Your tasks, rules and history stay on this Mac.")
         await rig.page.confirmCancel()
-        #expect(rig.service.portals.value == [.subscriptionCancel])
+        #expect(rig.service.subscriptionCancels.value == 1)
+        #expect(rig.page.sheet == nil && rig.page.failure == nil)
+        #expect(rig.subscription.state == .cancelled(plan: .plus, endsOn: Self.renews))
+        #expect(rig.store.stored.value.state == .cancelled(plan: .plus, endsOn: Self.renews))
+        #expect(rig.service.portals.value.isEmpty && rig.opened.value.isEmpty, "no Stripe page opens")
+        guard case .subscription(let details) = rig.page.content else {
+            Issue.record("the page shows the plans")
+            return
+        }
+        #expect(details.chip == .cancelledChip && !details.canCancel)
+    }
+
+    @Test("pressing Cancel subscription twice cancels once, and Keep subscription waits for it")
+    func cancelTwice() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        rig.service.cancelSubscriptionAnswer.value = { SubscriptionSnapshot(.cancelled(plan: .plus, endsOn: Self.renews)) }
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.gate.value = gate
+        rig.page.askToCancel()
+        let first = Task { await rig.page.confirmCancel() }
+        try #require(await ShellFixtures.eventually { rig.service.subscriptionCancels.value == 1 })
+        await rig.page.confirmCancel()
+        rig.page.dismiss()
+        #expect(rig.page.sheet == .confirmCancel)
+        release.finish()
+        await first.value
+        #expect(rig.service.subscriptionCancels.value == 1)
         #expect(rig.page.sheet == nil)
     }
 
@@ -372,14 +496,79 @@ struct SubscriptionPageModelTests {
         #expect(rig.service.portals.value.isEmpty)
     }
 
-    @Test("a portal page that did not open keeps the sheet open with the reason")
-    func portalFailsInSheet() async {
+    @Test("a cancel that fails keeps the question open with the reason, and Try again cancels")
+    func cancelFailsInSheet() async {
         let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
-        rig.service.portalAnswer.value = { _ in throw SubscriptionServiceError.stripeFailed }
+        rig.service.cancelSubscriptionAnswer.value = { throw SubscriptionServiceError.unreachable }
         rig.page.askToCancel()
         await rig.page.confirmCancel()
         #expect(rig.page.sheet == .confirmCancel)
-        #expect(rig.page.failure == .stripeFailed)
+        #expect(rig.page.failure == .unreachable && rig.page.canRetry)
+        #expect(rig.subscription.state == .active(plan: .plus, renewsOn: Self.renews))
+        rig.service.cancelSubscriptionAnswer.value = { SubscriptionSnapshot(.cancelled(plan: .plus, endsOn: Self.renews)) }
+        await rig.page.retry()
+        #expect(rig.service.subscriptionCancels.value == 2)
+        #expect(rig.page.sheet == nil && rig.page.failure == nil)
+        #expect(rig.subscription.state == .cancelled(plan: .plus, endsOn: Self.renews))
+    }
+
+    // MARK: receipts (FR-012, FR-013)
+
+    @Test("the receipts are read for a subscription and listed newest first, with date, amount, plan and Paid")
+    func receiptsListed() async {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        rig.service.receiptsAnswer.value = .success(Self.receipts)
+        #expect(rig.page.receipts == .loading)
+        await rig.page.loadReceipts()
+        #expect(rig.service.receiptReads.value == 1)
+        #expect(rig.page.receipts == .loaded([Self.receipts[1], Self.receipts[0], Self.receipts[2]]))
+        #expect(SubscriptionCopy.receiptAmount(Self.receipts[1], clock: Fixture.clock) == "$21.63, Plus")
+        #expect(SubscriptionCopy.receiptAmount(Self.receipts[2], clock: Fixture.clock) == "$7.00")
+        #expect(SubscriptionCopy.date(Self.receipts[1].paidOn, clock: Fixture.clock) == "January 15, 2027")
+        #expect(SubscriptionCopy.paid.text == "Paid" && SubscriptionCopy.view.text == "View")
+        #expect(rig.store.saves.value.isEmpty, "receipts are never kept on this Mac")
+    }
+
+    @Test("View opens the receipt's Stripe page in the browser, and a browser that does not open can be tried again")
+    func viewReceipt() async {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        rig.page.viewReceipt(Self.receipts[1])
+        #expect(rig.opened.value == [Self.receiptPage])
+        #expect(rig.service.portals.value.isEmpty)
+        rig.browserWorks.value = false
+        rig.page.viewReceipt(Self.receipts[1])
+        #expect(rig.page.failure == .browserFailed && rig.page.canRetry)
+        rig.browserWorks.value = true
+        await rig.page.retry()
+        #expect(rig.opened.value == [Self.receiptPage, Self.receiptPage, Self.receiptPage])
+        #expect(rig.page.failure == nil)
+    }
+
+    @Test("with no receipts the list says so; a read that fails falls back to View receipts")
+    func receiptsEmptyOrFailed() async {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        await rig.page.loadReceipts()
+        #expect(rig.page.receipts == .loaded([]))
+        rig.service.receiptsAnswer.value = .failure(SubscriptionServiceError.stripeFailed)
+        await rig.page.loadReceipts()
+        #expect(rig.page.receipts == .failed)
+        #expect(rig.page.failure == nil, "a list that cannot be read is not a failure of the owner's action")
+        await rig.page.viewReceipts()
+        #expect(rig.service.portals.value == [nil])
+    }
+
+    @Test("receipts are read only while the page shows a subscription, and again after each read of it")
+    func receiptsKey() async {
+        let rig = Rig()
+        #expect(rig.page.receiptsKey == nil)
+        await rig.page.loadReceipts()
+        #expect(rig.service.receiptReads.value == 0)
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        await rig.subscription.refresh()
+        let first = rig.page.receiptsKey
+        #expect(first != nil)
+        await rig.subscription.refresh()
+        #expect(rig.page.receiptsKey != first, "a read that answers the same still reads the receipts again")
     }
 
     // MARK: the account menu and Needs you (FR-002, FR-018)

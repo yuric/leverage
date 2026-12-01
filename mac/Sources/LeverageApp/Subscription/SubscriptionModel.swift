@@ -35,8 +35,12 @@ final class SubscriptionModel {
     /// The Subscription item's id, on the Needs you screen and in its notification.
     static let itemID = UUID(uuidString: "5B5C61B0-0000-4000-8000-000000000018")!
 
-    /// The state and the payment method summary of FR-016, as last read.
+    /// The state, the payment method summary of FR-016 and the next
+    /// payment, as last read.
     private(set) var snapshot: SubscriptionSnapshot
+    /// How many answers of the service this model has taken, so the page
+    /// reads the receipts again after each, also one that changed nothing.
+    private(set) var answers = 0
     var state: SubscriptionState { snapshot.state }
     var paymentMethod: SubscriptionPaymentMethod? { snapshot.paymentMethod }
 
@@ -105,8 +109,7 @@ final class SubscriptionModel {
     // MARK: reading
 
     /// Asks the service for the subscription, shows the answer and keeps it on
-    /// this Mac. A read that fails keeps the state the Mac had. A failed
-    /// payment that was not already kept is announced once.
+    /// this Mac. A read that fails keeps the state the Mac had.
     func refresh() async {
         let answer: SubscriptionSnapshot
         do {
@@ -116,6 +119,14 @@ final class SubscriptionModel {
             return
         }
         guard !Task.isCancelled else { return }
+        await adopt(answer)
+    }
+
+    /// Shows a subscription the service answered with, from a read, a plan
+    /// change or a cancel, and keeps it on this Mac. A failed payment that
+    /// was not already kept is announced once.
+    func adopt(_ answer: SubscriptionSnapshot) async {
+        answers += 1
         let previousSnapshot = snapshot
         let previous = previousSnapshot.state
         let read = answer.state

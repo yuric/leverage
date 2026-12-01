@@ -7,8 +7,8 @@ import FoundationNetworking
 /// with the native session bearer the app keeps in its Keychain session
 /// store. The bearer is read for each call, so signing out, which clears it,
 /// ends every billing call too. Only the account host receives it: requests
-/// follow no redirect. Stripe's page URLs it answers with are returned to
-/// the caller and never logged.
+/// follow no redirect. Stripe's page URLs it answers with, receipts'
+/// included, are returned to the caller and never logged.
 public struct HostedSubscriptionClient: SubscriptionServiceClient {
     private let sessions: any SessionStoring
     private let session: URLSession
@@ -26,9 +26,8 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
     }
 
     public func subscription() async throws -> SubscriptionSnapshot {
-        struct Answer: Decodable { let subscription: SubscriptionSnapshot }
         let data = try await request("GET", path: "subscription", status: 200)
-        return try decode(Answer.self, from: data).subscription
+        return try decode(SubscriptionAnswer.self, from: data).subscription
     }
 
     public func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout {
@@ -66,6 +65,54 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         let data = try await request("POST", path: "subscription/portal", status: 201, body: body, conflict: .nothingToManage)
         return try Self.page(decode(Answer.self, from: data).portal.url)
     }
+
+    /// Receipts whose Stripe page fails the check of `page(_:)` are left out,
+    /// so one bad row never hides the others; a PDF link that fails it is
+    /// dropped alone.
+    public func receipts() async throws -> [SubscriptionReceipt] {
+        struct Answer: Decodable {
+            struct Receipt: Decodable {
+                let id: String
+                let paidOn: Date
+                let amountCents: Int
+                let currency: String
+                let plan: String?
+                let url: String
+                let pdfURL: String?
+
+                enum CodingKeys: String, CodingKey {
+                    case id, currency, plan, url
+                    case paidOn = "paid_on"
+                    case amountCents = "amount_cents"
+                    case pdfURL = "pdf_url"
+                }
+            }
+
+            let receipts: [Receipt]
+        }
+        let data = try await request("GET", path: "subscription/receipts", status: 200)
+        return try decode(Answer.self, from: data).receipts.compactMap { row in
+            guard let url = URL(string: row.url).flatMap({ try? Self.page($0) }) else { return nil }
+            return SubscriptionReceipt(
+                id: row.id, paidOn: row.paidOn, amountCents: row.amountCents, currency: row.currency,
+                plan: row.plan.flatMap(SubscriptionPlan.init(rawValue:)), url: url,
+                pdfURL: row.pdfURL.flatMap(URL.init(string:)).flatMap { try? Self.page($0) })
+        }
+    }
+
+    public func changePlan(to plan: SubscriptionPlan) async throws -> SubscriptionSnapshot {
+        let body = try JSONEncoder().encode(["plan": plan.rawValue])
+        let data = try await request("POST", path: "subscription/plan", status: 200, body: body, conflict: .nothingToManage)
+        return try decode(SubscriptionAnswer.self, from: data).subscription
+    }
+
+    public func cancelSubscription() async throws -> SubscriptionSnapshot {
+        let body = try JSONEncoder().encode([String: String]())
+        let data = try await request("POST", path: "subscription/cancel", status: 200, body: body, conflict: .nothingToManage)
+        return try decode(SubscriptionAnswer.self, from: data).subscription
+    }
+
+    private struct SubscriptionAnswer: Decodable { let subscription: SubscriptionSnapshot }
 
     /// Only an HTTPS page with a host is opened in the browser.
     private static func page(_ url: URL) throws -> URL {
