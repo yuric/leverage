@@ -792,7 +792,9 @@ and `USER` for Claude.
   The Handoff milestone added `backup_runs`, `credentials.limited_since`
   (a limit was reported; `limited_until` is set only with it),
   `seats.run_credential_id` (the account the seat's current run is on) and
-  `seats.run_stop_reason`. The Rule checks milestone added
+  `seats.run_stop_reason`. `credentials.single_login` is the provider
+  descriptor's fact, copied by Add credential; one partial unique index
+  on it replaced the Gemini-only index (PRD FR-064). The Rule checks milestone added
   `pending_transitions.params` and `jobs.attempt_number` and no table: the
   rules live in `rules` and `rule_versions`, a check in `rule_checks` with
   one `rule_check_attempts` row per attempt and one `jobs` row per model

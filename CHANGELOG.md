@@ -10,6 +10,11 @@ once it makes its first release.
 
 ### Added
 
+- The database now refuses a second login of a provider that allows one
+  login per workspace (Gemini and Grok), as the provider's descriptor
+  says. Upgrading stops, naming the logins to remove, if a workspace
+  already holds two.
+
 - The hosted account service has a subscription service for Stripe
   sandbox billing: Checkout for the Starter, Plus and Pro plans, Stripe's
   customer portal, the owner's subscription state, and signed Stripe

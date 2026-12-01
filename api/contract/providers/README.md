@@ -203,12 +203,14 @@ schemas' wire family lists, its adapter and stand-in, and a recipe here.
 4. A harness that accepts it: a new one (previous recipe) or an existing
    one's `accepts.logins`.
 5. Regenerate.
-6. Until the database reads the tables (the server and the app read both
-   facts from the descriptors):
-   - a single login: the database's partial unique index, which covers
-     Gemini only;
-   - if its usage or plan is read, a reader in `UsageReaders` and
-     `AccountFacts` in the helper, keyed by its harness.
+6. The server, the app and the database read `single_login` and
+   `can_review` from the descriptors. A new single-login provider needs no
+   migration (FR-064). Changing an existing provider's `single_login` does
+   not change rows already added: that needs a migration that checks for
+   duplicates and sets the column, as
+   `api/db/migrate/20261201010000_add_single_login_to_credentials.rb` does.
+   If its usage or plan is read, add a reader in `UsageReaders` and
+   `AccountFacts` in the helper, keyed by its harness.
 7. Documents: the PRD tables above, ARCHITECTURE's Providers' tools, and
    `CHANGELOG.md`.
 

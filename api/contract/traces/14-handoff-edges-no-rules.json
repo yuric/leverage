@@ -100,14 +100,14 @@
         "strength_rank": 1
       },
       {
-        "id": "$credential:grok_z",
+        "id": "$credential:codex_z",
         "kind": "login",
-        "provider": "grok",
-        "name": "Grok Z",
+        "provider": "codex",
+        "name": "Codex Z",
         "state": "active",
         "limited_until": null,
         "position": 7,
-        "model": "grok-model-1",
+        "model": "codex-model-1",
         "effort": null,
         "strength_rank": 1
       },
@@ -129,12 +129,12 @@
       {
         "id": "$seat:builder_z",
         "name": "Builder Z",
-        "provider": "grok",
-        "model": "grok-model-1",
+        "provider": "codex",
+        "model": "codex-model-1",
         "effort": "high",
         "role": "builder",
         "strength_rank": 1,
-        "credential_id": "$credential:grok_z",
+        "credential_id": "$credential:codex_z",
         "enabled": true,
         "paused": false,
         "last_polled_at": null
@@ -398,8 +398,8 @@
             "command_id": "$key:t1_claim",
             "payload": {
               "seat_id": "$seat:builder_z",
-              "credential_id": "$credential:grok_z",
-              "model": "grok-model-1"
+              "credential_id": "$credential:codex_z",
+              "model": "codex-model-1"
             }
           }
         ],
@@ -425,8 +425,8 @@
           }
         ],
         "result_fields": {
-          "credential_id": "$credential:grok_z",
-          "model": "grok-model-1"
+          "credential_id": "$credential:codex_z",
+          "model": "codex-model-1"
         }
       }
     },
@@ -1218,10 +1218,10 @@
       "operation_id": "report_limit",
       "key": "$key:helper_limit_300",
       "path_params": {
-        "id": "$credential:grok_z"
+        "id": "$credential:codex_z"
       },
       "body": {
-        "credential_id": "$credential:grok_z",
+        "credential_id": "$credential:codex_z",
         "seat_id": "$seat:builder_z",
         "task_id": "$task:1",
         "review_id": null,
@@ -1247,7 +1247,7 @@
             "task_id": "$task:1",
             "round": 0,
             "subject_kind": "credential",
-            "subject_id": "$credential:grok_z",
+            "subject_id": "$credential:codex_z",
             "cause_id": null,
             "command_id": "$key:helper_limit_300",
             "payload": {
@@ -1276,7 +1276,7 @@
             "payload": {
               "reason": "credential_limit",
               "rule_id": null,
-              "credential_id": "$credential:grok_z",
+              "credential_id": "$credential:codex_z",
               "rule_check_id": null
             }
           },
@@ -1307,7 +1307,7 @@
             "step_class": "waiting",
             "round": 0,
             "subject_kind": "credential",
-            "subject_id": "$credential:grok_z",
+            "subject_id": "$credential:codex_z",
             "seat_id": "$seat:builder_z",
             "cause_kind": null,
             "cause_rule_id": null,
@@ -1328,9 +1328,9 @@
       "caller": "$user:owner",
       "command": "verify_credential",
       "operation_id": "verify_credential",
-      "key": "$key:verify_grok_z_320",
+      "key": "$key:verify_codex_z_320",
       "path_params": {
-        "id": "$credential:grok_z"
+        "id": "$credential:codex_z"
       },
       "body": {},
       "expect": {
@@ -1346,9 +1346,9 @@
       "caller": "$helper:mac",
       "command": "report_request_result",
       "operation_id": "report_request_result",
-      "key": "$key:helper_verify_grok_z_340",
+      "key": "$key:helper_verify_codex_z_340",
       "path_params": {
-        "id": "$helper_request:verify_grok_z_320"
+        "id": "$helper_request:verify_codex_z_320"
       },
       "body": {
         "result": {
@@ -1386,9 +1386,9 @@
             "task_id": null,
             "round": null,
             "subject_kind": "credential",
-            "subject_id": "$credential:grok_z",
+            "subject_id": "$credential:codex_z",
             "cause_id": null,
-            "command_id": "$key:helper_verify_grok_z_340",
+            "command_id": "$key:helper_verify_codex_z_340",
             "payload": {}
           },
           {
@@ -1405,11 +1405,11 @@
             "subject_kind": "hold",
             "subject_id": "$hold:t1_limit_1",
             "cause_id": "@event:22",
-            "command_id": "$key:helper_verify_grok_z_340",
+            "command_id": "$key:helper_verify_codex_z_340",
             "payload": {
               "reason": "credential_limit",
               "rule_id": null,
-              "credential_id": "$credential:grok_z",
+              "credential_id": "$credential:codex_z",
               "lease_seat_id": null,
               "wait_cause": null
             }
@@ -1428,7 +1428,7 @@
             "subject_kind": "inbox_item",
             "subject_id": "$inbox:t1_no_reset",
             "cause_id": null,
-            "command_id": "$key:helper_verify_grok_z_340",
+            "command_id": "$key:helper_verify_codex_z_340",
             "payload": {
               "choice": null
             }
@@ -1520,10 +1520,10 @@
       "operation_id": "report_limit",
       "key": "$key:helper_limit_500",
       "path_params": {
-        "id": "$credential:grok_z"
+        "id": "$credential:codex_z"
       },
       "body": {
-        "credential_id": "$credential:grok_z",
+        "credential_id": "$credential:codex_z",
         "seat_id": "$seat:builder_z",
         "task_id": "$task:1",
         "review_id": null,
@@ -1549,7 +1549,7 @@
             "task_id": "$task:1",
             "round": 0,
             "subject_kind": "credential",
-            "subject_id": "$credential:grok_z",
+            "subject_id": "$credential:codex_z",
             "cause_id": null,
             "command_id": "$key:helper_limit_500",
             "payload": {
@@ -1578,7 +1578,7 @@
             "payload": {
               "reason": "credential_limit",
               "rule_id": null,
-              "credential_id": "$credential:grok_z",
+              "credential_id": "$credential:codex_z",
               "rule_check_id": null
             }
           }
@@ -1590,7 +1590,7 @@
             "step_class": "waiting",
             "round": 0,
             "subject_kind": "credential",
-            "subject_id": "$credential:grok_z",
+            "subject_id": "$credential:codex_z",
             "seat_id": "$seat:builder_z",
             "cause_kind": null,
             "cause_rule_id": null,
@@ -2123,9 +2123,9 @@
       "caller": "$user:owner",
       "command": "verify_credential",
       "operation_id": "verify_credential",
-      "key": "$key:verify_grok_z_2000",
+      "key": "$key:verify_codex_z_2000",
       "path_params": {
-        "id": "$credential:grok_z"
+        "id": "$credential:codex_z"
       },
       "body": {},
       "expect": {
@@ -2141,9 +2141,9 @@
       "caller": "$helper:mac",
       "command": "report_request_result",
       "operation_id": "report_request_result",
-      "key": "$key:helper_verify_grok_z_2020",
+      "key": "$key:helper_verify_codex_z_2020",
       "path_params": {
-        "id": "$helper_request:verify_grok_z_2000"
+        "id": "$helper_request:verify_codex_z_2000"
       },
       "body": {
         "result": {
@@ -2176,9 +2176,9 @@
             "task_id": null,
             "round": null,
             "subject_kind": "credential",
-            "subject_id": "$credential:grok_z",
+            "subject_id": "$credential:codex_z",
             "cause_id": null,
-            "command_id": "$key:helper_verify_grok_z_2020",
+            "command_id": "$key:helper_verify_codex_z_2020",
             "payload": {
               "seat_id": null,
               "review_id": null,
@@ -2199,7 +2199,7 @@
             "subject_kind": "inbox_item",
             "subject_id": "$inbox:t1_signed_out",
             "cause_id": "@event:40",
-            "command_id": "$key:helper_verify_grok_z_2020",
+            "command_id": "$key:helper_verify_codex_z_2020",
             "payload": {
               "kind": "account_signed_out"
             }
@@ -2214,9 +2214,9 @@
       "caller": "$user:owner",
       "command": "sign_in_again",
       "operation_id": "sign_in_again",
-      "key": "$key:sign_in_grok_z",
+      "key": "$key:sign_in_codex_z",
       "path_params": {
-        "id": "$credential:grok_z"
+        "id": "$credential:codex_z"
       },
       "body": {},
       "expect": {
@@ -2232,9 +2232,9 @@
       "caller": "$helper:mac",
       "command": "report_request_result",
       "operation_id": "report_request_result",
-      "key": "$key:helper_sign_in_grok_z",
+      "key": "$key:helper_sign_in_codex_z",
       "path_params": {
-        "id": "$helper_request:sign_in_grok_z"
+        "id": "$helper_request:sign_in_codex_z"
       },
       "body": {
         "result": {
@@ -2272,9 +2272,9 @@
             "task_id": null,
             "round": null,
             "subject_kind": "credential",
-            "subject_id": "$credential:grok_z",
+            "subject_id": "$credential:codex_z",
             "cause_id": null,
-            "command_id": "$key:helper_sign_in_grok_z",
+            "command_id": "$key:helper_sign_in_codex_z",
             "payload": {}
           },
           {
@@ -2291,7 +2291,7 @@
             "subject_kind": "inbox_item",
             "subject_id": "$inbox:t1_signed_out",
             "cause_id": null,
-            "command_id": "$key:helper_sign_in_grok_z",
+            "command_id": "$key:helper_sign_in_codex_z",
             "payload": {
               "choice": "sign_in_again"
             }
@@ -2350,7 +2350,7 @@
             "payload": {
               "reason": "credential_limit",
               "rule_id": null,
-              "credential_id": "$credential:grok_z",
+              "credential_id": "$credential:codex_z",
               "lease_seat_id": null,
               "wait_cause": "credential_limit"
             }
