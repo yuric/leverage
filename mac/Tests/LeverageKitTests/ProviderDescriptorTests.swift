@@ -21,11 +21,11 @@ struct ProviderDescriptorTests {
         for harness in Harness.allCases { #expect(harness.descriptor.harness == harness) }
     }
 
-    @Test("a provider runs on exactly one command-line harness, a token on opencode; all but OpenRouter carry out work (FR-071, FR-075)")
+    @Test("a provider runs on exactly one command-line harness, a token on opencode; every provider carries out work (FR-071, FR-075)")
     func runsWork() throws {
         for provider in Provider.allCases {
             let descriptor = provider.descriptor
-            #expect(descriptor.runsWork == (provider != .openrouter), "\(provider)")
+            #expect(descriptor.runsWork, "\(provider)")
             #expect((descriptor.api == nil) == (provider.kind == .login), "\(provider)")
             if provider.kind == .login {
                 #expect(try harness(for: provider).runtime == .cliTool)
