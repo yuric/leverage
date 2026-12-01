@@ -33,6 +33,10 @@ contract file in api/contract/ copies, and fails on any difference:
   * "### Shipped rules" with shipped_rules.json: the same rules in the same
     order, each with its hook, kind and checker, and the Checker and When it
     is off cells verbatim.
+  * "### Two kinds" and "### What each account shows" with the registry and
+    the provider and harness descriptors: provider names, kinds, groups,
+    work, login harnesses and settings folders, the tools named as usage
+    sources, and token validity requests and rate-limit response headers.
   * the commands a hold blocks: the list in the "A hold blocks" bullet under
     "### Holds", with review claims and job claims from the Eligibility
     bullet, against the commands state_machine.json marks blocked_by_hold.
@@ -52,6 +56,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -88,6 +93,16 @@ ROLES_HEADER = ["Role", "May change", "May read"]
 CALLS_HEADER = ["Call", "Seat", "What it does"]
 NEXT_KINDS_HEADER = ["Kind", "True when", "Id", "Cleared when"]
 SHIPPED_HEADER = ["Rule", "Hook", "Kind", "Checker", "When it is off"]
+CREDENTIAL_KINDS_HEADER = ["Kind", "Providers", "How the app uses it", "What the app keeps"]
+LOGIN_ACCOUNTS_HEADER = ["Login", "Read from", "Figures", "Resets available", "How sure"]
+TOKEN_ACCOUNTS_HEADER = ["API token", "Validity check", "What it reports"]
+CREDENTIAL_KINDS = {"Login": "login", "API token": "api_token"}
+
+# Product names in the Credentials tables whose vendor uses a different
+# name in registry.json. The Codex parenthetical also names its vendor.
+CREDENTIAL_VENDORS = {"Claude": "Anthropic", "Codex": "OpenAI", "Gemini": "Google", "Grok": "xAI"}
+CREDENTIAL_LABEL = re.compile(r"([^()]+?)(?: \(([^()]+)\))?")
+VALIDITY_REQUEST = re.compile(r"[A-Z]+ /[A-Za-z0-9._~/-]+$")
 
 # "Any" in a From cell means every state a task can still leave: Done and
 # Cancelled are where a task ends (Cancel is "Any except Done"; nothing moves
@@ -718,6 +733,163 @@ def compare_shipped_rules(text, contract):
     return messages
 
 
+# --- Credentials tables ----------------------------------------------------
+
+
+def credential_kind(provider):
+    return "api_token" if provider.get("api") is not None else "login"
+
+
+def account_folders(cell):
+    """Login names the storage cell excepts from per-account settings folders."""
+    sentence = re.search(r"On the Mac: a settings folder the helper creates for that account([^.]*)\.", cell)
+    if not sentence:
+        return None
+    if not sentence[1]:
+        return set()
+    matched = re.fullmatch(r", (?:except for|apart from) (.+?)(?:, whose tool has one sign-in for the whole Mac"
+                           r"|, which use no account settings folder)?", sentence[1])
+    if not matched or re.search(r"\b(?:which|whose)\b", matched[1]):
+        return None
+    return set(re.split(r", (?:and )?| and ", matched[1]))
+
+
+def compare_credential_kinds(text, providers, registry, harnesses):
+    found = read_table(text, "Two kinds", CREDENTIAL_KINDS_HEADER, "Credentials kinds table")
+    messages = [f"Two kinds: {problem}" for problem in found.problems]
+    body = section(prose_lines(text), "Two kinds") or []
+    single_logins = set(re.findall(r"\ba Mac holds one (.+?) login\b", " ".join(body)))
+    rows = []
+    for label, providers_cell, use_cell, storage_cell in found.values:
+        rows.append(label)
+        kind = CREDENTIAL_KINDS.get(label)
+        if kind is None:
+            continue
+        login = kind == "login"
+        listed = []
+        if login:
+            no_folder = account_folders(storage_cell)
+            if no_folder is None:
+                messages.append("unparsable cell: Two kinds, Login: What the app keeps does not name"
+                                " the account settings folder and its exceptions")
+            known_logins = {name for name, (_, provider) in providers.items() if credential_kind(provider) == kind}
+            for name in sorted((no_folder or set()) - known_logins):
+                messages.append(f"Two kinds: account settings folder exception {q(name)} names no login")
+            for name in sorted(single_logins - known_logins):
+                messages.append(f"Two kinds: single login exception {q(name)} names no login")
+        use_phrase = ("runs the provider's tool without a screen" if login
+                      else "What carries out a task on a token is an open decision")
+        if use_phrase not in use_cell:
+            messages.append(f"unparsable cell: Two kinds, {label}: How the app uses it no longer says {use_phrase!r}")
+
+        for cell in providers_cell.split(", "):
+            match = CREDENTIAL_LABEL.fullmatch(cell)
+            if not match:
+                messages.append(f"unparsable cell: Two kinds, {label}: Providers entry {cell!r}")
+                continue
+            name, harness_name = match.groups()
+            listed.append(name)
+            if name not in providers:
+                continue
+            file, provider = providers[name]
+            entry = registry.get(provider.get("provider"), {})
+            where = f"Two kinds, {name}"
+            verbatim(messages, where, "Kind", kind, "registry.json", entry.get("kind"))
+            verbatim(messages, where, "Kind", kind, file, credential_kind(provider))
+            base_name = name.removesuffix(" API")
+            vendor = CREDENTIAL_VENDORS.get(base_name, base_name)
+            group = re.sub(r"[^a-z0-9]+", "_", vendor.lower()).strip("_")
+            verbatim(messages, where, "provider group", group, "registry.json", entry.get("provider_group"))
+            if use_phrase in use_cell:
+                verbatim(messages, where, "runs work", login, file, provider.get("runs_work"))
+            if not login:
+                if harness_name is not None:
+                    messages.append(f"unparsable cell: {where}: the API token entry names a harness")
+                continue
+            verbatim(messages, where, "single login", name in single_logins, file, provider.get("single_login"))
+            choices = harnesses.get(provider.get("provider"), [])
+            if len(choices) != 1:
+                messages.append(f"{where}: expected one harness whose accepts.logins names {q(provider.get('provider'))},"
+                                f" found {len(choices)} in harnesses/")
+                continue
+            harness_file, harness = choices[0]
+            if name == "Codex" and harness_name == vendor:
+                harness_name = name
+            verbatim(messages, where, "Harness", harness_name, harness_file, harness.get("display_name"))
+            if use_phrase in use_cell:
+                verbatim(messages, where, "runtime", "cli_tool", harness_file, harness.get("runtime"))
+            if no_folder is not None:
+                has_folder = bool(harness.get("tool", {}).get("account_folder_variable"))
+                verbatim(messages, where, "uses an account settings folder", name not in no_folder,
+                         harness_file, has_folder)
+        one_side(messages, f"Two kinds, {label},", listed,
+                 [name for name, (_, provider) in providers.items() if credential_kind(provider) == kind],
+                 "the provider descriptors")
+    one_side(messages, "Two kinds,", rows, CREDENTIAL_KINDS, "the contract")
+    return messages
+
+
+def compare_credential_accounts(text, providers, harnesses):
+    messages = []
+    title = "What each account shows"
+    for label, header in (("Login", LOGIN_ACCOUNTS_HEADER), ("API token", TOKEN_ACCOUNTS_HEADER)):
+        found = read_table(text, title, header, f"{label} accounts table")
+        messages += [f"{title}: {problem}" for problem in found.problems]
+        expected = {name: entry for name, entry in providers.items()
+                    if credential_kind(entry[1]) == CREDENTIAL_KINDS[label]}
+        one_side(messages, f"{title}, {label},", [row[0] for row in found.values], expected,
+                 "the provider descriptors")
+        for name, reading, reports, *_ in found.values:
+            if name not in expected:
+                continue
+            file, provider = expected[name]
+            where = f"{title}, {name}"
+            if label == "Login":
+                choices = harnesses.get(provider.get("provider"), [])
+                if len(choices) != 1:
+                    continue  # The kinds table reports a missing or ambiguous harness.
+                file, harness = choices[0]
+                spans = code_spans(reading)
+                command = re.match(r"([a-zA-Z0-9_-]+)\s", spans[0]) if spans else None
+                named_tool = re.match(r"(.+)'s (?:usage screen|app-server)\b", reading)
+                if command:
+                    verbatim(messages, where, "Read from program", command[1], file, harness.get("tool", {}).get("name"))
+                elif named_tool:
+                    verbatim(messages, where, "Read from harness", named_tool[1], file, harness.get("display_name"))
+                # The app-server methods, usage arguments, figures, resets and
+                # capture evidence are reader facts, outside the descriptors.
+                continue
+
+            api = provider["api"]
+            request_cell = reading.removesuffix(" (not verified)")
+            request = one_code_span(request_cell, VALIDITY_REQUEST)
+            if request is None:
+                messages.append(f"unparsable cell: {where}: Validity check {reading!r} is not one method and path")
+            else:
+                path = urlsplit(api.get("base_url", "")).path + api.get("validity_path", "")
+                verbatim(messages, where, "Validity check", request, file, f"{api.get('validity_method')} {path}")
+            has_rate_limit_headers = any(re.search(r"rate-?limit", header) for header in api.get("response_headers", []))
+            verbatim(messages, where, "What it reports (rate limits from headers)",
+                     "rate limits, from the headers" in reports.lower(), file, has_rate_limit_headers)
+    return messages
+
+
+def compare_credentials(text, contract):
+    registry = {entry.get("provider"): entry for entry in contract["registry.json"].get("credential_providers", [])}
+    providers, harnesses, messages = {}, {}, []
+    for file, data in contract.items():
+        if file.startswith("providers/"):
+            name = data.get("display_name")
+            if name in providers:
+                messages.append(f"Credentials: {file} and {providers[name][0]} use the same display name {q(name)}")
+            providers[name] = (file, data)
+        elif file.startswith("harnesses/"):
+            for login in data.get("accepts", {}).get("logins", []):
+                harnesses.setdefault(login, []).append((file, data))
+    return (messages + compare_credential_kinds(text, providers, registry, harnesses)
+            + compare_credential_accounts(text, providers, harnesses))
+
+
 # --- Commands a hold blocks -------------------------------------------------
 
 
@@ -789,6 +961,7 @@ def check(prd_text, contract):
             + compare_agent_calls(prd_text, contract)
             + compare_next_kinds(prd_text, contract)
             + compare_shipped_rules(prd_text, contract)
+            + compare_credentials(prd_text, contract)
             + compare_blocked_by_hold(prd_text, contract))
 
 
@@ -799,7 +972,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         prd_text = args.prd.read_text(encoding="utf-8")
-        contract = {name: json.loads((args.contract / name).read_text(encoding="utf-8")) for name in FILES}
+        paths = [args.contract / name for name in FILES]
+        paths += sorted(args.contract.glob("providers/*.json"))
+        paths += sorted(args.contract.glob("harnesses/*.json"))
+        contract = {path.relative_to(args.contract).as_posix(): json.loads(path.read_text(encoding="utf-8"))
+                    for path in paths}
     except (OSError, json.JSONDecodeError) as error:
         print(f"ERROR: {error}")
         return 1
@@ -823,10 +1000,11 @@ def main(argv=None):
         len(agent_calls_from_prd(prd_text).values),
         len(contract["registry.json"].get("next_kinds", [])),
         len(contract["shipped_rules.json"].get("rules", [])),
+        sum(name.startswith("providers/") for name in contract),
         sum(1 for c in contract["state_machine.json"].get("commands", []) if c.get("blocked_by_hold")),
     )
     print("OK: the PRD's tables and the contract agree on %d lifecycle rows, %d step kinds, %d hooks,"
-          " %d Needs you items, %d roles, %d agent calls, %d next kinds, %d shipped rules and"
+          " %d Needs you items, %d roles, %d agent calls, %d next kinds, %d shipped rules, %d credential providers and"
           " %d commands a hold blocks." % counts)
     return 0
 

@@ -95,11 +95,12 @@ final class CredentialsModel {
     /// provider's sign-in, and the app waits for the owner (MA-17).
     func isSigningIn(_ id: UUID) -> Bool { signingIn.contains(id) }
     /// The line a row shows while Sign in again waits for the owner, or nil:
-    /// Antigravity has no sign-in command, so no window opens for Gemini.
+    /// a tool with no sign-in command (Antigravity) opens no window.
     func signInWaitingLine(_ id: UUID) -> String? {
         guard signingIn.contains(id) else { return nil }
-        let gemini = rows.first(where: { $0.id == id })?.provider == .gemini
-        return (gemini ? CredentialsCopy.waitingGemini : .waitingSignIn).text
+        let noCommand = rows.first(where: { $0.id == id })
+            .map { !ProviderTables.generated.hasSignInCommand($0.provider) } ?? false
+        return (noCommand ? CredentialsCopy.waitingGemini : .waitingSignIn).text
     }
 
     func failure(for id: UUID) -> String? { failures[id] ?? refreshFailures[id]?.line }

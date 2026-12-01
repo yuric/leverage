@@ -16,6 +16,9 @@ class UserSession < ApplicationRecord
       next unless candidate.usable? && candidate.password_digest == digest
       [candidate, issue(candidate, kind)]
     end
+  rescue ActiveRecord::RecordNotFound
+    # The account was deleted after the password check.
+    nil
   end
 
   def self.issue(user, kind)

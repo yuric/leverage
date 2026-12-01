@@ -690,7 +690,7 @@ Leverage shares nothing with any other program on the Mac: no code, no usage rea
 
 | Kind | Providers | How the app uses it | What the app keeps |
 | --- | --- | --- | --- |
-| Login | Claude (Claude Code), Codex (OpenAI), Gemini (Antigravity), Grok (Grok Build) | The helper runs the provider's tool without a screen, pointed at that account's settings folder. | On the server: the fields listed for `credentials` under Data model. On the Mac: a settings folder the helper creates for that account, except for Gemini, whose tool has one sign-in for the whole Mac. Never the sign-in token. |
+| Login | Claude (Claude Code), Codex (OpenAI), Gemini (Antigravity), Grok (Grok Build) | The helper runs the provider's tool without a screen, pointed at that account's settings folder. | On the server: the fields listed for `credentials` under Data model. On the Mac: a settings folder the helper creates for that account, except for Gemini and Grok, which use no account settings folder. Never the sign-in token. |
 | API token | Claude API, OpenAI API, Gemini API, Grok API, OpenRouter | The helper calls the provider's API to check the token and to read what the provider reports. What carries out a task on a token is an open decision: a command-line harness that takes a key, or Leverage's own loop (see Providers and harnesses). | On the server: the same fields, with a masked label made on the Mac. On the Mac: the token, in the macOS Keychain. |
 
 - Logins and API tokens are listed in separate sections, each grouped by provider. A provider with no credential is not shown.
@@ -712,7 +712,7 @@ One button, Add credential, opens a pop-up with two steps. The owner never has t
 
 The app then runs the checks itself through the helper, ticks each one off, saves the credential and closes the pop-up.
 
-- **Login checks.** The tool is installed. It is signed in, to the folder the helper created for this account or, for Gemini, to Antigravity's one sign-in for the Mac; if not, the app opens the provider's own sign-in window and waits. One short test prompt gets an answer.
+- **Login checks.** The tool is installed. It is signed in, to the folder the helper created for this account or, for Gemini and Grok, to the tool's one sign-in for the Mac (Antigravity's, or Grok Build's); if not, the app opens the provider's own sign-in window and waits. One short test prompt gets an answer.
 - **A missing tool.** The helper checks whether the provider's tool is installed. If it is not, the pop-up shows what will be installed and from where, and the helper installs it after the owner confirms.
 - **Sign-in.** It happens in the provider's own sign-in window. Leverage never sees a password, a sign-in link or a code.
 - **Token checks.** One small request from the helper confirms the token works. The helper then reads what the provider reports about it. The pasted token stays on the owner's Mac. It goes into the macOS Keychain and is never sent to the server, in the Add command or in any other call.
@@ -986,7 +986,7 @@ The Leverage server runs on the owner's Mac. Stripe needs a secret key and sends
 
 | ID | Requirement |
 | --- | --- |
-| FR-005 | The Settings window has one section, Appearance, with three choices, Same as this Mac, Light and Dark, each shown as a small picture of the window. The default follows the Mac's appearance. The choice applies at once, is kept on this Mac, and is the same after the app restarts. |
+| FR-005 | The Settings window has a section, Appearance, with three choices, Same as this Mac, Light and Dark, each shown as a small picture of the window. The default follows the Mac's appearance. The choice applies at once, is kept on this Mac, and is the same after the app restarts. While the owner is signed in with a hosted Leverage account, a second section, Leverage account, offers Delete Account (FR-086). |
 | FR-006 | The left pane has no Settings tab. A tab called Rules holds the rules and the workspace settings, and later Skills, Roles and Analytics (What the app shows in version 1). |
 
 ### Choosing a plan and paying: functional requirements
@@ -1095,6 +1095,18 @@ credential details is in it, and no deleted project or task. Mac tests
 write the folder and files with owner-only permissions and read the JSON
 back. Same-owner recovery is the backup and restore procedure, whose
 restore test keeps the owner's hosted account and ends earlier sessions.
+| FR-086 | The owner can delete their hosted Leverage account from the signed-in account page on the web, or from the Leverage account section of Settings on the Mac. Deletion needs a signed-in session, the account's current password entered again for it, and an explicit confirmation. A session, an email or a password alone cannot delete it. Before confirming, both say that the account with its email and password is deleted and every browser and Mac is signed out, that the workspace and its data, and any export, stay on the Mac locked to the deleted account, and that a new account with the same email cannot open it. The Mac offers Export Workspace first when the app has it. Deletion removes the account at once with every session and unused workspace grant, and sends a confirmation to the address. Wrong passwords use the sign-in failure allowance of FR-051. The address can sign up again as a new account. On success the Mac forgets its hosted session and offline access, ends its device session and shows Sign in, which says the account is deleted. The signup form says how to delete an account. |
+
+Acceptance for FR-086: account service tests delete through the web and
+native routes. Without the session, the password or the confirmation,
+nothing is deleted. Afterwards every earlier session and an issued
+workspace grant are refused, one confirmation email reaches the address,
+an earlier emailed link fails, and the address can register again with a
+new account ID. The log names no email, password, token or account ID.
+Mac tests send the password with the bearer only to the account service,
+clear the Keychain session and the offline access record, end the device
+session and show Sign in. A wrong password or an outage changes nothing
+on the Mac.
 
 Lease accounting spends the greatest of zero, the wall-time advance and the
 elapsed-time advance on the same boot. Time while the system is stopped and

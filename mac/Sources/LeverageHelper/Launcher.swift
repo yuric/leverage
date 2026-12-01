@@ -31,16 +31,28 @@ final class Launcher: Sendable {
     let log: Log
     let registry = RunRegistry()
     private let now: @Sendable () -> Date
+    /// The runtime of the harness that runs a provider's credential, or nil
+    /// when no harness runs it (ADR 0022).
+    private let runtime: @Sendable (Provider) -> HarnessRuntime?
 
     init(
         api: any HelperAPI, settings: HelperSettings, timings: HelperTimings, log: Log,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        runtime: @escaping @Sendable (Provider) -> HarnessRuntime? = Launcher.harnessRuntime(for:)
     ) {
         self.api = api
         self.settings = settings
         self.timings = timings
         self.log = log
         self.now = now
+        self.runtime = runtime
+    }
+
+    /// The runtime of the one harness whose descriptor accepts `provider`'s
+    /// credential; nil when none does, or more than one.
+    static func harnessRuntime(for provider: Provider) -> HarnessRuntime? {
+        let accepting = Harness.allCases.map(\.descriptor).filter { $0.acceptedLogins.contains(provider) }
+        return accepting.count == 1 ? accepting[0].runtime : nil
     }
 
     private var locator: ToolLocator { ToolLocator(settings: settings, timings: timings) }
@@ -54,9 +66,26 @@ final class Launcher: Sendable {
             HelperRequestResult(outcome: .failed, checks: checks, toolVersion: version)
         }
         guard let seat = request.seatID, let credential = request.credentialID,
-              request.params.role != nil, let provider = request.params.provider,
-              let entry = ProviderCatalog.entry(for: provider.rawValue)
+              request.params.role != nil, let provider = request.params.provider
         else {
+            log.error("start_seat request \(request.id.contractString) lacks its seat, login or role")
+            return failed()
+        }
+        // The harness's runtime decides what is located, before anything is
+        // (ADR 0022). Only a command-line tool is run today.
+        switch runtime(provider) {
+        case .cliTool?:
+            break
+        case .leverageLoop?:
+            log.error(
+                "start_seat request \(request.id.contractString): \(provider.rawValue) runs on Leverage's own loop, "
+                    + "which this helper cannot start yet")
+            return failed()
+        case nil:
+            log.error("start_seat request \(request.id.contractString) lacks its seat, login or role")
+            return failed()
+        }
+        guard let entry = ProviderCatalog.entry(for: provider.rawValue) else {
             log.error("start_seat request \(request.id.contractString) lacks its seat, login or role")
             return failed()
         }

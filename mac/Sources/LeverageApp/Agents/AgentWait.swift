@@ -11,12 +11,14 @@ enum AgentWait {
     /// A candidate that is signed out is named first, in order, because only
     /// the owner can bring it back; otherwise the limited candidate that
     /// resets first, one with no reset time last.
-    static func account(for seat: Seat, in credentials: [Credential], at now: Date) -> Credential? {
+    static func account(
+        for seat: Seat, in credentials: [Credential], at now: Date, tables: ProviderTables = .generated
+    ) -> Credential? {
         guard let ownID = seat.credentialID,
-              let own = credentials.first(where: { $0.id == ownID && $0.kind == .login })
+              let own = credentials.first(where: { $0.id == ownID && tables.runsWork($0.provider) })
         else { return nil }
         let candidates = credentials
-            .filter { $0.kind == .login && $0.position >= own.position }
+            .filter { tables.runsWork($0.provider) && $0.position >= own.position }
             .sorted { $0.position < $1.position }
         guard !candidates.isEmpty, !candidates.contains(where: { $0.isAvailable(at: now) }) else { return nil }
         if let signedOut = candidates.first(where: { $0.state == .signedOut }) { return signedOut }
