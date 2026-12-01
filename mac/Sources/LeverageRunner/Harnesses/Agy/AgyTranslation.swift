@@ -41,7 +41,7 @@ struct AgyTranslation: HarnessTranslation {
         guard let result = HarnessTranslations.object(standardOutput) else { throw ToolFailure.unreadableOutput }
         guard result["status"] as? String == "SUCCESS" else { throw ToolFailure.reportedError }
         guard let text = result["response"] as? String else { throw ToolFailure.unreadableOutput }
-        return ToolAnswer(text: text, tokens: HarnessTranslations.tokens(result["usage"]))
+        return ToolAnswer(text: text, usage: HarnessTranslations.usage(result["usage"]))
     }
 
     // MARK: Limit and sign-out
@@ -66,8 +66,8 @@ struct AgyTranslation: HarnessTranslation {
 
     static let signedOutPhrases = ["not signed in", "not authenticated"]
 
-    func outcome(of run: ToolRunRecord, at now: Date) -> RunOutcome {
-        guard run.endedByItself else { return .failed }
+    func outcome(of evidence: RunEvidence, at now: Date) -> RunOutcome {
+        guard case .process(let run) = evidence, run.endedByItself else { return .failed }
         guard let reply = ReplyReading.jsonObjects(in: run.outputText).last else {
             return run.exitedZero
                 ? .failed

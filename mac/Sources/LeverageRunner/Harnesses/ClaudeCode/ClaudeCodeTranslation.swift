@@ -43,7 +43,7 @@ struct ClaudeCodeTranslation: HarnessTranslation {
         guard let result = HarnessTranslations.object(standardOutput) else { throw ToolFailure.unreadableOutput }
         if HarnessTranslations.flag(result["is_error"]) != false { throw ToolFailure.reportedError }
         guard let text = result["result"] as? String else { throw ToolFailure.unreadableOutput }
-        return ToolAnswer(text: text, tokens: HarnessTranslations.tokens(result["usage"]))
+        return ToolAnswer(text: text, usage: HarnessTranslations.usage(result["usage"]))
     }
 
     // MARK: Limit and sign-out
@@ -77,8 +77,8 @@ struct ClaudeCodeTranslation: HarnessTranslation {
 
     static let signedOutPhrases = ["not logged in", "please run /login"]
 
-    func outcome(of run: ToolRunRecord, at now: Date) -> RunOutcome {
-        guard run.endedByItself else { return .failed }
+    func outcome(of evidence: RunEvidence, at now: Date) -> RunOutcome {
+        guard case .process(let run) = evidence, run.endedByItself else { return .failed }
         let result = ReplyReading.jsonObjects(in: run.outputText).last { $0["type"] as? String == "result" }
         let errorText: String
         if let result {

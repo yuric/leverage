@@ -11,11 +11,11 @@ enum ToolPurpose: String, Sendable, CaseIterable {
     case review
 }
 
-/// The text a tool answered and the tokens its output gives (0 where it
+/// The text a tool answered and the usage its output gives (none where it
 /// gives none, CL-11).
 struct ToolAnswer: Equatable, Sendable {
     let text: String
-    let tokens: Int
+    let usage: RunUsage
 }
 
 /// How a tool run failed. A failure is a release (CL-22) unless
@@ -43,13 +43,15 @@ enum ToolFailure: Error, Equatable, Sendable, CustomStringConvertible {
     }
 }
 
-/// How one tool run ended: the answer, or the failure with the run's record
-/// when the tool ran at all. The record goes to `Interruption` and to
-/// nobody else (plan §2.2): it is never logged, kept or sent.
+/// How one tool run ended: the answer, or the failure with the run's
+/// evidence when the tool ran at all: a command-line tool's record, or a
+/// failed provider request's (ADR 0022). The evidence goes to
+/// `Interruption` and to nobody else (plan §2.2): it is never logged, kept
+/// or sent.
 enum ToolRun: Equatable, Sendable {
     case answered(ToolAnswer)
-    /// The record is nil when the tool did not start.
-    case failed(ToolFailure, ToolRunRecord?)
+    /// The evidence is nil when the tool did not start.
+    case failed(ToolFailure, RunEvidence?)
 }
 
 /// One tool run: the prompt, the folder, what it is for, and the limits a
@@ -169,7 +171,7 @@ struct ProcessToolDriver: ToolDriver {
             return .failed(.couldNotStart(Self.reason(error)), nil)
         }
         if Task.isCancelled || result.endedBy == .stop { throw CancellationError() }
-        let record = ToolRunRecord(result)
+        let record = RunEvidence.process(ToolRunRecord(result))
         if result.endedBy == .timeLimit { return .failed(.timedOut, record) }
         switch result.termination {
         case .signaled(let signal): return .failed(.signaled(signal), record)

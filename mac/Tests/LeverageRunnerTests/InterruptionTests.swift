@@ -38,6 +38,8 @@ struct ReplyFile {
 
     /// A reset time on a whole second, as the replies state it.
     static let resetAt = Date(timeIntervalSince1970: 1_900_000_000)
+    /// The record as the evidence a failed run carries.
+    var evidence: RunEvidence { .process(record) }
 }
 
 /// Counts the status questions and answers them as told.
@@ -94,7 +96,7 @@ struct InterruptionTests {
         let reply = try ReplyFile(test.folder, test.file)
         let status = StatusAnswers(.signedIn)
         let window = try #require(reply.expectedWindow)
-        let decision = await interruption(test.provider, status: status).decide(after: reply.record, at: Date())
+        let decision = await interruption(test.provider, status: status).decide(after: reply.evidence, at: Date())
         #expect(decision == .accountStopped(.limit(window: window, resetAt: reply.statesReset ? ReplyFile.resetAt : nil)))
         #expect(status.count == 0, "the output settled it: no status question")
     }
@@ -104,7 +106,7 @@ struct InterruptionTests {
     func signedOutReply(provider: Provider, folder: String) async throws {
         let reply = try ReplyFile(folder, "run-signed-out.json")
         let status = StatusAnswers(.signedIn)
-        #expect(await interruption(provider, status: status).decide(after: reply.record, at: Date())
+        #expect(await interruption(provider, status: status).decide(after: reply.evidence, at: Date())
             == .accountStopped(.signedOut))
         #expect(status.count == 0)
     }
@@ -114,7 +116,7 @@ struct InterruptionTests {
     func rateLimited(provider: Provider, folder: String) async throws {
         let reply = try ReplyFile(folder, "run-rate-limited.json")
         let status = StatusAnswers(.signedOut)
-        #expect(await interruption(provider, status: status).decide(after: reply.record, at: Date()) == .retryInPlace)
+        #expect(await interruption(provider, status: status).decide(after: reply.evidence, at: Date()) == .retryInPlace)
         #expect(status.count == 0)
     }
 
@@ -122,7 +124,7 @@ struct InterruptionTests {
     func failedThenSignedOut() async throws {
         let reply = try ReplyFile("claude", "run-failed.json")
         let status = StatusAnswers(.signedOut)
-        #expect(await interruption(status: status).decide(after: reply.record, at: Date())
+        #expect(await interruption(status: status).decide(after: reply.evidence, at: Date())
             == .accountStopped(.signedOut))
         #expect(status.count == 1)
     }
@@ -132,7 +134,7 @@ struct InterruptionTests {
     func failedThenSignedIn(answer: SignInAnswer) async throws {
         let reply = try ReplyFile("claude", "run-failed.json")
         let status = StatusAnswers(answer)
-        #expect(await interruption(status: status).decide(after: reply.record, at: Date()) == .goOnAsBefore)
+        #expect(await interruption(status: status).decide(after: reply.evidence, at: Date()) == .goOnAsBefore)
         #expect(status.count == 1)
     }
 
@@ -140,14 +142,14 @@ struct InterruptionTests {
     func failedThenCouldNotTell() async throws {
         let reply = try ReplyFile("claude", "run-failed.json")
         let status = StatusAnswers(.couldNotTell)
-        #expect(await interruption(status: status).decide(after: reply.record, at: Date()) == .goOnAsBefore)
+        #expect(await interruption(status: status).decide(after: reply.evidence, at: Date()) == .goOnAsBefore)
         #expect(status.count == 1)
     }
 
     @Test("an answer that names a limit is not a limit")
     func answerNamesALimit() async throws {
         let reply = try ReplyFile("claude", "run-answer-names-a-limit.json")
-        #expect(await interruption().decide(after: reply.record, at: Date()) == .goOnAsBefore)
+        #expect(await interruption().decide(after: reply.evidence, at: Date()) == .goOnAsBefore)
     }
 
     @Test("with no credential nothing is detected and nothing is asked (HM-19)",
@@ -155,9 +157,71 @@ struct InterruptionTests {
     func noCredential(file: String) async throws {
         let reply = try ReplyFile("claude", file)
         let status = StatusAnswers(.signedOut)
-        #expect(await interruption(credential: false, status: status).decide(after: reply.record, at: Date())
+        #expect(await interruption(credential: false, status: status).decide(after: reply.evidence, at: Date())
             == .goOnAsBefore)
         #expect(status.count == 0)
+    }
+
+    // MARK: A failed provider request (ADR 0022 §1.4)
+
+    private static let httpRules: @Sendable (Provider) -> [HTTPOutcomeRule] = { _ in
+        [
+            HTTPOutcomeRule(
+                status: 402, errorCodes: ["insufficient_credits"], outcome: .limit(.spend),
+                replyFile: "http-limit-spend.json", basis: .invented),
+            HTTPOutcomeRule(status: 429, outcome: .rateLimited, replyFile: "http-rate-limited.json", basis: .invented),
+            HTTPOutcomeRule(status: 401, outcome: .signedOut, replyFile: "http-signed-out.json", basis: .invented),
+        ]
+    }
+
+    private func http(_ status: Int, code: String? = nil) -> RunEvidence {
+        .http(HTTPReplyRecord(status: status, headers: [:], allowedHeaders: [], errorCode: code, errorType: nil))
+    }
+
+    private func httpInterruption(status: StatusAnswers, credential: Bool = true) -> Interruption {
+        Interruption(
+            provider: .claude, hasCredential: credential, waits: Self.noWaits, signInStatus: status.check,
+            httpRules: Self.httpRules)
+    }
+
+    @Test("a provider reply is judged by the provider's http_outcomes, not the harness's detector")
+    func httpOutcomes() async {
+        let status = StatusAnswers(.signedIn)
+        let interruption = httpInterruption(status: status)
+        #expect(await interruption.decide(after: http(402, code: "insufficient_credits"), at: Date())
+            == .accountStopped(.limit(window: .spend, resetAt: nil)))
+        #expect(await interruption.decide(after: http(401), at: Date()) == .accountStopped(.signedOut))
+        #expect(status.count == 0)
+    }
+
+    @Test("a provider reply's rate limit is a failure, never retried in place")
+    func httpRateLimitIsAFailure() async {
+        let status = StatusAnswers(.signedIn)
+        #expect(await httpInterruption(status: status).decide(after: http(429), at: Date()) == .goOnAsBefore)
+        #expect(status.count == 0)
+    }
+
+    @Test("a provider reply no rule names asks the sign-in probe, as a tool run does")
+    func httpUnsettled() async {
+        let signedOut = StatusAnswers(.signedOut)
+        #expect(await httpInterruption(status: signedOut).decide(after: http(403), at: Date())
+            == .accountStopped(.signedOut))
+        #expect(signedOut.count == 1)
+        let signedIn = StatusAnswers(.signedIn)
+        #expect(await httpInterruption(status: signedIn).decide(after: http(500), at: Date()) == .goOnAsBefore)
+        let none = StatusAnswers(.signedOut)
+        #expect(await httpInterruption(status: none, credential: false).decide(after: http(401), at: Date())
+            == .goOnAsBefore)
+        #expect(none.count == 0)
+    }
+
+    @Test("with the shipped rules, which are none yet, every provider reply is a plain failure")
+    func shippedRules() async {
+        let status = StatusAnswers(.signedIn)
+        let interruption = interruption(status: status)
+        for code in [401, 402, 429] {
+            #expect(await interruption.decide(after: http(code), at: Date()) == .goOnAsBefore)
+        }
     }
 
     // MARK: The retry in place
@@ -174,16 +238,16 @@ struct InterruptionTests {
             { [self] in
                 lock.withLock {
                     made += 1
-                    return runs.isEmpty ? .answered(ToolAnswer(text: "spare", tokens: 0)) : runs.removeFirst()
+                    return runs.isEmpty ? .answered(ToolAnswer(text: "spare", usage: .none)) : runs.removeFirst()
                 }
             }
         }
     }
 
-    static let answer = ToolAnswer(text: "LEVERAGE-EVIDENCE: proof.txt", tokens: 3)
+    static let answer = ToolAnswer(text: "LEVERAGE-EVIDENCE: proof.txt", usage: RunUsage(outputTokens: 3))
 
     func failed(_ file: String, _ folder: String = "claude") throws -> ToolRun {
-        .failed(.exited(1), try ReplyFile(folder, file).record)
+        .failed(.exited(1), try ReplyFile(folder, file).evidence)
     }
 
     @Test("a short rate limit is retried three times; an answer on the third retry is the answer")

@@ -401,7 +401,7 @@ struct InterruptionStandInTests {
     func failedSignedOut() async throws {
         let reply = try ReplyFile("claude", "run-failed.json")
         let interruption = Interruption.runner(run: try runConfiguration(), credentialID: UUID(), log: log)
-        #expect(await interruption.decide(after: reply.record, at: Date()) == .accountStopped(.signedOut))
+        #expect(await interruption.decide(after: reply.evidence, at: Date()) == .accountStopped(.signedOut))
         #expect(try statusCalls() == 1)
         try expectQuiet([reply.marker, try ReplyFile("claude", "status-signed-out.json").marker])
     }

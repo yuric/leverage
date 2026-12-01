@@ -46,7 +46,7 @@ struct GrokTranslation: HarnessTranslation {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(Self.signedOutText) {
             throw ToolFailure.reportedError
         }
-        return ToolAnswer(text: text, tokens: 0)
+        return ToolAnswer(text: text, usage: .none)
     }
 
     // MARK: Limit and sign-out
@@ -71,8 +71,8 @@ struct GrokTranslation: HarnessTranslation {
 
     static let signedOutPhrases = ["you are not authenticated"]
 
-    func outcome(of run: ToolRunRecord, at now: Date) -> RunOutcome {
-        guard run.endedByItself, !run.exitedZero else { return .failed }
+    func outcome(of evidence: RunEvidence, at now: Date) -> RunOutcome {
+        guard case .process(let run) = evidence, run.endedByItself, !run.exitedZero else { return .failed }
         return ReplyReading.outcome(errorText: run.errorText, signedOutPhrases: Self.signedOutPhrases)
     }
 }

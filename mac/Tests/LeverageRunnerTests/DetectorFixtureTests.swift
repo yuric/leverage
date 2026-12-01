@@ -55,7 +55,7 @@ struct DetectorFixtureTests {
         let record = reply.record(resetAt: Self.resetAt)
         switch reply.meta.kind {
         case "run":
-            let outcome = try Self.translation(for: reply.provider).outcome(of: record, at: Self.endedAt)
+            let outcome = try Self.translation(for: reply.provider).outcome(of: .process(record), at: Self.endedAt)
             #expect(outcome == (try reply.expectedOutcome(resetAt: Self.resetAt)), "\(path)")
         case "status":
             let entry = try #require(ProviderCatalog.entry(for: reply.provider.rawValue))
@@ -109,7 +109,7 @@ struct DetectorFixtureTests {
     func onlyLimitsAndSignOutsStop() throws {
         for reply in try RecordedReply.all() where reply.meta.kind == "run" {
             let detector = try Self.translation(for: reply.provider)
-            let outcome = detector.outcome(of: reply.record(resetAt: Self.resetAt), at: Self.endedAt)
+            let outcome = detector.outcome(of: .process(reply.record(resetAt: Self.resetAt)), at: Self.endedAt)
             #expect(outcome.stopsTheAccount == ["limit", "signed_out"].contains(reply.meta.expect), "\(reply.path)")
         }
     }
@@ -120,11 +120,23 @@ struct DetectorFixtureTests {
         let detector = HarnessTranslations.translation(for: accepted.harness)
         for status: Int32 in [0, 1, 2] {
             let record = ToolRunRecord(termination: .exited(status), standardOutput: Data(), standardError: Data())
-            #expect(detector.outcome(of: record, at: Self.endedAt) == .failed, "\(provider) \(status)")
+            #expect(detector.outcome(of: .process(record), at: Self.endedAt) == .failed, "\(provider) \(status)")
         }
         let killed = ToolRunRecord(
             termination: .signaled(15), standardOutput: Data(), standardError: Data(), endedBy: .timeLimit)
-        #expect(detector.outcome(of: killed, at: Self.endedAt) == .failed, "\(provider)")
+        #expect(detector.outcome(of: .process(killed), at: Self.endedAt) == .failed, "\(provider)")
+    }
+
+    @Test("a command-line harness reads only its tool's record: a provider reply's record is a failure to it",
+          arguments: accepted)
+    func httpEvidenceIsNotRead(_ accepted: Accepted) {
+        let detector = HarnessTranslations.translation(for: accepted.harness)
+        for status in [401, 402, 403, 429, 500] {
+            let reply = HTTPReplyRecord(
+                status: status, headers: [:], allowedHeaders: [], errorCode: "insufficient_quota",
+                errorType: "rate_limit_error")
+            #expect(detector.outcome(of: .http(reply), at: Self.endedAt) == .failed, "\(accepted.provider) \(status)")
+        }
     }
 
     // MARK: Guards no reply file reaches
@@ -185,7 +197,7 @@ struct DetectorFixtureTests {
         let record = ToolRunRecord(
             termination: .exited(case_.exit), standardOutput: Data(case_.stdout.utf8),
             standardError: Data(case_.stderr.utf8), endedBy: case_.endedBy)
-        #expect(detector.outcome(of: record, at: Self.endedAt) == .failed)
+        #expect(detector.outcome(of: .process(record), at: Self.endedAt) == .failed)
     }
 
     // Review: a run killed by a signal Leverage did not send (a crash, an
@@ -201,7 +213,7 @@ struct DetectorFixtureTests {
             let killed = ToolRunRecord(
                 termination: .signaled(signal), standardOutput: record.standardOutput,
                 standardError: record.standardError)
-            #expect(detector.outcome(of: killed, at: Self.endedAt) == .failed, "\(path) \(signal)")
+            #expect(detector.outcome(of: .process(killed), at: Self.endedAt) == .failed, "\(path) \(signal)")
         }
     }
 
@@ -263,7 +275,7 @@ struct DetectorFixtureTests {
         let record = ToolRunRecord(
             termination: .exited(1), standardOutput: Data(stdout.utf8), standardError: Data(), endedBy: nil)
         let detector = try Self.translation(for: .codex)
-        #expect(detector.outcome(of: record, at: Self.endedAt) == .limit(window: .fiveHour, resetAt: nil))
+        #expect(detector.outcome(of: .process(record), at: Self.endedAt) == .limit(window: .fiveHour, resetAt: nil))
     }
 
     // MARK: The stand-ins play the same files
@@ -319,7 +331,7 @@ struct DetectorFixtureTests {
             gracePeriod: .seconds(2)))
         let ended = Date()
         let detector = try Self.translation(for: case_.provider)
-        let outcome = detector.outcome(of: ToolRunRecord(result), at: ended)
+        let outcome = detector.outcome(of: .process(ToolRunRecord(result)), at: ended)
 
         switch (outcome, case_.expect) {
         case (.limit(let window, let resetAt), .limit(let expectedWindow, _)):
@@ -359,7 +371,7 @@ struct DetectorFixtureTests {
             gracePeriod: .seconds(2)))
         let provider = try #require(Provider(rawValue: tool))
         let detector = try Self.translation(for: provider)
-        #expect(detector.outcome(of: ToolRunRecord(result), at: Date()) == .signedOut)
+        #expect(detector.outcome(of: .process(ToolRunRecord(result)), at: Date()) == .signedOut)
         #expect(!tools.isSignedIn(tool, accountFolder: account))
     }
 }

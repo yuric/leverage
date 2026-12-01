@@ -566,7 +566,7 @@ enum EvalRun {
             guard allowed else { return .failed(.couldNotStart("the eval's ceiling of tool runs is reached"), nil) }
             let run = try await driver.execute(request)
             if case .answered(let answer) = run {
-                lock.withLock { tokensByRun[tokensByRun.count - 1] = answer.tokens }
+                lock.withLock { tokensByRun[tokensByRun.count - 1] = answer.usage.tokens }
             }
             return run
         }

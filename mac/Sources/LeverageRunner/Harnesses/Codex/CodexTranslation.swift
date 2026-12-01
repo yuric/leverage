@@ -38,20 +38,20 @@ struct CodexTranslation: HarnessTranslation {
     }
 
     func read(standardOutput: Data, outputFile: Data?) throws -> ToolAnswer {
-        var tokens = 0
+        var usage = RunUsage.none
         for line in standardOutput.split(separator: UInt8(ascii: "\n")) {
             guard let event = HarnessTranslations.object(Data(line)) else { continue }
             switch event["type"] as? String {
             case "turn.failed": throw ToolFailure.reportedError
             case "turn.completed":
-                tokens = HarnessTranslations.sum(tokens, HarnessTranslations.tokens(event["usage"]))
+                usage = usage.adding(HarnessTranslations.usage(event["usage"]))
             default: continue
             }
         }
         guard let outputFile, let text = String(data: outputFile, encoding: .utf8) else {
             throw ToolFailure.unreadableOutput
         }
-        return ToolAnswer(text: text, tokens: tokens)
+        return ToolAnswer(text: text, usage: usage)
     }
 
     // MARK: Limit and sign-out
@@ -82,8 +82,8 @@ struct CodexTranslation: HarnessTranslation {
 
     static let signedOutPhrases = ["401 unauthorized"]
 
-    func outcome(of run: ToolRunRecord, at now: Date) -> RunOutcome {
-        guard run.endedByItself else { return .failed }
+    func outcome(of evidence: RunEvidence, at now: Date) -> RunOutcome {
+        guard case .process(let run) = evidence, run.endedByItself else { return .failed }
         let events = ReplyReading.jsonObjects(in: run.outputText)
         guard !events.isEmpty else {
             return run.exitedZero
