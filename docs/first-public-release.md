@@ -14,6 +14,10 @@ invitation have separate release gates.
 
 ### TODO before opening public signup
 
+The [Privacy](../marketing-page/privacy.html) and
+[Terms](../marketing-page/terms.html) pages exist as drafts awaiting the
+operator’s name, the private support contact and legal approval.
+
 - [ ] Confirm a monitored, private Leverage contact for support and privacy
   requests. Test receipt and reply without requiring a GitHub account.
 - [ ] Confirm the hosted-service operator and approve its Terms and Privacy
@@ -186,6 +190,28 @@ simulated boot change.
 Mac release packaging runs [the bundle access check](../scripts/check_release_bundle_access.sh)
 before creating the disk image to verify hosted sign-in settings and the
 loopback-only API binding.
+
+The channel and app part of the withdrawal rehearsal runs in CI with stand-ins
+and no network. `scripts/test_mac_release_channel.py` drives the release
+channel tool through a first release, its withdrawal with no replacement, a
+replacement, and a rollback. It publishes the catalogs in
+`scripts/fixtures/release-withdrawal/`. The tool must refuse to promote,
+register again or select a withdrawn build as a replacement. The permanent
+download must serve the approved bytes or the availability page.
+`scripts/test_beta_download.mjs` checks that both website Download buttons
+follow those catalogs. The `ReleaseWithdrawalDrillTests` in LeverageKit read
+the same catalogs as installed and first-install builds. A withdrawn build
+must stay withdrawn and offer the replacement once one is approved. The
+local permit that the API and sweep read must close. A malformed, stale or
+missing catalog must end the cached permit, and an outage may use it only within
+both offline allowances. A LeverageApp test withdraws the build of a signed-in
+workspace and checks that the board closes, the helper stops and the API
+and sweep pause.
+
+The rest of the gate stays manual on a disposable workspace: the installed
+app's Update required screen, the newer-schema refusal, the pre-migration
+backup restore, and both operator alerts. A withdrawal cannot be reversed. A
+replacement build restores the download and the workspace.
 
 ## If launch fails
 

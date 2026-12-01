@@ -5,7 +5,7 @@ module Leverage
   # single login and its display name from its provider descriptor
   # (contract/providers/<provider>.json), and what its harness can do from
   # the harness descriptor that accepts it (contract/harnesses/<harness>.json).
-  # No other server code names a provider (test/contract/provider_names_test.rb).
+  # No other server code names a provider (scripts/check_provider_ids.py).
   #
   # Every check on a credential's kind asks one of three questions (FR-061):
   # is it a login (login?), does it carry out work (runs_work?), or how does

@@ -63,7 +63,7 @@ struct CheckJob: Sendable {
             }
             switch try await JobToolRun.run(prompt, job: claim.jobID, timeLimit: limit, context: context) {
             case .answered(let answer):
-                tokens += answer.tokens
+                tokens += answer.usage.tokens
                 if let verdict = VerdictParser.parse(
                     answer.text, nonce: nonce, mayAnswerNotApplicable: material.mayAnswerNotApplicable) {
                     context.state.toolAnswered()

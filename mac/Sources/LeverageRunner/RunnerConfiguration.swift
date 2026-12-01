@@ -16,8 +16,8 @@ enum RunnerConfigurationError: Error, Equatable, CustomStringConvertible {
     case noAccountFolder(Provider)
     case accountFolderMissing(String)
     case invalidTimeout(String)
-    /// The provider is not run in this role: agy's plan mode did not answer a
-    /// plain prompt in WP11's step 0, so it cannot review (CL-8).
+    /// The provider is not run in this role: its harness cannot review.
+    /// agy's plan mode did not answer a plain prompt in WP11's step 0 (CL-8).
     case reviewerNotOffered(Provider)
     /// The harness runs on a runtime this runner does not have (ADR 0022):
     /// today, Leverage's own loop.
@@ -106,7 +106,9 @@ struct RunConfiguration: Sendable, Equatable {
         guard let providerName = value(EnvironmentKeys.provider) else {
             throw RunnerConfigurationError.missing(EnvironmentKeys.provider)
         }
-        guard let provider = Provider(rawValue: providerName), let harness = Self.harness(for: provider) else {
+        guard let provider = Provider(rawValue: providerName),
+              let harness = ProviderTables.generated.harness(for: provider)?.harness
+        else {
             throw RunnerConfigurationError.unsupportedProvider(providerName)
         }
         let runtime = try RuntimeSettings(
@@ -127,14 +129,6 @@ struct RunConfiguration: Sendable, Equatable {
         supportFolder = value(EnvironmentKeys.supportDir) ?? "\(home)/Library/Application Support/leverage"
         parentEnvironment = environment.filter { !$0.key.hasPrefix("LEVERAGE_") }
         self.runtime = runtime.completed(parentEnvironment: parentEnvironment, supportFolder: supportFolder)
-    }
-
-    /// The harness that carries out work on `provider`'s credential: the one
-    /// whose descriptor accepts it. Nil when none does, or more than one; no
-    /// harness accepts an API token yet (ADR 0022), so a token has none.
-    static func harness(for provider: Provider) -> Harness? {
-        let accepting = Harness.allCases.filter { $0.descriptor.acceptedLogins.contains(provider) }
-        return accepting.count == 1 ? accepting[0] : nil
     }
 
     /// The command-line tool's settings, or nil for a run that has no tool.
@@ -255,7 +249,7 @@ struct RunnerConfiguration: Sendable, CustomStringConvertible, CustomDebugString
             throw RunnerConfigurationError.unsupportedRole(roleName)
         }
         let run = try RunConfiguration(environment: environment)
-        if role == .reviewer, !Self.reviews(run.provider) {
+        if role == .reviewer, !run.harness.descriptor.canReview {
             throw RunnerConfigurationError.reviewerNotOffered(run.provider)
         }
 
@@ -296,14 +290,6 @@ struct RunnerConfiguration: Sendable, CustomStringConvertible, CustomDebugString
         guard let text = environment[name]?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
         guard let id = UUID(uuidString: text) else { throw RunnerConfigurationError.notAnIdentifier(name) }
         return id
-    }
-
-    /// Whether a provider's read-only mode answers a plain prompt, so that it
-    /// can review (CL-8). Gemini's `--mode plan` answered the "ready" prompt
-    /// with a plan to approve (WP11's step 0, 2026-11-19), so it does not.
-    /// Grok's plan mode has never run (not signed in on this Mac).
-    static func reviews(_ provider: Provider) -> Bool {
-        provider != .gemini
     }
 
     var description: String {

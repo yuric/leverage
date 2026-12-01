@@ -179,6 +179,37 @@ class AddCredentialTest < ActiveSupport::TestCase
     assert_raises(T::Invalid) { owner_command("add_credential", body(provider: "grok", name: "Made-up other Grok")) }
   end
 
+  test "FR-064: Add sets single_login from the provider descriptor" do
+    added = { "grok" => "login", "gemini" => "login", "codex" => "login", "grok_api" => "api_token" }
+      .to_h do |provider, kind|
+        id = SecureRandom.uuid
+        masked = kind == "api_token" ? "••••••••" : nil
+        assert_completed(owner_command("add_credential", body(id: id, kind: kind, provider: provider, masked_label: masked)))
+        [ provider, Credential.find(id).single_login ]
+      end
+
+    assert_equal({ "grok" => true, "gemini" => true, "codex" => false, "grok_api" => false }, added)
+  end
+
+  test "FR-064: the database refuses a second Grok login when the application's check is passed over" do
+    assert_completed(owner_command("add_credential", body(provider: "grok")))
+
+    error = without_existing_login_check do
+      assert_raises(T::Invalid) { owner_command("add_credential", body(provider: "grok", name: "Made-up other Grok")) }
+    end
+
+    assert_equal "A Mac holds one Grok login", error.message
+    assert_equal 1, Credential.where(workspace_id: @scenario.workspace_id, provider: "grok").count
+  end
+
+  test "FR-064: a provider that is not single-login still takes several logins without the application's check" do
+    without_existing_login_check do
+      2.times { |n| assert_completed(owner_command("add_credential", body(provider: "codex", name: "Made-up Codex #{n}"))) }
+    end
+
+    assert_equal 2, Credential.where(workspace_id: @scenario.workspace_id, provider: "codex").count
+  end
+
   test "a removed credential id cannot be used for a new account" do
     removed = @scenario.credential(provider: "codex")
     assert_completed(owner_command("remove_credential", { "id" => removed.id }))
@@ -234,6 +265,18 @@ class AddCredentialTest < ActiveSupport::TestCase
   end
 
   private
+
+  # Passes over Add's own check for an existing login, so that only the
+  # database stands between a workspace and a second single-login login.
+  def without_existing_login_check
+    entry = Leverage::Transitions::Entries::AddCredential
+    original = entry.instance_method(:existing_login?)
+    entry.define_method(:existing_login?) { |_ctx| false }
+    yield
+  ensure
+    entry.define_method(:existing_login?, original)
+    entry.send(:private, :existing_login?)
+  end
 
   def add_token(params, **options)
     assert_completed(owner_command("add_credential", params, **options))

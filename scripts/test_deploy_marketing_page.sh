@@ -13,7 +13,16 @@ import unittest
 SCRIPT = Path(sys.argv.pop()).resolve()
 BUCKET = "fixture-marketing"
 DISTRIBUTION = "FIXTURE01"
-PUBLIC_URLS = ("https://ageoflever.com/", "https://www.ageoflever.com/")
+PUBLIC_PATHS = ("", "help.html", "privacy.html", "terms.html")
+PUBLIC_URLS = tuple(
+    f"https://{host}/{page}"
+    for host in ("ageoflever.com", "www.ageoflever.com")
+    for page in PUBLIC_PATHS
+)
+FAILED_PROBES = {
+    "probe": "https://www.ageoflever.com/",
+    "legal-probe": "https://www.ageoflever.com/terms.html",
+}
 
 AWS = r'''
 import json
@@ -91,11 +100,12 @@ state = (root / "marker").read_text().strip()
 with (root / "calls").open("a") as log:
     log.write(json.dumps({"args": ["curl", url], "state": state}) + "\n")
 assert state == "in-progress"
-assert url in ("https://ageoflever.com/", "https://www.ageoflever.com/")
-if url == "https://www.ageoflever.com/" and os.environ["AWS_STAND_IN_FAILURE"] == "probe":
+filename = url.split("/", 3)[3] or "index.html"
+assert filename in ("index.html", "help.html", "privacy.html", "terms.html")
+if url == os.environ["FAILED_PROBE_URL"]:
     body = b"<p>Stale page</p>\n"
 else:
-    body = (root / "repo" / "marketing-page" / "index.html").read_bytes()
+    body = (root / "repo" / "marketing-page" / filename).read_bytes()
 output = next((args[index + 1] for index, arg in enumerate(args)
                if arg in ("-o", "--output")), "-")
 if output == "-":
@@ -132,7 +142,9 @@ class DeployMarketingPageTest(unittest.TestCase):
         self.git("init", "-q")
         page = self.repo / "marketing-page"
         page.mkdir()
-        (page / "index.html").write_text("<p>Fixture</p>\n")
+        for path in PUBLIC_PATHS:
+            filename = path or "index.html"
+            (page / filename).write_text(f"<p>{filename} fixture</p>\n")
         (page / "asset.mjs").write_text("export const fixture = true;\n")
         self.git("add", "marketing-page")
         self.commit("Marketing page")
@@ -151,7 +163,8 @@ class DeployMarketingPageTest(unittest.TestCase):
 
     def deploy(self, *, failure="", succeeds=True):
         self.calls.write_text("")
-        env = dict(self.env, AWS_STAND_IN_FAILURE=failure)
+        env = dict(self.env, AWS_STAND_IN_FAILURE=failure,
+                   FAILED_PROBE_URL=FAILED_PROBES.get(failure, ""))
         result = subprocess.run(
             ["bash", str(SCRIPT)], cwd=self.repo, env=env, text=True,
             capture_output=True, timeout=30,
@@ -175,7 +188,9 @@ class DeployMarketingPageTest(unittest.TestCase):
             ["cloudfront", "wait"],
         ]
         if failure != "wait":
-            expected.extend(["curl", url] for url in PUBLIC_URLS)
+            failed_url = FAILED_PROBES.get(failure)
+            probe_count = PUBLIC_URLS.index(failed_url) + 1 if failed_url else len(PUBLIC_URLS)
+            expected.extend(["curl", url] for url in PUBLIC_URLS[:probe_count])
         if not failure:
             expected.append(["s3api", "put-object"])
         self.assertEqual([entry["args"][:2] for entry in calls], expected)
@@ -235,6 +250,13 @@ class DeployMarketingPageTest(unittest.TestCase):
 
     def test_mismatched_public_page_preserves_dirty_marker_for_retry(self):
         self.assert_deploy_order(self.deploy(failure="probe", succeeds=False), failure="probe")
+        retry = self.deploy()
+        self.assertEqual(retry[0]["state"], "in-progress")
+        self.assert_deploy_order(retry)
+
+    def test_mismatched_public_terms_preserves_dirty_marker_for_retry(self):
+        self.assert_deploy_order(self.deploy(failure="legal-probe", succeeds=False),
+                                 failure="legal-probe")
         retry = self.deploy()
         self.assertEqual(retry[0]["state"], "in-progress")
         self.assert_deploy_order(retry)

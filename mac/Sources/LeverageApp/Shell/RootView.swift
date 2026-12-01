@@ -109,6 +109,7 @@ struct AppShell: View {
                 WorkspaceSettingsView().tabItem { Text(WorkspaceSettingsCopy.title.text) }
             }
         case .projects: ProjectsView()
+        case .subscription: SubscriptionView()
         }
     }
 }

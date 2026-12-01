@@ -37,6 +37,6 @@
 
 - [ ] The title follows Conventional Commits (for example `docs: fix a broken link`).
 - [ ] Documentation affected by the change is updated (PRD, ARCHITECTURE, DEPLOY, AGENTS, README).
-- [ ] `CHANGELOG.md` has an entry under `Unreleased` if the change is user-visible.
+- [ ] A fragment in `changelog.d/` records the change if it is user-visible (see `changelog.d/README.md`).
 - [ ] No secrets, credentials, or personal data are included.
 - [ ] Any third-party material is named above, with its copyright and license notices intact.

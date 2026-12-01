@@ -16,6 +16,10 @@ module Leverage
       return unless ctx.workspace
 
       all = WORKSPACE_COMMANDS.include?(entry.command)
+      # An unchanged seat request writes no event (change_seat's row), as
+      # in ReviewerEligibility. The sweep's reviewer_eligibility timer
+      # handles what changed without a command, such as a seat going quiet.
+      all = false if entry.command == "change_seat" && ctx.events.none? { |event| event.type == "seat.changed" }
       changes = ctx.events.select { |event| TASK_EVENTS.include?(event.type) }.index_by(&:task_id)
       return if !all && changes.empty?
 

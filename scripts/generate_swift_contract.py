@@ -47,8 +47,9 @@ What is written:
     not read, a registry provider with no file or a file with no registry
     provider, a harness that accepts no registry login, a base address off
     the schema's host allow-list or on a loopback host, a loopback host in
-    the allow-list (FR-078), a fact with no source, a source file or line
-    the repository does not have, and evidence levels that differ from the
+    the allow-list (FR-078), a fact with no source, a source that is
+    neither an external https page nor a repository permalink at a full
+    commit (a bare `path:line` among them), and evidence levels that differ from the
     kit's hand-written Evidence enum (the contract's one vocabulary).
 
 The registry keys in SERVER_ONLY (guards, timers' due-time sources, policy
@@ -476,7 +477,11 @@ EVIDENCE = {"probe": "probe", "probe (full environment)": "probeFullEnvironment"
 EVIDENCE_SOURCE = ROOT / "mac" / "Sources" / "LeverageKit" / "ProviderCatalog.swift"
 
 LOOPBACK_NAMES = re.compile(r"^(localhost|.*\.localhost)\.?$", re.IGNORECASE)
-LINES = re.compile(r"^([^:#]+)(?::([0-9,-]+))?(?:#.*)?$")
+# A repository source: one of this repository's files at a full commit, with
+# the lines it cites. `?plain=1` lets a Markdown file's lines be linked.
+REPOSITORY = "https://github.com/yuric/leverage/"
+PERMALINK = re.compile(r"^https://github\.com/yuric/leverage/blob/([0-9a-f]{40})/([^?#\s]+)(?:\?plain=1)?"
+                       r"#L([1-9][0-9]*)(?:-L([1-9][0-9]*))?$")
 
 
 def is_loopback(host):
@@ -489,6 +494,17 @@ def is_loopback(host):
     except ValueError:
         return False
     return address.is_loopback or address.is_unspecified
+
+
+HOME_FOLDER_PART = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def is_home_folder(folder):
+    """Whether a harness's extra search folder stays inside the home folder:
+    relative, names joined by /, none of them . or .. (harnesses.schema.json
+    `home_folder`)."""
+    parts = folder.split("/")
+    return all(HOME_FOLDER_PART.match(part) and part not in (".", "..") for part in parts)
 
 
 def kit_evidence_levels():
@@ -504,21 +520,21 @@ def kit_evidence_levels():
 
 
 def check_source(where, entry):
-    """A fact's source: a vendor page, or a file of the repository whose cited lines exist."""
+    """A fact's source: an external https page, or a permalink to lines of
+    this repository at a full commit. A bare `path:line` is refused: once the
+    code moves, it goes on naming lines that no longer hold the fact."""
     source = entry["source"]
     if entry["evidence"] not in EVIDENCE:
         raise Problem(f"{where}: evidence {entry['evidence']!r} is not one of the kit's Evidence levels")
-    if source.startswith("https://"):
+    how = (f"pin it as {REPOSITORY}blob/<40-character commit>/<path>#L<n>[-L<m>], at a commit of main "
+           "whose lines hold the fact, or cite an external https page (api/contract/providers/README.md)")
+    if source.lower().startswith(REPOSITORY.lower()):
+        match = PERMALINK.match(source)
+        if not match or ".." in match[2].split("/") or (match[4] and int(match[4]) < int(match[3])):
+            raise Problem(f"{where}: the source {source!r} is not a repository permalink at a full commit; {how}")
         return
-    match = LINES.match(source)
-    path = Path(match[1]) if match else None
-    if path is None or path.is_absolute() or ".." in path.parts or not (ROOT / path).is_file():
-        raise Problem(f"{where}: the source {source!r} is not a file of the repository")
-    if match[2]:
-        count = len((ROOT / path).read_text(encoding="utf-8").splitlines())
-        numbers = [int(number) for number in re.split(r"[,-]", match[2]) if number]
-        if not numbers or min(numbers) < 1 or max(numbers) > count:
-            raise Problem(f"{where}: the source {source!r} cites lines {path} does not have")
+    if not source.startswith("https://"):
+        raise Problem(f"{where}: the source {source!r} is not pinned; {how}")
 
 
 def fact_paths(descriptor, nested):
@@ -607,6 +623,10 @@ def load_descriptors(registry, providers_folder, harnesses_folder, schemas_folde
                 raise Problem(f"harnesses/{name}.json: accepts {login!r}, not a registry login provider")
         if (harness["runtime"] == "cli_tool") != ("tool" in harness):
             raise Problem(f"harnesses/{name}.json: a cli_tool harness names its tool, and no other does")
+        for folder in harness.get("tool", {}).get("extra_search_folders", []):
+            if not is_home_folder(folder):
+                raise Problem(f"harnesses/{name}.json: tool.extra_search_folders {folder!r} is not a folder "
+                              "inside the home folder (relative, no . or .. part)")
     return {"providers": providers, "harnesses": harnesses, "registry_order": list(kinds),
             "runtimes": harness_schema["properties"]["runtime"]["enum"],
             "wire_families": defs["wire_family"]["enum"], "readers": defs["reader"]["enum"]}
@@ -654,6 +674,9 @@ public struct HarnessTool: Equatable, Sendable {
     public let installer: Evidenced<Installer?>
     /// The variables the tool gets besides the base environment and its account folder variable.
     public let environment: Evidenced<[String]>
+    /// Folders relative to the home folder where only this tool is looked
+    /// for and which only its `PATH` holds, after the shared ones.
+    public let extraSearchFolders: Evidenced<[String]>
 }
 
 /// A harness descriptor (api/contract/harnesses/<id>.json, ADR 0022): what
@@ -778,6 +801,8 @@ def harness_swift(descriptor):
         ("signIn", swift_evidenced(sign_in_text, descriptor, "tool.sign_in")),
         ("installer", swift_evidenced(installer_text, descriptor, "tool.installer")),
         ("environment", swift_evidenced(swift_strings(tool["environment"]), descriptor, "tool.environment")),
+        ("extraSearchFolders", swift_evidenced(swift_strings(tool["extra_search_folders"]), descriptor,
+                                               "tool.extra_search_folders")),
     ]
     tool_text = "HarnessTool(" + ", ".join(f"{label}: {value}" for label, value in tool_fields) + ")"
     return swift_call("HarnessDescriptor", fields + [("tool", tool_text)])

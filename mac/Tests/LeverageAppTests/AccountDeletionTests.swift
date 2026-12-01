@@ -83,6 +83,24 @@ final class AccountDeletionTests {
         #expect(!owner.calls.contains { $0.operation == .signOutOwner })
     }
 
+    @Test("a running subscription keeps this Mac signed in and the sheet says to cancel it first")
+    func subscriptionRunning() async throws {
+        let app = await signedIn(deletion: .init(status: 409,
+            json: #"{"error":"Your Leverage subscription is still running.","code":"subscription_running"}"#))
+        let lease = localStore.token.value
+        let model = AccountDeletionModel(delete: { try await app.deleteHostedAccount(password: $0) })
+        model.password = ShellFixtures.madeUpPassword
+        model.understood = true
+        await model.submit()
+        #expect(model.failure == .subscriptionRunning)
+        #expect(AccountSettingsCopy.subscriptionRunning.text.contains("Cancel subscription"))
+        #expect(app.phase == .ready)
+        #expect(app.canDeleteHostedAccount)
+        #expect(accountStore.token.value == "synthetic-account")
+        #expect(localStore.token.value == lease)
+        #expect(!owner.calls.contains { $0.operation == .signOutOwner })
+    }
+
     @Test("an ended sign-in locks the workspace as a refused check does, without saying the account is deleted")
     func sessionEnded() async throws {
         let app = await signedIn(deletion: .init(status: 401, json: #"{"error":"Sign in to Leverage again."}"#))
@@ -120,6 +138,8 @@ final class AccountDeletionTests {
         (HostedSessionError.passwordRejected, AccountSettingsCopy.wrongPassword),
         (HostedSessionError.rejected, AccountSettingsCopy.signedOut),
         (HostedSessionError.rateLimited, AccountSettingsCopy.rateLimited),
+        (HostedSessionError.subscriptionRunning, AccountSettingsCopy.subscriptionRunning),
+        (HostedSessionError.billingUnavailable, AccountSettingsCopy.billingUnavailable),
         (HostedSessionError.unavailable, AccountSettingsCopy.unconfirmed),
         (HostedSessionError.invalidResponse, AccountSettingsCopy.unconfirmed),
     ])

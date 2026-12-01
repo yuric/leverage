@@ -35,8 +35,9 @@ on distribution `E2753A9QFGUJ6U`. Long-lived credentials are unnecessary.
 
 GitHub Actions serializes deployments. The publisher uploads assets before
 the index, removes retired files, waits for CloudFront invalidation, and
-checks that both public HTTPS URLs serve the checked index. It then records
-the published Git tree in `.well-known/deployed-marketing-revision`.
+compares the home, Help, Privacy and Terms pages on both public HTTPS
+hostnames with the files in the checkout. It then records the published Git
+tree in `.well-known/deployed-marketing-revision`.
 
 To retry an interrupted deployment, run **Deploy Age of Lever** from the
 GitHub Actions tab on `main`. A retry still requires successful `CI` and
@@ -382,11 +383,12 @@ folder under your home folder, are not refused.
 | The daily backups | `<support folder>/backups/leverage-<UTC time>.dump`, folder mode 0700, each file 0600 |
 | The last Needs you item the app announced | `<support folder>/inbox-cursor`, one number, mode 0600 |
 | Where the owner stands with first-run setup | `<support folder>/setup-progress`, one word, mode 0600 |
-| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription.json`, mode 0600: the status, the plan and its dates, and a failed payment's amount and dates |
+| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription.json`, mode 0600: the status, the plan and its dates, a failed payment's amount and dates, and the payment method's kind and, for a card, its brand, last four digits and expiry (FR-016) |
 | The API | `http://127.0.0.1:<port>`, the first free port from 47130 to 47139, kept in `API_PORT` in the server folder's `.env` |
 | A Claude or Codex login's settings | `<support folder>/accounts/<credential id>/` |
 | Pending local credential cleanup | `<support folder>/pending-removals/<credential id>`, empty files |
 | Tools Leverage unpacked | `<support folder>/tools/<provider>/` |
+| Where a provider's tool is looked for, and its `PATH` | `<support folder>/tools/<provider>/`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, then for Grok Build alone `~/.grok/bin`; the helper's own `PATH` is searched last but is not passed on. Only `LEVERAGE_TOOL_DIR` when it is set |
 | A task's folder when the task names none | `<support folder>/work/<task id>/` |
 | Logs | `<support folder>/logs/app.log` (the app: why the server or its services did not start), `logs/helper.log` (the helper) and `logs/seat-<id>.log` (each run); `docker compose -p leverage-app logs api sweep` for the server |
 | The owner's session | The login Keychain, service `leverage`, account `owner-session` |

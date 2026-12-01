@@ -43,6 +43,7 @@ struct Toolbar: View {
         case .imaginarium: ShellCopy.tabImaginarium
         case .rules: ShellCopy.tabRules
         case .projects: ShellCopy.projects
+        case .subscription: ShellCopy.subscription
         }
     }
 }

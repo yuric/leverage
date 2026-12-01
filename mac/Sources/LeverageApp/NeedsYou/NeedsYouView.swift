@@ -14,11 +14,11 @@ struct NeedsYouView: View {
                 api: context.owner, noteRead: { [feed = context.feed] in feed.noteRead(asOfSeq: $0) },
                 openTask: { [navigator = context.navigator] task, editing in navigator.open(task: task, editing: editing) },
                 openAgents: { [navigator = context.navigator] in navigator.show(.agents) },
-                // The Subscription item (FR-018). Its buttons open Stripe's
-                // page and the Subscription page, which the subscription
-                // service and the Subscription page bring; until then the
-                // stand-in service never reports a failed payment.
-                localRows: { [subscription = context.subscription] in subscription.needsYouRows })
+                // The Subscription item (FR-018): Update payment method opens
+                // Stripe's page, Open Subscription the Subscription page.
+                localRows: { [subscription = context.subscription] in subscription.needsYouRows },
+                openPaymentUpdate: { [context] in Task { await context.updateSubscriptionPaymentMethod() } },
+                openSubscription: { [navigator = context.navigator] in navigator.show(.subscription) })
         }
         NeedsYouContent(model: model, notificationsAreOff: context.inbox.notificationsAreOff)
             .task {

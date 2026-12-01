@@ -1,6 +1,7 @@
 <h1>Delete your Leverage account</h1>
 <p>Deleting <strong><%= @user.email_address %></strong> removes its email address, password and identity, and signs out every browser and Mac at once. It cannot be undone.</p>
 <p>Your workspace stays on your Mac with its projects and tasks, but Leverage locks it on that Mac. A new account with the same email cannot open it. Before you delete, export your workspace in Leverage for Mac to keep a readable copy.</p>
+<p>If you have a Leverage subscription that Stripe still charges, cancel it first: in Leverage for Mac, open Subscription and choose Cancel subscription. A subscription already set to end does not stop the deletion, but the rest of the paid period is lost. Stripe keeps its own record of your payments.</p>
 <%= form_with url: account_deletion_path, scope: :account_deletion do |form| %>
   <%= form.label :password, "Current password" %>
   <%= form.password_field :password, required: true, autocomplete: "current-password" %>

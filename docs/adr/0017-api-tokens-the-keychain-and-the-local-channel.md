@@ -34,7 +34,10 @@ cleanup behavior.
 
 `ProviderCatalog` prescribes one GET per service for checking a token
 or reading usage. The services are hosted APIs. Their versions are
-the paths and explicit headers in the table.
+the paths and explicit headers in the table. The helper sends it through
+`ProviderHTTP`, which [ADR 0022](0022-providers-and-harnesses.md) moved
+to LeverageKit with its guards, as the one executor of provider requests
+on the Mac.
 
 | Service | HTTPS host and path | Auth header | Version |
 | --- | --- | --- | --- |

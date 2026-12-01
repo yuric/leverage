@@ -205,7 +205,7 @@ struct DriverTests {
         let answer = try await setup.driver(test).run(prompt: Self.buildPrompt, in: setup.work, purpose: .build)
 
         #expect(AnswerParser.builder(answer.text) == .evidence("criterion-1.txt in \(setup.work.path)"))
-        #expect(answer.tokens == test.tokens)
+        #expect(answer.usage.tokens == test.tokens)
         #expect(FileManager.default.fileExists(atPath: setup.work.appendingPathComponent("criterion-1.txt").path))
     }
 
@@ -322,7 +322,8 @@ struct DriverTests {
         try setup.signIn(gemini)
         let answered = try await setup.driver(gemini, timeout: 60).execute(ToolRunRequest(
             prompt: Prompts.ready, folder: setup.work, purpose: .check, timeLimitSeconds: 600))
-        #expect(answered == .answered(ToolAnswer(text: "ready\n", tokens: gemini.tokens)))
+        #expect(answered == .answered(ToolAnswer(text: "ready\n", usage: RunUsage(inputTokens: 90, outputTokens: 20))))
+        #expect(gemini.tokens == 110)
         let argv = try setup.lastCall().argv
         let index = try #require(argv.firstIndex(of: "--print-timeout"))
         #expect(argv.dropFirst(index + 1).first == "60s")
@@ -360,17 +361,23 @@ struct DriverTests {
         #expect(try setup.tools.calls().count == 1)
     }
 
-    @Test("the provider's shape is chosen by the provider")
-    func shapes() {
-        #expect(ProviderShapes.shape(for: .claude) is ClaudeDriver)
-        #expect(ProviderShapes.shape(for: .codex) is CodexDriver)
-        #expect(ProviderShapes.shape(for: .gemini) is AntigravityDriver)
-        #expect(ProviderShapes.shape(for: .grok) is GrokDriver)
-        #expect(ProviderShapes.shape(for: .claudeApi) == nil)
+    @Test("each login's run is given the translation of the harness that runs it")
+    func translations() throws {
+        let setup = try Setup()
+        let expected: [String: any HarnessTranslation.Type] = [
+            "claude": ClaudeCodeTranslation.self, "codex": CodexTranslation.self, "gemini": AgyTranslation.self,
+            "grok": GrokTranslation.self,
+        ]
+        for test in Self.cases {
+            let run = try RunConfiguration(environment: setup.environment(test))
+            let driver = try #require(try RunDrivers.driver(for: run) as? ProcessToolDriver)
+            let type = try #require(expected[test.provider], "\(test.provider)")
+            #expect(Swift.type(of: driver.translation) == type, "\(test.provider)")
+        }
     }
 }
 
-// What each provider's shape makes of a tool's output: untrusted text of a
+// What each harness's translation makes of a tool's output: untrusted text of a
 // run that exited 0.
 @Suite("Reading a tool's output")
 struct OutputReadingTests {
@@ -383,8 +390,8 @@ struct OutputReadingTests {
 
     @Test("a Codex run that reconnected and then completed is an answer")
     func codexReconnected() throws {
-        let answer = try CodexDriver().read(standardOutput: Self.reconnected, outputFile: Data("ready".utf8))
-        #expect(answer == ToolAnswer(text: "ready", tokens: 2))
+        let answer = try CodexTranslation().read(standardOutput: Self.reconnected, outputFile: Data("ready".utf8))
+        #expect(answer == ToolAnswer(text: "ready", usage: RunUsage(inputTokens: 1, outputTokens: 1)))
     }
 
     @Test("a Codex run with a failed turn is a reported error")
@@ -395,14 +402,14 @@ struct OutputReadingTests {
             {"type":"turn.failed","error":{"message":"made-up failure"}}
             """.utf8)
         #expect(throws: ToolFailure.reportedError) {
-            _ = try CodexDriver().read(standardOutput: output, outputFile: Data("ready".utf8))
+            _ = try CodexTranslation().read(standardOutput: output, outputFile: Data("ready".utf8))
         }
     }
 
     @Test("a Codex run with no output file is unreadable")
     func codexNoOutputFile() {
         #expect(throws: ToolFailure.unreadableOutput) {
-            _ = try CodexDriver().read(standardOutput: Self.reconnected, outputFile: nil)
+            _ = try CodexTranslation().read(standardOutput: Self.reconnected, outputFile: nil)
         }
     }
 
@@ -410,14 +417,14 @@ struct OutputReadingTests {
     // is read as 0 and never ends the runner.
 
     static func json(_ text: String) -> Any? {
-        ProviderShapes.object(Data("{\"value\":\(text)}".utf8))?["value"]
+        HarnessTranslations.object(Data("{\"value\":\(text)}".utf8))?["value"]
     }
 
     @Test("a usage figure that is a whole number of a believable size is read", arguments: [
         ("0", 0), ("150", 150), ("150.0", 150), ("9000000000000000", 9_000_000_000_000_000),
     ])
     func believableCount(text: String, expected: Int) {
-        #expect(ProviderShapes.count(Self.json(text)) == expected)
+        #expect(HarnessTranslations.count(Self.json(text)) == expected)
     }
 
     @Test("a usage figure out of range, negative, fractional or no number is 0", arguments: [
@@ -425,14 +432,14 @@ struct OutputReadingTests {
         "\"12\"", "null", "[1]",
     ])
     func unbelievableCount(text: String) {
-        #expect(ProviderShapes.count(Self.json(text)) == 0)
+        #expect(HarnessTranslations.count(Self.json(text)) == 0)
     }
 
     @Test("token sums stop at the largest whole number instead of overflowing")
     func saturatingSum() {
-        #expect(ProviderShapes.sum(2, 3) == 5)
-        #expect(ProviderShapes.sum(Int.max, 1) == Int.max)
-        #expect(ProviderShapes.sum(Int.max - 1, Int.max) == Int.max)
+        #expect(HarnessTranslations.sum(2, 3) == 5)
+        #expect(HarnessTranslations.sum(Int.max, 1) == Int.max)
+        #expect(HarnessTranslations.sum(Int.max - 1, Int.max) == Int.max)
     }
 
     static let hugeUsage = [
@@ -444,20 +451,21 @@ struct OutputReadingTests {
     @Test("a usage figure out of range in a tool's answer costs the figure, not the answer", arguments: hugeUsage)
     func hugeUsageIsAnAnswer(usage: String) throws {
         let claude = Data(#"{"type":"result","is_error":false,"result":"ready","usage":\#(usage)}"#.utf8)
-        #expect(try ClaudeDriver().read(standardOutput: claude, outputFile: nil) == ToolAnswer(text: "ready", tokens: 7))
+        #expect(try ClaudeCodeTranslation().read(standardOutput: claude, outputFile: nil)
+            == ToolAnswer(text: "ready", usage: RunUsage(outputTokens: 7)))
         let agy = Data(#"{"status":"SUCCESS","response":"ready","usage":\#(usage)}"#.utf8)
-        #expect(try AntigravityDriver().read(standardOutput: agy, outputFile: nil)
-            == ToolAnswer(text: "ready", tokens: 7))
+        #expect(try AgyTranslation().read(standardOutput: agy, outputFile: nil)
+            == ToolAnswer(text: "ready", usage: RunUsage(outputTokens: 7)))
         let codex = Data(#"{"type":"turn.completed","usage":\#(usage)}"#.utf8)
-        #expect(try CodexDriver().read(standardOutput: codex, outputFile: Data("ready".utf8))
-            == ToolAnswer(text: "ready", tokens: 7))
+        #expect(try CodexTranslation().read(standardOutput: codex, outputFile: Data("ready".utf8))
+            == ToolAnswer(text: "ready", usage: RunUsage(outputTokens: 7)))
     }
 
     @Test("Codex's turns never add up past the largest whole number")
     func codexManyTurns() throws {
         let turn = #"{"type":"turn.completed","usage":{"input_tokens":9000000000000000,"output_tokens":9000000000000000}}"#
         let output = Data(Array(repeating: turn, count: 600).joined(separator: "\n").utf8)
-        #expect(try CodexDriver().read(standardOutput: output, outputFile: Data("ready".utf8)).tokens == Int.max)
+        #expect(try CodexTranslation().read(standardOutput: output, outputFile: Data("ready".utf8)).usage.tokens == Int.max)
     }
 }
 

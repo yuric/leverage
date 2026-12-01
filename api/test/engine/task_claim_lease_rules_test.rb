@@ -76,6 +76,35 @@ class TaskClaimLeaseRulesTest < ActiveSupport::TestCase
     assert open_refusal(task)
   end
 
+  # Seed 420867608: an owner's Change that set every field to what it was
+  # opened Refused for every agent on a Ready task, an event the change_seat
+  # row has only beside seat.changed, so the audit refused it. A Change that
+  # changes nothing writes no event; a real change still re-evaluates.
+  test "a Change that changes nothing opens no Refused for every agent item" do
+    install
+    rule = Rule.find_by(workspace_id: scenario.workspace_id, key: "specific_details")
+    assert_completed owner_command("disable_rule", { "id" => rule.id }) if rule
+    second = scenario.seat(last_polled_at: scenario.database_now)
+    task = scenario.task(state: "ready")
+    before = scenario.workspace.reload.last_seq
+
+    assert_completed worker(@builder, "claim")
+    assert_completed release(@builder, task)
+    assert_nil open_refusal(task), "the second builder is connected"
+    # Time passes and the second builder stops polling: no command runs.
+    second.update_columns(last_polled_at: scenario.database_now - 1.day)
+
+    seq = scenario.workspace.reload.last_seq
+    assert_completed owner_command("change_seat", { "id" => second.id, "name" => second.name })
+    assert_equal seq, scenario.workspace.reload.last_seq, "an unchanged seat writes no event"
+    assert_nil open_refusal(task)
+
+    assert_completed owner_command("change_seat", { "id" => second.id, "name" => "Renamed builder" })
+    assert open_refusal(task), "a change that writes seat.changed re-evaluates the item"
+    assert_empty Leverage::Replay.diff(scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: before)
+  end
+
   test "the gate can record a give-back warning without excluding the builder" do
     install
     task = scenario.task(state: "ready")

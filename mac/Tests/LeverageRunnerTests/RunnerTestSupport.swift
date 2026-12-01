@@ -150,11 +150,11 @@ final class ScriptedDriver: ToolDriver, @unchecked Sendable {
         }
         switch await respond(request) {
         case .answer(let text, let tokens):
-            return .answered(ToolAnswer(text: text, tokens: tokens))
+            return .answered(ToolAnswer(text: text, usage: RunUsage(outputTokens: tokens)))
         case .fail(let failure):
             return .failed(failure, nil)
         case .failRun(let failure, let record):
-            return .failed(failure, record)
+            return .failed(failure, .process(record))
         case .block:
             do {
                 try await Task.sleep(for: .seconds(600))

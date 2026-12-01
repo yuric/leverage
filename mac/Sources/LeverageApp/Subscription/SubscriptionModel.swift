@@ -35,12 +35,19 @@ final class SubscriptionModel {
     /// The Subscription item's id, on the Needs you screen and in its notification.
     static let itemID = UUID(uuidString: "5B5C61B0-0000-4000-8000-000000000018")!
 
-    private(set) var state: SubscriptionState
+    /// The state, the payment method summary of FR-016 and the next
+    /// payment, as last read.
+    private(set) var snapshot: SubscriptionSnapshot
+    /// How many answers of the service this model has taken, so the page
+    /// reads the receipts again after each, also one that changed nothing.
+    private(set) var answers = 0
+    var state: SubscriptionState { snapshot.state }
+    var paymentMethod: SubscriptionPaymentMethod? { snapshot.paymentMethod }
 
     @ObservationIgnored private let store: any SubscriptionStoring
     @ObservationIgnored private let service: any SubscriptionServiceClient
     @ObservationIgnored private let notifier: any Notifying
-    @ObservationIgnored private let clock: SubscriptionClock
+    @ObservationIgnored let clock: SubscriptionClock
     @ObservationIgnored private let log = Log(component: "subscription")
 
     init(
@@ -51,8 +58,11 @@ final class SubscriptionModel {
         self.service = service
         self.notifier = notifier
         self.clock = clock
-        state = store.load()
+        snapshot = store.load()
     }
+
+    /// The plan the owner has now, if any.
+    var currentPlan: SubscriptionPlan? { Self.currentPlan(of: state, clock: clock) }
 
     // MARK: what the window shows
 
@@ -67,7 +77,7 @@ final class SubscriptionModel {
     var needsYouRows: [NeedsYouRow] { needsYouRow.map { [$0] } ?? [] }
 
     /// The plan the owner has now: none once a cancelled subscription has ended.
-    private static func currentPlan(of state: SubscriptionState, clock: SubscriptionClock) -> SubscriptionPlan? {
+    nonisolated static func currentPlan(of state: SubscriptionState, clock: SubscriptionClock) -> SubscriptionPlan? {
         if case .cancelled(_, let endsOn) = state, endsOn <= clock.now() { return nil }
         return state.plan
     }
@@ -99,22 +109,31 @@ final class SubscriptionModel {
     // MARK: reading
 
     /// Asks the service for the subscription, shows the answer and keeps it on
-    /// this Mac. A read that fails keeps the state the Mac had. A failed
-    /// payment that was not already kept is announced once.
+    /// this Mac. A read that fails keeps the state the Mac had.
     func refresh() async {
-        let read: SubscriptionState
+        let answer: SubscriptionSnapshot
         do {
-            read = try await service.subscription()
+            answer = try await service.subscription()
         } catch {
             if !(error is CancellationError) { log.warning("the subscription could not be read: \(error.localizedDescription)") }
             return
         }
         guard !Task.isCancelled else { return }
-        let previous = state
-        state = read
-        if read != previous {
+        await adopt(answer)
+    }
+
+    /// Shows a subscription the service answered with, from a read, a plan
+    /// change or a cancel, and keeps it on this Mac. A failed payment that
+    /// was not already kept is announced once.
+    func adopt(_ answer: SubscriptionSnapshot) async {
+        answers += 1
+        let previousSnapshot = snapshot
+        let previous = previousSnapshot.state
+        let read = answer.state
+        snapshot = answer
+        if answer != previousSnapshot {
             do {
-                try store.save(read)
+                try store.save(answer)
             } catch {
                 log.warning("the subscription could not be kept on this Mac: \(error.localizedDescription)")
             }

@@ -16,7 +16,11 @@ public final class FakeAppRuntime: AppRuntime, @unchecked Sendable {
     public let fakeSubscriptionService = FakeSubscriptionService()
 
     public let hostedAccount: HostedAccountAccess?
-    public init(hostedAccount: HostedAccountAccess? = nil) { self.hostedAccount = hostedAccount }
+    public let releaseGate: ReleaseGate?
+    public init(hostedAccount: HostedAccountAccess? = nil, releaseGate: ReleaseGate? = nil) {
+        self.hostedAccount = hostedAccount
+        self.releaseGate = releaseGate
+    }
 
     public var server: any ServerSupervising { fakeServer }
     public var helper: any HelperSupervising { fakeHelper }
@@ -51,10 +55,17 @@ public final class FakeServer: ServerSupervising, @unchecked Sendable {
     /// What `start()` moves to and answers.
     public let afterStart = Locked(ServerState.running(apiBaseURL: URL(string: "http://127.0.0.1:47130")!))
     public let startCount = Locked(0)
+    /// How many times a release decision stopped the API and sweep.
+    public let releasePauses = Locked(0)
 
     public init() {}
 
     public func state() async -> ServerState { current.value }
+
+    public func pauseForRelease() async {
+        releasePauses.update { $0 += 1 }
+        current.value = .notStarted
+    }
 
     public func start() async -> ServerState {
         startCount.update { $0 += 1 }

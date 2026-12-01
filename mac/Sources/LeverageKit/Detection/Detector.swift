@@ -27,30 +27,18 @@ public struct DetectorRule: Equatable, Sendable {
     }
 }
 
-/// A provider's detector (plan HD-5, HD-7): fixed rules in code that turn one
-/// failed tool run into an outcome. It reads the run's outputs and gives back
-/// none of their text.
+/// A harness's detector (plan HD-5, HD-7): fixed rules in code that turn the
+/// evidence of one failed run into an outcome. It reads the evidence and
+/// gives back none of its text. Each command-line harness's translation in
+/// the runner (`Harnesses/<Harness>/<Harness>Translation.swift`, ADR 0022)
+/// is one, reads a tool run's record, and its rules follow the reply files
+/// of every login it accepts. A failed provider request's
+/// `HTTPReplyRecord` is judged by `HTTPOutcomes` from the provider's rules.
 public protocol Detector: Sendable {
-    var provider: Provider { get }
     /// The tool versions its rules were tested against.
     var testedToolVersions: [String] { get }
     var rules: [DetectorRule] { get }
-    /// The outcome of `run`. `now` is when the run ended, for a reply that
-    /// states its reset time relative to it.
-    func outcome(of run: ToolRunRecord, at now: Date) -> RunOutcome
-}
-
-/// The lookup from a provider to its detector.
-public enum Detectors {
-    /// The login provider's detector; nil for an API token, which has no
-    /// tool in this milestone.
-    public static func detector(for provider: Provider) -> (any Detector)? {
-        switch provider {
-        case .claude: ClaudeDetector()
-        case .codex: CodexDetector()
-        case .gemini: AntigravityDetector()
-        case .grok: GrokDetector()
-        case .claudeApi, .openaiApi, .geminiApi, .grokApi, .openrouter: nil
-        }
-    }
+    /// The outcome of `evidence`, a failed run's. `now` is when the run
+    /// ended, for a reply that states its reset time relative to it.
+    func outcome(of evidence: RunEvidence, at now: Date) -> RunOutcome
 }

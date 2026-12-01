@@ -139,8 +139,13 @@ and turning it on is in [Billing](../../infra/accounts/README.md#billing).
   objects for Checkout, subscription, invoice and Customer events.
 - [x] Tests with Stripe stubbed at the HTTP layer, including a scan of the
   logs and rows for keys, page URLs, bearers and event bodies.
-- [ ] The Mac's client of the service, the Subscription page and its
+- [x] The Mac's client of the service, the Subscription page and its
   buttons.
+- [x] The receipts read from Stripe, a plan change with Stripe's default
+  proration, cancelling at the end of the paid period without a Stripe
+  page, the next payment's amount from Stripe's invoice preview, and the
+  end of the paid period while a payment is due. The details are in the
+  [ADR's addendum](../adr/0023-the-subscription-service.md#addendum-managing-the-subscription-from-the-app).
 - [ ] The Stripe sandbox setup and the sandbox checks below.
 
 ## Owner decisions and sandbox acceptance
@@ -167,3 +172,36 @@ configuration and reachability checks against the separate live environment
 before turning it on.
 [PRD acceptance criteria](../PRD.md#acceptance-criteria-for-subscription),
 [Stripe sandbox testing](https://docs.stripe.com/billing/testing).
+
+## What the Mac does
+
+The Mac app's side of FR-007 to FR-020 is built against the service's
+routes. It reaches them only in the public build, which holds the hosted
+session; other builds show no subscription and say subscriptions are not
+available.
+
+- [x] A client of the service at the account host with the native session
+  bearer: the state read with the payment method summary of FR-016, kept
+  in `subscription.json`; Checkout, Cancel and the portal; each refusal
+  told apart (401, 409, the service's own 502 and 503, a proxy's 5xx).
+  Stripe's page URLs go to the browser and into no log.
+- [x] The plans, the Subscribe sheet, Checkout in the default browser, the
+  waiting sheet with Open checkout again and Cancel, and "You're on
+  [plan]" once the payment goes through. The app reads the subscription
+  every three seconds while waiting and each time it comes to the front.
+- [x] The Subscription page: the plan and price, the next payment with
+  the amount Stripe will charge (the plan's price when the service cannot
+  report it), what the plan includes, the payment method, a failed
+  payment's banner and deadline, and Cancel subscription with its end
+  date, also while a payment is due.
+- [x] Update opens the customer portal at its payment method flow. The
+  account menu's Subscription entry and the Needs you item's two buttons
+  open the page and Stripe's payment page.
+- [x] Receipts listed in the app, newest first, each with its date, amount,
+  plan, Paid and View, which opens Stripe's invoice page (FR-012, FR-013).
+  When they cannot be read, View receipts opens the portal's own list.
+- [x] A plan change applied from the plan the owner chose (FR-014), with
+  no Stripe page.
+- [x] Cancel at the end of the period from the app's own question (FR-015),
+  with no Stripe page.
+- [ ] Checked by a person in the running app, and the sandbox checks below.

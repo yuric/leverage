@@ -6,9 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project will follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 once it makes its first release.
 
+Entries for the next release wait in [changelog.d/](changelog.d/README.md),
+one file per pull request, until `scripts/changelog.py --release` folds them
+in here; `python3 -I scripts/changelog.py --render` shows the section they
+make.
+
 ## [Unreleased]
 
 ### Added
+
+- The Subscription page, opened from the account menu: with no
+  subscription it offers Pro, Starter and Plus and opens Stripe Checkout
+  in the browser, waits there with Open checkout again and Cancel, and
+  says "You're on [plan]" by itself once the payment goes through. With a
+  subscription it shows the plan, the next payment, the payment method
+  and a failed payment's deadline, and opens Stripe's pages for Update,
+  receipts, Change plan and Cancel subscription. The Needs you item's
+  Update payment method and Open Subscription now work. The app reaches
+  the subscription service with the hosted sign-in and never sees a card.
+
+- The database now refuses a second login of a provider that allows one
+  login per workspace (Gemini and Grok), as the provider's descriptor
+  says. Upgrading stops, naming the logins to remove, if a workspace
+  already holds two.
 
 - The hosted account service has a subscription service for Stripe
   sandbox billing: Checkout for the Starter, Plus and Pro plans, Stripe's
@@ -33,6 +53,13 @@ once it makes its first release.
   into a new private folder on your Mac, as a readable Markdown file and a
   versioned JSON file. It holds no passwords, tokens, sign-ins or deleted
   content, and the app says how to store it safely (FR-085).
+
+- Deleting your Leverage account is refused while Stripe still charges its
+  subscription, on the web and on the Mac, with a message to cancel the
+  subscription first. A subscription already set to end does not stop the
+  deletion, and the rest of its paid period is lost. Leverage then closes
+  any open Stripe checkout and deletes its billing records with the account;
+  Stripe keeps its own record of your payments.
 
 - The Mac download uses one permanent URL across the website, GitHub README and app. Beta releases are verified on CAIO before promotion.
 
@@ -293,6 +320,10 @@ once it makes its first release.
   providers' tools (`docs/adr/0001-rails-api-postgresql-and-a-mac-client.md`).
 
 ### Changed
+
+- Only Grok Build's search folders and `PATH` hold `~/.grok/bin` now.
+  Claude Code, Codex and Antigravity are no longer looked for there and
+  no longer see it on their `PATH`.
 
 - An agent that adds a task no longer takes that task's checks at "before
   a task is ready", whatever its role, also after the owner completes the

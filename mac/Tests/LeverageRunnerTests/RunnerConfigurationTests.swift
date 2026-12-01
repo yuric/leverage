@@ -139,14 +139,15 @@ struct RunnerConfigurationTests {
         #expect(refusal { $0["LEVERAGE_SETTINGS_DIR"] = missing } == .accountFolderMissing(missing))
     }
 
-    // The harness descriptors (api/contract/harnesses/, ADR 0022) state the
-    // review rule as a harness fact; until the runner reads it, the two agree.
-    @Test("a provider reviews exactly when its harness descriptor can review (FR-063)")
-    func reviewsMatchesTheHarnessDescriptor() {
-        for provider in Provider.allCases where provider.kind == .login {
-            let harnesses = LeverageKit.Harness.allCases.filter { $0.descriptor.acceptedLogins.contains(provider) }
-            #expect(harnesses.map(\.descriptor.canReview) == [RunnerConfiguration.reviews(provider)], "\(provider)")
-        }
+    // The review rule is a harness fact (api/contract/harnesses/, ADR 0022),
+    // which the runner reads from the descriptor.
+    @Test("a Reviewer starts exactly on a login whose harness can review (FR-063)",
+          arguments: ["claude", "codex", "gemini", "grok"])
+    func reviewerFollowsTheHarnessDescriptor(provider: String) throws {
+        let login = try #require(Provider(rawValue: provider))
+        let harness = try #require(ProviderTables.generated.harness(for: login))
+        let refused = refusal({ _ in }, base: environment(provider, role: "reviewer"))
+        #expect(refused == (harness.canReview ? nil : .reviewerNotOffered(login)), "\(provider)")
     }
 
     @Test("Gemini and Grok need no account folder", arguments: ["gemini", "grok"])

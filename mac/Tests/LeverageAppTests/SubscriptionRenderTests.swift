@@ -1,0 +1,206 @@
+import AppKit
+import Foundation
+import LeverageKit
+import LeverageTestSupport
+import SwiftUI
+import Testing
+import Vision
+
+@testable import LeverageApp
+
+/// The Subscription page and its sheets draw in each state, in light and
+/// dark, and say what FR-007, FR-008, FR-010, FR-012, FR-014, FR-015 and
+/// FR-017 ask. The page is a native scroll view, which ImageRenderer
+/// omits, so it is drawn in an offscreen hosting view and read back with
+/// text recognition. Clicking through it needs a person.
+@MainActor
+@Suite("Subscription render")
+struct SubscriptionRenderTests {
+    typealias Rig = SubscriptionPageModelTests.Rig
+
+    private func picture(_ view: some View, width: CGFloat, height: CGFloat) throws -> NSBitmapImageRep {
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: view.frame(width: width, height: height))
+        host.frame.size = NSSize(width: width, height: height)
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(width * 2), pixelsHigh: Int(height * 2),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = host.bounds.size
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        return bitmap
+    }
+
+    /// The text a reader sees in the light appearance, after checking that
+    /// the dark appearance draws too.
+    private func text(of view: some View, width: CGFloat = 700, height: CGFloat = 640) throws -> String {
+        let dark = try picture(view.environment(\.colorScheme, .dark), width: width, height: height)
+        #expect(drawsSomething(dark))
+        let light = try picture(view.environment(\.colorScheme, .light).background(.white), width: width, height: height)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLanguages = ["en-US"]
+        try VNImageRequestHandler(cgImage: try #require(light.cgImage)).perform([request])
+        return try #require(request.results).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+    }
+
+    private func drawsSomething(_ bitmap: NSBitmapImageRep) -> Bool {
+        guard let data = bitmap.bitmapData else { return false }
+        let pixel = max(1, bitmap.bitsPerPixel / 8)
+        for row in 0..<bitmap.pixelsHigh {
+            let line = data + row * bitmap.bytesPerRow
+            for column in 0..<bitmap.pixelsWide {
+                let at = line + column * pixel
+                for byte in 0..<pixel where at[byte] != data[byte] { return true }
+            }
+        }
+        return false
+    }
+
+    /// Whether every phrase shows, ignoring case and runs of spaces, which
+    /// text recognition reads loosely.
+    private func shows(_ text: String, _ phrases: [String]) -> Bool {
+        let seen = text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let missing = phrases.filter { !seen.contains($0.lowercased()) }
+        if !missing.isEmpty { Issue.record("not seen: \(missing) in \(text)") }
+        return missing.isEmpty
+    }
+
+    @Test("with no subscription the page shows the three plans in order, with a Choose button each (FR-007)")
+    func plans() throws {
+        let rig = Rig()
+        let text = try text(of: SubscriptionContent(model: rig.page, email: nil))
+        #expect(shows(text, ["Choose a subscription", "Pro", "$100", "Starter", "$7", "Plus", "$20",
+                             "Choose Pro", "Choose Starter", "Choose Plus", "Apple Pay, Link or a card"]))
+        let pro = try #require(text.range(of: "Choose Pro"))
+        let starter = try #require(text.range(of: "Choose Starter"))
+        let plus = try #require(text.range(of: "Choose Plus"))
+        #expect(pro.lowerBound < starter.lowerBound && starter.lowerBound < plus.lowerBound)
+    }
+
+    @Test("an active subscription shows the plan, next payment, payment method, receipts and Cancel (FR-012)")
+    func active() throws {
+        let rig = Rig(stored: SubscriptionSnapshot(
+            .active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews),
+            paymentMethod: SubscriptionPageModelTests.visa))
+        let text = try text(of: SubscriptionContent(model: rig.page, email: nil), height: 720)
+        #expect(shows(text, ["Your subscription", "Active", "Plus, $20 a month", "Change plan",
+                             "$20.00 on February 15, 2027", "Visa ending in 4242", "Expires 12/30", "Update",
+                             "Receipts", "Cancel subscription"]))
+    }
+
+    @Test("the receipts list each paid invoice newest first with its date, amount, plan, Paid and View (FR-012)")
+    func receipts() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(
+            .active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews),
+            paymentMethod: SubscriptionPageModelTests.visa,
+            nextPayment: SubscriptionNextPayment(amountCents: 2163, currency: "usd")))
+        rig.service.receiptsAnswer.value = .success(SubscriptionPageModelTests.receipts)
+        await rig.page.loadReceipts()
+        let text = try text(of: SubscriptionContent(model: rig.page, email: nil), height: 900)
+        #expect(shows(text, ["$21.63 on February 15, 2027", "Receipts", "January 15, 2027", "$21.63, Plus",
+                             "December 15, 2026", "$20.00, Plus", "November 15, 2026", "$7.00", "Paid", "View"]))
+        let newest = try #require(text.range(of: "January 15, 2027"))
+        let older = try #require(text.range(of: "December 15, 2026"))
+        #expect(newest.lowerBound < older.lowerBound)
+    }
+
+    @Test("receipts that cannot be read leave View receipts, which opens Stripe's portal")
+    func receiptsFallback() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews)))
+        rig.service.receiptsAnswer.value = .failure(SubscriptionServiceError.unreachable)
+        await rig.page.loadReceipts()
+        let text = try text(of: SubscriptionContent(model: rig.page, email: nil), height: 720)
+        #expect(shows(text, ["Your receipts could not be read", "View receipts"]))
+    }
+
+    @Test("a failed payment shows the banner with the date to update by (FR-017)")
+    func paymentDue() throws {
+        let rig = Rig(stored: SubscriptionSnapshot(
+            .paymentDue(SubscriptionModelTests.declined), paymentMethod: SubscriptionPageModelTests.visa))
+        let text = try text(of: SubscriptionContent(model: rig.page, email: nil), height: 760)
+        #expect(shows(text, ["payment didn't go through", "by January 29, 2027", "everything keeps working",
+                             "Payment due", "Declined on January 15, 2027"]))
+    }
+
+    @Test("a cancelled subscription says when it ends")
+    func cancelled() throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.cancelled(plan: .pro, endsOn: SubscriptionPageModelTests.renews)))
+        let text = try text(of: SubscriptionContent(model: rig.page, email: nil))
+        #expect(shows(text, ["Cancelled", "Pro, $100 a month", "February 15, 2027. No further payment is taken."]))
+        #expect(!text.contains("Cancel subscription"))
+    }
+
+    @Test("the sheets: subscribe, waiting, paid, change plan and cancel (FR-008, FR-010, FR-014, FR-015)")
+    func sheets() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews)))
+        let sheet = SubscriptionSheet(model: rig.page, email: ShellFixtures.madeUpEmail)
+
+        rig.page.choose(.pro)
+        #expect(shows(try text(of: sheet, width: 460, height: 460), [
+            "Subscribe to Pro", "$100 a month, starting today", "Apple Pay", "In Safari, with Touch ID or your iPhone",
+            "Link", "Credit or debit card", "Leverage never sees your card", "Cancel", "Continue to checkout",
+        ]))
+
+        await rig.page.continueToCheckout()
+        #expect(shows(try text(of: sheet, width: 460, height: 220), [
+            "Finish paying in your browser", "Open checkout again", "Cancel",
+        ]))
+
+        rig.page.noteSubscription()
+        #expect(rig.page.sheet == .subscribed(.plus))
+        #expect(shows(try text(of: sheet, width: 460, height: 220), [
+            "Subscribed", "You're on Plus", "February 15, 2027", "Done",
+        ]))
+        rig.page.dismiss()
+
+        rig.page.showChangePlan()
+        let changePlan = try text(of: sheet, width: 660, height: 420)
+        #expect(shows(changePlan, [
+            "Change plan", "Your plan", "Choose Pro", "Choose Starter", "added to or taken off your next payment",
+        ]))
+        #expect(!changePlan.contains("browser"))
+        rig.page.dismiss()
+
+        rig.page.askToCancel()
+        #expect(shows(try text(of: sheet, width: 460, height: 320), [
+            "Cancel subscription?", "ends on February 15, 2027", "No further payment is taken",
+            "Keep subscription", "Cancel subscription",
+        ]))
+        rig.page.dismiss()
+
+        let due = SubscriptionPaymentDue(
+            plan: .plus, amountCents: 2000, declinedOn: SubscriptionModelTests.day("2027-01-15"),
+            payBy: SubscriptionModelTests.day("2027-01-29"), periodEndsOn: SubscriptionPageModelTests.renews)
+        let dueRig = Rig(stored: SubscriptionSnapshot(.paymentDue(due)))
+        dueRig.page.askToCancel()
+        let dueSheet = try text(of: SubscriptionSheet(model: dueRig.page, email: nil), width: 460, height: 320)
+        #expect(shows(dueSheet, ["ends on February 15, 2027"]))
+        #expect(!dueSheet.contains("Stripe opens"))
+    }
+
+    @Test("a failure shows on the page with Try again")
+    func failure() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews)))
+        rig.service.portalAnswer.value = { _ in throw SubscriptionServiceError.stripeFailed }
+        await rig.page.viewReceipts()
+        let text = try text(of: SubscriptionContent(model: rig.page, email: nil), height: 720)
+        #expect(shows(text, ["Stripe could not be reached", "Try again"]))
+    }
+
+    @Test("the page draws inside the signed-in shell, and the row is marked while it is open")
+    func inShell() async throws {
+        let rig = ShellRig()
+        rig.scriptSignIn(ownerExists: true)
+        rig.runtime.fakeSessions.token.value = "stored-made-up-token"
+        let app = rig.makeModel()
+        await app.start()
+        let context = try #require(app.screens)
+        context.navigator.show(.subscription)
+        let text = try text(of: SubscriptionView().environment(context))
+        #expect(shows(text, ["Choose a subscription"]))
+        #expect(try picture(
+            AccountMenu(context: context, settingsAreOpen: false, signOut: {}), width: 188, height: 52)
+            .bitmapData != nil)
+    }
+}

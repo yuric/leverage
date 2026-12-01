@@ -34,7 +34,10 @@
       "reads_from_terminal": "unknown"
     },
     "installer": null,
-    "environment": []
+    "environment": [],
+    "extra_search_folders": [
+      ".grok/bin"
+    ]
   },
   "sources": {
     "display_name": {
@@ -42,32 +45,32 @@
       "evidence": "PRD"
     },
     "runtime": {
-      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:198-293",
+      "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/ToolDriver.swift#L104-L211",
       "evidence": "PRD",
       "note": "ProcessToolDriver starts the tool as a child process (PRD, Clients)."
     },
     "accepts.logins": {
-      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:134",
+      "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/docs/PRD.md?plain=1#L693",
       "evidence": "PRD",
-      "note": "ProviderShapes gives this login's credential this tool (PRD, Two kinds)."
+      "note": "Its translation runs this login's tool (PRD, Two kinds)."
     },
     "accepts.api_token_wire_families": {
-      "source": "mac/Sources/LeverageRunner/RunnerConfiguration.swift:103-106",
+      "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/docs/PRD.md?plain=1#L1400",
       "evidence": "PRD",
       "note": "No token carries out work (PRD, Open decisions)."
     },
     "can_review": {
-      "source": "mac/Sources/LeverageRunner/RunnerConfiguration.swift:226-232",
+      "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/Harnesses/Grok/GrokTranslation.swift#L38",
       "evidence": "unverified",
       "note": "Its plan mode has never run: Grok was not signed in on the Mac that took the facts."
     },
     "can_act": {
-      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:6-12",
+      "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/ToolDriver.swift#L4-L12",
       "evidence": "unverified",
       "note": "Nothing gates it today: every login's tool is given builds and approved actions."
     },
     "can_run_commands": {
-      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:6-12",
+      "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/ToolDriver.swift#L4-L12",
       "evidence": "unverified",
       "note": "Nothing gates it today: every login's tool is given builds, whose briefing asks for checks to be run."
     },
@@ -102,6 +105,11 @@
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L357-L358",
       "evidence": "unverified",
       "note": "Grok was not signed in on the Mac that took the facts, so no prompt has run."
+    },
+    "tool.extra_search_folders": {
+      "source": "https://github.com/yuric/leverage/blob/ec368451d29ecf58e058f43ee6957f886cd28a1b/mac/Sources/LeverageKit/ProviderCatalog.swift#L263-L271",
+      "evidence": "unverified",
+      "note": "Grok Build alone is looked for there; whether its installer uses it is unverified. Before ADR 0022 step 7 every tool's search path and PATH held it."
     }
   }
 }

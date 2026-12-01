@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import LeverageKit
 import Observation
@@ -8,6 +9,8 @@ import Observation
 final class Navigator {
     enum Place: Equatable, Sendable {
         case board, needsYou, decided, activity, agents, credentials, handoff, imaginarium, rules, projects
+        /// Leverage's own subscription, opened from the account menu (FR-002).
+        case subscription
     }
 
     private(set) var place: Place = .board
@@ -110,6 +113,9 @@ final class ScreenContext {
     /// Leverage's own subscription on this Mac: the account row's second
     /// line and the Subscription item of Needs you (FR-001, FR-017, FR-023).
     let subscription: SubscriptionModel
+    /// The Subscription page and its sheets, kept while the window is, so a
+    /// Checkout in the browser is still waited for on another tab (FR-010).
+    let subscriptionPage: SubscriptionPageModel
     private(set) var paneProjects: [Project] = []
     private(set) var ownerEmail: String?
     @ObservationIgnored private var isReadingOwnerIdentity = false
@@ -117,7 +123,7 @@ final class ScreenContext {
 
     init(
         owner: any OwnerAPI, feed: EventFeed, health: HealthLineModel, navigator: Navigator = Navigator(),
-        runtime: any AppRuntime
+        runtime: any AppRuntime, openURL: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
     ) {
         self.owner = owner
         self.feed = feed
@@ -131,10 +137,19 @@ final class ScreenContext {
             api: owner, store: runtime.setupProgress, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) })
         self.subscription = SubscriptionModel(
             store: runtime.subscriptionStore, service: runtime.subscriptionService, notifier: runtime.notifier)
+        self.subscriptionPage = SubscriptionPageModel(
+            subscription: subscription, service: runtime.subscriptionService, openURL: openURL)
     }
 
     /// The Needs you tab's count: the server's open items and the app's own.
     var needsYouCount: Int { inbox.openCount + subscription.needsYouRows.count }
+
+    /// The Subscription item's Update payment method (FR-018): opens Stripe's
+    /// page for the payment method. When it cannot, the Subscription page
+    /// opens and says why.
+    func updateSubscriptionPaymentMethod() async {
+        if await !subscriptionPage.updatePaymentMethod() { navigator.show(.subscription) }
+    }
 
     /// Loads the email for this session without delaying the workspace.
     /// Opening the account menu can retry a failed read.

@@ -25,29 +25,58 @@ this file's [Tracker](#tracker) is the record in the repository.
 Ticked when the task's pull request is merged.
 
 - [x] H0 Merge PR #56 ([#56](https://github.com/yuric/leverage/pull/56))
-- [x] H0b Delete the seven stale remote branches (each tip matched its
-  merged pull request)
-- [ ] H1 Bring IMPLEMENTATION.md up to date
+- [x] H0b Delete the seven stale remote branches (each tip matched its merged
+  pull request)
+- [x] H1 Bring IMPLEMENTATION.md up to date
   ([#60](https://github.com/yuric/leverage/pull/60))
-- [ ] A1 Provider and harness descriptors and the guide
-- [ ] A2 `Leverage::Providers` in Rails
-- [ ] A3 `single_login` column
-- [ ] A4 Mac app and helper read the tables
-- [ ] A5 Provider lints and the Credentials table check
-- [ ] A6 Grok search folder
-- [ ] A7 Runner split
-- [ ] A8 Harness translations
+- [x] H2 This plan and tracker
+  ([#61](https://github.com/yuric/leverage/pull/61))
+- [x] H3 Fix the change_seat random-walk failure
+  ([#81](https://github.com/yuric/leverage/pull/81))
+- [ ] H4 Make the walk determinism test reproducible and fix it
+- [x] H5 Changelog fragments in changelog.d/
+  ([#84](https://github.com/yuric/leverage/pull/84))
+- [x] A1 Provider and harness descriptors and the guide
+  ([#65](https://github.com/yuric/leverage/pull/65))
+- [x] A2 `Leverage::Providers` in Rails
+  ([#71](https://github.com/yuric/leverage/pull/71))
+- [x] A3 `single_login` column
+  ([#75](https://github.com/yuric/leverage/pull/75))
+- [x] A4 Mac app and helper read the tables
+  ([#70](https://github.com/yuric/leverage/pull/70))
+- [x] A5 Provider lints and the Credentials table check
+  ([#74](https://github.com/yuric/leverage/pull/74))
+- [x] A6 Grok search folder ([#79](https://github.com/yuric/leverage/pull/79))
+- [x] A7 Runner split ([#72](https://github.com/yuric/leverage/pull/72))
+- [x] A8 Harness translations
+  ([#80](https://github.com/yuric/leverage/pull/80))
 - [ ] A9 `ProviderHTTP` executor
-- [ ] B1 Export workspace
-- [ ] B2 Account deletion
-- [ ] B3 Privacy and Terms pages
-- [ ] C1 Offline-lease clock checks (Codex)
-- [ ] C2 Bundle check for development sign-in routes
-- [ ] C3 Release-withdrawal drill
-- [ ] D1 ADR 0023, the subscription service
-- [ ] D2 Local subscription state and the plan line
-- [ ] D3 Subscription service, Stripe sandbox
+  ([#83](https://github.com/yuric/leverage/pull/83))
+- [ ] A10 Pinned descriptor sources and the provider-name lint
+  ([#85](https://github.com/yuric/leverage/pull/85))
+- [x] B1 Export workspace (FR-085)
+  ([#64](https://github.com/yuric/leverage/pull/64))
+- [x] B2 Account deletion (FR-086)
+  ([#67](https://github.com/yuric/leverage/pull/67))
+- [ ] B3 Privacy and Terms pages (drafts with owner placeholders)
+  ([#73](https://github.com/yuric/leverage/pull/73))
+- [x] C1 Offline-lease clock checks
+  ([#63](https://github.com/yuric/leverage/pull/63))
+- [x] C2 Bundle check for development sign-in routes
+  ([#76](https://github.com/yuric/leverage/pull/76))
+- [x] C3 Release-withdrawal drill
+  ([#77](https://github.com/yuric/leverage/pull/77))
+- [x] D1 ADR 0023, the subscription service
+  ([#62](https://github.com/yuric/leverage/pull/62))
+- [x] D2 Local subscription state and the plan line
+  ([#66](https://github.com/yuric/leverage/pull/66))
+- [x] D3 Subscription service, Stripe sandbox
+  ([#68](https://github.com/yuric/leverage/pull/68))
+- [x] D3b Account deletion while Stripe still bills
+  ([#82](https://github.com/yuric/leverage/pull/82))
 - [ ] D4 Mac subscription screens
+  ([#78](https://github.com/yuric/leverage/pull/78))
+- [ ] D5 Subscription service gaps D4 found
 
 ## The prompt
 
@@ -282,6 +311,15 @@ is one of: manual step, bottleneck, bug, missing rule, doc gap, tool limit.
 | I-4 | before go | all | missing rule | An agent's Add task has no dependency between tasks; a created task is Ready at once. | Waves. | A "waits for" link between tasks. | open |
 | I-5 | before go | all | missing rule | An agent's Add task cannot carry outward actions, so push, pull request and merge happen outside Leverage. | The orchestrator lands each task. | Let an owner-allowed seat add tasks with outward actions that still need approval. | open |
 | I-6 | before go | upgrade | doc gap | DEPLOY.md says the steps of an upgrade are TBD. | Logged as manual steps when the upgrade runs. | Write the upgrade procedure. | open |
+| I-7 | run | all | bottleneck | Every PR added to CHANGELOG.md Unreleased, so each merge put the other open PRs in conflict and restarted their ~35-minute CI. | Merged main into each by hand, then with a helper script. | Changelog fragments in `changelog.d/` (#84). | fixed |
+| I-8 | run | C1, C2, B3, A5 | tool limit | Codex's `workspace-write` sandbox cannot write `.git`, run Docker or open local sockets, even in a standalone clone. | The orchestrator or a subagent verified, committed and opened each PR. | Give the runner a documented way for a sandboxed tool to commit, or keep Codex to drafts. | open |
+| I-9 | run | C2, B3, A5 | manual step | `codex exec` started in the background waited for standard input and did nothing for 30 to 60 minutes. | Restarted with `< /dev/null`. | Always close standard input when starting a tool headless. | fixed in practice |
+| I-10 | run | A3, #67, #68 | bug | Two open PRs added a migration with the same version; with both merged the account service would not start. | Renumbered one before merge. | A CI check that migration versions are unique across open PRs, or versions from a timestamp. | open |
+| I-11 | run | A1, A3, A4 | doc gap | Descriptor sources cited live line numbers that went stale as code moved. | Pinned to permalinks (#85). | Generator refuses unpinned sources (#85). | fixed |
+| I-12 | run | #80, #78 | bug | Random walks found two engine faults on main: a no-op `change_seat` opened a Needs you item (#81), and two walks with the same seed differed. | #81; H4 for the second. | Print the seed in every walk failure. | in progress |
+| I-13 | run | #83 | bottleneck | A PR built on another PR's branch conflicted in 13 files after the base PR was squash-merged. | Merged main, taking a clean replay of its own commits. | Build dependent work only after the base merges, or stack with a tool that rebases. | open |
+| I-14 | run | all | ops | Agents left compose projects running and Docker ran out of network address pools. | Stopped finished projects and removed empty networks. | Every agent runs `docker compose down -v` when it finishes. | open |
+| I-15 | run | #68 | mistake | The orchestrator committed CHANGELOG conflict markers when the merge helper stopped on other files. | Fixed; the helper now always resolves CHANGELOG and refuses to push with markers. | Same. | fixed |
 
 ## Manual steps
 
@@ -290,6 +328,10 @@ need. The run is a success when a rerun's table is empty.
 
 | # | Step | Who | Why it was needed | Removed by |
 | --- | --- | --- | --- | --- |
+| M-1 | Verify, commit and open a PR for each Codex task | orchestrator | Codex's sandbox cannot commit or run Docker (I-8) | open |
+| M-2 | Merge main into open PRs after each merge | orchestrator | CHANGELOG conflicts (I-7) | #84 |
+| M-3 | Re-run a flaky CI job | orchestrator | Walk nondeterminism (I-12) | H4 |
+| M-4 | Renumber a duplicate migration | orchestrator | I-10 | open |
 
 ## The audit
 

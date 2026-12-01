@@ -11,11 +11,11 @@ enum ToolPurpose: String, Sendable, CaseIterable {
     case review
 }
 
-/// The text a tool answered and the tokens its output gives (0 where it
+/// The text a tool answered and the usage its output gives (none where it
 /// gives none, CL-11).
 struct ToolAnswer: Equatable, Sendable {
     let text: String
-    let tokens: Int
+    let usage: RunUsage
 }
 
 /// How a tool run failed. A failure is a release (CL-22) unless
@@ -43,13 +43,15 @@ enum ToolFailure: Error, Equatable, Sendable, CustomStringConvertible {
     }
 }
 
-/// How one tool run ended: the answer, or the failure with the run's record
-/// when the tool ran at all. The record goes to `Interruption` and to
-/// nobody else (plan §2.2): it is never logged, kept or sent.
+/// How one tool run ended: the answer, or the failure with the run's
+/// evidence when the tool ran at all: a command-line tool's record, or a
+/// failed provider request's (ADR 0022). The evidence goes to
+/// `Interruption` and to nobody else (plan §2.2): it is never logged, kept
+/// or sent.
 enum ToolRun: Equatable, Sendable {
     case answered(ToolAnswer)
-    /// The record is nil when the tool did not start.
-    case failed(ToolFailure, ToolRunRecord?)
+    /// The evidence is nil when the tool did not start.
+    case failed(ToolFailure, RunEvidence?)
 }
 
 /// One tool run: the prompt, the folder, what it is for, and the limits a
@@ -101,117 +103,23 @@ extension ToolDriver {
     }
 }
 
-/// What one run of a provider's tool is given.
-struct ShapeInput: Sendable {
-    let prompt: String
-    let folder: String
-    let purpose: ToolPurpose
-    /// Nil for the probe's check, which runs on the tool's defaults.
-    let model: String?
-    let effort: String?
-    /// Where the tool writes its last message, for a tool that does.
-    let outputFile: String?
-    let timeoutSeconds: Int
-}
-
-/// One provider's arguments and output (PV-2). The four live in
-/// ClaudeDriver.swift, CodexDriver.swift, AntigravityDriver.swift and
-/// GrokDriver.swift.
-protocol ProviderShape: Sendable {
-    /// Whether the tool writes its answer to a file whose path it is given.
-    var usesOutputFile: Bool { get }
-    func arguments(_ input: ShapeInput) -> [String]
-    /// The answer, from a run that exited 0 by itself.
-    func read(standardOutput: Data, outputFile: Data?) throws -> ToolAnswer
-}
-
-enum ProviderShapes {
-    static func shape(for provider: Provider) -> (any ProviderShape)? {
-        switch provider {
-        case .claude: ClaudeDriver()
-        case .codex: CodexDriver()
-        case .gemini: AntigravityDriver()
-        case .grok: GrokDriver()
-        default: nil
-        }
-    }
-
-    /// The model and effort flags, each only when set.
-    static func flags(model: (String, String?), effort: (String, String?)?) -> [String] {
-        var flags: [String] = []
-        if let value = model.1 { flags += [model.0, value] }
-        if let effort, let value = effort.1 { flags += [effort.0, value] }
-        return flags
-    }
-
-    /// A JSON object, or nil.
-    static func object(_ data: Data) -> [String: Any]? {
-        (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-    }
-
-    /// The largest usage figure read: the bound `JSONValue.intValue` uses,
-    /// under which every whole number is exact as a Double.
-    static let largestCount = 9_000_000_000_000_000
-
-    /// The whole-number value of a JSON field, or 0. A tool's output is
-    /// untrusted, so a figure that is negative, not whole, not finite or
-    /// past `largestCount` is no count and reads as 0; converting it would
-    /// end the runner on a number such as `1e30`. Each form is asked for,
-    /// since JSONSerialization on Linux may not hand back an NSNumber.
-    static func count(_ value: Any?) -> Int {
-        let number: Double
-        switch value {
-        case let whole as Int: return (0...largestCount).contains(whole) ? whole : 0
-        case let double as Double: number = double
-        case let other as NSNumber: number = other.doubleValue
-        default: return 0
-        }
-        guard number.isFinite, number >= 0, number <= Double(largestCount), number.rounded() == number
-        else { return 0 }
-        return Int(number)
-    }
-
-    /// The sum, or the largest whole number when it would pass it: a sum of
-    /// counts never ends the runner.
-    static func sum(_ first: Int, _ second: Int) -> Int {
-        let (sum, overflow) = first.addingReportingOverflow(second)
-        guard overflow else { return sum }
-        return first < 0 ? Int.min : Int.max
-    }
-
-    /// A usage object's input and output tokens together.
-    static func tokens(_ usage: Any?) -> Int {
-        let usage = usage as? [String: Any]
-        return sum(count(usage?["input_tokens"]), count(usage?["output_tokens"]))
-    }
-
-    /// The Boolean value of a JSON field, or nil.
-    static func flag(_ value: Any?) -> Bool? {
-        switch value {
-        case let flag as Bool: flag
-        case let number as NSNumber: number.boolValue
-        default: nil
-        }
-    }
-}
-
-/// Runs a provider's tool as a child process: the allow-listed
+/// Runs a harness's tool as a child process: the allow-listed
 /// environment, standard input closed, the work folder as its folder, the
 /// time limit, and the whole process group ended on a stop (CL-10, CL-23).
+/// What the tool is given and how its answer is read is the harness's
+/// translation.
 struct ProcessToolDriver: ToolDriver {
     /// The run's neutral part: the model, effort and time limit it passes.
     let run: RunConfiguration
     /// The command-line tool it starts.
     let tool: ToolSettings
-    let shape: any ProviderShape
+    /// The run's harness's translation (FR-068).
+    let translation: any HarnessTranslation
 
-    init(run: RunConfiguration, tool: ToolSettings) throws {
-        guard let shape = ProviderShapes.shape(for: run.provider) else {
-            throw RunnerConfigurationError.unsupportedProvider(run.provider.rawValue)
-        }
+    init(run: RunConfiguration, tool: ToolSettings) {
         self.run = run
         self.tool = tool
-        self.shape = shape
+        translation = HarnessTranslations.translation(for: run.harness)
     }
 
     /// The most bytes of prompt a tool run is started with, whatever it is
@@ -239,7 +147,7 @@ struct ProcessToolDriver: ToolDriver {
         // Codex writes its last message to a file of its own, kept outside the
         // work folder and removed after the run.
         var scratch: URL?
-        if shape.usesOutputFile {
+        if translation.usesOutputFile {
             let base = run.parentEnvironment[EnvironmentKeys.tmpdir].map { URL(fileURLWithPath: $0) }
                 ?? FileManager.default.temporaryDirectory
             let made = base.appendingPathComponent("leverage-run-\(UUID().uuidString.lowercased())")
@@ -263,7 +171,7 @@ struct ProcessToolDriver: ToolDriver {
             return .failed(.couldNotStart(Self.reason(error)), nil)
         }
         if Task.isCancelled || result.endedBy == .stop { throw CancellationError() }
-        let record = ToolRunRecord(result)
+        let record = RunEvidence.process(ToolRunRecord(result))
         if result.endedBy == .timeLimit { return .failed(.timedOut, record) }
         switch result.termination {
         case .signaled(let signal): return .failed(.signaled(signal), record)
@@ -272,26 +180,26 @@ struct ProcessToolDriver: ToolDriver {
         }
         let written = outputFile.flatMap { try? Data(contentsOf: $0) }
         do {
-            return .answered(try shape.read(standardOutput: result.standardOutput, outputFile: written))
+            return .answered(try translation.read(standardOutput: result.standardOutput, outputFile: written))
         } catch let failure as ToolFailure {
             return .failed(failure, record)
         }
     }
 
     /// The tool's process for `request`: its program, its arguments from
-    /// the harness's shape, its whole environment, the work folder, and the
-    /// time limit. `outputFile` is where a tool that writes its answer to a
-    /// file is told to write it.
+    /// the harness's translation, its whole environment, the work folder,
+    /// and the time limit. `outputFile` is where a tool that writes its
+    /// answer to a file is told to write it.
     func subprocess(for request: ToolRunRequest, outputFile: URL?) -> SubprocessRequest {
         let seat = request.seatModel
         // A caller's limit (a job's, RD-34) only ever shortens the run.
         let seconds = max(1, min(request.timeLimitSeconds ?? run.timeoutSeconds, run.timeoutSeconds))
-        let input = ShapeInput(
+        let input = TranslationInput(
             prompt: request.prompt, folder: request.folder.path, purpose: request.purpose,
             model: seat ? run.model : nil, effort: seat ? run.effort : nil,
             outputFile: outputFile?.path, timeoutSeconds: seconds)
         return SubprocessRequest(
-            executable: tool.toolPath, arguments: shape.arguments(input), environment: tool.toolEnvironment,
+            executable: tool.toolPath, arguments: translation.arguments(input), environment: tool.toolEnvironment,
             workingDirectory: request.folder.path, timeLimit: .seconds(seconds))
     }
 
@@ -310,7 +218,7 @@ struct ProcessToolDriver: ToolDriver {
 enum RunDrivers {
     static func driver(for run: RunConfiguration) throws -> any ToolDriver {
         switch run.runtime {
-        case .cliTool(let tool): try ProcessToolDriver(run: run, tool: tool)
+        case .cliTool(let tool): ProcessToolDriver(run: run, tool: tool)
         }
     }
 }

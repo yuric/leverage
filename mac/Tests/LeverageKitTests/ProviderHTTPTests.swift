@@ -2,12 +2,13 @@ import Foundation
 import LeverageKit
 import LeverageTestSupport
 import Testing
-@testable import LeverageHelper
 
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
 
+/// Moved from the helper's tests with `ProviderHTTP` (ADR 0022 step 10,
+/// FR-079): the same cases, against the executor in LeverageKit.
 @Suite("Provider HTTP", .serialized)
 struct ProviderHTTPTests {
     private static let token = "pretend-LVRG-TOKEN-a1b2c3d4e5f6-unit-test"
@@ -340,4 +341,16 @@ private final class TestProviderProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() { Self.lock.withLock { Self.ended = true } }
+}
+
+/// Waits until `condition` holds, looking every 20 ms, for at most
+/// `seconds` times the run's patience; true when it held. The helper's
+/// tests' own, which these tests used before they moved.
+private func eventually(within seconds: Double = 45, _ condition: () throws -> Bool) async rethrows -> Bool {
+    let deadline = Date().addingTimeInterval(Patience.seconds(seconds))
+    while Date() < deadline {
+        if try condition() { return true }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return try condition()
 }

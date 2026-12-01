@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Check provider and harness IDs throughout the JSON contract."""
+"""Check provider and harness IDs throughout the JSON contract, and that no
+Ruby under api/lib/ or api/app/ outside Leverage::Providers names a provider
+and no Swift under mac/Sources/ outside the allowed paths compares with a
+provider or harness case or keeps oneForTheMac (PRD FR-060, FR-062)."""
 
 import argparse
 import json
@@ -164,16 +167,157 @@ def check(root):
     return problems
 
 
+# Provider names in code (PRD FR-060, FR-062, and the acceptance criteria
+# of Providers and harnesses). Only api/lib/, api/app/ and mac/Sources/ are
+# read: tests, fixtures and stand-ins (api/test/, mac/Tests/), the
+# migrations (api/db/) and the contract itself name providers on purpose.
+RUBY_FOLDERS = ("api/lib", "api/app")
+SWIFT_FOLDERS = ("mac/Sources",)
+
+# A Ruby file that may name a provider, and why.
+RUBY_ALLOWED = {
+    "api/lib/leverage/providers.rb":
+        "Leverage::Providers, the one place the server reads provider facts from (FR-060)",
+}
+
+# A Swift path (a file, or a folder ending in /) that may compare with a
+# provider or harness case, the kinds of naming it may use, and why.
+COMPARISON, SWITCH_CASE, ONE_FOR_THE_MAC = "comparison", "case pattern", "oneForTheMac"
+SWIFT_ALLOWED = {
+    "mac/Sources/LeverageKit/Generated/": (
+        {COMPARISON, SWITCH_CASE},
+        "generated from the contract by scripts/generate_swift_contract.py"),
+    "mac/Sources/LeverageKit/ProviderTables.swift": (
+        {COMPARISON, SWITCH_CASE},
+        "the one reader of the generated descriptors, which the Mac asks every fact (FR-062)"),
+    "mac/Sources/LeverageKit/ProviderCatalog.swift": (
+        {SWITCH_CASE},
+        "loginUsage(for:): each harness's login usage source, data the descriptors do not carry yet, "
+        "in an exhaustive switch with no default"),
+    "mac/Sources/LeverageRunner/Harnesses/": (
+        {COMPARISON, SWITCH_CASE},
+        "the harness translations and their one exhaustive switch over Harness (FR-068)"),
+    "mac/Sources/LeverageHelper/Readers/": (
+        {COMPARISON, SWITCH_CASE},
+        "the helper's login usage readers, one per harness's tool (ADR 0022 proposal, Lints)"),
+}
+
+
+def lower_camel(name):
+    head, *rest = name.split("_")
+    return head + "".join(part[:1].upper() + part[1:] for part in rest)
+
+
+def code_names(documents):
+    """The registry's provider names and the harness files' names."""
+    registry = documents.get(Path("registry.json"))
+    entries = registry.get("credential_providers", []) if isinstance(registry, dict) else []
+    providers = sorted({entry["provider"] for entry in entries
+                        if isinstance(entry, dict) and isinstance(entry.get("provider"), str)})
+    harnesses = sorted({document["harness"] for path, document in documents.items()
+                        if path.parts[0] == "harnesses" and isinstance(document, dict)
+                        and isinstance(document.get("harness"), str)})
+    return providers, harnesses
+
+
+def ruby_pattern(names):
+    """A provider name as a whole string or symbol literal: "gemini", 'grok',
+    :codex, or a word of %w[...]. A comment line is prose and is not read."""
+    names = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+    return re.compile(rf"([\"'])({names})\1|(?<![\w:]):({names})\b|%[wi][\[(].*\b({names})\b")
+
+
+def swift_patterns(cases):
+    cases = "|".join(re.escape(case) for case in sorted(cases, key=len, reverse=True))
+    member = rf"(?:\b(?:Provider|Harness)|(?<![\w)\]?!]))\.({cases})\b"
+    comparison = re.compile(rf"(?:==|!=)\s*(?:(?:Provider|Harness))?\.({cases})\b|{member}\s*(?:==|!=)")
+    return comparison, re.compile(rf"^\.({cases})$")
+
+
+def code_files(root, folders, suffix):
+    for folder in folders:
+        base = root / folder
+        if base.is_dir():
+            yield from (path for path in sorted(base.rglob(f"*{suffix}")) if path.is_file())
+
+
+def ruby_offences(root, providers):
+    if not providers:
+        return []
+    pattern = ruby_pattern(providers)
+    offences = []
+    for path in code_files(root, RUBY_FOLDERS, ".rb"):
+        relative = path.relative_to(root).as_posix()
+        if relative in RUBY_ALLOWED:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if not line.lstrip().startswith("#") and pattern.search(line):
+                offences.append(f"{relative}:{number}: a provider name outside Leverage::Providers "
+                                f"(FR-060); read the fact from Leverage::Providers: {line.strip()}")
+    return offences
+
+
+def swift_allowed(relative, kind):
+    for allowed, (kinds, _why) in SWIFT_ALLOWED.items():
+        if (relative == allowed or (allowed.endswith("/") and relative.startswith(allowed))) and kind in kinds:
+            return True
+    return False
+
+
+def switch_cases(line, single):
+    """The enum cases a `case` pattern names: `case .a, .b:` or `if case .a = x`."""
+    found = []
+    for match in re.finditer(r"\bcase\s+([^:=]*)", line):
+        for part in match[1].split(","):
+            case = single.match(part.strip())
+            if case:
+                found.append(case[1])
+    return found
+
+
+def swift_offences(root, providers, harnesses):
+    cases = {lower_camel(name) for name in providers + harnesses}
+    if not cases:
+        return []
+    comparison, single = swift_patterns(cases)
+    offences = []
+    for path in code_files(root, SWIFT_FOLDERS, ".swift"):
+        relative = path.relative_to(root).as_posix()
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            stripped = line.lstrip()
+            if stripped.startswith(("//", "/*", "*")):
+                continue
+            kinds = []
+            if "oneForTheMac" in line:
+                kinds.append((ONE_FOR_THE_MAC, "oneForTheMac"))
+            if comparison.search(line):
+                kinds.append((COMPARISON, "a comparison with a provider or harness case"))
+            if switch_cases(line, single):
+                kinds.append((SWITCH_CASE, "a case pattern on a provider or harness"))
+            for kind, what in kinds:
+                if not swift_allowed(relative, kind):
+                    offences.append(f"{relative}:{number}: {what} outside the allowed paths (FR-062); "
+                                    f"read the fact from ProviderTables: {stripped}")
+    return offences
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--contract", type=Path, default=CONTRACT)
+    parser.add_argument("--root", type=Path, default=CONTRACT.parent.parent,
+                        help="the repository whose api/lib, api/app and mac/Sources are read")
     arguments = parser.parse_args(argv)
     problems = check(arguments.contract)
+    documents = read_contract(arguments.contract, [])
+    providers, harnesses = code_names(documents)
+    problems += ruby_offences(arguments.root, providers)
+    problems += swift_offences(arguments.root, providers, harnesses)
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:
         return 1
-    print("OK: contract provider and harness IDs agree with their declarations.")
+    print("OK: contract provider and harness IDs agree with their declarations, "
+          "and no code outside the allowed paths names a provider.")
     return 0
 
 

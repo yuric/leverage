@@ -43,7 +43,8 @@ the deployment's secret store.
 
 Billing is off until the key, the signing secret and all three Prices are set.
 The account routes keep working, `GET /subscription` answers from stored
-state, and the other subscription calls and the webhook answer 503.
+state without the next payment's amount, and the other subscription calls
+and the webhook answer 503.
 
 Run `bin/rails db:prepare` as a release task before starting the web process.
 The default command starts Puma on port 3000. Run `bin/mail-worker` in a second
@@ -84,7 +85,19 @@ workspace grant in the same transaction. A confirmation email goes to the
 address, which is kept in `account_deletion_notices` only until that email
 is delivered. Wrong passwords use the client's sign-in failure allowance.
 The address can sign up again as a new account with a new UUID, which
-cannot open a workspace bound to the deleted one. Encrypted database backups
+cannot open a workspace bound to the deleted one.
+
+While Stripe would still bill the account's subscription (it has not ended,
+and a payment is due or another period follows), deletion is refused and
+nothing changes; the owner cancels the subscription first. A subscription set
+to end with its current period does not stop deletion, and the rest of that
+paid period is lost. Otherwise deletion also removes the account's billing
+rows (its Stripe Customer binding, its subscription state and any Checkout
+attempt) in the same transaction. An open Checkout Session is expired in
+Stripe first, so a late payment cannot start an unlinked subscription. That
+is deletion's only Stripe call: the Stripe Customer, its payment records and
+receipts stay in Stripe under Stripe's retention, no longer linked to any
+account here. Encrypted database backups
 keep the deleted row until they expire. A restore from a backup taken before
 a deletion brings the account back, so repeat the deletion after any restore.
 
@@ -103,7 +116,12 @@ header only. Errors have a string `error` field.
 | `POST /account_deletion` | Native session bearer; `account_deletion` with `password` and `confirmation` set to `delete` | 204 |
 
 Account deletion answers 401 when the session has ended, 403 with
-`Check your password.` for a wrong password and 422 without the confirmation.
+`Check your password.` for a wrong password, 422 without the confirmation,
+and 409 with `code` set to `subscription_running` while Stripe would still
+bill the account's subscription, or 503 with `code` set to
+`billing_unavailable` and a Retry-After header when an open Checkout Session
+could not be expired in Stripe. Neither changes anything or uses the
+failure allowance. The browser form shows the same refusals.
 
 The `user` object contains `id` (UUID), `email_address` and `email_verified`
 (true). `GET /session` renews an active native session under the
@@ -129,6 +147,9 @@ native session bearer of a verified, enabled account and acts on that account.
 | `POST /subscription/checkout` | `plan`: `starter`, `plus` or `pro` | 201 with `checkout` (`url`, `plan`, `expires_at`) |
 | `DELETE /subscription/checkout` | Native session bearer | 204; the open Checkout Session is expired |
 | `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`) |
+| `GET /subscription/receipts` | Native session bearer | 200 with `receipts` |
+| `POST /subscription/plan` | `plan`: `starter`, `plus` or `pro` | 200 with `subscription`, on the new plan |
+| `POST /subscription/cancel` | Native session bearer | 200 with `subscription`, set to end with its paid period |
 | `POST /stripe/webhook` | Stripe's signed event | 200 |
 | `GET /subscription/return` | None | The page Stripe sends the browser back to |
 
@@ -136,22 +157,42 @@ native session bearer of a verified, enabled account and acts on that account.
 dates in ISO 8601 UTC whole seconds:
 
 - `{"status": "none"}`;
-- `{"status": "active", "plan": "plus", "renews_on": "…"}`;
+- `{"status": "active", "plan": "plus", "renews_on": "…", "next_payment":
+  {"amount_cents", "currency"}}`, where `next_payment` is the `amount_due`
+  of Stripe's preview of the next invoice, with tax, proration and credit,
+  and is left out when Stripe cannot answer;
 - `{"status": "cancelled", "plan": "plus", "ends_on": "…"}`, when the
   subscription is set to end;
 - `{"status": "payment_due", "payment_due": {"plan", "amount_cents",
-  "declined_on", "pay_by"}}`, where `declined_on` is the first failed
-  attempt and `pay_by` is 14 days later.
+  "declined_on", "pay_by", "period_ends_on"}}`, where `declined_on` is the
+  first failed attempt, `pay_by` is 14 days later, and `period_ends_on` is
+  the end of the paid period, the day a cancellation would take effect.
 
 A state other than none also has `payment_method` when Stripe reports one:
 `kind` (`card`, `apple_pay`, `link` or another Stripe type) and, for a card,
 `brand`, `last4`, `exp_month` and `exp_year`.
 
+`receipts` lists the Stripe Customer's last 24 paid invoices, newest first,
+each with `id`, `paid_on`, `amount_cents`, `currency`, `plan` (null when
+its price is not a plan's), `url` (Stripe's hosted invoice page) and
+`pdf_url`. It is empty before a Customer is bound, and nothing of it is
+stored.
+
+`POST /subscription/plan` changes the subscription's price with
+`proration_behavior=create_prorations`, so the difference is on the next
+invoice. Choosing the plan already in Stripe writes nothing. It answers 409
+without a subscription that has not ended, or once one is set to end.
+`POST /subscription/cancel` sets `cancel_at_period_end`, with no Stripe page
+to confirm; a subscription already set to end is left as it is, and 409
+means there is no subscription that has not ended. Both answer the state
+after Stripe's reply.
+
 Checkout is refused with 409 while a subscription has not ended. Choosing the
 same plan again returns the open session, and another plan expires it first.
 Every write to Stripe carries an idempotency key: the Customer's is derived
-from the account, Checkout's from the attempt row, and each portal session
-has its own. The webhook verifies the signature with a 300-second tolerance,
+from the account, Checkout's from the attempt row, a plan change's and a
+cancellation's from the subscription row and the moment it last changed,
+and each portal session has its own. The webhook verifies the signature with a 300-second tolerance,
 refuses the other Stripe environment, records the event id before handling
 it, and settles to the Customer, subscription and invoice it fetches from
 Stripe. It handles `checkout.session.completed` and `.expired`,

@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "revision": 6,
+  "minimum_safe_sequence": 1,
+  "latest_approved": null,
+  "builds": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "sequence": 1,
+      "version": "0.1.0",
+      "tag": "v0.1.0-beta.1",
+      "sha256": "8510480051b2dc5ca5f8d23de5f6b0d7faabc18c3bc1885a19679159fcc274ab",
+      "status": "withdrawn"
+    }
+  ]
+}
