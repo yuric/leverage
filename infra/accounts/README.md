@@ -117,9 +117,9 @@ and never put a live key in a test.
    revenue recovery, set Smart Retries to 2 weeks and "Cancel the
    subscription" when the retries fail.
 2. Create a restricted API key with write access to Customers, Checkout
-   Sessions and Customer portal, and read access to Subscriptions, Invoices,
-   Payment methods and Prices. Use the secret key only if those permissions
-   cannot cover the calls.
+   Sessions, Customer portal and Subscriptions. The plan and cancellation
+   calls update the subscription. Give Invoices and Payment methods read
+   access and set **Prices: Read** for the admin plan confirmation.
 3. Add a webhook endpoint at `https://accounts.ageoflever.com/stripe/webhook`
    for `checkout.session.completed`, `checkout.session.expired`,
    `customer.subscription.created`, `customer.subscription.updated`,

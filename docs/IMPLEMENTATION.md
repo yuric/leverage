@@ -3283,6 +3283,10 @@ skeleton's pull request description, as rule AR-004 asks.
     `Referrer-Policy: no-referrer` and Rails refused it. The owner approved
     `same-origin` on the sign-in and admin pages. CSRF checks stay active.
     The admin plan failure uses the States table’s typographic apostrophe.
+    The earlier billing runbook granted Subscriptions read access. The
+    existing plan and cancel calls update subscriptions, so the runbook
+    now names Subscriptions write access alongside Prices read access.
+    The operator verifies those restricted-key permissions before rollout.
 
 ## Waiting for the owner
 
