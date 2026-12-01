@@ -3,7 +3,6 @@ class AccountDeletionsController < ApplicationController
 
   def new
     return head :not_acceptable if native_request?
-    response.set_header("Referrer-Policy", "same-origin")
     @user = current_session&.user
     redirect_to new_session_path unless @user
   end

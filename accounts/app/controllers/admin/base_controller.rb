@@ -23,7 +23,6 @@ module Admin
 
     def admin_access
       response.set_header("Content-Security-Policy", POLICY)
-      response.set_header("Referrer-Policy", "same-origin")
       prevent_caching
       return head :not_acceptable if request.authorization.present? || request.format.json? || native_request?
 

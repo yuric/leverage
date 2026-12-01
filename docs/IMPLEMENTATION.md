@@ -3285,9 +3285,8 @@ skeleton's pull request description, as rule AR-004 asks.
     The deletion notice for an admin deletion reads “Your Leverage account
     was deleted by the Leverage team.” The owner reviews that wording.
     The browser check found that account forms sent a null Origin with
-    `Referrer-Policy: no-referrer` and Rails refused it. The sign-in, owner
-    account deletion and admin pages use `same-origin` to preserve the Origin
-    for CSRF checks.
+    `Referrer-Policy: no-referrer` and Rails refused it. Every account page
+    now uses `same-origin` to preserve the Origin for CSRF checks.
     For `last_admin`, the Mac currently shows “Leverage couldn’t confirm
     the deletion. Check your connection and try again.” Should it show the
     reason the account service gives instead?

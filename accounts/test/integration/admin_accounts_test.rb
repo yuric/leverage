@@ -60,7 +60,7 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_equal "Ada", @ada.reload.first_name
     get "/account"
-    assert_equal "no-referrer", response.headers["Referrer-Policy"]
+    assert_equal "same-origin", response.headers["Referrer-Policy"]
     assert_equal ACCOUNT_CSP, response.headers["Content-Security-Policy"]
   end
 

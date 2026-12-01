@@ -22,7 +22,7 @@ module LeverageAccounts
     config.action_mailer.logger = nil
     config.action_mailer.raise_delivery_errors = true
     config.action_dispatch.default_headers.merge!(
-      "Referrer-Policy" => "no-referrer",
+      "Referrer-Policy" => "same-origin",
       "Content-Security-Policy" => "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
     )
     config.session_store :cookie_store, key: Rails.env.production? ? "__Host-leverage_browser" : "_leverage_browser",

@@ -95,8 +95,9 @@ The profile change or account deletion still succeeds.
 | DELETE | `/admin/users/:id` | Delete after checking the typed email and billing. |
 | GET, PATCH | `/admin/settings` | Read or save the live apps per account setting. |
 
-The sign-in, admin and owner deletion forms use a same-origin referrer
-policy so browsers can submit a verifiable Origin and a Rails CSRF token.
+Every page uses `Referrer-Policy: same-origin`, so a browser posts its
+forms with a verifiable Origin for Rails' CSRF check and sends no referrer
+to other origins.
 
 A changed email stays verified. The mail worker delivers a notice to the
 former address. When a Stripe Customer email update is pending, Retry on
