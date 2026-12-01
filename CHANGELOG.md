@@ -16,6 +16,11 @@ once it makes its first release.
   events, including a failed payment due 14 days after the first failed
   attempt. It stays off until its Stripe keys and Prices are set.
 
+- File > Export Workspace… saves your projects, tasks and their results
+  into a new private folder on your Mac, as a readable Markdown file and a
+  versioned JSON file. It holds no passwords, tokens, sign-ins or deleted
+  content, and the app says how to store it safely (FR-085).
+
 - The Mac download uses one permanent URL across the website, GitHub README and app. Beta releases are verified on CAIO before promotion.
 
 - All 32 Imaginarium prompts have individual cover images. The gallery

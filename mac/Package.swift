@@ -42,7 +42,9 @@ if when("kit") {
 }
 if when("runner", "e2e") {
     products.append(.executable(name: "LeverageRunner", targets: ["LeverageRunner"]))
-    targets.append(.executableTarget(name: "LeverageRunner", dependencies: [kit]))
+    // Harnesses/ holds a README until the harness translations move there (ADR 0022).
+    targets.append(.executableTarget(
+        name: "LeverageRunner", dependencies: [kit], exclude: ["Harnesses/README.md"]))
 }
 if when("runner") {
     targets.append(.testTarget(

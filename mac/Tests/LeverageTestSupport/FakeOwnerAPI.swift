@@ -87,6 +87,9 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         public var imaginariumCatalog: @Sendable () async throws -> ImaginariumCatalog = {
             throw FakeAPIError.notScripted(.getImaginariumCatalog)
         }
+        public var workspaceExport: @Sendable () async throws -> WorkspaceExport = {
+            throw FakeAPIError.notScripted(.getWorkspaceExport)
+        }
         public var board: @Sendable () async throws -> Board = { throw FakeAPIError.notScripted(.getBoard) }
         public var task: @Sendable (UUID) async throws -> TaskPage = { _ in throw FakeAPIError.notScripted(.getTask) }
         public var addComment: @Sendable (UUID, AddCommentRequest, IdempotencyKey) async throws
@@ -297,6 +300,10 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
 
     public func imaginariumCatalog() async throws -> ImaginariumCatalog {
         try await record(.getImaginariumCatalog).imaginariumCatalog()
+    }
+
+    public func workspaceExport() async throws -> WorkspaceExport {
+        try await record(.getWorkspaceExport).workspaceExport()
     }
 
     public func board() async throws -> Board {

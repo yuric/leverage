@@ -1,0 +1,137 @@
+require "test_helper"
+require_relative "../support/http_calls"
+
+# Export workspace (FR-085): the owner reads a portable, readable copy of
+# the projects and tasks. It holds the content a person wrote and no
+# secret, and content the owner deleted is not in it.
+class WorkspaceExportTest < ActionDispatch::IntegrationTest
+  include OpenapiAssertions
+  include HttpCalls
+
+  # Keys that would name a secret or a sign-in. The export has none, at any
+  # depth.
+  SECRET_KEY = /token|password|digest|session|credential|keychain|secret|helper|account_email/i
+  # What a Leverage token or a bearer header looks like (scripts/secret_scan.py).
+  TOKEN_SHAPE = /lv[sho]_[A-Za-z0-9_-]{16,}/
+  BEARER_SHAPE = /bearer\s+\S{16,}/i
+
+  setup do
+    @scenario = Scenario.new
+    @owner_token = @scenario.owner_token
+    @credential = @scenario.credential(account_email: "made-up-login@example.test")
+    @builder = @scenario.seat(role: "builder", name: "Made-up builder", credential: @credential)
+    @reviewer = @scenario.seat(role: "reviewer", name: "Made-up reviewer")
+    @helper_token = @scenario.helper_token
+    @project = @scenario.project(name: "Made-up garden", brief: [ { kind: "rule", text: "Keep made-up pages plain." } ])
+    @task = @scenario.task(state: "done", project: @project, builder: @builder, reviewer: @reviewer,
+      title: "Plant made-up seeds", details: "Sow the made-up seeds in rows.", work_reference: "~/work/made-up-garden")
+    criterion = Criterion.find_by!(task_id: @task.id, kind: "build")
+    Evidence.create!(workspace_id: @scenario.workspace_id, criterion_id: criterion.id, kind: "note",
+      value: "Made-up rows are sown.", attached_by_seat_id: @builder.id)
+    Review.where(task_id: @task.id).update_all(handoff_note: "Made-up handoff: seeds are in.", notes: "Made-up review notes.")
+    @scenario.question(@task, outcome: "answered", answerer: @scenario.owner,
+      text: "Which made-up row first?", answer: "The made-up north row.", asking_seat: @builder)
+    call("add_task_comment", token: @owner_token, key: new_key, ids: { "id" => @task.id },
+      body: { "text" => "A made-up owner comment." })
+    assert_response :success
+  end
+
+  test "only a signed-in owner session reads the export" do
+    [ nil, @helper_token, @scenario.token_for(@builder), "lvo_made-up-not-a-session-token" ].each do |token|
+      call("get_workspace_export", token: token)
+
+      assert_response :unauthorized
+      assert_response_matches_contract
+    end
+  end
+
+  test "the export holds the readable projects, task descriptions and results" do
+    export = read_export
+
+    assert_equal [ "leverage-workspace-export", 1 ], export.values_at("format", "format_version")
+    project = export.fetch("projects").find { |row| row.fetch("id") == @project.id }
+    assert_equal "Made-up garden", project.fetch("name")
+    assert_equal [ { "kind" => "rule", "text" => "Keep made-up pages plain." } ], project.fetch("brief")
+
+    task = export.fetch("tasks").sole
+    assert_equal [ @project.id, "Plant made-up seeds", "Sow the made-up seeds in rows.", "~/work/made-up-garden", "done" ],
+      task.values_at("project_id", "title", "details", "work_reference", "state")
+    build = task.fetch("criteria").find { |row| row.fetch("kind") == "build" }
+    assert_equal "passed", build.fetch("state")
+    assert_equal [ "Made-up rows are sown." ], build.fetch("evidence").map { |row| row.fetch("value") }
+    review = task.fetch("reviews").sole
+    assert_equal [ "Made-up handoff: seeds are in.", "Made-up reviewer", "passed", "Made-up review notes." ],
+      review.values_at("handoff_note", "reviewer", "verdict", "notes")
+    question = task.fetch("questions").sole
+    assert_equal [ "Which made-up row first?", "The made-up north row.", "Made-up builder" ],
+      question.values_at("text", "answer", "asked_by")
+    assert_equal [ [ "owner", "Owner", "A made-up owner comment." ] ],
+      task.fetch("comments").map { |row| row.values_at("author_kind", "author", "text") }
+    timeline = task.fetch("timeline")
+    assert_equal Event.where(task_id: @task.id).order(:seq).pluck(:type), timeline.map { |row| row.fetch("type") }
+    assert_includes timeline.map { |row| row.fetch("actor") }, "Made-up builder"
+    assert_equal [ 0, 0 ], export.values_at("deleted_projects", "deleted_tasks")
+  end
+
+  test "the export carries no token, session, credential or other secret" do
+    text = JSON.generate(read_export)
+
+    secrets = [ Scenario::PASSWORD, @owner_token, @helper_token, @scenario.token_for(@builder),
+      @scenario.token_for(@reviewer), "made-up-login@example.test", @credential.id, @credential.name,
+      *User.where(workspace_id: @scenario.workspace_id).pluck(:password_digest),
+      *Session.where(workspace_id: @scenario.workspace_id).pluck(:token_hash),
+      *Seat.where(workspace_id: @scenario.workspace_id).pluck(:token_hash),
+      *Helper.where(workspace_id: @scenario.workspace_id).pluck(:token_hash) ].compact
+    assert_operator secrets.size, :>=, 10
+    secrets.each { |secret| refute_includes text, secret }
+    refute_match TOKEN_SHAPE, text
+    refute_match BEARER_SHAPE, text
+    keys = []
+    collect_keys(JSON.parse(text), keys)
+    assert_empty keys.uniq.grep(SECRET_KEY)
+  end
+
+  test "deleted content is left out and only counted" do
+    gone = @scenario.project(name: "Made-up deleted project", brief: [ { kind: "rule", text: "Made-up deleted brief." } ])
+    @scenario.task(state: "cancelled", project: gone, title: "Made-up deleted task", details: "Made-up deleted details.")
+    other = @scenario.task(state: "cancelled", title: "Made-up other deleted task", work_reference: "~/work/made-up-gone")
+    call("add_task_comment", token: @owner_token, key: new_key, ids: { "id" => other.id },
+      body: { "text" => "Made-up deleted comment." })
+    assert_response :success
+    delete_content("delete_task_content", other)
+    delete_content("delete_project_content", gone)
+
+    export = read_export
+
+    assert_equal [ 1, 2 ], export.values_at("deleted_projects", "deleted_tasks")
+    assert_equal [ @project.id ], export.fetch("projects").map { |row| row.fetch("id") } - [ imaginarium_project_id ].compact
+    assert_equal [ @task.id ], export.fetch("tasks").map { |row| row.fetch("id") }
+    text = JSON.generate(export)
+    [ "Made-up deleted", "made-up-gone", gone.id, other.id ].each { |word| refute_includes text, word }
+  end
+
+  private
+
+  def read_export
+    call("get_workspace_export", token: @owner_token)
+    assert_response :ok
+    assert_response_matches_contract
+    assert_includes response.headers["Cache-Control"], "no-store"
+    response.parsed_body
+  end
+
+  def delete_content(operation, record)
+    call(operation, token: @owner_token, key: new_key, ids: { "id" => record.id })
+    assert_response :success
+    assert_equal "completed", response.parsed_body.fetch("outcome"), response.body
+  end
+
+  def imaginarium_project_id = @scenario.workspace.reload.imaginarium_project_id
+
+  def collect_keys(value, keys)
+    case value
+    when Hash then value.each { |key, inner| keys << key; collect_keys(inner, keys) }
+    when Array then value.each { |inner| collect_keys(inner, keys) }
+    end
+  end
+end

@@ -6,13 +6,23 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      object:
+        description: Publish the checked site or refresh one release path
+        required: false
+        type: choice
+        default: site
+        options:
+          - site
+          - catalog
+          - download
 
 permissions: {}
 
 concurrency:
   # An ignored completion must not replace a pending production run.
   group: >-
-    ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
+    ${{ (github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && (inputs.object == 'site' || inputs.object == '')) ||
     (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
     github.event.workflow_run.head_repository.full_name == github.repository))) &&
     'ageoflever-production' || format('ageoflever-skip-{0}', github.run_id) }}
@@ -23,7 +33,7 @@ jobs:
     name: Find checked main revision
     if: >-
       github.repository == 'yuric/leverage' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
+      ((github.event_name == 'workflow_dispatch' && (inputs.object == 'site' || inputs.object == '')) ||
       (github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository))
@@ -81,3 +91,35 @@ jobs:
           MARKETING_BUCKET: ageoflever-web-sitebucket-wymjk9jfrnqo
           MARKETING_DISTRIBUTION: E2753A9QFGUJ6U
         run: bash scripts/deploy_marketing_page.sh
+
+  invalidate:
+    if: >-
+      github.repository == 'yuric/leverage' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && (inputs.object == 'catalog' || inputs.object == 'download')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::138035228493:role/AgeOfLeverGitHubDeploy
+          role-session-name: leverage-channel-${{ github.run_id }}
+          aws-region: us-east-1
+          allowed-account-ids: '138035228493'
+          inline-session-policy: >-
+            {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["cloudfront:CreateInvalidation","cloudfront:GetInvalidation"],"Resource":"arn:aws:cloudfront::138035228493:distribution/E2753A9QFGUJ6U"}]}
+      - name: Refresh the selected release object
+        env:
+          OBJECT: ${{ inputs.object }}
+          DISTRIBUTION: E2753A9QFGUJ6U
+        run: |
+          case "$OBJECT" in
+            catalog) path=/.well-known/leverage-releases.json ;;
+            download) path=/download/mac ;;
+            *) exit 2 ;;
+          esac
+          invalidation=$(aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" \
+            --paths "$path" --query Invalidation.Id --output text)
+          aws cloudfront wait invalidation-completed --distribution-id "$DISTRIBUTION" --id "$invalidation"
