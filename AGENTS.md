@@ -164,7 +164,8 @@ research, and the following code and checks.
   scripts), the marketing page and deployment tests, and the subscription
   preview's mock model tests, on every pull request;
   `.github/workflows/docs.yml`: the Markdown, link, PRD, rules and title
-  checks, and the comparison of the PRD's tables with the contract;
+  checks, the provider and harness ID check, and the comparison of the PRD's
+  tables with the contract;
 - `.github/workflows/deploy-marketing.yml`: publishes the checked marketing
   page from `main`, as described in [Deployment](docs/DEPLOY.md#marketing-page).
 
@@ -292,6 +293,8 @@ python3 scripts/check_imports.py                     # dependency directions
 python3 scripts/test_check_imports.py                # self-test of that check
 python3 scripts/check_registry.py                    # PRD lists vs the registry
 python3 scripts/test_check_registry.py               # self-test of that check
+python3 -I scripts/check_provider_ids.py             # provider and harness IDs in the contract
+python3 -I scripts/test_check_provider_ids.py        # self-test of that check
 python3 scripts/check_contract_tables.py             # PRD tables vs the contract
 python3 scripts/test_check_contract_tables.py        # self-test of that check
 python3 -I scripts/generate_swift_contract.py --check  # Swift copy of the contract is current
