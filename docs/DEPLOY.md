@@ -154,8 +154,9 @@ withdrawal still uses the Update required screen. Development checks cover
 the dialog callbacks, signed feed and installer bytes. A complete upgrade
 between two Developer ID builds, including workspace migration after relaunch,
 is awaiting rehearsal on a separate Mac. An ordinary quit cancels an
-unconfirmed staged update. A crash can still leave Sparkle to finish a
-previously staged installation. On relaunch, the new app checks its own
+unconfirmed staged update and waits for Sparkle to finish its update cycle.
+If extraction stalls, Quit can remain pending. A crash or Force Quit can
+leave Sparkle to finish a previously staged installation. On relaunch, the new app checks its own
 release status before it opens the workspace.
 
 Public builds embed Sparkle 2.9.5 and Leverage's Ed25519 public key. On the

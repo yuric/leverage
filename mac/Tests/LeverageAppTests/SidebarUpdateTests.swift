@@ -92,6 +92,15 @@ struct SidebarUpdateTests {
         )?.usingColorSpace(.sRGB)).brightness
         #expect(sheenBrightness > nearbyBrightness + 0.08)
 
+        // Check the first window height that switches back to fixed tabs.
+        let boundary = try render(sidebar, height: 720)
+        let boundaryUpdate = try #require(boundary.labels[ShellCopy.updateApp.text])
+        let boundaryAccount = try #require(boundary.labels[accountLabel])
+        let boundaryRetry = try #require(boundary.labels[ShellCopy.tryAgain.text])
+        #expect(boundaryAccount.maxY < boundaryUpdate.minY && boundaryUpdate.maxY < boundaryRetry.minY)
+        #expect(boundaryAccount.minY > 0)
+        #expect(boundary.labels.keys.contains { $0.contains(SetupChecklistCopy.sidePaneTitle.text) })
+
         // With many projects, scrolling the project list must leave the app
         // name, the Task board tab and setup spotlight tabs in place.
         let tall = try render(sidebar, height: 900)

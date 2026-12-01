@@ -72,6 +72,7 @@ final class AppModel {
     @ObservationIgnored private let hostedCheckInterval: Duration
     @ObservationIgnored private let networkChanges: @Sendable () -> AsyncStream<Bool>
     @ObservationIgnored private var didLaunch = false
+    @ObservationIgnored private var startupInProgress = false
     @ObservationIgnored private var isQuitting = false
 
     /// `makeOwnerAPI` builds the owner's API for an address and a session
@@ -102,7 +103,9 @@ final class AppModel {
     /// Starts the server if it is not running, then finds out whether the
     /// owner has a session, has a sign-in to create, or has one to use.
     func start() async {
-        guard phase != .ready else { return }
+        guard phase != .ready, !startupInProgress else { return }
+        startupInProgress = true
+        defer { startupInProgress = false }
         phase = .starting
         await releasePause?.value
         guard await releaseAllowsWork() else { return }

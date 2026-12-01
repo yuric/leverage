@@ -177,9 +177,10 @@ research, and the following code and checks.
   installer and checks its access settings), `deploy_mac_beta.py` (runs
   signing, CAIO verification and live beta promotion), `source_revision.py`
   (identifies clean mainline builds), `sparkle_appcast.py` (signs and checks
-  the final installer and its per-tag feed), `verify_public_mac_download.sh` (compares the public download with
-  the rehearsed disk image), `smoke_app.sh`, `e2e_core_loop.sh` (the whole loop
-  with stand-in tools, including the Prompt connection, model report, task
+  the final installer and its per-tag feed), `verify_public_mac_download.sh`
+  (compares the public download with the rehearsed disk image), `smoke_app.sh`,
+  `e2e_core_loop.sh` (the whole loop with stand-in tools, including the
+  Prompt connection, model report, task
   creation and Deliver cases), `e2e_handoff.sh`
   (six runs interrupted by a limit or a sign-out and one restart case,
   with stand-in tools),

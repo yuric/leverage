@@ -11,10 +11,12 @@ import Testing
 private final class SlowServer: ServerSupervising, @unchecked Sendable {
     let midway = Locked(ServerState.dockerStarting)
     let finish = Locked<ServerState?>(nil)
+    let starts = Locked(0)
 
     func state() async -> ServerState { finish.value ?? midway.value }
 
     func start() async -> ServerState {
+        starts.update { $0 += 1 }
         while true {
             if let done = finish.value { return done }
             try? await Task.sleep(for: .milliseconds(2))
@@ -513,14 +515,50 @@ struct AppDelegateTests {
 
 private struct ReleaseTestRuntime: AppRuntime {
     let releaseGate: ReleaseGate?
+    var startupServer: (any ServerSupervising)? = nil
     let services = FakeAppRuntime()
-    var server: any ServerSupervising { services.fakeServer }
+    var server: any ServerSupervising { startupServer ?? services.fakeServer }
     var helper: any HelperSupervising { services.fakeHelper }
     var sessions: any SessionStoring { services.sessions }
 }
 
 @MainActor
 struct ReleaseStartupTests {
+    @Test func overlappingRetryDoesNotRestartAndLaterRetryEnforcesWithdrawal() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let build = "00000000-0000-4000-8000-000000000001"
+        let fetches = Locked(0)
+        let gate = ReleaseGate(buildID: build, folder: folder, fetch: {
+            let revision = fetches.update { count in count += 1; return count }
+            let status = revision == 1 ? "candidate" : "withdrawn"
+            return Data("""
+            {"format":1,"revision":\(revision),"minimum_safe_sequence":1,"latest_approved":null,"builds":[
+              {"id":"\(build)","sequence":1,"version":"0.1.0","status":"\(status)"}
+            ]}
+            """.utf8)
+        })
+        let server = SlowServer()
+        server.midway.value = .dockerMissing
+        let runtime = ReleaseTestRuntime(releaseGate: gate, startupServer: server)
+        let model = AppModel(runtime: runtime, makeOwnerAPI: { _, _ in FakeOwnerAPI() }, pollInterval: .milliseconds(5))
+        let first = Task { await model.start() }
+        defer { server.finish.value = .dockerMissing }
+        try #require(await ShellFixtures.eventually { model.phase == .dockerMissing && server.starts.value == 1 })
+
+        await model.checkAgain()
+        #expect(fetches.value == 1)
+        #expect(server.starts.value == 1)
+        #expect(model.phase == .dockerMissing)
+
+        server.finish.value = .dockerMissing
+        await first.value
+        await model.checkAgain()
+        #expect(fetches.value == 2)
+        #expect(server.starts.value == 1)
+        #expect(model.phase == .releaseBlocked(.updateRequired(replacement: nil)))
+    }
+
     @Test func missingReleaseStopsBeforeDockerOrWorkspaceSignIn() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
