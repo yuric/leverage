@@ -214,7 +214,10 @@ python3 -I scripts/generate_swift_contract.py --check
 python3 -I scripts/test_generate_swift_contract.py
 docker compose run --rm --no-deps --entrypoint "" -v "$PWD/api:/rails" api bin/contract_test
 python3 scripts/check_registry.py
+python3 -I scripts/check_provider_ids.py
+python3 -I scripts/test_check_provider_ids.py
 python3 scripts/check_contract_tables.py
+python3 scripts/test_check_contract_tables.py
 python3 -I scripts/check_model_catalog.py
 python3 -I scripts/check_reply_fixtures.py
 python3 -I mac/Tests/StandIns/test_provider_tool.py

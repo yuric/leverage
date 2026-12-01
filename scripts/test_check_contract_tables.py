@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Self-test for check_contract_tables.py.
 
-Runs check_contract_tables.py on the real PRD and contract, which must pass,
+Runs check_contract_tables.py on an agreeing copy of the PRD and contract,
 then on doctored copies written to a temporary folder: a PRD with one table
 cell changed, and contract files with one copied value changed. Each copy
 must fail and name the table, the row and what differs. Each case is a drift
@@ -30,7 +30,11 @@ VERBOSE = "-v" in sys.argv[1:]
 
 
 def load_contract():
-    return {name: json.loads((CONTRACT / name).read_text(encoding="utf-8")) for name in FILES}
+    paths = [CONTRACT / name for name in FILES]
+    paths += sorted(CONTRACT.glob("providers/*.json"))
+    paths += sorted(CONTRACT.glob("harnesses/*.json"))
+    return {path.relative_to(CONTRACT).as_posix(): json.loads(path.read_text(encoding="utf-8"))
+            for path in paths}
 
 
 def run(prd_text, contract):
@@ -41,7 +45,9 @@ def run(prd_text, contract):
         contract_path = Path(folder) / "contract"
         contract_path.mkdir()
         for name, data in contract.items():
-            (contract_path / name).write_text(json.dumps(data), encoding="utf-8")
+            path = contract_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data), encoding="utf-8")
         result = subprocess.run(
             [sys.executable, "-I", str(SCRIPT),
              "--prd", str(prd_path), "--contract", str(contract_path)],
@@ -73,6 +79,84 @@ def change_row(text, start, old, new):
 
 def drop_row(text, start):
     return replace_once(text, row(text, start) + "\n", "")
+
+
+def agreeing_prd(text):
+    """Correct the Grok account-folder discrepancy in the temporary fixture."""
+    return text.replace("except for Gemini, whose tool has one sign-in for the whole Mac.",
+                        "except for Gemini and Grok, which use no account settings folder.")
+
+
+def credentials_prd_cases(prd):
+    """(name, doctored PRD text, strings the Credentials failure must name)."""
+    return [
+        ("a provider missing from Two kinds",
+         change_row(prd, "| Login | Claude (", ", Grok (Grok Build)", ""),
+         ["Two kinds", "Grok", "only"]),
+        ("an unknown provider in What each account shows",
+         change_row(prd, "| Grok | `grok usage", "| Grok |", "| Unknown |"),
+         ["What each account shows", "Unknown", "PRD only"]),
+        ("a provider missing from What each account shows",
+         drop_row(prd, "| Gemini API | `GET"),
+         ["What each account shows", "Gemini API", "only"]),
+        ("a login harness name changed",
+         change_row(prd, "| Login | Claude (", "(Claude Code)", "(Wrong Tool)"),
+         ["Two kinds", "Claude", "Harness", "harnesses/claude_code.json"]),
+        ("an exception to account settings folders left out",
+         change_row(prd, "| Login | Claude (", "except for Gemini and Grok,", "except for Gemini,"),
+         ["Two kinds", "Grok", "account settings folder", "harnesses/grok.json"]),
+        ("an account settings folder exception contradicts itself",
+         change_row(prd, "| Login | Claude (", "which use no account settings folder",
+                    "which each use an account settings folder"),
+         ["unparsable cell", "Two kinds", "What the app keeps"]),
+        ("a usage command names a different program",
+         change_row(prd, "| Grok | `grok usage", "`grok usage --json`", "`wrong usage --json`"),
+         ["What each account shows", "Grok", "Read from", "harnesses/grok.json"]),
+        ("a usage screen names a different harness",
+         change_row(prd, "| Gemini | Antigravity", "Antigravity's", "Another tool's"),
+         ["What each account shows", "Gemini", "Read from", "harnesses/agy.json"]),
+        ("an app-server names a different harness",
+         change_row(prd, "| Codex | Its app-server", "Its app-server", "Another tool's app-server"),
+         ["What each account shows", "Codex", "Read from", "harnesses/codex.json"]),
+        ("an API validity method changed",
+         change_row(prd, "| OpenAI API | `GET", "`GET /v1/models`", "`POST /v1/models`"),
+         ["What each account shows", "OpenAI API", "Validity check", "providers/openai_api.json"]),
+    ]
+
+
+def credentials_contract_cases(contract):
+    """(name, doctored contract, strings the Credentials failure must name)."""
+    cases = []
+    for name, file, field, value, needles in (
+        ("the registry kind changed", "registry.json", "kind", "api_token",
+         ["Two kinds", "Claude", "Kind", "registry.json"]),
+        ("the registry group changed", "registry.json", "provider_group", "google",
+         ["Two kinds", "Claude", "group", "registry.json"]),
+        ("the descriptor kind changed", "providers/claude.json", "api", {},
+         ["Two kinds", "Claude", "Kind", "providers/claude.json"]),
+        ("an API token now runs work", "providers/claude_api.json", "runs_work", True,
+         ["Two kinds", "Claude API", "runs work", "providers/claude_api.json"]),
+        ("a single-login provider allows several logins", "providers/grok.json", "single_login", False,
+         ["Two kinds", "Grok", "single login", "providers/grok.json"]),
+        ("a harness runs a different runtime", "harnesses/agy.json", "runtime", "leverage_loop",
+         ["Two kinds", "Gemini", "runtime", "harnesses/agy.json"]),
+        ("a harness no longer accepts its login", "harnesses/agy.json", "accepts", {"logins": []},
+         ["Two kinds", "Gemini", "harness", "accepts"]),
+    ):
+        doctored = copy.deepcopy(contract)
+        entry = doctored[file]
+        if file == "registry.json":
+            entry = next(row for row in entry["credential_providers"] if row["provider"] == "claude")
+        entry[field] = value
+        cases.append((name, doctored, needles))
+    for field, value, column in (("base_url", "https://openrouter.ai/v2", "Validity check"),
+                                 ("validity_path", "/keys", "Validity check"),
+                                 ("response_headers", ["x-ratelimit-remaining-requests"], "What it reports")):
+        doctored = copy.deepcopy(contract)
+        doctored["providers/openrouter.json"]["api"][field] = value
+        cases.append((f"a token descriptor's {field} changed", doctored,
+                      ["What each account shows", "OpenRouter", column, "providers/openrouter.json"]))
+    return cases
 
 
 def load_module():
@@ -517,17 +601,17 @@ def parser_cases(module, prd):
 
 
 def main():
-    prd = PRD.read_text(encoding="utf-8")
+    prd = agreeing_prd(PRD.read_text(encoding="utf-8"))
     contract = load_contract()
 
     code, output = run(prd, contract)
-    expect("the real PRD and contract pass", code, output, 0, ["OK"])
+    expect("the agreeing PRD and contract pass", code, output, 0, ["OK"])
 
-    for name, text, needles in doctored_prd_cases(prd):
+    for name, text, needles in doctored_prd_cases(prd) + credentials_prd_cases(prd):
         code, output = run(text, contract)
         expect(name, code, output, 1, needles)
 
-    for name, doctored, needles in doctored_contract_cases(contract):
+    for name, doctored, needles in doctored_contract_cases(contract) + credentials_contract_cases(contract):
         code, output = run(prd, doctored)
         expect(name, code, output, 1, needles)
 
