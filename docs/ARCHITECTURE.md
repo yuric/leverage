@@ -1358,3 +1358,4 @@ Recorded so far:
 - [0020. One hosted Leverage account for web and Mac](adr/0020-hosted-leverage-accounts.md)
 - [0021. Host the account service on AWS](adr/0021-host-the-account-service-on-aws.md)
 - [0022. Providers and harnesses](adr/0022-providers-and-harnesses.md)
+- [0023. The subscription service](adr/0023-the-subscription-service.md)
