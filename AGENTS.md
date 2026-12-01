@@ -103,6 +103,10 @@ research, and the following code and checks.
   account page or from Settings on the Mac, which then signs out and keeps
   the workspace on disk, locked.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
+  It also holds the subscription service (ADR 0023): Stripe Checkout,
+  the customer portal, the owner's subscription state and signed Stripe
+  events, tested with Stripe stubbed and off until its Stripe secrets and
+  Prices are set. The Mac app does not call it yet.
 - `infra/accounts/`: the CloudFormation templates and operator checks for
   the [production account service](infra/accounts/README.md).
 - `api/contract/`: the contract every part is built against (the fixed

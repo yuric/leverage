@@ -8,3 +8,8 @@ gem "bcrypt", "3.1.22"
 gem "pg", "1.7.0"
 gem "puma", "8.1.2"
 gem "aws-actionmailer-ses", "1.2.0"
+gem "stripe", "21.1.0"
+
+group :test do
+  gem "webmock", "3.34.0"
+end

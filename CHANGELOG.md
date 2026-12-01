@@ -10,6 +10,12 @@ once it makes its first release.
 
 ### Added
 
+- The hosted account service has a subscription service for Stripe
+  sandbox billing: Checkout for the Starter, Plus and Pro plans, Stripe's
+  customer portal, the owner's subscription state, and signed Stripe
+  events, including a failed payment due 14 days after the first failed
+  attempt. It stays off until its Stripe keys and Prices are set.
+
 - You can delete your Leverage account from your account page on the web or
   from Settings on the Mac, with your current password. Every browser and Mac
   is signed out at once and a confirmation email follows. The workspace stays
