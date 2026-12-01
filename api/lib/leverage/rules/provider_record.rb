@@ -31,15 +31,7 @@ module Leverage
           provider, credential_id = seats[seat_id]
           provider if credential_id.nil?
         end
-        (credential_ids.filter_map { |id| providers[id] } + own).map { |provider| group(provider) }.uniq
-      end
-
-      # The provider group of a credential_providers value; a provider the
-      # registry does not list is its own group, as in Candidates.
-      def group(provider)
-        @groups ||= Contract.registry.fetch("credential_providers")
-          .to_h { |entry| [ entry.fetch("provider"), entry.fetch("provider_group") ] }.freeze
-        @groups.fetch(provider, provider)
+        (credential_ids.filter_map { |id| providers[id] } + own).map { |provider| Providers.group(provider) }.uniq
       end
 
       # The credentials that did the task's build work, and the seats given

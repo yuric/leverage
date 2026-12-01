@@ -478,8 +478,11 @@ adds the MCP server.
   restore finds stored before the step tracker read `task.created`'s
   criteria;
   `bin/rails leverage:recovery_times` prints every recovery time and
-  `bin/rails leverage:rule_timing` each rule's runs and times), and
-  milestone 1's `Leverage::Contract` and `Leverage::Gating`.
+  `bin/rails leverage:rule_timing` each rule's runs and times),
+  milestone 1's `Leverage::Contract` and `Leverage::Gating`, and
+  `Leverage::Providers` (`providers.rb`), the one reader of the provider
+  and harness descriptors ([ADR 0022](adr/0022-providers-and-harnesses.md)):
+  no other server code names a provider.
   `api/script/evals/build_inputs.rb` builds the eval suite's job inputs.
   `api/config/role_files/` holds the role files for Builder, Reviewer,
   Planner and Orchestrator. A General briefing has no role file.
@@ -936,7 +939,7 @@ the stability rules.
 | The transition function and rule gating, in process | `Leverage::Gating` (`api/lib/leverage/gating.rb`) and the conformance suite `api/test/support/gating_conformance.rb` |
 | Credential readers | `api/contract/readers.json` |
 | Models and efforts | `api/contract/models.json` and its generated Swift copy in `mac/Sources/LeverageKit/Generated/ModelCatalog.swift` |
-| Provider and harness descriptors | `api/contract/providers/<provider>.json` and `api/contract/harnesses/<harness>.json` ([ADR 0022](adr/0022-providers-and-harnesses.md)), generated into `mac/Sources/LeverageKit/Generated/Contract.swift` and `mac/Tests/StandIns/providers.json`; [the guide to adding a provider](../api/contract/providers/README.md) |
+| Provider and harness descriptors | `api/contract/providers/<provider>.json` and `api/contract/harnesses/<harness>.json` ([ADR 0022](adr/0022-providers-and-harnesses.md)), read on the server only by `Leverage::Providers` (`api/lib/leverage/providers.rb`), generated into `mac/Sources/LeverageKit/Generated/Contract.swift` and `mac/Tests/StandIns/providers.json`; [the guide to adding a provider](../api/contract/providers/README.md) |
 | Expected behavior, end to end | `api/contract/traces/` (25 golden traces, all run whole) |
 | Agent MCP tools | `api/contract/openapi.json`, `api/contract/roles.json` and the session behavior in [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md) |
 | The provider's tool | Its command line, driven by the runner (see [Providers' tools](#providers-tools)) |
