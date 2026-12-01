@@ -102,6 +102,20 @@ def rehearsal_receipt(file, build, commit, digest):
     return receipt
 
 
+def verify_entry_points(commit):
+    # The README link is version-independent. Confirm the live pages and their
+    # button initializer match the tested checkout before declaring completion.
+    fetch = ["curl", "--disable", "--fail", "--silent", "--show-error", "--proto", "=https",
+             "--retry", "2", "--max-time", "30"]
+    readme = output(*fetch, f"https://raw.githubusercontent.com/{REPO}/{commit}/README.md")
+    if "[Download for Mac (Apple Silicon)](https://ageoflever.com/download/mac)" not in readme:
+        raise ValueError("The published README is missing the permanent download link.")
+    for host in ("ageoflever.com", "www.ageoflever.com"):
+        for url_path, name in (("/", "index.html"), ("/beta-download.mjs", "beta-download.mjs")):
+            if output(*fetch, f"https://{host}{url_path}") != Path("marketing-page", name).read_text().strip():
+                raise ValueError(f"The download controls on {host} differ from checked main.")
+
+
 def deploy(commit):
     # Run from the reviewed release checkout, including its staging and rehearsal tools.
     require_main(commit)
@@ -127,7 +141,7 @@ def deploy(commit):
     required = {DMG, "SHA256SUMS", "build.json"}
     if info and not info["isPrerelease"]:
         raise ValueError("Refusing to change a stable release from the beta channel.")
-    if not info or not required.issubset(asset["name"] for asset in info["assets"]):
+    if not info or required != {asset["name"] for asset in info["assets"]}:
         if info and not info["isDraft"]:
             raise ValueError("Published release is incomplete. Investigate before promoting.")
         run("scripts/stage_mac_installer.sh", tag)
@@ -154,6 +168,7 @@ def deploy(commit):
                 f"Tested on {rehearsal['chip']}, macOS {rehearsal['macos']}, Docker Desktop {rehearsal['docker_desktop']}. "
                 f"Hosted signup is pending.\n\nSHA-256: `{digest}`\n\n[Installation help](https://ageoflever.com/help.html)")
         run("scripts/verify_public_mac_download.sh", tag, digest)
+        verify_entry_points(commit)
         run(*channel, "promote", *selection)
         public = json.loads(output("scripts/verify_mac_rehearsal.sh", "public", tag, digest))
         urls = {f"https://{host}/download/mac" for host in ("ageoflever.com", "www.ageoflever.com")}
@@ -167,8 +182,11 @@ def deploy(commit):
 
 def start():
     os.environ["AWS_PROFILE"] = "bot-profile"
-    os.umask(0o077)
-    STATE.mkdir(parents=True, exist_ok=True)
+    # The parent protects draft downloads and receipts. The distributed app
+    # must also be readable when another local account opens it after install.
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    STATE.chmod(0o700)
+    os.umask(0o022)
     os.chdir(ROOT)
     with (STATE / "deploy.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

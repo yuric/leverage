@@ -24,7 +24,7 @@ class MacBetaReleaseTest(unittest.TestCase):
         self.assertEqual((TAG, False), release["choose_tag"]("0.1.0", SHA, refs))
         self.assertEqual(("v0.1.0-beta.3", True), release["choose_tag"]("0.1.0", "c"*40, refs))
 
-    def exercise(self, stop=None, wrong_bytes=False):
+    def exercise(self, stop=None, wrong_bytes=False, unfinished_cleanup=False):
         events = []
         refs = f"{SHA}\trefs/tags/{TAG}"
         def output(*args):
@@ -56,6 +56,8 @@ class MacBetaReleaseTest(unittest.TestCase):
                 (folder / "build.json").write_text(json.dumps(dict(id=BUILD, tag=TAG, version="0.1.0", source_commit=SHA,
                                                                     sha256=DIGEST, notarization_id=BUILD)))
                 event = "download"
+            elif args[0] == "scripts/stage_mac_installer.sh":
+                event = "finish-staging"
             elif args[:3] == ("gh", "release", "edit"):
                 event = "publish"
             elif "scripts/mac_release_channel.py" in args:
@@ -71,9 +73,12 @@ class MacBetaReleaseTest(unittest.TestCase):
                 raise ValueError("fixture failure")
 
         draft = dict(isDraft=True, isPrerelease=True, assets=[dict(name=n) for n in (DMG, "SHA256SUMS", "build.json")])
+        initial = dict(draft)
+        if unfinished_cleanup:
+            initial["assets"] = [*draft["assets"], dict(name="Leverage-signed-candidate.dmg")]
         with tempfile.TemporaryDirectory() as tmp, patch.dict(deploy.__globals__, dict(
-                run=run, output=output, require_main=Mock(), STATE=Path(tmp),
-                subprocess=Mock(run=Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(draft), ""))))):
+                run=run, output=output, require_main=Mock(), verify_entry_points=lambda _: events.append("buttons"), STATE=Path(tmp),
+                subprocess=Mock(run=Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(initial), ""))))):
             if stop or wrong_bytes:
                 with self.assertRaises(ValueError):
                     deploy(SHA)
@@ -82,8 +87,12 @@ class MacBetaReleaseTest(unittest.TestCase):
         return events
 
     def test_full_rehearsal_precedes_public_release_and_promotion(self):
-        self.assertEqual(["init", "download", "candidate", "CAIO-stage", "publish", "anonymous", "promote", "CAIO-public"],
+        self.assertEqual(["init", "download", "candidate", "CAIO-stage", "publish", "anonymous", "buttons", "promote", "CAIO-public"],
                          self.exercise())
+
+    def test_interrupted_draft_cleanup_finishes_before_rehearsal(self):
+        events = self.exercise(unfinished_cleanup=True)
+        self.assertLess(events.index("finish-staging"), events.index("CAIO-stage"))
 
     def test_artifact_mismatch_or_caio_failure_stops_before_publish(self):
         self.assertEqual(["init", "download"], self.exercise(wrong_bytes=True))
