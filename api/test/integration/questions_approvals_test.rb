@@ -95,6 +95,49 @@ class QuestionsApprovalsHttpTest < ActionDispatch::IntegrationTest
     expire_and_refuse_second_builder(task_id, action_id, announced: false)
   end
 
+  # L379: a rule turned off or removed withdraws its checks and the waiting
+  # action proceeds at once. When another gate on the action has already
+  # failed, proceeding stops the action, inside the owner's rule command.
+  %w[remove_rule disable_rule].product(%w[failed passed]).each do |command, other|
+    outcome = other == "failed" ? "stops the action" : "sends the action on to approval"
+    test "#{command} of a gate still checking an action whose other gate #{other} #{outcome}, and the log audit passes" do
+      approval_rule
+      setup_seq = last_seq
+      %w[prices links].each do |what|
+        completed("add_rule", @owner, body: {
+          "name" => "Check sample #{what}", "instruction" => "Check the #{what} against the sample brief.",
+          "hook" => "action.requested", "scope" => { "kind" => "action_kinds", "project_ids" => nil, "action_kinds" => [ "publish" ] }
+        })
+      end
+      task_id = add_task([ PUBLISH ])
+      action_id = task_page(task_id).fetch("actions").sole.fetch("id")
+      complete_contract(task_id, [ PUBLISH ])
+      claim_task(task_id)
+      submit_task(task_id)
+      pass_review(start_review(task_id))
+
+      finish_job(claim_job("rule_check"), { "result" => other, "reason" => "The sample prices were checked." })
+      events = task_page(task_id).fetch("events")
+      finished = events.select { |event| event.fetch("type") == "check.finished" }.map { |event| event.dig("payload", "rule_id") }
+      waiting = events.select { |event| event.fetch("type") == "check.queued" && event.dig("payload", "hook") == "action.requested" }
+        .map { |event| event.dig("payload", "rule_id") }.reject { |rule_id| finished.include?(rule_id) }.uniq.sole
+      assert_equal "requested", task_page(task_id).fetch("actions").sole.fetch("state")
+
+      completed(command, @owner, ids: { "id" => waiting })
+
+      if other == "failed"
+        assert_equal [ action_id, "stopped" ], task_page(task_id).fetch("actions").sole.values_at("id", "state")
+        assert_includes inbox.pluck("kind"), "stopped_action"
+      else
+        assert_equal [ action_id, "requested" ], task_page(task_id).fetch("actions").sole.values_at("id", "state")
+        approve_job
+        assert_equal [ action_id, "approved" ], task_page(task_id).fetch("actions").sole.values_at("id", "state")
+      end
+      assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup_seq)
+      assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    end
+  end
+
   test "the before anything goes out gate runs before approval of its action while another action can be approved" do
     approval_rule
     completed("add_rule", @owner, body: {
