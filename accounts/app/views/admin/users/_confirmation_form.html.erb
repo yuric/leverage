@@ -38,6 +38,6 @@
       <%= link_to "Cancel", return_to == "list" ? admin_users_path : admin_user_path(user), class: "button" %>
     <% end %>
     <%= form.button(lock ? "Lock account" : "Delete account", class: lock ? "button-primary" : "button-destructive",
-      aria: { label: "#{lock ? 'Lock' : 'Delete'} #{user.display_name}" }, disabled: inside_dialog && !lock, data: { confirm_submit: true }) %>
+      disabled: inside_dialog && !lock, data: { confirm_submit: true }) %>
   </div>
 <% end %>

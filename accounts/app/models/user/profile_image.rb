@@ -13,7 +13,9 @@ module User::ProfileImage
   class Unavailable < StandardError; end
 
   included do
-    has_one_attached :image
+    has_one_attached :image, dependent: :detach
+    before_save :discard_previous_image_after_commit, if: -> { attachment_changes.key?("image") }
+    before_destroy :discard_previous_image_after_commit, prepend: true
   end
 
   class_methods do
@@ -49,9 +51,22 @@ module User::ProfileImage
     # A profile validation failure or canceled transaction leaves the staged
     # blob unattached. The blob foreign key also protects committed images.
     def discard_profile_image(blob)
-      blob.purge if blob&.persisted? && !blob.attachments.exists?
-    rescue ActiveStorage::Error, Aws::S3::Errors::ServiceError, Seahorse::Client::NetworkingError, SystemCallError, IOError => error
-      Rails.logger.warn("Profile image cleanup failed (#{error.class.name})")
+      return unless blob&.persisted?
+
+      # Keep the key for retry if storage is unavailable. Lock the row so
+      # the attachment foreign key also serializes concurrent reattachment.
+      ActiveStorage::Blob.transaction(requires_new: true) do
+        stored = ActiveStorage::Blob.lock.find_by(id: blob.id)
+        next unless stored && !stored.attachments.exists?
+
+        stored.destroy!
+        begin
+          stored.delete
+        rescue StandardError => error
+          Rails.logger.warn("Profile image cleanup failed (#{error.class.name})")
+          raise ActiveRecord::Rollback
+        end
+      end
     end
 
     private
@@ -110,6 +125,13 @@ module User::ProfileImage
         has_frame ||= JPEG_FRAME_MARKERS.include?(marker) && length >= 8
       end
       false
+    end
+  end
+
+  private def discard_previous_image_after_commit
+    previous = image_attachment&.blob
+    if previous
+      User.current_transaction.after_commit { User.discard_profile_image(previous) }
     end
   end
 

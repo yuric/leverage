@@ -100,6 +100,21 @@ does not exist.
 
 Sign in to the web account, then open `/admin`.
 
+## Retry pending Stripe emails
+
+With billing enabled, run this from the repository root using the authorized
+operator profile in `AWS_PROFILE`.
+
+```sh
+infra/accounts/run-job.sh sync-stripe-emails
+```
+
+The one-off task uses the deployed `WebTask` definition, including the
+`leverage-accounts-production-web` task role and the web task's Stripe
+configuration. It takes no email address or other environment overrides.
+If any updates are still pending, the task exits with a nonzero status and
+reports their count in the web task's CloudWatch Logs.
+
 ## Billing
 
 The web task runs the subscription service of ADR 0023. It starts with

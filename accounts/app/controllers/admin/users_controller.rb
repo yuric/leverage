@@ -3,6 +3,7 @@ module Admin
     PAGE_SIZE = 40
     PLAN_UNAVAILABLE = "Stripe didn’t answer, so the plan is unchanged. Try again.".freeze
     before_action :find_user, except: :index
+    before_action :select_plan, only: %i[review_plan change_plan]
 
     def index
       @total_accounts = User.count
@@ -32,10 +33,6 @@ module Admin
       save_profile(params[:only])
     end
 
-    def set_password
-      save_profile("password")
-    end
-
     def upload_image
       save_profile("image")
     end
@@ -48,7 +45,7 @@ module Admin
           "image"
         end
       end
-      saved
+      saved(stripe_email_pending: @user.stripe_email_pending?)
     end
 
     def image
@@ -61,10 +58,13 @@ module Admin
       self.response_body = Enumerator.new { |output| blob.download { |chunk| output << chunk } }
     end
 
-    def lock
+    def confirm_lock
       @action = "lock"
-      return render :confirmation if request.get?
-      return problem("Confirm that you want to lock this account.") unless params[:confirmed] == "1"
+      render :confirmation
+    end
+
+    def lock
+      return problem("Confirm that you want to lock this account.") unless request.request_parameters["confirmed"] == "1"
 
       AdminChange.lock!(@admin_session, @user)
       saved
@@ -82,12 +82,13 @@ module Admin
 
     def destroy
       @action = "delete"
-      case AdminChange.delete!(@admin_session, @user, params[:typed_email])
+      typed_email = request.request_parameters["typed_email"]
+      case AdminChange.delete!(@admin_session, @user, typed_email)
       when :deleted
         redirect_to admin_users_path, notice: "Deleted #{@user.display_name}’s account.", status: :see_other
       when :mismatch
         @errors = { typed_email: "The email must match exactly." }
-        @values = { typed_email: params[:typed_email] }
+        @values = { typed_email: typed_email }
         render :confirmation, status: :unprocessable_entity
       when :subscription_running
         name = @user.first_name.presence || @user.email_address
@@ -102,12 +103,8 @@ module Admin
     end
 
     def change_plan
-      @plan = params[:plan]
-      return problem("Choose a plan.") unless @plan == "none" || Billing::PLANS.include?(@plan)
-      return review_plan if request.get?
-
       verifier = Rails.application.message_verifier(:admin_plan)
-      confirmed = verifier.verified(params[:confirmation].to_s, purpose: :plan_change)
+      confirmed = verifier.verified(request.request_parameters["confirmation"].to_s, purpose: :plan_change)
       row = Subscription.for(@user)
       unless confirmed && confirmed.first(4) == [@admin_session.id, @user.id, @plan, row&.stripe_subscription_id]
         return problem("Review the plan and its price before confirming.")
@@ -115,33 +112,30 @@ module Admin
 
       # Commit the operator's attempt before sending an instruction to Stripe.
       AdminChange.authorized(@admin_session) { |actor| AdminChange.record!(actor, @user, "plan") }
-      result = AdminChange.authorized(@admin_session) do
-        raise Billing::NotConfigured unless Billing.configured?
-        @user.with_lock do
-          current = Subscription.for(@user)
-          next :unavailable unless current&.ongoing? && !current.ending? &&
-            current.stripe_subscription_id == confirmed[3] && (@plan == "none" || Billing.price_for(@plan) == confirmed[4])
-
-          @plan == "none" ? Billing::Changes.cancel(@user) : Billing::Changes.change_plan(@user, @plan)
-        end
+      raise Billing::NotConfigured unless Billing.configured?
+      # Billing evaluates the confirmation under the target account's row
+      # lock. The authorization transaction has finished before Stripe I/O.
+      still_confirmed = ->(current) {
+        current.stripe_subscription_id == confirmed[3] && !current.ending? &&
+          Billing::PLANS.include?(current.plan) && (@plan == "none" || Billing.price_for(@plan) == confirmed[4])
+      }
+      result = if @plan == "none"
+        Billing::Changes.cancel(@user, &still_confirmed)
+      else
+        Billing::Changes.change_plan(@user, @plan, &still_confirmed)
       end
       return problem("This subscription cannot be changed.", :conflict) unless result == :changed
       saved
     rescue Stripe::StripeError, Billing::NotConfigured
-      flash.now[:alert] = PLAN_UNAVAILABLE
-      render :change_plan, status: :service_unavailable
-    end
-
-    private
-
-    def find_user
-      @user = User.find(params[:id])
+      plan_unavailable
     end
 
     def review_plan
       raise Billing::NotConfigured unless Billing.configured?
       row = Subscription.for(@user)
-      return problem("This subscription cannot be changed.", :conflict) unless row&.ongoing? && !row.ending?
+      unless row&.ongoing? && !row.ending? && Billing::PLANS.include?(row.plan)
+        return problem("This subscription cannot be changed.", :conflict)
+      end
 
       if @plan == "none"
         @price = "$0.00"
@@ -158,6 +152,25 @@ module Admin
       @confirmation = Rails.application.message_verifier(:admin_plan).generate(
         [@admin_session.id, @user.id, @plan, row.stripe_subscription_id, price_id], purpose: :plan_change, expires_in: 15.minutes)
       render :change_plan
+    rescue Stripe::StripeError, Billing::NotConfigured
+      plan_unavailable
+    end
+
+    private
+
+    def find_user
+      @user = User.find(params[:id])
+    end
+
+    def select_plan
+      input = action_name == "review_plan" ? request.query_parameters : request.request_parameters
+      @plan = input["plan"]
+      problem("Choose a plan.") unless @plan == "none" || Billing::PLANS.include?(@plan)
+    end
+
+    def plan_unavailable
+      flash.now[:alert] = PLAN_UNAVAILABLE
+      render :change_plan, status: :service_unavailable
     end
 
     def save_profile(only)
@@ -189,7 +202,7 @@ module Admin
           "image"
         end
       end
-      saved
+      saved(stripe_email_pending: @user.stripe_email_pending?)
     rescue ActiveRecord::RecordInvalid => error
       @errors = error.record.errors.to_hash.transform_values(&:first)
       @user.reload
@@ -201,9 +214,13 @@ module Admin
       User.discard_profile_image(blob) if blob
     end
 
-    def saved
+    def saved(stripe_email_pending: false)
       location = params[:return_to] == "list" ? admin_users_path : admin_user_path(@user)
-      redirect_to location, notice: "Saved #{@user.display_name}’s profile.", status: :see_other
+      if stripe_email_pending
+        redirect_to location, alert: "Stripe didn't answer, so the Stripe email is still pending.", status: :see_other
+      else
+        redirect_to location, notice: "Saved #{@user.display_name}’s profile.", status: :see_other
+      end
     end
   end
 end

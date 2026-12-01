@@ -29,10 +29,9 @@ Rails.application.routes.draw do
     root "users#index"
     resources :users, only: %i[index show edit update destroy] do
       member do
-        patch :set_password
-        get :change_plan
+        get :change_plan, action: :review_plan
         patch :change_plan
-        get :lock
+        get :lock, action: :confirm_lock
         patch :lock
         patch :unlock
         get :confirm_delete

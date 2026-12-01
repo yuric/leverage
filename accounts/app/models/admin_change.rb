@@ -49,6 +49,9 @@ class AdminChange < ApplicationRecord
         end
         user.save!
         user.end_sessions! if fields.intersect?(%w[email_address password])
+        if fields.include?("email_address") && !user.verified_at? && !user.disabled_at?
+          AccountMailRequest.enqueue(user, "verify")
+        end
         fields << "image" if block_given? && yield(user) == "image"
         fields.each { |field| record!(actor, user, field) }
       end

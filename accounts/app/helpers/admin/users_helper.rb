@@ -8,7 +8,8 @@ module Admin
 
     def admin_plan_control(user)
       subscription = user.subscriptions.find { |record| record.livemode == Billing.livemode? }
-      return ["No subscription", []] unless subscription&.ongoing? && subscription.plan
+      return ["No subscription", []] unless subscription&.ongoing?
+      return ["Unknown plan", []] unless Billing::PLANS.include?(subscription.plan)
 
       name = subscription.plan.capitalize
       return ["#{name}, ending", []] if subscription.ending?

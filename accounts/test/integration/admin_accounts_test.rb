@@ -128,7 +128,7 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
     assert_select "input[name='user[first_name]'][value='Keep me']"
     assert_select "body", /Another account uses this email\./
     assert_equal "Ada", @ada.reload.first_name
-    admin_patch "#{@path}/set_password", user: { password: "short" }
+    admin_patch @path, only: "password", user: { password: "short" }
     assert_response :unprocessable_entity
     assert_select "body", /12 characters/
     assert @ada.reload.authenticate(AdminBrowser::PASSWORD)
@@ -143,10 +143,40 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
     admin_delete path, typed_email: @admin.email_address
     assert_response :forbidden
-    admin_patch "#{path}/set_password", user: { password: "replacement passphrase" }
+    admin_patch path, only: "password", user: { password: "replacement passphrase" }
     assert @admin.reload.authenticate("replacement passphrase")
     get "/admin"
     assert_redirected_to new_session_path
+  end
+
+  test "confirmation pages dispatch only to read actions and leave the account intact" do
+    sign_in(@admin)
+    pages = { "lock" => "confirm_lock", "confirm_delete" => "confirm_delete" }
+    pages.each do |path, action|
+      assert_recognizes({ controller: "admin/users", action: action, id: @ada.id },
+        { path: "#{@path}/#{path}", method: :get })
+      head "#{@path}/#{path}"
+      assert_response :success
+      get "#{@path}/#{path}", params: { confirmed: "1" }
+      assert_response :success
+      assert_nil @ada.reload.disabled_at
+      assert_empty AdminChange.where(target_id: @ada.id)
+    end
+    get @path
+    assert_response :success
+    head @path
+    assert_response :success
+    assert User.exists?(@ada.id)
+  end
+
+  test "only submitted form fields confirm a change" do
+    sign_in(@admin)
+    admin_patch lock_admin_user_path(@ada, confirmed: "1")
+    assert_response :unprocessable_entity
+    admin_delete admin_user_path(@ada, typed_email: @ada.email_address)
+    assert_response :unprocessable_entity
+    assert_nil @ada.reload.disabled_at
+    assert_empty AdminChange.where(target_id: @ada.id)
   end
 
   test "lock requires confirmation, revokes native grants and sessions, and unlock restores sign-in" do

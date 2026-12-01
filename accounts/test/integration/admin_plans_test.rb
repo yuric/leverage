@@ -63,6 +63,64 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
     assert_select "select[disabled] option", "Plus, ending"
   end
 
+  test "an ongoing subscription at an unknown price has a disabled Unknown plan control" do
+    row = subscribe
+    row.update!(plan: nil)
+    [admin_users_path, admin_user_path(@target)].each do |path|
+      get path
+      assert_response :success
+      assert_select "select#plan-#{@target.id}[disabled] option", text: "Unknown plan", count: 1
+    end
+    assert row.still_billed?
+    get @path, params: { plan: "pro" }
+    assert_response :conflict
+    assert_not_requested :get, %r{/prices/}
+  end
+
+  test "the plan review route is read only and the signed confirmation belongs in the submitted form" do
+    assert_recognizes({ controller: "admin/users", action: "review_plan", id: @target.id },
+      { path: @path, method: :get })
+    subscribe
+    approval = confirmation("none")
+    head change_plan_admin_user_path(@target, plan: "none")
+    assert_response :success
+    admin_patch change_plan_admin_user_path(@target, confirmation: approval), plan: "none"
+    assert_response :unprocessable_entity
+    assert_empty AdminChange.where(field: "plan")
+    refute Subscription.for(@target).ending?
+  end
+
+  # An independent connection must see the committed audit and be able to
+  # acquire the same admin locks while Stripe is answering either operation.
+  uses_transaction :test_stripe_calls_release_admin_locks
+  def test_stripe_calls_release_admin_locks
+    subscribe
+    price
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
+    %w[pro none].each_with_index do |plan, index|
+      approval = confirmation(plan)
+      stub_stripe(:post, "/subscriptions/sub_test_1") do
+        Thread.new do
+          User.connection_pool.with_connection do |db|
+            User.transaction do
+              db.execute("SET LOCAL lock_timeout = '1s'")
+              User.with_admin_access_lock do
+                assert_equal @admin.id, User.lock("FOR UPDATE NOWAIT").find(@admin.id).id
+                assert_equal index + 1, AdminChange.where(actor_id: @admin.id, target_id: @target.id, field: "plan").count
+              end
+            end
+          end
+        end.value
+        subscription_object(plan: "pro", cancel_at_period_end: plan == "none")
+      end
+      admin_patch @path, plan: plan, confirmation: approval
+      assert_response :redirect
+    end
+  ensure
+    AdminChange.where(actor_id: @admin.id).delete_all
+    User.where(id: [@admin.id, @target.id]).destroy_all
+  end
+
   test "billing failures preserve the plan and the audit of each confirmed attempt" do
     row = subscribe
     price

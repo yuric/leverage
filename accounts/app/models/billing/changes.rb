@@ -4,6 +4,8 @@ module Billing
   # the end of the paid period (FR-015). Stripe asks nothing again. Each
   # call locks the owner's account row, settles the snapshot to Stripe's
   # answer before the lock is released, and returns :changed, or a refusal.
+  # A caller may pass a block to recheck a reviewed subscription under that
+  # lock. The call returns :unavailable if the review is stale.
   module Changes
     class << self
       # Returns :changed, :no_subscription, or :ending when the subscription
@@ -13,6 +15,7 @@ module Billing
         user.with_lock do
           row = Subscription.for(user)
           next :no_subscription unless row&.ongoing?
+          next :unavailable if block_given? && !yield(row)
           next :ending if row.ending?
 
           remote = Billing.client.v1.subscriptions.retrieve(row.stripe_subscription_id, { expand: Sync::EXPAND })
@@ -40,6 +43,7 @@ module Billing
         user.with_lock do
           row = Subscription.for(user)
           next :no_subscription unless row&.ongoing?
+          next :unavailable if block_given? && !yield(row)
           next :changed if row.ending?
 
           params = { cancel_at_period_end: true, expand: Sync::EXPAND }

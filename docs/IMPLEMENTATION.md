@@ -3279,9 +3279,13 @@ skeleton's pull request description, as rule AR-004 asks.
     schedule a separate web task for these retries?
     The deletion notice for an admin deletion reads “Your Leverage account
     was deleted by the Leverage team.” The owner reviews that wording.
-    The browser check found that the sign-in form sent a null Origin with
-    `Referrer-Policy: no-referrer` and Rails refused it. The owner approved
-    `same-origin` on the sign-in and admin pages. CSRF checks stay active.
+    The browser check found that account forms sent a null Origin with
+    `Referrer-Policy: no-referrer` and Rails refused it. The sign-in, owner
+    account deletion and admin pages use `same-origin` to preserve the Origin
+    for CSRF checks.
+    For `last_admin`, the Mac currently shows “Leverage couldn’t confirm
+    the deletion. Check your connection and try again.” Should it show the
+    reason the account service gives instead?
     The admin plan failure uses the States table’s typographic apostrophe.
     The earlier billing runbook granted Subscriptions read access. The
     existing plan and cancel calls update subscriptions, so the runbook

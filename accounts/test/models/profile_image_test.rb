@@ -45,6 +45,25 @@ class ProfileImageTest < ActiveSupport::TestCase
     service.define_singleton_method(:upload, upload) if upload
   end
 
+  test "cleanup failure inside another transaction preserves the staged blob and commits unrelated work" do
+    blob = prepared_image(fixture_bytes("profile.png"))
+    service = blob.service
+    original_delete = service.method(:delete)
+    service.define_singleton_method(:delete) { |_| raise Aws::Errors::MissingCredentialsError }
+
+    User.transaction do
+      User.discard_profile_image(blob)
+      @user.update!(first_name: "Changed")
+    end
+
+    assert_equal "Changed", @user.reload.first_name
+    assert ActiveStorage::Blob.unattached.exists?(blob.id)
+    assert_equal fixture_bytes("profile.png"), blob.download
+  ensure
+    service.define_singleton_method(:delete, original_delete) if original_delete
+    User.discard_profile_image(blob) if blob
+  end
+
   test "replacing and clearing a profile image purge the old stored file" do
     old = attach_image("profile.png")
     current = perform_enqueued_jobs { attach_image("profile.jpg") }
@@ -73,6 +92,24 @@ class ProfileImageTest < ActiveSupport::TestCase
     assert_equal old.id, @user.reload.image.blob.id
     assert old.service.exist?(old.key)
     assert_not staged.service.exist?(staged.key)
+  end
+
+  test "rolling back a clear or an account deletion leaves the image attached and readable" do
+    old = attach_image("profile.png")
+    @user.with_lock do
+      @user.remove_profile_image
+      @user.save!
+      raise ActiveRecord::Rollback
+    end
+    assert_equal old.id, @user.reload.image.blob.id
+    assert_equal fixture_bytes("profile.png"), old.download
+
+    @user.with_lock do
+      @user.destroy!
+      raise ActiveRecord::Rollback
+    end
+    assert_equal old.id, @user.reload.image.blob.id
+    assert_equal fixture_bytes("profile.png"), old.download
   end
 
   test "destroying an account purges its stored profile image" do

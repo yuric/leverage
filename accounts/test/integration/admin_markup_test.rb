@@ -40,6 +40,7 @@ class AdminMarkupTest < ActionDispatch::IntegrationTest
       assert_select %[dialog[id="#{opener['data-dialog']}"][aria-labelledby]] do |dialogs|
         assert_select %[h2[id="#{dialogs.first['aria-labelledby']}"]]
         assert_select 'button[autofocus]', text: 'Cancel'
+        assert_select 'button[data-confirm-submit]:not([aria-label])', text: "#{action.capitalize} account"
         if action == :delete
           input = css_select('input[name="typed_email"][aria-describedby]').sole
           assert_select %[label[for="#{input['id']}"]]

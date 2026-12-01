@@ -48,17 +48,17 @@ whose apps are running and to take one down.
 | AD-1 | Each hosted account has a role, user or admin. New accounts are users. |
 | AD-2 | An operator command in the account service makes an existing account an admin from an email address given when the command runs. The address is never stored in the repository, a migration or a seed. |
 | AD-3 | `/admin` and every page and action under it answer only to a signed-in, verified, unlocked admin using the browser session. Anyone else gets 403, or the sign-in page when not signed in. A request with the Mac's session (JSON or bearer) gets 406, as the account deletion page does. |
-| AD-4 | The users page shows the number of accounts and of locked accounts, a case-insensitive prefix search by email, first name or last name, 40 accounts per page, newest first, and one row per account: image, name, email, role, plan, number of live apps, last sign-in and number of sign-ins. Each row has Apps, Edit, Lock (or Unlock) and Delete. |
+| AD-4 | The users page shows the number of accounts and of locked accounts, a case-insensitive prefix search by email, first name or last name, 40 accounts per page, newest first, and one row per account: image, name, email, role, plan, number of live apps, last sign-in and number of sign-ins. Each row has Edit, Lock (or Unlock) and Delete in v1. Apps arrives with hosted apps. |
 | AD-5 | Role can be changed from the row, and plan through its own confirmation (AD-11). The plan list is the plans that exist (`starter`, `plus`, `pro` today, read from the billing code) and No plan. |
 | AD-6 | Apps opens, under the row, the account's apps: name, address, Private or Shared, awake or asleep, views in the last 7 days, last visit, date deployed, Details and Open. |
 | AD-7 | An app's page shows its owner (linking to the profile), its Imaginarium entry and version when it has one, views in the last 7 days and all time, visitors in the last 7 days, wake-ups and server errors in the last 7 days, views per day for 14 days, its address, when it was shared, when and from which task it was deployed, its image digest, size and stack, its database's name and size, and its last visit. It offers Open, Make private and Take down. An admin can open any app, private ones included, and every such open is recorded (AD-17). |
 | AD-8 | Edit opens the account's profile: image, first name, last name, email, Set new password, role, plan, sign-in count and last sign-in, and the account's apps. Save applies every change except the plan at once; each field can also be changed on its own. The plan changes only through its own confirmation (AD-11). |
 | AD-9 | Every account has a default image, drawn from its initials, until one is uploaded. Images are PNG or JPEG up to 5 MB, stored with Active Storage in an S3 bucket of the account service's AWS account, and shown only through an admin route. Use default removes an uploaded image and its stored file. |
-| AD-10 | Setting a new password or a new email ends every session of that account, through the same routine password recovery uses, and a sign-in in flight with the old email cannot outlive it. A new email stays verified; a notice goes to the old address, and the account's Stripe Customer email is updated, retried until it succeeds. |
+| AD-10 | Setting a new password or a new email ends every session of that account, through the same routine password recovery uses, and a sign-in in flight with the old email cannot outlive it. A verified account stays verified after an email change, and a notice goes to the former address. If the Stripe Customer email update fails, it stays flagged as pending. The update is retried through Retry on the profile, on the next admin save, or by running `accounts:sync_stripe_emails`. |
 | AD-11 | Changing the plan is its own action: after a confirmation that names the plan and its price, it is recorded and then changes the account's ongoing Stripe subscription to that plan's price with Stripe's default proration, as the Subscription page does (FR-014). For an account with no ongoing subscription the plan cannot be changed and shows No subscription. No plan cancels at the end of the paid period (FR-015). |
 | AD-12 | Lock asks for confirmation, then sets `disabled_at` on the account, which ends its sessions and refuses its sign-ins, workspace grants and recovery mail, as `disabled_at` does today. Once hosted apps exist, Lock also turns Share off on the account's apps, so a locked account's apps cannot be opened but are not deleted; Unlock leaves them private. Lock leaves billing as it is, and its confirmation says renewal continues and points to No plan. A Mac signed in to the locked account locks its workspace within 15 minutes while online, and on reconnecting, through its existing hosted session check. Locked rows are shown greyed with a Locked tag. |
 | AD-13 | Delete shows the account's email with a Copy button and deletes only when the admin types that email exactly. It deletes the account through the same routine as [FR-086](../PRD.md#hosted-workspace-access), so it is refused, with the same message, while Stripe would still bill the account. Once hosted apps exist it also takes down the account's apps. |
-| AD-14 | An admin cannot lock, delete or remove the admin role from their own account. |
+| AD-14 | The admin page refuses actions that would lock or delete the acting admin's own account or remove their admin role. The admin safeguard on owner self-deletion ([FR-086](../PRD.md#hosted-workspace-access)) refuses only the last verified, unlocked admin and returns `last_admin`. |
 | AD-15 | Each account's sign-ins are counted, and its last sign-in time is kept, from the release that adds this page on. |
 | AD-16 | The Settings page holds one setting, live apps per account, default 1, the same for every account, free or paid. An admin changes it without a code deploy. |
 | AD-17 | Every change an admin makes, and every admin open of an app, is recorded with the acting admin's and the account's IDs, the field and the time. A password or email is never recorded. Records keep no foreign key, so they outlive the deletion of either account; a setting change has no account. |
@@ -82,11 +82,12 @@ Decided in the design review on 1 December 2026.
   use tabular digits. Text contrast is at least 4.5:1 in both appearances.
   The admin page disallows inline styles and loads images only from the
   same origin. Existing regular account pages keep their current look.
-- **Row actions.** Each users-list row shows four buttons: Apps, Edit, Lock
-  (Unlock on a locked row) and Delete.
-- **Narrow windows.** Below 48rem each users-list row becomes two lines:
-  the name with the email under it, Role and Plan as small text, and the
-  four buttons in a row beneath, each at least 44px tall. Sign-in figures
+- **Row actions.** In v1 each users-list row shows three buttons. They are
+  Edit, Lock (Unlock on a locked row) and Delete. Apps arrives with hosted apps.
+- **Narrow windows.** Below 48rem the users-list row shows the name with
+  the email under it and Role and Plan as small text. The three v1 buttons
+  (Edit, Lock or Unlock, and Delete) appear in a row beneath, each at least
+  44px tall. Apps joins that row when hosted apps arrive. Sign-in figures
   show only on the profile. Above 48rem the full table shows.
 - **Keyboard and screen readers.** Row buttons name the person, such as
   "Lock Ada Lane". The users table has real column headers. Inline role and
@@ -108,6 +109,8 @@ Decided in the design review on 1 December 2026.
 | Users list | Locked account | Grey row, a Locked tag, Unlock instead of Lock |
 | Any edit | Saved | A status line at the top, "Saved Ada Lane’s profile.", until the next page |
 | Any edit | Field error | The reason under the field, such as "Another account uses this email.", with the form kept as typed |
+| Profile | Stripe email update still pending after a save or Retry | "Stripe didn't answer, so the Stripe email is still pending." |
+| Plan | Ongoing subscription with an unrecognized Price | "Unknown plan", with the control disabled |
 | Plan | Changing | The button reads "Changing plan…" and is disabled |
 | Plan | Stripe failure | "Stripe didn’t answer, so the plan is unchanged. Try again." |
 | Image | Rejected | "Use a PNG or JPEG up to 5 MB." The old image stays |

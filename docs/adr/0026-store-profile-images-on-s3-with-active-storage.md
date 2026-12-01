@@ -20,9 +20,13 @@ worker retains its SES role.
 The account service disables Active Storage's routes and serves the
 original image only through the browser-admin route. It stores each new
 object before changing the profile, so an upload failure preserves the
-previous attachment. Active Job runs the purge inline after the database
-commit. The service serves original images and generates no variants, so
-it can purge without listing the bucket.
+previous attachment. Replacing or clearing an image or deleting its account
+detaches the old image in the database transaction. After that transaction
+commits, the account model removes the stored object and its unattached
+blob. If storage fails, the model logs the error and retains the blob and
+object key for later cleanup. The committed action still succeeds. The
+service serves original images and generates no variants, so it can purge
+without listing the bucket.
 
 ## Alternatives considered
 

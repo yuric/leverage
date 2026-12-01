@@ -30,7 +30,11 @@ class User < ApplicationRecord
   end
 
   def link_state
-    Digest::SHA256.hexdigest([email_address, password_salt, verified_at?].join("\0"))
+    state = [email_address, password_salt, verified_at?]
+    # Returning to a previous address cannot revive its links or coalesce its mail.
+    # Keep links issued before the first address change compatible.
+    state << email_revision unless email_revision.zero?
+    Digest::SHA256.hexdigest(state.join("\0"))
   end
 
   def self.register!(attributes)

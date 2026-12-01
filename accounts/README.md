@@ -77,13 +77,16 @@ and opens `/admin`. Promote an existing account with `accounts:make_admin`
 and `EMAIL` in the environment. The
 [production runbook](../infra/accounts/README.md) covers the first admin
 and profile image storage. Development and tests use disk storage.
+Replacing an image, choosing Use default or deleting its account schedules
+cleanup of the old image after commit. If storage fails, the account service
+logs the error and keeps the unattached blob and object key for later cleanup.
+The profile change or account deletion still succeeds.
 
 | Method | Route | Use |
 | --- | --- | --- |
 | GET | `/admin`, `/admin/users` | List, search and page through hosted accounts. |
-| GET, PATCH | `/admin/users/:id` | Read or save the profile. |
+| GET, PATCH | `/admin/users/:id` | Read or save the profile. Saving a password ends the account’s sessions. |
 | GET | `/admin/users/:id/edit` | Open the profile editor. |
-| PATCH | `/admin/users/:id/set_password` | Set a new password and end the account’s sessions. |
 | GET, PUT, DELETE | `/admin/users/:id/image` | Read, upload or remove the profile image. |
 | GET, PATCH | `/admin/users/:id/change_plan` | Review the price and confirm a subscription change. |
 | GET, PATCH | `/admin/users/:id/lock` | Review and confirm Lock. |
