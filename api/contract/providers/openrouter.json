@@ -52,7 +52,7 @@
     "runs_work": {
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/RunnerConfiguration.swift#L106-L113",
       "evidence": "PRD",
-      "note": "The runner refuses a token's provider (FR-071)."
+      "note": "Not switched on with the other token providers: FR-075 asks the owner to decide whether the provider rule compares the vendor of the model an aggregator's token runs before such a token carries out work, and that decision is open (PRD, Open questions; ADR 0024 item 20 is Proposed). Its chat endpoint is documented and opencode accepts its wire family."
     },
     "single_login": {
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/docs/PRD.md?plain=1#L918",

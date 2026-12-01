@@ -147,7 +147,10 @@ module Leverage
 
           @login = Credential.find_by(id: credential_id, workspace_id: ctx.workspace.id)
           raise NotFound, "No such login" unless @login
-          raise Invalid, "The agent's login must be an added login" unless Providers.runs_work?(@login.provider) && @login.last_verified_at
+          # As at connect_seat: an added credential that carries out work.
+          unless Providers.runs_work?(@login.provider) && @login.runnable_token_settings? && @login.last_verified_at
+            raise Invalid, "The agent's credential must be an added credential that carries out work"
+          end
         end
 
         # A change of role while the seat holds a task or a review (HE-27).

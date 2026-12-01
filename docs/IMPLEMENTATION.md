@@ -148,7 +148,7 @@ The run ends when the build is done or the owner stops it.
   Phase 1 (descriptors, capability facts, the CLI port clean-up and the
   moved detectors, about 6 to 9 weeks) starts with the pull request that
   creates it and its README guide (FR-084). How a task runs on an API token
-  is still open (see Waiting for the owner).
+  was decided in ADR 0024 and built in phase 2a (see below).
 
 - The public Mac release has open gates. The initial manifest has no
   candidate, and the signed installer and the site still need a rehearsal
@@ -158,6 +158,53 @@ The run ends when the build is done or the owner stops it.
   provisioned in production, and the IAM bootstrap, private database, mail
   delivery and external verification checks, are operational steps this file
   cannot verify.
+
+### Providers phase 2a: API tokens through opencode
+
+The owner chose path 2a on 2026-12-01: an API token carries out work
+through a command-line harness that takes a key, opencode first, and
+delegated its decisions, which
+[ADR 0024](adr/0024-tokens-through-opencode.md) records. What merged, in
+order:
+
+- The ADR. [#90](https://github.com/yuric/leverage/pull/90)
+- The token from the helper to the runner on standard input (FR-069).
+  [#91](https://github.com/yuric/leverage/pull/91)
+- The contract: `harnesses/opencode.json`, each token provider's chat
+  endpoint and outcome rules, and the priced model snapshot.
+  [#92](https://github.com/yuric/leverage/pull/92)
+- The app: a token's model and per-run ceiling at Add credential, Token
+  stopped working, and a working token offered by Connect, Change and
+  Handoff. [#93](https://github.com/yuric/leverage/pull/93)
+- The runner's opencode translation, spend and ceiling.
+  [#94](https://github.com/yuric/leverage/pull/94)
+- The server: candidates, `start_seat`'s harness and kind, the budget
+  hold at the per-run ceiling and `set_spend_ceiling`.
+  [#95](https://github.com/yuric/leverage/pull/95)
+- The made-up token provider added by data alone in CI.
+  [#96](https://github.com/yuric/leverage/pull/96)
+- The follow-ups for the app's spend-ceiling wiring and a token review's
+  spend report ([#97](https://github.com/yuric/leverage/pull/97),
+  [#98](https://github.com/yuric/leverage/pull/98)) and the app tests'
+  made-up harness ([#99](https://github.com/yuric/leverage/pull/99)).
+- The switch-on: `scripts/e2e_tokens.sh` and the Claude API, OpenAI API,
+  Gemini API and Grok API descriptors set to `runs_work: true` (FR-071,
+  ADR 0024 item 21). OpenRouter stays off (question 29).
+
+Pull requests 95 to 99 were open when the switch-on was written; its
+description says which had merged when it was opened.
+
+What is not verified:
+
+- No real opencode has run, on any token. Every opencode fact is read from
+  its source at release 2.4.3
+  ([the spike](research/multi-provider-architecture/research/opencode-spike.md)),
+  and every case runs the stand-in opencode.
+- Every limit and sign-out rule of a token provider, and every opencode
+  reply file, is `invented` (ADR 0009) until a real reply is recorded.
+- ADR 0024 is Proposed until the owner reads it.
+- A task's own cap crossed by a token run is not shown end to end; the
+  per-run ceiling's budget hold is.
 
 ### General role and landing prompt on `main`
 
@@ -3202,6 +3249,18 @@ skeleton's pull request description, as rule AR-004 asks.
       prompts the owner has not edited, since catalog prompts are written to
       pass it.
 
+29. **OpenRouter in the tokens' switch-on.** ADR 0024 item 21 switches on
+    every token provider whose descriptor names a documented `openai_chat`
+    endpoint, and OpenRouter's does. FR-075 asks the owner to decide,
+    before an aggregator's token carries out work, whether the provider
+    rule compares the vendor of the model it runs, and the PRD's open
+    decisions table lists that as not settled. ADR 0024 item 20 keeps
+    OpenRouter its own provider, but the ADR is Proposed.
+    *Chosen meanwhile:* the switch-on turns on the Claude API, the OpenAI
+    API, the Gemini API and the Grok API, and leaves OpenRouter off.
+    **Alternative.** Accept item 20 as the FR-075 decision and switch
+    OpenRouter on in a pull request of its own.
+
 ## Waiting for the owner
 
 Merged pull requests keep both AI-assistance boxes unticked until the owner
@@ -3211,6 +3270,8 @@ run is also listed here until the owner has read it.
 | Item | What is waiting |
 | --- | --- |
 | [ADR 0024](adr/0024-tokens-through-opencode.md) | The owner chose path 2a on 2026-12-01 and delegated its decisions. Read the ADR: the per-credential harness, the token on standard input, the inline opencode configuration, the key that build commands can read, the per-run spend ceiling and its budget hold. Merging it as `Accepted` is the review |
+| A real opencode run on a real token | The maintainer's developer check: install opencode 2, add a Claude API, OpenAI API, Gemini API or Grok API token in the app with a small per-run ceiling, connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
+| OpenRouter tokens and the aggregator rule | Decide FR-075 (question 29): until then OpenRouter tokens carry out no work |
 | The recovery time ceiling | The owner can set it in Rules > Workspace settings. The setting is empty. Handoff stays not called done until the owner sets it. The six scripted cases used a verification bar of 900 seconds. |
 | Pull requests 3 to 7 | Merged on the owner's instruction before the run started; their AI-assistance boxes are unticked |
 | Pull requests 8, 9 and 10 | Merged in the delegated run after an adversarial review; their AI-assistance boxes are unticked. Pull request 9 lists the choices made for the owner in the PRD |

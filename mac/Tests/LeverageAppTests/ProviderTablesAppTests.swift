@@ -105,7 +105,7 @@ struct ProviderTablesAppTests {
         #expect(body["model"] == .string("claude-sonnet-5-5"))
         #expect(body["credential_id"] == .string(tokenID.contractString))
 
-        let loginsOnly = connect(.generated, logins: [claude, workToken])
+        let loginsOnly = connect(.tokensOff, logins: [claude, workToken])
         await loginsOnly.load()
         #expect(loginsOnly.credentialLabel == "Login")
     }
@@ -153,7 +153,7 @@ struct ProviderTablesAppTests {
             Fixtures.builderID, name: "Claude, Personal", role: .builder, provider: .claude,
             credential: Fixtures.loginID, run: .running)
         let accounts = [limited.credential, workToken.credential]
-        #expect(AgentWait.account(for: seat, in: accounts, at: now)?.id == Fixtures.loginID)
+        #expect(AgentWait.account(for: seat, in: accounts, at: now, tables: .tokensOff)?.id == Fixtures.loginID)
         #expect(AgentWait.account(for: seat, in: accounts, at: now, tables: .madeUp(tokensRunWork: [.claudeApi])) == nil)
     }
 
@@ -174,7 +174,7 @@ struct ProviderTablesAppTests {
         #expect(bodies.map { $0["model"] } == [.null, .string("claude-sonnet-5-5")])
         #expect(bodies.last?["name"] == .string("Claude API, Work"))
 
-        let generated = await AssistantRig.make(credentials: list, choice: .started)
+        let generated = await AssistantRig.make(credentials: list, choice: .started, tables: .tokensOff)
         #expect(generated.setup.facts.credentials.map(\.id) == [Fixtures.loginID])
     }
 
@@ -216,7 +216,7 @@ struct ProviderTablesAppTests {
         #expect(made.model.agentNote == nil)
         #expect(made.model.tiles.allSatisfy { $0.note == nil })
 
-        let generated = await AssistantRig.make(credentials: list, choice: .started)
+        let generated = await AssistantRig.make(credentials: list, choice: .started, tables: .tokensOff)
         #expect(generated.model.agentRows.map(\.cannotReview) == [false, true])
         #expect(generated.model.tiles.filter { $0.note != nil }.map(\.provider) == [.gemini])
     }
@@ -270,11 +270,27 @@ extension ProviderTables {
             harness: .codex, displayName: "Made-up harness", runtime: .cliTool, acceptedLogins: [],
             acceptedTokenWireFamilies: Array(families), canReview: canReview, canAct: true, canRunCommands: true,
             tool: nil, keyHiddenFromCommands: Evidenced(false, .documented))
+        // The made-up harness is the only one that accepts these wire
+        // families, so a token's harness is never ambiguous (ADR 0024 item 5)
+        // and the test's canReview is the one read.
+        let others = generated.harnesses.filter { Set($0.acceptedTokenWireFamilies).isDisjoint(with: families) }
         return ProviderTables(providers: generated.providers.map { descriptor in
             guard providers.contains(descriptor.provider) else { return descriptor }
             return ProviderDescriptor(
                 provider: descriptor.provider, displayName: descriptor.displayName, runsWork: true,
                 singleLogin: descriptor.singleLogin, api: descriptor.api)
-        }, harnesses: generated.harnesses + [harness])
+        }, harnesses: others + [harness])
+    }
+
+    /// The generated tables as they were before the switch-on pull request
+    /// (FR-071): no token provider carries out work.
+    static var tokensOff: ProviderTables {
+        let generated = ProviderTables.generated
+        return ProviderTables(providers: generated.providers.map { descriptor in
+            guard descriptor.provider.kind == .apiToken else { return descriptor }
+            return ProviderDescriptor(
+                provider: descriptor.provider, displayName: descriptor.displayName, runsWork: false,
+                singleLogin: descriptor.singleLogin, api: descriptor.api)
+        }, harnesses: generated.harnesses)
     }
 }

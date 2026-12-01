@@ -299,7 +299,7 @@ struct RosterModelTests {
         let model = makeModel(owner)
         await model.load()
         await model.start(Fixtures.reviewerID)
-        #expect(model.failure(for: Fixtures.reviewerID) == "Codex, Team could not start. Check its login in Credentials.")
+        #expect(model.failure(for: Fixtures.reviewerID) == "Codex, Team could not start. Check its login or token in Credentials.")
         #expect(model.failure(for: Fixtures.builderID) == nil)
     }
 

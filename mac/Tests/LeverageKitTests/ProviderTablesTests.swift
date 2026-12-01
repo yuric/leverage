@@ -26,8 +26,10 @@ struct ProviderTablesTests {
             #expect(harness?.acceptedTokenWireFamilies == [.openaiChat], "\(provider)")
             #expect(harness?.tool?.keyVariable?.value == "LEVERAGE_OPENCODE_API_KEY", "\(provider)")
             #expect(harness?.keyHiddenFromCommands?.value == false, "\(provider)")
-            // FR-071: no token runs work until its own switch-on pull request.
-            #expect(!tables.runsWork(provider), "\(provider)")
+            // FR-071: each token provider was switched on in its own pull
+            // request, once the stand-in end-to-end cases passed; OpenRouter
+            // waits for the owner's decision on an aggregator (FR-075).
+            #expect(tables.runsWork(provider) == (provider != .openrouter), "\(provider)")
         }
     }
 
@@ -54,13 +56,16 @@ struct ProviderTablesTests {
             #expect(tables.runsWork(provider) == provider.descriptor.runsWork, "\(provider)")
             #expect(tables.singleLogin(provider) == provider.descriptor.singleLogin, "\(provider)")
         }
-        #expect(Provider.allCases.filter(tables.runsWork) == logins)
+        #expect(Provider.allCases.filter(tables.runsWork) == Provider.allCases.filter { $0 != .openrouter })
         #expect(Provider.allCases.filter(tables.singleLogin) == [.gemini, .grok])
     }
 
     @Test("a provider can review when its harness can")
     func canReview() {
-        #expect(Provider.allCases.filter(tables.canReview) == [.claude, .codex, .grok])
+        // opencode can review, so every token provider that runs work can
+        // (FR-071); OpenRouter does not run work yet (FR-075).
+        #expect(Provider.allCases.filter(tables.canReview)
+            == [.claude, .codex, .grok] + tokens.filter { $0 != .openrouter })
     }
 
     @Test("only Antigravity has no sign-in command")
@@ -131,7 +136,8 @@ struct ProviderTablesTests {
         let made = ProviderTables.madeUp(provider: .openrouter, runsWork: true, singleLogin: false, base: harness)
         #expect(made.runsWork(.openrouter))
         #expect(made.canReview(.openrouter))
-        #expect(!made.canReview(.openaiApi))
+        let idle = ProviderTables.madeUp(provider: .openaiApi, runsWork: false, singleLogin: false, base: harness)
+        #expect(!idle.canReview(.openaiApi))
     }
 
     @Test("a made-up provider that runs no work can neither review nor be the default")

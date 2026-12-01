@@ -14,6 +14,8 @@ struct CredentialsHarness {
     let follower: EventFollower
     let helper: RunningHelper
     let providerAPI: RunningProviderAPI
+    /// The helper's own token, for a test that starts the helper again.
+    let helperToken: String
 
     var handoffWorld: HandoffWorld {
         HandoffWorld(folder: folder, tools: tools, work: work, owner: owner, follower: follower, helper: helper)
@@ -41,7 +43,8 @@ struct CredentialsHarness {
             let helper = try RunningHelper(token: helperToken, folder: folder, tools: tools,
                                            providerAPIBase: providerAPI.endpoint)
             return CredentialsHarness(folder: folder, tools: tools, work: work, owner: owner,
-                                      follower: follower, helper: helper, providerAPI: providerAPI)
+                                      follower: follower, helper: helper, providerAPI: providerAPI,
+                                      helperToken: helperToken)
         } catch {
             await providerAPI.stop()
             throw error

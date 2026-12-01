@@ -1,5 +1,6 @@
 require "test_helper"
 require_relative "jobs_support"
+require_relative "../token_world"
 
 # report_limit (PRD L650-L703; milestone 3 plan §2.1 rules 4 to 6, HE-4,
 # HE-8, HE-9, HE-12, HE-13, HE-22, HE-32, HE-33, HD-10; traces 11, 13 and
@@ -11,6 +12,7 @@ require_relative "jobs_support"
 # owner must act) or the review released.
 class ReportLimitTest < ActiveSupport::TestCase
   include JobsSupport
+  include TokenWorld
 
   setup do
     use_scenario(lease_length_seconds: 3600)
@@ -371,7 +373,8 @@ class ReportLimitTest < ActiveSupport::TestCase
     assert_nil @claude_a.reload.limited_since
   end
 
-  test "a credential that is not an added login, a seat with no credential, and not exactly one id are 422 invalid" do
+  test "a credential not added, a token whose provider carries out no work, a seat with no credential, and not exactly one id are 422 invalid" do
+    tokens_switched_off
     trace_11
     token = scenario.token_credential(provider: "claude_api")
     adding = scenario.credential(provider: "codex", added: false)

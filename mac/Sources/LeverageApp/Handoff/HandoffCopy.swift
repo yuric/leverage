@@ -39,7 +39,7 @@ enum HandoffCopy: OwnerFacingCopy {
         case .rule5: "Moving on is always automatic, between two accounts of the same provider too. There is no switch for it."
         case .rule6: "An agent goes back to its own account for its next task once that account has reset."
         case .rule7: "Every piece of work records which account did it."
-        case .rule8: "If no account below is free, the task waits. Its card says which account it is waiting for and when that account resets. If one of the accounts is signed out, the app asks you to sign in again."
+        case .rule8: "If no account below is free, the task waits. Its card says which account it is waiting for and when that account resets. If one of the accounts is signed out, the app asks you to sign in again, or to verify a token that stopped working."
         }
     }
 
