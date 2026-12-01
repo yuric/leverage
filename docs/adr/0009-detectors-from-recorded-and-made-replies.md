@@ -33,7 +33,10 @@ the milestone's plan HD-7, HD-8 and HE-32.
    part of its harness's translation in the runner
    (`mac/Sources/LeverageRunner/Harnesses/`), with `ReplyReading` and
    `LimitWindowWords` beside them. The `Detector` protocol and
-   `RunOutcome` stay in LeverageKit. The rest of this decision is
+   `RunOutcome` stay in LeverageKit. A detector now reads a failed run's
+   `RunEvidence`: a tool run's record, or a failed provider request's
+   bounded `HTTPReplyRecord`, which the provider's `http_outcomes` rules
+   judge (`HTTPOutcomes`, PRD FR-067). The rest of this decision is
    unchanged.
 2. **What a limit is.** A refused run whose reply names one of the four
    windows, in a structured field where the tool gives one, else by the

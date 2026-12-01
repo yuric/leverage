@@ -505,11 +505,20 @@ adds the MCP server.
   default, where it names one); `EnvironmentKeys`; and the protocols the
   app's screens depend on (`AppRuntime`, with `Notifying`,
   `InboxCursorStoring` and `SetupProgressStoring`). `Detection/` holds the
-  `Detector` protocol, its rules' reply files, the record of a failed tool
-  run and the `RunOutcome` a detector answers: limit (with its window and
-  stated reset time), short rate limit, signed out or failed
-  ([ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md)); the
-  detectors themselves are the runner's harness translations;
+  `Detector` protocol, its rules' reply files, the `RunEvidence` of a
+  failed run (a tool run's `ToolRunRecord`, or a failed provider request's
+  `HTTPReplyRecord`: the status, the allowed response headers and two
+  error fields of at most 64 bytes each), the `HTTPOutcomes` evaluator
+  that judges a reply record from the provider's rules, and the
+  `RunOutcome` a detector answers: limit (with its window and stated reset
+  time), short rate limit, signed out or failed
+  ([ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md),
+  [ADR 0022](adr/0022-providers-and-harnesses.md)); the detectors
+  themselves are the runner's harness translations. `ProviderHTTP` is the
+  one executor of provider HTTP on the Mac, with `BundledProgram`, which
+  tells whether a program runs from an app bundle, and
+  `Providers/TokenValidity` gives a token's verdict from its validity
+  reply;
   `SignInStatus` asks a tool's status command whether an account is
   signed in and keeps nothing of its output; `RunEndReport` is the one line
   a runner prints when its account stops, naming the task, the review or
@@ -549,7 +558,13 @@ adds the MCP server.
   After a failed tool run of a seat with a credential, `Interruption` asks
   the detection of the harness's translation and, when that settles
   nothing, `SignInStatus`;
-  it retries a short rate limit after 5, 15 and 45 seconds. On a limit or
+  it retries a short rate limit after 5, 15 and 45 seconds. A failed
+  provider request's record would be judged by the provider's
+  `HTTPOutcomes` instead, with its rate limit a failure; no run sends one
+  yet, and `RunnerHTTP` builds the runner's `ProviderHTTP` from its own
+  program for the run that will. A tool's answer carries its `RunUsage`
+  (input, output and cache tokens, and a stated cost); the run reports
+  its input and output tokens, as before. On a limit or
   a sign-out it stops heartbeating, gives back nothing, prints one
   `RunEndReport` line on standard output and exits 5. Started with work to
   continue (`LEVERAGE_CONTINUE_TASK_ID` or `LEVERAGE_CONTINUE_REVIEW_ID`),
@@ -623,8 +638,9 @@ adds the MCP server.
   How long each part of a stop is given is `StopTimings`, in LeverageKit:
   the app waits 16 seconds for the helper, the helper 10 for a runner, and
   a runner 4 to give back what its seat holds.
-- `UsageRead` runs a version-gated login reader or asks `ProviderHTTP`
-  for a token provider's reply. It reports the reading separately from
+- `UsageRead` runs a version-gated login reader or asks LeverageKit's
+  `ProviderHTTP` for a token provider's reply, and the token check takes
+  its verdict from LeverageKit's `TokenValidity`. It reports the reading separately from
   the check outcome. `LocalChannel` decodes credential messages.
   `PendingTokens` holds a pasted value until Add checks it. The vault
   saves successful tokens by credential ID. `CredentialCleanup` cancels
@@ -764,9 +780,9 @@ the first change that needs one chooses it and adds it here.
 | Persistence | Active Record on PostgreSQL; the record of each backup is the `backup_runs` table. | `KeychainSessionStore` keeps the owner's session. API calls keep nothing on disk: `HTTPTransport.uncachedSession` has no URL cache and no cookies. The bundled helper uses `KeychainTokenVault` for one item per verified API token. Development and smoke helpers use the memory vault. External MCP client settings may contain a self-connected seat's token. The app keeps the appearance choice in macOS preferences through SwiftUI's `@AppStorage` (key `appAppearance`); nothing else is kept there. The subscription's state is a file in the support folder, `subscription.json`, kept by `SubscriptionStore` in LeverageAppServices, as the inbox cursor and the setup choice are kept by their stores. Export Workspace (FR-085) writes only through `WorkspaceExportWriter`, into a new folder the owner picks, readable by the owner alone. [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md) |
 | Notifications | None. | `Notifying` in LeverageKit's `AppRuntime`; the real one is `UserNotifier` in LeverageAppServices, on the platform's `UserNotifications`, made only by `UserNotifier.make(bundleURL:environment:)` and only for a `.app` bundle with `LEVERAGE_NOTIFICATIONS` not `off`; everywhere else, tests included, the form that posts nothing. `InboxWatcher` in LeverageApp is its caller for the server's items, and `SubscriptionModel` for the Subscription item the app opens itself. |
 | Backups | `Leverage::Backup` (`api/lib/leverage/backup.rb`), run by `api/bin/backup` in the `backup` service and by `api/bin/restore` ([ADR 0010](adr/0010-daily-backup-and-restore.md)). | None: the app only makes the folder (`ServerFiles`). |
-| How a run ends for a reason | `report_limit` and `report_signed_out` (`report_job_limit` and `report_job_signed_out` for a job's run) through the transition function; `Leverage::Handoff` decides what follows. | The harness translation's detection in LeverageRunner and `SignInStatus` in LeverageKit, asked by the runner's `Interruption`; exit code 5 with one `RunEndReport` line on standard output; the helper's `InterruptionReporter` sends the report ([ADR 0008](adr/0008-how-a-run-moves-to-another-account.md)). |
+| How a run ends for a reason | `report_limit` and `report_signed_out` (`report_job_limit` and `report_job_signed_out` for a job's run) through the transition function; `Leverage::Handoff` decides what follows. | The harness translation's detection in LeverageRunner for a tool run, LeverageKit's `HTTPOutcomes` for a failed provider request, and `SignInStatus` in LeverageKit, asked by the runner's `Interruption`; exit code 5 with one `RunEndReport` line on standard output; the helper's `InterruptionReporter` sends the report ([ADR 0008](adr/0008-how-a-run-moves-to-another-account.md)). |
 | Child processes | None. | `Subprocess` in LeverageKit uses an absolute program path, an allow-listed environment, its own process group, drained outputs and a time limit or stop that ends the group. Standard input defaults to `/dev/null`. The session form keeps input open for the helper channel and Codex app-server. `ProviderCatalog.toolEnvironment` builds the tool environment and `HelperSupervisor` builds the helper's environment. Docker gets only `HOME` and `PATH`. |
-| Requests to a provider's API | None. | The helper's `ProviderHTTP` uses an ephemeral `URLSession` for a single bounded GET and returns only the catalog's allowed response headers. The Leverage API's `HTTPTransport` uses separate authentication and exposes no headers. |
+| Requests to a provider's API | None. | `ProviderHTTP` in LeverageKit uses an ephemeral `URLSession` for a single bounded GET and returns only the catalog's allowed response headers. The helper sends its token checks and usage reads through it; the runner's `RunnerHTTP` builds it from the runner's own program, and no run sends a request yet. The Leverage API's `HTTPTransport` uses separate authentication and exposes no headers. |
 | App to helper | Helper work is queued through the owner interface. | `HelperSupervisor` starts and stops the helper and sends the two messages in [Interfaces](#interfaces) on standard input. The support folder holds the pending cleanup queue described in [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md). |
 | Shared helpers | `Leverage::Contract` (`api/lib/leverage/contract.rb`) reads `api/contract/` and validates a payload against its schema with `json_schemer`. | LeverageKit. |
 
@@ -1235,7 +1251,10 @@ the server. Security review starts here; see [SECURITY.md](../SECURITY.md).
   reads its one signed-in field and keeps, logs and returns nothing else;
   it answers signed out only on the tool's own signed-out reply. Grok's
   standard output is the agent's answer and is never read for a limit or a
-  sign-out, nor is any run a signal killed.
+  sign-out, nor is any run a signal killed. A failed provider request is
+  judged from an `HTTPReplyRecord` only: its status, the provider's
+  allowed headers and two error fields of at most 64 bytes each, never
+  the token or any other byte of the body (FR-067).
 - **Provider API tokens.** The secure field sends the pasted value to the
   helper over standard input. The Rails Add request carries the fixed
   mask. The helper checks the value at the locally selected catalog
@@ -1244,8 +1263,8 @@ the server. Security review starts here; see [SECURITY.md](../SECURITY.md).
   authentication in a header. The sender refuses redirects, limits the
   body to 1 MiB, uses no cookies or cache, and gives the reader only
   named headers.
-  The loopback test override is refused by a bundled helper and accepts
-  only a marked made-up token. The app's helper environment omits the
+  The loopback test override is refused by a bundled program, the
+  helper or the runner, and accepts only a marked made-up token. The app's helper environment omits the
   override. [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md)
 - **Usage and account facts.** Readers treat replies as bounded, untrusted
   input and keep no raw reply. The Codex session checks the account home

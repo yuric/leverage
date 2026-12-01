@@ -159,7 +159,7 @@ enum RealProviderRun {
             let driver = try RunDrivers.driver(for: configuration)
             let answer = try await driver.run(prompt: prompt, in: inputs.folder, purpose: .build)
             result.exitStatus = "0"
-            result.tokens = answer.tokens
+            result.tokens = answer.usage.tokens
             switch AnswerParser.builder(answer.text) {
             case .evidence: result.answerLine = "evidence"
             case .cannot: result.answerLine = "cannot"

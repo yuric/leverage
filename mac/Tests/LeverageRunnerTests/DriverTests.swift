@@ -205,7 +205,7 @@ struct DriverTests {
         let answer = try await setup.driver(test).run(prompt: Self.buildPrompt, in: setup.work, purpose: .build)
 
         #expect(AnswerParser.builder(answer.text) == .evidence("criterion-1.txt in \(setup.work.path)"))
-        #expect(answer.tokens == test.tokens)
+        #expect(answer.usage.tokens == test.tokens)
         #expect(FileManager.default.fileExists(atPath: setup.work.appendingPathComponent("criterion-1.txt").path))
     }
 
@@ -322,7 +322,8 @@ struct DriverTests {
         try setup.signIn(gemini)
         let answered = try await setup.driver(gemini, timeout: 60).execute(ToolRunRequest(
             prompt: Prompts.ready, folder: setup.work, purpose: .check, timeLimitSeconds: 600))
-        #expect(answered == .answered(ToolAnswer(text: "ready\n", tokens: gemini.tokens)))
+        #expect(answered == .answered(ToolAnswer(text: "ready\n", usage: RunUsage(inputTokens: 90, outputTokens: 20))))
+        #expect(gemini.tokens == 110)
         let argv = try setup.lastCall().argv
         let index = try #require(argv.firstIndex(of: "--print-timeout"))
         #expect(argv.dropFirst(index + 1).first == "60s")
@@ -390,7 +391,7 @@ struct OutputReadingTests {
     @Test("a Codex run that reconnected and then completed is an answer")
     func codexReconnected() throws {
         let answer = try CodexTranslation().read(standardOutput: Self.reconnected, outputFile: Data("ready".utf8))
-        #expect(answer == ToolAnswer(text: "ready", tokens: 2))
+        #expect(answer == ToolAnswer(text: "ready", usage: RunUsage(inputTokens: 1, outputTokens: 1)))
     }
 
     @Test("a Codex run with a failed turn is a reported error")
@@ -450,20 +451,21 @@ struct OutputReadingTests {
     @Test("a usage figure out of range in a tool's answer costs the figure, not the answer", arguments: hugeUsage)
     func hugeUsageIsAnAnswer(usage: String) throws {
         let claude = Data(#"{"type":"result","is_error":false,"result":"ready","usage":\#(usage)}"#.utf8)
-        #expect(try ClaudeCodeTranslation().read(standardOutput: claude, outputFile: nil) == ToolAnswer(text: "ready", tokens: 7))
+        #expect(try ClaudeCodeTranslation().read(standardOutput: claude, outputFile: nil)
+            == ToolAnswer(text: "ready", usage: RunUsage(outputTokens: 7)))
         let agy = Data(#"{"status":"SUCCESS","response":"ready","usage":\#(usage)}"#.utf8)
         #expect(try AgyTranslation().read(standardOutput: agy, outputFile: nil)
-            == ToolAnswer(text: "ready", tokens: 7))
+            == ToolAnswer(text: "ready", usage: RunUsage(outputTokens: 7)))
         let codex = Data(#"{"type":"turn.completed","usage":\#(usage)}"#.utf8)
         #expect(try CodexTranslation().read(standardOutput: codex, outputFile: Data("ready".utf8))
-            == ToolAnswer(text: "ready", tokens: 7))
+            == ToolAnswer(text: "ready", usage: RunUsage(outputTokens: 7)))
     }
 
     @Test("Codex's turns never add up past the largest whole number")
     func codexManyTurns() throws {
         let turn = #"{"type":"turn.completed","usage":{"input_tokens":9000000000000000,"output_tokens":9000000000000000}}"#
         let output = Data(Array(repeating: turn, count: 600).joined(separator: "\n").utf8)
-        #expect(try CodexTranslation().read(standardOutput: output, outputFile: Data("ready".utf8)).tokens == Int.max)
+        #expect(try CodexTranslation().read(standardOutput: output, outputFile: Data("ready".utf8)).usage.tokens == Int.max)
     }
 }
 

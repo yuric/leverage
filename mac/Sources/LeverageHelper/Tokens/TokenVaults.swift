@@ -9,24 +9,11 @@ import Security
 enum TokenVaults {
     static func make(executableURL: URL, environment: [String: String]) -> any TokenVault {
         #if canImport(Security)
-        if environment[EnvironmentKeys.tokenStore] != "memory", isBundled(executableURL: executableURL) {
+        if environment[EnvironmentKeys.tokenStore] != "memory", BundledProgram.isBundled(executableURL: executableURL) {
             return KeychainTokenVault()
         }
         #endif
         return MemoryTokenVault()
-    }
-
-    /// Matches the bundle's executable directory, including a helper launched through a symlink (TK-2).
-    static func isBundled(executableURL: URL) -> Bool {
-        guard executableURL.isFileURL else { return false }
-        return [executableURL.standardizedFileURL, executableURL.resolvingSymlinksInPath()].contains { url in
-            let executableDirectory = url.deletingLastPathComponent()
-            let contents = executableDirectory.deletingLastPathComponent()
-            let bundle = contents.deletingLastPathComponent()
-            return executableDirectory.lastPathComponent.lowercased() == "macos"
-                && contents.lastPathComponent.lowercased() == "contents"
-                && bundle.pathExtension.lowercased() == "app"
-        }
     }
 }
 

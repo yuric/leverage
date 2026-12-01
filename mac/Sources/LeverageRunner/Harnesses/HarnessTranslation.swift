@@ -19,7 +19,9 @@ struct TranslationInput: Sendable {
 /// as its `Detector`, its limit and sign-out rules (HD-7). Each lives in
 /// `Harnesses/<Harness>/<Harness>Translation.swift`, so that an output
 /// format and the rules that read it change together. A translation does
-/// no I/O: `ProcessToolDriver` runs the tool.
+/// no I/O: `ProcessToolDriver` runs the tool. Its detector reads only a
+/// tool run's record (`RunEvidence.process`); any other evidence is
+/// `failed` to it.
 protocol HarnessTranslation: Detector {
     /// Whether the tool writes its answer to a file whose path it is given.
     var usesOutputFile: Bool { get }
@@ -85,10 +87,11 @@ enum HarnessTranslations {
         return first < 0 ? Int.min : Int.max
     }
 
-    /// A usage object's input and output tokens together.
-    static func tokens(_ usage: Any?) -> Int {
+    /// A usage object's input and output tokens. No tool's reply read
+    /// today is known to give cache tokens or a cost, so none is read.
+    static func usage(_ usage: Any?) -> RunUsage {
         let usage = usage as? [String: Any]
-        return sum(count(usage?["input_tokens"]), count(usage?["output_tokens"]))
+        return RunUsage(inputTokens: count(usage?["input_tokens"]), outputTokens: count(usage?["output_tokens"]))
     }
 
     /// The Boolean value of a JSON field, or nil.

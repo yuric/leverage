@@ -130,7 +130,7 @@ extension JobToolRun {
             }
             switch try await run(framed, job: claim.jobID, timeLimit: limit, context: runContext) {
             case .answered(let answer):
-                tokens += answer.tokens
+                tokens += answer.usage.tokens
                 if let result = parse(answer.text, nonce) {
                     context.state.toolAnswered()
                     return .result(JobResultRequest(result: result, tokens: tokens, spend: 0))
@@ -153,6 +153,8 @@ extension JobToolRun {
 extension Interruption {
     /// Keeps limit and sign-out detection, with one invocation per attempt.
     var withoutInPlaceRetries: Interruption {
-        Interruption(provider: provider, hasCredential: hasCredential, waits: [], signInStatus: signInStatus, log: log)
+        Interruption(
+            provider: provider, hasCredential: hasCredential, waits: [], signInStatus: signInStatus,
+            httpRules: httpRules, log: log)
     }
 }
