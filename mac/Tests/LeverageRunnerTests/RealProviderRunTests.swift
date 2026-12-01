@@ -207,6 +207,7 @@ enum RealProviderRun {
         case .timedOut: "timed out"
         case .couldNotStart: "did not start"
         case .reportedError, .unreadableOutput: "0"
+        case .spendCeilingReached: "stopped at the spend ceiling"
         }
     }
 

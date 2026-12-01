@@ -22,8 +22,9 @@ public enum StandIns {
     /// tests read them here; the stand-ins play the copy's.
     public static let replies = sourceFolder.appendingPathComponent("replies", isDirectory: true)
 
-    /// The four providers' tools, by the name of their program.
-    public static let toolNames = ["claude", "codex", "agy", "grok"]
+    /// The providers' tools and opencode, the harness of API tokens, by
+    /// the name of their program.
+    public static let toolNames = ["claude", "codex", "agy", "grok", "opencode"]
 
     /// The made-up email and organisation the stand-ins' status output
     /// prints, which a secret scan must never find in a log or the database.
@@ -209,23 +210,47 @@ public struct StandInScenario: Encodable, Sendable {
         public var times: Int?
         /// Sign the account out before its `onPrompt`-th work prompt.
         public var signOut: Bool?
+        /// opencode only: play the reply file's error line as a `retry`
+        /// line, and then wait as opencode does until stopped.
+        public var asRetry: Bool?
 
         /// Answer the account's `onPrompt`-th work prompt with `reply`, and
-        /// the `times - 1` after it too; never again.
+        /// the `times - 1` after it too; never again. For opencode, with
+        /// `asRetry`, the reply is played as a `retry` line.
         public static func reply(
             _ reply: String, tool: String, account: URL?, onPrompt: Int, resetInSeconds: Int? = nil,
-            times: Int? = nil
+            times: Int? = nil, asRetry: Bool? = nil
         ) -> Directive {
             Directive(
                 tool: tool, account: account?.path, onPrompt: onPrompt, reply: reply,
-                resetInSeconds: resetInSeconds, times: times, signOut: nil)
+                resetInSeconds: resetInSeconds, times: times, signOut: nil, asRetry: asRetry)
         }
 
         /// Sign the account out just before its `beforePrompt`-th work prompt.
         public static func signOut(tool: String, account: URL?, beforePrompt: Int) -> Directive {
             Directive(
                 tool: tool, account: account?.path, onPrompt: beforePrompt, reply: nil,
-                resetInSeconds: nil, times: nil, signOut: true)
+                resetInSeconds: nil, times: nil, signOut: true, asRetry: nil)
+        }
+    }
+
+    /// One opencode request's tokens, in its `step_finish` shape.
+    public struct OpenCodeTokens: Encodable, Sendable {
+        public struct Cache: Encodable, Sendable {
+            public var read: Int
+            public var write: Int
+        }
+
+        public var input: Int
+        public var output: Int
+        public var reasoning: Int
+        public var cache: Cache
+
+        public init(input: Int, output: Int, reasoning: Int = 0, cacheRead: Int = 0, cacheWrite: Int = 0) {
+            self.input = input
+            self.output = output
+            self.reasoning = reasoning
+            cache = Cache(read: cacheRead, write: cacheWrite)
         }
     }
 
@@ -289,16 +314,25 @@ public struct StandInScenario: Encodable, Sendable {
     /// Every account's directives.
     public var directives: [Directive]
     public var usage: [UsageDirective]
+    /// opencode: the tool-call steps before its answer (1 when nil), each
+    /// step's tokens, and a pause after each in seconds.
+    public var opencodeToolSteps: Int?
+    public var opencodeStepTokens: OpenCodeTokens?
+    public var opencodeStepSeconds: Double?
 
     public init(
         reviews: [Review] = [], gateFile: String? = nil, builder: Builder = .evidence,
-        directives: [Directive] = [], usage: [UsageDirective] = []
+        directives: [Directive] = [], usage: [UsageDirective] = [], opencodeToolSteps: Int? = nil,
+        opencodeStepTokens: OpenCodeTokens? = nil, opencodeStepSeconds: Double? = nil
     ) {
         self.reviews = reviews
         self.gateFile = gateFile
         self.builder = builder
         self.directives = directives
         self.usage = usage
+        self.opencodeToolSteps = opencodeToolSteps
+        self.opencodeStepTokens = opencodeStepTokens
+        self.opencodeStepSeconds = opencodeStepSeconds
     }
 }
 

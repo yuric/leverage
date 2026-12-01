@@ -54,6 +54,15 @@ public enum EnvironmentKeys {
     /// `api_token` when the run is on an API token, whose value then comes
     /// once on the runner's standard input (FR-069); absent for a login.
     public static let credentialKind = "LEVERAGE_CREDENTIAL_KIND"
+    /// The per-run spend ceiling of a run on an API token, in US dollars as
+    /// a decimal string, from the `start_seat` request's `run_spend_ceiling`:
+    /// the runner stops the tool once the run's spend reaches it (FR-077,
+    /// ADR 0024 item 16). Absent: no run is stopped for its spend.
+    public static let runSpendCeiling = "LEVERAGE_RUN_SPEND_CEILING"
+    /// The version the helper read from the tool it found (`--version`), so
+    /// that the runner can refuse a tool its harness's translation does not
+    /// drive, such as opencode before 2 (ADR 0024 item 1).
+    public static let toolVersion = "LEVERAGE_TOOL_VERSION"
 
     // Read by the app, and the support folder by the helper too.
 

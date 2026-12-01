@@ -1020,10 +1020,11 @@ refuses malformed lines and uses a payload-free diagnostic.
 
 ## Providers' tools
 
-The runner and the helper drive four login providers' tools from the
-harness descriptors in `api/contract/harnesses/`, read through
-`ProviderCatalog` in LeverageKit, which builds each login's entry from
-them, and one translation per harness in `LeverageRunner`. The app and the
+The runner and the helper drive four login providers' tools, and opencode
+for an API token, from the harness descriptors in
+`api/contract/harnesses/`, read through `ProviderCatalog` in LeverageKit,
+which builds each login's and each token provider's entry from them, and
+one translation per harness in `LeverageRunner`. The app and the
 helper ask `ProviderTables` which harness runs a provider and what it can
 do. The API validates model and effort against the same
 [model catalog](#interfaces) that supplies the Mac app's choices. Each
@@ -1039,6 +1040,25 @@ documentation, never run; `unverified` is none of these. Nothing below
 | Codex (Codex, `codex`) | `CODEX_HOME` (`probe`) | `codex login status`, signed out when it says "Not logged in" (`probe`); `codex login` (`help`) | `https://chatgpt.com/codex/install.sh` with `/bin/sh` (`documented`) | `codex exec <prompt> --json --sandbox read-only --skip-git-repo-check --ephemeral -C <dir> -o <file>` (`probe`) | `--sandbox workspace-write`, `-m` (`help`); no effort is passed, and Connect asks for none |
 | Gemini (Antigravity, `agy`) | One sign-in for the Mac (`help`; the PRD states it) | No status or sign-in command (`help`): the test prompt is repeated | `https://antigravity.google/cli/install.sh` with `/bin/bash` (`documented`) | Not offered: `agy -p <prompt> --output-format json --print-timeout <n>s --mode plan` answered with a plan, not the word asked for (`probe`), so the runner refuses a Gemini reviewer and Connect does not list a Gemini login for one | Builder: the same without `--mode plan`, with `--mode accept-edits`, `--model`, `--effort` (`help`) |
 | Grok (Grok Build, `grok`) | Treated as one sign-in for the Mac (`unverified`) | `grok models`, signed out when it says "You are not authenticated." (`probe`); `grok login --oauth` (`help`) | None: no documented source was reachable (`unverified`) | `grok -p <prompt> --cwd <dir> --permission-mode plan` (`help`) | `--permission-mode acceptEdits`, `-m` (`help`); no effort is passed, and Connect asks for none |
+
+An API token runs on opencode, the one harness that accepts its provider's
+wire family, `openai_chat`
+([ADR 0024](adr/0024-tokens-through-opencode.md)). Every fact about it is
+read in opencode's source at release 2.4.3 and none has run (`unverified`);
+the automated runs use a stand-in opencode.
+
+| Harness (tool) | Credential and state | Command line | Reading |
+| --- | --- | --- | --- |
+| opencode (`opencode`, 2.x only; the runner refuses 1.x or a version it cannot read, from `LEVERAGE_TOOL_VERSION`) | The token in `LEVERAGE_OPENCODE_API_KEY` of the tool's own environment only; `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` under the run's folder; `OPENCODE_DB=:memory:` and the switches that skip project settings, `CLAUDE.md`, the model list fetch and the update check; the provider, model and agents inline in `OPENCODE_CONFIG_CONTENT` | `opencode run --standalone --format json --model leverage/<model> --agent leverage-build` for a build or an approved action, `--agent leverage-readonly` (read, glob, grep and list only) for the rest; the prompt on standard input, then closed; never `--auto` | The text of the last step that stops; usage summed over `step_finish`, priced from the model catalog, never opencode's own cost; an `error` line, or a `retry` line with 429 or 402 at which the runner stops the tool, judged by the provider's `http_outcomes` |
+
+A token run is refused before any tool starts when its model has no
+catalog price or does not support tools. The runner sums each request's
+spend while the tool runs and stops the tool once the run's spend reaches
+`LEVERAGE_RUN_SPEND_CEILING`, the `start_seat` request's
+`run_spend_ceiling`; a builder then reports the spend with
+`run_ceiling_reached` and waits on hold. With no ceiling, no run is
+stopped for its spend. A token has no status command: after a failure no
+reply settles, the runner asks the provider's validity request.
 
 An orchestrator's rule check and a planner's draft run each tool in its
 check mode, the answering check the helper's test prompt uses, in a new
@@ -1067,7 +1087,8 @@ no model set, so these flags have never run in check mode.
 
 No tool run of any kind is started with a prompt over 512 KiB, because a
 tool gets its prompt as one argument and the Mac starts no program whose
-arguments pass 1 MiB. The runner then starts no tool and logs the reason
+arguments pass 1 MiB. opencode reads its prompt on standard input instead,
+under the same limit. The runner then starts no tool and logs the reason
 with both sizes. For a job it sends no result, so a check ends in `error`
 after its two run timeouts, and a draft is dropped after its second. For
 a build, a review or an outward action it counts a failed tool run and
@@ -1083,7 +1104,8 @@ a runner.
 The test prompt of Claude, Codex and Antigravity answered "ready" under the
 allow-listed environment (`probe`); Grok was signed out, so no prompt ran.
 No installer and no sign-in command has been run by an agent. The runner
-closes the tool's standard input, runs it in the task's folder (a job's
+closes the tool's standard input (opencode's once the prompt is written),
+runs it in the task's folder (a job's
 run in its empty folder) under a time limit, and passes no flag that
 skips permissions or sandboxing.
 An installer is downloaded only over HTTPS from a host its catalog entry
@@ -1092,7 +1114,7 @@ lists.
 A tool is looked for in `<support folder>/tools/<provider>/`,
 `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, then in its own
 harness's `tool.extra_search_folders`, which are relative to the home
-folder (only Grok Build's `~/.grok/bin`), and last on the helper's
+folder (Grok Build's `~/.grok/bin` and opencode's `~/.opencode/bin`), and last on the helper's
 `PATH`. Its `PATH` is its own folder, those folders without the helper's
 `PATH`, and `/usr/bin:/bin`, so no tool sees another harness's extra
 folders. With `LEVERAGE_TOOL_DIR` set, that folder is the only one.
@@ -1280,8 +1302,9 @@ the server. Security review starts here; see [SECURITY.md](../SECURITY.md).
   5 seconds, and holds it as a `ProviderSecret`, which prints a mask and is
   not Codable. A token run needs no account folder. The tool's environment
   never holds the token: `ToolSettings.keyEnvironment(variable:)` gives it
-  to a harness whose descriptor names a key variable, and no harness does
-  yet. A token run also has `runs/<run id>/` in the support folder, mode
+  to a harness whose descriptor names a key variable, opencode's
+  `LEVERAGE_OPENCODE_API_KEY`, in that run's child environment alone (see
+  [Providers' tools](#providers-tools)). A token run also has `runs/<run id>/` in the support folder, mode
   0700, which the runner removes when the run ends, a stop signal
   included, and the helper empties `runs/` when it starts, never following
   a link. [ADR 0024](adr/0024-tokens-through-opencode.md)

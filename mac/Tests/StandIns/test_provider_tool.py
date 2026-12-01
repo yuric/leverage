@@ -1182,6 +1182,121 @@ def kill_group(process):
     process.wait()
 
 
+class OpenCode(StandInTestCase):
+    """The opencode stand-in (ADR 0024): the runner's command line, the
+    prompt on standard input, the key only in its own environment, JSON
+    lines with step usage, and the opencode reply directives."""
+
+    TOKEN = "LVRG-TOKEN-0123456789ab"
+    KEY = "LEVERAGE_OPENCODE_API_KEY"
+    CONFIG = json.dumps({"providers": {"leverage": {"env": [KEY]}},
+                         "agents": {"leverage-build": {}, "leverage-readonly": {}}})
+    ARGV = ("run", "--standalone", "--format", "json", "--model", "leverage/made-up-model",
+            "--agent", "leverage-build")
+
+    def opencode_env(self, **extra):
+        values = {"OPENCODE_CONFIG_CONTENT": self.CONFIG, self.KEY: self.TOKEN}
+        values.update(extra)
+        return self.env(**{k: v for k, v in values.items() if v is not None})
+
+    def run_opencode(self, prompt, *argv, env=None, timeout=30):
+        return subprocess.run([os.path.join(self.root, "bin", "opencode"), *(argv or self.ARGV)],
+                              env=env or self.opencode_env(), cwd=self.work, input=prompt,
+                              capture_output=True, text=True, timeout=timeout)
+
+    @staticmethod
+    def lines(out):
+        return [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
+
+    def test_version_is_two_or_later(self):
+        out = self.run_tool("opencode", "--version")
+        self.assertEqual(out.returncode, 0)
+        self.assertTrue(out.stdout.startswith("2."), out.stdout)
+
+    def test_a_build_reads_the_prompt_on_standard_input_and_answers_in_json_lines(self):
+        out = self.run_opencode("Work on criterion 2. End with LEVERAGE-EVIDENCE: <where>.")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        events = self.lines(out)
+        finishes = [e["part"] for e in events if e["type"] == "step_finish"]
+        self.assertEqual([f["reason"] for f in finishes], ["tool-calls", "stop"])
+        self.assertTrue(all("tokens" in f and "cost" in f for f in finishes))
+        texts = [e["part"]["text"] for e in events if e["type"] == "text"]
+        self.assertEqual(len(texts), 1)
+        self.assertTrue(texts[0].startswith("LEVERAGE-EVIDENCE: criterion-2.txt"))
+        self.assertTrue(os.path.exists(os.path.join(self.work, "criterion-2.txt")))
+
+    def test_the_key_is_checked_and_only_its_presence_is_recorded(self):
+        self.run_opencode("Reply with the single word ready.")
+        for key in (None, "not-a-token"):
+            out = self.run_opencode("Reply with the single word ready.", env=self.opencode_env(**{self.KEY: key}))
+            self.assertEqual(out.returncode, 1)
+            self.assertEqual(self.lines(out)[0]["error"]["status"], 401)
+        with open(self.state("calls.jsonl")) as handle:
+            text = handle.read()
+        self.assertNotIn(self.TOKEN, text)
+        self.assertNotIn("not-a-token", text)
+        envs = [json.loads(line)["env"].get(self.KEY) for line in text.splitlines()]
+        self.assertEqual(envs, ["[token]", None, "[not a token]"])
+
+    def test_any_other_command_line_or_configuration_is_refused(self):
+        base = list(self.ARGV)
+        cases = [
+            [a for a in base if a != "--standalone"],
+            base[:2] + ["--format", "default"] + base[4:],
+            base[:-1] + ["build"],
+            base + ["--auto"],
+        ]
+        for argv in cases:
+            out = self.run_opencode("ready?", *argv)
+            self.assertEqual(out.returncode, 2, argv)
+        for config in ("not json", json.dumps({"providers": {}}),
+                       json.dumps({"providers": {"leverage": {"env": [self.KEY]}}, "agents": {},
+                                   "planted": self.TOKEN})):
+            out = self.run_opencode("ready?", env=self.opencode_env(OPENCODE_CONFIG_CONTENT=config))
+            self.assertEqual(out.returncode, 2, config)
+
+    def test_an_empty_prompt_fails(self):
+        out = self.run_opencode("")
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(self.lines(out)[0]["type"], "error")
+
+    def test_tool_steps_follow_the_scenario(self):
+        tokens = {"input": 1000000, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}}
+        self.write_scenario({"opencode_tool_steps": 3, "opencode_step_tokens": tokens})
+        out = self.run_opencode("Reply with the single word ready.")
+        finishes = [e["part"] for e in self.lines(out) if e["type"] == "step_finish"]
+        self.assertEqual(len(finishes), 4)
+        self.assertEqual(finishes[0]["tokens"], tokens)
+
+    def test_a_directive_plays_an_error_line_from_its_reply_file(self):
+        self.write_scenario({"directives": [{"tool": "opencode", "account": None, "on_prompt": 1,
+                                             "reply": "opencode/openrouter/run-limit-spend.json"}]})
+        prompt = "Work on criterion 1. End with LEVERAGE-EVIDENCE: <where>."
+        out = self.run_opencode(prompt)
+        self.assertEqual(out.returncode, 1)
+        reply = self.reply("opencode/openrouter", "run-limit-spend")
+        self.assertEqual(out.stdout, reply["stdout"])
+        self.assertEqual(self.run_opencode(prompt).returncode, 0, "the reply is played once")
+
+    def test_a_retry_directive_prints_a_retry_line_and_waits_until_stopped(self):
+        self.write_scenario({"directives": [{"tool": "opencode", "account": None, "on_prompt": 1,
+                                             "reply": "opencode/openai_api/run-rate-limited.json",
+                                             "as_retry": True}]})
+        process = subprocess.Popen(
+            [os.path.join(self.root, "bin", "opencode"), *self.ARGV], env=self.opencode_env(), cwd=self.work,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            process.stdin.write("Work on criterion 1. End with LEVERAGE-EVIDENCE: <where>.")
+            process.stdin.close()
+            line = json.loads(process.stdout.readline())
+            self.assertEqual(line["type"], "retry")
+            self.assertEqual(line["error"]["status"], 429)
+            self.assertIsNone(process.poll(), "it waits as opencode does")
+        finally:
+            kill_group(process)
+            process.stdout.close()
+
+
 class UsageDirectives(StandInTestCase):
     def write_reply(self, provider, name, payload):
         path = os.path.join(self.root, "replies", provider, name)

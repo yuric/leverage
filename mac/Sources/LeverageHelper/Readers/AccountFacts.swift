@@ -25,7 +25,7 @@ struct AccountFacts: Sendable {
                       let facts = reply["account"], facts["type"] == .string("chatgpt")
                 else { return Result() }
                 return Self.fields(plan: facts["planType"], email: facts["email"])
-            case .agy, .grok, nil:
+            case .agy, .grok, .opencode, nil:
                 return Result()
             }
         }

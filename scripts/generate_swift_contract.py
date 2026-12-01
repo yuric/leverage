@@ -1028,7 +1028,8 @@ def descriptor_blocks(descriptors):
 
 def stand_in_providers(descriptors):
     """The JSON copy the stand-ins read: each provider's kind and validity
-    request, and each tool's harness, login provider and account variable."""
+    request, and each tool's harness, login provider and account variable,
+    and for a harness that runs only tokens its key variable."""
     providers = {}
     for name in descriptors["registry_order"]:
         descriptor = descriptors["providers"][name]
@@ -1052,6 +1053,12 @@ def stand_in_providers(descriptors):
         for login in harness["accepts"]["logins"]:
             tools[tool["name"]] = {"harness": name, "provider": login,
                                    "account_variable": tool["account_folder_variable"]}
+        # A harness that runs tokens has no login provider; its stand-in
+        # checks the key variable the runner sets (FR-069).
+        if tool.get("key_variable") and not harness["accepts"]["logins"]:
+            tools[tool["name"]] = {"harness": name, "provider": None,
+                                   "account_variable": tool["account_folder_variable"],
+                                   "key_variable": tool["key_variable"]}
     document = {
         "generated": "By scripts/generate_swift_contract.py from api/contract/providers/ and "
                      "api/contract/harnesses/. Do not edit: change the contract and run the script.",

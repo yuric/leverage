@@ -45,6 +45,7 @@ struct CheckJob: Sendable {
             action = nil
         }
         var tokens = 0
+        var spend = Decimal(0)
         for attempt in 1...(allowsSecondRun ? 2 : 1) {
             guard let limit = Self.timeLimit(runDueAt: claim.runDueAt, now: context.timing.now()),
                   limit >= Self.minimumRunSeconds else {
@@ -64,14 +65,21 @@ struct CheckJob: Sendable {
             switch try await JobToolRun.run(prompt, job: claim.jobID, timeLimit: limit, context: context) {
             case .answered(let answer):
                 tokens += answer.usage.tokens
+                spend += answer.spend
                 if let verdict = VerdictParser.parse(
                     answer.text, nonce: nonce, mayAnswerNotApplicable: material.mayAnswerNotApplicable) {
                     context.state.toolAnswered()
-                    // Spend is 0 for a login (RD-32, CL-11).
-                    return .result(JobResultRequest(result: .ruleCheck(verdict), tokens: tokens, spend: 0))
+                    // Spend is 0 for a login (RD-32, CL-11), and a token's
+                    // is priced from the model catalog (FR-077).
+                    return .result(JobResultRequest(result: .ruleCheck(verdict), tokens: tokens, spend: spend))
                 }
                 context.state.toolFailed()
                 context.log.warning("job \(claim.jobID.contractString), run \(attempt): no verdict")
+            case .failed(let failure) where failure.isSpendCeiling:
+                // A second run would spend again past the ceiling.
+                context.state.toolFailed()
+                context.log.warning("job \(claim.jobID.contractString), run \(attempt): \(failure)")
+                return .noResult
             case .failed(let failure):
                 context.state.toolFailed()
                 context.log.warning("job \(claim.jobID.contractString), run \(attempt): \(failure)")

@@ -26,7 +26,8 @@ struct DraftJob: Sendable {
                 return .noResult
             }
             context.state.toolAnswered()
-            return .result(JobResultRequest(result: .contractDraft(contract), tokens: answer.usage.tokens, spend: 0))
+            return .result(JobResultRequest(
+                result: .contractDraft(contract), tokens: answer.usage.tokens, spend: answer.spend))
         case .failed(let failure):
             context.state.toolFailed()
             context.log.warning("job \(claim.jobID.contractString): \(failure)")

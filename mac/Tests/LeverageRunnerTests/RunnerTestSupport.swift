@@ -98,6 +98,8 @@ final class Counter: @unchecked Sendable {
 final class ScriptedDriver: ToolDriver, @unchecked Sendable {
     enum Step: Sendable {
         case answer(String, tokens: Int)
+        /// An answer of a run on an API token, with its priced spend.
+        case answerSpending(String, tokens: Int, spend: Decimal)
         case fail(ToolFailure)
         /// A failed run whose outputs a detector reads.
         case failRun(ToolFailure, ToolRunRecord)
@@ -151,6 +153,8 @@ final class ScriptedDriver: ToolDriver, @unchecked Sendable {
         switch await respond(request) {
         case .answer(let text, let tokens):
             return .answered(ToolAnswer(text: text, usage: RunUsage(outputTokens: tokens)))
+        case .answerSpending(let text, let tokens, let spend):
+            return .answered(ToolAnswer(text: text, usage: RunUsage(outputTokens: tokens), spend: spend))
         case .fail(let failure):
             return .failed(failure, nil)
         case .failRun(let failure, let record):

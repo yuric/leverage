@@ -434,7 +434,10 @@ def check_descriptors(cases):
 
 def made_up_token_harness(harnesses, name="made_up_cli", families=("openai_chat",), key="MADE_UP_KEY"):
     """A copy of grok.json as a command-line harness that runs tokens of
-    `families` with `key` in its environment, and accepts no login."""
+    `families` with `key` in its environment, and accepts no login. It takes
+    opencode's place, so that it is the one harness a token could run on."""
+    (harnesses / "opencode.json").unlink(missing_ok=True)
+
     def change(data):
         data["harness"] = name
         data["accepts"] = {"logins": [], "api_token_wire_families": list(families)}
@@ -458,8 +461,10 @@ def check_token_descriptors(cases, swift):
                 'replyFile: "opencode/openrouter/run-limit-spend.json", basis: .invented)' in swift
                 and 'HTTPOutcomeRule(status: 401, errorCodes: [], header: nil, outcome: .signedOut, '
                 'replyFile: "opencode/openrouter/run-signed-out.json", basis: .invented)' in swift)
-    cases.check("no generated harness records a key it hides or not while none runs tokens",
-                "keyHiddenFromCommands: nil)" in swift and "keyHiddenFromCommands: Evidenced(" not in swift)
+    cases.check("only opencode, which runs tokens, records its key variable and whether its commands can read it",
+                swift.count("keyHiddenFromCommands: Evidenced(") == 1
+                and "keyHiddenFromCommands: Evidenced(false, .unverified))" in swift
+                and 'keyVariable: Evidenced("LEVERAGE_OPENCODE_API_KEY", .unverified)' in swift)
 
     code, out, made, _ = run_descriptors(lambda providers, harnesses, schemas: made_up_token_harness(harnesses))
     cases.check("a made-up harness that runs openai_chat generates its key variable and its key fact",

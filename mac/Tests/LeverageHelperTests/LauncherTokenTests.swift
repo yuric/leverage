@@ -12,9 +12,11 @@ import Testing
 /// keeps /dev/null. The runner here is `token_runner.sh`, which records the
 /// sizes of what it read and never the bytes.
 ///
-/// No token provider has a harness yet, so these starts use a login's
-/// provider, Claude, with the request's kind set to `api_token`: the kind is
-/// what the helper goes by, never the provider (ADR 0024 item 6).
+/// Most starts here use a login's provider, Claude, with the request's kind
+/// set to `api_token`: the kind is what the helper goes by, never the
+/// provider (ADR 0024 item 6); the runner refuses such a run itself. The
+/// last tests start a token provider's run, which the helper finds opencode
+/// for (ADR 0024 item 5).
 @Suite("Launcher token channel", .timeLimit(.minutes(Patience.minutes(1))))
 struct LauncherTokenTests {
     /// Made up, in the shape the other token tests use.
@@ -165,6 +167,64 @@ struct LauncherTokenTests {
             seatID: UUID(), seatToken: MadeUp.seatToken, params: .init(provider: .claude, role: .builder),
             tool: LocatedTool(path: rig.tools.tool("claude").path, version: "1"), accountFolder: nil)
         #expect(login.environment[EnvironmentKeys.credentialKind] == nil)
+    }
+
+    @Test("a token provider's start finds opencode, and the runner is told its version and the spend ceiling")
+    func tokenProviderFindsOpenCode() async throws {
+        let rig = try HelperRig(tokenRunner: true)
+        let log = CapturedLog()
+        let vault = MemoryTokenVault()
+        let seat = Seat()
+        try vault.store(ProviderToken(provider: .openrouter, value: Self.token), credentialID: seat.credential)
+        let launcher = Launcher(api: rig.api, settings: rig.settings, timings: fastTimings, log: log.log, vault: vault)
+
+        let result = await launcher.start(helperRequest(
+            .startSeat, seat: seat.seat, credential: seat.credential,
+            params: .init(
+                provider: .openrouter, credentialKind: .apiToken, role: .builder,
+                model: "anthropic/claude-sonnet-5.5", harness: .opencode, runSpendCeiling: "2.00")))
+        let start = try await started(rig)
+
+        #expect(result.outcome == .finished)
+        // The version the helper read from the stand-in opencode's --version.
+        #expect(result.toolVersion == "2.0.0-standin")
+        #expect(start.env[EnvironmentKeys.toolPath] == rig.tools.tool("opencode").path)
+        #expect(start.env[EnvironmentKeys.toolVersion] == "2.0.0-standin")
+        #expect(start.env[EnvironmentKeys.runSpendCeiling] == "2.00")
+        #expect(start.env[EnvironmentKeys.provider] == "openrouter")
+        #expect(start.env[EnvironmentKeys.model] == "anthropic/claude-sonnet-5.5")
+        #expect(start.env[EnvironmentKeys.settingsDir] == nil)
+        #expect(start.inputLines == 1)
+        #expect(start.holdsMarker)
+        #expect(!start.env.values.contains { $0.contains(Self.marker) })
+        #expect(!everythingPrinted(rig, log, seat: seat).contains(Self.marker))
+        _ = await eventually { !rig.calls(.reportRunStarted).isEmpty }
+        #expect(rig.calls(.reportRunStarted).first?.body?["tool_version"] == .string("2.0.0-standin"))
+        await launcher.stopAll()
+    }
+
+    @Test("a login's start is told no spend ceiling, and a start that names another harness starts nothing")
+    func ceilingAndHarness() async throws {
+        let rig = try HelperRig(tokenRunner: true)
+        let launcher = rig.launcher()
+        let login = launcher.runnerRequest(
+            seatID: UUID(), seatToken: MadeUp.seatToken,
+            params: .init(provider: .claude, role: .builder, runSpendCeiling: "2.00"),
+            tool: LocatedTool(path: rig.tools.tool("claude").path, version: "1"), accountFolder: nil)
+        #expect(login.environment[EnvironmentKeys.runSpendCeiling] == nil)
+        #expect(login.environment[EnvironmentKeys.toolVersion] == "1")
+
+        let log = CapturedLog()
+        let vault = MemoryTokenVault()
+        let seat = Seat()
+        try vault.store(ProviderToken(provider: .openrouter, value: Self.token), credentialID: seat.credential)
+        let strict = Launcher(api: rig.api, settings: rig.settings, timings: fastTimings, log: log.log, vault: vault)
+        let result = await strict.start(helperRequest(
+            .startSeat, seat: seat.seat, credential: seat.credential,
+            params: .init(provider: .openrouter, credentialKind: .apiToken, role: .builder, harness: .codex)))
+        #expect(result.outcome == .failed)
+        #expect(rig.calls(.issueSeatToken).isEmpty)
+        #expect(log.text.contains("codex does not run openrouter's credentials"))
     }
 
     @Test("the helper removes every leftover run folder when it starts, never following a link out")
