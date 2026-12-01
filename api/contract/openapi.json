@@ -2730,6 +2730,43 @@
         }
       }
     },
+    "/v1/owner/export": {
+      "get": {
+        "operationId": "get_workspace_export",
+        "summary": "Reads a portable, readable copy of the workspace for Export workspace (FR-085).",
+        "description": "Projects with their briefs and tasks with their contracts, questions, comments, review rounds and log, for the owner to save on the Mac. Content that was deleted is left out. Never carries a token, a token hash, a session, a credential, a Keychain reference or the helper's records.",
+        "tags": [
+          "owner"
+        ],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": [
+          "read"
+        ],
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The export.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceExport"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
     "/v1/owner/seats": {
       "get": {
         "operationId": "list_seats",
@@ -16639,6 +16676,917 @@
                 "overturn_effect": null
               }
             ]
+          }
+        ]
+      },
+      "WorkspaceExport": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A portable, readable copy of the workspace's projects and tasks (FR-085). It holds no token, session, credential, Keychain reference, helper record or deleted content.",
+        "properties": {
+          "format": {
+            "type": "string",
+            "const": "leverage-workspace-export"
+          },
+          "format_version": {
+            "type": "integer",
+            "const": 1
+          },
+          "exported_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "as_of_seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportProject"
+            }
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportTask"
+            }
+          },
+          "deleted_projects": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Projects left out because their content was deleted."
+          },
+          "deleted_tasks": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tasks left out because their content was deleted."
+          }
+        },
+        "required": [
+          "format",
+          "format_version",
+          "exported_at",
+          "as_of_seq",
+          "projects",
+          "tasks",
+          "deleted_projects",
+          "deleted_tasks"
+        ],
+        "examples": [
+          {
+            "format": "leverage-workspace-export",
+            "format_version": 1,
+            "exported_at": "2026-01-01T00:00:00Z",
+            "as_of_seq": 12,
+            "projects": [
+              {
+                "id": "00000000-0000-4000-8000-000000000901",
+                "name": "Made-up project",
+                "goal": "",
+                "imaginarium": false,
+                "created_at": "2026-01-01T00:00:00Z",
+                "brief": [
+                  {
+                    "kind": "rule",
+                    "text": "Keep the made-up pages plain."
+                  }
+                ]
+              }
+            ],
+            "tasks": [
+              {
+                "id": "00000000-0000-4000-8000-000000000902",
+                "project_id": "00000000-0000-4000-8000-000000000901",
+                "title": "Made-up task",
+                "details": "Build a made-up page.",
+                "work_reference": "~/work/made-up",
+                "state": "done",
+                "priority": "normal",
+                "round": 1,
+                "imaginarium_entry_id": null,
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "criteria": [
+                  {
+                    "position": 1,
+                    "kind": "build",
+                    "text": "The made-up page opens.",
+                    "state": "passed",
+                    "passed_at": "2026-01-01T00:00:00Z",
+                    "evidence": [
+                      {
+                        "kind": "note",
+                        "value": "The made-up page opens.",
+                        "created_at": "2026-01-01T00:00:00Z"
+                      }
+                    ]
+                  }
+                ],
+                "actions": [
+                  {
+                    "position": 1,
+                    "kind": "publish",
+                    "description": "Publish the made-up page.",
+                    "state": "contracted"
+                  }
+                ],
+                "questions": [
+                  {
+                    "text": "Which made-up colour?",
+                    "assumption": null,
+                    "blocking": true,
+                    "outcome": "answered",
+                    "answer": "Blue.",
+                    "basis": "owner",
+                    "asked_by": "Made-up builder",
+                    "asked_at": "2026-01-01T00:00:00Z",
+                    "answered_at": "2026-01-01T00:00:00Z"
+                  }
+                ],
+                "comments": [
+                  {
+                    "author_kind": "owner",
+                    "author": "Owner",
+                    "text": "A made-up comment.",
+                    "created_at": "2026-01-01T00:00:00Z"
+                  }
+                ],
+                "reviews": [
+                  {
+                    "round": 1,
+                    "handoff_note": "Made-up page built.",
+                    "reviewer": "Made-up reviewer",
+                    "verdict": "passed",
+                    "notes": "Looks right.",
+                    "created_at": "2026-01-01T00:00:00Z"
+                  }
+                ],
+                "timeline": [
+                  {
+                    "seq": 1,
+                    "at": "2026-01-01T00:00:00Z",
+                    "type": "task.created",
+                    "actor_kind": "owner",
+                    "actor": "Owner"
+                  }
+                ]
+              }
+            ],
+            "deleted_projects": 0,
+            "deleted_tasks": 1
+          }
+        ]
+      },
+      "ExportProject": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A project whose content is present, with its current brief.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "imaginarium": {
+            "type": "boolean",
+            "description": "True for the workspace's Imaginarium project."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "brief": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportBriefEntry"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "goal",
+          "imaginarium",
+          "created_at",
+          "brief"
+        ],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-000000000901",
+            "name": "Made-up project",
+            "goal": "",
+            "imaginarium": false,
+            "created_at": "2026-01-01T00:00:00Z",
+            "brief": [
+              {
+                "kind": "rule",
+                "text": "Keep the made-up pages plain."
+              }
+            ]
+          }
+        ]
+      },
+      "ExportBriefEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One entry of a project's current brief.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "rule",
+              "decision",
+              "lesson"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text"
+        ],
+        "examples": [
+          {
+            "kind": "rule",
+            "text": "Keep the made-up pages plain."
+          }
+        ]
+      },
+      "ExportTask": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A task whose content is present, with its contract, conversation, results and log.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "details": {
+            "type": "string"
+          },
+          "work_reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ideas",
+              "backlog",
+              "ready",
+              "working",
+              "in_review",
+              "finishing",
+              "done",
+              "cancelled"
+            ]
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "imaginarium_entry_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "criteria": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportCriterion"
+            }
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportAction"
+            }
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportQuestion"
+            }
+          },
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportComment"
+            }
+          },
+          "reviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportReview"
+            }
+          },
+          "timeline": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportEvent"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "title",
+          "details",
+          "work_reference",
+          "state",
+          "priority",
+          "round",
+          "imaginarium_entry_id",
+          "created_at",
+          "updated_at",
+          "criteria",
+          "actions",
+          "questions",
+          "comments",
+          "reviews",
+          "timeline"
+        ],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-000000000902",
+            "project_id": "00000000-0000-4000-8000-000000000901",
+            "title": "Made-up task",
+            "details": "Build a made-up page.",
+            "work_reference": "~/work/made-up",
+            "state": "done",
+            "priority": "normal",
+            "round": 1,
+            "imaginarium_entry_id": null,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "criteria": [
+              {
+                "position": 1,
+                "kind": "build",
+                "text": "The made-up page opens.",
+                "state": "passed",
+                "passed_at": "2026-01-01T00:00:00Z",
+                "evidence": [
+                  {
+                    "kind": "note",
+                    "value": "The made-up page opens.",
+                    "created_at": "2026-01-01T00:00:00Z"
+                  }
+                ]
+              }
+            ],
+            "actions": [
+              {
+                "position": 1,
+                "kind": "publish",
+                "description": "Publish the made-up page.",
+                "state": "contracted"
+              }
+            ],
+            "questions": [
+              {
+                "text": "Which made-up colour?",
+                "assumption": null,
+                "blocking": true,
+                "outcome": "answered",
+                "answer": "Blue.",
+                "basis": "owner",
+                "asked_by": "Made-up builder",
+                "asked_at": "2026-01-01T00:00:00Z",
+                "answered_at": "2026-01-01T00:00:00Z"
+              }
+            ],
+            "comments": [
+              {
+                "author_kind": "owner",
+                "author": "Owner",
+                "text": "A made-up comment.",
+                "created_at": "2026-01-01T00:00:00Z"
+              }
+            ],
+            "reviews": [
+              {
+                "round": 1,
+                "handoff_note": "Made-up page built.",
+                "reviewer": "Made-up reviewer",
+                "verdict": "passed",
+                "notes": "Looks right.",
+                "created_at": "2026-01-01T00:00:00Z"
+              }
+            ],
+            "timeline": [
+              {
+                "seq": 1,
+                "at": "2026-01-01T00:00:00Z",
+                "type": "task.created",
+                "actor_kind": "owner",
+                "actor": "Owner"
+              }
+            ]
+          }
+        ]
+      },
+      "ExportCriterion": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A criterion of the task's contract, with its evidence.",
+        "properties": {
+          "position": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "build",
+              "review"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "started",
+              "passed"
+            ]
+          },
+          "passed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportEvidence"
+            }
+          }
+        },
+        "required": [
+          "position",
+          "kind",
+          "text",
+          "state",
+          "passed_at",
+          "evidence"
+        ],
+        "examples": [
+          {
+            "position": 1,
+            "kind": "build",
+            "text": "The made-up page opens.",
+            "state": "passed",
+            "passed_at": "2026-01-01T00:00:00Z",
+            "evidence": [
+              {
+                "kind": "note",
+                "value": "The made-up page opens.",
+                "created_at": "2026-01-01T00:00:00Z"
+              }
+            ]
+          }
+        ]
+      },
+      "ExportEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Evidence attached to a criterion.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "link",
+              "note"
+            ]
+          },
+          "value": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "kind",
+          "value",
+          "created_at"
+        ],
+        "examples": [
+          {
+            "kind": "note",
+            "value": "The made-up page opens.",
+            "created_at": "2026-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "ExportAction": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "An outward action of the task's contract.",
+        "properties": {
+          "position": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "publish",
+              "pay",
+              "send",
+              "delete"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "contracted",
+              "requested",
+              "approved",
+              "started",
+              "stopped",
+              "waived",
+              "revoked",
+              "done"
+            ]
+          }
+        },
+        "required": [
+          "position",
+          "kind",
+          "description",
+          "state"
+        ],
+        "examples": [
+          {
+            "position": 1,
+            "kind": "publish",
+            "description": "Publish the made-up page.",
+            "state": "contracted"
+          }
+        ]
+      },
+      "ExportQuestion": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A question an agent asked on the task, with its answer.",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "assumption": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blocking": {
+            "type": "boolean"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "open",
+              "answered",
+              "passed_on",
+              "overturned"
+            ]
+          },
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "basis": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "record",
+              "decision",
+              "owner",
+              null
+            ]
+          },
+          "asked_by": {
+            "type": "string"
+          },
+          "asked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "answered_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "text",
+          "assumption",
+          "blocking",
+          "outcome",
+          "answer",
+          "basis",
+          "asked_by",
+          "asked_at",
+          "answered_at"
+        ],
+        "examples": [
+          {
+            "text": "Which made-up colour?",
+            "assumption": null,
+            "blocking": true,
+            "outcome": "answered",
+            "answer": "Blue.",
+            "basis": "owner",
+            "asked_by": "Made-up builder",
+            "asked_at": "2026-01-01T00:00:00Z",
+            "answered_at": "2026-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "ExportComment": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A comment on the task.",
+        "properties": {
+          "author_kind": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "seat"
+            ]
+          },
+          "author": {
+            "type": "string",
+            "description": "The seat's name, or \"Owner\"."
+          },
+          "text": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "author_kind",
+          "author",
+          "text",
+          "created_at"
+        ],
+        "examples": [
+          {
+            "author_kind": "owner",
+            "author": "Owner",
+            "text": "A made-up comment.",
+            "created_at": "2026-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "ExportReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One review round: the builder's handoff note and the reviewer's verdict and notes.",
+        "properties": {
+          "round": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "handoff_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "passed",
+              "failed",
+              null
+            ]
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "round",
+          "handoff_note",
+          "reviewer",
+          "verdict",
+          "notes",
+          "created_at"
+        ],
+        "examples": [
+          {
+            "round": 1,
+            "handoff_note": "Made-up page built.",
+            "reviewer": "Made-up reviewer",
+            "verdict": "passed",
+            "notes": "Looks right.",
+            "created_at": "2026-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "ExportEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One event of the task's log: when, what and who. Payloads are left out.",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "task.created",
+              "task.promoted",
+              "task.contract_changed",
+              "task.changed",
+              "task.ready",
+              "task.returned",
+              "task.returned_for_rework",
+              "task.claimed",
+              "task.briefing_acknowledged",
+              "task.released",
+              "task.lease_expired",
+              "task.submitted",
+              "task.reassigned",
+              "task.done",
+              "task.cancelled",
+              "criterion.started",
+              "criterion.passed",
+              "criterion.reopened",
+              "evidence.attached",
+              "review.started",
+              "review.released",
+              "review.lease_expired",
+              "review.passed",
+              "review.failed",
+              "hold.opened",
+              "hold.closed",
+              "question.asked",
+              "question.answered",
+              "question.overturned",
+              "comment.added",
+              "action.requested",
+              "action.approved",
+              "action.lease_granted",
+              "action.stopped",
+              "action.started",
+              "action.reported_done",
+              "action.marked_done",
+              "action.waived",
+              "action.withdrawn",
+              "action.revoked",
+              "action.overturn_recorded",
+              "check.queued",
+              "check.started",
+              "check.finished",
+              "check.overridden",
+              "rule.created",
+              "rule.changed",
+              "rule.enabled",
+              "rule.disabled",
+              "rule.reverted",
+              "rule.removed",
+              "job.queued",
+              "job.claimed",
+              "job.finished",
+              "job.timed_out",
+              "job.requeued",
+              "job.withdrawn",
+              "cost.reported",
+              "project.budget_changed",
+              "project.created",
+              "project.paused",
+              "project.resumed",
+              "brief.changed",
+              "seat.connected",
+              "seat.paused",
+              "seat.resumed",
+              "seat.changed",
+              "seat.removed",
+              "seat.run_restart_queued",
+              "seat.run_restart_exhausted",
+              "seat.run_restart_reset",
+              "workspace.hosted_account_bound",
+              "workspace.settings_changed",
+              "content.deleted",
+              "inbox.opened",
+              "inbox.resolved",
+              "credential.added",
+              "credential.verified",
+              "credential.signed_out",
+              "credential.renamed",
+              "credential.removed",
+              "credential.order_changed",
+              "credential.limit_reached",
+              "credential.switched"
+            ]
+          },
+          "actor_kind": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "seat",
+              "app"
+            ]
+          },
+          "actor": {
+            "type": "string",
+            "description": "The seat's name, \"Owner\" or \"Leverage\"."
+          }
+        },
+        "required": [
+          "seq",
+          "at",
+          "type",
+          "actor_kind",
+          "actor"
+        ],
+        "examples": [
+          {
+            "seq": 1,
+            "at": "2026-01-01T00:00:00Z",
+            "type": "task.created",
+            "actor_kind": "owner",
+            "actor": "Owner"
           }
         ]
       },

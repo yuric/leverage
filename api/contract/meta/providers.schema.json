@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "providers/<id>.json",
+  "description": "A provider descriptor (ADR 0022, PRD FR-059): what Leverage knows about one registry credential provider, the side that issues and bills a credential. Its kind and provider group stay in registry.json. A token provider also describes its API: the base address, on the host allow-list below (FR-078), the header that carries the token, the request that checks it, and the response headers its reader may take. Each fact cites its source under sources. providers_contract_test.rb checks the files against the registry and the harnesses; scripts/generate_swift_contract.py refuses an unknown schema_version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "provider", "display_name", "runs_work", "single_login", "sources"],
+  "properties": {
+    "schema_version": {"description": "The version of this schema the file follows.", "const": 1},
+    "provider": {"description": "A registry credential_providers name; the file is named after it.", "$ref": "#/$defs/name"},
+    "display_name": {"description": "The provider as the app names it.", "type": "string", "minLength": 1, "maxLength": 100},
+    "runs_work": {"description": "Whether a credential of this provider carries out work. Every token provider says false until the open decision on what carries out a task on a token is settled (FR-071).", "type": "boolean"},
+    "single_login": {"description": "Whether a workspace holds at most one login of this provider (FR-064). Always false for a token provider.", "type": "boolean"},
+    "api": {
+      "description": "A token provider's API. Absent for a login provider.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base_url", "auth", "validity_method", "validity_path", "request_headers", "response_headers", "reader"],
+      "properties": {
+        "base_url": {"$ref": "#/$defs/base_url"},
+        "wire_families": {
+          "description": "The request and reply formats the API speaks. Not recorded yet: nothing in Leverage sends a model request.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/wire_family"}
+        },
+        "auth": {
+          "description": "The request header that carries the token, and the scheme before it, or null for none.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["header", "scheme"],
+          "properties": {
+            "header": {"$ref": "#/$defs/header_name"},
+            "scheme": {"type": ["string", "null"], "pattern": "^[A-Za-z]+$"}
+          }
+        },
+        "validity_method": {"description": "The method of the request that checks a token.", "enum": ["GET"]},
+        "validity_path": {"description": "The path of that request, after base_url.", "type": "string", "pattern": "^(/[A-Za-z0-9._~-]+)+$"},
+        "request_headers": {
+          "description": "Fixed headers, without a secret, that the validity request sends besides auth.",
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/header_name"},
+          "additionalProperties": {"type": "string", "pattern": "^[\\x21-\\x7e]+$"}
+        },
+        "response_headers": {
+          "description": "The only response headers that may reach the token's reader, in lower case.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z0-9-]+$"}
+        },
+        "reader": {"description": "Which typed reader reads the validity reply into a verdict and figures.", "$ref": "#/$defs/reader"}
+      }
+    },
+    "sources": {
+      "description": "One entry per fact: each top-level fact, and each key of api, by its dotted path (api.base_url). The contract test requires exactly the facts the file states.",
+      "type": "object",
+      "propertyNames": {"pattern": "^[a-z_]+(\\.[a-z_]+)?$"},
+      "additionalProperties": {"$ref": "#/$defs/source"}
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"},
+    "header_name": {"type": "string", "pattern": "^[A-Za-z0-9-]+$"},
+    "allowed_host": {
+      "description": "The hosts a base address may name (FR-078). No loopback host is ever listed: a test reaches a stand-in only through the Mac's guarded loopback override.",
+      "enum": ["api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com", "api.x.ai", "openrouter.ai"]
+    },
+    "base_url": {
+      "description": "An https address on an allowed host, with no user, port, query or fragment. The pattern is built from allowed_host; the contract test holds the two equal.",
+      "type": "string",
+      "pattern": "^https://(api\\.anthropic\\.com|api\\.openai\\.com|generativelanguage\\.googleapis\\.com|api\\.x\\.ai|openrouter\\.ai)(/[A-Za-z0-9._~-]+)*$"
+    },
+    "wire_family": {"enum": ["anthropic_messages", "gemini_generate", "openai_chat", "openai_responses"]},
+    "reader": {
+      "description": "One per branch of the helper's TokenReaders today.",
+      "enum": ["anthropic_models", "gemini_models", "openai_models", "openrouter_key", "xai_key"]
+    },
+    "evidence": {
+      "description": "How a fact is known: the kit's Evidence levels (ProviderCatalog.swift). The model catalog admits only the first four.",
+      "enum": ["probe", "probe (full environment)", "help", "documented", "unverified", "schema", "PRD"]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "evidence"],
+      "properties": {
+        "source": {
+          "description": "Where the fact is stated today: a repository path with optional line numbers (mac/Sources/LeverageKit/ProviderCatalog.swift:202), a document section (docs/PRD.md#two-kinds), or a vendor page (https://).",
+          "type": "string",
+          "pattern": "^(https://\\S+|[A-Za-z0-9_][A-Za-z0-9_./-]*(:[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*)?(#[a-z0-9-]+)?)$"
+        },
+        "evidence": {"$ref": "#/$defs/evidence"},
+        "note": {"description": "Why the fact has this value, where the source alone does not say.", "type": "string", "minLength": 1}
+      }
+    }
+  }
+}

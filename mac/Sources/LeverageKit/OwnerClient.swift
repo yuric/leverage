@@ -57,6 +57,10 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
         try await transport.read(.getImaginariumCatalog)
     }
 
+    public func workspaceExport() async throws -> WorkspaceExport {
+        try await transport.read(.getWorkspaceExport)
+    }
+
     public func board() async throws -> Board {
         try await transport.read(.getBoard)
     }

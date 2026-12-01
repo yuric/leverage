@@ -28,6 +28,8 @@ public protocol OwnerAPI: Sendable {
     func events(afterSeq: Int, limit: Int?, wait: Int?) async throws -> EventsPage
     /// `get_imaginarium_catalog`.
     func imaginariumCatalog() async throws -> ImaginariumCatalog
+    /// `get_workspace_export`.
+    func workspaceExport() async throws -> WorkspaceExport
     /// `get_board`.
     func board() async throws -> Board
     /// `get_task`.

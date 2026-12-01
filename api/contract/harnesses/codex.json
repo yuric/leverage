@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "harness": "codex",
+  "display_name": "Codex",
+  "runtime": "cli_tool",
+  "accepts": {
+    "logins": [
+      "codex"
+    ],
+    "api_token_wire_families": []
+  },
+  "can_review": true,
+  "can_act": true,
+  "can_run_commands": true,
+  "tool": {
+    "name": "codex",
+    "version_arguments": [
+      "--version"
+    ],
+    "account_folder_variable": "CODEX_HOME",
+    "status": {
+      "arguments": [
+        "login",
+        "status"
+      ],
+      "reading": "signed_out_text",
+      "text": "Not logged in"
+    },
+    "sign_in": {
+      "arguments": [
+        "login"
+      ],
+      "opens_browser_itself": "unknown",
+      "reads_from_terminal": "unknown"
+    },
+    "installer": {
+      "kind": "script",
+      "shell": "/bin/sh",
+      "url": "https://chatgpt.com/codex/install.sh",
+      "allowed_hosts": [
+        "chatgpt.com"
+      ]
+    },
+    "environment": []
+  },
+  "sources": {
+    "display_name": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:302",
+      "evidence": "PRD"
+    },
+    "runtime": {
+      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:198-293",
+      "evidence": "PRD",
+      "note": "ProcessToolDriver starts the tool as a child process (PRD, Clients)."
+    },
+    "accepts.logins": {
+      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:132",
+      "evidence": "PRD",
+      "note": "ProviderShapes gives this login's credential this tool (PRD, Two kinds)."
+    },
+    "accepts.api_token_wire_families": {
+      "source": "mac/Sources/LeverageRunner/RunnerConfiguration.swift:103-106",
+      "evidence": "PRD",
+      "note": "No token carries out work (PRD, Open decisions)."
+    },
+    "can_review": {
+      "source": "mac/Sources/LeverageRunner/RunnerConfiguration.swift:226-232",
+      "evidence": "unverified",
+      "note": "Its read-only sandbox is offered reviews; a real reviewer run is not yet verified (AGENTS.md, Current state)."
+    },
+    "can_act": {
+      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:6-12",
+      "evidence": "unverified",
+      "note": "Nothing gates it today: every login's tool is given builds and approved actions."
+    },
+    "can_run_commands": {
+      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:6-12",
+      "evidence": "unverified",
+      "note": "Nothing gates it today: every login's tool is given builds, whose briefing asks for checks to be run."
+    },
+    "tool.name": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:302",
+      "evidence": "probe"
+    },
+    "tool.account_folder_variable": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:303",
+      "evidence": "probe"
+    },
+    "tool.version_arguments": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:304",
+      "evidence": "probe"
+    },
+    "tool.status": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:305-309",
+      "evidence": "probe"
+    },
+    "tool.sign_in": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:310-314",
+      "evidence": "help"
+    },
+    "tool.installer": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:315-322",
+      "evidence": "documented"
+    },
+    "tool.environment": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:323",
+      "evidence": "probe"
+    }
+  }
+}

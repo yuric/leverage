@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "harness": "agy",
+  "display_name": "Antigravity",
+  "runtime": "cli_tool",
+  "accepts": {
+    "logins": [
+      "gemini"
+    ],
+    "api_token_wire_families": []
+  },
+  "can_review": false,
+  "can_act": true,
+  "can_run_commands": true,
+  "tool": {
+    "name": "agy",
+    "version_arguments": [
+      "--version"
+    ],
+    "account_folder_variable": null,
+    "status": {
+      "arguments": null,
+      "reading": "test_prompt"
+    },
+    "sign_in": {
+      "arguments": null,
+      "opens_browser_itself": "unknown",
+      "reads_from_terminal": "unknown"
+    },
+    "installer": {
+      "kind": "script",
+      "shell": "/bin/bash",
+      "url": "https://antigravity.google/cli/install.sh",
+      "allowed_hosts": [
+        "antigravity.google"
+      ]
+    },
+    "environment": []
+  },
+  "sources": {
+    "display_name": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:325",
+      "evidence": "PRD"
+    },
+    "runtime": {
+      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:198-293",
+      "evidence": "PRD",
+      "note": "ProcessToolDriver starts the tool as a child process (PRD, Clients)."
+    },
+    "accepts.logins": {
+      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:133",
+      "evidence": "PRD",
+      "note": "ProviderShapes gives this login's credential this tool (PRD, Two kinds)."
+    },
+    "accepts.api_token_wire_families": {
+      "source": "mac/Sources/LeverageRunner/RunnerConfiguration.swift:103-106",
+      "evidence": "PRD",
+      "note": "No token carries out work (PRD, Open decisions)."
+    },
+    "can_review": {
+      "source": "mac/Sources/LeverageRunner/RunnerConfiguration.swift:226-232",
+      "evidence": "probe",
+      "note": "Its --mode plan answered the ready prompt with a plan to approve (WP11's step 0, 2026-11-19); PRD, Clients."
+    },
+    "can_act": {
+      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:6-12",
+      "evidence": "unverified",
+      "note": "Nothing gates it today: every login's tool is given builds and approved actions."
+    },
+    "can_run_commands": {
+      "source": "mac/Sources/LeverageRunner/ToolDriver.swift:6-12",
+      "evidence": "unverified",
+      "note": "Nothing gates it today: every login's tool is given builds, whose briefing asks for checks to be run."
+    },
+    "tool.name": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:325",
+      "evidence": "probe"
+    },
+    "tool.account_folder_variable": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:326-328",
+      "evidence": "help"
+    },
+    "tool.version_arguments": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:329",
+      "evidence": "probe"
+    },
+    "tool.status": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:330-331",
+      "evidence": "help"
+    },
+    "tool.sign_in": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:332-333",
+      "evidence": "help"
+    },
+    "tool.installer": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:334-339",
+      "evidence": "documented"
+    },
+    "tool.environment": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:340",
+      "evidence": "probe"
+    }
+  }
+}
