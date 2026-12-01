@@ -44,7 +44,7 @@ Non-goals for version 1:
 | Workspace | One owner's whole installation: projects, agents, rules and data. |
 | Seat | One connected agent: a provider, a model, an effort setting, a role and permissions. It signs in with its own token. A seat is either run by the app, which starts it on one credential, or connects on its own with no credential, from a landing prompt. The Connect sheet calls the first Native and the second Prompt. |
 | Permissions | What a seat may do: Work on tasks, Deliver tasks and Create tasks, each on unless the owner turns it off. |
-| Model catalog | The contract's list of each login provider's models and the efforts each accepts, each with how it is known. |
+| Model catalog | The contract's list of each provider's models and the efforts each accepts, each with how it is known. Today it lists the login providers' models only. |
 | Landing prompt | The one short text the owner pastes into an agent that connects on its own. It names the server's address, carries the seat's token and tells the agent to read its instructions from `GET /v1/join` and follow them. |
 | Task contract | A task's title and details, its acceptance criteria, its budget and any outward action it ends in. |
 | Comment | A message the owner or an agent adds to one task. |
@@ -63,10 +63,15 @@ Non-goals for version 1:
 | Builder | The seat that last claimed a task. It is kept through In review and Finishing and cleared when the task returns to Ready or Backlog or is cancelled. A seat has held a task if it ever had a builder lease on it; reviews and jobs do not count. |
 | General seat | A seat whose role is General: it does the work of the other four roles, builds, reviews, drafts contracts and does the orchestrator's jobs, one piece of work at a time. It gets no role file. |
 | Briefing | What an agent must read before it works: the applicable rules, the project brief, its role file (a General seat has none) and the contract. |
-| Credential | How a seat reaches its provider: a login used through the provider's own tool, or an API token. |
+| Credential | How a seat reaches its provider: a login or an API token, used through a harness. A login's harness is the provider's own tool. |
+| Provider | The vendor a credential belongs to. A login and an API token of one vendor are one provider; OpenRouter counts as its own. The provider rule and Handoff compare providers. |
+| Provider group | How the contract records a provider: the provider descriptors, one for each kind of credential, that count as one provider. |
+| Provider descriptor | The contract's description of one kind of credential of a provider, such as the Claude login or the Claude API: its kind, its provider group and the facts the server and the Mac read about it. |
+| Harness | What carries out the work on a credential: a provider's own tool, a command-line tool that runs on other providers' keys, or a loop Leverage runs itself. It says which credentials it accepts and what work it can do. |
+| Runtime | How a harness runs: as a command-line tool that the runner starts, or as Leverage's own loop over a provider's API. |
 | Handoff order | The owner's ordered list of all credentials, whatever their provider. When one hits a limit or is found signed out, the next one takes over. |
 | Candidate | For a seat the app runs: its own credential and every credential below it in the handoff order. A candidate is available when it is signed in and not limited. An API token is not available until what carries out a task on a token is decided. |
-| Helper | The program on the owner's Mac that starts each provider's own tool with the login that tool already holds, reads usage and reports to the server. It signs in to the server with its own token. Its launcher is the part that starts and stops the seats the app runs. |
+| Helper | The program on the owner's Mac that starts each run with the credential it needs, reads usage and reports to the server. Today every run is a provider's own tool with the login that tool already holds. It signs in to the server with its own token. Its launcher is the part that starts and stops the seats the app runs. |
 | Work reference | Free text saying where a task's work lives: a folder, a repository, a branch or a commit. The server never opens it. |
 | Saved work | What the app can observe of a task's progress: the criteria already passed with their evidence, and the work reference recorded on the task. |
 | Recovery time | The time from the event that records an interruption (a limit reached, or a sign-out found during a run) to the handoff when another credential takes over at once, and otherwise to the first event written for the task by the seat that continues it. |
@@ -652,7 +657,7 @@ Every seat has three permissions, Work on tasks, Deliver tasks and Create tasks,
 
 ### Clients
 
-Two clients ship with version 1. A reference runner signs in as a seat and loops through claim, work and submit with a model. It can hold any of the five roles; as a General seat it runs one loop over every kind of work. A General seat on a Gemini login does no review, so no review is offered to its run there, and it builds and does jobs. It is what the helper starts for a seat the app runs: it drives the provider's own tool without a screen. It is built for Claude first. As a builder it reports its tokens after each tool run and carries out each approved action with one run of the provider's tool. It requests no access. An action that an earlier lease announced as started it does not run again.
+Two clients ship with version 1. A reference runner signs in as a seat and loops through claim, work and submit with a model. It can hold any of the five roles; as a General seat it runs one loop over every kind of work. A General seat whose harness cannot review does no review, so no review is offered to its run there, and it builds and does jobs. Antigravity, the harness of a Gemini login, is such a harness. It is what the helper starts for a seat the app runs: it drives the provider's own tool without a screen. Once an API token carries out work, it drives the harness that the token's credential names instead (see Providers and harnesses). It is built for Claude first. As a builder it reports its tokens after each tool run and carries out each approved action with one run of the provider's tool. It requests no access. An action that an earlier lease announced as started it does not run again.
 
 When the builder's tool says it cannot finish a criterion, the runner asks a blocking question using the tool's reason. The runner keeps heartbeating while it waits. The shipped rule routes the question, and a question passed on to the owner holds the task in Blocked and opens a Needs you item. The builder retries the criterion with the answer quoted from the briefing. It asks at most once per criterion on the same lease. If the tool still cannot finish the criterion after the answer, or the runner reads that the answer was overturned and has no replacement, the builder gives the task back. The same flow applies when the tool cannot rework a submission after a rule check refuses it, with one question for all such rework on the same lease.
 
@@ -685,7 +690,7 @@ Leverage shares nothing with any other program on the Mac: no code, no usage rea
 | Kind | Providers | How the app uses it | What the app keeps |
 | --- | --- | --- | --- |
 | Login | Claude (Claude Code), Codex (OpenAI), Gemini (Antigravity), Grok (Grok Build) | The helper runs the provider's tool without a screen, pointed at that account's settings folder. | On the server: the fields listed for `credentials` under Data model. On the Mac: a settings folder the helper creates for that account, except for Gemini, whose tool has one sign-in for the whole Mac. Never the sign-in token. |
-| API token | Claude API, OpenAI API, Gemini API, Grok API, OpenRouter | The helper calls the provider's API to check the token and to read what the provider reports. What carries out a task on a token is an open decision. | On the server: the same fields, with a masked label made on the Mac. On the Mac: the token, in the macOS Keychain. |
+| API token | Claude API, OpenAI API, Gemini API, Grok API, OpenRouter | The helper calls the provider's API to check the token and to read what the provider reports. What carries out a task on a token is an open decision: a command-line harness that takes a key, or Leverage's own loop (see Providers and harnesses). | On the server: the same fields, with a masked label made on the Mac. On the Mac: the token, in the macOS Keychain. |
 
 - Logins and API tokens are listed in separate sections, each grouped by provider. A provider with no credential is not shown.
 - Two accounts of one provider are two credentials with separate limits. Claude and Codex keep each account in its own settings folder. How Grok Build keeps an account is not yet captured; until it is, a Mac holds one Grok login. The helper creates that folder and never adopts one that another program created.
@@ -693,7 +698,7 @@ Leverage shares nothing with any other program on the Mac: no code, no usage rea
 - A login and an API token of one vendor count as the same provider. OpenRouter counts as its own provider.
 - Each credential carries a model, an effort setting and a strength rank. They are used when work reaches the credential by handoff from another provider. Add credential sets the strength rank to 1, leaves the effort setting empty, and sets the model to the one the provider's tool names as its default; where the tool names none, the model stays empty, which means the tool's own default. A login's model must be one the model catalog lists.
 - A seat the app runs has exactly one credential. The helper starts and stops it. A started seat is the reference runner, which polls and claims as that seat. For each claim it drives the provider's tool without a screen, pointed at the settings folder of the credential that claim runs on. A seat that connects on its own, any MCP agent included, needs no credential, never hands off, and is never held for `credential_limit` or `credential_signed_out`.
-- Each time the helper starts a seat the app runs, the server issues that seat a new token, stores only its hash and ends the previous one. The token reaches the run through the process environment. It is never put on a command line, written to a file, logged or stored in an event. Each run gets only its own token.
+- Each time the helper starts a seat the app runs, the server issues that seat a new token, stores only its hash and ends the previous one. The token reaches the run through the process environment. It is never put on a command line, written to a file, logged or stored in an event. Each run gets only its own token. Once an API token carries out work, the provider token reaches the run once, on its standard input, and never through the environment.
 - A credential that a seat uses, or that an open task, review or job records, cannot be removed. Open means a task that is not Done or Cancelled, a review with no verdict, or a job that is queued or claimed; an open hold or an open Needs you item that names the credential keeps it too.
 - An API token is never returned by any interface after it is saved, and it never reaches the server. The app never reads, copies or decrypts a provider's sign-in token.
 
@@ -715,7 +720,7 @@ The app then runs the checks itself through the helper, ticks each one off, save
 
 ### What each account shows
 
-Each account is one row: a status dot (active or signed out), the name, the provider's plan and the account email where the provider gives them, and one small tile per figure. A limit tile shows percent used and the reset time. Actions sit behind one menu: rename, verify, sign in again, remove. A token has no sign in again; one that stopped working is removed and added again.
+Each account is one row: a status dot (active or signed out), the name, the provider's plan and the account email where the provider gives them, and one small tile per figure. A limit tile shows percent used and the reset time. Actions sit behind one menu: rename, verify, sign in again, remove. A token has no sign in again; today one that stopped working is removed and added again. Once tokens carry out work, a token that stops working during a run opens its own Needs you item, with Verify and Remove (see Providers and harnesses).
 
 - Only figures the provider supplied are shown. Nothing is estimated, and a real zero shows as 0.
 - Every login account shows its available resets. A provider with no resets shows a dash.
@@ -756,7 +761,7 @@ Account balance and spend need an admin or management token at every provider. T
 
 Handoff is what keeps work going when a credential stops. A credential stops when a run on it hits a provider limit, or when it is found signed out during a run. The work then moves to the next credential in the handoff order. Handoff has its own tab in the left pane, called Handoff. The tab shows the handoff rules as fixed sentences, and the handoff order.
 
-The handoff order is one list of every credential, whatever its provider. Each row names the credential it hands off to, and the last row hands off to nobody. A login hands off to the next login below it, passing over API tokens. A token's row says it is not used for work yet.
+The handoff order is one list of every credential, whatever its provider. Each row names the credential it hands off to, and the last row hands off to nobody. A login hands off to the next login below it, passing over API tokens. A token's row says it is not used for work yet. Both sentences change when tokens carry out work, in the pull request that lets a token provider do so.
 
 - The owner reorders the list by dragging a row up or down. A line shows where the row will land, and a hint above the list names the position.
 - Up and down buttons on each row do the same from the keyboard.
@@ -778,9 +783,9 @@ The rest of this section says exactly what those sentences mean.
 
 **Candidates.** The candidates for a seat are its own credential and every credential below it in the handoff order. A candidate is available when it is signed in and not limited. An API token keeps its place in the order but is not available, and cannot be the credential of a seat the app runs, until what carries out a task on a token is decided (see Open decisions). Two more conditions apply to one piece of work. A credential of another provider whose strength rank is below the task's minimum strength rank is passed over. Every login the app adds has the lowest strength. With those logins, a task moved to a stronger agent stays within that agent's provider during handoff. While the provider rule is on, a review passes over every credential of a provider that has built the task.
 
-**What counts as a limit.** A limit is a refusal on a window that the readings carry as kind limit: 5-hour, weekly, per-model or spend. A shorter rate-limit refusal is retried in place and is not a limit. A refusal is reported as a limit only when the provider's reply names one of those windows.
+**What counts as a limit.** A limit is a refusal on a window that the readings carry as kind limit: 5-hour, weekly, per-model or spend. A shorter rate-limit refusal is retried in place and is not a limit. A refusal is reported as a limit only when the provider's reply names one of those windows. For a reply from a provider's API, a named error field or header must name the window; a status code alone is never a limit.
 
-**Detection.** The helper detects a limit or a sign-out from the provider tool's output, by fixed rules in code, and reports it to the server through the helper interface. The reference runner the helper started is what reads the tool's output. It applies those rules, which are one piece of code the helper shares, and passes the helper only the kind of stop, the window and the reset time. The helper sends the report. The transition function does the rest. The helper never changes a task.
+**Detection.** The helper detects a limit or a sign-out from the provider tool's output, by fixed rules in code, and reports it to the server through the helper interface. The reference runner the helper started is what reads the tool's output. It applies those rules, which are one piece of code the helper shares, and passes the helper only the kind of stop, the window and the reset time. Under Providers and harnesses, the rules for a harness's output move into that harness's file in the runner, and a run on a provider's API is judged by the provider descriptor's rules over a bounded record of the reply. The helper sends the report. The transition function does the rest. The helper never changes a task.
 
 When a run hits a provider limit:
 
@@ -788,11 +793,11 @@ When a run hits a provider limit:
 2. In the same command, if a candidate below that credential is available, the server writes `credential.switched` with the app as actor, and the work is handed off to the first of them. Credentials above it are not tried. The seat keeps its claim, and the helper starts a new run on the new credential. The server asks for that run through the helper interface, naming the credential and the task or review to continue. When no candidate below it is available and the seat's own credential is, the work goes back to the seat's own credential at once.
 3. The seat goes back to its own credential for its next task once its limit has reset, or during the task if the task is held and its own credential resets first.
 
-When a login is found signed out during a run, the same happens with a different first event. The server writes `credential.signed_out`, which starts the recovery time, marks the credential signed out, and hands the work to the first available candidate below it with `credential.switched`.
+When a credential is found signed out during a run, the same happens with a different first event. The server writes `credential.signed_out`, which starts the recovery time, marks the credential signed out, and hands the work to the first available candidate below it with `credential.switched`. Today only a login can be found signed out during a run. Once tokens carry out work, a token found signed out opens its own Needs you item with Verify and Remove in place of Sign in again (see Providers and harnesses).
 
 **What the next credential is given.** On a handoff the seat starts a new run on the next credential with its briefing, the passed criteria with their evidence, and the work reference. That is the saved work. Nothing from the previous account's provider session, sign-in or settings folder is carried over, so the criterion that was in progress may be partly redone. Whether the files behind the work reference survived is checked by the owner by hand in version 1, because agents' files stay outside the app.
 
-**Which model continues.** A handoff to a credential of the same provider keeps the seat's model, effort and strength rank. A handoff to another provider changes the model doing the work: the run uses the model, effort and strength rank set on that credential.
+**Which model continues.** A handoff to a credential of the same provider keeps the seat's model, effort and strength rank. Under Providers and harnesses, it keeps the model and effort only when the model catalog lists them for the target credential's kind; otherwise the run uses the credential's own. A handoff to another provider changes the model doing the work: the run uses the model, effort and strength rank set on that credential.
 
 **What is recorded.** Every claim, job and handoff records which credential did the work, as the credential's id in the event payload, with the model actually used. The id is carried in the payloads of `task.claimed`, `review.started`, `job.claimed` and `credential.switched`. Payloads never carry a credential's name, email, plan or settings folder. A handoff is the `credential.switched` event. A new task starts on the seat's first available candidate, recorded in the claim's payload. When a builder gets a task back under a fresh lease, the run starts the same way, and the server writes `credential.switched` if that is not the credential last recorded for the task. A run is on one credential for its whole life. The server moves an idle seat's run to its first available candidate, within one sweep, and a claim is not eligible until the run is there.
 
@@ -872,6 +877,94 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
 - [ ] The Handoff tab shows the fixed rules and the one order, and has no switch for any rule.
 
 The limit and sign-out lines are shown by replaying recorded provider replies with a near reset time. Recorded replies are scrubbed of account emails, account ids, tokens and the providers' plan identifiers before they are committed. A usage reply recorded from a real account is not committed: the repository holds made-up replies that follow its shape.
+
+## Providers and harnesses
+
+This section says how providers and the things that carry out their work are described and added. The owner chose the architecture in [ADR 0022](adr/0022-providers-and-harnesses.md). None of it is built yet: every line below is a requirement.
+
+A credential has two sides. Its provider descriptor says who issues and bills it and what the server and the Mac need to know about it. Its harness is what carries out the work on it: a provider's own tool, such as Claude Code, Codex, Antigravity or Grok Build, a command-line tool that runs on other providers' keys, or a loop Leverage runs itself. A run is one harness on one credential. A provider's API speaks one or more wire families, the request and reply formats such as OpenAI chat completions, and a harness accepts the logins and the wire families it can run.
+
+What carries out a task on an API token stays an open decision (see Open decisions). It has two answers: a token through a command-line harness that takes a key, or Leverage's own loop. A requirement below that names one of them applies only if the owner chooses it.
+
+**Problem.** A provider's facts are spread over the contract, the Mac's catalog, several switches in the Mac's code and constants restated on the server and in the app. Adding a provider touches about 26 places on the Mac and 23 on the server and in the contract, and several of them fail only at run time. Capabilities such as "a General seat on a Gemini login does no review" are written as provider names. Nothing can carry out a task on an API token, and nothing tells apart who bills a credential from what runs the work.
+
+**Goals.**
+
+- One home for every fact about a provider, a harness and a model.
+- A token provider on a known wire family and a known kind of token check is added with data and a rebuild, and continuous integration proves it.
+- A new harness is one file for its command, its reading of the output and its limit and sign-out rules, plus its recorded replies. The build or the conformance suite names anything missing.
+- Handoff, the holds and the restart sweep act on how a run ended, never on which provider or harness ran it. Needs you gains one item for a token that stops working.
+- The next person or agent who adds a provider or a harness finds every step in one guide.
+
+**Non-goals.**
+
+- Deciding what carries out a task on an API token.
+- Fetching a model list from a provider at run time.
+- Endpoints the owner defines, local models among them. If they come later, the base address belongs to the credential, and a loopback address is admitted only there, never in a contract file.
+- Builds on Leverage's own loop, until a sandbox and a build eval exist.
+- Hosting agents over the Agent Client Protocol.
+- Sending a provider's secret to the server.
+
+### Providers and harnesses: functional requirements
+
+| ID | Requirement |
+| --- | --- |
+| FR-059 | Every kind of credential the contract's registry lists has one provider descriptor file in `api/contract/providers/`, and every harness has one file in `api/contract/harnesses/`, each with a schema version. Every fact about a provider, a harness or a model has one home in the contract, and one generator carries the facts to the server, the helper, the runner and the app. |
+| FR-060 | The server reads a provider's group, what its kind means, whether it carries out work, whether it allows a single login, and its harness's capabilities from one place. No other server code names a provider. |
+| FR-061 | Each check on a credential's kind asks one of three questions: is it a login, does it carry out work, or how does its harness run. Only the checks that ask whether a credential carries out work change when tokens do. Sign in again, the handoff order and the single-login rule keep their meaning. |
+| FR-062 | The Mac reads the same facts only from the tables generated from the contract. |
+| FR-063 | "A General seat on a Gemini login does no review" is a fact of the Antigravity harness, that it cannot review, not a rule about Gemini. Any harness that cannot review is treated the same way. |
+| FR-064 | Whether a provider allows one login per workspace is a fact of its provider descriptor. The database enforces it through a column on `credentials` set from the descriptor, so a new such provider needs no migration. The migration that adds the column first reports any workspace that already holds two logins of such a provider, and stops. |
+| FR-065 | A token that stops working during a run opens its own Needs you item, with two choices, Verify and Remove, and never Sign in again. The task's hold closes when the token is verified or removed. The item is added to `api/contract/needs_you.json` and to Needs you choices in the pull request that builds it. |
+| FR-066 | Every run ends in an answer or in one outcome: limit, rate limited, signed out or failed. Handoff, the holds, waiting on a limit, recovery time and the restart sweep act on the outcome only, never on the provider or the harness. |
+| FR-067 | A failed request to a provider's API is judged from a bounded record only: the status, allow-listed headers, and error fields of at most 64 bytes each. A 403 is a failure unless a named error code says the key is invalid, so a refusal for one model or region never signs out the credential. A reply is a limit only under a rule that names an error field or header naming the window. Each rule names the recorded reply that shows it. |
+| FR-068 | Each command-line harness keeps its command, its reading of the tool's output and its limit and sign-out rules in one file. Every harness is listed in one switch that does not compile while a harness is missing from it. Each harness has a recorded reply for each of limit, rate limited, signed out and failed. |
+| FR-069 | A provider token reaches the runner once, on its standard input, and is held in memory. It is never in the runner's environment, on a command line, in a file, a log, an event or a fixture, or on the server. Under Leverage's own loop, no tool of the loop receives it. Under a command-line harness, only that harness's key variable in its own environment holds it; a settings folder made for the run, of mode 0700, holds no secret and is removed at the end of the run and again at the next helper start; and whether the harness hides the key from its own commands is a recorded fact with its evidence. |
+| FR-070 | The model catalog admits token providers. Each model records, with evidence, whether it supports tools, its context window, its vendor and its price, kept as a dated snapshot that the maintainer refreshes by hand. A model that does not support tools is never a seat's model. The server refuses a model the snapshot does not list. |
+| FR-071 | A token provider carries out work only when its descriptor says so, and every token provider ships saying it does not. Changing that is a pull request of its own, reviewed under AR-001 and AR-003, after the open decision on what carries out a task on a token is settled. |
+| FR-072 | Work a harness cannot do is not offered to it: an outward action needs a harness that can act, and a build that runs checks needs one that can run commands. |
+| FR-073 | If Leverage's own loop is chosen, it runs checks and reviews only, with read-only tools confined to the work folder, a turn cap, a cap on each tool's output, and a stated rule for trimming history to the model's context window. A build on the loop needs a sandbox named in an ADR and a passing build eval, and is not offered until both exist. A reviewer on the loop is offered only after the review eval suites pass on it. |
+| FR-074 | No automated test reaches a real provider. Each wire family has a stand-in, reached only through the test override for loopback addresses. |
+| FR-075 | Before an aggregator's token carries out work, the owner decides whether the provider rule compares the vendor of the model it runs. Until then OpenRouter counts as its own provider. |
+| FR-076 | A provider on a known wire family and a known kind of token check needs no hand-written code: a data change and a rebuild add it. |
+| FR-077 | A token run reports its usage as it goes: input, output and cache tokens, and the provider's cost when the provider gives it. Spend is computed from that usage and the model catalog's prices. The run stops at the per-run spend ceiling set on the credential. A run on a model with no price is refused at start. All of this holds before any token provider carries out work. |
+| FR-078 | Every base address in a provider descriptor has its host on the schema's allow-list, and no contract file can add a loopback address to it. |
+| FR-079 | All provider HTTP on the Mac goes through one executor that keeps every guard of today's token checks: the loopback override refused in a bundled program, the test token marker, no redirects, the cap on the reply body, a session with no cache, cookies or stored credentials, and allow-listed headers. |
+| FR-080 | If Leverage's own loop is chosen, each turn is a list of blocks: text, tool call, tool result and reasoning. A reasoning block is kept as the provider sent it and replayed unchanged on later turns. |
+| FR-081 | A limit or a sign-out from a run with no command-line tool reports, as its tool version, the runner's version, the wire family and the revision of that family's recorded replies. |
+| FR-082 | A handoff within one provider keeps the seat's model and effort only when the model catalog lists them for the target credential's provider descriptor. Otherwise the run uses the credential's own model and effort. Every token carries a model. |
+| FR-083 | The Credentials tables of this PRD, under Two kinds and What each account shows, agree with the provider and harness files, and a check in continuous integration fails when they differ. |
+| FR-084 | While this architecture is built, the repository holds a guide to adding a provider at `api/contract/providers/README.md`, where every addition starts. Short READMEs in `api/contract/harnesses/` and `mac/Sources/LeverageRunner/Harnesses/` point to it, and AGENTS.md links to it. The guide explains a provider descriptor and a harness, the two ways a run is carried out (a command-line tool, or Leverage's own loop over a provider's API), the outcomes every run ends in, and where each kind of fact and code lives. For each kind of addition it names every file to add or change and the checks to run: a token provider on an existing wire family, a new wire family, a new command-line harness, a login provider, and a token through a command-line harness. It is updated in the same pull request as any change to those steps. |
+
+### Acceptance criteria for Providers and harnesses
+
+Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
+
+- [ ] The contract tests fail when a registry provider has no provider file, or when a provider file or a harness's accepted list names no registry provider. The generator refuses an unknown schema version, and `scripts/generate_swift_contract.py --check` fails when a generated file disagrees with the contract.
+- [ ] `scripts/check_provider_ids.py` fails on a provider name in Ruby under `api/lib/` or `api/app/` outside `Leverage::Providers`, and on `== .gemini`, `oneForTheMac` or a comparison with a provider case in Swift outside the allowed paths. Its self-test proves both. The two ways the server treats an unknown provider's group, and its two review questions, keep their answers. The golden traces are unchanged, and so is the app's Gemini copy.
+- [ ] The tests of Sign in again, the handoff order and the single-login rule pass unchanged. A test descriptor for a token that carries out work is offered by Connect and still has no Sign in again.
+- [ ] The existing Gemini review tests pass, and a test harness that cannot review gets the same treatment with no code.
+- [ ] The database refuses a second Grok login. The migration that adds the single-login column reports a workspace with two such logins and stops. The restore drill passes.
+- [ ] A stand-in end-to-end case: a token run gets a 401, the token's Needs you item opens with Verify and Remove, and Verify after the token is fixed closes the hold.
+- [ ] The handoff, rule-check and restart end-to-end runs pass. A stand-in token run that meets a spend limit writes `credential.limit_reached` and `credential.switched`.
+- [ ] Each wire family has a reply file for each outcome and one for a bare 403. A test shows that `HTTPReplyRecord` cannot hold any other body bytes. The contract check refuses a limit rule that names no field.
+- [ ] `DetectorFixtureTests`, moved to the runner's tests, runs over every harness and every provider it accepts.
+- [ ] A stand-in run finds the token in no argument, not in the runner's environment, in no file and no log line, and in no child environment except the command-line harness's key variable. No settings folder made for a run remains after the run or the next helper start. The secret scan passes.
+- [ ] `scripts/check_model_catalog.py` rejects a model with no evidence, no price or, where it is required, no tool support. The server refuses a model the snapshot does not list. `scripts/refresh_models.py` is run only by the maintainer, never in continuous integration.
+- [ ] While every token provider says it does not carry out work, no token is an available candidate.
+- [ ] The Candidates and Eligibility tests cover a harness that cannot act and one that cannot run commands.
+- [ ] Own loop: a stand-in model that reaches outside the work folder by a path or a symbolic link, or writes during a review, is refused. A loop past its turn cap ends as a failure. Connect does not offer a build on the loop.
+- [ ] The network scan in continuous integration finds no provider host.
+- [ ] The provider rule's tests cover both answers to the aggregator decision.
+- [ ] A test in continuous integration adds a made-up provider to a copy of the contract, regenerates, builds the runner on Linux, and runs the conformance suite and the chosen way of carrying out a token's work against the stand-in to an answer.
+- [ ] A stand-in token run reports spend before it ends. A run that crosses the task's cap is held with `budget`. A run on a model with no price never starts.
+- [ ] The generator and the contract tests refuse a base address whose host is off the allow-list, and a loopback host.
+- [ ] The helper's `ProviderHTTP` tests are moved first and pass unchanged. A test shows that a bundled runner refuses the loopback override.
+- [ ] Own loop: a conformance test for each wire family carries a reasoning block byte for byte through a tool call.
+- [ ] `report_limit` from a run with no command-line tool carries the runner's version, the wire family and its reply revision, and the reply-file check knows each wire family's revision.
+- [ ] An end-to-end case moves a seat on a Claude login, on a model the Claude API's catalog does not list, onto a Claude API token, and the run uses the token's model.
+- [ ] `scripts/check_contract_tables.py` fails on a row of the Credentials tables that names no provider or leaves one out. Its self-test proves it on a planted row.
+- [ ] `api/contract/providers/README.md` exists from the first pull request that creates `api/contract/providers/`. The made-up provider test adds its provider by the guide's data-only steps, so a step the test needs that the guide does not name is a defect. A pull request that changes a descriptor schema or adds a kind of harness updates the guide.
 
 ## Subscription
 
@@ -1047,6 +1140,7 @@ Constraints the database enforces, not the application code alone:
 - `task_steps` allows at most one open row per task.
 - `rule_checks` is unique on task, rule version, hook, round, subject and input hash.
 - A change to `tasks.state` without an event for that task in the same transaction is rejected by a trigger.
+- Today a unique index allows one Gemini login per workspace, and the application code alone allows one Grok login. Under Providers and harnesses, `credentials` gains a `single_login` column set from the provider descriptor, and one partial unique index on it allows one login per workspace for every provider whose descriptor says so.
 - Every table carries `workspace_id` and every query filters on it. Row-level security is added if one installation ever serves several owners.
 
 ### What the replay test rebuilds
@@ -1272,7 +1366,8 @@ One gate stands before the contract. The contract is not started until these are
 | Recovery time ceiling | No value yet. The owner sets it before the Handoff milestone is called done. | Whether the interrupted-run scenarios pass. |
 | A limit with no reset time before the usage readers exist | Working assumption, chosen in the Credentials build: as under Handoff, a reading that shows room in every refused window, or a Verify that passes. | Whether the Handoff milestone brings a minimal read for a limited account, or such an account stays limited until the owner runs Verify. |
 | A limit on a later credential after the seat's own has reset | Working assumption, chosen in the Handoff build: the task goes back to the seat's own credential at once, with `credential.switched`. When the seat's own credential is not available either, the task is held, and the hold closes as soon as one candidate is available. | Whether the task goes back to the seat's own credential at once, or is held and resumes on it. |
-| What carries out a task on an API token | Not settled. The first run uses logins. Until it is answered, an API token is not an available candidate and cannot be the credential of a seat the app runs, so no handoff ends on one. | What runs the work on a token, and where its files live. |
+| What carries out a task on an API token | Not settled. The architecture is decided: provider descriptors and harnesses, with two ways to carry out a run (see Providers and harnesses and [ADR 0022](adr/0022-providers-and-harnesses.md)). Which way a token takes is not: a token through a command-line harness that takes a key, whose first candidate is opencode after a spike, or Leverage's own loop over the provider's API, or the first and then the second. The first is estimated at 5 to 7 weeks after the shared groundwork of 6 to 9 weeks; it reuses the command-line path and its safety, but the token sits in a third-party tool's environment and may reach that tool's commands, and opencode's behaviour is not yet captured. The second is estimated at 6 to 9 weeks for checks and reviews only; Leverage owns the loop and its safety, and it cannot build until a sandbox exists. Both in turn are estimated at 10 to 14 weeks. Whether a token's harness is chosen per credential or per seat is _TBD_ in the ADR for the chosen answer. The first run uses logins. Until it is answered, an API token is not an available candidate and cannot be the credential of a seat the app runs, so no handoff ends on one. | What runs the work on a token, and where its files live. The requirements of Providers and harnesses that name one answer. |
+| The provider rule for an aggregator's token | Not settled. Until it is, OpenRouter counts as its own provider. | Whether a General seat on an aggregator's token may review work its model's vendor built, and whether any aggregator's token carries out work. |
 | How a credential's model is set | Working assumption, chosen in the Handoff build: the app fills them in at Add from a default for each provider, as above. The Credentials screen shows the model; no command changes it yet. | Whether the app fills them in from a default for each provider or the owner chooses them, and on which screen. |
 | What a token's masked label shows | Working assumption, chosen in the Credentials build: the label shows no character of the token. It is the same fixed mask for every token, and the name tells two tokens apart. | Whether the label the server keeps may show any characters of the token. |
 | How the helper signs in to the server | With its own token, which the server stores as a hash. The Mac app issues a new token each time it starts the helper and passes it in the helper's process environment; it is never stored or shown. While the containers run on the Mac the transport is HTTP on its loopback address; HTTPS is required once they do not. Ending the token stops the helper's calls; runs keep their own seat tokens. | How the token reaches the Mac, the transport between the Mac and the server, and what stops when the token is ended. |

@@ -108,6 +108,18 @@ The run ends when the build is done or the owner stops it.
 - The [hosted account rollout](../infra/accounts/README.md) uses an ARM64
   web and mail worker image. Its IAM bootstrap, private database, mail delivery
   and external verification have separate operational checks.
+
+- Providers and harnesses. The owner accepted
+  [ADR 0022](adr/0022-providers-and-harnesses.md), and its requirements are in
+  [the PRD](PRD.md#providers-and-harnesses) as FR-059 to FR-084. The research
+  and the three voted proposals are in
+  [research/multi-provider-architecture/](research/multi-provider-architecture/README.md).
+  No code has changed yet. Phase 1 (descriptors, capability facts, the CLI
+  port clean-up and the moved detectors, about 6 to 9 weeks) starts with the
+  pull request that creates `api/contract/providers/` and its README guide
+  (FR-084). How a task runs on an API token is still open (see Waiting for
+  the owner).
+
 - The database-backed Imaginarium gallery is on `codex/database-imaginarium-catalog`.
   It implements the catalog update to FR-026 through FR-029 and adds entry
   covers to the gallery and Try it sheet.
@@ -3170,6 +3182,7 @@ run is also listed here until the owner has read it.
 
 | Item | What is waiting |
 | --- | --- |
+| What carries out a task on an API token | The architecture is decided ([ADR 0022](adr/0022-providers-and-harnesses.md)). Choose path 2a (a token through a CLI harness such as opencode, about 5 to 7 weeks after a spike), path 2b (a Leverage-owned check-and-review loop, about 6 to 9 weeks), or 2a then 2b. Also read ADR 0022 itself, which an agent wrote from the accepted proposal. |
 | The recovery time ceiling | The owner can set it in Rules > Workspace settings. The setting is empty. Handoff stays not called done until the owner sets it. The six scripted cases used a verification bar of 900 seconds. |
 | Pull requests 3 to 7 | Merged on the owner's instruction before the run started; their AI-assistance boxes are unticked |
 | Pull requests 8, 9 and 10 | Merged in the delegated run after an adversarial review; their AI-assistance boxes are unticked. Pull request 9 lists the choices made for the owner in the PRD |

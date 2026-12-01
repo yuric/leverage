@@ -1357,3 +1357,4 @@ Recorded so far:
 - [0019. Direct Mac releases on notarized disk images](adr/0019-mac-release-disk-images.md)
 - [0020. One hosted Leverage account for web and Mac](adr/0020-hosted-leverage-accounts.md)
 - [0021. Host the account service on AWS](adr/0021-host-the-account-service-on-aws.md)
+- [0022. Providers and harnesses](adr/0022-providers-and-harnesses.md)
