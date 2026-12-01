@@ -164,8 +164,11 @@ Labels are small pills with a coloured dot.
   - Deleting the opening message withdraws its mentions, and a later reply
     or task for them is refused.
   - An agent's typed @name opens no mention. A builder's reply can mention
-    the orchestrator and the owner but not another builder. The
-    orchestrator's reply can mention any agent.
+    the orchestrator and the owner but not another builder, and neither can
+    a General seat's, unless that seat was routed the mention as the
+    orchestrator. The orchestrator's reply can mention any agent.
+  - An agent's mention gets the reply and the task's title and state, never
+    the task's full material.
   - A fourth agent mention descending from one owner message is refused
     `mention_limit`, and the reply still posts.
   - A seat that has not declared `mention` is never offered one.
@@ -191,8 +194,13 @@ Labels are small pills with a coloured dot.
   - The subscription item writes no job, no event and no chat message.
 - **Tags.**
   - Two Blocked tags committed at once cannot make a cycle.
-  - A task with an open Blocked tag can be claimed, and its Pass criterion
-    and Submit are refused `unblock_first` until the tag is resolved.
+  - A task with an open Blocked tag can be claimed, and its Start criterion,
+    Pass criterion and Submit are refused `unblock_first` until the tag is
+    resolved.
+  - A Blocked tag added while a Submit is pending refuses that Submit, and
+    one added In review is refused.
+  - A builder that gives a task back as `blocked` is not offered it again
+    until its Blocked tags change.
   - A Blocked tag naming a task resolves when that task reaches Done.
   - The holder resolves a Blocked tag with evidence, or changes it to a
     Warning with a reason.
