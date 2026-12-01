@@ -103,16 +103,45 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   this guide together.
 - Its file is named after its `provider` or `harness`.
 - Every fact has an entry under `sources`, keyed by its name or dotted
-  path (`api.base_url`, `tool.status`), with where it is stated today (a
-  repository path with line numbers, a document section, or a vendor page)
-  and an `evidence` level: `probe`, `probe (full environment)`, `help`,
-  `documented`, `unverified`, `schema` or `PRD`. These are the kit's
-  `Evidence` levels; `models.json` admits only the first four.
+  path (`api.base_url`, `tool.status`), with where it is stated (see
+  [How to cite a source](#how-to-cite-a-source)) and an `evidence` level:
+  `probe`, `probe (full environment)`, `help`, `documented`, `unverified`,
+  `schema` or `PRD`. These are the kit's `Evidence` levels; `models.json`
+  admits only the first four.
 - A token's `base_url` is `https` on a host in the schema's
   `allowed_host` list, with no user, port, query or fragment. No contract
   file may name a loopback host (FR-078). A test reaches a stand-in only
   through the Mac's guarded loopback override, never through a descriptor.
 - A provider that carries out work runs on exactly one harness.
+
+## How to cite a source
+
+A fact's `source` is one of two things:
+
+- an external page, by its `https://` address (a vendor's documentation,
+  for `documented`);
+- lines of this repository, as a GitHub permalink at a full 40-character
+  commit:
+  `https://github.com/yuric/leverage/blob/<commit>/<path>#L<n>` or
+  `…#L<n>-L<m>`. A Markdown file takes `?plain=1` before the `#`
+  (`…/docs/PRD.md?plain=1#L693`), so that the link opens on its lines.
+
+A bare `path:line` is refused, and so is a repository link at a branch,
+a short commit or with no lines: such a citation keeps naming the same
+line numbers after the code moves, and nothing notices that they no
+longer hold the fact. To pin one:
+
+1. Read the code or document on `main` and find the lines that hold the
+   fact today; do not reuse an older citation's numbers.
+2. Take the commit with `git fetch origin && git rev-parse origin/main`.
+3. Write `https://github.com/yuric/leverage/blob/<that commit>/<path>#L<n>-L<m>`
+   and keep the fact's `evidence` level.
+
+`scripts/generate_swift_contract.py` refuses any other form and names the
+fact; the descriptor schemas' `source` pattern says the same. A permalink
+does not go stale, but it says only what was true at its commit: when a
+fact's value changes, its source is pinned again at a commit that holds the
+new value.
 
 ## Recipes
 

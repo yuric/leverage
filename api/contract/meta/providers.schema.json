@@ -85,9 +85,9 @@
       "required": ["source", "evidence"],
       "properties": {
         "source": {
-          "description": "Where the fact is stated today: a repository path with optional line numbers (mac/Sources/LeverageKit/ProviderCatalog.swift:202), a document section (docs/PRD.md#two-kinds), or a vendor page (https://).",
+          "description": "Where the fact is stated: an external page (https://), or a permalink to lines of this repository at a full commit (https://github.com/yuric/leverage/blob/<40-character commit>/<path>#L<n>[-L<m>], with ?plain=1 before the # for Markdown). Never a bare path:line, which goes stale when the code moves.",
           "type": "string",
-          "pattern": "^(https://\\S+|[A-Za-z0-9_][A-Za-z0-9_./-]*(:[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*)?(#[a-z0-9-]+)?)$"
+          "pattern": "^(https://(?!github\\.com/yuric/leverage/)\\S+|https://github\\.com/yuric/leverage/blob/[0-9a-f]{40}/[^?#\\s]+(\\?plain=1)?#L[1-9][0-9]*(-L[1-9][0-9]*)?)$"
         },
         "evidence": {"$ref": "#/$defs/evidence"},
         "note": {"description": "Why the fact has this value, where the source alone does not say.", "type": "string", "minLength": 1}
