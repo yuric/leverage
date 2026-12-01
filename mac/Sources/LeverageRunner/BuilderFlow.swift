@@ -347,7 +347,7 @@ extension FlowContext {
 
     private struct CostReportFailure: Error {
         let code: RefusalCode?
-        let toolRecord: ToolRunRecord?
+        let toolRecord: RunEvidence?
     }
 
     /// Reports the usage of every finished tool attempt, including the
@@ -361,9 +361,9 @@ extension FlowContext {
                 let run = try await driver.execute(prompt: prompt, in: folder, purpose: .build)
                 try Task.checkCancellation()
                 let tokens: Int
-                let record: ToolRunRecord?
+                let record: RunEvidence?
                 switch run {
-                case .answered(let answer): (tokens, record) = (answer.tokens, nil)
+                case .answered(let answer): (tokens, record) = (answer.usage.tokens, nil)
                 case .failed(_, let failureRecord): (tokens, record) = (0, failureRecord)
                 }
                 let cost = ReportCostRequest(tokens: tokens, spend: 0)

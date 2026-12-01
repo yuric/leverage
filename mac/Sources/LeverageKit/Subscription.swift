@@ -134,37 +134,209 @@ extension JSONDecoder {
     }
 }
 
+/// What Stripe reports about the payment method the subscription is paid
+/// with (FR-016): its kind and, for a card, its brand, last four digits and
+/// expiry date. Never a card number or a security code: a `last4` that is
+/// not exactly four digits is dropped.
+public struct SubscriptionPaymentMethod: Equatable, Sendable {
+    /// The kind Stripe reports. Apple Pay and Link can be cards in a wallet
+    /// to Stripe, and then carry the card's brand and last four digits too.
+    public enum Kind: Equatable, Sendable {
+        case card, applePay, link
+        /// Another Stripe payment method type, by its Stripe name.
+        case other(String)
+
+        public init(stripeName: String) {
+            switch stripeName {
+            case "card": self = .card
+            case "apple_pay": self = .applePay
+            case "link": self = .link
+            default: self = .other(stripeName)
+            }
+        }
+
+        public var stripeName: String {
+            switch self {
+            case .card: "card"
+            case .applePay: "apple_pay"
+            case .link: "link"
+            case .other(let name): name
+            }
+        }
+    }
+
+    public let kind: Kind
+    public let brand: String?
+    public let last4: String?
+    public let expMonth: Int?
+    public let expYear: Int?
+
+    public init(kind: Kind, brand: String? = nil, last4: String? = nil, expMonth: Int? = nil, expYear: Int? = nil) {
+        self.kind = kind
+        self.brand = brand
+        self.last4 = last4.flatMap(Self.lastFour)
+        self.expMonth = expMonth
+        self.expYear = expYear
+    }
+
+    /// `text` when it is exactly four ASCII digits; nothing else is kept.
+    private static func lastFour(_ text: String) -> String? {
+        text.utf8.count == 4 && text.utf8.allSatisfy { (48...57).contains($0) } ? text : nil
+    }
+}
+
+extension SubscriptionPaymentMethod: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case kind, brand, last4
+        case expMonth = "exp_month"
+        case expYear = "exp_year"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            kind: Kind(stripeName: try container.decode(String.self, forKey: .kind)),
+            brand: try container.decodeIfPresent(String.self, forKey: .brand),
+            last4: try container.decodeIfPresent(String.self, forKey: .last4),
+            expMonth: try container.decodeIfPresent(Int.self, forKey: .expMonth),
+            expYear: try container.decodeIfPresent(Int.self, forKey: .expYear))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(kind.stripeName, forKey: .kind)
+        try container.encodeIfPresent(brand, forKey: .brand)
+        try container.encodeIfPresent(last4, forKey: .last4)
+        try container.encodeIfPresent(expMonth, forKey: .expMonth)
+        try container.encodeIfPresent(expYear, forKey: .expYear)
+    }
+}
+
+/// The subscription as the service last reported it, as this Mac keeps it
+/// (FR-023): its state and, when Stripe reports one, the payment method
+/// summary of FR-016. Written flat, in the service's own shape: the state's
+/// keys, and `payment_method` beside them.
+public struct SubscriptionSnapshot: Equatable, Sendable {
+    public var state: SubscriptionState
+    public var paymentMethod: SubscriptionPaymentMethod?
+
+    public init(_ state: SubscriptionState, paymentMethod: SubscriptionPaymentMethod? = nil) {
+        self.state = state
+        self.paymentMethod = paymentMethod
+    }
+
+    /// No subscription and no payment method.
+    public static let none = SubscriptionSnapshot(.none)
+}
+
+extension SubscriptionSnapshot: Codable {
+    private enum CodingKeys: String, CodingKey { case paymentMethod = "payment_method" }
+
+    /// A payment method that cannot be read is left out; the state still is.
+    public init(from decoder: any Decoder) throws {
+        state = try SubscriptionState(from: decoder)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        paymentMethod = (try? container.decodeIfPresent(SubscriptionPaymentMethod.self, forKey: .paymentMethod)) ?? nil
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        try state.encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(paymentMethod, forKey: .paymentMethod)
+    }
+}
+
 /// Keeps the subscription's state on this Mac, outside the event log, so the
 /// account row and Needs you can show it before the service answers (FR-023).
 public protocol SubscriptionStoring: AnyObject, Sendable {
-    /// The stored state; `.none` when none was stored or it cannot be read.
-    func load() -> SubscriptionState
-    func save(_ state: SubscriptionState) throws
+    /// The stored snapshot; `.none` when none was stored or it cannot be read.
+    func load() -> SubscriptionSnapshot
+    func save(_ snapshot: SubscriptionSnapshot) throws
 }
 
-/// Answers "what is this owner's subscription?" (FR-021). The real client
-/// reaches the subscription service at the account host (ADR 0023).
+/// A Stripe Checkout Session the service opened for a plan (FR-009): the
+/// page to open in the browser. Its URL is never logged (ADR 0023).
+public struct SubscriptionCheckout: Equatable, Sendable {
+    public let url: URL
+    public let plan: SubscriptionPlan
+    public let expiresAt: Date?
+
+    public init(url: URL, plan: SubscriptionPlan, expiresAt: Date? = nil) {
+        self.url = url
+        self.plan = plan
+        self.expiresAt = expiresAt
+    }
+}
+
+/// A page of Stripe's customer portal the service can open straight at
+/// (FR-013 to FR-015). With no flow the portal opens at its front page,
+/// which lists the receipts.
+public enum SubscriptionPortalFlow: String, Sendable, CaseIterable {
+    case paymentMethodUpdate = "payment_method_update"
+    case subscriptionUpdate = "subscription_update"
+    case subscriptionCancel = "subscription_cancel"
+}
+
+/// Why a call to the subscription service did not work.
+public enum SubscriptionServiceError: Error, Equatable, Sendable {
+    /// Billing is not set up at the service (its JSON 503), or this build has
+    /// no subscription service.
+    case notSetUp
+    /// The service could not reach Stripe (its JSON 502).
+    case stripeFailed
+    /// No hosted session on this Mac, or the service refused it (401).
+    case signedOut
+    /// Checkout refused: a subscription has not ended (409).
+    case alreadySubscribed
+    /// The portal refused: no subscription to manage (409).
+    case nothingToManage
+    /// The service could not be reached, was busy, or a proxy answered.
+    case unreachable
+    /// An answer the app does not understand.
+    case invalidResponse
+}
+
+/// The subscription service at the account host (FR-021, ADR 0023): reads
+/// the owner's subscription, opens and cancels Checkout, and opens Stripe's
+/// customer portal.
 public protocol SubscriptionServiceClient: Sendable {
-    func subscription() async throws -> SubscriptionState
+    /// What is this owner's subscription?
+    func subscription() async throws -> SubscriptionSnapshot
+    /// Opens Checkout for `plan`, or the owner's open session for it (FR-011).
+    func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout
+    /// Expires the owner's open Checkout Session, if there is one (FR-010).
+    func cancelCheckout() async throws
+    /// Opens Stripe's customer portal, at `flow` when one is given.
+    func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL
 }
 
-/// The client until the subscription service exists: there is no
-/// subscription.
+/// The client of a build with no hosted session, so no subscription
+/// service: there is no subscription, and nothing can be bought.
 public struct NoSubscriptionService: SubscriptionServiceClient {
     public init() {}
 
-    public func subscription() async throws -> SubscriptionState { .none }
+    public func subscription() async throws -> SubscriptionSnapshot { .none }
+
+    public func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout {
+        throw SubscriptionServiceError.notSetUp
+    }
+
+    public func cancelCheckout() async throws { throw SubscriptionServiceError.notSetUp }
+
+    public func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL {
+        throw SubscriptionServiceError.notSetUp
+    }
 }
 
-/// A subscription state kept in memory: gone when the app quits.
+/// A subscription snapshot kept in memory: gone when the app quits.
 public final class InMemorySubscriptionStore: SubscriptionStoring, @unchecked Sendable {
     public static let shared = InMemorySubscriptionStore()
 
     private let lock = NSLock()
-    private var stored = SubscriptionState.none
+    private var stored = SubscriptionSnapshot.none
 
     public init() {}
 
-    public func load() -> SubscriptionState { lock.withLock { stored } }
-    public func save(_ state: SubscriptionState) throws { lock.withLock { stored = state } }
+    public func load() -> SubscriptionSnapshot { lock.withLock { stored } }
+    public func save(_ snapshot: SubscriptionSnapshot) throws { lock.withLock { stored = snapshot } }
 }

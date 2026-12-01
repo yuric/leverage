@@ -1,11 +1,13 @@
 import Foundation
 import LeverageKit
 
-/// What the runner does after a failed tool run (plan §2.2, HD-5): ask the
-/// detector of the provider's harness, retry a short rate limit in place, ask
-/// `SignInStatus` when the output does not settle it, and decide between
-/// "go on as milestone 2 does" and "this account stopped". It logs the
-/// outcome's kind and nothing a tool printed.
+/// What the runner does after a failed run (plan §2.2, HD-5): ask the
+/// detector of the provider's harness for a tool run's record, or the
+/// provider's `http_outcomes` for a failed provider request's record (ADR
+/// 0022 §1.4), retry a short rate limit in place, ask `SignInStatus` when the
+/// evidence does not settle it, and decide between "go on as milestone 2
+/// does" and "this account stopped". It logs the outcome's kind and nothing
+/// a tool or a provider sent.
 struct Interruption: Sendable {
     /// What follows one failed run.
     enum Decision: Equatable, Sendable {
@@ -42,17 +44,21 @@ struct Interruption: Sendable {
     let hasCredential: Bool
     let waits: [Duration]
     let signInStatus: @Sendable () async -> SignInAnswer
+    /// The provider's `http_outcomes` rules; tests set their own.
+    let httpRules: @Sendable (Provider) -> [HTTPOutcomeRule]
     let log: Log?
 
     init(
         provider: Provider, hasCredential: Bool, waits: [Duration] = Interruption.rateLimitWaits,
-        signInStatus: @escaping @Sendable () async -> SignInAnswer = { .noStatusCommand }, log: Log? = nil
+        signInStatus: @escaping @Sendable () async -> SignInAnswer = { .noStatusCommand },
+        httpRules: @escaping @Sendable (Provider) -> [HTTPOutcomeRule] = HTTPOutcomes.rules(for:), log: Log? = nil
     ) {
         self.provider = provider
         harness = ProviderTables.generated.harness(for: provider)?.harness
         self.hasCredential = hasCredential
         self.waits = waits
         self.signInStatus = signInStatus
+        self.httpRules = httpRules
         self.log = log
     }
 
@@ -79,19 +85,31 @@ struct Interruption: Sendable {
         }
     }
 
-    /// The decision after `record`, the failed run that ended at `now`. A
-    /// run with no credential, or of a provider no harness runs, goes on
-    /// as before; otherwise the harness's translation reads the outputs, and a failure
-    /// they do not settle is a sign-out only when the status command says
-    /// signed out (HD-5).
-    func decide(after record: ToolRunRecord, at now: Date) async -> Decision {
+    /// The decision after `evidence`, of the failed run that ended at `now`.
+    /// A run with no credential, or of a provider no harness runs, goes on
+    /// as before. Otherwise the harness's translation reads a tool run's
+    /// record, and the provider's `http_outcomes` a provider reply's record;
+    /// a failure they do not settle is a sign-out only when the sign-in
+    /// probe says signed out (HD-5).
+    func decide(after evidence: RunEvidence, at now: Date) async -> Decision {
         guard hasCredential, let harness else { return .goOnAsBefore }
-        let outcome = HarnessTranslations.translation(for: harness).outcome(of: record, at: now)
-        log?.info("the failed tool run reads as \(outcome.name)")
+        let outcome: RunOutcome
+        switch evidence {
+        case .process:
+            outcome = HarnessTranslations.translation(for: harness).outcome(of: evidence, at: now)
+            log?.info("the failed tool run reads as \(outcome.name)")
+        case .http(let reply):
+            outcome = HTTPOutcomes.outcome(of: reply, rules: httpRules(provider))
+            log?.info("the failed provider request reads as \(outcome.name)")
+        }
         switch outcome {
         case .limit, .signedOut:
             return .accountStopped(outcome)
         case .rateLimited:
+            // A provider request is retried by the loop that sent it (ADR
+            // 0022 §1.4): running a partly done, paid loop again is not
+            // idempotent, so its rate limit is a failure here.
+            if case .http = evidence { return .goOnAsBefore }
             return .retryInPlace
         case .failed:
             switch await signInStatus() {
@@ -111,7 +129,7 @@ struct Interruption: Sendable {
         var retries = 0
         while true {
             let failure: ToolFailure
-            let record: ToolRunRecord
+            let evidence: RunEvidence
             switch try await attempt() {
             case .answered(let answer):
                 return .answered(answer)
@@ -119,10 +137,10 @@ struct Interruption: Sendable {
                 return .failed(failed)
             case .failed(let failed, let run?):
                 failure = failed
-                record = run
+                evidence = run
             }
             let observedAt = Date()
-            switch await decide(after: record, at: observedAt) {
+            switch await decide(after: evidence, at: observedAt) {
             case .goOnAsBefore:
                 return .failed(failure)
             case .accountStopped(let outcome):
@@ -142,6 +160,13 @@ struct Interruption: Sendable {
     /// reset time the reply stated, the work, and when it was seen. The
     /// tool's version is left to the helper, which found the tool and knows
     /// it (HD-6).
+    ///
+    /// TODO(PRD FR-081, ADR 0022 migration step 12b): a run with no
+    /// command-line tool reports as its tool version
+    /// `leverage-runner/<version>+<wire family>/<reply revision>`, the
+    /// runner's version, the wire family and the revision of that family's
+    /// recorded replies, since no helper-found tool has a version. No such
+    /// run exists yet, so every report leaves the version to the helper.
     static func report(_ outcome: RunOutcome, of subject: InterruptedWork, at observedAt: Date) -> RunEndReport {
         let taskID: UUID?
         let reviewID: UUID?

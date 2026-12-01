@@ -141,7 +141,7 @@ struct ReviewerFlow: Sendable {
             : "Criterion \(failed.map { String($0.number) }.joined(separator: ", ")) does not hold.")
         let verdict = GiveVerdictRequest(
             verdict: failed.isEmpty ? .passed : .failed, failedCriteria: failed.map(\.criterion.id), notes: notes,
-            tokens: answer.tokens, spend: 0)
+            tokens: answer.usage.tokens, spend: 0)
         if let step = try await check(context.command("give_verdict", {
             try await api.giveVerdict(reviewID: reviewID, verdict, key: $0)
         }), reviewID) { return step }

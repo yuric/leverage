@@ -28,19 +28,8 @@ enum TokenReaders {
         case .xaiKey:
             // The block flags affect the token check. The reading reports
             // the response status and carries no figures.
-            return UsageReading(state: grokBlocked(in: reply) != nil ? .ok : .unavailable)
+            return UsageReading(state: TokenValidity.xaiKeyBlocked(in: body) != nil ? .ok : .unavailable)
         }
-    }
-
-    static func grokBlocked(in body: Data) -> Bool? {
-        guard let reply = object(in: body) else { return nil }
-        return grokBlocked(in: reply)
-    }
-
-    private static func grokBlocked(in reply: [String: JSONValue]) -> Bool? {
-        let flags = ["api_key_blocked", "api_key_disabled", "team_blocked"].compactMap { reply[$0] }
-        if flags.contains(.bool(true)) { return true }
-        return flags.allSatisfy { $0 == .bool(false) } ? false : nil
     }
 
     private static func object(in body: Data) -> [String: JSONValue]? {
