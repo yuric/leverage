@@ -144,6 +144,18 @@ class ReleaseTest(unittest.TestCase):
             self.change("candidate", TWO)
         self.assertEqual([ONE], [row["id"] for row in self.store.record["builds"]])
 
+    def test_scoped_workflow_refreshes_download_when_profile_lacks_invalidation(self):
+        store = object.__new__(channel.Storage)
+        store.aws = Mock(side_effect=RuntimeError("AWS (AccessDenied)"))
+        with patch.object(channel.subprocess, "check_output", return_value="https://github.com/yuric/leverage/actions/runs/42") as gh, \
+             patch.object(channel.subprocess, "run") as watch:
+            store.invalidate(channel.DOWNLOAD)
+            self.assertIn("object=download", gh.call_args.args[0])
+            self.assertIn("42", watch.call_args.args[0])
+        store.aws.side_effect = RuntimeError("unexpected error")
+        with self.assertRaisesRegex(RuntimeError, "unexpected"):
+            store.invalidate(channel.CATALOG)
+
     def test_wait_checks_both_domains_and_rejects_html_in_place_of_download(self):
         with tempfile.TemporaryDirectory() as folder:
             store = object.__new__(channel.Storage)

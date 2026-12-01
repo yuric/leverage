@@ -128,11 +128,31 @@ class Storage:
         return self.put(DOWNLOAD, file, previous, "application/x-apple-diskimage" if row else "text/html",
                         digest, *args)
 
-    def check_edges(self, key, *, row=None, catalog=None):
+    def invalidate(self, key):
+        try:
+            self.invalidate_with_profile(key)
+        except RuntimeError as exc:
+            if "(AccessDenied)" not in str(exc):
+                raise
+            # The site deployment role already has distribution-scoped invalidation
+            # access. Its workflow never receives the bot's AWS credentials.
+            choice = {DOWNLOAD: "download", CATALOG: "catalog"}[key]
+            url = subprocess.check_output(["gh", "workflow", "run", "invalidate-mac-channel.yml",
+                "-R", "yuric/leverage", "--ref", "main", "-f", f"object={choice}"], text=True).strip()
+            match = re.fullmatch(r"https://github\.com/yuric/leverage/actions/runs/([0-9]+)", url)
+            if not match:
+                raise RuntimeError("GitHub did not return the cache refresh run URL.")
+            subprocess.run(["gh", "run", "watch", match[1], "-R", "yuric/leverage",
+                            "--compact", "--exit-status"], check=True)
+
+    def invalidate_with_profile(self, key):
         propagation = self.aws("cloudfront", "create-invalidation", "--distribution-id", DISTRIBUTION,
                                "--paths", "/" + key)
         self.aws("cloudfront", "wait", "invalidation-completed", "--distribution-id", DISTRIBUTION,
                  "--id", propagation["Invalidation"]["Id"])
+
+    def check_edges(self, key, *, row=None, catalog=None):
+        self.invalidate(key)
         for host in ("ageoflever.com", "www.ageoflever.com"):
             file = self.folder / "public"
             headers = self.folder / "headers"

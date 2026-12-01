@@ -94,6 +94,26 @@ class MacBetaReleaseTest(unittest.TestCase):
         events = self.exercise(unfinished_cleanup=True)
         self.assertLess(events.index("finish-staging"), events.index("CAIO-stage"))
 
+    def test_resume_pins_commit_and_digest_across_updates_to_main(self):
+        select = release["select_revision"]
+        pending = dict(action="promote", build_id=BUILD, sha256=DIGEST, tag=TAG)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(select.__globals__, dict(STATE=Path(tmp),
+                output=Mock(side_effect=[json.dumps(pending), f"{SHA} refs/tags/{TAG}", "null"]),
+                main_revision=Mock(return_value="b"*40))):
+            self.assertEqual(SHA, select())
+            self.assertEqual(SHA, select())
+            with self.assertRaisesRegex(ValueError, "identity changed"):
+                release["checkpoint"](sha256="0"*64)
+            self.assertEqual(BUILD, json.loads((Path(tmp) / "in-flight.json").read_text())["build_id"])
+
+    def test_source_on_checked_main_survives_subsequent_merges(self):
+        require = release["require_main"]
+        with patch.dict(require.__globals__, dict(main_revision=Mock(return_value="b"*40),
+                                                   output=Mock(side_effect=["ahead", "diverged"]))):
+            require(SHA)
+            with self.assertRaisesRegex(ValueError, "no longer on main"):
+                require(SHA)
+
     def test_artifact_mismatch_or_caio_failure_stops_before_publish(self):
         self.assertEqual(["init", "download"], self.exercise(wrong_bytes=True))
         self.assertNotIn("publish", self.exercise(stop="CAIO-stage"))

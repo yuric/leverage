@@ -37,7 +37,43 @@ def main_revision():
 
 def require_main(commit):
     if main_revision() != commit:
-        raise ValueError("main advanced. Rerun the release command to use the new checked revision.")
+        status = output("gh", "api", f"repos/{REPO}/compare/{commit}...main", "--jq", ".status")
+        if status not in ("ahead", "identical"):
+            raise ValueError("The selected source commit is no longer on main.")
+
+
+def checkpoint(**identity):
+    file = STATE / "in-flight.json"
+    current = json.loads(file.read_text()) if file.exists() else {}
+    if any(k in current and current[k] != v for k, v in identity.items()):
+        raise ValueError("The in-flight deployment identity changed. Inspect the release before proceeding.")
+    current.update(identity)
+    tmp = file.with_suffix(".tmp")
+    tmp.write_text(json.dumps(current) + "\n")
+    tmp.replace(file)
+    return current
+
+
+def select_revision():
+    local = STATE / "in-flight.json"
+    previous = json.loads(local.read_text()) if local.exists() else {}
+    pending = json.loads(output(sys.executable, "-I", "scripts/mac_release_channel.py", "pending"))
+    if pending:
+        if pending["action"] != "promote":
+            raise ValueError("Finish the pending release withdrawal or abort before starting a deployment.")
+        tag = pending["tag"]
+        if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*", tag):
+            raise ValueError("The pending release does not name a beta tag.")
+        # Tags created by this command are lightweight; peel an annotated tag
+        # from an older release before checking that the commit is on main.
+        refs = output("git", "ls-remote", "--tags", REMOTE, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}")
+        matched = {ref: oid for oid, ref in (line.split() for line in refs.splitlines())}
+        commit = matched.get(f"refs/tags/{tag}^{{}}") or matched[f"refs/tags/{tag}"]
+        previous = checkpoint(commit=commit, tag=tag, build_id=pending["build_id"], sha256=pending["sha256"])
+    commit = previous["commit"] if previous else main_revision()
+    if not re.fullmatch("[0-9a-f]{40}", commit):
+        raise ValueError("Invalid in-flight source commit.")
+    return commit
 
 
 def wait_for_checks(commit):
@@ -107,12 +143,16 @@ def verify_entry_points(commit):
     # button initializer match the tested checkout before declaring completion.
     fetch = ["curl", "--disable", "--fail", "--silent", "--show-error", "--proto", "=https",
              "--retry", "2", "--max-time", "30"]
-    readme = output(*fetch, f"https://raw.githubusercontent.com/{REPO}/{commit}/README.md")
+    current = main_revision()
+    raw = f"https://raw.githubusercontent.com/{REPO}/{current}"
+    readme = output(*fetch, f"{raw}/README.md")
     if "[Download for Mac (Apple Silicon)](https://ageoflever.com/download/mac)" not in readme:
         raise ValueError("The published README is missing the permanent download link.")
     for host in ("ageoflever.com", "www.ageoflever.com"):
         for url_path, name in (("/", "index.html"), ("/beta-download.mjs", "beta-download.mjs")):
-            if output(*fetch, f"https://{host}{url_path}") != Path("marketing-page", name).read_text().strip():
+            expected = (Path("marketing-page", name).read_text().strip() if commit == current
+                        else output(*fetch, f"{raw}/marketing-page/{name}"))
+            if output(*fetch, f"https://{host}{url_path}") != expected:
                 raise ValueError(f"The download controls on {host} differ from checked main.")
 
 
@@ -126,6 +166,7 @@ def deploy(commit):
         raise ValueError("Missing Leverage release version.")
     version = match[1]
     tag, create = choose_tag(version, commit, output("git", "ls-remote", "--tags", REMOTE, f"v{version}-beta.*"))
+    checkpoint(commit=commit, tag=tag)
     if create:
         github("git/refs", "-f", f"ref=refs/tags/{tag}", "-f", f"sha={commit}")
     print(f"Deploying {tag} from {commit}", flush=True)
@@ -152,6 +193,7 @@ def deploy(commit):
         file = folder / DMG
         validate_build(data, version, tag, commit, file)
         build, digest = data["id"], data["sha256"]
+        checkpoint(commit=commit, tag=tag, build_id=build, sha256=digest)
         selection = ["--build-id", build, "--tag", tag, "--sha256", digest]
         run(*channel, "candidate", *selection)
         rehearsal = rehearsal_receipt(file, build, commit, digest)
@@ -190,8 +232,9 @@ def start():
     os.chdir(ROOT)
     with (STATE / "deploy.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        commit = main_revision()
+        commit = select_revision()
         wait_for_checks(commit)
+        checkpoint(commit=commit)
         checkout = STATE / commit
         if not checkout.exists():
             run("git", "fetch", "--no-tags", REMOTE, commit)
@@ -199,6 +242,7 @@ def start():
         if output("git", "-C", checkout, "rev-parse", "HEAD") != commit or output("git", "-C", checkout, "status", "--porcelain"):
             raise ValueError(f"Inspect the altered release checkout: {checkout}")
         subprocess.run([sys.executable, "-I", "scripts/deploy_mac_beta.py", "--checked", commit], cwd=checkout, check=True)
+        (STATE / "in-flight.json").unlink()
 
 
 if __name__ == "__main__":

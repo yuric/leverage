@@ -96,7 +96,9 @@ scripts/deploy_mac_beta.py
 
 The command selects checked `main`, allocates the next
 `v<version>-beta.<number>` tag, and stages a single immutable release.
-A retry of the same revision uses its existing tag. Run from a checkout
+The operator stores the in-flight source, tag, build UUID and checksum in
+its private release directory. A retry resumes that release even if
+another change has merged. The source must still belong to checked main. Run from a checkout
 of this repository with GitHub CLI authenticated for releases and AWS
 CLI profile `bot-profile` configured for the production account.
 
@@ -108,13 +110,16 @@ Configure `LEVERAGE_NOTARY_APPLE_ID`, `LEVERAGE_NOTARY_TEAM_ID` and
 credentials to an ephemeral GitHub-hosted macOS job. The job staples the
 ticket and stores the signed DMG, final checksum and build metadata in a
 GitHub draft. Rotate expired or revoked credentials in the release
-environment. Routine deployments reuse the stored authorization.
+environment. Routine deployments reuse the stored authorization. Use the
+trusted build Mac only for reviewed, checked main code when signing.
+GitHub uses its existing website deployment role to refresh the two
+CloudFront paths when the local AWS identity lacks invalidation access.
 
 The operator command records a candidate, installs the exact disk image on
 the designated physical test Mac, and checks Gatekeeper and first launch.
 For the installer beta, first launch must reach the hosted sign-in screen.
 Public signup has separate [acceptance criteria](first-public-release.md).
-Keep CAIO available for the release rehearsal. Run the same command after
+Keep [CAIO available for the release rehearsal](mac-release-rehearsal.md). Run the same command after
 resolving a failed prerequisite.
 
 ### Release status and rollback
@@ -139,6 +144,14 @@ Omit `--replacement` when withdrawing the current build with no safe
 alternative. The permanent link then serves availability information.
 Preserve build IDs, withdrawals, sequences and release history. Verify
 the anonymous download on both hostnames after rollback.
+
+The production bucket has S3 versioning enabled. When rolling back the
+website itself, publish the earlier static files with the current deploy
+script so it preserves both release keys. If a legacy sync overwrites a
+key or adds a delete marker, inspect the S3 versions for both keys and
+restore the matching last approved catalog and DMG by version ID. Check
+the build ID and SHA-256 against the CAIO receipts, then refresh and
+verify both HTTPS hosts before resuming promotions.
 
 A first installation needs an online entry for its exact build. During a
 temporary outage an installation can use its cached positive status only within
