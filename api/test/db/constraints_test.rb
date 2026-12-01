@@ -228,12 +228,28 @@ class ConstraintsTest < ActiveSupport::TestCase
     assert_rejected { sql("UPDATE credentials SET masked_label = $1 WHERE id = $2", "•••••••", id) }
   end
 
-  test "at most one Gemini login per workspace; Gemini API tokens are not limited" do
+  test "FR-064: at most one login per workspace of a single-login provider; others and tokens are not limited" do
     credential(provider: "gemini")
+    credential(provider: "grok")
     assert_rejected(ActiveRecord::RecordNotUnique) { credential(provider: "gemini") }
+    assert_rejected(ActiveRecord::RecordNotUnique) { credential(provider: "grok") }
+    assert_accepted { credential(provider: "grok", workspace_id: insert("workspaces", {})) }
     assert_accepted do
+      credential(provider: "codex")
+      credential(provider: "codex")
       credential(provider: "gemini_api", kind: "api_token")
       credential(provider: "gemini_api", kind: "api_token")
+      credential(provider: "grok_api", kind: "api_token")
+      credential(provider: "grok_api", kind: "api_token")
+    end
+  end
+
+  test "FR-064: single_login keys the index, not a provider name, and has no default" do
+    credential(provider: "codex", single_login: true)
+    assert_rejected(ActiveRecord::RecordNotUnique) { credential(provider: "codex", single_login: true) }
+    assert_rejected(ActiveRecord::NotNullViolation) do
+      sql("INSERT INTO credentials (workspace_id, kind, provider, name, position) VALUES ($1, 'login', 'grok', 'x', 99)",
+        workspace)
     end
   end
 

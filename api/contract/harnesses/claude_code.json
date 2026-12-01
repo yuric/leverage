@@ -44,7 +44,8 @@
     },
     "environment": [
       "USER"
-    ]
+    ],
+    "extra_search_folders": []
   },
   "sources": {
     "display_name": {
@@ -110,6 +111,11 @@
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L298-L300",
       "evidence": "probe",
       "note": "Without USER, `claude auth status` answers signed out on the Mac that took the facts: the tool finds its login by the user's name."
+    },
+    "tool.extra_search_folders": {
+      "source": "docs/adr/0022-providers-and-harnesses.md:86-88",
+      "evidence": "PRD",
+      "note": "Its tool is looked for only in the folders every tool shares."
     }
   }
 }

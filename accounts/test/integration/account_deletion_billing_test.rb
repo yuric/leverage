@@ -1,0 +1,216 @@
+require "test_helper"
+
+# Deleting an account that has a Stripe Customer (FR-086, ADR 0023): refused
+# while Stripe would still bill its subscription, otherwise the billing rows
+# go with the account and Stripe is not called.
+class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
+  include StripeStub
+
+  EMAIL = "subscriber@example.test"
+  PASSWORD = "a long example passphrase"
+  PERIOD_END = Time.utc(2027, 1, 15, 10, 30, 0)
+
+  setup do
+    @user = User.create!(email_address: EMAIL, password: PASSWORD, verified_at: Time.current)
+    @native = UserSession.issue(@user, "native")
+  end
+
+  def delete_natively(token = @native)
+    post "/account_deletion", params: { account_deletion: { password: PASSWORD, confirmation: "delete" } }, as: :json,
+      headers: { "Authorization" => "Bearer #{token}", "Accept" => "application/json" }
+  end
+
+  def subscribe(livemode: false, **attributes)
+    StripeCustomer.create!(user: @user, livemode: livemode, customer_id: "cus_test_#{livemode}")
+    Subscription.create!({ user: @user, livemode: livemode, stripe_subscription_id: "sub_test_#{livemode}",
+      stripe_created_at: Time.current, plan: "plus", status: "active", current_period_end: PERIOD_END }.merge(attributes))
+  end
+
+  def assert_kept
+    assert User.exists?(@user.id)
+    assert_equal 1, StripeCustomer.count
+    assert_equal 1, Subscription.count
+    assert_empty AccountDeletionNotice.all
+    get "/session", headers: { "Authorization" => "Bearer #{@native}", "Accept" => "application/json" }
+    assert_response :success
+  end
+
+  def assert_deleted_without_stripe
+    assert_response :no_content
+    assert_empty User.all
+    assert_empty StripeCustomer.all
+    assert_empty Subscription.all
+    assert_empty CheckoutAttempt.all
+    assert_equal [EMAIL], AccountDeletionNotice.pluck(:email_address)
+    assert_not_requested :any, /stripe\.com/
+  end
+
+  test "a running subscription refuses a native deletion with its own code, keeping every session and row" do
+    [
+      { status: "active" },
+      { status: "trialing" },
+      { status: "past_due", failed_invoice_id: "in_test_1", failed_amount_cents: 2000, failed_currency: "usd",
+        first_failed_at: 2.days.ago, payment_due_by: 12.days.from_now },
+      # Set to end, but a failed payment is still being retried.
+      { status: "past_due", cancel_at_period_end: true, failed_invoice_id: "in_test_1", failed_amount_cents: 2000,
+        failed_currency: "usd", first_failed_at: 2.days.ago, payment_due_by: 12.days.from_now },
+      { status: "unpaid" },
+      # A cancellation date after the period ends leaves one more payment.
+      { status: "active", cancel_at: PERIOD_END + 10.days }
+    ].each do |attributes|
+      Subscription.delete_all
+      StripeCustomer.delete_all
+      subscribe(**attributes)
+
+      delete_natively
+      assert_response :conflict, attributes.inspect
+      body = response.parsed_body
+      assert_equal "subscription_running", body.fetch("code")
+      assert_equal User::SUBSCRIPTION_RUNNING, body.fetch("error")
+      assert_match(/Cancel/, body.fetch("error"))
+      assert_kept
+    end
+    assert_not_requested :any, /stripe\.com/
+  end
+
+  test "a refusal does not use the sign-in failure allowance" do
+    subscribe
+    11.times do
+      delete_natively
+      assert_response :conflict
+    end
+    post "/session", params: { session: { email_address: EMAIL, password: PASSWORD } }, as: :json
+    assert_response :created
+  end
+
+  test "the web deletion page says how a subscription is handled and refuses while one runs" do
+    subscribe
+    submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
+    get "/account_deletion/new"
+    assert_select "body", /cancel it first/
+    assert_select "body", /rest of the paid period is lost/
+
+    submit_form "/account_deletion/new", "/account_deletion", account_deletion: { password: PASSWORD, confirmation: "delete" }
+    assert_response :conflict
+    assert_select "[role=status]", User::SUBSCRIPTION_RUNNING
+    assert_kept
+    get "/account"
+    assert_response :success
+  end
+
+  def open_checkout
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", stripe_session_id: "cs_test_1", expires_at: 1.day.from_now)
+  end
+
+  test "an account with a Customer and no Checkout or subscription is deleted with its binding and no Stripe call" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    delete_natively
+    assert_deleted_without_stripe
+  end
+
+  test "an open Checkout Session is expired in Stripe, once and with its key, before the account goes" do
+    attempt = open_checkout
+    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))
+    expire = stub_stripe(:post, "/checkout/sessions/cs_test_1/expire", checkout_object("cs_test_1", status: "expired"))
+    delete_natively
+    assert_response :no_content
+    assert_requested expire, times: 1, headers: { "Idempotency-Key" => "checkout-attempt-#{attempt.id}-expire" }
+    assert_empty User.all
+    assert_empty StripeCustomer.all
+    assert_empty CheckoutAttempt.all
+  end
+
+  test "a Stripe failure while expiring the Checkout refuses the deletion with a retryable error and changes nothing" do
+    open_checkout
+    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))
+    stub_stripe(:post, "/checkout/sessions/cs_test_1/expire", { error: { type: "api_error", message: "made-up outage" } }, status: 500)
+
+    11.times do
+      delete_natively
+      assert_response :service_unavailable
+      assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+      assert_equal User::BILLING_UNAVAILABLE, response.parsed_body.fetch("error")
+      assert response.headers["Retry-After"].to_i.positive?
+    end
+    assert User.exists?(@user.id)
+    assert_equal "open", CheckoutAttempt.sole.status
+    assert_equal 1, StripeCustomer.count
+    assert_empty AccountDeletionNotice.all
+    get "/session", headers: { "Authorization" => "Bearer #{@native}", "Accept" => "application/json" }
+    assert_response :success
+
+    submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
+    submit_form "/account_deletion/new", "/account_deletion", account_deletion: { password: PASSWORD, confirmation: "delete" }
+    assert_response :service_unavailable
+    assert_select "[role=status]", User::BILLING_UNAVAILABLE
+    assert User.exists?(@user.id)
+  end
+
+  test "billing turned off with an open Checkout refuses the deletion as retryable" do
+    open_checkout
+    ENV.delete("STRIPE_SECRET_KEY")
+    delete_natively
+    assert_response :service_unavailable
+    assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+    assert User.exists?(@user.id)
+  end
+
+  test "a Checkout paid before it could be expired starts a subscription that refuses the deletion" do
+    open_checkout
+    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "complete", subscription: "sub_test_1"))
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(plan: "pro"))
+    delete_natively
+    assert_response :conflict
+    assert_equal "subscription_running", response.parsed_body.fetch("code")
+    assert User.exists?(@user.id)
+    assert_equal "active", Subscription.sole.status
+    assert_not_requested :post, "#{StripeStub::API}/checkout/sessions/cs_test_1/expire"
+  end
+
+  test "a subscription that has ended or will not bill again is deleted with the account" do
+    [
+      { status: "canceled", ended_at: 1.day.ago },
+      { status: "incomplete_expired" },
+      { status: "incomplete" },
+      { status: "active", cancel_at_period_end: true },
+      { status: "active", cancel_at: PERIOD_END },
+      { status: "trialing", cancel_at_period_end: true }
+    ].each_with_index do |attributes, index|
+      if index.positive?
+        AccountDeletionNotice.delete_all
+        @user = User.create!(email_address: EMAIL, password: PASSWORD, verified_at: Time.current)
+        @native = UserSession.issue(@user, "native")
+      end
+      subscribe(**attributes)
+      CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", status: "expired", stripe_session_id: "cs_test_x")
+
+      delete_natively
+      assert_deleted_without_stripe
+    end
+  end
+
+  test "the browser deletes an account whose subscription is set to end and signs out" do
+    subscribe(cancel_at_period_end: true)
+    submit_form "/session/new", "/session", session: { email_address: EMAIL, password: PASSWORD }
+    submit_form "/account_deletion/new", "/account_deletion", account_deletion: { password: PASSWORD, confirmation: "delete" }
+    assert_redirected_to "/session/new"
+    assert_empty User.all
+    assert_empty Subscription.all
+    assert_empty StripeCustomer.all
+  end
+
+  test "a live subscription refuses deletion whatever the service's environment, a sandbox one only in the sandbox" do
+    subscribe(livemode: true)
+    delete_natively
+    assert_response :conflict
+    assert_kept
+
+    Subscription.delete_all
+    StripeCustomer.delete_all
+    subscribe(livemode: false)
+    ENV["STRIPE_SECRET_KEY"] = "sk_" + "live_" + SecureRandom.alphanumeric(24)
+    delete_natively
+    assert_deleted_without_stripe
+  end
+end

@@ -103,6 +103,10 @@ research, and the following code and checks.
   account page or from Settings on the Mac, which then signs out and keeps
   the workspace on disk, locked.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
+  It also holds the subscription service (ADR 0023): Stripe Checkout,
+  the customer portal, the owner's subscription state and signed Stripe
+  events, tested with Stripe stubbed and off until its Stripe secrets and
+  Prices are set. The Mac app does not call it yet.
 - `infra/accounts/`: the CloudFormation templates and operator checks for
   the [production account service](infra/accounts/README.md).
 - `api/contract/`: the contract every part is built against (the fixed
@@ -327,6 +331,8 @@ node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription 
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
 bash scripts/test_deploy_marketing_page.sh           # the marketing deployment script, against stand-ins
 bash scripts/test_check_release_bundle_access.sh    # public bundle access settings, against stand-in bundles
+python3 -I scripts/test_mac_release_channel.py       # the release channel and the withdrawal drill's catalogs
+node --test scripts/test_beta_download.mjs           # the website's Download buttons follow those catalogs
 ```
 
 After changing anything under `api/contract/registry.json` or the

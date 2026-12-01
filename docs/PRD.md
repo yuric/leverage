@@ -1095,7 +1095,7 @@ credential details is in it, and no deleted project or task. Mac tests
 write the folder and files with owner-only permissions and read the JSON
 back. Same-owner recovery is the backup and restore procedure, whose
 restore test keeps the owner's hosted account and ends earlier sessions.
-| FR-086 | The owner can delete their hosted Leverage account from the signed-in account page on the web, or from the Leverage account section of Settings on the Mac. Deletion needs a signed-in session, the account's current password entered again for it, and an explicit confirmation. A session, an email or a password alone cannot delete it. Before confirming, both say that the account with its email and password is deleted and every browser and Mac is signed out, that the workspace and its data, and any export, stay on the Mac locked to the deleted account, and that a new account with the same email cannot open it. The Mac offers Export Workspace first when the app has it. Deletion removes the account at once with every session and unused workspace grant, and sends a confirmation to the address. Wrong passwords use the sign-in failure allowance of FR-051. The address can sign up again as a new account. On success the Mac forgets its hosted session and offline access, ends its device session and shows Sign in, which says the account is deleted. The signup form says how to delete an account. |
+| FR-086 | The owner can delete their hosted Leverage account from the signed-in account page on the web, or from the Leverage account section of Settings on the Mac. Deletion needs a signed-in session, the account's current password entered again for it, and an explicit confirmation. A session, an email or a password alone cannot delete it. Before confirming, both say that the account with its email and password is deleted and every browser and Mac is signed out, that the workspace and its data, and any export, stay on the Mac locked to the deleted account, and that a new account with the same email cannot open it. The Mac offers Export Workspace first when the app has it. Deletion removes the account at once with every session and unused workspace grant, and sends a confirmation to the address. Wrong passwords use the sign-in failure allowance of FR-051. While Stripe would still bill the account's subscription (it has not ended, and a payment is due or another period follows), deletion is refused with a message, on the web and on the Mac, that says to cancel the subscription on the Subscription page first; nothing changes. A subscription set to end with its current period does not stop deletion; both say beforehand that the rest of the paid period is then lost. Deletion expires an open Stripe checkout first and is refused, to be tried again, when it cannot; it removes the account's billing records with it and leaves the Stripe Customer in Stripe. The address can sign up again as a new account. On success the Mac forgets its hosted session and offline access, ends its device session and shows Sign in, which says the account is deleted. The signup form says how to delete an account. |
 
 Acceptance for FR-086: account service tests delete through the web and
 native routes. Without the session, the password or the confirmation,
@@ -1103,10 +1103,19 @@ nothing is deleted. Afterwards every earlier session and an issued
 workspace grant are refused, one confirmation email reaches the address,
 an earlier emailed link fails, and the address can register again with a
 new account ID. The log names no email, password, token or account ID.
+With a subscription that is active, trialing or has a payment due, or set
+to end after its current period, both routes refuse with 409 and
+`subscription_running`, keep every session and billing record, and do not
+use the failure allowance. With no subscription, an ended one or one set
+to end with its period, the account and its Customer binding, subscription
+state and Checkout attempts are gone; the only Stripe call expires an open
+Checkout Session with its idempotency key. If that call fails, both routes
+refuse with 503 and `billing_unavailable` and change nothing.
 Mac tests send the password with the bearer only to the account service,
 clear the Keychain session and the offline access record, end the device
-session and show Sign in. A wrong password or an outage changes nothing
-on the Mac.
+session and show Sign in. A wrong password, a running subscription or an
+outage changes nothing on the Mac; a running subscription and a checkout
+Stripe could not close each show their own message.
 
 Lease accounting spends the greatest of zero, the wall-time advance and the
 elapsed-time advance on the same boot. Time while the system is stopped and
@@ -1150,7 +1159,7 @@ These tables are part of the shared contract, which is listed in full under Buil
 | `commands` | Idempotency and command outcomes | Caller kind, caller id, key, command, outcome, stored result |
 | `sweep_runs` | Proof the timer sweep is alive | Ran at, tasks touched, workspace timers fired |
 | `backup_runs` | Proof the daily backup ran | Ran at, file name, size |
-| `credentials` | Logins and API tokens. Never the secret, the settings folder or the keychain reference: those stay on the owner's Mac, where the helper keeps them by credential id. | Kind, provider, name, masked label, plan, account email, state (active or signed out), limited until, position in the handoff order, the model, effort and strength rank used when work reaches it from another provider, last verified |
+| `credentials` | Logins and API tokens. Never the secret, the settings folder or the keychain reference: those stay on the owner's Mac, where the helper keeps them by credential id. | Kind, provider, name, masked label, plan, account email, state (active or signed out), limited until, position in the handoff order, the model, effort and strength rank used when work reaches it from another provider, last verified, whether its provider allows a single login |
 | `credential_readings` | What a provider reported for an account | Credential, observed at, state, and one entry per figure: label, kind (limit, activity or allowance), percent used, reset time, value |
 | `helpers` | The helper on the owner's Mac | Name, token hash, last reported |
 
@@ -1162,7 +1171,7 @@ Constraints the database enforces, not the application code alone:
 - `task_steps` allows at most one open row per task.
 - `rule_checks` is unique on task, rule version, hook, round, subject and input hash.
 - A change to `tasks.state` without an event for that task in the same transaction is rejected by a trigger.
-- Today a unique index allows one Gemini login per workspace, and the application code alone allows one Grok login. Under Providers and harnesses, `credentials` gains a `single_login` column set from the provider descriptor, and one partial unique index on it allows one login per workspace for every provider whose descriptor says so.
+- `credentials.single_login` is set from the provider descriptor when a credential is added, and one partial unique index on it allows one login per workspace for every provider whose descriptor says so: Gemini and Grok today (FR-064).
 - Every table carries `workspace_id` and every query filters on it. Row-level security is added if one installation ever serves several owners.
 
 ### What the replay test rebuilds

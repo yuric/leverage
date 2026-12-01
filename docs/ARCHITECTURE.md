@@ -808,7 +808,9 @@ and `USER` for Claude.
   The Handoff milestone added `backup_runs`, `credentials.limited_since`
   (a limit was reported; `limited_until` is set only with it),
   `seats.run_credential_id` (the account the seat's current run is on) and
-  `seats.run_stop_reason`. The Rule checks milestone added
+  `seats.run_stop_reason`. `credentials.single_login` is the provider
+  descriptor's fact, copied by Add credential; one partial unique index
+  on it replaced the Gemini-only index (PRD FR-064). The Rule checks milestone added
   `pending_transitions.params` and `jobs.attempt_number` and no table: the
   rules live in `rules` and `rule_versions`, a check in `rule_checks` with
   one `rule_check_attempts` row per attempt and one `jobs` row per model
@@ -1070,6 +1072,14 @@ run in its empty folder) under a time limit, and passes no flag that
 skips permissions or sandboxing.
 An installer is downloaded only over HTTPS from a host its catalog entry
 lists.
+
+A tool is looked for in `<support folder>/tools/<provider>/`,
+`~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, then in its own
+harness's `tool.extra_search_folders`, which are relative to the home
+folder (only Grok Build's `~/.grok/bin`), and last on the helper's
+`PATH`. Its `PATH` is its own folder, those folders without the helper's
+`PATH`, and `/usr/bin:/bin`, so no tool sees another harness's extra
+folders. With `LEVERAGE_TOOL_DIR` set, that folder is the only one.
 
 How a limit and a sign-out are recognised in each tool's failed run is
 [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md). Every

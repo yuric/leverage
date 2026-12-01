@@ -4,6 +4,21 @@ class User < ApplicationRecord
   validates :email_address, format: URI::MailTo::EMAIL_REGEXP, length: { maximum: 254 }
   validates :password, length: { minimum: 12 }, allow_nil: true
 
+  # The billing rows go with the account (ADR 0023). Their foreign keys
+  # still refuse any other delete of an account that has them; only
+  # delete_with_password removes them, after checking that Stripe no longer
+  # bills. The Stripe Customer itself stays in Stripe.
+  has_many :stripe_customers, dependent: :delete_all
+  has_many :subscriptions, dependent: :delete_all
+  has_many :checkout_attempts, dependent: :delete_all
+
+  SUBSCRIPTION_RUNNING = "Your Leverage subscription is still running, so your account was not deleted. " \
+    "Cancel the subscription first: in Leverage for Mac, open Subscription and choose Cancel subscription, " \
+    "which uses Stripe's customer portal. If a payment is due, pay it or wait until the subscription ends. " \
+    "Then delete your account.".freeze
+  BILLING_UNAVAILABLE = "Leverage couldn't close your open Stripe checkout, so your account was not deleted. " \
+    "Try again in a few minutes.".freeze
+
   generates_token_for :verify, expires_in: 24.hours do
     link_state
   end
@@ -40,7 +55,10 @@ class User < ApplicationRecord
 
   # Deletes the account of a still-valid session after a fresh password check.
   # The database removes every session and, through them, every unused
-  # workspace grant in the same transaction. Returns whether it deleted.
+  # workspace grant in the same transaction, and the billing rows go with
+  # them. Returns :deleted, :subscription_running when Stripe would still
+  # bill the account's subscription, :billing_unavailable when an open
+  # Checkout Session could not be expired in Stripe, or false.
   def self.delete_with_password(user_session, password)
     user = user_session.user
     return false unless password.is_a?(String) && password.bytesize <= 72 && user.authenticate(password)
@@ -49,13 +67,31 @@ class User < ApplicationRecord
     user.with_lock do
       # A password reset or another deletion since the check wins.
       next false unless user.password_digest == digest && UserSession.exists?(user_session.id)
+      # Billing sync takes the same row lock, so no subscription changes
+      # between this check and the delete.
+      next :subscription_running if user.billed_subscription?
+      # An open Checkout Session is expired first, so a late payment cannot
+      # start a subscription that no account here knows of. A payment that
+      # won the race shows as a subscription and refuses the deletion.
+      Billing::Checkout.cancel(user) if CheckoutAttempt.open_for(user)
+      next :subscription_running if user.billed_subscription?
 
       AccountDeletionNotice.create!(email_address: user.email_address, available_at: Time.current)
       user.destroy!
-      true
+      :deleted
     end
   rescue ActiveRecord::RecordNotFound
     false
+  rescue Stripe::StripeError, Billing::NotConfigured => error
+    Rails.logger.warn("Account deletion could not expire its Checkout (#{error.class.name})")
+    :billing_unavailable
+  end
+
+  # A live subscription counts whatever environment the service runs in, a
+  # sandbox one only while the service runs in the sandbox: it takes no
+  # real payment otherwise.
+  def billed_subscription?
+    subscriptions.where(livemode: [true, Billing.livemode?].uniq).any?(&:still_billed?)
   end
 
   def usable?

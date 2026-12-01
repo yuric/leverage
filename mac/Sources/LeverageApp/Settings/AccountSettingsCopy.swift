@@ -1,9 +1,9 @@
 /// The owner-facing sentences of Settings' Leverage account section (FR-086).
 enum AccountSettingsCopy: OwnerFacingCopy {
     case heading, summary, deleteButton
-    case sheetTitle, whatIsDeleted, whatStays, exportOffer, exportButton
+    case sheetTitle, whatIsDeleted, whatStays, subscription, exportOffer, exportButton
     case passwordLabel, understood, cancel, confirm, busy
-    case wrongPassword, signedOut, rateLimited, unconfirmed
+    case wrongPassword, signedOut, rateLimited, subscriptionRunning, billingUnavailable, unconfirmed
 
     var text: String {
         switch self {
@@ -17,6 +17,9 @@ enum AccountSettingsCopy: OwnerFacingCopy {
         case .whatStays:
             "This Mac keeps the workspace with its projects, tasks and files, and anything you exported. "
                 + "Leverage locks the workspace on this Mac at once. A new account with the same email can’t open it."
+        case .subscription:
+            "If you have a Leverage subscription that Stripe still charges, cancel it first in Subscription. "
+                + "A subscription already set to end doesn’t stop the deletion, but the rest of the paid period is lost."
         case .exportOffer: "Export the workspace first to keep a copy you can read without Leverage."
         case .exportButton: "Export Workspace…"
         case .passwordLabel: "Current password"
@@ -27,6 +30,12 @@ enum AccountSettingsCopy: OwnerFacingCopy {
         case .wrongPassword: "That password is not right. Nothing was deleted."
         case .signedOut: "Your sign-in ended before the account was deleted. Sign in again, then delete it."
         case .rateLimited: "Too many attempts. Wait a few minutes and try again."
+        case .subscriptionRunning:
+            "Your subscription is still running, so nothing was deleted. Open Subscription and choose "
+                + "Cancel subscription, then delete your account. If a payment is due, pay it or wait until "
+                + "the subscription ends."
+        case .billingUnavailable:
+            "Leverage couldn’t close your open checkout with Stripe, so nothing was deleted. Try again in a few minutes."
         case .unconfirmed:
             "Leverage couldn’t confirm the deletion. Check your connection and try again."
         }

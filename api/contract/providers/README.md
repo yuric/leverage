@@ -50,7 +50,7 @@ is its own pull request, after the open decision is settled.
 | --- | --- |
 | Provider name, kind, group | `api/contract/registry.json` |
 | Display name, carries out work, single login, a token's API (base address, token header, validity request, reader kind, allowed response headers) | `api/contract/providers/<provider>.json` |
-| Runtime, accepted logins and wire families, can review, can act, can run commands, the tool (program, version, account folder variable, status check, sign-in, installer, extra environment) | `api/contract/harnesses/<harness>.json` |
+| Runtime, accepted logins and wire families, can review, can act, can run commands, the tool (program, version, account folder variable, status check, sign-in, installer, extra environment, extra search folders) | `api/contract/harnesses/<harness>.json` |
 | Models, efforts, default model, whether the driver passes an effort | `api/contract/models.json` |
 | Usage figures and tested tool versions | `api/contract/readers.json` |
 | Field names, closed values, the base-address host allow-list | `api/contract/meta/providers.schema.json`, `harnesses.schema.json` |
@@ -199,7 +199,11 @@ step 10), with nothing calling them for a run yet:
    logins it `accepts`, `can_review`, `can_act`, `can_run_commands` and
    the `tool` block, each with its source. A harness today runs a login,
    so it comes with a login provider (next recipe) or replaces an
-   existing provider's harness.
+   existing provider's harness. `tool.extra_search_folders` lists the
+   folders, relative to the home folder and with no `.` or `..` part,
+   where only this tool is looked for and which only its `PATH` holds,
+   after the folders every tool shares; `[]` when the shared ones are
+   enough. Never add a folder there for another harness's tool.
 2. Regenerate; the generated `Harness` enum gains the case.
 3. Its translation,
    `mac/Sources/LeverageRunner/Harnesses/<Harness>/<Harness>Translation.swift`,
@@ -235,12 +239,14 @@ step 10), with nothing calling them for a run yet:
 4. A harness that accepts it: a new one (previous recipe) or an existing
    one's `accepts.logins`.
 5. Regenerate.
-6. Until the database reads the tables (the server and the app read both
-   facts from the descriptors):
-   - a single login: the database's partial unique index, which covers
-     Gemini only;
-   - if its usage or plan is read, a reader in `UsageReaders` and
-     `AccountFacts` in the helper, keyed by its harness.
+6. The server, the app and the database read `single_login` and
+   `can_review` from the descriptors. A new single-login provider needs no
+   migration (FR-064). Changing an existing provider's `single_login` does
+   not change rows already added: that needs a migration that checks for
+   duplicates and sets the column, as
+   `api/db/migrate/20261201010000_add_single_login_to_credentials.rb` does.
+   If its usage or plan is read, add a reader in `UsageReaders` and
+   `AccountFacts` in the helper, keyed by its harness.
 7. Documents: the PRD tables above, ARCHITECTURE's Providers' tools, and
    `CHANGELOG.md`.
 

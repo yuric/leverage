@@ -56,6 +56,8 @@ final class AccountDeletionModel {
         case HostedSessionError.passwordRejected: .wrongPassword
         case HostedSessionError.rejected: .signedOut
         case HostedSessionError.rateLimited: .rateLimited
+        case HostedSessionError.subscriptionRunning: .subscriptionRunning
+        case HostedSessionError.billingUnavailable: .billingUnavailable
         default: .unconfirmed
         }
     }

@@ -38,6 +38,7 @@ struct AccountDeletionSheet: View {
                 .font(.title3.weight(.semibold))
             Text(AccountSettingsCopy.whatIsDeleted.text)
             Text(AccountSettingsCopy.whatStays.text)
+            Text(AccountSettingsCopy.subscription.text)
             if model.canExport {
                 HStack {
                     Text(AccountSettingsCopy.exportOffer.text)

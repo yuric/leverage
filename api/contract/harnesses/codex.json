@@ -41,7 +41,8 @@
         "chatgpt.com"
       ]
     },
-    "environment": []
+    "environment": [],
+    "extra_search_folders": []
   },
   "sources": {
     "display_name": {
@@ -108,6 +109,11 @@
     "tool.environment": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L323",
       "evidence": "probe"
+    },
+    "tool.extra_search_folders": {
+      "source": "docs/adr/0022-providers-and-harnesses.md:86-88",
+      "evidence": "PRD",
+      "note": "Its tool is looked for only in the folders every tool shares."
     }
   }
 }

@@ -344,6 +344,18 @@ def check_descriptors(cases):
     code, out, _, _ = run_descriptors(far_line)
     cases.check("a source line the file does not have fails", code == 1 and "99999" in out, out)
 
+    cases.check("grok's harness has its extra search folder and the others have none",
+                re.search(r'harness: \.grok,(?:\n.*?)*?extraSearchFolders: Evidenced\(\[".grok/bin"\]', swift)
+                is not None
+                and re.search(r"harness: \.codex,(?:\n.*?)*?extraSearchFolders: Evidenced\(\[\]", swift) is not None)
+    for folder, why in (("/opt/grok/bin", "an absolute path"), ("../grok/bin", "a path above home"),
+                        (".grok/../../bin", "a .. part"), ("./bin", "a . part"), ("", "an empty path")):
+        def outside(providers, harnesses, schemas, folder=folder):
+            edit(harnesses / "grok.json", lambda data: data["tool"].update(extra_search_folders=[folder]))
+        code, out, _, _ = run_descriptors(outside)
+        cases.check(f"an extra search folder with {why} fails",
+                    code == 1 and "extra_search_folders" in out and "inside the home folder" in out, out)
+
     def other_evidence(providers, harnesses, schemas):
         edit(schemas / "harnesses.schema.json", lambda data: data["$defs"]["evidence"]["enum"].pop())
     code, out, _, _ = run_descriptors(other_evidence)

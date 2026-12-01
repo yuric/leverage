@@ -54,6 +54,10 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:leverage-accounts-production/rails-??????'
                   - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:leverage-accounts-production/db-app-??????'
+                  # Created by the operator (README, Billing); only the web
+                  # task's definition names them.
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:leverage-accounts-production/stripe-api-key-??????'
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:leverage-accounts-production/stripe-webhook-secret-??????'
   BootstrapExecutionRole:
     Type: AWS::IAM::Role
     Properties:

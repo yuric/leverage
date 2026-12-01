@@ -113,3 +113,154 @@ struct ReleaseGateTests {
     }
 
 }
+
+/// The release withdrawal drill: the catalogs that `scripts/test_mac_release_channel.py`
+/// publishes with the channel tool, read by installed builds. The website's
+/// download test reads the same files.
+@MainActor
+struct ReleaseWithdrawalDrillTests {
+    struct Step: Decodable {
+        let catalog: String
+        let download: String?
+        let apps: [String: String]
+    }
+
+    static let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("scripts/fixtures/release-withdrawal")
+    static let one = "00000000-0000-4000-8000-000000000001"
+    static let two = "00000000-0000-4000-8000-000000000002"
+
+    let steps: [Step]
+
+    init() throws {
+        struct Drill: Decodable { let steps: [Step] }
+        steps = try JSONDecoder().decode(Drill.self, from: Data(contentsOf: Self.folder.appendingPathComponent("drill.json"))).steps
+    }
+
+    func catalog(_ name: String) throws -> Data {
+        try Data(contentsOf: Self.folder.appendingPathComponent(name))
+    }
+
+    func catalog(startingWith prefix: String) throws -> Data {
+        try catalog(#require(steps.first { $0.catalog.hasPrefix(prefix) }).catalog)
+    }
+
+    static func decision(_ name: String) -> ReleaseDecision? {
+        switch name {
+        case "allowed": .allowed
+        case "unavailable": .unavailable
+        case "update-required": .updateRequired(replacement: nil)
+        case "update-required-with-replacement": .updateRequired(replacement: ReleaseGate.downloadURL)
+        default: nil
+        }
+    }
+
+    /// What the packaged API and sweep read (`Leverage::ReleasePermit`).
+    static func permit(in dir: URL) throws -> (build: String, usable: Bool, open: Bool) {
+        let record = try #require(JSONSerialization.jsonObject(
+            with: Data(contentsOf: dir.appendingPathComponent("status.json"))) as? [String: Any])
+        let start = try #require(record["verified_at"] as? Double)
+        let until = try #require(record["permit_until"] as? Double)
+        #expect(until <= start + 604800)
+        return (try #require(record["build_id"] as? String), try #require(record["usable_offline"] as? Bool),
+                until > Date().timeIntervalSince1970)
+    }
+
+    @Test func installedBuildsFollowEveryPublishedStep() async throws {
+        #expect(steps.count == 8)
+        for build in try #require(steps.first).apps.keys.sorted() {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let body = Locked(Data())
+            let installed = ReleaseGate(buildID: build, folder: dir, fetch: { body.value })
+            for step in steps {
+                body.value = try catalog(step.catalog)
+                let name = try #require(step.apps[build])
+                let expected = try #require(Self.decision(name))
+                let decision = await installed.check(offlineDeadline: { nil })
+                #expect(decision == expected, "\(build) at \(step.catalog)")
+                let permit = try Self.permit(in: dir)
+                #expect(permit.build == build)
+                #expect(permit.usable == (decision == .allowed) && permit.open == (decision == .allowed))
+
+                // A first install of the same build reads the same decision from this one catalog.
+                let fresh = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: fresh) }
+                let data = body.value
+                let first = ReleaseGate(buildID: build, folder: fresh, fetch: { data })
+                #expect(await first.check(offlineDeadline: { nil }) == expected, "first install of \(build) at \(step.catalog)")
+            }
+        }
+    }
+
+    @Test func aWithdrawnBuildStaysWithdrawnOnceSeen() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let replaced = try catalog(startingWith: "05-")
+        let body = Locked(replaced)
+        let gate = ReleaseGate(buildID: Self.one, folder: dir, fetch: { body.value })
+        let update = ReleaseDecision.updateRequired(replacement: ReleaseGate.downloadURL)
+        #expect(await gate.check(offlineDeadline: { nil }) == update)
+
+        // A later catalog that lists the withdrawn build as approved again is refused.
+        var forged = try #require(JSONSerialization.jsonObject(with: replaced) as? [String: Any])
+        forged["revision"] = (forged["revision"] as? Int ?? 0) + 1
+        forged["builds"] = (forged["builds"] as? [[String: Any]])?.map { build in
+            build["id"] as? String == Self.one ? build.merging(["status": "approved"]) { $1 } : build
+        }
+        body.value = try JSONSerialization.data(withJSONObject: forged)
+        #expect(await gate.check(offlineDeadline: { .distantFuture }) == update)
+        // So is the catalog from before the withdrawal, and an outage.
+        body.value = try catalog(startingWith: "02-")
+        #expect(await gate.check(offlineDeadline: { .distantFuture }) == update)
+        let offline = ReleaseGate(buildID: Self.one, folder: dir, fetch: { throw URLError(.notConnectedToInternet) })
+        #expect(await offline.check(offlineDeadline: { .distantFuture }) == update)
+        #expect(try Self.permit(in: dir).usable == false)
+    }
+
+    @Test func unreachableOrMalformedManifestUsesOnlyTheCachedPermit() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        struct NotFound: Error {}
+        let now = Locked(Date(timeIntervalSince1970: 1_800_000_000))
+        let published = try catalog(startingWith: "05-")
+        let reply = Locked<Result<Data, Error>>(.success(published))
+        let gate = ReleaseGate(buildID: Self.two, folder: dir, now: { now.value }, elapsed: { 1 },
+                               fetch: { try reply.value.get() })
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+
+        // An outage keeps the cached permit within both the release week and the owner's allowance.
+        reply.value = .failure(URLError(.notConnectedToInternet))
+        #expect(await gate.check(offlineDeadline: { nil }) == .unavailable)
+        let ownerEnd = now.value.addingTimeInterval(3600)
+        #expect(await gate.check(offlineDeadline: { ownerEnd }) == .allowed)
+        #expect(gate.deadline == ownerEnd)
+        #expect(await gate.check(offlineDeadline: { .distantFuture }) == .allowed)
+        #expect(gate.deadline == now.value.addingTimeInterval(604800))
+        #expect(try Self.permit(in: dir).usable)
+
+        // A malformed, stale or missing manifest ends the cached permit until a valid one arrives.
+        for bad: Result<Data, Error> in [.success(Data("{\"format\":1".utf8)), .success(Data("{}".utf8)),
+                                         .success(try catalog(startingWith: "04-")), .failure(NotFound())] {
+            reply.value = .success(published)
+            #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+            reply.value = bad
+            #expect(await gate.check(offlineDeadline: { .distantFuture }) == .unavailable)
+            #expect(gate.deadline == nil)
+            #expect(try Self.permit(in: dir).usable == false)
+            reply.value = .failure(URLError(.timedOut))
+            #expect(await gate.check(offlineDeadline: { .distantFuture }) == .unavailable)
+        }
+
+        // The cached permit lasts the release week and no longer.
+        reply.value = .success(published)
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+        reply.value = .failure(URLError(.timedOut))
+        now.value.addTimeInterval(604799)
+        #expect(await gate.check(offlineDeadline: { .distantFuture }) == .allowed)
+        now.value.addTimeInterval(1)
+        #expect(await gate.check(offlineDeadline: { .distantFuture }) == .unavailable)
+        #expect(try Self.permit(in: dir).open == false)
+    }
+}
