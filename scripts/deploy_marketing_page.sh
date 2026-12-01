@@ -5,12 +5,15 @@ set -euo pipefail
 : "${MARKETING_DISTRIBUTION:?Set MARKETING_DISTRIBUTION to the site distribution}"
 
 state_key=.well-known/deployed-marketing-revision
+# These keys are owned by the release channel, including during sync --delete.
+release_keys=(--exclude '.well-known/leverage-releases.json' --exclude 'download/mac')
 site_path=marketing-page
 origin="s3://$MARKETING_BUCKET/"
 tree=$(git rev-parse "HEAD:$site_path")
 if [[ ! -f "$site_path/index.html" || -e "$site_path/$state_key" ||
+      -e "$site_path/.well-known/leverage-releases.json" || -e "$site_path/download/mac" ||
       -n $(find "$site_path" -type l -print -quit) ]]; then
-  echo 'The marketing page needs an index and cannot contain symlinks or the deployment state key.' >&2
+  echo 'The marketing page needs an index and cannot contain symlinks or reserved deployment and release keys.' >&2
   exit 1
 fi
 
@@ -41,13 +44,13 @@ write_state in-progress
 # Upload every changed tree in full, with the entry point last. The final sync
 # removes retired assets from this dedicated bucket without recopying files.
 aws s3 cp "$site_path/" "$origin" --recursive --no-follow-symlinks --only-show-errors \
-  --exclude index.html --exclude '*.mjs' --exclude "$state_key"
+  --exclude index.html --exclude '*.mjs' --exclude "$state_key" "${release_keys[@]}"
 aws s3 cp "$site_path/" "$origin" --recursive --no-follow-symlinks --only-show-errors \
   --exclude '*' --include '*.mjs' --content-type text/javascript
 aws s3 cp "$site_path/index.html" "${origin}index.html" --only-show-errors \
   --content-type text/html
 aws s3 sync "$site_path/" "$origin" --delete --size-only --no-follow-symlinks \
-  --only-show-errors --exclude "$state_key"
+  --only-show-errors --exclude "$state_key" "${release_keys[@]}"
 
 invalidation=$(aws cloudfront create-invalidation --distribution-id "$MARKETING_DISTRIBUTION" \
   --paths '/*' --query Invalidation.Id --output text)

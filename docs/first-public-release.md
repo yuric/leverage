@@ -6,7 +6,9 @@ Product requirements · November 29, 2026 · Implementation in progress
 
 The website offers the Mac installer when an individually tagged beta has been
 notarized, tested on a separate Apple Silicon Mac, published as a GitHub prerelease and verified by
-an anonymous download. Both Download beta buttons use that same asset.
+an anonymous download. Its installation rehearsal ends at the hosted
+sign-in screen on CAIO. The account and board acceptance tests below apply
+when public signup opens.
 The beta site has no Sign up button. Hosted signup and the first-user
 invitation have separate release gates.
 
@@ -123,15 +125,41 @@ Check the database schema before startup or migration. Refuse an incompatible ne
 
 ## Publish and maintain “latest”
 
-The sticky header, the button below the preview and the hosted account page all target `https://github.com/yuric/leverage/releases/latest/download/Leverage-macOS-arm64.dmg`. Use an immutable version tag per build and the same asset filename per release. The public release notes list the version, tested requirements, install steps, known limitations, checksum and help link. [GitHub’s direct release links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)
+The permanent customer download is <https://ageoflever.com/download/mac>.
+The repository README, sticky header, button below the preview, enabled
+hosted-account Download, and Mac replacement button use that path. A click
+from a tab opened before a promotion or rollback retrieves the build
+approved at click time. The response is a DMG attachment. When the channel
+has no approved build, the URL gives a readable availability page.
+
+A single release command on the trusted build Mac must:
+
+1. Select a checked commit on `main`, assign its beta tag, and resume an
+   interrupted release using the same artifact identity.
+2. Sign with the Mac's authorized Developer ID identity and notarize in
+   the protected GitHub release environment with its stored Apple credentials.
+   Staple the ticket and record the source, build UUID and final SHA-256.
+3. Register the draft as a candidate while the previous approved build
+   remains downloadable. Verify the exact DMG on CAIO with normal
+   Gatekeeper, install it, and observe the installed app's sign-in screen.
+4. Publish the rehearsed GitHub prerelease. Verify its anonymous download,
+   then promote the same bytes at the permanent URL. Promotions and
+   withdrawals update live release state, independently of site or README
+   commits. An ordinary website deployment preserves that state.
+5. Download anonymously from GitHub and both website hostnames on CAIO.
+   Report production success only when all three hashes match the rehearsed
+   DMG. Record the tested Mac and Docker versions. Preserve the evidence
+   from a failed stage so the operator can retry.
+
+The full account launch has these additional requirements.
 
 | Order | Owner and evidence |
 | --- | --- |
-| 1. Establish prerequisites | Provision the Leverage account host with TLS, a durable PostgreSQL database with deletion protection and tested encrypted backups, stable signing secrets, and a transactional sender. Verify the sending domain and sender authentication, external delivery, available quota and headroom for signup, resend and reset. Limit requests by address and client; alert on throttles, delivery failures, bounces and complaints. A probe to an independent mailbox alerts the release owner after five minutes without delivery. Use a protected Apple Silicon release runner with Docker and Xcode; import approved signing and notarization credentials into a temporary Keychain for the job and destroy it afterwards. Identify a clean test Mac and a support owner. |
+| 1. Establish prerequisites | Provision the Leverage account host with TLS, a durable PostgreSQL database with deletion protection and tested encrypted backups, stable signing secrets, and a transactional sender. Verify the sending domain and sender authentication, external delivery, available quota and headroom for signup, resend and reset. Limit requests by address and client; alert on throttles, delivery failures, bounces and complaints. A probe to an independent mailbox alerts the release owner after five minutes without delivery. Use the trusted Apple Silicon signing Mac and the protected GitHub notarization environment. Identify a clean test Mac and a support owner. |
 | 2. Prepare production identity | Deploy the Rails account service, database schema, signup, verification, sign-in and recovery pages. Test real external mail, session revocation and restore of the same account UUID from backup. Keep public marketing actions hidden during draft testing. Both website hostnames use the canonical account host. Confirm no board, task or AI-provider credential reaches it. |
 | 3. Stage the exact artifact | After required checks pass on the release commit, upload the final DMG and checksum to a draft GitHub release. Before the rehearsal, publish the first-party status manifest with the exact staged build identifier explicitly marked as a candidate, preserving the status of all existing builds. Verify the candidate can read its own status from the production URL. The tester browser-downloads that draft using maintainer-authorized access and rehearses Finder installation with Gatekeeper enabled. Start with no Leverage data, developer tools, preloaded container images or existing provider sessions. Exercise both signup orders against the production identity service with this exact draft DMG, using the test entry point for website signup and the draft asset for installation. Record the exact passing Mac and Docker versions for publication. |
-| 4. Promote | Keep every installer in draft until its production account and installation tests pass. Explicitly mark the approved stable release **Latest**. Set `make_latest=false` on other eligible releases. From a logged-out browser, follow the permanent URL, download the entire file, compare its SHA-256 and confirm the expected version. Limit publish rights to designated release operators, serialize promotions and confirm Latest still targets the tested tag. Promote that existing candidate entry to approved using the same rehearsed identifier. Check the public checksum after each promotion and rollback and periodically while the download is offered. Alert the release owner on mismatch, withdrawal or HTTP failure. |
-| 5. Publish the website | After both destinations pass, enable the two marketing Download buttons and Sign up through the checked S3 and CloudFront deployment. The account-service operator separately enables the signed-in page’s Download with `LEVERAGE_PUBLIC_DOWNLOAD_ENABLED=true`. Test all three Download placements. On withdrawal, disable the account-service flag as well as both marketing Download buttons. Check the deployed HTML, links to the canonical account host, and all three button placements on HTTPS at both the apex and www. |
+| 4. Promote | Keep every installer in draft until its production account and installation tests pass. Keep the GitHub release tag immutable. Use the release channel to select the current build. From a logged-out browser, follow the permanent URL, download the entire file, compare its SHA-256 and confirm the expected version. Limit publish rights to designated release operators, serialize promotions and confirm the permanent download serves the tested bytes. Promote that existing candidate entry to approved using the same rehearsed identifier. Check the public checksum after each promotion and rollback and periodically while the download is offered. Alert the release owner on mismatch, withdrawal or HTTP failure. |
+| 5. Publish the website | The marketing Download buttons follow channel availability. Once production identity passes its tests, enable Sign up through the checked website deployment. The account-service operator separately enables the signed-in page’s Download with `LEVERAGE_PUBLIC_DOWNLOAD_ENABLED=true`. Test all three Download placements. On withdrawal, all download locations follow the release channel. Check the deployed HTML, links to the canonical account host, and all three button placements on HTTPS at both the apex and www. |
 | 6. Invite | Complete the live acceptance checks below. Record the tag, commit, artifact digest, notarization result, site deploy run, compatibility, test outcomes and owner in the release record. Give the first user the website URL, the supported Mac requirements and the help route. |
 
 ## Acceptance on the public site
@@ -148,6 +176,10 @@ The tester records the last completed step and observed error for any failure. N
 
 ### Additional release gates
 
+Swift tests in macOS CI use injected clocks to cover the seven-day boundary,
+rollback, forward jumps, hosted revocation on the next online check, and a
+simulated boot change.
+
 | Gate | Evidence required before the invitation |
 | --- | --- |
 | Offline ownership | Reopen offline just before and exactly at seven days using a controlled clock. Confirm an outage preserves the original deadline and a cached token cannot advance it. Check sign-out, online and offline password reset, revoked and expired native sessions, disable/delete, and offline expiry across restart. Confirm sign-out and revocation stop managed runs. Confirm rollback preserves a valid lease, a forward step can expire it, and correcting the clock leaves expiry in place. After online recovery, confirm agents can retry their original commands within the work lease. Reconnect a disabled user with an active session and confirm access locks. |
@@ -157,7 +189,7 @@ The tester records the last completed step and observed error for any failure. N
 
 ## If launch fails
 
-Pause invitations. If an artifact is defective, roll Latest back to the last verified compatible release, check its anonymous download and checksum again, and withdraw the bad asset under the release owner’s control. On the first release, take the defective download out of service at GitHub as well as on the site. Mark the affected installed build as withdrawn in the release manifest and contact invited users privately using the agreed support channel. For a signup outage, show an availability message at the affected entry points and preserve existing accounts and workspaces. Redeploy the site through its normal workflow, verify both hostnames after cache invalidation, and repeat the failed journey before resuming. Preserve local data on rollback. Never start an older app against an incompatible workspace schema.
+Pause invitations. If an artifact is defective, roll the channel back to the last verified compatible release, check its anonymous download and checksum again, and withdraw the bad asset under the release owner’s control. On the first release, take the defective download out of service at GitHub as well as on the site. Mark the affected installed build as withdrawn in the release manifest and contact invited users privately using the agreed support channel. For a signup outage, show an availability message at the affected entry points and preserve existing accounts and workspaces. Redeploy the site through its normal workflow, verify both hostnames after cache invalidation, and repeat the failed journey before resuming. Preserve local data on rollback. Never start an older app against an incompatible workspace schema.
 
 ## Starting point for implementation
 

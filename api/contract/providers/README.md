@@ -1,0 +1,226 @@
+# Adding a provider or a harness
+
+This guide is where every new provider, harness or wire family starts: it
+says how Leverage describes them and lists every file to change and every
+check to run for each kind of addition (PRD FR-084).
+
+The architecture is [ADR 0022](../../../docs/adr/0022-providers-and-harnesses.md);
+the requirements are the PRD's
+[Providers and harnesses](../../../docs/PRD.md#providers-and-harnesses).
+It is being built in steps (the
+[migration plan](../../../docs/research/multi-provider-architecture/option-descriptor-registry-two-ports.md#6-migration-plan)),
+so the recipes below name both the descriptor files and the hand-written
+places that still restate their facts. A pull request that changes one of
+these steps, a descriptor schema or a kind of harness updates this guide.
+
+## The model
+
+- A **provider** issues and bills a credential: `claude` (a login),
+  `claude_api` (an API token), `openrouter`. Its name, kind and provider
+  group are in `api/contract/registry.json` `credential_providers`. Every
+  other fact about it is in its **provider descriptor**,
+  `api/contract/providers/<provider>.json`.
+- A **harness** carries out the work on a credential: `claude_code`,
+  `codex`, `agy` (Antigravity) and `grok` (Grok Build) today. Its facts
+  are in its **harness descriptor**, `api/contract/harnesses/<harness>.json`
+  (see [the harnesses folder](../harnesses/README.md)).
+- A **run** is one harness on one credential. A harness has one of two
+  runtimes:
+  - `cli_tool`: the runner starts the provider's own command-line tool
+    and reads its output. Every harness today is one.
+  - `leverage_loop`: a loop Leverage runs over a provider's API. It is not
+    built, and whether a token runs on it or on a command-line tool that
+    takes a key is the PRD's open decision "What carries out a task on an
+    API token".
+- A **wire family** is a provider API's request and reply format
+  (`openai_chat`, `openai_responses`, `anthropic_messages`,
+  `gemini_generate`). No provider records one yet, since nothing sends a
+  model request.
+- Every run ends in an answer or in one outcome: limit, rate limited,
+  signed out or failed. Handoff, the holds and the restart sweep act on
+  the outcome, never on the provider or the harness (FR-066).
+
+Today every login runs on exactly one harness, no harness accepts a token,
+and every token provider says `"runs_work": false` (FR-071). Changing that
+is its own pull request, after the open decision is settled.
+
+## Where each fact lives
+
+| Fact | Home |
+| --- | --- |
+| Provider name, kind, group | `api/contract/registry.json` |
+| Display name, carries out work, single login, a token's API (base address, token header, validity request, reader kind, allowed response headers) | `api/contract/providers/<provider>.json` |
+| Runtime, accepted logins and wire families, can review, can act, can run commands, the tool (program, version, account folder variable, status check, sign-in, installer, extra environment) | `api/contract/harnesses/<harness>.json` |
+| Models, efforts, default model, whether the driver passes an effort | `api/contract/models.json` |
+| Usage figures and tested tool versions | `api/contract/readers.json` |
+| Field names, closed values, the base-address host allow-list | `api/contract/meta/providers.schema.json`, `harnesses.schema.json` |
+| Swift copies | `mac/Sources/LeverageKit/Generated/Contract.swift` (`Provider.descriptor`, `Harness.descriptor`) and `ModelCatalog.swift` |
+| The stand-ins' copy | `mac/Tests/StandIns/providers.json` |
+| A harness's command line and output reading | `mac/Sources/LeverageRunner/<Name>Driver.swift` (one `ProviderShape` each) |
+| A harness's limit and sign-out rules | `mac/Sources/LeverageKit/Detection/<Name>Detector.swift` |
+| A token's verdict and figures | `mac/Sources/LeverageHelper/Tokens/TokenReaders.swift`, `TokenChecks.swift` |
+
+The two Swift code rows move into one translation file per harness under
+`mac/Sources/LeverageRunner/Harnesses/<Harness>/` in a later step.
+
+`scripts/generate_swift_contract.py` writes the Swift copies and the
+stand-ins' copy from the descriptors. Never edit them by hand.
+
+### What reads the descriptors now
+
+- The generator, and through it `Contract.swift` and the stand-ins' copy.
+- `mac/Tests/StandIns/provider_api.py` (token endpoints and headers) and
+  `provider_tool.py` (account variables, reply folders).
+- `scripts/check_reply_fixtures.py` (login providers, allowed response
+  headers).
+
+The app, the helper, the runner and the server still read hand-written
+copies of the same facts: `ProviderCatalog` in LeverageKit, the drivers'
+`ProviderShapes`, `RunnerConfiguration.reviews`, and constants in Ruby and
+the app. Until the later steps move them, change both. The Swift tests
+`ProviderDescriptorTests` and `RunnerConfigurationTests` fail when a
+descriptor and `ProviderCatalog` or `RunnerConfiguration.reviews`
+disagree.
+
+## Rules every descriptor follows
+
+- It carries `"schema_version": 1`. The generator refuses any version it
+  does not read, so a new version changes the schema, the generator and
+  this guide together.
+- Its file is named after its `provider` or `harness`.
+- Every fact has an entry under `sources`, keyed by its name or dotted
+  path (`api.base_url`, `tool.status`), with where it is stated today (a
+  repository path with line numbers, a document section, or a vendor page)
+  and an `evidence` level: `probe`, `probe (full environment)`, `help`,
+  `documented`, `unverified`, `schema` or `PRD`. These are the kit's
+  `Evidence` levels; `models.json` admits only the first four.
+- A token's `base_url` is `https` on a host in the schema's
+  `allowed_host` list, with no user, port, query or fragment. No contract
+  file may name a loopback host (FR-078). A test reaches a stand-in only
+  through the Mac's guarded loopback override, never through a descriptor.
+- A provider that carries out work runs on exactly one harness.
+
+## Recipes
+
+Each recipe ends with the [checks](#checks). Product changes go to the PRD
+first: a provider is a row of the
+[Two kinds](../../../docs/PRD.md#two-kinds) and
+[What each account shows](../../../docs/PRD.md#what-each-account-shows)
+tables.
+
+### A token provider on a known wire family
+
+A token provider whose host can go on the allow-list and whose validity
+reply one of today's reader kinds reads (`anthropic_models`,
+`openai_models`, `gemini_models`, `xai_key`, `openrouter_key`).
+
+1. `api/contract/registry.json`: a `credential_providers` entry with kind
+   `api_token`, and its group in `lists.provider_groups` if new.
+2. `api/contract/openapi.json`: the name in the six provider enums
+   (`PathProvider`, `Seat`, `ConnectSeatRequest`, `Credential`,
+   `AddCredentialRequest`, `HelperRequestParams`).
+3. `api/contract/readers.json`: its reader, in registry order.
+4. `api/contract/providers/<provider>.json`: `runs_work` false,
+   `single_login` false, and `api`. A host not on the allow-list is a
+   change to `meta/providers.schema.json` (`allowed_host` and the
+   `base_url` pattern, which the contract test holds equal), reviewed on
+   its own.
+5. Run `python3 -I scripts/generate_swift_contract.py` and commit the
+   regenerated files.
+6. Until the Mac reads the tables: its `TokenProviderEntry` in
+   `mac/Sources/LeverageKit/ProviderCatalog.swift`, its case in
+   `TokenReaders.read`, the token list in `ProviderCatalog.loginUsage`,
+   and its name in `mac/Sources/LeverageApp/Credentials/ProviderNames.swift`.
+   The compiler names each exhaustive switch the new case breaks.
+7. `mac/Tests/StandIns/replies/<provider>/usage-*.json`: its validity
+   replies. `provider_api.py` serves the endpoint from the stand-ins' copy.
+
+A new reader kind is code: a value in the schema's `reader` list and its
+branch in `TokenReaders` and, if it decides the check, `TokenChecks`.
+
+### A new wire family
+
+Not possible yet: no Leverage code sends a model request, so no adapter
+or stand-in exists to add one to. When the open decision is settled, the
+pull request that builds the first adapter adds the value to both
+schemas' wire family lists, its adapter and stand-in, and a recipe here.
+
+### A new command-line harness
+
+1. `api/contract/harnesses/<harness>.json`: `runtime` `cli_tool`, the
+   logins it `accepts`, `can_review`, `can_act`, `can_run_commands` and
+   the `tool` block, each with its source. A harness today runs a login,
+   so it comes with a login provider (next recipe) or replaces an
+   existing provider's harness.
+2. Regenerate; the generated `Harness` enum gains the case.
+3. Until the translation file exists: a `ProviderShape` in
+   `mac/Sources/LeverageRunner/<Name>Driver.swift` and its case in
+   `ProviderShapes.shape(for:)`, which has a `default` and fails only at
+   run time; a detector in `mac/Sources/LeverageKit/Detection/` and its
+   case in `Detectors.detector(for:)`; the tool's `ProviderEntry` in
+   `ProviderCatalog.swift`; and, if it cannot review,
+   `RunnerConfiguration.reviews`.
+4. Stand-ins: `mac/Tests/StandIns/bin/<tool>`, its `VERSIONS` entry,
+   handler and `TOOLS` row in `provider_tool.py`, its name in
+   `mac/Tests/LeverageTestSupport/StandIns.swift` `toolNames`, and run
+   replies under `replies/<provider>/` for limit, rate limited, signed out
+   and failed (`DetectorFixtureTests` requires each).
+5. `scripts/real_provider_run.sh`: the provider-to-program map, for the
+   maintainer's check.
+6. Documents: [ARCHITECTURE, Providers' tools](../../../docs/ARCHITECTURE.md#providers-tools)
+   and `CHANGELOG.md`.
+
+### A login provider
+
+1. Registry, `openapi.json` and `readers.json` as for a token, with kind
+   `login`. Extend the literal login list in
+   `api/test/contract/readers_test.rb`.
+2. `api/contract/models.json`: its models, each with evidence
+   (`scripts/check_model_catalog.py` fails on a login without an entry).
+3. `api/contract/providers/<provider>.json`: `runs_work` true and
+   `single_login` true when its tool has one sign-in for the Mac.
+4. A harness that accepts it: a new one (previous recipe) or an existing
+   one's `accepts.logins`.
+5. Regenerate.
+6. Until the server and the app read the tables:
+   - a single login: `SINGLE_LOGIN_PROVIDERS` in
+     `api/lib/leverage/transitions/entries/add_credential.rb` and
+     `oneForTheMac` in
+     `mac/Sources/LeverageApp/Credentials/AddCredentialModel.swift`;
+   - a harness that cannot review: the Gemini checks in
+     `api/lib/leverage/candidates.rb` and `api/lib/leverage/eligibility.rb`
+     and the app's Connect, Change and setup assistant models;
+   - `ProviderNames.swift`, `TokenReaders.read`'s login case list,
+     `ProviderCatalog.loginUsage`, and, if its usage or plan is read,
+     `UsageReaders` and `AccountFacts` in the helper.
+7. Documents: the PRD tables above, ARCHITECTURE's Providers' tools, and
+   `CHANGELOG.md`.
+
+### An API key through a command-line harness
+
+Not possible yet. It waits on the open decision; its first candidate is
+opencode after a spike (ADR 0022). Once chosen, its pull request adds a
+key-variable fact to the harness schema, the wire family to the harness's
+`accepts.api_token_wire_families`, the standard-input token channel
+(FR-069), and a recipe here. Turning a provider's `runs_work` to true is a
+pull request of its own (FR-071).
+
+## Checks
+
+Run these from the repository root after any addition:
+
+```bash
+python3 -I scripts/generate_swift_contract.py --check
+python3 -I scripts/test_generate_swift_contract.py
+docker compose run --rm --no-deps --entrypoint "" -v "$PWD/api:/rails" api bin/contract_test
+python3 scripts/check_registry.py
+python3 scripts/check_contract_tables.py
+python3 -I scripts/check_model_catalog.py
+python3 -I scripts/check_reply_fixtures.py
+python3 -I mac/Tests/StandIns/test_provider_tool.py
+(cd mac && swift test --filter "ProviderDescriptorTests|ProviderCatalogTests|DetectorFixtureTests|RunnerConfigurationTests")
+```
+
+Then the whole list under Checks and Build, test, and run in
+[AGENTS.md](../../../AGENTS.md#checks), and the end-to-end runs for a
+harness.

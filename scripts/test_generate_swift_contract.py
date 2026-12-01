@@ -14,6 +14,7 @@ Standard library only; exits 0 when every case behaves as expected.
 import copy
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,10 @@ OUTPUT = ROOT / "mac" / "Sources" / "LeverageKit" / "Generated" / "Contract.swif
 AGENT_TOOLS = OUTPUT.with_name("AgentTools.swift")
 MODEL_CATALOG = OUTPUT.with_name("ModelCatalog.swift")
 MODELS = ROOT / "api" / "contract" / "models.json"
+PROVIDERS = ROOT / "api" / "contract" / "providers"
+HARNESSES = ROOT / "api" / "contract" / "harnesses"
+SCHEMAS = ROOT / "api" / "contract" / "meta"
+STAND_INS = ROOT / "mac" / "Tests" / "StandIns" / "providers.json"
 ROLES = ROOT / "api" / "contract" / "roles.json"
 VERBOSE = "-v" in sys.argv[1:]
 
@@ -230,6 +235,121 @@ def check_readers(cases, swift, readers):
                         actual.get(name) == values(reader))
 
 
+def run_descriptors(change=None, *arguments):
+    """Run the generator on copies of the provider and harness descriptors and
+    their schemas, after `change(providers, harnesses, schemas)` edits the
+    copies' folders; return (code, output, Contract.swift, providers.json)."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        providers, harnesses, schemas = root / "providers", root / "harnesses", root / "meta"
+        shutil.copytree(PROVIDERS, providers)
+        shutil.copytree(HARNESSES, harnesses)
+        schemas.mkdir()
+        for name in ("providers.schema.json", "harnesses.schema.json"):
+            shutil.copy(SCHEMAS / name, schemas / name)
+        if change:
+            change(providers, harnesses, schemas)
+        output = root / "out" / "Contract.swift"
+        output.parent.mkdir()
+        for name in ("Contract.swift", "AgentTools.swift", "ModelCatalog.swift"):
+            shutil.copy(OUTPUT.with_name(name), output.with_name(name))
+        shutil.copy(STAND_INS, output.with_name("providers.json"))
+        result = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "--providers", str(providers), "--harnesses", str(harnesses),
+             "--schemas", str(schemas), "--output", str(output), *arguments],
+            capture_output=True, text=True, check=False)
+        swift = output.read_text(encoding="utf-8")
+        stand_ins = output.with_name("providers.json").read_text(encoding="utf-8")
+    return result.returncode, result.stdout + result.stderr, swift, stand_ins
+
+
+def edit(path, change):
+    """Rewrite one JSON file through `change(data)`."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    change(data)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def check_descriptors(cases):
+    """The provider and harness descriptors (ADR 0022, PRD FR-059, FR-078):
+    generated as Provider.descriptor and Harness.descriptor and as the
+    stand-ins' JSON copy, and refused when they break the contract."""
+    committed = OUTPUT.read_text(encoding="utf-8")
+    code, out, swift, stand_ins = run_descriptors()
+    cases.check("the descriptors generate the committed Contract.swift and providers.json",
+                code == 0 and swift == committed and stand_ins == STAND_INS.read_text(encoding="utf-8"), out)
+    cases.check("Contract.swift has the closed Harness enum and both descriptor switches",
+                "public enum Harness: String" in swift and "case claudeCode = \"claude_code\"" in swift
+                and "public var descriptor: ProviderDescriptor {" in swift
+                and "public var descriptor: HarnessDescriptor {" in swift)
+    cases.check("Antigravity cannot review, from its harness file",
+                re.search(r"harness: \.agy,(?:\n.*?){5}canReview: false", swift) is not None)
+    copy_json = json.loads(stand_ins)
+    cases.check("the stand-ins' copy names each token's validity endpoint and each tool's provider",
+                copy_json["providers"]["openrouter"]["endpoint"] == "/api/v1/key"
+                and copy_json["tools"]["agy"]["provider"] == "gemini"
+                and copy_json["tools"]["claude"]["account_variable"] == "CLAUDE_CONFIG_DIR")
+
+    def flip_review(providers, harnesses, schemas):
+        edit(harnesses / "grok.json", lambda data: data.update(can_review=False))
+    code, out, _, _ = run_descriptors(flip_review, "--check")
+    cases.check("--check fails when a harness fact changed", code == 1 and "Contract.swift differs" in out, out)
+
+    def bump(providers, harnesses, schemas):
+        edit(providers / "claude.json", lambda data: data.update(schema_version=2))
+    code, out, _, _ = run_descriptors(bump)
+    cases.check("an unknown schema_version fails", code == 1 and "schema_version 2" in out, out)
+
+    def drop(providers, harnesses, schemas):
+        (providers / "openrouter.json").unlink()
+    code, out, _, _ = run_descriptors(drop)
+    cases.check("a registry provider with no file fails and names it", code == 1 and "openrouter" in out, out)
+
+    def extra(providers, harnesses, schemas):
+        shutil.copy(providers / "openrouter.json", providers / "made_up.json")
+        edit(providers / "made_up.json", lambda data: data.update(provider="made_up"))
+    code, out, _, _ = run_descriptors(extra)
+    cases.check("a provider file the registry does not list fails and names it", code == 1 and "made_up" in out, out)
+
+    def unknown_login(providers, harnesses, schemas):
+        edit(harnesses / "codex.json", lambda data: data["accepts"].update(logins=["codex", "openrouter"]))
+    code, out, _, _ = run_descriptors(unknown_login)
+    cases.check("a harness that accepts no registry login fails and names it",
+                code == 1 and "openrouter" in out and "login" in out, out)
+
+    for address, why in (("https://example.com/v1", "a host off the allow-list"),
+                         ("https://127.0.0.1/v1", "a loopback address"),
+                         ("https://localhost/v1", "the loopback name"),
+                         ("https://openrouter.ai:8443/api/v1", "a port"),
+                         ("http://openrouter.ai/api/v1", "plain http")):
+        def move(providers, harnesses, schemas, address=address):
+            edit(providers / "openrouter.json", lambda data: data["api"].update(base_url=address))
+        code, out, _, _ = run_descriptors(move)
+        cases.check(f"a base address with {why} fails", code == 1 and "base_url" in out, out)
+
+    def allow_loopback(providers, harnesses, schemas):
+        edit(schemas / "providers.schema.json",
+             lambda data: data["$defs"]["allowed_host"]["enum"].append("localhost"))
+    code, out, _, _ = run_descriptors(allow_loopback)
+    cases.check("a loopback host on the allow-list fails", code == 1 and "loopback" in out, out)
+
+    def unsourced(providers, harnesses, schemas):
+        edit(providers / "grok_api.json", lambda data: data["sources"].pop("api.reader"))
+    code, out, _, _ = run_descriptors(unsourced)
+    cases.check("a fact with no source fails and names it", code == 1 and "api.reader" in out, out)
+
+    def far_line(providers, harnesses, schemas):
+        edit(harnesses / "codex.json",
+             lambda data: data["sources"]["tool.name"].update(source="mac/Sources/LeverageKit/ProviderCatalog.swift:99999"))
+    code, out, _, _ = run_descriptors(far_line)
+    cases.check("a source line the file does not have fails", code == 1 and "99999" in out, out)
+
+    def other_evidence(providers, harnesses, schemas):
+        edit(schemas / "harnesses.schema.json", lambda data: data["$defs"]["evidence"]["enum"].pop())
+    code, out, _, _ = run_descriptors(other_evidence)
+    cases.check("evidence levels other than the kit's Evidence fail", code == 1 and "evidence levels" in out, out)
+
+
 class Cases:
     def __init__(self):
         self.failures = []
@@ -267,6 +387,7 @@ def main():
     check_agent_tools(cases, registry, openapi)
     check_role_facts(cases)
     check_model_catalog(cases)
+    check_descriptors(cases)
     readers = load(READERS)
     check_readers(cases, swift, readers["readers"])
 

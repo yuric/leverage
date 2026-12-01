@@ -202,7 +202,7 @@ class AccountsTest < ActionDispatch::IntegrationTest
     assert_select "a", text: "Download for Mac (Apple Silicon)", count: 0
     ENV["LEVERAGE_PUBLIC_DOWNLOAD_ENABLED"] = "true"
     get "/account"
-    assert_select "a[href=?]", "https://github.com/yuric/leverage/releases/latest/download/Leverage-macOS-arm64.dmg", text: "Download for Mac (Apple Silicon)"
+    assert_select "a[href=?]", "https://ageoflever.com/download/mac", text: "Download for Mac (Apple Silicon)"
     assert_select "a[href^=?]", "https://ageoflever.com/", text: /requirements/i
   ensure
     ENV["LEVERAGE_PUBLIC_DOWNLOAD_ENABLED"] = previous

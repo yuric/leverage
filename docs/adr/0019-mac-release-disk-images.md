@@ -1,6 +1,6 @@
 # 0019. Direct Mac releases on notarized disk images
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -23,6 +23,14 @@ into Docker on a new installation.
    helper lifecycle as the local build. The release is a versioned GitHub
    asset. Direct distribution uses the Apple tools already in Xcode and
    the existing GitHub repository.
+4. Sign on the trusted build Mac. The protected GitHub release environment
+   submits the signed draft to Apple and staples the accepted ticket. The
+   build identifier, source commit, tag and SHA-256 bind the CAIO install
+   rehearsal to those exact bytes.
+5. Serve the approved bytes from the permanent `/download/mac` object on
+   the existing website distribution. The release operator owns this object
+   and the release manifest. Website deployments preserve both. This allows
+   a prerelease or rollback to take effect for every customer download link.
 
 ## Alternatives considered
 

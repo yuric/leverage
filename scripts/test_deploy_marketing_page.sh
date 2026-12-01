@@ -204,6 +204,10 @@ class DeployMarketingPageTest(unittest.TestCase):
         self.assertIn("index.html", exclusions)
         self.assertIn("*.mjs", exclusions)
 
+        for key in (".well-known/leverage-releases.json", "download/mac"):
+            for args in (ordinary_assets, calls[5]["args"]):
+                self.assertIn(key, [args[i + 1] for i, arg in enumerate(args) if arg == "--exclude"])
+
         modules = calls[3]["args"]
         self.assertIn("--recursive", modules)
         self.assertEqual(modules[modules.index("--exclude") + 1], "*")

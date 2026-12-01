@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "provider": "grok",
+  "display_name": "Grok",
+  "runs_work": true,
+  "single_login": true,
+  "sources": {
+    "display_name": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:342",
+      "evidence": "PRD"
+    },
+    "runs_work": {
+      "source": "mac/Sources/LeverageRunner/RunnerConfiguration.swift:103-106",
+      "evidence": "PRD",
+      "note": "The runner starts only a login's tool; PRD, Open decisions: an API token is not an available candidate."
+    },
+    "single_login": {
+      "source": "api/lib/leverage/transitions/entries/add_credential.rb:26",
+      "evidence": "PRD",
+      "note": "How Grok Build keeps an account is not captured, so a Mac holds one Grok login (PRD, Two kinds)."
+    }
+  }
+}
