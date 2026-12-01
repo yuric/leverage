@@ -100,6 +100,19 @@ final class HostedSignInTests {
 
     }
 
+    @Test("a saved development session alone cannot open a hosted workspace on launch")
+    func ignoresDevelopmentSession() async {
+        let (app, runtime) = model([.failure(.notConnectedToInternet)])
+        #expect(runtime.fakeSessions.token.value != nil)
+        await app.launch()
+        #expect(app.phase == .signIn)
+        #expect(app.signIn?.mode == .hosted)
+        #expect(owner.calls.isEmpty)
+        #expect(accountRequests.isEmpty)
+        #expect(workspaceRequests.isEmpty)
+        #expect(runtime.fakeHelper.starts.value.isEmpty)
+    }
+
     @Test("a Keychain failure after exchange revokes the delivered bearer and keeps failed cleanup pending")
     func failedCredentialSave() async throws {
         let (app, runtime) = model([

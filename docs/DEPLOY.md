@@ -74,7 +74,11 @@ environment.
 
 The [hosted Rails account service](../accounts/README.md) owns the Leverage account database.
 Its [production runbook](../infra/accounts/README.md) covers credentials,
-rollout, mail, backups and recovery.
+rollout, mail, billing, backups and recovery.
+The same service runs the subscription service: its web task alone holds
+the Stripe API key and webhook signing secret, loaded from Secrets Manager
+(see [Billing](../infra/accounts/README.md#billing)). Billing stays off until
+both secrets and the three Price ids are set.
 Both marketing hostnames link to the same HTTPS signup form. Web sessions
 use host-only cookies. The Mac app uses a separately revocable bearer token.
 The workspace API and its database run locally on each Mac. See

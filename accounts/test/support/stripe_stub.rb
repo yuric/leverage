@@ -1,0 +1,87 @@
+require "webmock/minitest"
+
+# Stands in for Stripe at the HTTP layer: no test reaches a Stripe endpoint.
+# The keys are made up per run, so a test can look for them in logs and rows.
+module StripeStub
+  API = "https://api.stripe.com/v1".freeze
+  PRICES = { "starter" => "price_test_starter", "plus" => "price_test_plus", "pro" => "price_test_pro" }.freeze
+
+  def self.secret_key = @secret_key ||= "sk_" + "test_" + SecureRandom.alphanumeric(32)
+  def self.webhook_secret = @webhook_secret ||= "whsec_" + SecureRandom.alphanumeric(32)
+
+  def self.environment
+    {
+      "STRIPE_SECRET_KEY" => secret_key, "STRIPE_WEBHOOK_SECRET" => webhook_secret,
+      "STRIPE_PRICE_STARTER" => PRICES["starter"], "STRIPE_PRICE_PLUS" => PRICES["plus"], "STRIPE_PRICE_PRO" => PRICES["pro"]
+    }
+  end
+
+  def self.included(base)
+    base.setup do
+      @saved_environment = StripeStub.environment.keys.index_with { |key| ENV[key] }
+      ENV.update(StripeStub.environment)
+      WebMock.disable_net_connect!
+    end
+    base.teardown do
+      @saved_environment.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
+      WebMock.reset!
+    end
+  end
+
+  def stripe_json(body, status: 200)
+    { status: status, body: JSON.generate(body), headers: { "Content-Type" => "application/json", "Request-Id" => "req_test" } }
+  end
+
+  def stub_stripe(method, path, body = nil, status: 200)
+    stub = stub_request(method, %r{\A#{Regexp.escape(API)}#{path}(\?.*)?\z})
+    block_given? ? stub.to_return { |request| stripe_json(yield(request), status: status) } : stub.to_return(stripe_json(body, status: status))
+  end
+
+  def stripe_form(request)
+    Rack::Utils.parse_nested_query(request.body)
+  end
+
+  def customer_object(id = "cus_test_1")
+    { id: id, object: "customer", invoice_settings: { default_payment_method: nil } }
+  end
+
+  def checkout_object(id, status: "open", subscription: nil, plan: "plus")
+    { id: id, object: "checkout.session", status: status, url: "https://checkout.stripe.com/c/pay/#{id}",
+      expires_at: 1.day.from_now.to_i, customer: "cus_test_1", subscription: subscription, metadata: { plan: plan } }
+  end
+
+  def card_method(wallet: nil)
+    { id: "pm_test_1", object: "payment_method", type: "card",
+      card: { brand: "visa", last4: "4242", exp_month: 12, exp_year: 2030, wallet: wallet && { type: wallet } } }
+  end
+
+  def subscription_object(id = "sub_test_1", plan: "plus", status: "active", period_end: Time.utc(2027, 1, 15),
+                          cancel_at_period_end: false, cancel_at: nil, created: Time.utc(2026, 12, 15), customer: "cus_test_1",
+                          payment_method: card_method)
+    { id: id, object: "subscription", status: status, created: created.to_i, customer: customer_object(customer),
+      cancel_at_period_end: cancel_at_period_end, cancel_at: cancel_at&.to_i, ended_at: status == "canceled" ? Time.current.to_i : nil,
+      default_payment_method: payment_method,
+      items: { object: "list", data: [{ id: "si_test_1", object: "subscription_item", current_period_end: period_end.to_i,
+        price: { id: PRICES.fetch(plan), object: "price" } }] } }
+  end
+
+  def invoice_object(id = "in_test_1", status: "open", amount_due: 2000, subscription: "sub_test_1", attempt_count: 1)
+    { id: id, object: "invoice", status: status, amount_due: amount_due, currency: "usd", customer: "cus_test_1",
+      attempt_count: attempt_count,
+      parent: { type: "subscription_details", subscription_details: { subscription: subscription } } }
+  end
+
+  def event_payload(type, object, id: "evt_#{SecureRandom.hex(8)}", created: Time.current, livemode: false)
+    JSON.generate({ id: id, object: "event", type: type, livemode: livemode, created: created.to_i,
+      api_version: Stripe::ApiVersion::CURRENT, data: { object: object } })
+  end
+
+  def signature_for(payload, secret: StripeStub.webhook_secret, at: Time.current)
+    signature = Stripe::Webhook::Signature.compute_signature(at, payload, secret)
+    Stripe::Webhook::Signature.generate_header(at, signature)
+  end
+
+  def deliver(payload, signature: signature_for(payload))
+    post "/stripe/webhook", params: payload, headers: { "Content-Type" => "application/json", "Stripe-Signature" => signature }
+  end
+end

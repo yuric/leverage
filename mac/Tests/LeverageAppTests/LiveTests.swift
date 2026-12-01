@@ -12,24 +12,46 @@ import Testing
 @Suite("Live runtime")
 struct LiveTests {
     private let bundle = URL(fileURLWithPath: "/Applications/Made Up/Leverage.app", isDirectory: true)
+    private let releaseID = "f53ee094-b71d-4216-9dd8-d365d1dc83e5"
 
     private var resources: URL { bundle.appendingPathComponent("Contents/Resources", isDirectory: true) }
     private var executable: URL { bundle.appendingPathComponent("Contents/MacOS/LeverageApp") }
+    private var releaseInfo: [String: String] {
+        ["LeverageBuildID": releaseID, LiveSettings.imageTagKey: "release-\(releaseID)-arm64"]
+    }
 
     @Test("the compiled release selects hosted accounts independently of its launch environment")
     func compiledAccountMode() throws {
         guard Live.servicesAreBuilt else { return }
         let folder = try TemporaryFolder(prefix: "leverage-live")
         defer { folder.remove() }
-        let settings = LiveSettings(info: [:], resources: resources, executable: executable)
+        let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
         let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
         let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
         #if LEVERAGE_PUBLIC_RELEASE
         #expect(runtime.hostedAccount != nil)
+        #expect(runtime.releaseGate != nil)
         #else
         #expect(runtime.hostedAccount == nil)
+        #expect(runtime.releaseGate == nil)
         #endif
     }
+
+    #if LEVERAGE_PUBLIC_RELEASE
+    @Test("the compiled release refuses missing or mismatched bundle identity")
+    func compiledBundleIdentity() throws {
+        guard Live.servicesAreBuilt else { return }
+        let folder = try TemporaryFolder(prefix: "leverage-live")
+        defer { folder.remove() }
+        let environment = [EnvironmentKeys.supportDir: folder.url.path]
+        for info: [String: String] in [[:], ["LeverageBuildID": releaseID, LiveSettings.imageTagKey: "local"]] {
+            let settings = LiveSettings(info: info, resources: resources, executable: executable)
+            #expect(throws: LiveError.unavailable("The release build identifier and bundled image do not agree.")) {
+                try Live.make(settings: settings, environment: environment, home: folder.url)
+            }
+        }
+    }
+    #endif
 
     @Test("the bundle's compose file, image tag and helper are where build_app.sh puts them")
     func settingsFromTheBundle() {
@@ -89,7 +111,7 @@ struct LiveTests {
         let environment = [
             EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory",
         ]
-        let settings = LiveSettings(info: [:], resources: resources, executable: executable)
+        let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
         let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
 
         #expect(await runtime.server.state() == .notStarted)
@@ -136,7 +158,7 @@ struct LiveTests {
             var environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
             environment[EnvironmentKeys.notifications] = notifications
             let settings = LiveSettings(
-                info: [:], resources: resources, executable: executable, bundleURL: bundleURL)
+                info: releaseInfo, resources: resources, executable: executable, bundleURL: bundleURL)
             // Making the real notifier touches no notification center (HM-27).
             return try Live.make(settings: settings, environment: environment, home: folder.url).notifier
         }
@@ -154,7 +176,7 @@ struct LiveTests {
         let environment = [
             EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory",
         ]
-        let settings = LiveSettings(info: [:], resources: resources, executable: executable)
+        let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
 
         var first: (any AppRuntime)? = try Live.make(settings: settings, environment: environment, home: folder.url)
         #expect(first?.inboxCursor !== InMemoryInboxCursor.shared)
@@ -180,7 +202,7 @@ struct LiveTests {
         let environment = [
             EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory",
         ]
-        let settings = LiveSettings(info: [:], resources: resources, executable: executable)
+        let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
 
         var first: (any AppRuntime)? = try Live.make(settings: settings, environment: environment, home: folder.url)
         _ = withExtendedLifetime(first) {
@@ -200,7 +222,7 @@ struct LiveTests {
         let one = try TemporaryFolder(prefix: "leverage-live")
         let two = try TemporaryFolder(prefix: "leverage-live")
         defer { one.remove(); two.remove() }
-        let settings = LiveSettings(info: [:], resources: resources, executable: executable)
+        let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
         let first = try Live.make(
             settings: settings,
             environment: [EnvironmentKeys.supportDir: one.url.path, EnvironmentKeys.sessionStore: "memory"],

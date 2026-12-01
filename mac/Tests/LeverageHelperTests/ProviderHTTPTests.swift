@@ -122,6 +122,15 @@ struct ProviderHTTPTests {
         }
     }
 
+    @Test("a marked token in the bundled helper receives the catalog provider's refusal")
+    func bundledMarkerIsNotAuthentication() async throws {
+        let executable = URL(fileURLWithPath: "/tmp/Leverage.app/Contents/MacOS/LeverageHelper")
+        TestProviderProtocol.prepare(.response(status: 401))
+        let response = try await transport(executable: executable).get(.openaiApi, token: Self.token, timeout: timeout)
+        #expect(response.status == 401)
+        #expect(TestProviderProtocol.requests.map { $0.url?.absoluteString } == ["https://api.openai.com/v1/models"])
+    }
+
     @Test("a token without a complete twelve-hex marker reaches no connection", arguments: [
         "marker-missing", "pretend-LVRG-TOKEN-a1b2c3d4e5f-unit-test", "pretend-LVRG-TOKEN-a1b2c3d4e5f66-unit-test",
     ])

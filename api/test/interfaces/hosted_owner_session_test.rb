@@ -1,4 +1,5 @@
 require "test_helper"
+require "tmpdir"
 require_relative "../support/hosted_grant_stub"
 
 class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
@@ -260,21 +261,76 @@ class HostedOwnerSessionTest < ActionDispatch::IntegrationTest
     Rails.logger.stop_broadcasting_to(capture)
   end
 
-  test "an existing development owner and session cannot claim the hosted workspace" do
-    scenario = Scenario.new
-    token = scenario.owner_token
-    with_hosted do
-      exchange
-      assert_response :unprocessable_entity
-      assert_equal "local_password_required", response.parsed_body.dig("error", "code")
-      get "/v1/owner/session", headers: { "Authorization" => "Bearer #{token}" }
-      assert_response :unauthorized
-      get "/v1/owner/setup"
-      assert_response :not_found
-      %w[/v1/owner/setup /v1/owner/session].each do |path|
-        post path, params: { email_address: scenario.owner.email_address, password: "made-up-password" }, as: :json
-        assert_response :not_found
+  def with_permitted_public_build
+    Dir.mktmpdir do |directory|
+      permit = Leverage::ReleasePermit
+      path = File.join(directory, "status.json")
+      build_id = SecureRandom.uuid
+      now = Time.current.to_i
+      File.write(path, { build_id: build_id, verified_at: now - 1, permit_until: now + 1.hour.to_i,
+                         usable_offline: true }.to_json)
+      stub_const(permit, :BUILD, build_id) do
+        stub_const(permit, :RECORD, path) do
+          with_hosted do
+            assert permit.allowed?
+            yield
+          end
+        end
       end
+    end
+  end
+
+  def assert_hosted_sign_in_required
+    assert_response :not_found
+    assert_response_matches_contract
+    assert_equal({ "code" => "not_found", "message" => "Use hosted sign-in" }, response.parsed_body.fetch("error"))
+  end
+
+  test "a permitted public build refuses development setup on a fresh installation" do
+    credentials = { email_address: @user.fetch(:email_address), password: Scenario::PASSWORD }
+    with_permitted_public_build do
+      assert_no_difference [ "Workspace.count", "User.count", "Session.count", "Command.count", "Event.count" ] do
+        get "/v1/owner/setup"
+        assert_hosted_sign_in_required
+        post "/v1/owner/setup", params: credentials, headers: { "Idempotency-Key" => "first-setup" }, as: :json
+        assert_hosted_sign_in_required
+      end
+    end
+  end
+
+  test "a permitted public build requires a hosted grant to adopt an existing development owner" do
+    credentials = { email_address: @user.fetch(:email_address), password: Scenario::PASSWORD }
+    setup_headers = { "Idempotency-Key" => "development-setup" }
+    post "/v1/owner/setup", params: credentials, headers: setup_headers, as: :json
+    assert_response :ok
+    local_token = response.parsed_body.fetch("result").fetch("session_token")
+    before_adoption = User.sole
+    proof = { local_password: Scenario::PASSWORD }
+    provider_test_marker = "LVRG-TOKEN-#{SecureRandom.hex(6)}"
+
+    with_permitted_public_build do
+      assert_no_difference [ "Workspace.count", "User.count", "Session.count", "Command.count", "Event.count" ] do
+        get "/v1/owner/setup"
+        assert_hosted_sign_in_required
+        post "/v1/owner/setup", params: credentials, headers: setup_headers, as: :json
+        assert_hosted_sign_in_required
+        post "/v1/owner/session", params: credentials, headers: { "Idempotency-Key" => "local-sign-in" }, as: :json
+        assert_hosted_sign_in_required
+        [ local_token, "lvo_x", provider_test_marker ].each do |token|
+          %w[/v1/owner/session /v1/owner/board].each do |path|
+            get path, headers: { "Authorization" => "Bearer #{token}" }
+            assert_response :unauthorized
+            assert_response_matches_contract
+          end
+        end
+        exchange(token: nil, body: proof)
+        assert_response :unauthorized
+        assert_response_matches_contract
+        exchange
+        assert_response :unprocessable_entity
+        assert_equal "local_password_required", response.parsed_body.dig("error", "code")
+      end
+      assert_nil before_adoption.reload.hosted_account_id
     end
   end
 

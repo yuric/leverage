@@ -16,5 +16,11 @@ Rails.application.routes.draw do
   post "/password_reset/complete", to: "password_resets#complete"
   post "/workspace_grants", to: "workspace_grants#create"
   post "/workspace_grants/redeem", to: "workspace_grants#redeem"
+  get "/subscription", to: "subscriptions#show"
+  post "/subscription/checkout", to: "subscriptions#create_checkout"
+  delete "/subscription/checkout", to: "subscriptions#destroy_checkout"
+  post "/subscription/portal", to: "subscriptions#create_portal"
+  get "/subscription/return", to: "subscription_returns#show", as: :subscription_return
+  post "/stripe/webhook", to: "stripe_webhooks#create"
   get "/up", to: "rails/health#show"
 end
