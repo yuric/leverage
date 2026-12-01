@@ -17,6 +17,19 @@ struct ReleaseGateTests {
         """.utf8)
     }
 
+    @Test func promotionMetadataKeepsTheListedBuildAvailable() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let data = Data("""
+        {"format":1,"revision":3,"minimum_safe_sequence":1,"latest_approved":null,
+         "pending_download":{"action":"promote","build_id":"\(Self.id)","target":"\(Self.id)"},
+         "builds":[{"id":"\(Self.id)","version":"0.1.0","sequence":1,"status":"approved",
+         "tag":"v0.1.0-beta.1","sha256":"\(String(repeating: "a", count: 64))"}]}
+        """.utf8)
+        let gate = ReleaseGate(buildID: Self.id, folder: dir, fetch: { data })
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+    }
+
     @Test func candidateWithdrawalAndReplay() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

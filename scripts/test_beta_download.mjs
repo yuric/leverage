@@ -30,3 +30,10 @@ test('already-open download links survive a promotion, rollback or switch to sta
   assert.equal(betaDownloadURL(updated), betaDownloadURL(catalog));
   assert.equal(betaDownloadURL({...updated, latest_approved: build.id}), betaDownloadURL(updated));
 });
+
+test('an in-flight switch preserves the selected download until the first approval', () => {
+  const pending = {...catalog, pending_download: {action: 'promote', build_id: build.id},
+    builds: [{...build, sha256: 'a'.repeat(64)}]};
+  assert.equal(betaDownloadURL({...pending, latest_approved: null}), null);
+  assert.equal(betaDownloadURL(pending), 'https://ageoflever.com/download/mac');
+});
