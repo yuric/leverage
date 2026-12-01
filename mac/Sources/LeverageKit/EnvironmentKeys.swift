@@ -51,6 +51,9 @@ public enum EnvironmentKeys {
     /// `params`; at most one of the two is set (plan HD-1, HD-9).
     public static let continueTaskID = "LEVERAGE_CONTINUE_TASK_ID"
     public static let continueReviewID = "LEVERAGE_CONTINUE_REVIEW_ID"
+    /// `api_token` when the run is on an API token, whose value then comes
+    /// once on the runner's standard input (FR-069); absent for a login.
+    public static let credentialKind = "LEVERAGE_CREDENTIAL_KIND"
 
     // Read by the app, and the support folder by the helper too.
 
