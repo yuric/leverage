@@ -1126,6 +1126,12 @@ corrections. Online validation restores access after early expiry.
 If the sweep stalls and the VM reboots, time with no lease check granted no
 workspace access and is outside the checkpoint guarantee.
 
+## Marketing website
+
+| ID | Requirement |
+| --- | --- |
+| FR-120 | Visitors can request beta access from the public marketing page with an email and optional notes. Each accepted request alerts the owner by SMS and email. The form sends no automatic message to the visitor and preserves their input when a request fails. |
+
 ## Data model
 
 These tables are part of the shared contract, which is listed in full under Build order. The database is PostgreSQL, in the server's containers. It holds no provider login and no API token: provider logins stay inside the providers' own tools and API tokens in the macOS Keychain.

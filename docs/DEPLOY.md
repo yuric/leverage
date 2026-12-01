@@ -27,6 +27,11 @@ and `Docs checks` push runs passed for the same `main` commit before it
 publishes. It publishes only when the site's Git tree differs from the last
 successful deployment or an interrupted deployment needs repair.
 
+The beta request form uses the owner intake described in
+[ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md).
+After deploying the form, verify one synthetic request reaches the owner
+by SMS and email.
+
 The workflow assumes the `AgeOfLeverGitHubDeploy` IAM role through GitHub
 OIDC. Its trust is limited to this repository's immutable `main` subject and
 the `Deploy Age of Lever` workflow. The role can manage files in the

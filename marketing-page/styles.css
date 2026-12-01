@@ -34,6 +34,21 @@ img { display: block; max-width: 100%; }
   margin-inline: auto;
 }
 
+.beta-request { max-width: 42rem; padding: 2.5rem 0; }
+.beta-request form:not([hidden]) { display: grid; gap: .55rem; }
+.beta-request label { font-weight: 650; }
+.beta-request label span { font-weight: 400; color: var(--secondary); }
+.beta-request input, .beta-request textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  padding: .6rem .8rem;
+}
+.beta-request button { justify-self: start; }
+.beta-request [role="status"] { color: var(--secondary); margin-top: 0; }
+
 .sr-only, .skip-link:not(:focus) {
   position: absolute;
   width: 1px;

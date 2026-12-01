@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { mountWorkflow } from '../marketing-page/workflow.mjs'
 
 function marketingPage(filename) {
@@ -14,6 +15,59 @@ function block(pattern, source = page) {
   assert.ok(match, `the page has no block matching ${pattern}`)
   return match[0]
 }
+
+test('the marketing page provides a beta request form with an accessible result', () => {
+  const form = block(/<form data-beta-request[^>]*>[\s\S]*?<\/form>/)
+  assert.match(form, /method="post"/)
+  assert.match(form, /name="email" type="email"[^>]*required/)
+  assert.match(form, /name="message"[^>]*maxlength="1500"/)
+  assert.match(form, /role="status"[^>]*data-beta-request-status/)
+  assert.match(page, /<script type="module" src="\.\/beta-request\.mjs">/)
+})
+
+test('beta requests retry unchanged details and confirm both owner channels before clearing', async () => {
+  const button = { disabled: false }
+  const status = { textContent: '' }
+  const fields = new Map([['email', 'owner-audit@example.com'], ['message', 'First message'], ['website', '']])
+  const requests = []
+  let submit
+  let reset = false
+  let nextId = 0
+  const form = {
+    hidden: true,
+    querySelector: (selector) => selector.startsWith('button') ? button : status,
+    addEventListener: (_event, listener) => { submit = listener },
+    reset: () => { reset = true },
+  }
+  runInNewContext(marketingPage('beta-request.mjs'), {
+    document: { querySelector: () => form },
+    crypto: { randomUUID: () => String(++nextId) },
+    FormData: function () { return fields },
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    fetch: async (_url, options) => {
+      requests.push(JSON.parse(options.body))
+      const email = requests.length === 3 ? 'accepted' : 'failed'
+      return { ok: true, json: async () => ({ sent: true, channels: { sms: 'duplicate', email } }) }
+    },
+  })
+
+  assert.equal(form.hidden, false)
+  const event = { preventDefault() {} }
+  await submit(event)
+  assert.match(status.textContent, /could not be sent/)
+  assert.equal(reset, false)
+  await submit(event)
+  assert.deepEqual(requests[0], requests[1])
+  fields.set('message', 'Revised message')
+  await submit(event)
+  assert.equal(requests[2].event_id, '2')
+  assert.equal(requests[2].message, 'Revised message')
+  assert.equal(status.textContent, 'Your request was sent.')
+  assert.equal(reset, true)
+  assert.equal(button.disabled, false)
+})
 
 test('the Handoff section appears before the Imaginarium', () => {
   const demoSections = [...page.matchAll(/<section\b[^>]*\sid="(handoffs|imaginarium)"/g)]
