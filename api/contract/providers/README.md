@@ -74,8 +74,7 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   carries out work, whether it allows a single login, its display name,
   the harness that accepts it and whether that harness can review or is a
   command-line tool. No other Ruby under `api/lib/` or `api/app/` names a
-  provider; `scripts/check_provider_ids.py` and
-  `api/test/contract/provider_names_test.rb` fail when one does.
+  provider; `scripts/check_provider_ids.py` fails when one does.
 - The Mac app and the helper, through `ProviderTables` in
   `mac/Sources/LeverageKit/ProviderTables.swift`: which harness runs a
   provider, `runsWork`, `singleLogin`, `canReview` and whether the tool

@@ -222,7 +222,7 @@ def code_names(documents):
 
 def ruby_pattern(names):
     """A provider name as a whole string or symbol literal: "gemini", 'grok',
-    :codex, or a word of %w[...] (api/test/contract/provider_names_test.rb)."""
+    :codex, or a word of %w[...]. A comment line is prose and is not read."""
     names = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
     return re.compile(rf"([\"'])({names})\1|(?<![\w:]):({names})\b|%[wi][\[(].*\b({names})\b")
 
