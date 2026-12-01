@@ -280,6 +280,8 @@ struct HTTPTransportTests {
             query: [URLQueryItem(name: "wait", value: "5")])
         #expect(url.absoluteString
             == "http://paths.test/leverage/v1/tasks/00000000-0000-4000-8000-00000000000a/criteria/00000000-0000-4000-8000-00000000000b/start?wait=5")
+        let search = try transport.url(for: .searchWorkspace, query: [URLQueryItem(name: "q", value: "C++ & Swift")])
+        #expect(search.query == "q=C%2B%2B%20%26%20Swift")
         #expect(throws: LeverageClientError.missingPathParameter("cid")) {
             _ = try transport.url(for: .startCriterion, path: ["id": "x"])
         }

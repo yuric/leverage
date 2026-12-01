@@ -175,7 +175,7 @@ module Leverage
     def open_budget_item(ctx, project, cause)
       return if budget_items(project).exists?
 
-      choices = Holds.needs_you_item(PAUSE_REASON).fetch("choices").map { |choice| choice.fetch("choice") }
+      choices = InboxItems.executable_choices(Holds.needs_you_item(PAUSE_REASON)).pluck("choice")
       inbox = budget_items(project).create!(choices: choices, facts: {}, opened_at: ctx.at)
       ctx.emit("inbox.opened", project_id: project.id, subject: inbox, actor_kind: "app", actor_id: nil,
         cause_id: cause.id, payload: { kind: inbox.kind })

@@ -339,7 +339,7 @@ class HoldsTest < ActiveSupport::TestCase
     paused = H.open(ctx, task: task, reason: "seat_paused")
     signed_out = H.open(ctx, task: task, reason: "credential_signed_out", credential_id: credential.id)
     release = context(at: ctx.at + 50, caller: [ "seat", @builder.id ])
-    released = release.emit("task.released", task: task, payload: { reason: "unable_to_continue", wait_cause: nil })
+    released = release.emit("task.released", task: task, payload: { reason: "unable_to_continue", wait_cause: nil, tag_revisions: [] })
 
     closed = H.close_seat_bound(release, task, cause: released, wait_cause: "credential_limit")
 
@@ -379,7 +379,7 @@ class HoldsTest < ActiveSupport::TestCase
     task = working_task
     ctx = context
     H.open(ctx, task: task, reason: "owner_hold")
-    released = ctx.emit("task.released", task: task, payload: { reason: "unable_to_continue", wait_cause: nil })
+    released = ctx.emit("task.released", task: task, payload: { reason: "unable_to_continue", wait_cause: nil, tag_revisions: [] })
 
     assert_empty H.close_seat_bound(ctx, task, cause: released, wait_cause: nil)
     assert_equal %w[hold.opened task.released], ctx.events.map(&:type)

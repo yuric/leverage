@@ -98,7 +98,7 @@ module Leverage
     end
 
     def item_choices(needs_you, facts)
-      needs_you.fetch("choices").filter_map do |choice|
+      InboxItems.executable_choices(needs_you).filter_map do |choice|
         case choice["when"]
         when "no_action_started" then next if facts["any_action_started"]
         when "stopped_by_check" then next unless facts["rule_check_id"]

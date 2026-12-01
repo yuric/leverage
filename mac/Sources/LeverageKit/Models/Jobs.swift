@@ -238,6 +238,10 @@ public enum JobInput: Equatable, Sendable {
     case contractDraft(ContractDraftJobInput)
     case other(JobKind, JSONValue)
 
+    public var solutionsInput: ProposeSolutionsJobInput? {
+        decodeInput(for: .proposeSolutions, as: ProposeSolutionsJobInput.self)
+    }
+
     public var questionInput: QuestionJobInput? {
         decodeInput(for: .question, as: QuestionJobInput.self)
     }
@@ -252,6 +256,59 @@ public enum JobInput: Equatable, Sendable {
             return nil
         }
         return try? LeverageJSON.decoder().decode(type, from: data)
+    }
+}
+
+public struct ProposeSolutionsJobInput: Codable, Equatable, Sendable {
+    public struct Material: Codable, Equatable, Sendable {
+        public struct Choice: Codable, Equatable, Sendable {
+            public let choice: InboxChoice
+            public let text: String
+            public let shownValues: [String: JSONValue]
+
+            enum CodingKeys: String, CodingKey {
+                case choice, text
+                case shownValues = "shown_values"
+            }
+        }
+
+        public let kind: NeedsYouItem
+        public let detail: String?
+        public let choices: [Choice]
+        public let contract: CheckContract
+        public let roleFile: String?
+        public let jobRules: [String]
+
+        enum CodingKeys: String, CodingKey {
+            case kind, detail, choices, contract
+            case roleFile = "role_file"
+            case jobRules = "job_rules"
+        }
+    }
+
+    public let inboxItemID: UUID
+    public let revision: Int
+    public let taskID: UUID
+    public let projectID: UUID?
+    public let material: Material
+
+    enum CodingKeys: String, CodingKey {
+        case revision, material
+        case inboxItemID = "inbox_item_id"
+        case taskID = "task_id"
+        case projectID = "project_id"
+    }
+}
+
+public struct ProposeSolutionsJobResult: Codable, Equatable, Sendable {
+    public let recommendedChoice: InboxChoice
+    public let reason: String
+    public let suggestedValue: [String: JSONValue]?
+
+    enum CodingKeys: String, CodingKey {
+        case reason
+        case recommendedChoice = "recommended_choice"
+        case suggestedValue = "suggested_value"
     }
 }
 
@@ -297,7 +354,7 @@ public struct JobClaim: Codable, Equatable, Sendable {
         switch kind {
         case .ruleCheck: input = .ruleCheck(try container.decode(RuleCheckJobInput.self, forKey: .input))
         case .contractDraft: input = .contractDraft(try container.decode(ContractDraftJobInput.self, forKey: .input))
-        case .question, .approval: input = .other(kind, try container.decode(JSONValue.self, forKey: .input))
+        case .question, .approval, .proposeSolutions: input = .other(kind, try container.decode(JSONValue.self, forKey: .input))
         }
         credentialID = try container.decodeIfPresent(UUID.self, forKey: .credentialID)
         model = try container.decodeIfPresent(String.self, forKey: .model)
@@ -357,6 +414,7 @@ public enum JobResult: Encodable, Equatable, Sendable {
     case contractDraft(CompleteContractRequest)
     case question(QuestionJobResult)
     case approval(ApprovalJobResult)
+    case proposeSolutions(ProposeSolutionsJobResult)
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.singleValueContainer()
@@ -365,6 +423,7 @@ public enum JobResult: Encodable, Equatable, Sendable {
         case .contractDraft(let contract): try container.encode(contract)
         case .question(let answer): try container.encode(answer)
         case .approval(let decision): try container.encode(decision)
+        case .proposeSolutions(let recommendation): try container.encode(recommendation)
         }
     }
 }

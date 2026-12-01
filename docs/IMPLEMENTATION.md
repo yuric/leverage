@@ -144,7 +144,7 @@ The run ends when the build is done or the owner stops it.
 ### In flight
 
 - Directing agents is in its contract checkpoint on
-  `codex/directing-agents`. The [milestone pull request](https://github.com/yuric/leverage/pull/codex%2Fdirecting-agents)
+  `codex/directing-agents`. [PR #107](https://github.com/yuric/leverage/pull/107)
   tracks FR-121 to FR-154 and Claude's checkpoint reviews.
 
 - Admin page v1. The owner accepted it on 1 December 2026: the requirements
@@ -265,7 +265,7 @@ the PRD's milestone list. How the build is run locally is in
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
 | 7 | Analytics page | Not in this build | | See question 1 |
-| 8 | Directing agents | In progress | [milestone pull request](https://github.com/yuric/leverage/pull/codex%2Fdirecting-agents) | The owner accepted six features on 2026-12-01 and kept every choice recorded under the PRD's Open decisions. Requirements FR-121 to FR-154; design and build order in [docs/directing/PRD.md](directing/PRD.md) |
+| 8 | Directing agents | In progress | [#107](https://github.com/yuric/leverage/pull/107) | The owner accepted six features on 2026-12-01 and kept every choice recorded under the PRD's Open decisions. Requirements FR-121 to FR-154; design and build order in [docs/directing/PRD.md](directing/PRD.md) |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
 `Not in this build`.
@@ -3285,6 +3285,36 @@ skeleton's pull request description, as rule AR-004 asks.
     **Alternative.** Accept item 20 as the FR-075 decision and switch
     OpenRouter on in a pull request of its own.
 
+30. **Directing agents, checkpoint 1 ([#107](https://github.com/yuric/leverage/pull/107)).**
+    Decided by Claude on 2026-12-01, waiting for the owner's review.
+
+    - Q1. Align the Open decisions wording with FR-139. Recommendations
+      queue when the item opens. Dispatch requires the capability.
+    - Q2. Ask again re-arms the same mention with `mention.rearmed`.
+      Its owner message, billing project and limit count stay fixed. Each
+      attempt retains its own id for late cost reports.
+    - Q3. Let any agent take it clears a delegate on any nonterminal task
+      without a provisional or pending claim. It preserves the current
+      lease. Setting a delegate retains FR-133's three-state guard.
+    - Q4. Record `seat.capabilities_declared`, `access.response_saved`
+      and `access.response_read`. On the first read of a saved response
+      the app records it through the transition function with a key
+      derived from the response id. Replay checks the complete declared
+      capability set and each response's read state.
+    - Q5. On a Ready task, “Offer it to {agent} again” has its own owner
+      command and lifecycle row. Its `task.offered_again` event names the
+      task and seats whose blocked-release exclusions it clears. The
+      existing Offer task again action in Finishing keeps its own row.
+    - Q6. Compare the complete set of open Blocked tag ids and revisions
+      with the release snapshot. Any difference lifts the exclusion. New
+      Warnings and already-resolved Blocked tags preserve it.
+    - Q7. The C1 Release writer records a nonempty snapshot with a blocked
+      release. With no open Blocked tag it refuses `invalid_state` and
+      retains the lease. Claim and the floor use the exclusion in C4.
+    - Q8. Through C2, existing Needs you writers offer executable choices.
+      A single list records the C3 choices awaiting handlers. C3 removes
+      that gate as its handlers become available.
+
 ## Waiting for the owner
 
 Merged pull requests keep both AI-assistance boxes unticked until the owner
@@ -3294,6 +3324,7 @@ run is also listed here until the owner has read it.
 | Item | What is waiting |
 | --- | --- |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102) and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and acknowledge the PR after review. |
+| [ADR 0026](adr/0026-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
 | [ADR 0024](adr/0024-tokens-through-opencode.md) | The owner chose path 2a on 2026-12-01 and delegated its decisions. Read the ADR: the per-credential harness, the token on standard input, the inline opencode configuration, the key that build commands can read, the per-run spend ceiling and its budget hold. Merging it as `Accepted` is the review |
 | A real opencode run on a real token | The maintainer's developer check: install opencode 2, add a Claude API, OpenAI API, Gemini API or Grok API token in the app with a small per-run ceiling, connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | OpenRouter tokens and the aggregator rule | Decide FR-075 (question 29): until then OpenRouter tokens carry out no work |

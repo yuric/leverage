@@ -48,7 +48,7 @@ class ImaginariumTasksTest < ActionDispatch::IntegrationTest
     assert_equal [ "paper-planner", 2 ], new_task.values_at(:imaginarium_entry_id, :imaginarium_catalog_version)
     assert_equal [ "pocket-to-do", 1 ], old_task.values_at(:imaginarium_entry_id, :imaginarium_catalog_version)
     creation = Event.find_by!(task_id: new_task.id, type: "task.created")
-    assert_equal 3, creation.schema_version
+    assert_equal 4, creation.schema_version
     assert_equal "paper-planner", creation.payload.fetch("imaginarium_entry")
     refute creation.payload.key?("catalog_version")
     refute creation.payload.key?("details")

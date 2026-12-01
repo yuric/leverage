@@ -216,7 +216,7 @@ class RecoveryTimeTest < ActiveSupport::TestCase
     at = scenario.database_now + 10
     report = T::Request.new(command: "report_limit", workspace_id: scenario.workspace_id, caller_kind: "helper",
       caller_id: scenario.helper.id, key: "recovery-report", request_hash: nil, params: {})
-    limit = { seat_id: builder.id, review_id: nil, job_id: nil, window: "five_hour", reset_at: nil }
+    limit = { seat_id: builder.id, review_id: nil, job_id: nil, mention_attempt_id: nil, window: "five_hour", reset_at: nil }
     ActiveRecord::Base.transaction(requires_new: true) do
       ctx = scenario.context(request: report, at: at)
       start = ctx.emit("credential.limit_reached", task: task, subject: own, payload: limit)

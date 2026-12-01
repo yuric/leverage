@@ -27,7 +27,7 @@ class StateTableFinishingEndsTest < ActiveSupport::TestCase
     assert_equal [ row.events.first, "hold.closed" ], written.map(&:type)
     assert_equal [ "seat", @builder.id, key, nil ],
       written.first.attributes.values_at("actor_kind", "actor_id", "command_id", "cause_id")
-    assert_equal({ "reason" => "unable_to_continue", "wait_cause" => nil }, written.first.payload)
+    assert_equal({ "reason" => "unable_to_continue", "wait_cause" => nil, "tag_revisions" => [] }, written.first.payload)
     assert_lost_lease(row, task)
     assert_equal 1, calls.size
     assert_lost_builder(calls.sole, task, written.first, actor: [ "seat", @builder.id ], key: key)

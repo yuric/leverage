@@ -176,6 +176,8 @@ public struct HTTPTransport: Sendable {
             throw LeverageClientError.invalidBody
         }
         components.queryItems = query
+        // Rack decodes a literal plus as a space when it parses a query.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let withQuery = components.url else { throw LeverageClientError.invalidBody }
         return withQuery
     }

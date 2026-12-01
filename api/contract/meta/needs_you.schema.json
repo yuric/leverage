@@ -21,7 +21,8 @@
           "prd_choices",
           "choices",
           "facts",
-          "closes"
+          "closes",
+          "initial_revision"
         ],
         "properties": {
           "item": {
@@ -72,7 +73,9 @@
               "required": [
                 "choice",
                 "operation_id",
-                "when"
+                "when",
+                "solution",
+                "values"
               ],
               "properties": {
                 "choice": {
@@ -81,7 +84,10 @@
                 },
                 "operation_id": {
                   "description": "The owner operation, or null when the choice only opens an app screen.",
-                  "type": ["string", "null"],
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
                 },
                 "when": {
@@ -95,6 +101,22 @@
                       "type": "null"
                     }
                   ]
+                },
+                "solution": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "values": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]*$"
+                  }
+                },
+                "settle_operation_id": {
+                  "description": "The second operation of Other on an access request.",
+                  "const": "grant_access"
                 }
               }
             }
@@ -119,6 +141,17 @@
                 "type": "null"
               }
             ]
+          },
+          "initial_revision": {
+            "const": 1
+          },
+          "local_other": {
+            "type": "string",
+            "minLength": 1
+          },
+          "solution_fallback": {
+            "type": "string",
+            "minLength": 1
           }
         }
       }

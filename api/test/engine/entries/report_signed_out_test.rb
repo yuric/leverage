@@ -35,7 +35,7 @@ class ReportSignedOutTest < ActiveSupport::TestCase
 
     signed_out, opened, inbox_opened = written
     assert_equal %w[credential.signed_out hold.opened inbox.opened], written.map(&:type)
-    assert_equal [ "credential", @claude_a.id, nil, { "seat_id" => @builder.id, "review_id" => nil, "job_id" => nil } ],
+    assert_equal [ "credential", @claude_a.id, nil, { "seat_id" => @builder.id, "review_id" => nil, "job_id" => nil, "mention_attempt_id" => nil } ],
       [ signed_out.subject_kind, signed_out.subject_id, signed_out.cause_id, signed_out.payload ]
     assert(written.all? { |event| [ event.actor_kind, event.actor_id, event.command_id, event.task_id ] ==
                                   [ "app", scenario.helper.id, key, @task.id ] })

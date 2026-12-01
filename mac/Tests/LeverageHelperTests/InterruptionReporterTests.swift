@@ -118,6 +118,23 @@ struct InterruptionReporterTests {
         #expect(rig.calls(.reportLimit).first?.body?["tool_version"]?.stringValue == "1.0 (located)")
     }
 
+    @Test(arguments: [RunEndReport.Kind.limit, .signedOut])
+    func interruptedMentionNamesOnlyItsAttempt(kind: RunEndReport.Kind) async throws {
+        let rig = try HelperRig()
+        let attemptID = UUID()
+        let line = RunEndReport(kind: kind, window: kind == .limit ? .weekly : nil, resetAt: nil,
+                                taskID: nil, reviewID: nil, mentionAttemptID: attemptID,
+                                toolVersion: "1.0", observedAt: observed)
+        let decoded = try RunEndReport(line: line.line())
+        let result = await reporter(rig).report(decoded, seatID: seat, credentialID: credential, toolVersion: nil)
+        #expect(result == .reported)
+        let operation: ContractOperation = kind == .limit ? .reportLimit : .reportSignedOut
+        #expect(rig.api.calls.map(\.operation) == [operation])
+        let body = try #require(rig.calls(operation).first?.body)
+        #expect(body["mention_attempt_id"] == .string(attemptID.contractString))
+        for field in ["task_id", "review_id", "job_id"] { #expect(body[field] == nil) }
+    }
+
     // MARK: A job
 
     private func jobLine(kind: RunEndReport.Kind) -> RunEndReport {

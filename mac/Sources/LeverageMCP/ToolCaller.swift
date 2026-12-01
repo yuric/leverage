@@ -233,6 +233,25 @@ actor ToolCaller {
                 request.wait = NextWait.defaultSeconds
             }
         }
+        if operation.method == .get {
+            let properties = tool.inputSchema["properties"]?.objectValue ?? [:]
+            let required = tool.inputSchema["required"]?.arrayValue ?? []
+            for name in properties.keys.sorted() where request.path[name] == nil && name != "wait" {
+                guard let value = body.removeValue(forKey: name) else {
+                    if required.contains(.string(name)) {
+                        throw InvalidArgument(message: "The tool needs the \(name) argument.")
+                    }
+                    continue
+                }
+                guard let string = value.stringValue else {
+                    throw InvalidArgument(message: "The \(name) argument must be a string.")
+                }
+                if properties[name]?["format"] == .string("uuid"), UUID(uuidString: string) == nil {
+                    throw InvalidArgument(message: "The \(name) argument must be a UUID.")
+                }
+                request.query.append(URLQueryItem(name: name, value: string))
+            }
+        }
         if operation.method == .get, !body.isEmpty {
             throw InvalidArgument(message: "The tool received an unexpected argument.")
         }

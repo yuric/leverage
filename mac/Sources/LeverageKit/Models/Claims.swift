@@ -11,14 +11,24 @@ public struct NextItem: Codable, Equatable, Sendable {
     /// Set only for `briefing_changed` when the seat holds a review.
     public let reviewID: UUID?
 
-    public init(kind: NextKind, id: String? = nil, reviewID: UUID? = nil) {
+    /// Omitted on older servers, where every answer is a question.
+    public let answerKind: AnswerKind?
+    /// A saved access response identifies its task even after a lease ends.
+    public let taskID: UUID?
+
+    public init(kind: NextKind, id: String? = nil, reviewID: UUID? = nil, answerKind: AnswerKind? = nil,
+                taskID: UUID? = nil) {
         self.kind = kind
         self.id = id
         self.reviewID = reviewID
+        self.answerKind = answerKind
+        self.taskID = taskID
     }
 
     enum CodingKeys: String, CodingKey {
         case kind, id
+        case answerKind = "answer_kind"
+        case taskID = "task_id"
         case reviewID = "review_id"
     }
 }

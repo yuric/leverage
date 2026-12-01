@@ -256,7 +256,7 @@
           {
             "ref": "@event:4",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:20",
             "effective_at": "@t:20",
             "actor_kind": "owner",
@@ -272,8 +272,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -416,7 +415,7 @@
           {
             "ref": "@event:7",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:40",
             "effective_at": "@t:40",
             "actor_kind": "owner",
@@ -432,8 +431,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [

@@ -12,6 +12,8 @@ class ColumnsTest < Minitest::Test
   # settings, beyond those named after their table.
   COMPONENT_TABLES = {
     "TaskSummary" => %w[tasks],
+    "WorkspaceLabel" => %w[labels],
+    "SavedView" => %w[views],
     "Criterion" => %w[criteria],
     "WorkspaceSettings" => %w[workspaces],
     "ChangeWorkspaceSettingsRequest" => %w[workspaces],
@@ -31,7 +33,13 @@ class ColumnsTest < Minitest::Test
     # The seq of the item's inbox.opened event, so that after_seq on the
     # Needs you list has a meaning (IF-18). Detail comes from the access
     # hold or the stopped action's approval job.
-    "InboxItem" => %w[opened_seq detail],
+    # Needs you also joins the item’s contextual task, project and agent, attempted work,
+    # options, item notes and per-agent mention entries for the owner (FR-137 to FR-141).
+    "InboxItem" => %w[opened_seq detail solutions notes needed tried task_title project_name agent_name mentions],
+    # Chat resolves the author’s display name and the attached task’s title and state.
+    "ChatMessage" => %w[author_name attached_task],
+    # An access request joins its hold’s detail and its recorded response rows.
+    "AccessRequest" => %w[description responses],
     # Text made from the seat's role, the connection, the contract and a
     # template (GA-12, GA-14), the seat's permissions and its provider's
     # model catalog entries (UX-9, UX-10). A read with no table behind it.

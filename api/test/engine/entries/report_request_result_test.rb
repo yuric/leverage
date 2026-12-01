@@ -199,7 +199,7 @@ class ReportRequestResultTest < ActiveSupport::TestCase
     end
 
     assert_equal [ "credential.signed_out" ], written.map(&:type)
-    assert_equal({ "seat_id" => nil, "review_id" => nil, "job_id" => nil }, written.first.payload)
+    assert_equal({ "seat_id" => nil, "review_id" => nil, "job_id" => nil, "mention_attempt_id" => nil }, written.first.payload)
     assert_equal "signed_out", credential.reload.state
     assert Credential.exists?(credential.id), "a verify never deletes a credential"
   end
@@ -321,7 +321,7 @@ class ReportRequestResultTest < ActiveSupport::TestCase
       if %w[rejected not_signed_in].include?(failure)
         assert_equal [ "credential.signed_out" ], written.map(&:type)
         assert_equal credential.id, written.first.subject_id
-        assert_equal({ "seat_id" => nil, "review_id" => nil, "job_id" => nil }, written.first.payload)
+        assert_equal({ "seat_id" => nil, "review_id" => nil, "job_id" => nil, "mention_attempt_id" => nil }, written.first.payload)
         assert_equal "signed_out", credential.reload.state
       else
         assert_empty written
@@ -439,7 +439,7 @@ class ReportRequestResultTest < ActiveSupport::TestCase
     end
 
     assert_equal [ "credential.signed_out" ], written.map(&:type)
-    assert_equal({ "seat_id" => nil, "review_id" => nil, "job_id" => nil }, written.first.payload)
+    assert_equal({ "seat_id" => nil, "review_id" => nil, "job_id" => nil, "mention_attempt_id" => nil }, written.first.payload)
     assert_equal "signed_out", credential.reload.state
     assert_equal [ { cause: written.first, signed_out: credential } ], calls.map(&:keywords)
   end

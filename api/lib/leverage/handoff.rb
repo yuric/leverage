@@ -62,7 +62,7 @@ module Leverage
     def interrupt(ctx, credential:, seat:, kind:, task: nil, review: nil, job: nil, window: nil, reset_at: nil,
                   observed_at: nil)
       on = task || work_task(review || job)
-      payload = { seat_id: seat.id, review_id: review&.id, job_id: job&.id }
+      payload = { seat_id: seat.id, review_id: review&.id, job_id: job&.id, mention_attempt_id: nil }
       if kind == "limit"
         reset = reset_at if window != SPEND && plausible_reset?(window, reset_at, observed_at)
         stored = credential.limited_until
@@ -348,7 +348,7 @@ module Leverage
       needs_you = Holds.needs_you_item(reason, credential_kind: credential.kind)
       item = InboxItem.create!(workspace_id: task.workspace_id, kind: needs_you.fetch("item"), about_kind: "task",
         about_id: task.id, hold_id: open.id, credential_id: credential.id, facts: { credential_id: credential.id },
-        opened_at: ctx.at, choices: needs_you.fetch("choices").map { |entry| entry.fetch("choice") })
+        opened_at: ctx.at, choices: InboxItems.executable_choices(needs_you).pluck("choice"))
       actor_kind, actor_id = ctx.actor
       ctx.emit("inbox.opened", task: task, subject: item, cause_id: cause&.id, actor_kind: actor_kind, actor_id: actor_id,
         payload: { kind: item.kind })

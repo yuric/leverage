@@ -12,9 +12,11 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "roles"
+    "roles",
+    "mention_material"
   ],
   "properties": {
+    "mention_material": {"type": "object", "additionalProperties": false, "required": ["owner_chat", "owner_task", "agent_reply", "targets"], "properties": {"owner_chat": {"type": "string", "minLength": 1}, "owner_task": {"type": "string", "minLength": 1}, "agent_reply": {"type": "string", "minLength": 1}, "targets": {"type": "string", "minLength": 1}}},
     "roles": {
       "type": "array",
       "items": {

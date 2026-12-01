@@ -53,7 +53,7 @@ module Leverage
           definitions = Actions.create_for(task, Array(@params["actions"]))
           criterion_ids = @criteria.empty? ? [] : ContractDiff.write(task, @criteria, at: ctx.at).added_ids
           ctx.emit("task.created", task: task, payload: { state: @state, added_action_ids: definitions.added_ids,
-            imaginarium_entry: task.imaginarium_entry_id, added_criterion_ids: criterion_ids })
+            imaginarium_entry: task.imaginarium_entry_id, added_criterion_ids: criterion_ids, mention_id: nil })
           Projects.hold_if_paused(ctx, task)
           @result = { "task_id" => task.id }
         end

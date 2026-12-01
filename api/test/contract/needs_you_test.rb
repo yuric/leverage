@@ -56,7 +56,7 @@ class NeedsYouTest < Minitest::Test
     entry = item("token_stopped")
     refute_nil entry, "no item token_stopped"
     assert_equal %w[task credential_signed_out api_token], entry.values_at("about", "hold_reason", "credential_kind")
-    assert_equal [ %w[verify verify_credential], %w[remove remove_credential] ],
+    assert_equal [ %w[verify verify_credential], %w[remove remove_credential], %w[other add_task_comment] ],
       entry["choices"].map { |choice| choice.values_at("choice", "operation_id") }
     assert_equal({ "type" => "object", "additionalProperties" => false,
                    "properties" => { "credential_id" => { "type" => "string", "format" => "uuid" } },
@@ -122,7 +122,7 @@ class NeedsYouTest < Minitest::Test
     entry = item("agent_task_incomplete")
     refute_nil entry, "no item agent_task_incomplete"
     assert_equal [ "task", nil ], entry.values_at("about", "hold_reason")
-    assert_equal %w[complete_contract draft_contract cancel_task], entry["choices"].map { |choice| choice["operation_id"] }
+    assert_equal %w[complete_contract draft_contract cancel_task add_task_comment], entry["choices"].map { |choice| choice["operation_id"] }
     assert_equal %w[seat_id], entry.dig("facts", "required")
     refute_nil entry["closes"]
   end
@@ -159,7 +159,8 @@ class NeedsYouTest < Minitest::Test
   def test_agents_at_the_task_limit
     entry = item("agent_tasks_at_limit")
     refute_nil entry, "no item agent_tasks_at_limit"
-    assert_equal [ "workspace", nil, [] ], entry.values_at("about", "hold_reason", "choices")
+    assert_equal [ "workspace", nil ], entry.values_at("about", "hold_reason")
+    assert_equal [ %w[other add_inbox_note] ], entry["choices"].map { |choice| choice.values_at("choice", "operation_id") }
     assert_includes entry["closes"], "fewer than 50"
   end
 end

@@ -5,151 +5,176 @@
       "prd_item": "Question passed on",
       "about": "task",
       "hold_reason": "owner_question",
-      "prd_choices": "Answer.",
+      "prd_choices": "Answer. Other answers with the owner’s text.",
       "choices": [
-        {"choice": "answer", "operation_id": "answer_question", "when": null}
+        {"choice": "answer", "operation_id": "answer_question", "when": null, "solution": "{solution_text}", "values": ["answer"]},
+        {"choice": "other", "operation_id": "answer_question", "when": null, "solution": "Other", "values": ["answer"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"question_id": {"type": "string", "format": "uuid"}}, "required": ["question_id"]},
-      "closes": "Answering resolves the item and closes its hold when the question blocks. The hold is null for a question that does not block (AP-3). Cancelling the task or deleting its content also resolves the item."
+      "closes": "Answering resolves the item and closes its hold when the question blocks. The hold is null for a question that does not block (AP-3). Cancelling the task or deleting its content also resolves the item.",
+      "initial_revision": 1,
+      "solution_fallback": "Go with your assumption: {assumption}"
     },
     {
       "item": "approval",
       "prd_item": "Approval",
       "about": "task",
       "hold_reason": "owner_approval",
-      "prd_choices": "Approve the action, or stop it.",
+      "prd_choices": "Approve the action, or stop it. Other adds a task comment.",
       "choices": [
-        {"choice": "approve", "operation_id": "approve_action", "when": null},
-        {"choice": "stop", "operation_id": "stop_action", "when": null}
+        {"choice": "approve", "operation_id": "approve_action", "when": null, "solution": "Approve this action.", "values": []},
+        {"choice": "stop", "operation_id": "stop_action", "when": null, "solution": "Stop this action.", "values": []},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}}, "required": ["action_id"]},
-      "closes": null
+      "closes": null,
+      "initial_revision": 1
     },
     {
       "item": "stopped_action",
       "prd_item": "Stopped action",
       "about": "task",
       "hold_reason": "action_stopped",
-      "prd_choices": "Waive the action, return the task for rework (only while no action has been announced as started or reported done), or cancel. When a rule check stopped the action: override that check once, which approves the action.",
+      "prd_choices": "Waive the action, return the task for rework (only while no action has been announced as started or reported done), or cancel. When a rule check stopped the action: override that check once, which approves the action. Other adds a task comment.",
       "choices": [
-        {"choice": "waive", "operation_id": "waive_action", "when": null},
-        {"choice": "return_for_rework", "operation_id": "return_for_rework", "when": "no_action_started"},
-        {"choice": "cancel", "operation_id": "cancel_task", "when": null},
-        {"choice": "override_once", "operation_id": "override_check", "when": "stopped_by_check"}
+        {"choice": "waive", "operation_id": "waive_action", "when": null, "solution": "Finish without this action.", "values": []},
+        {"choice": "return_for_rework", "operation_id": "return_for_rework", "when": "no_action_started", "solution": "Send the task back for changes.", "values": ["criterion_ids"]},
+        {"choice": "cancel", "operation_id": "cancel_task", "when": null, "solution": "Cancel the task.", "values": []},
+        {"choice": "override_once", "operation_id": "override_check", "when": "stopped_by_check", "solution": "Let this task continue after the failed check.", "values": ["reason"]},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}, "rule_check_id": {"type": ["string", "null"], "format": "uuid"}, "any_action_started": {"type": "boolean"}}, "required": ["action_id", "rule_check_id", "any_action_started"]},
-      "closes": null
+      "closes": null,
+      "initial_revision": 1
     },
     {
       "item": "unconfirmed_action",
       "prd_item": "Unconfirmed action",
       "about": "task",
       "hold_reason": "action_unconfirmed",
-      "prd_choices": "Offer the task again to the same builder, mark the action done, waive it, or cancel.",
+      "prd_choices": "Offer the task again to the same builder, mark the action done, waive it, or cancel. Other adds a task comment.",
       "choices": [
-        {"choice": "offer_again", "operation_id": "offer_task_again", "when": "builder_seat_enabled"},
-        {"choice": "mark_done", "operation_id": "mark_action_done", "when": null},
-        {"choice": "waive", "operation_id": "waive_action", "when": null},
-        {"choice": "cancel", "operation_id": "cancel_task", "when": null}
+        {"choice": "offer_again", "operation_id": "offer_task_again", "when": "builder_seat_enabled", "solution": "Offer this task again.", "values": []},
+        {"choice": "mark_done", "operation_id": "mark_action_done", "when": null, "solution": "Mark this action done.", "values": []},
+        {"choice": "waive", "operation_id": "waive_action", "when": null, "solution": "Finish without this action.", "values": []},
+        {"choice": "cancel", "operation_id": "cancel_task", "when": null, "solution": "Cancel the task.", "values": []},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"action_ids": {"type": "array", "minItems": 1, "items": {"type": "string", "format": "uuid"}}, "approved_by_kind": {"type": "string", "enum": ["owner", "seat"]}, "approved_by_id": {"type": "string", "format": "uuid"}, "builder_announced_start": {"type": "boolean"}}, "required": ["action_ids", "approved_by_kind", "approved_by_id", "builder_announced_start"]},
-      "closes": null
+      "closes": null,
+      "initial_revision": 1
     },
     {
       "item": "past_round_limit",
       "prd_item": "Past the round limit",
       "about": "task",
       "hold_reason": "rounds_exceeded",
-      "prd_choices": "Allow one more round, edit the contract, or cancel. One more round closes the hold, and the next failure opens it again.",
+      "prd_choices": "Allow one more round, edit the contract, or cancel. One more round closes the hold, and the next failure opens it again. Other adds a task comment.",
       "choices": [
-        {"choice": "allow_another_round", "operation_id": "allow_another_round", "when": null},
-        {"choice": "edit_contract", "operation_id": "edit_contract", "when": null},
-        {"choice": "cancel", "operation_id": "cancel_task", "when": null}
+        {"choice": "allow_another_round", "operation_id": "allow_another_round", "when": null, "solution": "Give the agent another try.", "values": []},
+        {"choice": "edit_contract", "operation_id": "edit_contract", "when": null, "solution": "Edit the task’s contract.", "values": ["contract"]},
+        {"choice": "cancel", "operation_id": "cancel_task", "when": null, "solution": "Cancel the task.", "values": []},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"round": {"type": "integer", "minimum": 0}}, "required": ["round"]},
-      "closes": null
+      "closes": null,
+      "initial_revision": 1
     },
     {
       "item": "refused_for_every_agent",
       "prd_item": "Refused for every agent",
       "about": "task",
       "hold_reason": "claim_gate_failed",
-      "prd_choices": "Edit the contract, override the check once if offered, turn the rule off, or cancel.",
+      "prd_choices": "Edit the contract, override the check once if offered, turn the rule off, or cancel. Other adds a task comment.",
       "choices": [
-        {"choice": "edit_contract", "operation_id": "edit_contract", "when": null},
-        {"choice": "override_once", "operation_id": "override_check", "when": null},
-        {"choice": "turn_rule_off", "operation_id": "disable_rule", "when": null},
-        {"choice": "cancel", "operation_id": "cancel_task", "when": null}
+        {"choice": "edit_contract", "operation_id": "edit_contract", "when": null, "solution": "Edit the task’s contract.", "values": ["contract"]},
+        {"choice": "override_once", "operation_id": "override_check", "when": null, "solution": "Let this task continue after the failed check.", "values": ["reason"]},
+        {"choice": "turn_rule_off", "operation_id": "disable_rule", "when": null, "solution": "Turn off this rule.", "values": []},
+        {"choice": "cancel", "operation_id": "cancel_task", "when": null, "solution": "Cancel the task.", "values": []},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"rule_id": {"type": "string", "format": "uuid"}, "rule_check_id": {"type": ["string", "null"], "format": "uuid"}}, "required": ["rule_id", "rule_check_id"]},
-      "closes": null
+      "closes": null,
+      "initial_revision": 1
     },
     {
       "item": "check_past_rerun_limit",
       "prd_item": "Check past the re-run limit",
       "about": "task",
       "hold_reason": "rerun_limit",
-      "prd_choices": "Override the check once, edit the contract, or cancel.",
+      "prd_choices": "Override the check once, edit the contract, or cancel. Other adds a task comment.",
       "choices": [
-        {"choice": "override_once", "operation_id": "override_check", "when": null},
-        {"choice": "edit_contract", "operation_id": "edit_contract", "when": null},
-        {"choice": "cancel", "operation_id": "cancel_task", "when": null}
+        {"choice": "override_once", "operation_id": "override_check", "when": null, "solution": "Let this task continue after the failed check.", "values": ["reason"]},
+        {"choice": "edit_contract", "operation_id": "edit_contract", "when": null, "solution": "Edit the task’s contract.", "values": ["contract"]},
+        {"choice": "cancel", "operation_id": "cancel_task", "when": null, "solution": "Cancel the task.", "values": []},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"rule_id": {"type": "string", "format": "uuid"}, "rule_check_id": {"type": "string", "format": "uuid"}}, "required": ["rule_id", "rule_check_id"]},
-      "closes": null
+      "closes": null,
+      "initial_revision": 1
     },
     {
       "item": "check_could_not_run",
       "prd_item": "Check could not run",
       "about": "task",
       "hold_reason": "check_error",
-      "prd_choices": "Run it again, override it once, or turn the rule off.",
+      "prd_choices": "Run it again, override it once, or turn the rule off. Other adds a task comment.",
       "choices": [
-        {"choice": "run_again", "operation_id": "rerun_check", "when": null},
-        {"choice": "override_once", "operation_id": "override_check", "when": null},
-        {"choice": "turn_rule_off", "operation_id": "disable_rule", "when": null}
+        {"choice": "run_again", "operation_id": "rerun_check", "when": null, "solution": "Run this check again.", "values": []},
+        {"choice": "override_once", "operation_id": "override_check", "when": null, "solution": "Let this task continue after the failed check.", "values": ["reason"]},
+        {"choice": "turn_rule_off", "operation_id": "disable_rule", "when": null, "solution": "Turn off this rule.", "values": []},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"rule_id": {"type": "string", "format": "uuid"}, "rule_check_id": {"type": "string", "format": "uuid"}}, "required": ["rule_id", "rule_check_id"]},
-      "closes": null
+      "closes": null,
+      "initial_revision": 1
     },
     {
       "item": "access_request",
       "prd_item": "Access request",
       "about": "task",
       "hold_reason": "access",
-      "prd_choices": "Mark the access granted, or cancel.",
+      "prd_choices": "Mark the access granted with a note, save a response and leave the request open, or cancel the task. Other saves a response or settles this request.",
       "choices": [
-        {"choice": "mark_access_granted", "operation_id": "grant_access", "when": null},
-        {"choice": "cancel", "operation_id": "cancel_task", "when": null}
+        {"choice": "mark_access_granted", "operation_id": "grant_access", "when": null, "solution": "{solution_text}", "values": ["note"]},
+        {"choice": "save_response", "operation_id": "save_access_response", "when": null, "solution": "{solution_text}", "values": ["text"]},
+        {"choice": "cancel", "operation_id": "cancel_task", "when": null, "solution": "Cancel the task.", "values": []},
+        {"choice": "other", "operation_id": "save_access_response", "when": null, "settle_operation_id": "grant_access", "solution": "Other", "values": ["text", "settles"]}
       ],
-      "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
-      "closes": null
+      "facts": {"type": "object", "additionalProperties": false, "properties": {"access_request_id": {"type": "string", "format": "uuid"}, "asking_seat_id": {"type": "string", "format": "uuid"}}, "required": ["access_request_id", "asking_seat_id"]},
+      "closes": null,
+      "initial_revision": 1,
+      "solution_fallback": "I've granted this access."
     },
     {
       "item": "task_budget_reached",
       "prd_item": "Task budget reached",
       "about": "task",
       "hold_reason": "budget",
-      "prd_choices": "Raise the cap, or cancel.",
+      "prd_choices": "Raise the cap, or cancel. Other adds a task comment.",
       "choices": [
-        {"choice": "raise_cap", "operation_id": "change_task_cap", "when": null},
-        {"choice": "cancel", "operation_id": "cancel_task", "when": null}
+        {"choice": "raise_cap", "operation_id": "change_task_cap", "when": null, "solution": "Raise the cap to {budget_cap}.", "values": ["budget_cap"]},
+        {"choice": "cancel", "operation_id": "cancel_task", "when": null, "solution": "Cancel the task.", "values": []},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
-      "closes": null
+      "closes": null,
+      "initial_revision": 1
     },
     {
       "item": "project_budget_reached",
       "prd_item": "Project budget reached",
       "about": "project",
       "hold_reason": "project_paused",
-      "prd_choices": "Change the budget, or resume the project.",
+      "prd_choices": "Change the budget, or resume the project. Other saves a note.",
       "choices": [
-        {"choice": "change_budget", "operation_id": "change_budget", "when": null},
-        {"choice": "resume_project", "operation_id": "resume_project", "when": null}
+        {"choice": "change_budget", "operation_id": "change_budget", "when": null, "solution": "Change the project budget to {budget}.", "values": ["budget"]},
+        {"choice": "resume_project", "operation_id": "resume_project", "when": null, "solution": "Resume this project.", "values": []},
+        {"choice": "other", "operation_id": "add_inbox_note", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
-      "closes": null
+      "closes": null,
+      "initial_revision": 1
     },
     {
       "item": "account_signed_out",
@@ -157,12 +182,14 @@
       "about": "task",
       "hold_reason": "credential_signed_out",
       "credential_kind": "login",
-      "prd_choices": "Sign in again. It opens the provider's own sign-in window.",
+      "prd_choices": "Sign in again. It opens the provider's own sign-in window. Other adds a task comment.",
       "choices": [
-        {"choice": "sign_in_again", "operation_id": "sign_in_again", "when": null}
+        {"choice": "sign_in_again", "operation_id": "sign_in_again", "when": null, "solution": "Sign in to this account again.", "values": []},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"credential_id": {"type": "string", "format": "uuid"}}, "required": ["credential_id"]},
-      "closes": "When this item’s credential is verified or its hold closes. A reading that restores a signed-in candidate closes the hold and resolves its item at the reading command time."
+      "closes": "When this item’s credential is verified or its hold closes. A reading that restores a signed-in candidate closes the hold and resolves its item at the reading command time.",
+      "initial_revision": 1
     },
     {
       "item": "token_stopped",
@@ -170,100 +197,115 @@
       "about": "task",
       "hold_reason": "credential_signed_out",
       "credential_kind": "api_token",
-      "prd_choices": "Verify the token, or remove it. It closes when the token is verified or removed.",
+      "prd_choices": "Verify the token, or remove it. It closes when the token is verified or removed. Other adds a task comment.",
       "choices": [
-        {"choice": "verify", "operation_id": "verify_credential", "when": null},
-        {"choice": "remove", "operation_id": "remove_credential", "when": null}
+        {"choice": "verify", "operation_id": "verify_credential", "when": null, "solution": "Verify this token.", "values": []},
+        {"choice": "remove", "operation_id": "remove_credential", "when": null, "solution": "Remove this token.", "values": []},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"credential_id": {"type": "string", "format": "uuid"}}, "required": ["credential_id"]},
-      "closes": "When this item’s token is verified (credential.verified) or removed, or its hold closes (FR-065, ADR 0024 item 13)."
+      "closes": "When this item’s token is verified (credential.verified) or removed, or its hold closes (FR-065, ADR 0024 item 13).",
+      "initial_revision": 1
     },
     {
       "item": "limit_with_no_reset_time",
       "prd_item": "Limit with no reset time",
       "about": "task",
       "hold_reason": "credential_limit",
-      "prd_choices": "None. It closes when a reading shows capacity.",
-      "choices": [],
+      "prd_choices": "It closes when a reading shows capacity. Other adds a task comment.",
+      "choices": [
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
+      ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"credential_id": {"type": "string", "format": "uuid"}}, "required": ["credential_id"]},
-      "closes": "When a new ok reading shows capacity in every window refused since the current limit began. When any refusal named no window the reading must also show room in every limit figure and include at least one (milestone 6 plan CR-14). A passed Verify or Sign in again of the credential still clears a limit with no reset time (milestone 3 plan HE-2). The item is also resolved when its hold has a reset time to wait for again (milestone 6 plan CR-28)."
+      "closes": "When a new ok reading shows capacity in every window refused since the current limit began. When any refusal named no window the reading must also show room in every limit figure and include at least one (milestone 6 plan CR-14). A passed Verify or Sign in again of the credential still clears a limit with no reset time (milestone 3 plan HE-2). The item is also resolved when its hold has a reset time to wait for again (milestone 6 plan CR-28).",
+      "initial_revision": 1
     },
     {
       "item": "no_reviewer_eligible",
       "prd_item": "No reviewer is eligible",
       "about": "task",
       "hold_reason": null,
-      "prd_choices": "Connect an agent who can review, or turn the rule off. It closes on its own when a connected seat may review the task.",
+      "prd_choices": "Connect an agent who can review, or turn the rule off. It closes on its own when a connected seat may review the task. Other adds a task comment.",
       "choices": [
-        {"choice": "connect_seat", "operation_id": "connect_seat", "when": null},
-        {"choice": "turn_rule_off", "operation_id": "disable_rule", "when": null}
+        {"choice": "connect_seat", "operation_id": "connect_seat", "when": null, "solution": "Connect an agent who can review.", "values": ["agent"]},
+        {"choice": "turn_rule_off", "operation_id": "disable_rule", "when": null, "solution": "Turn off this rule.", "values": []},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"review_id": {"type": "string", "format": "uuid"}, "rule_id": {"type": "string", "format": "uuid"}}, "required": ["review_id", "rule_id"]},
-      "closes": "On its own when a connected seat may review the task (L200, plan SM-42)."
+      "closes": "On its own when a connected seat may review the task (L200, plan SM-42).",
+      "initial_revision": 1
     },
     {
       "item": "orchestrator_offline",
       "prd_item": "Orchestrator offline",
       "about": "workspace",
       "hold_reason": null,
-      "prd_choices": "None. It closes on its own when a seat with the role polls again.",
-      "choices": [],
+      "prd_choices": "It closes on its own when a seat with the role polls again. Other saves a note.",
+      "choices": [
+        {"choice": "other", "operation_id": "add_inbox_note", "when": null, "solution": "Other", "values": ["text"]}
+      ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"role": {"type": "string", "enum": ["orchestrator", "planner"], "description": "The role that is offline. planner is never written: no item opens for an offline planner (DB-31; milestone 4 plan RD-20)."}, "waiting_checks": {"type": "integer", "minimum": 0, "description": "Rule check and approval jobs queued and not claimed, plus checks held with check_error, counted by the read each time: the count now, not the count when the item opened (milestone 4 plan RD-18)."}, "credential_id": {"type": ["string", "null"], "format": "uuid"}}, "required": ["role", "waiting_checks", "credential_id"]},
-      "closes": "On its own when a seat with the role polls again (L201, L402), and not before. A check waits for the orchestrator while its rule_check or approval job is queued or while it is held with check_error. A General seat counts for the orchestrator's presence while it has polled in the last 90 seconds and holds an orchestrator job, or holds nothing and, for a waiting check, could claim it (Jobs.next_for), as a new attempt when the check is held with check_error, or holds nothing while no check waits (GA-6). It opens only while at least one rule_check or approval job is queued or one check is held with check_error (L401; milestone 4 plan RD-16)."
+      "closes": "On its own when a seat with the role polls again (L201, L402), and not before. A check waits for the orchestrator while its rule_check or approval job is queued or while it is held with check_error. A General seat counts for the orchestrator's presence while it has polled in the last 90 seconds and holds an orchestrator job, or holds nothing and, for a waiting check, could claim it (Jobs.next_for), as a new attempt when the check is held with check_error, or holds nothing while no check waits (GA-6). It opens only while at least one rule_check or approval job is queued or one check is held with check_error (L401; milestone 4 plan RD-16).",
+      "initial_revision": 1
     },
     {
       "item": "agent_task_incomplete",
       "prd_item": "A task an agent added needs its contract",
       "about": "task",
       "hold_reason": null,
-      "prd_choices": "Complete the contract, ask a planner to draft it, or cancel. It closes when the task's contract changes, or when the task is cancelled.",
-      "choices": [{"choice": "complete_contract", "operation_id": "complete_contract", "when": null}, {"choice": "draft_contract", "operation_id": "draft_contract", "when": null}, {"choice": "cancel", "operation_id": "cancel_task", "when": null}],
+      "prd_choices": "Complete the contract, ask a planner to draft it, or cancel. It closes when the task's contract changes, or when the task is cancelled. Other adds a task comment.",
+      "choices": [
+        {"choice": "complete_contract", "operation_id": "complete_contract", "when": null, "solution": "Complete the contract.", "values": ["contract"]},
+        {"choice": "draft_contract", "operation_id": "draft_contract", "when": null, "solution": "Ask a planner to draft the contract.", "values": []},
+        {"choice": "cancel", "operation_id": "cancel_task", "when": null, "solution": "Cancel the task.", "values": []},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
+      ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"seat_id": {"type": "string", "format": "uuid", "description": "The seat that added the task (its task.created actor)."}}, "required": ["seat_id"]},
-      "closes": "With the contract_incomplete hold it was opened beside: on the next task.contract_changed (the owner's Complete contract or Edit contract, or a planner's draft), or when the task is cancelled. inbox.resolved carries complete_contract for the owner's Complete contract, draft_contract for a planner's draft (only the owner's Draft contract queues one), cancel for Cancel, and null for Edit contract (HE-29). The app opens it when a contract_incomplete hold opens on a task whose task.created actor is a seat (UX-16); the owner's own Add task shows the failure on its form and opens none."
+      "closes": "With the contract_incomplete hold it was opened beside: on the next task.contract_changed (the owner's Complete contract or Edit contract, or a planner's draft), or when the task is cancelled. inbox.resolved carries complete_contract for the owner's Complete contract, draft_contract for a planner's draft (only the owner's Draft contract queues one), cancel for Cancel, and null for Edit contract (HE-29). The app opens it when a contract_incomplete hold opens on a task whose task.created actor is a seat (UX-16); the owner's own Add task shows the failure on its form and opens none.",
+      "initial_revision": 1
     },
     {
       "item": "agent_tasks_at_limit",
       "prd_item": "Agents have added 50 open tasks",
       "about": "workspace",
       "hold_reason": null,
-      "prd_choices": "None. It closes on its own when fewer than 50 tasks that agents added are open.",
-      "choices": [],
+      "prd_choices": "It closes on its own when fewer than 50 tasks that agents added are open. Other saves a note.",
+      "choices": [
+        {"choice": "other", "operation_id": "add_inbox_note", "when": null, "solution": "Other", "values": ["text"]}
+      ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
-      "closes": "On its own when fewer than 50 open tasks (not Done and not Cancelled) were added by a seat, checked by the sweep and after every task.done and task.cancelled. It opens when an agent's Add task is refused with add_task_limit because 50 are open, if it is not open already (UX-14)."
+      "closes": "On its own when fewer than 50 open tasks (not Done and not Cancelled) were added by a seat, checked by the sweep and after every task.done and task.cancelled. It opens when an agent's Add task is refused with add_task_limit because 50 are open, if it is not open already (UX-14).",
+      "initial_revision": 1
     },
     {
       "item": "agent_restart_failed",
       "prd_item": "Agent stopped repeatedly",
       "about": "seat",
       "hold_reason": null,
-      "prd_choices": "Start, or Open Agents. It also closes when the agent completes work that resets its restart count (FR-048), or when the owner stops, turns off or removes the agent.",
+      "prd_choices": "Start, or Open Agents. It also closes when the agent completes work that resets its restart count (FR-048), or when the owner stops, turns off or removes the agent. Other saves a note.",
       "choices": [
-        {"choice": "start", "operation_id": "start_seat", "when": null},
-        {"choice": "open_agents", "operation_id": null, "when": null}
+        {"choice": "start", "operation_id": "start_seat", "when": null, "solution": "Start this agent.", "values": []},
+        {"choice": "open_agents", "operation_id": null, "when": null, "solution": "Open Agents.", "values": []},
+        {"choice": "other", "operation_id": "add_inbox_note", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
-      "closes": "When completed work resets the seat’s restart count (FR-048), or the owner stops, turns off, removes or starts the agent. The completed-work event is the cause of the resolution. Start resolves with choice start. Open Agents opens the roster and leaves the item open."
+      "closes": "When completed work resets the seat’s restart count (FR-048), or the owner stops, turns off, removes or starts the agent. The completed-work event is the cause of the resolution. Start resolves with choice start. Open Agents opens the roster and leaves the item open.",
+      "initial_revision": 1
     },
     {
       "item": "reclaimed_task_waiting",
       "prd_item": "A task that was taken back is still waiting",
       "about": "task",
       "hold_reason": null,
-      "prd_choices": "Open the task, or Open Agents. It closes on its own when the task is claimed or leaves Ready.",
+      "prd_choices": "Open the task, or Open Agents. It closes on its own when the task is claimed or leaves Ready. Other adds a task comment.",
       "choices": [
-        {"choice": "open_task", "operation_id": null, "when": null},
-        {"choice": "open_agents", "operation_id": null, "when": null}
+        {"choice": "open_task", "operation_id": null, "when": null, "solution": "Open the task.", "values": []},
+        {"choice": "open_agents", "operation_id": null, "when": null, "solution": "Open Agents.", "values": []},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
-      "facts": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "seat_id": {"type": "string", "format": "uuid"},
-          "waited_minutes": {"type": "integer", "minimum": 0}
-        },
-        "required": ["seat_id", "waited_minutes"]
-      },
-      "closes": "When task.claimed, task.returned or task.cancelled is written. Opening the task or Agents leaves the item open."
+      "facts": {"type": "object", "additionalProperties": false, "properties": {"seat_id": {"type": "string", "format": "uuid"}, "waited_minutes": {"type": "integer", "minimum": 0}}, "required": ["seat_id", "waited_minutes"]},
+      "closes": "When task.claimed, task.returned or task.cancelled is written. Opening the task or Agents leaves the item open.",
+      "initial_revision": 1
     },
     {
       "item": "subscription_payment_failed",
@@ -273,11 +315,28 @@
       "opened_by": "app",
       "prd_choices": "Update payment method, which opens Stripe's page, or Open Subscription. The app opens it from the subscription's state on this Mac, and it closes on its own when the payment is made.",
       "choices": [
-        {"choice": "update_payment_method", "operation_id": null, "when": null},
-        {"choice": "open_subscription", "operation_id": null, "when": null}
+        {"choice": "update_payment_method", "operation_id": null, "when": null, "solution": "Update payment method.", "values": []},
+        {"choice": "open_subscription", "operation_id": null, "when": null, "solution": "Open Subscription.", "values": []}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
-      "closes": "On its own when the subscription's state on this Mac is no longer payment due: the payment was made (FR-019), or the subscription was cancelled or ended. Update payment method and Open Subscription leave it open. The app opens and closes it from that state; the server never stores it and no event names it, so the log carries no subscription state (FR-023)."
+      "closes": "On its own when the subscription's state on this Mac is no longer payment due: the payment was made (FR-019), or the subscription was cancelled or ended. Update payment method and Open Subscription leave it open. The app opens and closes it from that state; the server never stores it and no event names it, so the log carries no subscription state (FR-023).",
+      "initial_revision": 1,
+      "local_other": "Save a note on this Mac. The item closes when payment is made."
+    },
+    {
+      "item": "agent_mentioned_you",
+      "prd_item": "{agent} mentioned you",
+      "about": "seat",
+      "hold_reason": null,
+      "prd_choices": "Reply to this mention or dismiss this mention. Each closes only its own entry. Other saves a note.",
+      "choices": [
+        {"choice": "reply", "operation_id": "reply_to_agent_mention", "when": null, "solution": "Reply to this mention.", "values": ["mention_id", "text"]},
+        {"choice": "dismiss", "operation_id": "dismiss_agent_mention", "when": null, "solution": "Dismiss this mention.", "values": ["mention_id"]},
+        {"choice": "other", "operation_id": "add_inbox_note", "when": null, "solution": "Other", "values": ["text"]}
+      ],
+      "facts": {"type": "object", "additionalProperties": false, "properties": {"seat_id": {"type": "string", "format": "uuid"}, "mention_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "uniqueItems": true}}, "required": ["seat_id", "mention_ids"]},
+      "closes": "When the last entry is replied to or dismissed.",
+      "initial_revision": 1
     }
   ]
 }

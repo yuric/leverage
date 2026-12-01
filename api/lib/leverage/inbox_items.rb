@@ -1,6 +1,14 @@
 module Leverage
   module InboxItems
+    # Published choices whose owner flows are not served yet. Remove each
+    # when its solution handler is available to the existing item writers.
+    NOT_YET_EXECUTABLE_CHOICES = %w[other save_response].freeze
+
     module_function
+
+    def executable_choices(definition)
+      definition.fetch("choices").reject { |choice| NOT_YET_EXECUTABLE_CHOICES.include?(choice.fetch("choice")) }
+    end
 
     # Cancel open Needs you items about the task that no hold owns.
     def cancel_for_task(ctx, task)

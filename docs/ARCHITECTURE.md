@@ -1465,3 +1465,4 @@ Recorded so far:
 - [0022. Providers and harnesses](adr/0022-providers-and-harnesses.md)
 - [0023. The subscription service](adr/0023-the-subscription-service.md)
 - [0024. An API token carries out work through opencode](adr/0024-tokens-through-opencode.md)
+- [0026. Bind a mention reply to one attempt](adr/0026-bind-a-mention-reply-to-one-attempt.md)

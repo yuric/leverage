@@ -1,23 +1,44 @@
 import Foundation
 
+public struct QuestionSolution: Codable, Equatable, Sendable {
+    public let text: String
+    public init(text: String) { self.text = text }
+}
+
+public struct AccessSolution: Codable, Equatable, Sendable {
+    public let text: String
+    public let settles: Bool
+
+    public init(text: String, settles: Bool) {
+        self.text = text
+        self.settles = settles
+    }
+}
+
 /// The question, including the assumption the worker can use while it waits.
 public struct AskQuestionRequest: Codable, Equatable, Sendable {
     public let text: String
     public let assumption: String
     public let blocking: Bool
 
-    public init(text: String, assumption: String, blocking: Bool) {
+    public let solutions: [QuestionSolution]?
+
+    public init(text: String, assumption: String, blocking: Bool, solutions: [QuestionSolution]? = nil) {
         self.text = text
         self.assumption = assumption
         self.blocking = blocking
+        self.solutions = solutions
     }
 }
 
 public struct RequestAccessRequest: Encodable, Equatable, Sendable {
     public let description: String
 
-    public init(description: String) {
+    public let solutions: [AccessSolution]?
+
+    public init(description: String, solutions: [AccessSolution]? = nil) {
         self.description = description
+        self.solutions = solutions
     }
 }
 

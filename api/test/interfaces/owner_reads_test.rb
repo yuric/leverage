@@ -194,7 +194,7 @@ class OwnerReadsTest < CommittingTestCase
   # event that opens that step is task.released with the cause.
   def waiting_ready_task(cause: "credential_limit")
     task = scenario.task(state: "ready")
-    scenario.append("task.released", task: task, payload: { reason: "unable_to_continue", wait_cause: cause })
+    scenario.append("task.released", task: task, payload: { reason: "unable_to_continue", wait_cause: cause, tag_revisions: [] })
     task
   end
 
@@ -562,7 +562,7 @@ class OwnerReadsTest < CommittingTestCase
     task = scenario.task(state: "ready")
     body = assert_read("/v1/owner/tasks/#{task.id}")
     created = body["events"].find { |event| event["type"] == "task.created" }
-    assert_equal({ "state" => "backlog", "added_action_ids" => [], "imaginarium_entry" => nil, "added_criterion_ids" => [] },
+    assert_equal({ "state" => "backlog", "added_action_ids" => [], "imaginarium_entry" => nil, "added_criterion_ids" => [], "mention_id" => nil },
       created["payload"])
     assert_equal scenario.workspace_id, created["workspace_id"]
     refute created.key?("xact_id")

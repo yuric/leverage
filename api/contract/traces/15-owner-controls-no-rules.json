@@ -127,7 +127,7 @@
           {
             "ref": "@event:1",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:0",
             "effective_at": "@t:0",
             "actor_kind": "owner",
@@ -143,8 +143,7 @@
               "state": "ideas",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -2454,7 +2453,7 @@
           {
             "ref": "@event:52",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:700",
             "effective_at": "@t:700",
             "actor_kind": "app",
@@ -2599,7 +2598,7 @@
           {
             "ref": "@event:56",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:800",
             "effective_at": "@t:800",
             "actor_kind": "owner",
@@ -3261,7 +3260,7 @@
           {
             "ref": "@event:70",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:1100",
             "effective_at": "@t:1100",
             "actor_kind": "owner",
@@ -3277,8 +3276,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -3610,7 +3608,7 @@
           {
             "ref": "@event:77",
             "type": "task.released",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1200",
             "effective_at": "@t:1200",
             "actor_kind": "owner",
@@ -3624,8 +3622,7 @@
             "command_id": "$key:builder_two_off",
             "payload": {
               "reason": "seat_disabled",
-              "wait_cause": null
-            }
+              "wait_cause": null, "tag_revisions": []}
           }
         ],
         "steps_opened": [

@@ -12,6 +12,7 @@
   "can_review": true,
   "can_act": true,
   "can_run_commands": true,
+  "can_disable_file_and_shell_tools": true,
   "key_hidden_from_commands": false,
   "tool": {
     "name": "opencode",
@@ -136,6 +137,11 @@
     "tool.extra_search_folders": {
       "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/install#L69",
       "evidence": "unverified"
+    },
+    "can_disable_file_and_shell_tools": {
+      "source": "https://github.com/anomalyco/opencode/blob/4e517ca4987fd57daffef1b47dd16c31c165b114/services/site/src/docs/content/permissions.mdx",
+      "evidence": "documented",
+      "note": "OpenCode 2.4.3 documents a final per-agent wildcard deny rule covering every action and resource. The verified release binary’s run --help lists --agent and --standalone for an isolated invocation with that primary agent."
     }
   }
 }

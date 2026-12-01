@@ -1,0 +1,2 @@
+class AccessResponse < ApplicationRecord
+end

@@ -280,7 +280,7 @@ module Leverage
         lease_time_left_while_paused: nil)
       wait_cause = Candidates.wait_cause(task, ctx.at)
       released = ctx.emit("task.released", task: task, cause_id: cause&.id,
-        payload: { reason: reason, wait_cause: (wait_cause unless bound) })
+        payload: { reason: reason, wait_cause: (wait_cause unless bound), tag_revisions: [] })
       Holds.close_seat_bound(ctx, task, cause: released, wait_cause: wait_cause) if bound
       released
     end

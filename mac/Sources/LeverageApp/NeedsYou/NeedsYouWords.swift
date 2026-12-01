@@ -140,7 +140,7 @@ enum NeedsYouWords {
     /// Every current contract kind has a route for its choices (HM-21).
     static func isShown(_ kind: NeedsYouItem) -> Bool {
         switch kind {
-        case .accountSignedOut, .limitWithNoResetTime, .pastRoundLimit: true
+        case .accountSignedOut, .limitWithNoResetTime, .pastRoundLimit, .agentMentionedYou: true
         case .refusedForEveryAgent, .checkPastRerunLimit, .checkCouldNotRun, .noReviewerEligible,
             .orchestratorOffline: true
         case .questionPassedOn, .approval, .stoppedAction, .unconfirmedAction, .accessRequest,
@@ -194,6 +194,8 @@ enum NeedsYouWords {
         let task = names.taskTitle(taskID(of: item))
         let account = names.accountName(credentialID(of: item))
         switch item.kind {
+        case .agentMentionedYou:
+            return NeedsYouCopy.mentionedHeading.filled(["agent": agentName(item.aboutID, page: nil, names: names)])
         case .accountSignedOut: return NeedsYouCopy.signedOutHeading.filled(["account": account])
         case .limitWithNoResetTime: return NeedsYouCopy.limitHeading.filled(["account": account])
         case .pastRoundLimit:
@@ -256,6 +258,7 @@ enum NeedsYouWords {
         case .agentTaskIncomplete: return NeedsYouCopy.agentTaskIncompleteBody.filled(["task": task])
         case .agentTasksAtLimit: return NeedsYouCopy.agentTasksAtLimitBody.text
         case .agentRestartFailed: return NeedsYouCopy.agentRestartFailedBody.text
+        case .agentMentionedYou: return NeedsYouCopy.mentionedBody.text
         case .subscriptionPaymentFailed: return ""
         case .tokenStopped:
             let provider = names.provider(of: credential).map(ProviderNames.name) ?? NeedsYouCopy.itsProvider.text
@@ -543,6 +546,7 @@ enum NeedsYouWords {
         case .agentRestartFailed:
             NeedsYouCopy.agentRestartFailedHeading.filled(["agent": NeedsYouCopy.anAgent.text])
         case .reclaimedTaskWaiting: NeedsYouCopy.reclaimedTaskWaitingHeading.text
+        case .agentMentionedYou: NeedsYouCopy.mentionedHeading.filled(["agent": NeedsYouCopy.anAgent.text])
         case .subscriptionPaymentFailed: SubscriptionCopy.paymentFailedHeading.text
         case .tokenStopped: NeedsYouCopy.kindTokenStopped.text
         case .questionPassedOn: NeedsYouCopy.kindQuestion.text

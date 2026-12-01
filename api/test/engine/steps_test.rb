@@ -440,7 +440,7 @@ class StepTrackerTest < ActiveSupport::TestCase
     assert_equal [ "build", builder.id ], open_step(task).values_at(:kind, :seat_id), "the work resumes where it was"
 
     hold = open_hold(task, "owner_hold")
-    seat_event("task.released", task, builder, payload: { reason: "unable_to_continue", wait_cause: nil })
+    seat_event("task.released", task, builder, payload: { reason: "unable_to_continue", wait_cause: nil, tag_revisions: [] })
     assert_equal "wait_owner", open_step(task).kind, "a release under a hold leaves the waiting step open"
     close_hold(task, hold)
     assert_equal [ "wait_ready", nil ], open_step(task).values_at(:kind, :seat_id)

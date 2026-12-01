@@ -187,7 +187,7 @@ enum EvalRun {
         case .approval(let decision):
             let word = decision.decision == .passToOwner ? "ask_owner" : decision.decision.rawValue
             return CaseResult(word: word, reason: decision.reason)
-        case .contractDraft, .question:
+        case .contractDraft, .question, .proposeSolutions:
             return nil
         }
     }

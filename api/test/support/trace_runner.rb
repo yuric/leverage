@@ -200,13 +200,15 @@ class TraceRunner
       place_polls(command)
       if command.fetch("caller") == "app"
         make_due(command, index)
-        if following && following.fetch("caller") != "app" && following.fetch("at") == command.fetch("at")
-          run_command(following, index + 1, timer: [ command, index ])
-          index += 2
-        else
-          run_timer(command, index)
-          index += 1
+        together = following && following.fetch("caller") != "app" && following.fetch("at") == command.fetch("at")
+        with_timer_clock(command, index) do
+          if together
+            run_command(following, index + 1, timer: [ command, index ])
+          else
+            run_timer(command, index)
+          end
         end
+        index += together ? 2 : 1
       else
         run_command(command, index)
         index += 1
@@ -344,21 +346,37 @@ class TraceRunner
   def run_timer(command, index)
     request = T::Request.new(command: command.fetch("command"), workspace_id: workspace_id, caller_kind: nil,
       caller_id: nil, key: nil, request_hash: nil, params: {})
-    if request.command == "reclaim_wait"
-      with_reclaim_clock(command) { apply_and_compare(request, [ [ command, index ] ], label(command, index)) }
+    apply_and_compare(request, [ [ command, index ] ], label(command, index))
+  end
+
+  # Keep recorded times intact when a timer refers to a date its trace has
+  # already checked. Advance the workspace clock to the specified sweep time.
+  def with_timer_clock(command, index, &block)
+    case command.fetch("command")
+    when "reclaim_wait"
+      expiry = Event.where(workspace_id: workspace_id, type: "task.lease_expired").order(:seq).last!
+      elapsed = seconds(command.fetch("at")) - trace_seconds(expiry.effective_at)
+      with_workspace_clock(expiry.effective_at + elapsed, &block)
+    when "mention_attempt_expiry"
+      ended = command.dig("expect", "events").find { |event| event.fetch("type") == "mention.attempt_ended" }
+      attempt_id = ended && @ids[ended.dig("payload", "attempt_id")]
+      attempt = MentionAttempt.find_by(workspace_id: workspace_id, id: attempt_id) if attempt_id
+      unless attempt
+        fail_at(label(command, index), "cannot find the mention attempt that expires")
+        return yield
+      end
+
+      elapsed = seconds(command.fetch("at")) - seconds(ended.fetch("effective_at"))
+      with_workspace_clock(attempt.ends_at + elapsed, &block)
     else
-      apply_and_compare(request, [ [ command, index ] ], label(command, index))
+      yield
     end
   end
 
-  # Unlike a lease's stored due time, the recorded expiry time is immutable.
-  # Give this timer the clock at the elapsed time the trace specifies.
-  def with_reclaim_clock(command)
+  def with_workspace_clock(at)
     lock = Leverage::WorkspaceLock
     original = lock.method(:clock)
-    expiry = Event.where(workspace_id: workspace_id, type: "task.lease_expired").order(:seq).last!
-    elapsed = seconds(command.fetch("at")) - trace_seconds(expiry.effective_at)
-    lock.define_singleton_method(:clock) { expiry.effective_at + elapsed }
+    lock.define_singleton_method(:clock) { at }
     yield
   ensure
     lock.define_singleton_method(:clock, original)

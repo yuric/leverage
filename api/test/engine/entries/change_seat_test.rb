@@ -381,7 +381,7 @@ class ChangeSeatTest < ActiveSupport::TestCase
     assert_equal %w[seat.changed task.released], events.map(&:type)
     assert_equal [ "owner", scenario.owner.id, changed.id, task.id ],
       [ released.actor_kind, released.actor_id, released.cause_id, released.task_id ]
-    assert_equal({ "reason" => "seat_disabled", "wait_cause" => nil }, released.payload)
+    assert_equal({ "reason" => "seat_disabled", "wait_cause" => nil, "tag_revisions" => [] }, released.payload)
     task.reload
     assert_equal [ "ready", nil, nil, nil ], task.attributes.values_at("state", "holder_seat_id", "builder_seat_id", "lease_due_at")
     @builder.reload

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "access.response_saved v1",
+  "description": "The subject is the access request. Its new response is unread.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "response_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "asking_seat_id": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "response_id",
+    "asking_seat_id"
+  ],
+  "examples": [
+    {
+      "response_id": "00000000-0000-4000-8000-000000000001",
+      "asking_seat_id": "00000000-0000-4000-8000-000000000002"
+    }
+  ]
+}

@@ -50,7 +50,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:1", "type": "task.created", "schema_version": 3, "at": "@t:0", "effective_at": "@t:0", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_add", "payload": {"state": "backlog", "added_action_ids": [], "imaginarium_entry": null, "added_criterion_ids": []}}
+          {"ref": "@event:1", "type": "task.created", "schema_version": 4, "at": "@t:0", "effective_at": "@t:0", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_add", "payload": {"state": "backlog", "added_action_ids": [], "imaginarium_entry": null, "added_criterion_ids": [], "mention_id": null}}
         ],
         "steps_opened": [
           {"task_id": "$task:1", "kind": "wait_contract", "step_class": "waiting", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:1"}
@@ -184,7 +184,7 @@
         "refusal": null,
         "events": [
           {"ref": "@event:10", "type": "task.submitted", "schema_version": 1, "at": "@t:310", "effective_at": "@t:310", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:t1_submit_310", "payload": {"work_reference_changed": true}},
-          {"ref": "@event:11", "type": "inbox.opened", "schema_version": 1, "at": "@t:310", "effective_at": "@t:310", "actor_kind": "app", "actor_id": null, "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:t1_no_reviewer", "cause_id": "@event:10", "command_id": "$key:t1_submit_310", "payload": {"kind": "no_reviewer_eligible"}}
+          {"ref": "@event:11", "type": "inbox.opened", "schema_version": 2, "at": "@t:310", "effective_at": "@t:310", "actor_kind": "app", "actor_id": null, "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:t1_no_reviewer", "cause_id": "@event:10", "command_id": "$key:t1_submit_310", "payload": {"kind": "no_reviewer_eligible"}}
         ],
         "steps_opened": [
           {"task_id": "$task:1", "kind": "wait_review", "step_class": "waiting", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:10"}
@@ -207,7 +207,7 @@
         "refusal": null,
         "events": [
           {"ref": "@event:12", "type": "seat.connected", "schema_version": 1, "at": "@t:400", "effective_at": "@t:400", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": null, "round": null, "subject_kind": "seat", "subject_id": "$seat:codex_reviewer", "cause_id": null, "command_id": "$key:connect_codex_reviewer", "payload": {}},
-          {"ref": "@event:13", "type": "inbox.resolved", "schema_version": 1, "at": "@t:400", "effective_at": "@t:400", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:t1_no_reviewer", "cause_id": null, "command_id": "$key:connect_codex_reviewer", "payload": {"choice": "connect_seat"}}
+          {"ref": "@event:13", "type": "inbox.resolved", "schema_version": 2, "at": "@t:400", "effective_at": "@t:400", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:t1_no_reviewer", "cause_id": null, "command_id": "$key:connect_codex_reviewer", "payload": {"choice": "connect_seat"}}
         ],
         "steps_opened": [],
         "steps_closed": []

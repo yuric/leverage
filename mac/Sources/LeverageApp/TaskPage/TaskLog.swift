@@ -367,6 +367,31 @@ enum TaskLog {
     private static func baseSentence(for event: EventRecord, in context: Context) -> String {
         let agent = ["agent": context.agent(event)]
         switch event.type {
+        case .chatMessagePosted: return TaskPageCopy.logChatMessagePosted.text
+        case .chatMessageDeleted: return TaskPageCopy.logChatMessageDeleted.text
+        case .mentionCreated: return TaskPageCopy.logMentionCreated.text
+        case .mentionStarted: return TaskPageCopy.logMentionStarted.text
+        case .mentionAttemptEnded: return TaskPageCopy.logMentionAttemptEnded.text
+        case .mentionReplied: return TaskPageCopy.logMentionReplied.text
+        case .mentionWithdrawn: return TaskPageCopy.logMentionWithdrawn.text
+        case .mentionRearmed: return TaskPageCopy.logMentionRearmed.text
+        case .taskOfferedAgain: return TaskPageCopy.logOfferedAfterBlockedRelease.text
+        case .taskDelegated: return TaskPageCopy.logTaskDelegated.text
+        case .taskDelegationCleared: return TaskPageCopy.logTaskDelegationCleared.text
+        case .taskTagAdded: return TaskPageCopy.logTaskTagAdded.text
+        case .taskTagChanged: return TaskPageCopy.logTaskTagChanged.text
+        case .taskTagResolved: return TaskPageCopy.logTaskTagResolved.text
+        case .taskTagRemoved: return TaskPageCopy.logTaskTagRemoved.text
+        case .taskLabelsChanged: return TaskPageCopy.logTaskLabelsChanged.text
+        case .labelCreated: return TaskPageCopy.logLabelCreated.text
+        case .labelChanged: return TaskPageCopy.logLabelChanged.text
+        case .labelRemoved: return TaskPageCopy.logLabelRemoved.text
+        case .viewSaved: return TaskPageCopy.logViewSaved.text
+        case .viewRemoved: return TaskPageCopy.logViewRemoved.text
+        case .inboxNoteAdded: return TaskPageCopy.logInboxNoteAdded.text
+        case .seatCapabilitiesDeclared: return TaskPageCopy.logSeatCapabilitiesDeclared.text
+        case .accessResponseSaved: return TaskPageCopy.logAccessResponseSaved.text
+        case .accessResponseRead: return TaskPageCopy.logAccessResponseRead.text
         case .taskCreated:
             return event.actorKind == .seat ? TaskPageCopy.logCreatedByAgent.filled(agent) : TaskPageCopy.logCreated.text
         case .taskContractChanged: return TaskPageCopy.logContractChanged.text
@@ -409,6 +434,7 @@ enum TaskLog {
             case .newPrompt: copy = .logReleasedNewPrompt
             case .deliverTurnedOff:
                 return TaskPageCopy.logReleasedDeliverOff.filled(["agent": context.agentGivingBackTask(event)])
+            case .blocked: copy = .logReleasedBlocked
             case nil: copy = .logReleasedOther
             }
             return copy.filled(agent)

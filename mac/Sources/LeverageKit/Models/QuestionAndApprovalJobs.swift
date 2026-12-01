@@ -105,18 +105,29 @@ public struct QuestionJobResult: Codable, Equatable, Sendable {
     public let answer: String?
     public let basis: QuestionJobBasis?
 
-    public init(outcome: QuestionJobOutcome, answer: String? = nil, basis: QuestionJobBasis? = nil) {
+    public struct Recommendation: Codable, Equatable, Sendable {
+        public let index: Int
+        public let reason: String
+    }
+
+    public let recommendedSolution: Recommendation?
+
+    public init(outcome: QuestionJobOutcome, answer: String? = nil, basis: QuestionJobBasis? = nil,
+                recommendedSolution: Recommendation? = nil) {
         self.outcome = outcome
+        self.recommendedSolution = recommendedSolution
         self.answer = answer
         self.basis = basis
     }
 
     enum CodingKeys: String, CodingKey {
         case outcome, answer, basis
+        case recommendedSolution = "recommended_solution"
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(recommendedSolution, forKey: .recommendedSolution)
         try container.encode(outcome, forKey: .outcome)
         try container.encode(answer, forKey: .answer)
         try container.encode(basis, forKey: .basis)

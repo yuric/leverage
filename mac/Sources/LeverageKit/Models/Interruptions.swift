@@ -6,6 +6,7 @@ public enum InterruptedWork: Equatable, Sendable {
     case task(UUID)
     case review(UUID)
     case job(UUID)
+    case mentionAttempt(UUID)
 }
 
 /// `LimitReport`: a run hit a provider limit; what the helper sends through
@@ -40,6 +41,7 @@ public struct LimitReport: Encodable, Equatable, Sendable {
         case taskID = "task_id"
         case reviewID = "review_id"
         case jobID = "job_id"
+        case mentionAttemptID = "mention_attempt_id"
         case resetAt = "reset_at"
         case observedAt = "observed_at"
         case toolVersion = "tool_version"
@@ -49,7 +51,7 @@ public struct LimitReport: Encodable, Equatable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeID(credentialID, forKey: .credentialID)
         try container.encodeID(seatID, forKey: .seatID)
-        try container.encodeWork(work, taskID: .taskID, reviewID: .reviewID, jobID: .jobID)
+        try container.encodeWork(work, taskID: .taskID, reviewID: .reviewID, jobID: .jobID, attemptID: .mentionAttemptID)
         try container.encode(window, forKey: .window)
         try container.encode(resetAt, forKey: .resetAt)
         try container.encode(observedAt, forKey: .observedAt)
@@ -80,6 +82,7 @@ public struct SignOutReport: Encodable, Equatable, Sendable {
         case taskID = "task_id"
         case reviewID = "review_id"
         case jobID = "job_id"
+        case mentionAttemptID = "mention_attempt_id"
         case observedAt = "observed_at"
         case toolVersion = "tool_version"
     }
@@ -88,7 +91,7 @@ public struct SignOutReport: Encodable, Equatable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeID(credentialID, forKey: .credentialID)
         try container.encodeID(seatID, forKey: .seatID)
-        try container.encodeWork(work, taskID: .taskID, reviewID: .reviewID, jobID: .jobID)
+        try container.encodeWork(work, taskID: .taskID, reviewID: .reviewID, jobID: .jobID, attemptID: .mentionAttemptID)
         try container.encode(observedAt, forKey: .observedAt)
         try container.encode(toolVersion, forKey: .toolVersion)
     }
@@ -97,12 +100,15 @@ public struct SignOutReport: Encodable, Equatable, Sendable {
 extension KeyedEncodingContainer {
     /// Writes the three work fields of a report: the one that is named holds
     /// its id and the other two are null, as the schema's `oneOf` needs.
-    fileprivate mutating func encodeWork(_ work: InterruptedWork, taskID: Key, reviewID: Key, jobID: Key) throws {
+    fileprivate mutating func encodeWork(_ work: InterruptedWork, taskID: Key, reviewID: Key, jobID: Key, attemptID: Key) throws {
         var task: UUID?, review: UUID?, job: UUID?
         switch work {
         case .task(let id): task = id
         case .review(let id): review = id
         case .job(let id): job = id
+        case .mentionAttempt(let id):
+            try encodeID(id, forKey: attemptID)
+            return
         }
         try encodeID(task, forKey: taskID)
         try encodeID(review, forKey: reviewID)

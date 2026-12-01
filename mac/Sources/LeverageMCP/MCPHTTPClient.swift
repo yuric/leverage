@@ -6,6 +6,7 @@ struct ToolRequest: Equatable, Sendable {
     var path: [String: String] = [:]
     var body: [String: JSONValue]?
     var key: IdempotencyKey?
+    var query: [URLQueryItem] = []
     var wait: Int?
 }
 
@@ -38,7 +39,7 @@ struct MCPHTTPClient: Sendable {
                     value = try json(instructions)
                 } else {
                     value = try await transport.read(
-                        request.operation, JSONValue.self, path: request.path, waitSeconds: request.wait)
+                        request.operation, JSONValue.self, path: request.path, query: request.query, waitSeconds: request.wait)
                 }
                 return ToolResponse(status: 200, body: value)
             case .post:

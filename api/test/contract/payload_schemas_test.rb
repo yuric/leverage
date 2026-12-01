@@ -51,6 +51,15 @@ module PayloadRules
     [ "credential.limit_reached", "window" ] => [ "lists.limit_windows", :equal ]
   }.freeze
 
+  # A released schema keeps the vocabulary it accepted before milestone 8.
+  # The current version still compares against the whole registry list.
+  ADDED_AFTER_VERSION_ONE = {
+    "task.released" => %w[blocked],
+    "job.queued" => %w[propose_solutions],
+    "inbox.opened" => %w[agent_mentioned_you],
+    "inbox.resolved" => %w[reply dismiss]
+  }.freeze
+
   # Every event that can open `wait_ready` carries its cause (plan SM-41;
   # PRD Steps and timing, rule 8: a step's cause is fixed when it opens,
   # and credential state is outside the replay).
@@ -211,6 +220,9 @@ module PayloadRules
 
       values = Array(sub["enum"]).compact
       expected = vocabulary(registry, vocabulary)
+      if schema["title"] == "#{type} v1"
+        expected -= ADDED_AFTER_VERSION_ONE.fetch(type, [])
+      end
       ok = relation == :equal ? values.sort == expected.sort : values.any? && (values - expected).empty?
       ok ? [] : [ "#{property}: enum #{values.inspect} does not #{relation} #{vocabulary} #{expected.inspect}" ]
     end
@@ -258,7 +270,7 @@ module PayloadRules
         next [] if item["opened_by"] == "app"
 
         item.fetch("choices").filter_map { |choice| choice.fetch("choice") if choice.fetch("operation_id") }
-      end.uniq
+      end.uniq - %w[other save_response]
     else registry.fetch(name)
     end
   end
@@ -395,6 +407,26 @@ class PayloadSchemasTest < Minitest::Test
   end
 
   # json_schemer asserts formats, so format uuid and date-time close a string.
+  def test_directing_writes_current_metadata_and_keeps_earlier_payload_versions
+    tag = "00000000-0000-4000-8000-000000000001"
+    released = { "reason" => "stopping", "wait_cause" => nil }
+    assert_empty Leverage::Contract.validate_payload("task.released", 1, released)
+    refute_empty Leverage::Contract.validate_payload("task.released", 1, released.merge("reason" => "blocked"))
+    blocked = released.merge("reason" => "blocked", "tag_revisions" => [ { "tag_id" => tag, "revision" => 1 } ])
+    assert_empty Leverage::Contract.validate_payload("task.released", 2, blocked)
+    refute_empty Leverage::Contract.validate_payload("task.released", 2, blocked.merge("tag_revisions" => []))
+    refute_empty Leverage::Contract.validate_payload("task.released", 2, blocked.merge("reason" => "stopping"))
+    refute_empty Leverage::Contract.validate_payload("task.released", 2, blocked.merge("statement" => "private text"))
+    assert_empty Leverage::Contract.validate_payload("mention.started", 1, { "attempt_id" => tag })
+    refute_empty Leverage::Contract.validate_payload("mention.started", 1, { "attempt_id" => tag, "text" => "private" })
+  end
+
+  def test_the_tag_resolution_event_always_records_a_resolved_state
+    resolved = { "kind" => "blocked", "state" => "resolved", "revision" => 2, "resolution_source" => "holder" }
+    assert_empty Leverage::Contract.validate_payload("task.tag_resolved", 1, resolved)
+    refute_empty Leverage::Contract.validate_payload("task.tag_resolved", 1, resolved.merge("state" => "open"))
+  end
+
   def test_formats_are_asserted
     schema = JSONSchemer.schema({ "type" => "object", "properties" => {
       "seat_id" => { "type" => "string", "format" => "uuid" },

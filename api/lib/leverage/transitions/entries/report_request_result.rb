@@ -137,7 +137,7 @@ module Leverage
           elsif found_signed_out?
             credential.update!(state: "signed_out")
             signed_out = ctx.emit("credential.signed_out", subject: credential,
-              payload: { seat_id: nil, review_id: nil, job_id: nil })
+              payload: { seat_id: nil, review_id: nil, job_id: nil, mention_attempt_id: nil })
             Handoff.reevaluate(ctx, cause: signed_out, signed_out: credential)
           end
         end

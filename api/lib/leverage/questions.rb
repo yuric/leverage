@@ -42,7 +42,7 @@ module Leverage
       else
         definition = Holds.needs_you_item(OWNER_HOLD)
         inbox = InboxItem.create!(workspace_id: task.workspace_id, kind: definition.fetch("item"), about_kind: "task",
-          about_id: task.id, facts: facts, opened_at: ctx.at, choices: definition.fetch("choices").pluck("choice"))
+          about_id: task.id, facts: facts, opened_at: ctx.at, choices: InboxItems.executable_choices(definition).pluck("choice"))
         ctx.emit("inbox.opened", task: task, subject: inbox, actor_kind: "app", actor_id: nil,
           cause_id: cause_id, payload: { kind: inbox.kind })
       end

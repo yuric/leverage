@@ -204,7 +204,7 @@
           {
             "ref": "@event:2",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:10",
             "effective_at": "@t:10",
             "actor_kind": "owner",
@@ -220,8 +220,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -828,7 +827,7 @@
           {
             "ref": "@event:17",
             "type": "job.queued",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:90",
             "effective_at": "@t:90",
             "actor_kind": "app",
@@ -877,7 +876,7 @@
           {
             "ref": "@event:19",
             "type": "job.queued",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:90",
             "effective_at": "@t:90",
             "actor_kind": "app",
@@ -1083,7 +1082,7 @@
           {
             "ref": "@event:26",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:110",
             "effective_at": "@t:110",
             "actor_kind": "app",
@@ -1182,7 +1181,7 @@
           {
             "ref": "@event:29",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:120",
             "effective_at": "@t:120",
             "actor_kind": "owner",
@@ -1482,7 +1481,7 @@
           {
             "ref": "@event:37",
             "type": "task.released",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:160",
             "effective_at": "@t:160",
             "actor_kind": "seat",
@@ -1496,8 +1495,7 @@
             "command_id": "$key:release_17",
             "payload": {
               "reason": "unable_to_continue",
-              "wait_cause": null
-            }
+              "wait_cause": null, "tag_revisions": []}
           },
           {
             "ref": "@event:38",
@@ -1524,7 +1522,7 @@
           {
             "ref": "@event:39",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:160",
             "effective_at": "@t:160",
             "actor_kind": "app",
@@ -1604,7 +1602,7 @@
           {
             "ref": "@event:41",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:170",
             "effective_at": "@t:170",
             "actor_kind": "owner",
@@ -1759,7 +1757,7 @@
           {
             "ref": "@event:45",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:190",
             "effective_at": "@t:190",
             "actor_kind": "app",
@@ -1898,7 +1896,7 @@
           {
             "ref": "@event:48",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:220",
             "effective_at": "@t:220",
             "actor_kind": "owner",
@@ -2075,7 +2073,7 @@
           {
             "ref": "@event:52",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:250",
             "effective_at": "@t:250",
             "actor_kind": "app",
@@ -2210,7 +2208,7 @@
           {
             "ref": "@event:56",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:270",
             "effective_at": "@t:270",
             "actor_kind": "owner",
@@ -2361,7 +2359,7 @@
           {
             "ref": "@event:60",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:595",
             "effective_at": "@t:590",
             "actor_kind": "app",
@@ -2475,7 +2473,7 @@
           {
             "ref": "@event:64",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:605",
             "effective_at": "@t:605",
             "actor_kind": "owner",
@@ -2580,7 +2578,7 @@
           {
             "ref": "@event:66",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:635",
             "effective_at": "@t:635",
             "actor_kind": "owner",
@@ -2596,8 +2594,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -3226,7 +3223,7 @@
           {
             "ref": "@event:82",
             "type": "job.queued",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:715",
             "effective_at": "@t:715",
             "actor_kind": "app",
@@ -3275,7 +3272,7 @@
           {
             "ref": "@event:84",
             "type": "job.queued",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:715",
             "effective_at": "@t:715",
             "actor_kind": "app",
@@ -3324,7 +3321,7 @@
           {
             "ref": "@event:86",
             "type": "job.queued",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:715",
             "effective_at": "@t:715",
             "actor_kind": "app",
@@ -4029,7 +4026,7 @@
           {
             "ref": "@event:108",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:795",
             "effective_at": "@t:795",
             "actor_kind": "owner",
@@ -4128,7 +4125,7 @@
           {
             "ref": "@event:111",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:805",
             "effective_at": "@t:805",
             "actor_kind": "owner",
@@ -4224,7 +4221,7 @@
           {
             "ref": "@event:114",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:815",
             "effective_at": "@t:815",
             "actor_kind": "owner",
@@ -4323,7 +4320,7 @@
           {
             "ref": "@event:117",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:825",
             "effective_at": "@t:825",
             "actor_kind": "owner",
@@ -4481,7 +4478,7 @@
           {
             "ref": "@event:121",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:855",
             "effective_at": "@t:855",
             "actor_kind": "owner",
@@ -4497,8 +4494,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -5083,7 +5079,7 @@
           {
             "ref": "@event:135",
             "type": "job.queued",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:935",
             "effective_at": "@t:935",
             "actor_kind": "app",
@@ -5420,7 +5416,7 @@
           {
             "ref": "@event:145",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:975",
             "effective_at": "@t:975",
             "actor_kind": "owner",
@@ -5576,7 +5572,7 @@
           {
             "ref": "@event:151",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:985",
             "effective_at": "@t:985",
             "actor_kind": "owner",
@@ -5996,7 +5992,7 @@
           {
             "ref": "@event:162",
             "type": "job.queued",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1045",
             "effective_at": "@t:1045",
             "actor_kind": "app",
@@ -6052,7 +6048,7 @@
           {
             "ref": "@event:163",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1145",
             "effective_at": "@t:1115",
             "actor_kind": "app",
@@ -6235,7 +6231,7 @@
           {
             "ref": "@event:170",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1290",
             "effective_at": "@t:1285",
             "actor_kind": "app",
@@ -6291,7 +6287,7 @@
           {
             "ref": "@event:171",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1305",
             "effective_at": "@t:1300",
             "actor_kind": "app",
@@ -6413,7 +6409,7 @@
           {
             "ref": "@event:174",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1326",
             "effective_at": "@t:1326",
             "actor_kind": "owner",
@@ -6454,7 +6450,7 @@
           {
             "ref": "@event:176",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1326",
             "effective_at": "@t:1326",
             "actor_kind": "owner",
@@ -6570,7 +6566,7 @@
           {
             "ref": "@event:180",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1327",
             "effective_at": "@t:1327",
             "actor_kind": "owner",
@@ -6667,7 +6663,7 @@
           {
             "ref": "@event:182",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:1345",
             "effective_at": "@t:1345",
             "actor_kind": "owner",
@@ -6683,8 +6679,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -7269,7 +7264,7 @@
           {
             "ref": "@event:196",
             "type": "job.queued",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1425",
             "effective_at": "@t:1425",
             "actor_kind": "app",
@@ -7492,7 +7487,7 @@
           {
             "ref": "@event:204",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1445",
             "effective_at": "@t:1445",
             "actor_kind": "app",
@@ -7610,7 +7605,7 @@
           {
             "ref": "@event:208",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1455",
             "effective_at": "@t:1455",
             "actor_kind": "owner",
@@ -7883,7 +7878,7 @@
           {
             "ref": "@event:214",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:1515",
             "effective_at": "@t:1515",
             "actor_kind": "owner",
@@ -7899,8 +7894,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -8305,7 +8299,7 @@
           {
             "ref": "@event:222",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:1575",
             "effective_at": "@t:1575",
             "actor_kind": "owner",
@@ -8321,8 +8315,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -8759,7 +8752,7 @@
           {
             "ref": "@event:233",
             "type": "job.queued",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1635",
             "effective_at": "@t:1635",
             "actor_kind": "app",
@@ -9017,7 +9010,7 @@
           {
             "ref": "@event:241",
             "type": "task.released",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1665",
             "effective_at": "@t:1665",
             "actor_kind": "owner",
@@ -9031,8 +9024,7 @@
             "command_id": "$key:remove_seat_116",
             "payload": {
               "reason": "seat_removed",
-              "wait_cause": null
-            }
+              "wait_cause": null, "tag_revisions": []}
           },
           {
             "ref": "@event:242",
@@ -9059,7 +9051,7 @@
           {
             "ref": "@event:243",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1665",
             "effective_at": "@t:1665",
             "actor_kind": "app",
@@ -9211,7 +9203,7 @@
           {
             "ref": "@event:247",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1685",
             "effective_at": "@t:1685",
             "actor_kind": "owner",

@@ -1,0 +1,371 @@
+{
+  "name": "34-stale-solution-pick",
+  "description": "The owner saves a non-settling response to an access request. A pick from the earlier item revision is refused. The same choice at the current revision settles only that request.",
+  "covers": [
+    "FR-137: A solution pick binds its item revision and the values shown, and a stale pick writes nothing.",
+    "FR-138: Saving a response keeps the access hold open. A current grant settles it with the owner's note."
+  ],
+  "setup": {
+    "settings": {},
+    "users": [
+      {
+        "id": "$user:owner"
+      }
+    ],
+    "helpers": [
+      {
+        "id": "$helper:mac",
+        "name": "Owner's Mac"
+      }
+    ],
+    "credentials": [
+      {
+        "id": "$credential:claude_login",
+        "kind": "login",
+        "provider": "claude",
+        "name": "Claude",
+        "state": "active",
+        "limited_until": null,
+        "position": 1,
+        "model": null,
+        "effort": null,
+        "strength_rank": null
+      },
+      {
+        "id": "$credential:codex_login",
+        "kind": "login",
+        "provider": "codex",
+        "name": "Codex",
+        "state": "active",
+        "limited_until": null,
+        "position": 2,
+        "model": null,
+        "effort": null,
+        "strength_rank": null
+      }
+    ],
+    "seats": [
+      {
+        "id": "$seat:builder",
+        "name": "Builder",
+        "provider": "claude",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "role": "builder",
+        "strength_rank": 1,
+        "credential_id": "$credential:claude_login",
+        "enabled": true,
+        "paused": false,
+        "last_polled_at": null
+      },
+      {
+        "id": "$seat:reviewer",
+        "name": "Reviewer",
+        "provider": "codex",
+        "model": "",
+        "effort": "",
+        "role": "reviewer",
+        "strength_rank": 1,
+        "credential_id": "$credential:codex_login",
+        "enabled": true,
+        "paused": false,
+        "last_polled_at": null
+      }
+    ],
+    "projects": [],
+    "rules": []
+  },
+  "commands": [
+    {
+      "at": "@t:0",
+      "caller": "$user:owner",
+      "command": "add_task",
+      "operation_id": "add_task",
+      "key": "$key:add_task_0",
+      "path_params": {},
+      "body": {
+        "title": "Update the pricing page",
+        "details": "The page shows this year's prices.",
+        "priority": "normal",
+        "work_reference": "~/work/pricing-page",
+        "state": "backlog"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:1", "type": "task.created", "schema_version": 4, "at": "@t:0", "effective_at": "@t:0", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:add_task_0", "payload": {"state": "backlog", "added_action_ids": [], "imaginarium_entry": null, "added_criterion_ids": [], "mention_id": null}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "wait_contract", "step_class": "waiting", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:1"}
+        ],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:10",
+      "caller": "$user:owner",
+      "command": "complete_contract",
+      "operation_id": "complete_contract",
+      "key": "$key:complete_contract_10",
+      "path_params": {
+        "id": "$task:1"
+      },
+      "body": {
+        "title": "Update the pricing page",
+        "details": "The page shows this year's prices.\n\nUse the figures in the price list.",
+        "criteria": [
+          {
+            "text": "The copy names this year's prices.",
+            "kind": "build"
+          },
+          {
+            "text": "The layout matches the rest of the site.",
+            "kind": "build"
+          },
+          {
+            "text": "An independent reviewer agrees.",
+            "kind": "review"
+          }
+        ],
+        "actions": [],
+        "minimum_strength_rank": null,
+        "budget_cap": null,
+        "work_reference": "~/work/pricing-page"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:2", "type": "task.contract_changed", "schema_version": 1, "at": "@t:10", "effective_at": "@t:10", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:complete_contract_10", "payload": {"contract_version": 1, "minimum_strength_rank": null, "added_criterion_ids": ["$criterion:t1_copy", "$criterion:t1_layout", "$criterion:t1_review"], "reset_criterion_ids": [], "removed_criterion_ids": [], "added_action_ids": [], "removed_action_ids": []}},
+          {"ref": "@event:3", "type": "task.ready", "schema_version": 1, "at": "@t:10", "effective_at": "@t:10", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:complete_contract_10", "payload": {"wait_cause": null}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "wait_ready", "step_class": "waiting", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:3"}
+        ],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "wait_contract", "closing_event_id": "@event:3"}
+        ]
+      }
+    },
+    {
+      "at": "@t:20",
+      "caller": "$seat:builder",
+      "command": "claim",
+      "operation_id": "claim_next_task",
+      "key": "$key:claim_20",
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:4", "type": "task.claimed", "schema_version": 1, "at": "@t:20", "effective_at": "@t:20", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:claim_20", "payload": {"seat_id": "$seat:builder", "credential_id": "$credential:claude_login", "model": "claude-opus-5-5"}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "briefing", "step_class": "working", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": "$seat:builder", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:4"}
+        ],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "wait_ready", "closing_event_id": "@event:4"}
+        ],
+        "result_fields": {
+          "credential_id": "$credential:claude_login",
+          "model": "claude-opus-5-5"
+        }
+      }
+    },
+    {
+      "at": "@t:30",
+      "caller": "$seat:builder",
+      "command": "acknowledge_briefing",
+      "operation_id": "acknowledge_task_briefing",
+      "key": "$key:acknowledge_briefing_30",
+      "path_params": {
+        "id": "$task:1"
+      },
+      "body": {
+        "briefing_hash": "briefing-hash-t1_ack_30"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:5", "type": "task.briefing_acknowledged", "schema_version": 1, "at": "@t:30", "effective_at": "@t:30", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:acknowledge_briefing_30", "payload": {}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "build", "step_class": "working", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": "$seat:builder", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:5"}
+        ],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "briefing", "closing_event_id": "@event:5"}
+        ]
+      }
+    },
+    {
+      "at": "@t:40",
+      "caller": "$seat:builder",
+      "command": "request_access",
+      "operation_id": "request_access",
+      "key": "$key:request_access_40",
+      "path_params": {
+        "id": "$task:1"
+      },
+      "body": {
+        "description": "Read access to the published figures.",
+        "solutions": [
+          {
+            "text": "The folder share is on its way.",
+            "settles": false
+          },
+          {
+            "text": "I have granted access to the folder.",
+            "settles": true
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:6", "type": "hold.opened", "schema_version": 1, "at": "@t:40", "effective_at": "@t:40", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "hold", "subject_id": "$hold:access", "cause_id": null, "command_id": "$key:request_access_40", "payload": {"reason": "access", "rule_id": null, "credential_id": null, "rule_check_id": null}},
+          {"ref": "@event:7", "type": "inbox.opened", "schema_version": 2, "at": "@t:40", "effective_at": "@t:40", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:access", "cause_id": "@event:6", "command_id": "$key:request_access_40", "payload": {"kind": "access_request"}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "wait_owner", "step_class": "waiting", "round": 0, "subject_kind": "hold", "subject_id": "$hold:access", "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:6"}
+        ],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "build", "closing_event_id": "@event:6"}
+        ],
+        "result_fields": {
+          "access_request_id": "$access_request:one",
+          "hold_id": "$hold:access",
+          "asking_seat_id": "$seat:builder"
+        }
+      }
+    },
+    {
+      "at": "@t:50",
+      "caller": "$user:owner",
+      "command": "save_access_response",
+      "operation_id": "save_access_response",
+      "key": "$key:save_access_response_50",
+      "path_params": {
+        "id": "$task:1",
+        "rid": "$access_request:one"
+      },
+      "body": {
+        "text": "The folder share is on its way.",
+        "binding": {
+          "item_id": "$inbox:access",
+          "revision": 1,
+          "choice": "save_response",
+          "shown_values": {
+            "text": "The folder share is on its way.",
+            "settles": false
+          }
+        }
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:8", "type": "access.response_saved", "schema_version": 1, "at": "@t:50", "effective_at": "@t:50", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "access_request", "subject_id": "$access_request:one", "cause_id": null, "command_id": "$key:save_access_response_50", "payload": {"response_id": "$access_response:saved", "asking_seat_id": "$seat:builder"}}
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:60",
+      "caller": "$user:owner",
+      "command": "grant_access",
+      "operation_id": "grant_access",
+      "key": "$key:grant_access_60",
+      "path_params": {
+        "id": "$task:1"
+      },
+      "body": {
+        "access_request_id": "$access_request:one",
+        "note": "I have granted access to the folder.",
+        "binding": {
+          "item_id": "$inbox:access",
+          "revision": 1,
+          "choice": "mark_access_granted",
+          "shown_values": {
+            "text": "I have granted access to the folder.",
+            "settles": true
+          }
+        }
+      },
+      "expect": {
+        "outcome": "refused",
+        "refusal": {
+          "code": "invalid_state",
+          "rule_id": null
+        },
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:70",
+      "caller": "$user:owner",
+      "command": "grant_access",
+      "operation_id": "grant_access",
+      "key": "$key:grant_access_70",
+      "path_params": {
+        "id": "$task:1"
+      },
+      "body": {
+        "access_request_id": "$access_request:one",
+        "note": "I have granted access to the folder.",
+        "binding": {
+          "item_id": "$inbox:access",
+          "revision": 2,
+          "choice": "mark_access_granted",
+          "shown_values": {
+            "text": "I have granted access to the folder.",
+            "settles": true
+          }
+        }
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:9", "type": "access.response_saved", "schema_version": 1, "at": "@t:70", "effective_at": "@t:70", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "access_request", "subject_id": "$access_request:one", "cause_id": null, "command_id": "$key:grant_access_70", "payload": {"response_id": "$access_response:grant", "asking_seat_id": "$seat:builder"}},
+          {"ref": "@event:10", "type": "hold.closed", "schema_version": 1, "at": "@t:70", "effective_at": "@t:70", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "hold", "subject_id": "$hold:access", "cause_id": null, "command_id": "$key:grant_access_70", "payload": {"reason": "access", "rule_id": null, "credential_id": null, "lease_seat_id": null, "wait_cause": null}},
+          {"ref": "@event:11", "type": "inbox.resolved", "schema_version": 2, "at": "@t:70", "effective_at": "@t:70", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:access", "cause_id": null, "command_id": "$key:grant_access_70", "payload": {"choice": "mark_access_granted"}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "build", "step_class": "working", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": "$seat:builder", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:10"}
+        ],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "wait_owner", "closing_event_id": "@event:10"}
+        ]
+      }
+    },
+    {
+      "at": "@t:80",
+      "caller": "$user:owner",
+      "command": "cancel",
+      "operation_id": "cancel_task",
+      "key": "$key:cancel_80",
+      "path_params": {
+        "id": "$task:1"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:12", "type": "task.cancelled", "schema_version": 1, "at": "@t:80", "effective_at": "@t:80", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:cancel_80", "payload": {}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "build", "closing_event_id": "@event:12"}
+        ]
+      }
+    }
+  ]
+}

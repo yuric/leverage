@@ -114,7 +114,7 @@
           {
             "ref": "@event:1",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:0",
             "effective_at": "@t:0",
             "actor_kind": "owner",
@@ -130,8 +130,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -577,7 +576,7 @@
           {
             "ref": "@event:10",
             "type": "credential.limit_reached",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:600",
             "effective_at": "@t:600",
             "actor_kind": "app",
@@ -594,8 +593,7 @@
               "review_id": null,
               "job_id": null,
               "window": "five_hour",
-              "reset_at": "@t:2400"
-            }
+              "reset_at": "@t:2400", "mention_attempt_id": null}
           },
           {
             "ref": "@event:11",
@@ -652,7 +650,7 @@
           {
             "ref": "@event:12",
             "type": "credential.limit_reached",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:900",
             "effective_at": "@t:900",
             "actor_kind": "app",
@@ -669,8 +667,7 @@
               "review_id": null,
               "job_id": null,
               "window": "five_hour",
-              "reset_at": "@t:3000"
-            }
+              "reset_at": "@t:3000", "mention_attempt_id": null}
           },
           {
             "ref": "@event:13",

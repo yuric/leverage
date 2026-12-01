@@ -1,0 +1,248 @@
+{
+  "name": "30-chat-mention-attempts",
+  "description": "A chat mention's first attempt expires. The owner rearms the same mention, a new attempt starts, and only the new attempt can post a reply.",
+  "covers": [
+    "FR-128: An attempt expires at ten minutes and does not restart by itself.",
+    "FR-128: Ask again preserves the mention id and an earlier attempt cannot reply during its replacement."
+  ],
+  "setup": {
+    "settings": {},
+    "users": [
+      {
+        "id": "$user:owner"
+      }
+    ],
+    "helpers": [],
+    "credentials": [],
+    "seats": [
+      {
+        "id": "$seat:builder",
+        "name": "Builder",
+        "provider": "codex",
+        "model": "",
+        "effort": "",
+        "role": "builder",
+        "strength_rank": 1,
+        "credential_id": null,
+        "enabled": true,
+        "paused": false,
+        "last_polled_at": null
+      }
+    ],
+    "projects": [],
+    "rules": []
+  },
+  "commands": [
+    {
+      "at": "@t:0",
+      "caller": "$seat:builder",
+      "command": "declare_capabilities",
+      "operation_id": "declare_capabilities",
+      "key": "$key:declare_capabilities_0",
+      "path_params": {},
+      "body": {
+        "capabilities": [
+          "mention"
+        ]
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:1", "type": "seat.capabilities_declared", "schema_version": 1, "at": "@t:0", "effective_at": "@t:0", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "seat", "subject_id": "$seat:builder", "cause_id": null, "command_id": "$key:declare_capabilities_0", "payload": {"capabilities": ["mention"]}}
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:5",
+      "caller": "$user:owner",
+      "command": "post_chat_message",
+      "operation_id": "post_chat_message",
+      "key": "$key:post_chat_message_5",
+      "path_params": {},
+      "body": {
+        "text": "Can you review the rollout plan in the chat?",
+        "mentioned_seat_ids": [
+          "$seat:builder"
+        ]
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:2", "type": "chat.message_posted", "schema_version": 1, "at": "@t:5", "effective_at": "@t:5", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": null, "round": null, "subject_kind": "chat_message", "subject_id": "$chat_message:opening", "cause_id": null, "command_id": "$key:post_chat_message_5", "payload": {"task_id": null, "reply_to_mention_id": null}},
+          {"ref": "@event:3", "type": "mention.created", "schema_version": 1, "at": "@t:5", "effective_at": "@t:5", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": "@event:2", "command_id": "$key:post_chat_message_5", "payload": {"seat_id": "$seat:builder", "source_chat_message_id": "$chat_message:opening", "source_comment_id": null, "owner_chat_message_id": "$chat_message:opening", "owner_comment_id": null, "billing_project_id": null, "routed_as_orchestrator": false}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "message_id": "$chat_message:opening",
+          "mention_ids": [
+            "$mention:opening"
+          ]
+        }
+      }
+    },
+    {
+      "at": "@t:10",
+      "caller": "$seat:builder",
+      "command": "start_mention",
+      "operation_id": "start_mention",
+      "key": "$key:start_mention_10",
+      "path_params": {
+        "id": "$mention:opening"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:4", "type": "mention.started", "schema_version": 1, "at": "@t:10", "effective_at": "@t:10", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": null, "command_id": "$key:start_mention_10", "payload": {"attempt_id": "$mention_attempt:first"}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "attempt_id": "$mention_attempt:first",
+          "ends_at": "@t:610"
+        }
+      }
+    },
+    {
+      "at": "@t:615",
+      "caller": "app",
+      "command": "mention_attempt_expiry",
+      "operation_id": null,
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:5", "type": "mention.attempt_ended", "schema_version": 1, "at": "@t:615", "effective_at": "@t:610", "actor_kind": "app", "actor_id": null, "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": null, "command_id": null, "payload": {"attempt_id": "$mention_attempt:first", "ending": "timed_out"}}
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:620",
+      "caller": "$seat:builder",
+      "command": "start_mention",
+      "operation_id": "start_mention",
+      "key": "$key:start_mention_620",
+      "path_params": {
+        "id": "$mention:opening"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "refused",
+        "refusal": {
+          "code": "invalid_state",
+          "rule_id": null
+        },
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:630",
+      "caller": "$user:owner",
+      "command": "ask_mention_again",
+      "operation_id": "ask_mention_again",
+      "key": "$key:ask_mention_again_630",
+      "path_params": {
+        "id": "$mention:opening"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:6", "type": "mention.rearmed", "schema_version": 1, "at": "@t:630", "effective_at": "@t:630", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": null, "command_id": "$key:ask_mention_again_630", "payload": {"attempt_id": "$mention_attempt:first"}}
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:640",
+      "caller": "$seat:builder",
+      "command": "start_mention",
+      "operation_id": "start_mention",
+      "key": "$key:start_mention_640",
+      "path_params": {
+        "id": "$mention:opening"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:7", "type": "mention.started", "schema_version": 1, "at": "@t:640", "effective_at": "@t:640", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": null, "command_id": "$key:start_mention_640", "payload": {"attempt_id": "$mention_attempt:second"}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "attempt_id": "$mention_attempt:second",
+          "ends_at": "@t:1240"
+        }
+      }
+    },
+    {
+      "at": "@t:650",
+      "caller": "$seat:builder",
+      "command": "reply_to_mention",
+      "operation_id": "reply_to_mention",
+      "key": "$key:reply_to_mention_650",
+      "path_params": {
+        "id": "$mention:opening"
+      },
+      "body": {
+        "attempt_id": "$mention_attempt:first",
+        "text": "A reply from the expired attempt."
+      },
+      "expect": {
+        "outcome": "refused",
+        "refusal": {
+          "code": "invalid_state",
+          "rule_id": null
+        },
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:660",
+      "caller": "$seat:builder",
+      "command": "reply_to_mention",
+      "operation_id": "reply_to_mention",
+      "key": "$key:reply_to_mention_660",
+      "path_params": {
+        "id": "$mention:opening"
+      },
+      "body": {
+        "attempt_id": "$mention_attempt:second",
+        "text": "The new plan handles the rollout."
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:8", "type": "chat.message_posted", "schema_version": 1, "at": "@t:660", "effective_at": "@t:660", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "chat_message", "subject_id": "$chat_message:reply", "cause_id": null, "command_id": "$key:reply_to_mention_660", "payload": {"task_id": null, "reply_to_mention_id": "$mention:opening"}},
+          {"ref": "@event:9", "type": "mention.replied", "schema_version": 1, "at": "@t:660", "effective_at": "@t:660", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": "@event:8", "command_id": "$key:reply_to_mention_660", "payload": {"attempt_id": "$mention_attempt:second", "reply_chat_message_id": "$chat_message:reply", "reply_comment_id": null}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "reply_id": "$chat_message:reply",
+          "outcomes": []
+        }
+      }
+    }
+  ]
+}

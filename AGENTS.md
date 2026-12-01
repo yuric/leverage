@@ -5,6 +5,10 @@ in this repository. Follows the [AGENTS.md](https://agents.md) convention.
 
 ## Current state
 
+The Directing agents pull request is building the milestone 8 contract
+(FR-121 to FR-154). Its six checkpoints and Claude's decisions are in
+[the implementation record](docs/IMPLEMENTATION.md#in-flight).
+
 Leverage has its contract, Core loop, Handoff, Rule checks and Questions
 and approvals, and Credentials. On the owner's Mac, the owner can sign in, add logins,
 connect agents, take a task from a form to Done, and see how it reached

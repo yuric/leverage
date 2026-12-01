@@ -246,8 +246,8 @@ final class RunnerLoop: @unchecked Sendable {
         case .action where role.actsAs(.builder):
             guard let id = item.id.flatMap(UUID.init(uuidString:)) else { return false }
             return try await FinishingFlow(context: context).continueTask(id) != .released
-        case .answer where role.actsAs(.builder):
-            // NextItem names only the question. Use the task this runner
+        case .answer where role.actsAs(.builder) && item.answerKind != .access:
+            // Older question notifications name only the question. Use the task this runner
             // is holding. Its blocking question waits inside BuilderFlow.
             guard let questionID = item.id.flatMap(UUID.init(uuidString:)),
                   case .task(let taskID) = context.state.held else { return false }
@@ -266,7 +266,7 @@ final class RunnerLoop: @unchecked Sendable {
         case .review where role.actsAs(.reviewer):
             guard let end = try await reviewer.claim() else { return false }
             return end != .released
-        default:
+        case .mention, .answer, .job, .task, .action, .review:
             return false
         }
     }

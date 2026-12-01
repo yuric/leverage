@@ -36,14 +36,15 @@ class RegistryTest < Minitest::Test
     assert_equal ranked.sort, ranked, "refusals are listed in precedence order"
   end
 
-  def test_not_eligible_is_claims_only_with_no_precedence
+  def test_only_claims_and_set_delegate_can_return_not_eligible
     not_eligible = registry["refusals"].find { |entry| entry["code"] == "not_eligible" }
     refute_nil not_eligible
-    assert not_eligible["claims_only"]
+    refute not_eligible["claims_only"]
+    assert_equal %w[claim claim_review claim_job set_delegate], not_eligible.fetch("commands")
     assert_nil not_eligible["precedence"]
     registry["refusals"].each do |entry|
-      assert_equal entry["claims_only"] || entry["code"] == "workspace_locked", entry["precedence"].nil?,
-        "#{entry["code"]}: claims-only and pre-command workspace locks have no precedence"
+      assert_equal %w[not_eligible workspace_locked].include?(entry["code"]), entry["precedence"].nil?,
+        "#{entry["code"]}: eligibility and pre-command workspace locks have no precedence"
       refute entry["claims_only"] && entry["owner_only"], "#{entry["code"]} is both claims-only and owner-only"
     end
   end
@@ -116,7 +117,7 @@ class RegistryTest < Minitest::Test
   def test_next_kinds_are_in_precedence_order
     # A seat that may claim more than one kind (a General seat) is offered
     # a job, then a review, then a task (GA-4).
-    assert_equal %w[command briefing_changed resume answer action rework job review task none], registry["next_kinds"]
+    assert_equal %w[command briefing_changed resume answer action rework mention job review task none], registry["next_kinds"]
   end
 
   def test_release_reasons_are_chosen_by_a_seat_or_the_app

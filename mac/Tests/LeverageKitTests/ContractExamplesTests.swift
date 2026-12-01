@@ -139,6 +139,7 @@ private func decodes<Model: Decodable & SendableMetatype>(_ type: Model.Type) ->
 struct ContractExamplesTests {
     /// The Swift model of every component a served operation answers.
     static let models: [String: @Sendable (Data) throws -> Void] = [
+        "AccessRequestedCompleted": decodes(CommandOutcome<AccessRequested>.self),
         "NextItem": decodes(NextItem.self),
         "CommandOutcome": decodes(PlainOutcome.self),
         "CompletedOutcome": decodes(PlainOutcome.self),
@@ -184,6 +185,24 @@ struct ContractExamplesTests {
         "WorkspaceSettings": decodes(WorkspaceSettings.self),
         "ChangeWorkspaceSettingsCompleted": decodes(CommandOutcome<WorkspaceSettings>.self),
     ]
+
+    @Test func directingContractExamplesDecode() throws {
+        let payload = try #require(ContractDocument.examples(of: "ProposeSolutionsJobInput").first)
+        let job = JobInput.other(.proposeSolutions, payload)
+        #expect(job.solutionsInput?.material.choices.first?.choice == .approve)
+        let proposal = try #require(ContractDocument.examples(of: "NewTaskProposal").first)
+        let reply: JSONValue = .object(["text": .string("Fixture reply"), "proposal": proposal, "mentions": .array([
+            .object(["alias": .string("owner")]), .object(["alias": .string("orchestrator")]),
+        ])])
+        let output = try LeverageJSON.decoder().decode(MentionRunOutput.self, from: ContractDocument.data(reply))
+        #expect(output.mentions == [.alias(.owner), .alias(.orchestrator)])
+        #expect(output.proposal?.details == "Fixture details")
+        let answers = try ContractDocument.examples(of: "NextItem").map {
+            try LeverageJSON.decoder().decode(NextItem.self, from: ContractDocument.data($0))
+        }.filter { $0.kind == .answer }
+        #expect(answers.contains { $0.answerKind == nil })
+        #expect(answers.contains { $0.answerKind == .access && $0.taskID != nil })
+    }
 
     @Test("every served operation is in the registry and the interface schema")
     func servedOperationsExist() {

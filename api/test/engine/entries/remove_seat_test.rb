@@ -62,7 +62,7 @@ class RemoveSeatTest < ActiveSupport::TestCase
 
     assert_equal [ "seat.removed", "task.released" ], written.map(&:type)
     released = written.last
-    assert_equal({ "reason" => "seat_removed", "wait_cause" => nil }, released.payload)
+    assert_equal({ "reason" => "seat_removed", "wait_cause" => nil, "tag_revisions" => [] }, released.payload)
     assert_equal [ task.id, nil, nil, written.first.id ], [ released.task_id, released.subject_kind, released.subject_id, released.cause_id ]
     task.reload
     assert_equal [ "ready", nil, nil, nil ], [ task.state, task.holder_seat_id, task.lease_due_at, task.lease_time_left_while_paused ]
@@ -125,7 +125,7 @@ class RemoveSeatTest < ActiveSupport::TestCase
     end
 
     released = @written.find { |event| event.type == "task.released" }
-    assert_equal({ "reason" => "seat_removed", "wait_cause" => nil }, released.payload)
+    assert_equal({ "reason" => "seat_removed", "wait_cause" => nil, "tag_revisions" => [] }, released.payload)
     assert_equal [ [ task.id, released.id, nil ] ],
       calls.map { |call| [ call.arguments.last.id, call.keywords[:cause].id, call.keywords[:wait_cause] ] },
       "no other builder exists, so the cause is not credential_limit (HE-35)"

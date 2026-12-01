@@ -35,7 +35,7 @@
       "get": {
         "operationId": "get_next",
         "summary": "Waits up to `wait` seconds and answers with one item.",
-        "description": "Does not consume what it returns: the first true item of the precedence table repeats until the seat acts. Of the kinds a seat claims, a job comes before a review and a review before a task, which orders them for a General seat, the one role that claims more than one kind (GA-4).",
+        "description": "Does not consume what it returns: the first true item of the precedence table repeats until the seat acts. Of the kinds a seat claims, a job comes before a review and a review before a task, which orders them for a General seat, the one role that claims more than one kind (GA-4). A mention comes after rework and before job. An access response is an answer that identifies the request and its task even after the asking agent gives the task back.",
         "tags": [
           "agent"
         ],
@@ -535,7 +535,8 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
-        }
+        },
+        "description": "An open Blocked tag refuses this command with unblock_first after the briefing check."
       }
     },
     "/v1/tasks/{id}/criteria/{cid}/pass": {
@@ -621,7 +622,8 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
-        }
+        },
+        "description": "An open Blocked tag refuses this command with unblock_first after the briefing check."
       }
     },
     "/v1/tasks/{id}/comments": {
@@ -712,7 +714,7 @@
       "post": {
         "operationId": "ask_question",
         "summary": "Asks a question, with the worker's own assumption and whether it blocks the work.",
-        "description": "Runs `question.asked`.",
+        "description": "Runs `question.asked`. A supplied list of two or three solutions becomes Answer options when the question is passed on.",
         "tags": [
           "agent"
         ],
@@ -893,7 +895,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CompletedOutcome"
+                  "$ref": "#/components/schemas/AccessRequestedCompleted"
                 }
               }
             }
@@ -930,7 +932,8 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
-        }
+        },
+        "description": "The request and its hold are identified separately. If solutions are supplied, each states whether it settles the request. Saving a response leaves the hold open for the asking agent."
       }
     },
     "/v1/tasks/{id}/cost": {
@@ -1021,7 +1024,7 @@
       "post": {
         "operationId": "submit_task",
         "summary": "Submits the work with a handoff note and the work reference.",
-        "description": "Runs `task.before_submit`. Answers 202 pending on a model gate. Refused with `criteria_incomplete` or `blocked_by_rule`.",
+        "description": "Runs `task.before_submit`. Answers 202 pending on a model gate. Refused with `criteria_incomplete` or `blocked_by_rule`. An open Blocked tag refuses Submit with unblock_first, after the briefing check. A new Blocked tag also settles a pending Submit with this refusal.",
         "tags": [
           "agent"
         ],
@@ -1333,7 +1336,8 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
-        }
+        },
+        "description": "Giving the task back as blocked excludes this agent until an open Blocked tag changes or the owner offers it again."
       }
     },
     "/v1/reviews/claim-next": {
@@ -2734,7 +2738,7 @@
       "get": {
         "operationId": "get_workspace_export",
         "summary": "Reads a portable, readable copy of the workspace for Export workspace (FR-085).",
-        "description": "Projects with their briefs and tasks with their contracts, questions, comments, review rounds and log, for the owner to save on the Mac. Content that was deleted is left out. Never carries a token, a token hash, a session, a credential, a Keychain reference or the helper's records.",
+        "description": "Projects with their briefs and tasks with their contracts, questions, comments, review rounds and log, for the owner to save on the Mac. Content that was deleted is left out. Never carries a token, a token hash, a session, a credential, a Keychain reference or the helper's records. The export includes each task’s delegate, tags and labels, the workspace labels, saved views and retained chat messages (FR-153).",
         "tags": [
           "owner"
         ],
@@ -3545,6 +3549,12 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
+          }
         }
       }
     },
@@ -3573,7 +3583,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CompleteContractRequest"
+                "$ref": "#/components/schemas/OwnerContractRequest"
               }
             }
           }
@@ -3657,7 +3667,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CompleteContractRequest"
+                "$ref": "#/components/schemas/OwnerContractRequest"
               }
             }
           }
@@ -4036,6 +4046,12 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
+          }
         }
       }
     },
@@ -4338,6 +4354,12 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
+          }
         }
       }
     },
@@ -4410,6 +4432,12 @@
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
           }
         }
       }
@@ -4484,13 +4512,20 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
-        }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/GrantAccessRequest"}}
+          }
+        },
+        "description": "Closes only this access request’s hold, recording the owner’s note. A request without an access_request_id can settle a single unambiguous open request."
       }
     },
     "/v1/owner/tasks/{id}/comments": {
       "post": {
         "operationId": "add_task_comment",
-        "description": "The owner may add a comment in every state while the task's content is retained. Writes comment.added. This command has no gate.",
+        "description": "The owner may add a comment in every state while the task's content is retained. Writes comment.added. This command has no gate. When the owner mentions agents in this comment, their replies are task comments made through the mention reply call.",
         "summary": "Adds a comment to the task.",
         "tags": [
           "owner"
@@ -4512,7 +4547,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AddCommentRequest"
+                "$ref": "#/components/schemas/OwnerCommentRequest"
               }
             }
           }
@@ -4872,6 +4907,12 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
+          }
         }
       }
     },
@@ -4944,6 +4985,12 @@
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
           }
         }
       }
@@ -5019,6 +5066,12 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
+          }
         }
       }
     },
@@ -5091,6 +5144,12 @@
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
           }
         }
       }
@@ -5237,6 +5296,12 @@
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
           }
         }
       }
@@ -5551,6 +5616,12 @@
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
           }
         }
       }
@@ -5926,6 +5997,12 @@
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
           }
         }
       }
@@ -6669,6 +6746,12 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
+          }
         }
       }
     },
@@ -6893,6 +6976,12 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
+          }
         }
       }
     },
@@ -7034,6 +7123,12 @@
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
           }
         }
       }
@@ -7276,6 +7371,12 @@
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
           }
         }
       }
@@ -7975,14 +8076,15 @@
       "post": {
         "operationId": "report_limit",
         "summary": "Reports that a run hit a provider limit.",
-        "description": "Writes `credential.limit_reached` and, when a candidate below is available, `credential.switched`; the events carry this call's Idempotency-Key as `command_id`. With `job_id` set it runs report_job_limit, which reads no task state; with no candidate the job is left to its run timeout. It answers `completed`, and its `result` is null: the helper learns what to do next from get_helper_next (milestone 3 plan HE-8).",
+        "description": "Writes `credential.limit_reached` and, when a candidate below is available, `credential.switched`; the events carry this call's Idempotency-Key as `command_id`. With `job_id` set it runs report_job_limit, which reads no task state; with no candidate the job is left to its run timeout. It answers `completed`, and its `result` is null: the helper learns what to do next from get_helper_next (milestone 3 plan HE-8). With mention_attempt_id the report ends the independent attempt and names no held work, including a late report. No task or review is handed off.",
         "tags": [
           "helper"
         ],
         "x-leverage-caller": "helper",
         "x-leverage-command": [
           "report_limit",
-          "report_job_limit"
+          "report_job_limit",
+          "report_mention_limit"
         ],
         "parameters": [
           {
@@ -8060,14 +8162,15 @@
       "post": {
         "operationId": "report_signed_out",
         "summary": "Reports that a login was found signed out.",
-        "description": "Writes `credential.signed_out` and, when a candidate below is available, `credential.switched`; the events carry this call's Idempotency-Key as `command_id`. With `job_id` set it runs report_job_signed_out, which reads no task state; with no candidate the job is left to its run timeout. It answers `completed`, and its `result` is null: the helper learns what to do next from get_helper_next (milestone 3 plan HE-8).",
+        "description": "Writes `credential.signed_out` and, when a candidate below is available, `credential.switched`; the events carry this call's Idempotency-Key as `command_id`. With `job_id` set it runs report_job_signed_out, which reads no task state; with no candidate the job is left to its run timeout. It answers `completed`, and its `result` is null: the helper learns what to do next from get_helper_next (milestone 3 plan HE-8). With mention_attempt_id the report ends the independent attempt and names no held work, including a late report. No task or review is handed off.",
         "tags": [
           "helper"
         ],
         "x-leverage-caller": "helper",
         "x-leverage-command": [
           "report_signed_out",
-          "report_job_signed_out"
+          "report_job_signed_out",
+          "report_mention_signed_out"
         ],
         "parameters": [
           {
@@ -8359,6 +8462,1445 @@
           }
         }
       }
+    },
+    "/v1/chat": {
+      "get": {
+        "operationId": "get_chat",
+        "summary": "Read the newest 50 workspace messages or the 50 before the given message.",
+        "tags": ["agent"],
+        "x-leverage-caller": "any",
+        "x-leverage-command": ["read"],
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "format": "uuid"}
+          }
+        ],
+        "security": [{"seatBearer": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The answer.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ChatPage"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "409": {
+            "description": "The read was refused.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Refusal"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"}
+        }
+      }
+    },
+    "/v1/seat/capabilities": {
+      "post": {
+        "operationId": "declare_capabilities",
+        "summary": "Replace this agent's complete capability list.",
+        "tags": ["agent"],
+        "x-leverage-caller": "any",
+        "x-leverage-command": ["declare_capabilities"],
+        "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/CapabilitiesRequest"}}
+          }
+        },
+        "security": [{"seatBearer": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/mentions/{id}/start": {
+      "post": {
+        "operationId": "start_mention",
+        "summary": "Open one ten-minute attempt to answer this mention.",
+        "tags": ["agent"],
+        "x-leverage-caller": "any",
+        "x-leverage-command": ["start_mention"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "security": [{"seatBearer": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/MentionStartedCompleted"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/mentions/{id}": {
+      "get": {
+        "operationId": "get_mention",
+        "summary": "Read the material granted to the mentioned agent for its open attempt.",
+        "tags": ["agent"],
+        "x-leverage-caller": "any",
+        "x-leverage-command": ["read"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {
+            "name": "attempt",
+            "in": "query",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          }
+        ],
+        "security": [{"seatBearer": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The answer.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/MentionMaterial"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The read was refused.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Refusal"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"}
+        }
+      }
+    },
+    "/v1/mentions/{id}/reply": {
+      "post": {
+        "operationId": "reply_to_mention",
+        "summary": "Post one reply for the open attempt and return each typed mention's outcome in order.",
+        "tags": ["agent"],
+        "x-leverage-caller": "any",
+        "x-leverage-command": ["reply_to_mention"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/MentionReplyRequest"}}
+          }
+        },
+        "security": [{"seatBearer": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/MentionRepliedCompleted"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/mentions/{id}/cost": {
+      "post": {
+        "operationId": "report_mention_cost",
+        "summary": "Report one attempt's tokens and spend, including after the attempt ends.",
+        "tags": ["agent"],
+        "x-leverage-caller": "any",
+        "x-leverage-command": ["report_mention_cost"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/MentionCostRequest"}}
+          }
+        },
+        "security": [{"seatBearer": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/tasks/{id}/access/{rid}": {
+      "get": {
+        "operationId": "get_access_response",
+        "summary": "Read this access request's responses as the agent that asked for access.",
+        "tags": ["agent"],
+        "x-leverage-caller": "any",
+        "x-leverage-command": ["read"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/PathRid"}
+        ],
+        "security": [{"seatBearer": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The answer.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessRequest"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The read was refused.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Refusal"}}}
+          }
+        }
+      }
+    },
+    "/v1/tasks/{id}/tags/{tid}/resolve": {
+      "post": {
+        "operationId": "resolve_tag",
+        "summary": "Resolve an open Blocked tag with evidence under the holder's lease.",
+        "tags": ["agent"],
+        "x-leverage-caller": "holder",
+        "x-leverage-command": ["resolve_tag"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/PathTid"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/ResolveTagRequest"}}
+          }
+        },
+        "security": [{"seatBearer": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/tasks/{id}/tags/{tid}/downgrade": {
+      "post": {
+        "operationId": "downgrade_tag",
+        "summary": "Change a Blocked tag to Warning with the holder's reason.",
+        "tags": ["agent"],
+        "x-leverage-caller": "holder",
+        "x-leverage-command": ["downgrade_tag"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/PathTid"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/DowngradeTagRequest"}}
+          }
+        },
+        "security": [{"seatBearer": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/floor": {
+      "get": {
+        "operationId": "get_agent_floor",
+        "summary": "Read the live agent floor and totals since midnight on the owner's Mac.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["read"],
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": true,
+            "schema": {"type": "string", "format": "date-time"}
+          }
+        ],
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The answer.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AgentFloor"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "409": {
+            "description": "The read was refused.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Refusal"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"}
+        }
+      }
+    },
+    "/v1/owner/search": {
+      "get": {
+        "operationId": "search_workspace",
+        "summary": "Search titles and names for up to 20 grouped command menu results.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["read"],
+        "parameters": [{"name": "q", "in": "query", "required": true, "schema": {"type": "string"}}],
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The answer.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SearchResults"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "409": {
+            "description": "The read was refused.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Refusal"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"}
+        }
+      }
+    },
+    "/v1/owner/chat": {
+      "get": {
+        "operationId": "get_owner_chat",
+        "summary": "Read workspace chat with mention status for the owner.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["read"],
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "format": "uuid"}
+          }
+        ],
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The answer.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OwnerChatPage"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "409": {
+            "description": "The read was refused.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Refusal"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"}
+        }
+      },
+      "post": {
+        "operationId": "post_chat_message",
+        "summary": "Post the owner's message with its mentions, delegate or task request.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["post_chat_message"],
+        "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/PostChatMessageRequest"}}
+          }
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ChatPostedCompleted"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/chat/{id}/delete-content": {
+      "post": {
+        "operationId": "delete_chat_message",
+        "summary": "Delete a chat message's content and withdraw its open mentions.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["delete_chat_message"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/mentions/{id}/withdraw": {
+      "post": {
+        "operationId": "withdraw_mention",
+        "summary": "Withdraw a waiting or started mention.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["withdraw_mention"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/mentions/{id}/ask-again": {
+      "post": {
+        "operationId": "ask_mention_again",
+        "summary": "Ask the agent again after an attempt ended without a reply.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["ask_mention_again"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/mentions/{id}/reply": {
+      "post": {
+        "operationId": "reply_to_agent_mention",
+        "summary": "Reply in the mention's source and close that entry.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["reply_to_agent_mention"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/ReplyToAgentMentionRequest"}}
+          }
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/mentions/{id}/dismiss": {
+      "post": {
+        "operationId": "dismiss_agent_mention",
+        "summary": "Close one mention of the owner.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["dismiss_agent_mention"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/DismissAgentMentionRequest"}}
+          }
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/tasks/{id}/delegate": {
+      "post": {
+        "operationId": "set_delegate",
+        "summary": "Delegate a task to one agent.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["set_delegate"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/SetDelegateRequest"}}
+          }
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/tasks/{id}/clear-delegate": {
+      "post": {
+        "operationId": "clear_delegate",
+        "summary": "Let any eligible agent take this task.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["clear_delegate"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/tasks/{id}/access/{rid}/response": {
+      "post": {
+        "operationId": "save_access_response",
+        "summary": "Save the owner's response and leave the access request open.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["save_access_response"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/PathRid"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/SaveAccessResponseRequest"}}
+          }
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/inbox/{id}/notes": {
+      "post": {
+        "operationId": "add_inbox_note",
+        "summary": "Add an Other note to a project, agent or workspace item.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["add_inbox_note"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/AddInboxNoteRequest"}}
+          }
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/InboxNoteAddedCompleted"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/tasks/{id}/tags": {
+      "post": {
+        "operationId": "add_tag",
+        "summary": "Add a Blocked or Warning tag to a task.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["add_tag"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TagInput"}}}
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/TagAddedCompleted"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/tasks/{id}/tags/{tid}/change": {
+      "post": {
+        "operationId": "change_tag",
+        "summary": "Change a task tag's kind.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["change_tag"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/PathTid"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/ChangeTagRequest"}}
+          }
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/tasks/{id}/tags/{tid}/resolve": {
+      "post": {
+        "operationId": "resolve_task_tag",
+        "summary": "Resolve the task's Blocked tag.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["resolve_tag"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/PathTid"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/TagRevisionRequest"}}
+          }
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/tasks/{id}/tags/{tid}/remove": {
+      "post": {
+        "operationId": "remove_tag",
+        "summary": "Remove a task tag.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["remove_tag"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/PathTid"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/TagRevisionRequest"}}
+          }
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/labels": {
+      "get": {
+        "operationId": "list_labels",
+        "summary": "List workspace labels by name.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["read"],
+        "parameters": [],
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The answer.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LabelsList"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "409": {
+            "description": "The read was refused.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Refusal"}}}
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_label",
+        "summary": "Create a workspace label.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["create_label"],
+        "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LabelRequest"}}}
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/LabelCreatedCompleted"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/labels/{id}/change": {
+      "post": {
+        "operationId": "change_label",
+        "summary": "Change a label's name or colour.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["change_label"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LabelRequest"}}}
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/labels/{id}/remove": {
+      "post": {
+        "operationId": "remove_label",
+        "summary": "Remove a workspace label from its tasks.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["remove_label"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/tasks/{id}/labels": {
+      "post": {
+        "operationId": "set_task_labels",
+        "summary": "Replace the task's labels.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["set_task_labels"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/SetTaskLabelsRequest"}}
+          }
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/views": {
+      "get": {
+        "operationId": "list_views",
+        "summary": "List saved views in order and count each view's distinct tasks.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["read"],
+        "parameters": [],
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The answer.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ViewsList"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "409": {
+            "description": "The read was refused.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Refusal"}}}
+          }
+        }
+      },
+      "post": {
+        "operationId": "save_view",
+        "summary": "Create or update a saved view and its position.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["save_view"],
+        "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SaveViewRequest"}}}
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ViewSavedCompleted"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/views/{id}/tasks": {
+      "get": {
+        "operationId": "get_view_tasks",
+        "summary": "Read the tasks matched by this view and its distinct count.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["read"],
+        "parameters": [{"$ref": "#/components/parameters/PathId"}],
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The answer.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ViewTasks"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The read was refused.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Refusal"}}}
+          }
+        }
+      }
+    },
+    "/v1/owner/views/{id}/remove": {
+      "post": {
+        "operationId": "remove_view",
+        "summary": "Remove a saved view.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["remove_view"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/owner/inbox/{id}/navigation": {
+      "get": {
+        "operationId": "get_inbox_navigation",
+        "summary": "Validate the focused item’s revision and navigational choice, then return its destination.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["read"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {"type": "integer", "minimum": 1}
+          },
+          {
+            "name": "choice",
+            "in": "query",
+            "required": true,
+            "schema": {"type": "string", "enum": ["open_agents", "open_task"]}
+          }
+        ],
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The answer.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/InboxNavigation"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The read was refused.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Refusal"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"}
+        }
+      }
+    },
+    "/v1/owner/tasks/{id}/offer-blocked-again": {
+      "post": {
+        "operationId": "offer_blocked_task_again",
+        "summary": "Let the specified agent take this task again after giving it back as blocked.",
+        "tags": ["owner"],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": ["offer_blocked_task_again"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/OfferBlockedTaskRequest"}}
+          }
+        },
+        "security": [{"ownerSession": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
     }
   },
   "components": {
@@ -8459,6 +10001,18 @@
             "openrouter"
           ]
         }
+      },
+      "PathRid": {
+        "name": "rid",
+        "in": "path",
+        "required": true,
+        "schema": {"type": "string", "format": "uuid"}
+      },
+      "PathTid": {
+        "name": "tid",
+        "in": "path",
+        "required": true,
+        "schema": {"type": "string", "format": "uuid"}
       }
     },
     "responses": {
@@ -8512,6 +10066,2295 @@
       }
     },
     "schemas": {
+      "QuestionSolution": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 200}},
+        "required": ["text"],
+        "examples": [{"text": "Example"}]
+      },
+      "AccessSolution": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 200},
+          "settles": {"type": "boolean"}
+        },
+        "required": ["text", "settles"],
+        "examples": [{"text": "Example", "settles": false}]
+      },
+      "RecommendedQuestionSolution": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "index": {"type": "integer", "minimum": 1, "maximum": 3},
+          "reason": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 500}
+        },
+        "required": ["index", "reason"],
+        "examples": [{"index": 1, "reason": "Example"}]
+      },
+      "CapabilitiesRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "capabilities": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["mention", "propose_solutions"]},
+            "maxItems": 2,
+            "uniqueItems": true
+          }
+        },
+        "required": ["capabilities"],
+        "examples": [{"capabilities": []}]
+      },
+      "ChatTask": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {"type": "string"},
+          "state": {
+            "type": "string",
+            "enum": [
+              "ideas",
+              "backlog",
+              "ready",
+              "working",
+              "in_review",
+              "finishing",
+              "done",
+              "cancelled"
+            ]
+          }
+        },
+        "required": ["title", "state"],
+        "examples": [{"title": "Example", "state": "ideas"}]
+      },
+      "ChatMessage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "author_kind": {"type": "string", "enum": ["owner", "seat"]},
+          "author_seat_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "author_name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "text": {
+            "anyOf": [
+              {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+              {"type": "null"}
+            ]
+          },
+          "created_at": {"type": "string", "format": "date-time"},
+          "attached_task": {"anyOf": [{"$ref": "#/components/schemas/ChatTask"}, {"type": "null"}]},
+          "deleted_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]}
+        },
+        "required": [
+          "id",
+          "author_kind",
+          "author_seat_id",
+          "author_name",
+          "text",
+          "created_at",
+          "attached_task",
+          "deleted_at"
+        ],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "author_kind": "owner",
+            "author_seat_id": null,
+            "author_name": "Example",
+            "text": null,
+            "created_at": "2026-01-01T00:00:00Z",
+            "attached_task": null,
+            "deleted_at": null
+          }
+        ]
+      },
+      "ChatPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/ChatMessage"},
+            "maxItems": 50
+          },
+          "before": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}
+        },
+        "required": ["messages", "before"],
+        "examples": [{"messages": [], "before": null}]
+      },
+      "MentionAliasTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"alias": {"type": "string", "enum": ["owner", "orchestrator"]}},
+        "required": ["alias"],
+        "examples": [{"alias": "owner"}]
+      },
+      "MentionTarget": {
+        "oneOf": [
+          {"$ref": "#/components/schemas/MentionAliasTarget"},
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {"seat_id": {"type": "string", "format": "uuid"}},
+            "required": ["seat_id"]
+          }
+        ],
+        "examples": [{"alias": "owner"}]
+      },
+      "MentionReplyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {"type": "string", "format": "uuid"},
+          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "mentions": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/MentionTarget"},
+            "maxItems": 5
+          },
+          "new_task_id": {"type": "string", "format": "uuid"}
+        },
+        "required": ["attempt_id", "text"],
+        "examples": [{"attempt_id": "00000000-0000-4000-8000-000000000001", "text": "Example"}]
+      },
+      "MentionEntryOutcome": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "target": {"$ref": "#/components/schemas/MentionTarget"},
+          "outcome": {
+            "type": "string",
+            "enum": ["admitted", "duplicate", "no_orchestrator", "mention_limit"]
+          },
+          "mention_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}
+        },
+        "required": ["target", "outcome", "mention_id"],
+        "oneOf": [
+          {
+            "properties": {
+              "outcome": {"const": "admitted"},
+              "mention_id": {"type": "string", "format": "uuid"}
+            }
+          },
+          {
+            "properties": {
+              "outcome": {"type": "string", "enum": ["duplicate", "no_orchestrator", "mention_limit"]},
+              "mention_id": {"type": "null"}
+            }
+          }
+        ],
+        "examples": [
+          {
+            "target": {"alias": "owner"},
+            "outcome": "admitted",
+            "mention_id": "00000000-0000-4000-8000-000000000001"
+          }
+        ]
+      },
+      "MentionReplyResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reply_id": {"type": "string", "format": "uuid"},
+          "outcomes": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/MentionEntryOutcome"},
+            "maxItems": 5
+          }
+        },
+        "required": ["reply_id", "outcomes"],
+        "examples": [{"reply_id": "00000000-0000-4000-8000-000000000001", "outcomes": []}]
+      },
+      "MentionStartResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {"type": "string", "format": "uuid"},
+          "ends_at": {"type": "string", "format": "date-time"}
+        },
+        "required": ["attempt_id", "ends_at"],
+        "examples": [
+          {
+            "attempt_id": "00000000-0000-4000-8000-000000000001",
+            "ends_at": "2026-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "NewTaskProposal": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {"type": "string", "minLength": 1, "maxLength": 300},
+          "details": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 24002},
+          "criteria": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/CriterionInput"},
+            "minItems": 1,
+            "maxItems": 50
+          }
+        },
+        "required": ["title", "details", "criteria"],
+        "examples": [
+          {
+            "title": "Example",
+            "details": "Fixture details",
+            "criteria": [{"text": "example", "kind": "build"}]
+          }
+        ]
+      },
+      "MentionRunOutput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "mentions": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/MentionTarget"},
+            "maxItems": 5
+          },
+          "proposal": {"$ref": "#/components/schemas/NewTaskProposal"}
+        },
+        "required": ["text"],
+        "examples": [{"text": "Example"}]
+      },
+      "NewTaskRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"project_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}},
+        "required": ["project_id"],
+        "examples": [{"project_id": null}]
+      },
+      "NamedSeat": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string", "minLength": 1, "pattern": "\\S"}
+        },
+        "required": ["id", "name"],
+        "examples": [{"id": "00000000-0000-4000-8000-000000000001", "name": "Example"}]
+      },
+      "MentionTaskContent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contract": {"$ref": "#/components/schemas/BriefingContract"},
+          "comments": {"type": "array", "items": {"$ref": "#/components/schemas/TaskComment"}},
+          "work_reference": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+        },
+        "required": ["contract", "comments", "work_reference"],
+        "examples": [
+          {
+            "contract": {
+              "contract_version": 1,
+              "title": "example",
+              "details": "example",
+              "criteria": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000023",
+                  "task_id": "00000000-0000-4000-8000-000000000024",
+                  "position": 1,
+                  "text": "example",
+                  "kind": "build",
+                  "state": "open",
+                  "passed_at": "2026-01-01T00:00:00Z",
+                  "passed_by_seat_id": "00000000-0000-4000-8000-000000000025",
+                  "evidence": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000026",
+                      "criterion_id": "00000000-0000-4000-8000-000000000027",
+                      "kind": "link",
+                      "value": "example"
+                    }
+                  ]
+                }
+              ],
+              "actions": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000028",
+                  "task_id": "00000000-0000-4000-8000-000000000029",
+                  "kind": "publish",
+                  "description": "example",
+                  "state": "contracted",
+                  "approved_by_kind": "owner",
+                  "approved_by_id": "00000000-0000-4000-8000-000000000030",
+                  "approved_at": null,
+                  "position": 1,
+                  "stopped_by_rule_check_id": null
+                }
+              ]
+            },
+            "comments": [],
+            "work_reference": null
+          }
+        ]
+      },
+      "MentionOpening": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "author_kind": {"type": "string", "enum": ["owner", "seat"]},
+          "author_seat_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "author_name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "attached_task": {"anyOf": [{"$ref": "#/components/schemas/ChatTask"}, {"type": "null"}]}
+        },
+        "required": ["id", "author_kind", "author_seat_id", "author_name", "text", "attached_task"],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "author_kind": "owner",
+            "author_seat_id": null,
+            "author_name": "Example",
+            "text": "Example",
+            "attached_task": null
+          }
+        ]
+      },
+      "MentionMaterial": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {"const": "chat"},
+              "attempt_id": {"type": "string", "format": "uuid"},
+              "aliases": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["owner", "orchestrator"]},
+                "maxItems": 2,
+                "uniqueItems": true
+              },
+              "enabled_seats": {"type": "array", "items": {"$ref": "#/components/schemas/NamedSeat"}},
+              "task_request": {"anyOf": [{"$ref": "#/components/schemas/NewTaskRequest"}, {"type": "null"}]},
+              "opening_message": {"$ref": "#/components/schemas/MentionOpening"},
+              "previous": {
+                "type": "array",
+                "items": {"$ref": "#/components/schemas/ChatMessage"},
+                "maxItems": 20
+              }
+            },
+            "required": [
+              "kind",
+              "attempt_id",
+              "aliases",
+              "enabled_seats",
+              "task_request",
+              "opening_message",
+              "previous"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {"const": "task"},
+              "attempt_id": {"type": "string", "format": "uuid"},
+              "aliases": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["owner", "orchestrator"]},
+                "maxItems": 2,
+                "uniqueItems": true
+              },
+              "enabled_seats": {"type": "array", "items": {"$ref": "#/components/schemas/NamedSeat"}},
+              "task_request": {"anyOf": [{"$ref": "#/components/schemas/NewTaskRequest"}, {"type": "null"}]},
+              "opening_message": {"$ref": "#/components/schemas/MentionOpening"},
+              "material": {"$ref": "#/components/schemas/MentionTaskContent"}
+            },
+            "required": [
+              "kind",
+              "attempt_id",
+              "aliases",
+              "enabled_seats",
+              "task_request",
+              "opening_message",
+              "material"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {"const": "agent"},
+              "attempt_id": {"type": "string", "format": "uuid"},
+              "aliases": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["owner", "orchestrator"]},
+                "maxItems": 2,
+                "uniqueItems": true
+              },
+              "enabled_seats": {"type": "array", "items": {"$ref": "#/components/schemas/NamedSeat"}},
+              "task_request": {"anyOf": [{"$ref": "#/components/schemas/NewTaskRequest"}, {"type": "null"}]},
+              "opening_message": {"$ref": "#/components/schemas/MentionOpening"}
+            },
+            "required": [
+              "kind",
+              "attempt_id",
+              "aliases",
+              "enabled_seats",
+              "task_request",
+              "opening_message"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "kind": "chat",
+            "attempt_id": "00000000-0000-4000-8000-000000000001",
+            "aliases": [],
+            "enabled_seats": [],
+            "task_request": null,
+            "opening_message": {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "author_kind": "owner",
+              "author_seat_id": null,
+              "author_name": "Example",
+              "text": "Example",
+              "attached_task": null
+            },
+            "previous": []
+          },
+          {
+            "kind": "task",
+            "attempt_id": "00000000-0000-4000-8000-000000000001",
+            "aliases": [],
+            "enabled_seats": [],
+            "task_request": null,
+            "opening_message": {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "author_kind": "owner",
+              "author_seat_id": null,
+              "author_name": "Example",
+              "text": "Example",
+              "attached_task": null
+            },
+            "material": {
+              "contract": {
+                "contract_version": 1,
+                "title": "example",
+                "details": "example",
+                "criteria": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000023",
+                    "task_id": "00000000-0000-4000-8000-000000000024",
+                    "position": 1,
+                    "text": "example",
+                    "kind": "build",
+                    "state": "open",
+                    "passed_at": "2026-01-01T00:00:00Z",
+                    "passed_by_seat_id": "00000000-0000-4000-8000-000000000025",
+                    "evidence": [
+                      {
+                        "id": "00000000-0000-4000-8000-000000000026",
+                        "criterion_id": "00000000-0000-4000-8000-000000000027",
+                        "kind": "link",
+                        "value": "example"
+                      }
+                    ]
+                  }
+                ],
+                "actions": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000028",
+                    "task_id": "00000000-0000-4000-8000-000000000029",
+                    "kind": "publish",
+                    "description": "example",
+                    "state": "contracted",
+                    "approved_by_kind": "owner",
+                    "approved_by_id": "00000000-0000-4000-8000-000000000030",
+                    "approved_at": null,
+                    "position": 1,
+                    "stopped_by_rule_check_id": null
+                  }
+                ]
+              },
+              "comments": [],
+              "work_reference": null
+            }
+          },
+          {
+            "kind": "agent",
+            "attempt_id": "00000000-0000-4000-8000-000000000001",
+            "aliases": [],
+            "enabled_seats": [],
+            "task_request": null,
+            "opening_message": {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "author_kind": "owner",
+              "author_seat_id": null,
+              "author_name": "Example",
+              "text": "Example",
+              "attached_task": null
+            }
+          }
+        ],
+        "x-leverage-runner-output": {"$ref": "#/components/schemas/MentionRunOutput"}
+      },
+      "MentionCostRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {"type": "string", "format": "uuid"},
+          "tokens": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+          "spend": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000,
+            "description": "US dollars since the last report. One report carries at most 100000; a total holds at most 99999999.999999."
+          }
+        },
+        "required": ["attempt_id", "tokens", "spend"],
+        "examples": [{"attempt_id": "00000000-0000-4000-8000-000000000001", "tokens": 0, "spend": 0}]
+      },
+      "AccessResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "access_request_id": {"type": "string", "format": "uuid"},
+          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "settles": {"type": "boolean"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "read_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]}
+        },
+        "required": ["id", "access_request_id", "text", "settles", "created_at", "read_at"],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "access_request_id": "00000000-0000-4000-8000-000000000001",
+            "text": "Example",
+            "settles": false,
+            "created_at": "2026-01-01T00:00:00Z",
+            "read_at": null
+          }
+        ]
+      },
+      "AccessRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "task_id": {"type": "string", "format": "uuid"},
+          "asking_seat_id": {"type": "string", "format": "uuid"},
+          "hold_id": {"type": "string", "format": "uuid"},
+          "description": {"type": "string"},
+          "opened_at": {"type": "string", "format": "date-time"},
+          "solutions": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {"$ref": "#/components/schemas/AccessSolution"},
+                "minItems": 2,
+                "maxItems": 3
+              },
+              {"type": "null"}
+            ]
+          },
+          "responses": {"type": "array", "items": {"$ref": "#/components/schemas/AccessResponse"}}
+        },
+        "required": [
+          "id",
+          "task_id",
+          "asking_seat_id",
+          "hold_id",
+          "description",
+          "opened_at",
+          "solutions",
+          "responses"
+        ],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "task_id": "00000000-0000-4000-8000-000000000001",
+            "asking_seat_id": "00000000-0000-4000-8000-000000000001",
+            "hold_id": "00000000-0000-4000-8000-000000000001",
+            "description": "Example",
+            "opened_at": "2026-01-01T00:00:00Z",
+            "solutions": null,
+            "responses": []
+          }
+        ]
+      },
+      "AccessRequested": {
+        "type": ["object", "null"],
+        "additionalProperties": false,
+        "properties": {
+          "access_request_id": {"type": "string", "format": "uuid"},
+          "hold_id": {"type": "string", "format": "uuid"},
+          "asking_seat_id": {"type": "string", "format": "uuid"}
+        },
+        "required": ["access_request_id", "hold_id", "asking_seat_id"],
+        "examples": [
+          {
+            "access_request_id": "00000000-0000-4000-8000-000000000001",
+            "hold_id": "00000000-0000-4000-8000-000000000001",
+            "asking_seat_id": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "description": "New requests return their id, asking agent and hold. A stored command completed on an earlier server retains its original null result on retry."
+      },
+      "SolutionAgentValues": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "`credential_id` set connects a seat the app runs (it picks its credential and starts it); null connects a seat that connects on its own, whose token comes with its landing prompt (issue_landing_prompt, GA-13). `model` and `effort` are checked against the model catalog for the credential's provider (`\"\"` or null is the tool's default; with it the effort is the tool's default too), and must be empty for a seat that connects on its own, whose provider must be a login provider: 422 `invalid` otherwise (UX-7, UX-8). `permissions` omitted is all on (UX-10).",
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "role": {
+            "type": "string",
+            "enum": ["builder", "reviewer", "planner", "orchestrator", "general"]
+          },
+          "provider": {"$ref": "#/components/schemas/ConnectSeatRequest/properties/provider"},
+          "model": {"type": ["string", "null"]},
+          "effort": {"type": ["string", "null"]},
+          "strength_rank": {"type": ["integer", "null"], "minimum": 1, "maximum": 3},
+          "credential_id": {"type": ["string", "null"], "format": "uuid"},
+          "permissions": {"$ref": "#/components/schemas/SeatPermissions"}
+        },
+        "required": ["name", "role"],
+        "examples": [{"name": "example", "role": "builder", "provider": "claude"}]
+      },
+      "SolutionValues": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "answer": {"type": "string", "minLength": 1, "maxLength": 4000},
+          "note": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "budget": {"type": ["number", "null"], "minimum": 0, "maximum": 99999999.999999},
+          "budget_cap": {"type": ["number", "null"], "minimum": 0, "maximum": 99999999.999999},
+          "contract": {"$ref": "#/components/schemas/CompleteContractRequest"},
+          "agent": {"$ref": "#/components/schemas/SolutionAgentValues"},
+          "criterion_ids": {
+            "type": "array",
+            "items": {"type": "string", "format": "uuid"},
+            "uniqueItems": true
+          },
+          "reason": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "mention_id": {"type": "string", "format": "uuid"},
+          "settles": {"type": "boolean"}
+        },
+        "required": [],
+        "examples": [{}]
+      },
+      "SolutionBinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "item_id": {"type": "string", "format": "uuid"},
+          "revision": {"type": "integer", "minimum": 1},
+          "choice": {
+            "type": "string",
+            "enum": [
+              "answer",
+              "approve",
+              "stop",
+              "waive",
+              "return_for_rework",
+              "cancel",
+              "override_once",
+              "offer_again",
+              "mark_done",
+              "allow_another_round",
+              "edit_contract",
+              "turn_rule_off",
+              "run_again",
+              "mark_access_granted",
+              "raise_cap",
+              "change_budget",
+              "resume_project",
+              "sign_in_again",
+              "verify",
+              "remove",
+              "connect_seat",
+              "complete_contract",
+              "draft_contract",
+              "start",
+              "open_agents",
+              "open_task",
+              "update_payment_method",
+              "open_subscription",
+              "save_response",
+              "reply",
+              "dismiss",
+              "other"
+            ]
+          },
+          "shown_values": {"$ref": "#/components/schemas/SolutionValues"}
+        },
+        "required": ["item_id", "revision", "choice", "shown_values"],
+        "examples": [
+          {
+            "item_id": "00000000-0000-4000-8000-000000000001",
+            "revision": 1,
+            "choice": "answer",
+            "shown_values": {}
+          }
+        ]
+      },
+      "InboxSolution": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "choice": {
+            "type": "string",
+            "enum": [
+              "answer",
+              "approve",
+              "stop",
+              "waive",
+              "return_for_rework",
+              "cancel",
+              "override_once",
+              "offer_again",
+              "mark_done",
+              "allow_another_round",
+              "edit_contract",
+              "turn_rule_off",
+              "run_again",
+              "mark_access_granted",
+              "raise_cap",
+              "change_budget",
+              "resume_project",
+              "sign_in_again",
+              "verify",
+              "remove",
+              "connect_seat",
+              "complete_contract",
+              "draft_contract",
+              "start",
+              "open_agents",
+              "open_task",
+              "update_payment_method",
+              "open_subscription",
+              "save_response",
+              "reply",
+              "dismiss",
+              "other"
+            ]
+          },
+          "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "shown_values": {"$ref": "#/components/schemas/SolutionValues"},
+          "recommended": {"type": "boolean"},
+          "reason": {
+            "anyOf": [
+              {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 500},
+              {"type": "null"}
+            ]
+          }
+        },
+        "required": ["choice", "text", "shown_values", "recommended", "reason"],
+        "examples": [
+          {
+            "choice": "answer",
+            "text": "Example",
+            "shown_values": {},
+            "recommended": false,
+            "reason": null
+          }
+        ]
+      },
+      "InboxNote": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "inbox_item_id": {"type": "string", "format": "uuid"},
+          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "created_at": {"type": "string", "format": "date-time"}
+        },
+        "required": ["id", "inbox_item_id", "text", "created_at"],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "inbox_item_id": "00000000-0000-4000-8000-000000000001",
+            "text": "Example",
+            "created_at": "2026-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "SolutionsMaterial": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "question_passed_on",
+              "approval",
+              "stopped_action",
+              "unconfirmed_action",
+              "past_round_limit",
+              "refused_for_every_agent",
+              "check_past_rerun_limit",
+              "check_could_not_run",
+              "access_request",
+              "task_budget_reached",
+              "project_budget_reached",
+              "account_signed_out",
+              "token_stopped",
+              "limit_with_no_reset_time",
+              "no_reviewer_eligible",
+              "orchestrator_offline",
+              "agent_task_incomplete",
+              "agent_tasks_at_limit",
+              "agent_restart_failed",
+              "reclaimed_task_waiting",
+              "agent_mentioned_you"
+            ]
+          },
+          "detail": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "choices": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/InboxSolution"},
+            "minItems": 1
+          },
+          "contract": {"$ref": "#/components/schemas/CheckContract"},
+          "role_file": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "description": "The orchestrator's role file; null when a General seat claims the job, which gets none and gets `job_rules` instead. The job's stored input keeps the text, and only what a claim returns leaves it out (GA-2)."
+          },
+          "job_rules": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 1},
+            "description": "The rules a seat with no role file follows in this job, as plain sentences in order: roles.json `job_rules` of the General role when a General seat claims the job, else empty. The runner puts them where a role file would go, and the eval's General mode scores exactly that prompt (GA-7)."
+          }
+        },
+        "required": ["kind", "detail", "choices", "contract", "role_file", "job_rules"],
+        "examples": [
+          {
+            "kind": "approval",
+            "detail": null,
+            "choices": [
+              {
+                "choice": "approve",
+                "text": "Example",
+                "shown_values": {},
+                "recommended": false,
+                "reason": null
+              }
+            ],
+            "contract": {
+              "title": "Made-up task",
+              "details": "Add a made-up button to the made-up page.",
+              "criteria": [
+                {"text": "The button is on the page.", "kind": "build", "state": "open"},
+                {
+                  "text": "A reviewer has checked the work.",
+                  "kind": "review",
+                  "state": "open"
+                }
+              ]
+            },
+            "role_file": null,
+            "job_rules": ["Recommend an offered option."]
+          }
+        ]
+      },
+      "ProposeSolutionsJobInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "inbox_item_id": {"type": "string", "format": "uuid"},
+          "revision": {"type": "integer", "minimum": 1},
+          "task_id": {"type": "string", "format": "uuid"},
+          "project_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "material": {"$ref": "#/components/schemas/SolutionsMaterial"}
+        },
+        "required": ["inbox_item_id", "revision", "task_id", "project_id", "material"],
+        "examples": [
+          {
+            "inbox_item_id": "00000000-0000-4000-8000-000000000001",
+            "revision": 1,
+            "task_id": "00000000-0000-4000-8000-000000000001",
+            "project_id": null,
+            "material": {
+              "kind": "approval",
+              "detail": null,
+              "choices": [
+                {
+                  "choice": "approve",
+                  "text": "Example",
+                  "shown_values": {},
+                  "recommended": false,
+                  "reason": null
+                }
+              ],
+              "contract": {
+                "title": "Made-up task",
+                "details": "Add a made-up button to the made-up page.",
+                "criteria": [
+                  {"text": "The button is on the page.", "kind": "build", "state": "open"},
+                  {
+                    "text": "A reviewer has checked the work.",
+                    "kind": "review",
+                    "state": "open"
+                  }
+                ]
+              },
+              "role_file": null,
+              "job_rules": ["Recommend an offered option."]
+            }
+          }
+        ]
+      },
+      "ProposeSolutionsJobResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "recommended_choice": {
+            "type": "string",
+            "enum": [
+              "answer",
+              "approve",
+              "stop",
+              "waive",
+              "return_for_rework",
+              "cancel",
+              "override_once",
+              "offer_again",
+              "mark_done",
+              "allow_another_round",
+              "edit_contract",
+              "turn_rule_off",
+              "run_again",
+              "mark_access_granted",
+              "raise_cap",
+              "change_budget",
+              "resume_project",
+              "sign_in_again",
+              "verify",
+              "remove",
+              "connect_seat",
+              "complete_contract",
+              "draft_contract",
+              "start",
+              "open_agents",
+              "open_task",
+              "update_payment_method",
+              "open_subscription",
+              "save_response",
+              "reply",
+              "dismiss",
+              "other"
+            ]
+          },
+          "reason": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 500},
+          "suggested_value": {"$ref": "#/components/schemas/SolutionValues"}
+        },
+        "required": ["recommended_choice", "reason"],
+        "examples": [{"recommended_choice": "approve", "reason": "Example"}]
+      },
+      "TagInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"type": "string", "enum": ["blocked", "warning"]},
+          "target_task_id": {"type": "string", "format": "uuid"},
+          "statement": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 200}
+        },
+        "required": ["kind"],
+        "oneOf": [{"required": ["target_task_id"]}, {"required": ["statement"]}],
+        "examples": [{"kind": "blocked", "statement": "Fixture dependency"}]
+      },
+      "TaskTag": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "task_id": {"type": "string", "format": "uuid"},
+          "kind": {"type": "string", "enum": ["blocked", "warning"]},
+          "target_task_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "statement": {
+            "anyOf": [
+              {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 200},
+              {"type": "null"}
+            ]
+          },
+          "state": {"type": "string", "enum": ["open", "resolved"]},
+          "revision": {"type": "integer", "minimum": 1},
+          "resolution_source": {
+            "anyOf": [
+              {"type": "string", "enum": ["holder", "owner", "named_task_done"]},
+              {"type": "null"}
+            ]
+          },
+          "resolution_evidence": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "An `https` link or a note locating proof inside the work reference. A link or reference carrying sign-in details is refused with 422 `invalid`.",
+                "properties": {
+                  "kind": {"type": "string", "enum": ["link", "note"]},
+                  "value": {"type": "string", "minLength": 1, "maxLength": 4000}
+                },
+                "required": ["kind", "value"]
+              },
+              {"type": "null"}
+            ]
+          },
+          "resolution_event_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "downgrade_reason": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "added_by_kind": {"type": "string", "enum": ["owner", "seat"]},
+          "added_by_seat_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "added_at": {"type": "string", "format": "date-time"}
+        },
+        "required": [
+          "id",
+          "task_id",
+          "kind",
+          "target_task_id",
+          "statement",
+          "state",
+          "revision",
+          "resolution_source",
+          "resolution_evidence",
+          "resolution_event_id",
+          "downgrade_reason",
+          "added_by_kind",
+          "added_by_seat_id",
+          "added_at"
+        ],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "task_id": "00000000-0000-4000-8000-000000000001",
+            "kind": "blocked",
+            "target_task_id": null,
+            "statement": "Fixture dependency",
+            "state": "open",
+            "revision": 1,
+            "resolution_source": null,
+            "resolution_evidence": null,
+            "resolution_event_id": null,
+            "downgrade_reason": null,
+            "added_by_kind": "owner",
+            "added_by_seat_id": null,
+            "added_at": "2026-01-01T00:00:00Z"
+          }
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "target_task_id": {"type": "string", "format": "uuid"},
+              "statement": {"type": "null"}
+            }
+          },
+          {
+            "properties": {
+              "target_task_id": {"type": "null"},
+              "statement": {"type": "string", "minLength": 1, "maxLength": 200}
+            }
+          }
+        ]
+      },
+      "BriefingTag": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tag": {"$ref": "#/components/schemas/TaskTag"},
+          "related_task": {"anyOf": [{"$ref": "#/components/schemas/ChatTask"}, {"type": "null"}]},
+          "work_reference": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "last_handoff_note": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+        },
+        "required": ["tag", "related_task", "work_reference", "last_handoff_note"],
+        "examples": [
+          {
+            "tag": {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "task_id": "00000000-0000-4000-8000-000000000001",
+              "kind": "blocked",
+              "target_task_id": null,
+              "statement": "Fixture dependency",
+              "state": "open",
+              "revision": 1,
+              "resolution_source": null,
+              "resolution_evidence": null,
+              "resolution_event_id": null,
+              "downgrade_reason": null,
+              "added_by_kind": "owner",
+              "added_by_seat_id": null,
+              "added_at": "2026-01-01T00:00:00Z"
+            },
+            "related_task": null,
+            "work_reference": null,
+            "last_handoff_note": null
+          }
+        ]
+      },
+      "WorkspaceLabel": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 32},
+          "colour": {
+            "type": "string",
+            "enum": ["red", "orange", "yellow", "green", "teal", "blue", "purple", "grey"]
+          }
+        },
+        "required": ["id", "name", "colour"],
+        "examples": [{"id": "00000000-0000-4000-8000-000000000001", "name": "Example", "colour": "red"}]
+      },
+      "ViewFilters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project_ids": {
+            "type": "array",
+            "items": {"type": "string", "format": "uuid"},
+            "uniqueItems": true
+          },
+          "agent_ids": {
+            "type": "array",
+            "items": {"type": "string", "format": "uuid"},
+            "uniqueItems": true
+          },
+          "delegate_seat_ids": {
+            "type": "array",
+            "items": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+            "uniqueItems": true
+          },
+          "states": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "ideas",
+                "backlog",
+                "ready",
+                "working",
+                "in_review",
+                "finishing",
+                "done",
+                "cancelled"
+              ]
+            },
+            "uniqueItems": true
+          },
+          "label_ids": {
+            "type": "array",
+            "items": {"type": "string", "format": "uuid"},
+            "uniqueItems": true
+          },
+          "priorities": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["low", "normal", "high"]},
+            "uniqueItems": true
+          },
+          "waiting_on_you": {"type": "boolean"},
+          "has_open_blocked_tag": {"type": "boolean"},
+          "minimum_hours_in_state": {"type": "number", "minimum": 0}
+        },
+        "required": [],
+        "examples": [{}]
+      },
+      "SavedView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "position": {"type": "integer", "minimum": 0},
+          "filters": {"$ref": "#/components/schemas/ViewFilters"},
+          "layout": {"type": "string", "enum": ["board", "list"]},
+          "grouping": {
+            "type": "string",
+            "enum": ["none", "state", "project", "agent", "label", "priority"]
+          },
+          "sorting": {"type": "string", "enum": ["priority", "time_in_state", "last_change", "spend"]},
+          "default_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["waiting_on_you", "blocked", "no_change_for_a_day"]
+              },
+              {"type": "null"}
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "position",
+          "filters",
+          "layout",
+          "grouping",
+          "sorting",
+          "default_key"
+        ],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "name": "Example",
+            "position": 0,
+            "filters": {},
+            "layout": "board",
+            "grouping": "none",
+            "sorting": "priority",
+            "default_key": null
+          }
+        ]
+      },
+      "ExportChatMessage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "author_kind": {"type": "string", "enum": ["owner", "seat"]},
+          "author_seat_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "author_name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "task_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}
+        },
+        "required": [
+          "id",
+          "author_kind",
+          "author_seat_id",
+          "author_name",
+          "created_at",
+          "text",
+          "task_id"
+        ],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "author_kind": "owner",
+            "author_seat_id": null,
+            "author_name": "Example",
+            "created_at": "2026-01-01T00:00:00Z",
+            "text": "Example",
+            "task_id": null
+          }
+        ]
+      },
+      "OwnerCommentRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The server trims surrounding whitespace.",
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "maxLength": 4000, "pattern": "\\S"},
+          "mentioned_seat_ids": {
+            "type": "array",
+            "items": {"type": "string", "format": "uuid"},
+            "maxItems": 5,
+            "uniqueItems": true
+          },
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
+        },
+        "required": ["text"],
+        "examples": [{"text": "A sample comment."}]
+      },
+      "FloorTask": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "title": {"type": "string"},
+          "project_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "project_name": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+        },
+        "required": ["id", "title", "project_id", "project_name"],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "title": "Example",
+            "project_id": null,
+            "project_name": null
+          }
+        ]
+      },
+      "FloorWork": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {"const": "task"},
+              "task": {"$ref": "#/components/schemas/FloorTask"},
+              "started_at": {"type": "string", "format": "date-time"},
+              "criterion": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+              "passed": {"type": "integer", "minimum": 0},
+              "total": {"type": "integer", "minimum": 0},
+              "spent": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100000,
+                "description": "US dollars since the last report. One report carries at most 100000; a total holds at most 99999999.999999."
+              }
+            },
+            "required": ["kind", "task", "started_at", "criterion", "passed", "total", "spent"]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {"const": "provisional"},
+              "task": {"$ref": "#/components/schemas/FloorTask"},
+              "started_at": {"type": "string", "format": "date-time"}
+            },
+            "required": ["kind", "task", "started_at"]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {"const": "review"},
+              "task": {"$ref": "#/components/schemas/FloorTask"},
+              "started_at": {"type": "string", "format": "date-time"}
+            },
+            "required": ["kind", "task", "started_at"]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {"const": "job"},
+              "task": {"anyOf": [{"$ref": "#/components/schemas/FloorTask"}, {"type": "null"}]},
+              "started_at": {"type": "string", "format": "date-time"},
+              "job_kind": {
+                "type": "string",
+                "enum": [
+                  "rule_check",
+                  "question",
+                  "approval",
+                  "contract_draft",
+                  "propose_solutions"
+                ]
+              }
+            },
+            "required": ["kind", "task", "started_at", "job_kind"]
+          }
+        ],
+        "examples": [
+          {
+            "kind": "task",
+            "task": {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "title": "Example",
+              "project_id": null,
+              "project_name": null
+            },
+            "started_at": "2026-01-01T00:00:00Z",
+            "criterion": null,
+            "passed": 0,
+            "total": 0,
+            "spent": 0
+          }
+        ]
+      },
+      "FloorCard": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "seat": {"$ref": "#/components/schemas/Seat"},
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting_on_you",
+              "waiting_for_an_account",
+              "paused",
+              "stopped",
+              "not_connected_yet",
+              "not_connected",
+              "starting_a_task",
+              "doing_a_job",
+              "reviewing",
+              "working",
+              "replying_in_chat",
+              "idle"
+            ]
+          },
+          "since": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "work": {"anyOf": [{"$ref": "#/components/schemas/FloorWork"}, {"type": "null"}]},
+          "next_build_task": {"anyOf": [{"$ref": "#/components/schemas/FloorTask"}, {"type": "null"}]},
+          "reply_started_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "waiting_for_credential_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "credential_name": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "reset_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "wait_reason": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "oldest_item": {"anyOf": [{"$ref": "#/components/schemas/InboxItem"}, {"type": "null"}]},
+          "more_items": {"type": "integer", "minimum": 0}
+        },
+        "required": [
+          "seat",
+          "state",
+          "since",
+          "work",
+          "next_build_task",
+          "reply_started_at",
+          "waiting_for_credential_id",
+          "credential_name",
+          "reset_at",
+          "wait_reason",
+          "oldest_item",
+          "more_items"
+        ],
+        "examples": [
+          {
+            "seat": {
+              "id": "00000000-0000-4000-8000-000000000143",
+              "name": "example",
+              "provider": "claude",
+              "model": "claude-opus-5-5",
+              "effort": "high",
+              "role": "builder",
+              "strength_rank": 1,
+              "credential_id": "00000000-0000-4000-8000-000000000144",
+              "enabled": false,
+              "paused": false,
+              "last_polled_at": "2026-01-01T00:00:00Z",
+              "run_state": "stopped",
+              "removed_at": "2026-01-01T00:00:00Z",
+              "wanted_running": false,
+              "run_credential_id": "00000000-0000-4000-8000-000000000144",
+              "run_stop_reason": null,
+              "permissions": {"work": true, "deliver": true, "create": true}
+            },
+            "state": "waiting_on_you",
+            "since": null,
+            "work": null,
+            "next_build_task": null,
+            "reply_started_at": null,
+            "waiting_for_credential_id": null,
+            "credential_name": null,
+            "reset_at": null,
+            "wait_reason": null,
+            "oldest_item": null,
+            "more_items": 0
+          }
+        ]
+      },
+      "AgentFloor": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "cards": {"type": "array", "items": {"$ref": "#/components/schemas/FloorCard"}},
+          "disabled_seats": {"type": "array", "items": {"$ref": "#/components/schemas/NamedSeat"}},
+          "counts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "waiting_on_you",
+                    "waiting_for_an_account",
+                    "paused",
+                    "stopped",
+                    "not_connected_yet",
+                    "not_connected",
+                    "starting_a_task",
+                    "doing_a_job",
+                    "reviewing",
+                    "working",
+                    "replying_in_chat",
+                    "idle"
+                  ]
+                },
+                "count": {"type": "integer", "minimum": 0}
+              },
+              "required": ["state", "count"]
+            }
+          },
+          "reported_spend": {"type": "number", "minimum": 0},
+          "done": {"type": "integer", "minimum": 0},
+          "as_of": {"type": "string", "format": "date-time"}
+        },
+        "required": ["cards", "disabled_seats", "counts", "reported_spend", "done", "as_of"],
+        "examples": [
+          {
+            "cards": [],
+            "disabled_seats": [],
+            "counts": [],
+            "reported_spend": 0,
+            "done": 0,
+            "as_of": "2026-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "SearchResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["task", "project", "view", "label", "agent", "screen", "action"]
+          },
+          "id": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "name": {"type": "string"}
+        },
+        "required": ["kind", "id", "name"],
+        "examples": [{"kind": "task", "id": "Example", "name": "Example"}]
+      },
+      "SearchResults": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/SearchResult"},
+            "maxItems": 20
+          }
+        },
+        "required": ["results"],
+        "examples": [{"results": []}]
+      },
+      "OwnerMentionStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "seat_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "state": {"type": "string", "enum": ["waiting", "started", "replied", "withdrawn"]},
+          "opened_at": {"type": "string", "format": "date-time"},
+          "closed_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+          "ending": {
+            "anyOf": [
+              {"type": "string", "enum": ["replied", "timed_out", "interrupted"]},
+              {"type": "null"}
+            ]
+          },
+          "agent_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "waiting_on_you",
+                  "waiting_for_an_account",
+                  "paused",
+                  "stopped",
+                  "not_connected_yet",
+                  "not_connected",
+                  "starting_a_task",
+                  "doing_a_job",
+                  "reviewing",
+                  "working",
+                  "replying_in_chat",
+                  "idle"
+                ]
+              },
+              {"type": "null"}
+            ]
+          },
+          "can_reply": {"type": "boolean"}
+        },
+        "required": [
+          "id",
+          "seat_id",
+          "state",
+          "opened_at",
+          "closed_at",
+          "ending",
+          "agent_state",
+          "can_reply"
+        ],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "seat_id": null,
+            "state": "waiting",
+            "opened_at": "2026-01-01T00:00:00Z",
+            "closed_at": null,
+            "ending": null,
+            "agent_state": null,
+            "can_reply": false
+          }
+        ]
+      },
+      "OwnerChatMessage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message": {"$ref": "#/components/schemas/ChatMessage"},
+          "task_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "mentions": {"type": "array", "items": {"$ref": "#/components/schemas/OwnerMentionStatus"}},
+          "outcomes": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/MentionEntryOutcome"},
+            "maxItems": 5
+          },
+          "reply_to_mention_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "requested_task": {"anyOf": [{"$ref": "#/components/schemas/FloorTask"}, {"type": "null"}]}
+        },
+        "required": [
+          "message",
+          "task_id",
+          "mentions",
+          "outcomes",
+          "reply_to_mention_id",
+          "requested_task"
+        ],
+        "examples": [
+          {
+            "message": {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "author_kind": "owner",
+              "author_seat_id": null,
+              "author_name": "Example",
+              "text": null,
+              "created_at": "2026-01-01T00:00:00Z",
+              "attached_task": null,
+              "deleted_at": null
+            },
+            "task_id": null,
+            "mentions": [],
+            "outcomes": [],
+            "reply_to_mention_id": null,
+            "requested_task": null
+          }
+        ]
+      },
+      "OwnerChatPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/OwnerChatMessage"},
+            "maxItems": 50
+          },
+          "before": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}
+        },
+        "required": ["messages", "before"],
+        "examples": [{"messages": [], "before": null}]
+      },
+      "PostChatMessageRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "task_id": {"type": "string", "format": "uuid"},
+          "mentioned_seat_ids": {
+            "type": "array",
+            "items": {"type": "string", "format": "uuid"},
+            "maxItems": 5,
+            "uniqueItems": true
+          },
+          "delegate": {"type": "boolean"},
+          "new_task_request": {"$ref": "#/components/schemas/NewTaskRequest"}
+        },
+        "required": ["text"],
+        "examples": [{"text": "Example"}],
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "not": {"required": ["delegate"], "properties": {"delegate": {"const": true}}}
+              },
+              {
+                "required": ["task_id", "mentioned_seat_ids"],
+                "properties": {"mentioned_seat_ids": {"type": "array", "minItems": 1, "maxItems": 1}}
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {"not": {"required": ["new_task_request"]}},
+              {
+                "required": ["mentioned_seat_ids"],
+                "properties": {"mentioned_seat_ids": {"type": "array", "minItems": 1, "maxItems": 1}}
+              }
+            ]
+          }
+        ]
+      },
+      "OwnerMentionEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mention_id": {"type": "string", "format": "uuid"},
+          "source": {"type": "string", "enum": ["chat", "task"]},
+          "source_id": {"type": "string", "format": "uuid"},
+          "task_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "text": {"type": "string"},
+          "opened_at": {"type": "string", "format": "date-time"}
+        },
+        "required": ["mention_id", "source", "source_id", "task_id", "text", "opened_at"],
+        "examples": [
+          {
+            "mention_id": "00000000-0000-4000-8000-000000000001",
+            "source": "chat",
+            "source_id": "00000000-0000-4000-8000-000000000001",
+            "task_id": null,
+            "text": "Example",
+            "opened_at": "2026-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "ViewWithCount": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "view": {"$ref": "#/components/schemas/SavedView"},
+          "count": {"type": "integer", "minimum": 0},
+          "missing_label_ids": {
+            "type": "array",
+            "items": {"type": "string", "format": "uuid"},
+            "uniqueItems": true
+          }
+        },
+        "required": ["view", "count", "missing_label_ids"],
+        "examples": [
+          {
+            "view": {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "name": "Example",
+              "position": 0,
+              "filters": {},
+              "layout": "board",
+              "grouping": "none",
+              "sorting": "priority",
+              "default_key": null
+            },
+            "count": 0,
+            "missing_label_ids": []
+          }
+        ]
+      },
+      "ViewsList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "views": {"type": "array", "items": {"$ref": "#/components/schemas/ViewWithCount"}}
+        },
+        "required": ["views"],
+        "examples": [{"views": []}]
+      },
+      "ViewTasks": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "view": {"$ref": "#/components/schemas/ViewWithCount"},
+          "tasks": {"type": "array", "items": {"$ref": "#/components/schemas/BoardTask"}},
+          "as_of": {"type": "string", "format": "date-time"}
+        },
+        "required": ["view", "tasks", "as_of"],
+        "examples": [
+          {
+            "view": {
+              "view": {
+                "id": "00000000-0000-4000-8000-000000000001",
+                "name": "Example",
+                "position": 0,
+                "filters": {},
+                "layout": "board",
+                "grouping": "none",
+                "sorting": "priority",
+                "default_key": null
+              },
+              "count": 0,
+              "missing_label_ids": []
+            },
+            "tasks": [],
+            "as_of": "2026-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "LabelsList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "labels": {"type": "array", "items": {"$ref": "#/components/schemas/WorkspaceLabel"}}
+        },
+        "required": ["labels"],
+        "examples": [{"labels": []}]
+      },
+      "ResolveTagRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {"type": "integer", "minimum": 1},
+          "evidence": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "An `https` link or a note locating proof inside the work reference. A link or reference carrying sign-in details is refused with 422 `invalid`.",
+            "properties": {
+              "kind": {"type": "string", "enum": ["link", "note"]},
+              "value": {"type": "string", "minLength": 1, "maxLength": 4000}
+            },
+            "required": ["kind", "value"]
+          }
+        },
+        "required": ["revision", "evidence"],
+        "examples": [{"revision": 1, "evidence": {"kind": "link", "value": "Example"}}]
+      },
+      "DowngradeTagRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {"type": "integer", "minimum": 1},
+          "reason": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000}
+        },
+        "required": ["revision", "reason"],
+        "examples": [{"revision": 1, "reason": "Example"}]
+      },
+      "ReplyToAgentMentionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
+        },
+        "required": ["text"],
+        "examples": [{"text": "Example"}]
+      },
+      "DismissAgentMentionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"binding": {"$ref": "#/components/schemas/SolutionBinding"}},
+        "required": [],
+        "examples": [{}]
+      },
+      "SetDelegateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"delegate_seat_id": {"type": "string", "format": "uuid"}},
+        "required": ["delegate_seat_id"],
+        "examples": [{"delegate_seat_id": "00000000-0000-4000-8000-000000000001"}]
+      },
+      "SaveAccessResponseRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
+        },
+        "required": ["text"],
+        "examples": [{"text": "Example"}]
+      },
+      "AddInboxNoteRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
+        },
+        "required": ["text", "binding"],
+        "examples": [
+          {
+            "text": "Example",
+            "binding": {
+              "item_id": "00000000-0000-4000-8000-000000000001",
+              "revision": 1,
+              "choice": "answer",
+              "shown_values": {}
+            }
+          }
+        ]
+      },
+      "ChangeTagRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {"type": "integer", "minimum": 1},
+          "kind": {"type": "string", "enum": ["blocked", "warning"]}
+        },
+        "required": ["revision", "kind"],
+        "examples": [{"revision": 1, "kind": "blocked"}]
+      },
+      "TagRevisionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"revision": {"type": "integer", "minimum": 1}},
+        "required": ["revision"],
+        "examples": [{"revision": 1}]
+      },
+      "LabelRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 32},
+          "colour": {
+            "type": "string",
+            "enum": ["red", "orange", "yellow", "green", "teal", "blue", "purple", "grey"]
+          }
+        },
+        "required": ["name", "colour"],
+        "examples": [{"name": "Example", "colour": "red"}]
+      },
+      "SetTaskLabelsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "label_ids": {
+            "type": "array",
+            "items": {"type": "string", "format": "uuid"},
+            "maxItems": 10,
+            "uniqueItems": true
+          }
+        },
+        "required": ["label_ids"],
+        "examples": [{"label_ids": []}]
+      },
+      "SaveViewRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "position": {"type": "integer", "minimum": 0},
+          "filters": {"$ref": "#/components/schemas/ViewFilters"},
+          "layout": {"type": "string", "enum": ["board", "list"]},
+          "grouping": {
+            "type": "string",
+            "enum": ["none", "state", "project", "agent", "label", "priority"]
+          },
+          "sorting": {"type": "string", "enum": ["priority", "time_in_state", "last_change", "spend"]}
+        },
+        "required": ["name", "position", "filters", "layout", "grouping", "sorting"],
+        "examples": [
+          {
+            "name": "Example",
+            "position": 0,
+            "filters": {},
+            "layout": "board",
+            "grouping": "none",
+            "sorting": "priority"
+          }
+        ]
+      },
+      "MentionStartedCompleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "200: the command completed; the result contains the comment id.",
+        "properties": {
+          "key": {"type": "string", "minLength": 1},
+          "command": {"$ref": "#/components/schemas/CommandName"},
+          "outcome": {"type": "string", "const": "completed"},
+          "result": {"$ref": "#/components/schemas/MentionStartResult"},
+          "refusal": {"type": "null"}
+        },
+        "required": ["key", "command", "outcome", "result", "refusal"],
+        "examples": [
+          {
+            "key": "example",
+            "command": "start_mention",
+            "outcome": "completed",
+            "result": {
+              "attempt_id": "00000000-0000-4000-8000-000000000001",
+              "ends_at": "2026-01-01T00:00:00Z"
+            },
+            "refusal": null
+          }
+        ]
+      },
+      "MentionRepliedCompleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "200: the command completed; the result contains the comment id.",
+        "properties": {
+          "key": {"type": "string", "minLength": 1},
+          "command": {"$ref": "#/components/schemas/CommandName"},
+          "outcome": {"type": "string", "const": "completed"},
+          "result": {"$ref": "#/components/schemas/MentionReplyResult"},
+          "refusal": {"type": "null"}
+        },
+        "required": ["key", "command", "outcome", "result", "refusal"],
+        "examples": [
+          {
+            "key": "example",
+            "command": "reply_to_mention",
+            "outcome": "completed",
+            "result": {"reply_id": "00000000-0000-4000-8000-000000000001", "outcomes": []},
+            "refusal": null
+          }
+        ]
+      },
+      "ChatPosted": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {"type": "string", "format": "uuid"},
+          "mention_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5}
+        },
+        "required": ["message_id", "mention_ids"],
+        "examples": [{"message_id": "00000000-0000-4000-8000-000000000001", "mention_ids": []}]
+      },
+      "ChatPostedCompleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "200: the command completed; the result contains the comment id.",
+        "properties": {
+          "key": {"type": "string", "minLength": 1},
+          "command": {"$ref": "#/components/schemas/CommandName"},
+          "outcome": {"type": "string", "const": "completed"},
+          "result": {"$ref": "#/components/schemas/ChatPosted"},
+          "refusal": {"type": "null"}
+        },
+        "required": ["key", "command", "outcome", "result", "refusal"],
+        "examples": [
+          {
+            "key": "example",
+            "command": "post_chat_message",
+            "outcome": "completed",
+            "result": {"message_id": "00000000-0000-4000-8000-000000000001", "mention_ids": []},
+            "refusal": null
+          }
+        ]
+      },
+      "TagAdded": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"tag_id": {"type": "string", "format": "uuid"}},
+        "required": ["tag_id"],
+        "examples": [{"tag_id": "00000000-0000-4000-8000-000000000001"}]
+      },
+      "TagAddedCompleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "200: the command completed; the result contains the comment id.",
+        "properties": {
+          "key": {"type": "string", "minLength": 1},
+          "command": {"$ref": "#/components/schemas/CommandName"},
+          "outcome": {"type": "string", "const": "completed"},
+          "result": {"$ref": "#/components/schemas/TagAdded"},
+          "refusal": {"type": "null"}
+        },
+        "required": ["key", "command", "outcome", "result", "refusal"],
+        "examples": [
+          {
+            "key": "example",
+            "command": "add_tag",
+            "outcome": "completed",
+            "result": {"tag_id": "00000000-0000-4000-8000-000000000001"},
+            "refusal": null
+          }
+        ]
+      },
+      "LabelCreated": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"label_id": {"type": "string", "format": "uuid"}},
+        "required": ["label_id"],
+        "examples": [{"label_id": "00000000-0000-4000-8000-000000000001"}]
+      },
+      "LabelCreatedCompleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "200: the command completed; the result contains the comment id.",
+        "properties": {
+          "key": {"type": "string", "minLength": 1},
+          "command": {"$ref": "#/components/schemas/CommandName"},
+          "outcome": {"type": "string", "const": "completed"},
+          "result": {"$ref": "#/components/schemas/LabelCreated"},
+          "refusal": {"type": "null"}
+        },
+        "required": ["key", "command", "outcome", "result", "refusal"],
+        "examples": [
+          {
+            "key": "example",
+            "command": "create_label",
+            "outcome": "completed",
+            "result": {"label_id": "00000000-0000-4000-8000-000000000001"},
+            "refusal": null
+          }
+        ]
+      },
+      "ViewSaved": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"view_id": {"type": "string", "format": "uuid"}},
+        "required": ["view_id"],
+        "examples": [{"view_id": "00000000-0000-4000-8000-000000000001"}]
+      },
+      "ViewSavedCompleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "200: the command completed; the result contains the comment id.",
+        "properties": {
+          "key": {"type": "string", "minLength": 1},
+          "command": {"$ref": "#/components/schemas/CommandName"},
+          "outcome": {"type": "string", "const": "completed"},
+          "result": {"$ref": "#/components/schemas/ViewSaved"},
+          "refusal": {"type": "null"}
+        },
+        "required": ["key", "command", "outcome", "result", "refusal"],
+        "examples": [
+          {
+            "key": "example",
+            "command": "save_view",
+            "outcome": "completed",
+            "result": {"view_id": "00000000-0000-4000-8000-000000000001"},
+            "refusal": null
+          }
+        ]
+      },
+      "InboxNoteAdded": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"note_id": {"type": "string", "format": "uuid"}},
+        "required": ["note_id"],
+        "examples": [{"note_id": "00000000-0000-4000-8000-000000000001"}]
+      },
+      "InboxNoteAddedCompleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "200: the command completed; the result contains the comment id.",
+        "properties": {
+          "key": {"type": "string", "minLength": 1},
+          "command": {"$ref": "#/components/schemas/CommandName"},
+          "outcome": {"type": "string", "const": "completed"},
+          "result": {"$ref": "#/components/schemas/InboxNoteAdded"},
+          "refusal": {"type": "null"}
+        },
+        "required": ["key", "command", "outcome", "result", "refusal"],
+        "examples": [
+          {
+            "key": "example",
+            "command": "add_inbox_note",
+            "outcome": "completed",
+            "result": {"note_id": "00000000-0000-4000-8000-000000000001"},
+            "refusal": null
+          }
+        ]
+      },
+      "AccessRequestedCompleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "200: the command completed; the result contains the comment id.",
+        "properties": {
+          "key": {"type": "string", "minLength": 1},
+          "command": {"$ref": "#/components/schemas/CommandName"},
+          "outcome": {"type": "string", "const": "completed"},
+          "result": {"$ref": "#/components/schemas/AccessRequested"},
+          "refusal": {"type": "null"}
+        },
+        "required": ["key", "command", "outcome", "result", "refusal"],
+        "examples": [
+          {
+            "key": "example",
+            "command": "request_access",
+            "outcome": "completed",
+            "result": {
+              "access_request_id": "00000000-0000-4000-8000-000000000001",
+              "hold_id": "00000000-0000-4000-8000-000000000001",
+              "asking_seat_id": "00000000-0000-4000-8000-000000000001"
+            },
+            "refusal": null
+          },
+          {
+            "key": "example",
+            "command": "request_access",
+            "outcome": "completed",
+            "result": null,
+            "refusal": null
+          }
+        ]
+      },
+      "GrantAccessRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "access_request_id": {"type": "string", "format": "uuid"},
+          "note": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
+        },
+        "required": [],
+        "examples": [{}]
+      },
+      "InboxNavigation": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {"screen": {"const": "agents"}},
+            "required": ["screen"]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {"screen": {"const": "task"}, "task_id": {"type": "string", "format": "uuid"}},
+            "required": ["screen", "task_id"]
+          }
+        ],
+        "examples": [{"screen": "agents"}]
+      },
+      "OfferBlockedTaskRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"seat_id": {"type": "string", "format": "uuid"}},
+        "required": ["seat_id"],
+        "examples": [{"seat_id": "00000000-0000-4000-8000-000000000001"}]
+      },
+      "OwnerContractRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The Complete contract command, also the body of Edit contract. A contract draft's job result is this body (RC-33).",
+        "properties": {
+          "title": {"type": "string", "minLength": 1, "maxLength": 300},
+          "details": {"type": ["string", "null"], "maxLength": 24002},
+          "criteria": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/CriterionInput"},
+            "minItems": 1,
+            "maxItems": 50
+          },
+          "actions": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/ActionInput"},
+            "maxItems": 50
+          },
+          "minimum_strength_rank": {"type": ["integer", "null"], "minimum": 0},
+          "budget_cap": {"type": ["number", "null"], "minimum": 0, "maximum": 99999999.999999},
+          "work_reference": {"type": ["string", "null"], "maxLength": 2000},
+          "tags": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {"$ref": "#/components/schemas/TagInput"},
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "revision", "kind"],
+                  "properties": {
+                    "id": {"type": "string", "format": "uuid"},
+                    "revision": {"type": "integer", "minimum": 1},
+                    "kind": {"type": "string", "enum": ["blocked", "warning"]}
+                  }
+                }
+              ]
+            },
+            "maxItems": 20,
+            "description": "The whole resulting tag set. Omit it to preserve existing tags. Name kept tags by id and revision."
+          },
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
+        },
+        "required": [
+          "title",
+          "details",
+          "criteria",
+          "actions",
+          "minimum_strength_rank",
+          "budget_cap",
+          "work_reference"
+        ],
+        "examples": [
+          {
+            "title": "example",
+            "details": "example",
+            "criteria": [{"text": "example", "kind": "build"}],
+            "actions": [{"kind": "publish", "description": "example"}],
+            "minimum_strength_rank": 1,
+            "budget_cap": 0.0,
+            "work_reference": "example"
+          }
+        ]
+      },
+      "BoundChoiceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"binding": {"$ref": "#/components/schemas/SolutionBinding"}},
+        "required": [],
+        "examples": [{}]
+      },
       "CommandName": {
         "type": "string",
         "description": "A command of the state table (registry `commands`).",
@@ -8624,7 +12467,38 @@
           "seat_run_placement",
           "usage_read_due",
           "agent_restart",
-          "reclaim_wait"
+          "reclaim_wait",
+          "declare_capabilities",
+          "start_mention",
+          "reply_to_mention",
+          "report_mention_cost",
+          "resolve_tag",
+          "downgrade_tag",
+          "post_chat_message",
+          "delete_chat_message",
+          "withdraw_mention",
+          "ask_mention_again",
+          "reply_to_agent_mention",
+          "dismiss_agent_mention",
+          "set_delegate",
+          "clear_delegate",
+          "save_access_response",
+          "add_inbox_note",
+          "add_tag",
+          "change_tag",
+          "remove_tag",
+          "create_label",
+          "change_label",
+          "remove_label",
+          "set_task_labels",
+          "save_view",
+          "remove_view",
+          "offer_blocked_task_again",
+          "install_default_views",
+          "mark_access_response_read",
+          "report_mention_limit",
+          "report_mention_signed_out",
+          "mention_attempt_expiry"
         ]
       },
       "Refusal": {
@@ -8644,11 +12518,14 @@
               "on_hold",
               "briefing_not_acknowledged",
               "briefing_changed",
+              "unblock_first",
               "criteria_incomplete",
               "blocked_by_rule",
               "credential_in_use",
               "duplicate_name",
               "add_task_limit",
+              "dependency_cycle",
+              "mention_limit",
               "workspace_locked",
               "not_eligible"
             ]
@@ -8933,7 +12810,7 @@
       "NextItem": {
         "type": "object",
         "additionalProperties": false,
-        "description": "One item (IF-34): its kind and its id. The id is the task, the question or, for `command`, the command's key; null for `review`, `job`, `task` and `none`. `review_id` is set only for `briefing_changed` when the seat holds a review (IF-7). Not consumed: the first true row repeats until the seat acts.",
+        "description": "One item (IF-34): its kind and its id. The id is the task, the question or, for `command`, the command's key; null for `review`, `job`, `task` and `none`. `review_id` is set only for `briefing_changed` when the seat holds a review (IF-7). Not consumed: the first true row repeats until the seat acts. A mention names the mention id. An answer names the question or access request, with task_id for a saved access response even after the asker releases the task. An answer lacking answer_kind is a question from an earlier server.",
         "properties": {
           "kind": {
             "type": "string",
@@ -8944,6 +12821,7 @@
               "answer",
               "action",
               "rework",
+              "mention",
               "job",
               "review",
               "task",
@@ -8962,7 +12840,9 @@
               "null"
             ],
             "format": "uuid"
-          }
+          },
+          "answer_kind": {"type": "string", "enum": ["question", "access"]},
+          "task_id": {"type": "string", "format": "uuid"}
         },
         "required": [
           "kind",
@@ -8979,6 +12859,34 @@
             "kind": "briefing_changed",
             "id": "00000000-0000-4000-8000-000000000011",
             "review_id": "00000000-0000-4000-8000-000000000012"
+          },
+          {
+            "kind": "answer",
+            "id": "00000000-0000-4000-8000-000000000001",
+            "review_id": null
+          },
+          {
+            "kind": "answer",
+            "answer_kind": "access",
+            "id": "00000000-0000-4000-8000-000000000001",
+            "task_id": "00000000-0000-4000-8000-000000000001",
+            "review_id": null
+          }
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "answer_kind": {"const": "access"},
+              "kind": {"const": "answer"},
+              "id": {"type": "string", "format": "uuid"}
+            },
+            "required": ["answer_kind", "task_id"]
+          },
+          {
+            "not": {
+              "properties": {"answer_kind": {"const": "access"}},
+              "required": ["answer_kind"]
+            }
           }
         ]
       },
@@ -9371,7 +13279,9 @@
               "normal",
               "high"
             ]
-          }
+          },
+          "state_changed_at": {"type": "string", "format": "date-time"},
+          "delegate_seat_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}
         },
         "required": [
           "id",
@@ -9706,6 +13616,11 @@
               "$ref": "#/components/schemas/TaskComment"
             },
             "description": "The task's comments in time order, oldest first."
+          },
+          "tags": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/BriefingTag"},
+            "maxItems": 20
           }
         },
         "required": [
@@ -10443,6 +14358,12 @@
           "overturned": {
             "type": "boolean",
             "description": "The question’s outcome is overturned."
+          },
+          "solutions": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/QuestionSolution"},
+            "minItems": 2,
+            "maxItems": 3
           }
         },
         "required": [
@@ -10572,6 +14493,12 @@
           },
           "blocking": {
             "type": "boolean"
+          },
+          "solutions": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/QuestionSolution"},
+            "minItems": 2,
+            "maxItems": 3
           }
         },
         "required": [
@@ -10596,6 +14523,12 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
+          },
+          "solutions": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/AccessSolution"},
+            "minItems": 2,
+            "maxItems": 3
           }
         },
         "required": [
@@ -10675,7 +14608,8 @@
             "enum": [
               "unable_to_continue",
               "not_suited_to_this_seat",
-              "stopping"
+              "stopping",
+              "blocked"
             ]
           }
         },
@@ -11309,7 +15243,8 @@
               "decision",
               null
             ]
-          }
+          },
+          "recommended_solution": {"$ref": "#/components/schemas/RecommendedQuestionSolution"}
         },
         "required": [
           "outcome",
@@ -11643,7 +15578,8 @@
               "format": "uuid"
             },
             "maxItems": 50
-          }
+          },
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
         },
         "required": [
           "criterion_ids"
@@ -11681,7 +15617,8 @@
               },
               {
                 "$ref": "#/components/schemas/ContractDraftJobResult"
-              }
+              },
+              {"$ref": "#/components/schemas/ProposeSolutionsJobResult"}
             ]
           },
           "tokens": {
@@ -11727,7 +15664,8 @@
               "rule_check",
               "question",
               "approval",
-              "contract_draft"
+              "contract_draft",
+              "propose_solutions"
             ]
           },
           "input": {
@@ -11743,7 +15681,8 @@
               },
               {
                 "$ref": "#/components/schemas/ContractDraftJobInput"
-              }
+              },
+              {"$ref": "#/components/schemas/ProposeSolutionsJobInput"}
             ]
           },
           "credential_id": {
@@ -11907,6 +15846,17 @@
               "ideas",
               "backlog"
             ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/TagInput"},
+            "maxItems": 20
+          },
+          "label_ids": {
+            "type": "array",
+            "items": {"type": "string", "format": "uuid"},
+            "maxItems": 10,
+            "uniqueItems": true
           }
         },
         "required": [
@@ -12009,7 +15959,8 @@
             ],
             "minimum": 0,
             "maximum": 99999999.999999
-          }
+          },
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
         },
         "required": [
           "budget_cap"
@@ -12028,7 +15979,8 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4000
-          }
+          },
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
         },
         "required": [
           "answer"
@@ -12048,7 +16000,8 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
-          }
+          },
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
         },
         "required": [
           "reason"
@@ -12828,7 +16781,8 @@
             ],
             "minimum": 0,
             "maximum": 99999999.999999
-          }
+          },
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
         },
         "required": [
           "budget"
@@ -13183,7 +17137,8 @@
           },
           "permissions": {
             "$ref": "#/components/schemas/SeatPermissions"
-          }
+          },
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
         },
         "required": [
           "name",
@@ -13810,14 +17765,12 @@
           "tool_version": {
             "type": "string",
             "minLength": 1
-          }
+          },
+          "mention_attempt_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}
         },
         "required": [
           "credential_id",
           "seat_id",
-          "task_id",
-          "review_id",
-          "job_id",
           "window",
           "reset_at",
           "observed_at",
@@ -13826,35 +17779,53 @@
         "oneOf": [
           {
             "required": [
-              "task_id"
+              "task_id",
+              "review_id",
+              "job_id"
             ],
             "properties": {
               "task_id": {
                 "type": "string",
                 "format": "uuid"
-              }
+              },
+              "mention_attempt_id": {"type": "null"}
             }
           },
           {
             "required": [
-              "review_id"
+              "task_id",
+              "review_id",
+              "job_id"
             ],
             "properties": {
               "review_id": {
                 "type": "string",
                 "format": "uuid"
-              }
+              },
+              "mention_attempt_id": {"type": "null"}
             }
           },
           {
             "required": [
+              "task_id",
+              "review_id",
               "job_id"
             ],
             "properties": {
               "job_id": {
                 "type": "string",
                 "format": "uuid"
-              }
+              },
+              "mention_attempt_id": {"type": "null"}
+            }
+          },
+          {
+            "required": ["mention_attempt_id"],
+            "properties": {
+              "mention_attempt_id": {"type": "string", "format": "uuid"},
+              "task_id": {"type": "null"},
+              "review_id": {"type": "null"},
+              "job_id": {"type": "null"}
             }
           }
         ],
@@ -13913,49 +17884,65 @@
           "tool_version": {
             "type": "string",
             "minLength": 1
-          }
+          },
+          "mention_attempt_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}
         },
         "required": [
           "credential_id",
           "seat_id",
-          "task_id",
-          "review_id",
-          "job_id",
           "observed_at",
           "tool_version"
         ],
         "oneOf": [
           {
             "required": [
-              "task_id"
+              "task_id",
+              "review_id",
+              "job_id"
             ],
             "properties": {
               "task_id": {
                 "type": "string",
                 "format": "uuid"
-              }
+              },
+              "mention_attempt_id": {"type": "null"}
             }
           },
           {
             "required": [
-              "review_id"
+              "task_id",
+              "review_id",
+              "job_id"
             ],
             "properties": {
               "review_id": {
                 "type": "string",
                 "format": "uuid"
-              }
+              },
+              "mention_attempt_id": {"type": "null"}
             }
           },
           {
             "required": [
+              "task_id",
+              "review_id",
               "job_id"
             ],
             "properties": {
               "job_id": {
                 "type": "string",
                 "format": "uuid"
-              }
+              },
+              "mention_attempt_id": {"type": "null"}
+            }
+          },
+          {
+            "required": ["mention_attempt_id"],
+            "properties": {
+              "mention_attempt_id": {"type": "string", "format": "uuid"},
+              "task_id": {"type": "null"},
+              "review_id": {"type": "null"},
+              "job_id": {"type": "null"}
             }
           }
         ],
@@ -14760,7 +18747,32 @@
               "credential.removed",
               "credential.order_changed",
               "credential.limit_reached",
-              "credential.switched"
+              "credential.switched",
+              "chat.message_posted",
+              "chat.message_deleted",
+              "mention.created",
+              "mention.started",
+              "mention.attempt_ended",
+              "mention.replied",
+              "mention.withdrawn",
+              "task.delegated",
+              "task.delegation_cleared",
+              "task.tag_added",
+              "task.tag_changed",
+              "task.tag_resolved",
+              "task.tag_removed",
+              "task.labels_changed",
+              "label.created",
+              "label.changed",
+              "label.removed",
+              "view.saved",
+              "view.removed",
+              "inbox.note_added",
+              "mention.rearmed",
+              "seat.capabilities_declared",
+              "access.response_saved",
+              "access.response_read",
+              "task.offered_again"
             ]
           },
           "schema_version": {
@@ -14823,6 +18835,13 @@
               "inbox_item",
               "brief_entry",
               "evidence",
+              "chat_message",
+              "mention",
+              "mention_attempt",
+              "access_request",
+              "task_tag",
+              "label",
+              "view",
               null
             ]
           },
@@ -14969,7 +18988,8 @@
               "agent_task_incomplete",
               "agent_tasks_at_limit",
               "agent_restart_failed",
-              "reclaimed_task_waiting"
+              "reclaimed_task_waiting",
+              "agent_mentioned_you"
             ]
           },
           "about_kind": {
@@ -15029,7 +19049,11 @@
                 "draft_contract",
                 "start",
                 "open_agents",
-                "open_task"
+                "open_task",
+                "save_response",
+                "reply",
+                "dismiss",
+                "other"
               ]
             }
           },
@@ -15081,7 +19105,67 @@
               "null"
             ],
             "format": "date-time"
-          }
+          },
+          "revision": {"type": "integer", "minimum": 1},
+          "solutions": {"type": "array", "items": {"$ref": "#/components/schemas/InboxSolution"}},
+          "recommended_choice": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "answer",
+                  "approve",
+                  "stop",
+                  "waive",
+                  "return_for_rework",
+                  "cancel",
+                  "override_once",
+                  "offer_again",
+                  "mark_done",
+                  "allow_another_round",
+                  "edit_contract",
+                  "turn_rule_off",
+                  "run_again",
+                  "mark_access_granted",
+                  "raise_cap",
+                  "change_budget",
+                  "resume_project",
+                  "sign_in_again",
+                  "verify",
+                  "remove",
+                  "connect_seat",
+                  "complete_contract",
+                  "draft_contract",
+                  "start",
+                  "open_agents",
+                  "open_task",
+                  "update_payment_method",
+                  "open_subscription",
+                  "save_response",
+                  "reply",
+                  "dismiss",
+                  "other"
+                ]
+              },
+              {"type": "null"}
+            ]
+          },
+          "recommendation_reason": {
+            "anyOf": [
+              {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 500},
+              {"type": "null"}
+            ]
+          },
+          "suggested_value": {"anyOf": [{"$ref": "#/components/schemas/SolutionValues"}, {"type": "null"}]},
+          "notes": {"type": "array", "items": {"$ref": "#/components/schemas/InboxNote"}},
+          "needed": {
+            "anyOf": [{"type": "string", "minLength": 1, "pattern": "\\S"}, {"type": "null"}]
+          },
+          "tried": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "task_title": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "project_name": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "agent_name": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "mentions": {"type": "array", "items": {"$ref": "#/components/schemas/OwnerMentionEntry"}}
         },
         "required": [
           "id",
@@ -15340,7 +19424,18 @@
           "waits_for_stronger_agent": {
             "type": "boolean",
             "description": "The Ready task has a minimum strength rank."
-          }
+          },
+          "tags": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/OwnerTaskTag"},
+            "maxItems": 20
+          },
+          "labels": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/WorkspaceLabel"},
+            "maxItems": 10
+          },
+          "agent_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}
         },
         "required": [
           "task",
@@ -16317,7 +20412,20 @@
               "$ref": "#/components/schemas/TaskComment"
             },
             "description": "The task's comments in time order, oldest first."
-          }
+          },
+          "tags": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/OwnerTaskTag"},
+            "maxItems": 20
+          },
+          "inverse_tags": {"type": "array", "items": {"$ref": "#/components/schemas/OwnerTaskTag"}},
+          "labels": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/WorkspaceLabel"},
+            "maxItems": 10
+          },
+          "access_requests": {"type": "array", "items": {"$ref": "#/components/schemas/AccessRequest"}},
+          "mentions": {"type": "array", "items": {"$ref": "#/components/schemas/OwnerMentionStatus"}}
         },
         "required": [
           "task",
@@ -16852,7 +20960,10 @@
             "type": "integer",
             "minimum": 0,
             "description": "Tasks left out because their content was deleted."
-          }
+          },
+          "labels": {"type": "array", "items": {"$ref": "#/components/schemas/WorkspaceLabel"}},
+          "views": {"type": "array", "items": {"$ref": "#/components/schemas/SavedView"}},
+          "chat": {"type": "array", "items": {"$ref": "#/components/schemas/ExportChatMessage"}}
         },
         "required": [
           "format",
@@ -17154,6 +21265,18 @@
             "items": {
               "$ref": "#/components/schemas/ExportEvent"
             }
+          },
+          "delegate_seat_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "tags": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/TaskTag"},
+            "maxItems": 20
+          },
+          "label_ids": {
+            "type": "array",
+            "items": {"type": "string", "format": "uuid"},
+            "maxItems": 10,
+            "uniqueItems": true
           }
         },
         "required": [
@@ -19616,6 +23739,12 @@
               },
               "blocking": {
                 "type": "boolean"
+              },
+              "solutions": {
+                "type": "array",
+                "items": {"$ref": "#/components/schemas/QuestionSolution"},
+                "minItems": 2,
+                "maxItems": 3
               }
             },
             "required": [
@@ -20167,7 +24296,7 @@
       "CreateTaskRequest": {
         "type": "object",
         "additionalProperties": false,
-        "description": "An agent's Add task (UX-11): the task goes to the Backlog and its contract is completed in the same call, as the Add task form does, so `task.before_ready` runs. No outward actions, state, minimum strength or budget cap: those stay the owner's (UX-11b). While the seat holds a task, a review or a job, the task goes into that work's project: an omitted or null `project_id` takes it and any other is refused 422 `invalid`; a seat that holds nothing may name any project of the workspace, or none (UX-11c). The criteria end with exactly one review criterion, as Complete contract requires.",
+        "description": "An agent's Add task (UX-11): the task goes to the Backlog and its contract is completed in the same call, as the Add task form does, so `task.before_ready` runs. No outward actions, state, minimum strength or budget cap: those stay the owner's (UX-11b). While the seat holds a task, a review or a job, the task goes into that work's project: an omitted or null `project_id` takes it and any other is refused 422 `invalid`; a seat that holds nothing may name any project of the workspace, or none (UX-11c). The criteria end with exactly one review criterion, as Complete contract requires. When mention_id uses an owner task request, the owner’s chosen project takes precedence over any other work.",
         "properties": {
           "title": {
             "type": "string",
@@ -20211,6 +24340,18 @@
               "null"
             ],
             "maxLength": 2000
+          },
+          "mention_id": {"type": "string", "format": "uuid"},
+          "tags": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/TagInput"},
+            "maxItems": 20
+          },
+          "label_names": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 32},
+            "maxItems": 10,
+            "uniqueItems": true
           }
         },
         "required": [
@@ -20534,7 +24675,8 @@
           "comment_id": {
             "type": "string",
             "format": "uuid"
-          }
+          },
+          "mention_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5}
         },
         "required": [
           "comment_id"
@@ -20584,6 +24726,38 @@
               "comment_id": "00000000-0000-4000-8000-0000000000a1"
             },
             "refusal": null
+          }
+        ]
+      },
+      "OwnerTaskTag": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tag": {"$ref": "#/components/schemas/TaskTag"},
+          "related_task": {"anyOf": [{"$ref": "#/components/schemas/ChatTask"}, {"type": "null"}]},
+          "source_task": {"$ref": "#/components/schemas/ChatTask"}
+        },
+        "required": ["tag", "source_task", "related_task"],
+        "examples": [
+          {
+            "tag": {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "task_id": "00000000-0000-4000-8000-000000000001",
+              "kind": "blocked",
+              "target_task_id": null,
+              "statement": "Fixture dependency",
+              "state": "open",
+              "revision": 1,
+              "resolution_source": null,
+              "resolution_evidence": null,
+              "resolution_event_id": null,
+              "downgrade_reason": null,
+              "added_by_kind": "owner",
+              "added_by_seat_id": null,
+              "added_at": "2026-01-01T00:00:00Z"
+            },
+            "source_task": {"title": "Fixture task", "state": "working"},
+            "related_task": null
           }
         ]
       }

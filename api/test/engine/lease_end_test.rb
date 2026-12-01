@@ -62,7 +62,7 @@ class LeaseEndTest < ActiveSupport::TestCase
     task = @scenario.task(state: "working", builder: @builder)
     task.update!(state: "ready", holder_seat_id: nil, lease_due_at: nil)
     @scenario.append("task.released", task: task, actor_kind: "seat", actor_id: @builder.id,
-      payload: { reason: "unable_to_continue", wait_cause: nil })
+      payload: { reason: "unable_to_continue", wait_cause: nil, tag_revisions: [] })
 
     refute L.ended_by_expiry?(task, @builder)
   end

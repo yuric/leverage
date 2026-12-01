@@ -1,0 +1,249 @@
+{
+  "name": "32-mentioned-new-task",
+  "description": "The owner asks a named builder to create one task in a selected project. The seat creates and replies under separate keys. The new task is Ready and assigned to the builder.",
+  "covers": [
+    "FR-131 and FR-135: A New task request supplies its project, is consumed once, and the reply names the resulting task.",
+    "FR-135: A creator with standing becomes the task delegate."
+  ],
+  "setup": {
+    "settings": {},
+    "users": [
+      {
+        "id": "$user:owner"
+      }
+    ],
+    "helpers": [],
+    "credentials": [],
+    "seats": [
+      {
+        "id": "$seat:builder",
+        "name": "Builder",
+        "provider": "codex",
+        "model": "",
+        "effort": "",
+        "role": "builder",
+        "strength_rank": 1,
+        "credential_id": null,
+        "enabled": true,
+        "paused": false,
+        "last_polled_at": null
+      }
+    ],
+    "projects": [
+      {
+        "id": "$project:rollout",
+        "name": "Rollout",
+        "goal": "Prepare the launch",
+        "budget": null,
+        "paused": false
+      }
+    ],
+    "rules": []
+  },
+  "commands": [
+    {
+      "at": "@t:0",
+      "caller": "$seat:builder",
+      "command": "declare_capabilities",
+      "operation_id": "declare_capabilities",
+      "key": "$key:declare_capabilities_0",
+      "path_params": {},
+      "body": {
+        "capabilities": [
+          "mention"
+        ]
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:1", "type": "seat.capabilities_declared", "schema_version": 1, "at": "@t:0", "effective_at": "@t:0", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "seat", "subject_id": "$seat:builder", "cause_id": null, "command_id": "$key:declare_capabilities_0", "payload": {"capabilities": ["mention"]}}
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:10",
+      "caller": "$user:owner",
+      "command": "post_chat_message",
+      "operation_id": "post_chat_message",
+      "key": "$key:post_chat_message_10",
+      "path_params": {},
+      "body": {
+        "text": "Please add a task to check the rollout notes.",
+        "mentioned_seat_ids": [
+          "$seat:builder"
+        ],
+        "new_task_request": {
+          "project_id": "$project:rollout"
+        }
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:2", "type": "chat.message_posted", "schema_version": 1, "at": "@t:10", "effective_at": "@t:10", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": null, "round": null, "subject_kind": "chat_message", "subject_id": "$chat_message:opening", "cause_id": null, "command_id": "$key:post_chat_message_10", "payload": {"task_id": null, "reply_to_mention_id": null}},
+          {"ref": "@event:3", "type": "mention.created", "schema_version": 1, "at": "@t:10", "effective_at": "@t:10", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": "@event:2", "command_id": "$key:post_chat_message_10", "payload": {"seat_id": "$seat:builder", "source_chat_message_id": "$chat_message:opening", "source_comment_id": null, "owner_chat_message_id": "$chat_message:opening", "owner_comment_id": null, "billing_project_id": null, "routed_as_orchestrator": false}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "message_id": "$chat_message:opening",
+          "mention_ids": [
+            "$mention:opening"
+          ]
+        }
+      }
+    },
+    {
+      "at": "@t:20",
+      "caller": "$seat:builder",
+      "command": "start_mention",
+      "operation_id": "start_mention",
+      "key": "$key:start_mention_20",
+      "path_params": {
+        "id": "$mention:opening"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:4", "type": "mention.started", "schema_version": 1, "at": "@t:20", "effective_at": "@t:20", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": null, "command_id": "$key:start_mention_20", "payload": {"attempt_id": "$mention_attempt:first"}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "attempt_id": "$mention_attempt:first",
+          "ends_at": "@t:620"
+        }
+      }
+    },
+    {
+      "at": "@t:30",
+      "caller": "$seat:builder",
+      "command": "add_task",
+      "operation_id": "create_task",
+      "key": "$key:add_task_30",
+      "path_params": {},
+      "body": {
+        "title": "Check the rollout notes",
+        "details": "Check the dates against the published release plan.",
+        "criteria": [
+          {
+            "text": "The rollout notes use the published dates.",
+            "kind": "build"
+          },
+          {
+            "text": "An independent reviewer agrees.",
+            "kind": "review"
+          }
+        ],
+        "mention_id": "$mention:opening"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:5", "type": "task.created", "schema_version": 4, "at": "@t:30", "effective_at": "@t:30", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:rollout", "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:add_task_30", "payload": {"state": "backlog", "added_action_ids": [], "imaginarium_entry": null, "added_criterion_ids": [], "mention_id": "$mention:opening"}},
+          {"ref": "@event:6", "type": "task.delegated", "schema_version": 1, "at": "@t:30", "effective_at": "@t:30", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:rollout", "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:add_task_30", "payload": {"delegate_seat_id": "$seat:builder"}},
+          {"ref": "@event:7", "type": "task.contract_changed", "schema_version": 1, "at": "@t:30", "effective_at": "@t:30", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:rollout", "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:add_task_30", "payload": {"contract_version": 1, "minimum_strength_rank": null, "added_criterion_ids": ["$criterion:dates", "$criterion:review"], "reset_criterion_ids": [], "removed_criterion_ids": [], "added_action_ids": [], "removed_action_ids": []}},
+          {"ref": "@event:8", "type": "task.ready", "schema_version": 1, "at": "@t:30", "effective_at": "@t:30", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:rollout", "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:add_task_30", "payload": {"wait_cause": null}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "wait_ready", "step_class": "waiting", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:8"}
+        ],
+        "steps_closed": [],
+        "result_fields": {
+          "task_id": "$task:1",
+          "state": "ready"
+        }
+      }
+    },
+    {
+      "at": "@t:40",
+      "caller": "$seat:builder",
+      "command": "add_task",
+      "operation_id": "create_task",
+      "key": "$key:add_task_40",
+      "path_params": {},
+      "body": {
+        "title": "Check the rollout notes",
+        "details": "Check the dates against the published release plan.",
+        "criteria": [
+          {
+            "text": "The rollout notes use the published dates.",
+            "kind": "build"
+          },
+          {
+            "text": "An independent reviewer agrees.",
+            "kind": "review"
+          }
+        ],
+        "mention_id": "$mention:opening"
+      },
+      "expect": {
+        "outcome": "refused",
+        "refusal": {
+          "code": "invalid_state",
+          "rule_id": null
+        },
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:50",
+      "caller": "$seat:builder",
+      "command": "reply_to_mention",
+      "operation_id": "reply_to_mention",
+      "key": "$key:reply_to_mention_50",
+      "path_params": {
+        "id": "$mention:opening"
+      },
+      "body": {
+        "attempt_id": "$mention_attempt:first",
+        "text": "Added the rollout notes check.",
+        "new_task_id": "$task:1"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:9", "type": "chat.message_posted", "schema_version": 1, "at": "@t:50", "effective_at": "@t:50", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "chat_message", "subject_id": "$chat_message:reply", "cause_id": null, "command_id": "$key:reply_to_mention_50", "payload": {"task_id": null, "reply_to_mention_id": "$mention:opening"}},
+          {"ref": "@event:10", "type": "mention.replied", "schema_version": 1, "at": "@t:50", "effective_at": "@t:50", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": "@event:9", "command_id": "$key:reply_to_mention_50", "payload": {"attempt_id": "$mention_attempt:first", "reply_chat_message_id": "$chat_message:reply", "reply_comment_id": null}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "reply_id": "$chat_message:reply",
+          "outcomes": []
+        }
+      }
+    },
+    {
+      "at": "@t:60",
+      "caller": "$user:owner",
+      "command": "cancel",
+      "operation_id": "cancel_task",
+      "key": "$key:cancel_60",
+      "path_params": {
+        "id": "$task:1"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:11", "type": "task.cancelled", "schema_version": 1, "at": "@t:60", "effective_at": "@t:60", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": "$project:rollout", "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:cancel_60", "payload": {}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "wait_ready", "closing_event_id": "@event:11"}
+        ]
+      }
+    }
+  ]
+}

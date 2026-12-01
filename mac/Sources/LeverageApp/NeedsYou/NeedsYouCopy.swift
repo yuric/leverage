@@ -33,6 +33,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
     case startedWarning, waive, returnForRework, criteriaToReopen
     case unconfirmedHeading, unconfirmedBody, unconfirmedBeforeStart, unconfirmedAfterStart, unconfirmedStartUnknown
     case offerAgain, markDone, actionChoice, approvedByYou, anAgent, approvalUnknown
+    case mentionedHeading, mentionedBody
     case accessHeading, accessBody, grantAccess
     case taskBudgetHeading, projectBudgetHeading, aProject, reportedAmount
     case raiseCap, changeBudget, resumeProject, amount, amountHint, saveAmount
@@ -162,6 +163,8 @@ enum NeedsYouCopy: OwnerFacingCopy {
         case .approvedByYou: "you"
         case .anAgent: "An agent"
         case .approvalUnknown: "an agent"
+        case .mentionedHeading: "{agent} mentioned you"
+        case .mentionedBody: "Reply to the agent or dismiss its mention."
         case .accessHeading: "{agent} needs access"
         case .accessBody: "Give the agent the access it needs to continue."
         case .grantAccess: "I have given access"

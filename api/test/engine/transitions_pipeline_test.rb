@@ -12,7 +12,7 @@ class TransitionsPipelineTest < ActiveSupport::TestCase
     def perform(ctx)
       task = Task.create!(workspace_id: ctx.workspace.id, state: "backlog")
       ctx.emit("task.created", task: task,
-        payload: { state: "backlog", added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [] })
+        payload: { state: "backlog", added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [], mention_id: nil })
       ctx.emit("task.promoted", task: task, payload: {})
       @result = { "task_id" => task.id }
     end
@@ -23,7 +23,7 @@ class TransitionsPipelineTest < ActiveSupport::TestCase
     def perform(ctx)
       task = Task.create!(workspace_id: ctx.workspace.id, state: "backlog")
       ctx.emit("task.created", task: task,
-        payload: { state: "backlog", added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [] })
+        payload: { state: "backlog", added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [], mention_id: nil })
       ctx.emit("task.promoted", task: task, payload: { made_up: true })
     end
   end

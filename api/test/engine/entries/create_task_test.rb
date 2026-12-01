@@ -20,7 +20,7 @@ class CreateTaskTest < ActiveSupport::TestCase
     assert events.all? { |event| event.actor_kind == "seat" && event.actor_id == @seat.id }
     created = events.first
     assert_equal Leverage::Contract.event_type("task.created").fetch("schema_versions").max, created.schema_version
-    assert_equal({ "state" => "backlog", "added_action_ids" => [], "imaginarium_entry" => nil, "added_criterion_ids" => [] },
+    assert_equal({ "state" => "backlog", "added_action_ids" => [], "imaginarium_entry" => nil, "added_criterion_ids" => [], "mention_id" => nil },
       created.payload)
   end
 

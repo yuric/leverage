@@ -319,6 +319,9 @@ class StateMachineTest < Minitest::Test
     row = rows.find { |candidate| candidate["command"] == "change_seat" }
     assert_equal %w[seat.changed], row.fetch("events")
     assert_equal [
+      %w[mention.attempt_ended disabling_seat_with_open_attempt],
+      %w[mention.withdrawn disabling_seat_with_mentions],
+      %w[task.delegation_cleared delegate_loses_standing],
       %w[task.released disables_seat_holding_working_task],
       %w[task.released turns_deliver_off_holding_working_task]
     ], row.fetch("conditional_events").map { |entry| entry.values_at("event", "when") }.sort

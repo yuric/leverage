@@ -51,6 +51,10 @@ module OpenapiAssertions
       assert body.nil? || body == {}, "#{verb.upcase} #{template} takes no body, got #{body.inspect}"
       return
     end
+    if body.nil?
+      assert_equal false, request_body.fetch("required", false), "#{verb.upcase} #{template} requires a body"
+      return
+    end
     pointer = "#/paths/#{escape(template)}/#{verb}/requestBody/content/application~1json/schema"
     assert_valid(pointer, body, "request to #{verb.upcase} #{template}")
   end

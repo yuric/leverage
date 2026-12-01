@@ -187,10 +187,10 @@ def check_agent_tools(cases, registry, openapi):
         rf"summary: {quoted}, inputSchema: {quoted}, roles: \[([^\]]*)\]\),$",
         tools_text, re.MULTILINE)
     operations = [op for op in registry["operations"] if op["tag"] == "agent"]
-    cases.check("AgentTools.swift has all 28 agent operations in registry order "
+    cases.check("AgentTools.swift has all 37 agent operations in registry order "
                 "(including add_comment, FR-047)",
                 [json.loads(row[0]) for row in rows] == [op["operation_id"] for op in operations]
-                and len(rows) == 28, f"found {len(rows)} tool declarations")
+                and len(rows) == 37, f"found {len(rows)} tool declarations")
     roles = load(ROLES)["roles"]
     for raw_id, method, raw_path, raw_summary, raw_schema, role_list in rows:
         tool_id = json.loads(raw_id)
@@ -217,10 +217,19 @@ def check_agent_tools(cases, registry, openapi):
         cases.check(f"{tool_id} requires every path and required body field",
                     expected_fields <= set(schema.get("properties", {}))
                     and expected_fields <= set(schema.get("required", [])))
+        parameters = [openapi["components"]["parameters"][p["$ref"].split("/")[-1]] if "$ref" in p else p
+                      for p in interface.get("parameters", [])]
+        for parameter in parameters:
+            if parameter["in"] != "query":
+                continue
+            name = parameter["name"]
+            cases.check(f"{tool_id} carries the {name} query shape and required flag",
+                        schema["properties"].get(name) == parameter["schema"]
+                        and (name in schema["required"]) == parameter.get("required", False))
         if tool_id == "submit_job_result":
             result = schema.get("properties", {}).get("result", {})
-            cases.check("submit_job_result retains its four resolved result alternatives and path id",
-                        "id" in schema.get("required", []) and len(result.get("oneOf", [])) == 4
+            cases.check("submit_job_result retains its five resolved result alternatives and path id",
+                        "id" in schema.get("required", []) and len(result.get("oneOf", [])) == 5
                         and {"outcome", "answer", "basis"} in [
                             set(alternative.get("required", [])) for alternative in result["oneOf"]])
 
@@ -332,6 +341,19 @@ def check_descriptors(cases):
                 and "public var descriptor: HarnessDescriptor {" in swift)
     cases.check("Antigravity cannot review, from its harness file",
                 re.search(r"harness: \.agy,(?:\n.*?){5}canReview: false", swift) is not None)
+    for path in sorted(HARNESSES.glob("*.json")):
+        descriptor = load(path)
+        isolation = str(descriptor["can_disable_file_and_shell_tools"]).lower()
+        block = re.search(r"harness: \." + re.sub(r"_([a-z])", lambda m: m[1].upper(), descriptor["harness"])
+                          + r",.*?canDisableFileAndShellTools: (true|false),", swift, re.S)
+        cases.check(f"{descriptor['harness']} carries its tools-off support into Swift",
+                    block is not None and block.group(1) == isolation)
+
+    def no_tools_off_field(providers, harnesses, schemas):
+        edit(harnesses / "codex.json", lambda d: d.pop("can_disable_file_and_shell_tools"))
+    missing_code, missing_output, _, _ = run_descriptors(no_tools_off_field)
+    cases.check("an omitted tools-off declaration fails before Swift is generated",
+                missing_code == 1 and "can_disable_file_and_shell_tools" in missing_output, missing_output)
     copy_json = json.loads(stand_ins)
     cases.check("the stand-ins' copy names each token's validity endpoint and each tool's provider",
                 copy_json["providers"]["openrouter"]["endpoint"] == "/api/v1/key"

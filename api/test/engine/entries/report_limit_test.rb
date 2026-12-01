@@ -48,7 +48,7 @@ class ReportLimitTest < ActiveSupport::TestCase
       assert_equal [ "app", scenario.helper.id, @task.id, 0, key ],
         [ event.actor_kind, event.actor_id, event.task_id, event.round, event.command_id ]
     end
-    assert_equal({ "seat_id" => @builder.id, "review_id" => nil, "job_id" => nil, "window" => "five_hour" },
+    assert_equal({ "seat_id" => @builder.id, "review_id" => nil, "job_id" => nil, "mention_attempt_id" => nil, "window" => "five_hour" },
       limit.payload.except("reset_at"))
     assert_in_delta reset.to_f, Time.iso8601(limit.payload["reset_at"]).to_f, 0.000_001
     assert_equal({ "from_credential_id" => @claude_a.id, "model" => nil, "seat_id" => @builder.id, "review_id" => nil,
@@ -95,7 +95,7 @@ class ReportLimitTest < ActiveSupport::TestCase
 
     limit, opened, inbox_opened = written
     assert_equal %w[credential.limit_reached hold.opened inbox.opened], written.map(&:type)
-    assert_equal({ "seat_id" => builder.id, "review_id" => nil, "job_id" => nil, "window" => "weekly", "reset_at" => nil },
+    assert_equal({ "seat_id" => builder.id, "review_id" => nil, "job_id" => nil, "mention_attempt_id" => nil, "window" => "weekly", "reset_at" => nil },
       limit.payload)
     assert_equal grok_z.id, opened.payload["credential_id"]
     item = InboxItem.find_by!(hold_id: open_hold(task).id)

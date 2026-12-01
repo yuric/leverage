@@ -8,6 +8,28 @@ import Testing
 @testable import LeverageMCP
 
 struct MCPHTTPClientTests {
+    @Test func forwardsRequiredAttemptAndOptionalChatCursorToHTTP() async throws {
+        let host = "mcp-mention-fixture.invalid"
+        let session = StubURLProtocol.session(host: host, answers: Array(repeating: .init(status: 200, json: "{}"), count: 3))
+        defer { session.invalidateAndCancel() }
+        let client = MCPHTTPClient(transport: HTTPTransport(baseURL: URL(string: "http://\(host)")!, session: session))
+        let caller = ToolCaller(transport: client.send)
+        let catalog = ToolCatalog()
+        let mention = try #require(catalog.tool(named: "get_mention"))
+        let chat = try #require(catalog.tool(named: "get_chat"))
+        let attempt = UUID().contractString
+        #expect(mention.inputSchema["required"]?.arrayValue?.contains(.string("attempt")) == true)
+        #expect(chat.inputSchema["required"]?.arrayValue?.contains(.string("before")) == false)
+        #expect(await caller.call(mention, arguments: ["id": .string(taskID)]).isError)
+        #expect(await caller.call(chat, arguments: ["before": .string("invalid")]).isError)
+        #expect(await !caller.call(mention, arguments: ["id": .string(taskID), "attempt": .string(attempt)]).isError)
+        #expect(await !caller.call(chat, arguments: ["before": .string(taskID)]).isError)
+        #expect(await !caller.call(chat, arguments: [:]).isError)
+        let urls = StubURLProtocol.requests(host: host).compactMap(\.url)
+        #expect(urls.map(\.path) == ["/v1/mentions/\(taskID)", "/v1/chat", "/v1/chat"])
+        #expect(urls.map(\.query) == ["attempt=\(attempt)", "before=\(taskID)", nil])
+    }
+
     @Test func getJoinRequestsMCPInstructions() async throws {
         let host = "mcp-join-fixture.invalid"
         let session = StubURLProtocol.session(host: host, answer: .init(status: 200, json: """

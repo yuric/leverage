@@ -178,21 +178,20 @@ struct Interruption: Sendable {
     /// recorded replies, since no helper-found tool has a version. No such
     /// run exists yet, so every report leaves the version to the helper.
     static func report(_ outcome: RunOutcome, of subject: InterruptedWork, at observedAt: Date) -> RunEndReport {
-        let taskID: UUID?
-        let reviewID: UUID?
-        let jobID: UUID?
+        var taskID: UUID?, reviewID: UUID?, jobID: UUID?, attemptID: UUID?
         switch subject {
-        case .task(let id): (taskID, reviewID, jobID) = (id, nil, nil)
-        case .review(let id): (taskID, reviewID, jobID) = (nil, id, nil)
-        case .job(let id): (taskID, reviewID, jobID) = (nil, nil, id)
+        case .task(let id): taskID = id
+        case .review(let id): reviewID = id
+        case .job(let id): jobID = id
+        case .mentionAttempt(let id): attemptID = id
         }
         if case .limit(let window, let resetAt) = outcome {
             return RunEndReport(
-                kind: .limit, window: window, resetAt: resetAt, taskID: taskID, reviewID: reviewID, jobID: jobID,
+                kind: .limit, window: window, resetAt: resetAt, taskID: taskID, reviewID: reviewID, jobID: jobID, mentionAttemptID: attemptID,
                 toolVersion: nil, observedAt: observedAt)
         }
         return RunEndReport(
-            kind: .signedOut, window: nil, resetAt: nil, taskID: taskID, reviewID: reviewID, jobID: jobID,
+            kind: .signedOut, window: nil, resetAt: nil, taskID: taskID, reviewID: reviewID, jobID: jobID, mentionAttemptID: attemptID,
             toolVersion: nil, observedAt: observedAt)
     }
 }

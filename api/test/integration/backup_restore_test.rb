@@ -193,7 +193,11 @@ class BackupRestoreTest < CommittingTestCase
   end
 
   # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
-  NEWEST_MIGRATION = "20261201020000".freeze
+  NEWEST_MIGRATION = "20261201030300".freeze # CreateDirectingViews
+  DIRECTING_CHAT_MIGRATION = "20261201030200".freeze
+  DIRECTING_SOLUTIONS_MIGRATION = "20261201030100".freeze
+  DIRECTING_TASK_MIGRATION = "20261201030000".freeze
+  TOKEN_SPEND_MIGRATION = "20261201020000".freeze
   SINGLE_LOGIN_MIGRATION = "20261201010000".freeze
   IMAGINARIUM_CATALOG_MIGRATION = "20261130000400".freeze
   ADOPTION_LIMIT_MIGRATION = "20261130000300".freeze
@@ -206,6 +210,18 @@ class BackupRestoreTest < CommittingTestCase
   STEP_REPAIR_MIGRATION = "20261125190000".freeze
   IMAGINARIUM_SOURCE_MIGRATION = "20261125000100".freeze
   BEFORE_NEWEST_MIGRATION = <<~SQL.freeze
+    DROP TABLE task_labels, labels, views;
+    ALTER TABLE workspaces DROP COLUMN default_views_seeded_at;
+    DROP TABLE mention_attempts, mentions, chat_messages, seat_capabilities;
+    DROP TABLE access_responses, access_requests, inbox_notes;
+    DROP INDEX index_inbox_items_open_by_subject;
+    ALTER TABLE inbox_items DROP COLUMN revision, DROP COLUMN recommended_choice,
+      DROP COLUMN recommendation_reason, DROP COLUMN suggested_value;
+    ALTER TABLE questions DROP COLUMN solutions;
+    DROP TABLE tag_release_exclusions, task_tags;
+    DROP TRIGGER tasks_date_state_change ON tasks;
+    DROP FUNCTION leverage_date_task_state_change();
+    ALTER TABLE tasks DROP COLUMN delegate_seat_id, DROP COLUMN state_changed_at;
     ALTER TABLE credentials DROP CONSTRAINT credentials_run_spend_ceiling_is_a_tokens, DROP COLUMN run_spend_ceiling;
     DROP INDEX index_credentials_one_single_login_per_workspace;
     ALTER TABLE credentials DROP COLUMN single_login;
@@ -224,7 +240,8 @@ class BackupRestoreTest < CommittingTestCase
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
     DELETE FROM schema_migrations WHERE version IN
-      ('#{NEWEST_MIGRATION}', '#{SINGLE_LOGIN_MIGRATION}', '#{IMAGINARIUM_CATALOG_MIGRATION}', '#{ADOPTION_LIMIT_MIGRATION}',
+      ('#{NEWEST_MIGRATION}', '#{DIRECTING_CHAT_MIGRATION}', '#{DIRECTING_SOLUTIONS_MIGRATION}', '#{DIRECTING_TASK_MIGRATION}',
+       '#{TOKEN_SPEND_MIGRATION}', '#{SINGLE_LOGIN_MIGRATION}', '#{IMAGINARIUM_CATALOG_MIGRATION}', '#{ADOPTION_LIMIT_MIGRATION}',
        '#{LEASE_BUDGET_MIGRATION}', '#{ADOPTION_ATTEMPTS_MIGRATION}', '#{HOSTED_LEASE_MIGRATION}',
        '#{HOSTED_BINDING_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}',
        '#{STEP_REPAIR_MIGRATION}', '#{IMAGINARIUM_SOURCE_MIGRATION}');
@@ -270,6 +287,23 @@ class BackupRestoreTest < CommittingTestCase
     ActiveRecord::Base.lease_connection.select_values("SELECT version FROM schema_migrations")
   end
 
+  def assert_directing_schema_restored
+    db = ActiveRecord::Base.lease_connection
+    [ DIRECTING_TASK_MIGRATION, DIRECTING_SOLUTIONS_MIGRATION, DIRECTING_CHAT_MIGRATION, NEWEST_MIGRATION ].each do |version|
+      assert_includes migration_versions, version
+    end
+    tables = %w[task_tags tag_release_exclusions access_requests access_responses inbox_notes
+                chat_messages mentions mention_attempts seat_capabilities labels task_labels views]
+    tables.each { |table| assert db.table_exists?(table), "#{table} is missing from the restore" }
+    { tasks: %w[delegate_seat_id state_changed_at], questions: %w[solutions],
+      inbox_items: %w[revision recommended_choice recommendation_reason suggested_value],
+      workspaces: %w[default_views_seeded_at] }.each do |table, columns|
+      columns.each { |column| assert db.column_exists?(table, column), "#{table}.#{column} is missing from the restore" }
+    end
+    assert_includes triggers_on("tasks"), "tasks_date_state_change"
+    assert db.index_name_exists?(:inbox_items, "index_inbox_items_open_by_subject")
+  end
+
   # A dump carries the schema of the day it was made, and the replay test
   # runs with today's code: without the migrations in between, no dump
   # made before the newest of them could be restored.
@@ -297,7 +331,8 @@ class BackupRestoreTest < CommittingTestCase
 
     assert_match(/workspace #{walk.workspace_id}: #{walked.size} events, replay ok, audit ok/, out)
     on_database(@scratch) do
-      assert_includes migration_versions, NEWEST_MIGRATION
+      assert_directing_schema_restored
+      assert_includes migration_versions, TOKEN_SPEND_MIGRATION
       refute_empty Credential.all
       assert_equal Credential.all.map { |row| Leverage::Providers.single_login?(row.provider) }, Credential.all.map(&:single_login),
         "FR-064: the restore sets single_login from the descriptors"

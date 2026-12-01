@@ -92,7 +92,7 @@ the two differ:
 | --- | --- | --- |
 | `event_types` | `type`, `group` (the PRD's group cell), `subject_kinds`, `schema_versions`, `written_as_side_event` | type and group |
 | `hold_reasons` | `reason`, `lease_clock` (`pauses`, `runs`, `no_lease`), `in_blocked`, `step`, `needs_you_item` | reason, lease clock, In Blocked, step |
-| `refusals` | `code`, `precedence` (1 is returned first; `null` for a claims-only code), `claims_only`, `owner_only` | code, order, claims only, owner only |
+| `refusals` | `code`, `precedence` (1 is returned first; `null` for command-specific `not_eligible`), `claims_only`, `owner_only`, and `commands` for a command-specific refusal | code, order and caller or command scope |
 | `check_results` | a string | the value |
 
 What the other fields mean:
@@ -135,7 +135,7 @@ An operation's `caller`:
 | `any` | Any signed-in seat. |
 | `builder`, `reviewer` | A seat with that role, or a General seat (`roles.json` `acts_as`). |
 | `holder` | The task's holder (the builder with the lease, or the provisional claimant). |
-| `job_claimer` | A seat whose role claims jobs: the orchestrator claims rule checks, questions and approvals, the planner claims contract drafts, and a General seat claims all four. |
+| `job_claimer` | A seat whose role claims jobs: the orchestrator claims rule checks, questions, approvals and solution recommendations, the planner claims contract drafts, and a General seat can claim both roles’ work. A recommendation also requires its declared capability. |
 | `job_holder` | The seat that claimed the job, while the owner has not turned it off (UX-13b). |
 | `creator` | An enabled seat whose permissions include Create tasks (UX-11, UX-13c). |
 | `owner` | The owner's signed-in session (`sign_in_owner` itself takes the sign-in identity instead). |
@@ -1121,3 +1121,26 @@ pull requests build against; no token runs work yet (FR-071).
   `credential_signed_out` hold on a token, with Verify and Remove. An item
   may name the `credential_kind` it opens for; `account_signed_out` is the
   login's, which the hold reason's registry row names.
+
+## What Directing agents adds
+
+[Milestone 8](../../docs/PRD.md#directing-agents) extends the contract for
+the floor, command menu, solutions, tags, chat, delegation, labels and
+views. The state table's refusal guards name both the condition and its
+code. An event-triggered recommendation job names the item and revision
+it judges. Each server-side Needs you item specifies its numbered
+solutions, their values and the binding required to pick one.
+
+The interface types distinguish a question answer from an access response,
+and distinguish a mention attempt from held work. A mention read needs
+an attempt id, and the optional chat cursor pages back from a message.
+The agent tool generator carries query parameters into the MCP schema
+and transport. The roles table defines the material permitted for each
+source of a mention. [ADR 0026](../../docs/adr/0026-bind-a-mention-reply-to-one-attempt.md)
+records the attempt protocol and harness isolation field.
+
+Traces 29 through 34 cover delegation, attempt expiry and rearming,
+the per-entry mention limit, a requested task, a resolved Blocked tag
+and a stale solution pick. Current writers and traces use the newest
+payload version. The loader keeps the earlier event schemas for replay
+of retained workspace logs.

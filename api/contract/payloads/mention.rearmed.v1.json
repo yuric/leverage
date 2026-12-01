@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mention.rearmed v1",
+  "description": "The owner makes the same mention available after the identified attempt ended.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "attempt_id": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "attempt_id"
+  ],
+  "examples": [
+    {
+      "attempt_id": "00000000-0000-4000-8000-000000000001"
+    }
+  ]
+}

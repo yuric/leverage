@@ -502,9 +502,14 @@ struct ClientPathsTests {
         #expect(sent.header("Authorization") == expectedToken.map { "Bearer \($0)" })
 
         // The body fits the operation's request schema.
-        let requestSchemaRef = ContractDocument.openAPIOperation(operation)?["requestBody"]?["content"]?[
+        let requestBody = ContractDocument.openAPIOperation(operation)?["requestBody"]
+        let requestSchemaRef = requestBody?["content"]?[
             "application/json"]?["schema"]?["$ref"]?.stringValue
-        if let requestSchemaRef {
+        if requestBody?["required"] == .bool(false) {
+            // These clients perform the original action without an item binding.
+            #expect(sent.body == nil)
+            #expect(sent.header("Content-Type") == nil)
+        } else if let requestSchemaRef {
             let schemaName = try #require(ContractDocument.component(of: requestSchemaRef))
             let schema = try #require(ContractDocument.schema(schemaName))
             let bodyData = try #require(sent.body, "\(operation) sent no body")

@@ -49,6 +49,8 @@ struct InterruptionReporter: Sendable {
             work = .task(task)
         } else if let review = end.reviewID {
             work = .review(review)
+        } else if let attempt = end.mentionAttemptID {
+            work = .mentionAttempt(attempt)
         } else if let job = end.jobID {
             work = .job(job)
         } else {

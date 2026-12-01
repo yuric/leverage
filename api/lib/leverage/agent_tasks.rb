@@ -51,7 +51,7 @@ module Leverage
       definition = Contract.needs_you.fetch("items").find { |item| item.fetch("item") == "agent_task_incomplete" }
       item = InboxItem.create!(workspace_id: task.workspace_id, kind: definition.fetch("item"), about_kind: "task",
         about_id: task.id, hold_id: hold.id, facts: { seat_id: seat_id }, opened_at: ctx.at,
-        choices: definition.fetch("choices").pluck("choice"))
+        choices: InboxItems.executable_choices(definition).pluck("choice"))
       ctx.emit("inbox.opened", task: task, subject: item, cause_id: opened.id, actor_kind: "app", actor_id: nil,
         payload: { kind: item.kind })
     end

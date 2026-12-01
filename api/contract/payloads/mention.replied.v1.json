@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mention.replied v1",
+  "description": "The reply identifies a chat message or task comment. An owner replying to a Needs you entry uses no attempt.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "attempt_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "reply_chat_message_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "reply_comment_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "attempt_id",
+    "reply_chat_message_id",
+    "reply_comment_id"
+  ],
+  "examples": [
+    {
+      "attempt_id": "00000000-0000-4000-8000-000000000001",
+      "reply_chat_message_id": "00000000-0000-4000-8000-000000000001",
+      "reply_comment_id": null
+    }
+  ],
+  "oneOf": [
+    {
+      "properties": {
+        "reply_chat_message_id": {
+          "type": "string"
+        },
+        "reply_comment_id": {
+          "type": "null"
+        }
+      }
+    },
+    {
+      "properties": {
+        "reply_chat_message_id": {
+          "type": "null"
+        },
+        "reply_comment_id": {
+          "type": "string"
+        }
+      }
+    }
+  ]
+}

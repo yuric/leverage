@@ -113,7 +113,7 @@
           {
             "ref": "@event:1",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:0",
             "effective_at": "@t:0",
             "actor_kind": "owner",
@@ -129,8 +129,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -574,7 +573,7 @@
           {
             "ref": "@event:10",
             "type": "credential.signed_out",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:600",
             "effective_at": "@t:600",
             "actor_kind": "app",
@@ -589,8 +588,7 @@
             "payload": {
               "seat_id": "$seat:builder",
               "review_id": null,
-              "job_id": null
-            }
+              "job_id": null, "mention_attempt_id": null}
           },
           {
             "ref": "@event:11",
@@ -617,7 +615,7 @@
           {
             "ref": "@event:12",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:600",
             "effective_at": "@t:600",
             "actor_kind": "app",
@@ -774,7 +772,7 @@
           {
             "ref": "@event:16",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:800",
             "effective_at": "@t:800",
             "actor_kind": "app",

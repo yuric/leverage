@@ -253,7 +253,7 @@ class OpenapiTest < Minitest::Test
     assert_equal PROVISIONAL_READS.sort, provisional.sort
     stable = owner_reads - provisional
     assert_equal %w[get_imaginarium_catalog get_owner_command get_owner_identity get_setup_state get_workspace_export
-      get_workspace_settings list_events list_inbox], stable.sort
+      get_workspace_settings list_events list_inbox get_agent_floor search_workspace get_owner_chat list_labels list_views get_view_tasks get_inbox_navigation].sort, stable.sort
   end
 
   def test_health_is_infrastructure_outside_the_agent_calls
@@ -360,7 +360,9 @@ class OpenapiTest < Minitest::Test
     assert_equal({ "$ref" => "#/components/schemas/JobResultRequest" }, request_schema("submit_job_result"))
     assert_equal "#/components/schemas/CompleteContractRequest", schemas.fetch("ContractDraftJobResult").fetch("$ref")
     assert_equal [ "$ref" ], schemas.fetch("ContractDraftJobResult").keys - %w[description]
-    assert_equal({ "$ref" => "#/components/schemas/CompleteContractRequest" }, request_schema("complete_contract"))
+    owner = deref(request_schema("complete_contract"))
+    assert_equal schemas.fetch("CompleteContractRequest").fetch("properties"), owner.fetch("properties").except("tags", "binding")
+    assert_equal schemas.fetch("CompleteContractRequest").fetch("required"), owner.fetch("required")
   end
 
   # ARCHITECTURE: every changing call answers one outcome body. A one-time
@@ -434,9 +436,9 @@ class OpenapiTest < Minitest::Test
       schemas.fetch("CredentialReading").fetch("required").sort
     assert_equal %w[label kind window percent_used reset_at value].sort, schemas.fetch("Figure").fetch("required").sort
     assert_equal %w[count kind expires_at].sort, schemas.fetch("Reset").fetch("required").sort
-    assert_equal %w[credential_id seat_id task_id review_id job_id window reset_at observed_at tool_version].sort,
+    assert_equal %w[credential_id seat_id window reset_at observed_at tool_version].sort,
       schemas.fetch("LimitReport").fetch("required").sort
-    assert_equal %w[credential_id seat_id task_id review_id job_id observed_at tool_version].sort,
+    assert_equal %w[credential_id seat_id observed_at tool_version].sort,
       schemas.fetch("SignOutReport").fetch("required").sort
     assert_equal({ "$ref" => "#/components/schemas/LimitReport" }, request_schema("report_limit"))
     assert_equal({ "$ref" => "#/components/schemas/SignOutReport" }, request_schema("report_signed_out"))

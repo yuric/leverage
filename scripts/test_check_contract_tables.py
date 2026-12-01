@@ -586,6 +586,11 @@ def parser_cases(module, prd):
             "owner", "planner", "creator"}:
         FAILURES.append("creator qualifier")
         print("FAIL the qualifier \"in the call that adds the task\" was not dropped")
+    access = module.choice_operations(
+        "Mark the access granted, save a response, or cancel. Other saves a response or settles this request.")
+    if access != ["cancel_task", "grant_access", "grant_access", "save_access_response", "save_access_response"]:
+        FAILURES.append("access solutions and Other")
+        print(f"FAIL the access choices were read as {access}")
     offered = module.choice_operations("Complete the contract, ask a planner to draft it, or cancel.")
     if offered != ["cancel_task", "complete_contract", "draft_contract"]:
         FAILURES.append("contract choices")

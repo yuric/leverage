@@ -263,7 +263,7 @@ class SeatRunsTest < ActiveSupport::TestCase
     end
 
     assert_empty calls
-    assert_equal({ "reason" => "seat_removed", "wait_cause" => "credential_limit" }, @released.payload,
+    assert_equal({ "reason" => "seat_removed", "wait_cause" => "credential_limit", "tag_revisions" => [] }, @released.payload,
       "the one other builder has no available account (HE-35)")
   end
 

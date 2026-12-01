@@ -24,7 +24,7 @@
       }
     },
     "guard_conditions": {
-      "description": "Guards that only name when a conditional or side event is written.",
+      "description": "Conditions for refusals or conditional events. Refusal guards use the registered precedence before a command changes state.",
       "type": "array",
       "items": {"$ref": "#/$defs/guard_definition"}
     },
@@ -51,6 +51,7 @@
         "required": ["command", "work_call", "blocked_by_hold", "allowed_while_pending"],
         "properties": {
           "command": {"$ref": "#/$defs/name"},
+          "refusal_guards": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["when", "refusal"], "properties": {"when": {"$ref": "#/$defs/name"}, "refusal": {"$ref": "#/$defs/name"}}}},
           "work_call": {"type": "boolean"},
           "blocked_by_hold": {"type": "boolean"},
           "allowed_while_pending": {"type": "boolean"},
