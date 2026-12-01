@@ -172,7 +172,7 @@ struct SetupGuideTests {
         let sameProvider = Fixtures.seat(
             UUID(), name: "Claude again", role: .general, credential: Fixtures.secondLoginID)
         let facts = Points.facts([Points.claude, Points.codex], [Points.claudeAgent, sameProvider])
-        #expect(facts.nextLoginWithoutAgent == nil)
+        #expect(facts.nextCredentialWithoutAgent == nil)
         let note = SetupGuide.note(for: facts, place: .agents, taskPageOpen: false)
         #expect(note?.title == "One more, on your other login")
         #expect(note?.body == "Pick the login it runs on. General means it can build, review and check tasks.")

@@ -32,6 +32,9 @@ public enum LeverageClientError: Error, Equatable, Sendable {
     case missingPathParameter(String)
     /// This API client has no implementation of the operation.
     case unsupportedOperation(ContractOperation)
+    /// The contract does not list this owner operation yet, so the client
+    /// cannot send it (`set_spend_ceiling`, until the server serves it).
+    case notServedYet(String)
     /// The value is not an idempotency key.
     case invalidKey(String)
 }

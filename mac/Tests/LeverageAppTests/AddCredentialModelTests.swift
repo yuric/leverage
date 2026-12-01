@@ -40,7 +40,7 @@ struct AddCredentialModelTests {
     ) -> AddCredentialModel {
         AddCredentialModel(
             api: owner, credentialID: credentialID, onAdded: { added.update { $0 += 1 } }, timing: .quick,
-            helper: runtime.helper)
+            helper: runtime.helper, locale: Locale(identifier: "en_US"))
     }
 
     private func passing(_ updated: Int = 5) -> HelperRequestStatus {
@@ -659,13 +659,109 @@ struct AddCredentialModelTests {
         let containsTokenMarker = String(decoding: encoded, as: UTF8.self).contains("LVRG-TOKEN-")
         #expect(!containsTokenMarker)
         // Compare fields without printing the actual body on a failure.
+        let firstModel = try #require(ModelCatalog.tokenEntry(for: .openaiApi)?.models.first { $0.supportsTools }?.id)
         let expected: JSONValue = .object([
             "credential_id": .string(id.contractString), "kind": .string("api_token"), "provider": .string("openai_api"),
-            "name": .string("Team"), "masked_label": .string("••••••••"), "model": .null, "effort": .null,
-            "strength_rank": .null,
+            "name": .string("Team"), "masked_label": .string("••••••••"), "model": .string(firstModel), "effort": .null,
+            "strength_rank": .null, "run_spend_ceiling": .string("2.00"),
         ])
         let onlyExpectedFields = body == expected
         #expect(onlyExpectedFields)
+    }
+
+    @Test("a token's model is one of its provider's priced models that support tools, each shown with its price per million tokens, and $2.00 is offered as the ceiling (FR-077, FR-082)")
+    func tokenModelChoices() async throws {
+        for provider in ProviderNames.tokens {
+            let model = makeModel(owner(answers: [tokenPassed()]))
+            await start(model, provider)
+            let catalog = try #require(ModelCatalog.tokenEntry(for: provider))
+            let usable = catalog.models.filter(\.supportsTools)
+            #expect(model.offersTokenModel, "\(provider)")
+            #expect(model.tokenModels.map(\.id) == usable.map(\.id), "\(provider)")
+            #expect(model.tokenModel == usable.first?.id, "\(provider)")
+            #expect(model.ceiling == "2.00", "\(provider)")
+        }
+
+        let model = makeModel(owner(answers: [tokenPassed()]))
+        await start(model, .claudeApi)
+        let sonnet = try #require(model.tokenModels.first { $0.id == "claude-sonnet-5-5" })
+        #expect(sonnet.label == "claude-sonnet-5-5 · $2.00 in, $10.00 out per million tokens")
+        #expect(AddTokenCopy.modelLabel.text == "Model it runs")
+        #expect(AddTokenCopy.ceilingLabel.text == "Spend ceiling per run, in US dollars")
+        #expect(AddTokenCopy.ceilingHint.text == "A run stops when it has spent this much.")
+    }
+
+    @Test("Add sends the model the owner picked and the ceiling typed, as a decimal string, and a Retry sends them again")
+    func tokenAddSendsModelAndCeiling() async throws {
+        let owner = owner(answers: [failing(.tokenWorks, .unreachable), tokenPassed()])
+        let model = makeModel(owner)
+        await start(model, .claudeApi)
+        model.token = Self.madeUpToken
+        model.tokenModel = "claude-opus-5-5"
+        model.ceiling = " 5.5 "
+        #expect(model.canAddToken)
+        await model.addToken()
+        await model.retry()
+        let bodies = Fixtures.calls(owner, .addCredential).compactMap(\.body)
+        try #require(bodies.count == 2)
+        for body in bodies {
+            guard case .object(let fields) = body else { Issue.record("not an object"); continue }
+            #expect(fields["model"] == .string("claude-opus-5-5"))
+            #expect(fields["run_spend_ceiling"] == .string("5.50"))
+        }
+    }
+
+    @Test("a ceiling that is not an amount more than 0 keeps Add off and says why; a model not in the catalog keeps it off")
+    func tokenCeilingChecked() async {
+        let owner = owner(answers: [tokenPassed()])
+        let model = makeModel(owner)
+        await start(model, .openrouter)
+        model.token = Self.madeUpToken
+        for typed in ["", "0", "0.00", "-1", "two", "2.005", "1,000.00"] {
+            model.ceiling = typed
+            #expect(!model.canAddToken, "\(typed)")
+            #expect(model.ceilingLine == "Enter an amount in dollars, more than 0.", "\(typed)")
+        }
+        await model.addToken()
+        #expect(Fixtures.calls(owner, .addCredential).isEmpty)
+        model.ceiling = "0.50"
+        #expect(model.ceilingLine == nil)
+        #expect(model.canAddToken)
+        model.tokenModel = "not-in-the-catalog"
+        #expect(!model.canAddToken)
+    }
+
+    @Test("a token provider with no models in the catalog keeps today's flow: no model to pick, and neither a model nor a ceiling is sent")
+    func tokenWithoutCatalog() async throws {
+        let owner = owner(answers: [tokenPassed()])
+        let model = AddCredentialModel(
+            api: owner, credentialID: credentialID, onAdded: {}, timing: .quick, helper: FakeAppRuntime().helper,
+            locale: Locale(identifier: "en_US"), tokenModels: { _ in [] })
+        await start(model, .grokApi)
+        #expect(!model.offersTokenModel)
+        #expect(model.tokenModels.isEmpty)
+        model.token = Self.madeUpToken
+        #expect(model.canAddToken)
+        await model.addToken()
+        guard case .object(let fields)? = Fixtures.calls(owner, .addCredential).first?.body else {
+            Issue.record("Add credential was not sent")
+            return
+        }
+        #expect(fields["model"] == .null)
+        #expect(fields["run_spend_ceiling"] == nil)
+        #expect(model.step == .done)
+    }
+
+    @Test("step 2 of a token draws with its model and ceiling, light and dark")
+    func tokenFormDraws() async {
+        let model = makeModel(owner(answers: [tokenPassed()]))
+        await start(model, .openaiApi)
+        model.ceiling = "0"
+        for dark in [false, true] {
+            #expect(Fixtures.draws(
+                AddCredentialForm(model: model, cancel: {}).environment(\.colorScheme, dark ? .dark : .light),
+                width: 440, height: 520))
+        }
     }
 
     @Test("a failed token check has its own line and Retry sends the same ID and a new key")

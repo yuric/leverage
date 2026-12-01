@@ -88,6 +88,51 @@ struct CredentialRowTests {
         #expect(token.actions == [.rename, .verify, .remove])
     }
 
+    @Test("a token whose provider runs work shows its model, its ceiling and that a build's commands can read it, and its ceiling can be changed")
+    func workingToken() {
+        let tables = ProviderTables.madeUp(tokensRunWork: [.claudeApi])
+        let entry = AgentFixtures.token(id, name: "Work", model: "claude-sonnet-5-5", ceiling: "2.5", position: 1)
+        let token = CredentialRow(entry, now: now, calendar: AgentFixtures.utc, locale: AgentFixtures.usEnglish, tables: tables)
+        #expect(token.runsWork)
+        #expect(token.modelLine == "Runs claude-sonnet-5-5")
+        #expect(token.ceilingLine == "A run stops when it has spent $2.50.")
+        #expect(token.ceiling == Decimal(string: "2.5"))
+        #expect(token.keyLine == "Commands a build runs can read this token.")
+        #expect(token.tokenLine == nil)
+        #expect(token.actions == [.rename, .changeCeiling, .verify, .remove])
+
+        // The same token while its provider does not run work (FR-071).
+        let idle = CredentialRow(entry, now: now, calendar: AgentFixtures.utc, locale: AgentFixtures.usEnglish)
+        #expect(!idle.runsWork)
+        #expect(idle.tokenLine == "Not used for work yet. Leverage checks it and shows what its provider reports.")
+        #expect(idle.modelLine == nil)
+        #expect(idle.ceilingLine == nil)
+        #expect(idle.keyLine == nil)
+        #expect(idle.actions == [.rename, .verify, .remove])
+    }
+
+    @Test("a working token added before it had a model says it is not used for work, and how to give it one (ADR 0024 item 7)")
+    func workingTokenWithoutModel() {
+        let tables = ProviderTables.madeUp(tokensRunWork: [.claudeApi])
+        let entry = AgentFixtures.token(id, name: "Work", model: nil, ceiling: nil, position: 1)
+        let token = CredentialRow(entry, now: now, calendar: AgentFixtures.utc, locale: AgentFixtures.usEnglish, tables: tables)
+        #expect(!token.runsWork)
+        #expect(token.tokenLine == "Not used for work: it has no model. Remove it and add it again to choose one.")
+        #expect(token.modelLine == nil)
+        #expect(token.ceilingLine == nil)
+        #expect(token.actions == [.rename, .verify, .remove])
+    }
+
+    @Test("a stopped working token keeps Verify and Remove and never offers Sign in again (FR-065)")
+    func stoppedWorkingToken() {
+        let tables = ProviderTables.madeUp(tokensRunWork: [.openrouter])
+        let entry = AgentFixtures.token(id, name: "Work", provider: .openrouter, state: .signedOut, model: "x-ai/grok-4.7", position: 1)
+        let token = CredentialRow(entry, now: now, calendar: AgentFixtures.utc, locale: AgentFixtures.usEnglish, tables: tables)
+        #expect(!token.canSignInAgain)
+        #expect(token.actions.contains(.verify) && token.actions.contains(.remove))
+        #expect(!token.actions.contains(.signInAgain))
+    }
+
     @Test("logins have four menu items and show the handoff model only when set")
     func login() {
         #expect(row().actions == [.rename, .verify, .signInAgain, .remove])

@@ -2,6 +2,8 @@ import LeverageKit
 
 enum AddTokenCopy: OwnerFacingCopy {
     case loginProviders, tokenProviders, stepName, nameLabel, tokenLabel, add
+    // The model a token runs and its per-run spend ceiling (FR-077, FR-082).
+    case modelLabel, modelPrice, ceilingLabel, ceilingHint, ceilingInvalid
     case nameContainsToken, checkWorks
     case helperNotRunning
     case failRejected, failUnreachable, failTimedOut, failMissing, failStore, failProvider, failAnswer
@@ -14,6 +16,11 @@ enum AddTokenCopy: OwnerFacingCopy {
         case .nameLabel: "Name for this {provider} token"
         case .tokenLabel: "API token"
         case .add: "Add"
+        case .modelLabel: "Model it runs"
+        case .modelPrice: "{model} · {input} in, {output} out per million tokens"
+        case .ceilingLabel: "Spend ceiling per run, in US dollars"
+        case .ceilingHint: "A run stops when it has spent this much."
+        case .ceilingInvalid: "Enter an amount in dollars, more than 0."
         case .nameContainsToken: "Give it a name that does not include the token."
         case .checkWorks: "The token works"
         case .helperNotRunning: "Agents are not running on this Mac, so Leverage cannot check the token."
@@ -25,6 +32,13 @@ enum AddTokenCopy: OwnerFacingCopy {
         case .failAnswer: "{provider} could not complete the token check."
         case .failMissing: "This token is missing on this Mac."
         }
+    }
+
+    /// The line a failed Verify of a token leaves: a token its provider
+    /// turned down, or one missing on this Mac, no longer works.
+    static func verifyFailureLine(for failure: HelperCheckFailure?, provider: String) -> String {
+        if failure == .rejected || failure == .notSignedIn { return CredentialsCopy.tokenStopped.text }
+        return failureLine(for: failure, provider: provider)
     }
 
     static func failureLine(for failure: HelperCheckFailure?, provider: String) -> String {

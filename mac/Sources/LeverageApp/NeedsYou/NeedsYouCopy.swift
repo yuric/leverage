@@ -10,6 +10,8 @@ enum NeedsYouCopy: OwnerFacingCopy {
 
     // Account signed out.
     case signedOutHeading, signedOutBody, signInAgain, signInWaiting, signInWaitingGemini
+    // Token stopped working (FR-065).
+    case tokenStoppedHeading, tokenStoppedBody, itsProvider, verify, remove, verifyAccount, removeAccount
     // Limit with no reset time.
     case limitHeading, limitBody, limitBodyAutomatic
     // Sent back too many times.
@@ -45,7 +47,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
 
     // Notifications.
     case notificationsOff, openSystemSettings, settledBeforeYouSaw
-    case kindSignedOut, kindLimit, kindSentBack, kindOther
+    case kindSignedOut, kindLimit, kindSentBack, kindOther, kindTokenStopped
     case kindQuestion, kindApproval, kindStopped, kindUnconfirmed, kindAccess, kindBudget
     // Names used when a read could not say.
     case aTask, anAccount
@@ -62,6 +64,15 @@ enum NeedsYouCopy: OwnerFacingCopy {
         case .signInAgain: "Sign in again"
         case .signInWaiting: "Waiting for you to sign in in the window that opened"
         case .signInWaitingGemini: "Sign in to Antigravity on this Mac. Leverage continues on its own."
+
+        case .tokenStoppedHeading: "{account} stopped working"
+        case .tokenStoppedBody:
+            "{task} stopped because {account} no longer works. If you fixed it at {provider}, choose Verify and the task continues. If not, remove it."
+        case .itsProvider: "its provider"
+        case .verify: "Verify"
+        case .remove: "Remove"
+        case .verifyAccount: "Verify {account}"
+        case .removeAccount: "Remove {account}"
 
         case .limitHeading: "{account} is at its limit"
         case .limitBody:
@@ -188,6 +199,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
         case .kindLimit: "Limit with no reset time"
         case .kindSentBack: "Sent back too many times"
         case .kindOther: "Something needs you"
+        case .kindTokenStopped: "A token stopped working"
         case .kindQuestion: "A question needs your answer"
         case .kindApproval: "An action needs your approval"
         case .kindStopped: "An action was stopped"

@@ -173,6 +173,13 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
             .installTool, path: ["provider": provider.rawValue], body: InstallToolRequest(), key: key)
     }
 
+    /// The contract has no `set_spend_ceiling` yet: the server adds it in a
+    /// pull request of its own, and this call is wired to it there.
+    public func setSpendCeiling(credentialID: UUID, ceiling: String, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        throw LeverageClientError.notServedYet("set_spend_ceiling")
+    }
+
     public func listInbox(afterSeq: Int?, wait: Int?) async throws -> InboxPage {
         var query: [URLQueryItem] = []
         if let afterSeq { query.append(URLQueryItem(name: "after_seq", value: String(afterSeq))) }

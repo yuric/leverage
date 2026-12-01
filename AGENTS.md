@@ -35,7 +35,12 @@ Deliver tasks and Create tasks. A Prompt agent with Create tasks can add
 a task with criteria, and the task log and Activity name the creating
 seat. Credentials lists both kinds of
 credential, with token Add, Refresh, Verify all,
-Rename and Remove. Confirmed local credential cleanup resumes when the
+Rename and Remove. Add token asks for the model the token runs and its
+per-run spend ceiling. A token whose provider runs work shows them on its
+row, where the ceiling can be changed, and is offered by Connect, Change
+and Handoff like a login; the app's call to set the ceiling waits for the
+server's operation. Needs you shows Token stopped working, with Verify
+and Remove. Confirmed local credential cleanup resumes when the
 helper starts. The Handoff tab supports reordering. Codex CLI 0.169.0 is
 the only registered login usage reader. The five API token readers have
 stand-in coverage. The runner drives opencode 2 for an API token, with
