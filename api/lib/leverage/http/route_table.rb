@@ -38,6 +38,7 @@ module Leverage
         "get_owner_command" => "v1/owner/commands#show",
         "list_events" => "v1/owner/events#index",
         "get_board" => "v1/owner/board#show",
+        "get_imaginarium_catalog" => "v1/owner/imaginarium_catalogs#show",
         "get_task" => "v1/owner/tasks#show",
         "add_task_comment" => "v1/owner/tasks#add_comment",
         "list_seats" => "v1/owner/seats#index",

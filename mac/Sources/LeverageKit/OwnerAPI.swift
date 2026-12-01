@@ -26,6 +26,8 @@ public protocol OwnerAPI: Sendable {
 
     /// `list_events`: events after `afterSeq`; with `wait`, a long poll.
     func events(afterSeq: Int, limit: Int?, wait: Int?) async throws -> EventsPage
+    /// `get_imaginarium_catalog`.
+    func imaginariumCatalog() async throws -> ImaginariumCatalog
     /// `get_board`.
     func board() async throws -> Board
     /// `get_task`.

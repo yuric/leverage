@@ -19,17 +19,6 @@ import Vision
 struct ImaginariumRenderTests {
     private let projectID = UUID()
 
-    private func picture() throws -> ImaginariumCatalog.Entry {
-        try #require(try ImaginariumCatalog.launch().entries.first { $0.needs.contains(.imageTool) })
-    }
-
-    private func app() -> ImaginariumCatalog.Entry {
-        ImaginariumCatalog.Entry(
-            id: "pocket-to-do", category: "apps", title: "Pocket to-do", description: "A calm to-do app.",
-            minutes: 40, fills: [.init(key: "look", label: "Look", defaultValue: "paper")],
-            prompt: "Build a to-do app styled like {look}.", doneWhen: ["It opens", "Tasks are kept"], needs: [])
-    }
-
     /// A signed-in context whose pane lists the Imaginarium project, or none.
     private func context(withProject: Bool) async throws -> (ScreenContext, Task<Void, Never>) {
         let rig = ShellRig()
@@ -38,7 +27,10 @@ struct ImaginariumRenderTests {
         let projects = withProject
             ? [Project(id: projectID, name: "Imaginarium", imaginarium: true, goal: "", briefVersion: 0)]
             : [Project(id: UUID(), name: "Invoices", goal: "", briefVersion: 0)]
-        rig.owner.script { $0.listProjects = { ProjectsList(projects: projects) } }
+        rig.owner.script {
+            $0.listProjects = { ProjectsList(projects: projects) }
+            $0.imaginariumCatalog = { ImaginariumFixtures.catalog }
+        }
         let model = rig.makeModel()
         await model.start()
         let context = try #require(model.screens)
@@ -92,7 +84,7 @@ struct ImaginariumRenderTests {
 
     /// The text a reader sees in the light appearance, after checking that
     /// the dark appearance draws too.
-    private func text(of view: some View, width: CGFloat = 720, height: CGFloat = 570) throws -> String {
+    private func text(of view: some View, width: CGFloat = 720, height: CGFloat = 634) throws -> String {
         let dark = try picture(view.environment(\.colorScheme, .dark), width: width, height: height)
         #expect(drawsSomething(dark))
         let light = try picture(view.environment(\.colorScheme, .light).background(.white), width: width, height: height)
@@ -115,12 +107,38 @@ struct ImaginariumRenderTests {
         return false
     }
 
+    @Test("entry artwork fills the frame with a center crop, and invalid artwork falls back")
+    func coverArtwork() throws {
+        let cover = NSImage(size: NSSize(width: 80, height: 120), flipped: false) { bounds in
+            NSColor.blue.setFill()
+            bounds.fill()
+            NSColor.red.setFill()
+            NSRect(x: 0, y: 30, width: 80, height: 60).fill()
+            return true
+        }
+        let tiff = try #require(cover.tiffRepresentation)
+        let source = try #require(NSBitmapImageRep(data: tiff))
+        let jpeg = try #require(source.representation(using: .jpeg, properties: [:]))
+        let full = try picture(ImaginariumArt(image: jpeg, category: "apps"), width: 160, height: 60)
+
+        for (x, y) in [(2, 2), (317, 2), (2, 117), (317, 117)] {
+            let color = try #require(full.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+            #expect(color.redComponent > 0.8 && color.blueComponent < 0.2)
+        }
+
+        let fallback = try picture(ImaginariumArt(image: Data("invalid JPEG".utf8), category: "apps"), width: 160, height: 60)
+        let color = try #require(fallback.colorAt(x: 2, y: 2)?.usingColorSpace(.sRGB))
+        #expect(color.alphaComponent > 0.9 && color.blueComponent > color.redComponent)
+        #expect(drawsSomething(fallback))
+    }
+
     @Test("the gallery shows Surprise me and tiles, a picture tile saying it needs an image tool (FR-031, FR-032)")
     func gallery() async throws {
         let (context, watch) = try await context(withProject: true)
         defer { watch.cancel() }
-        _ = try picture()
-        let shown = try text(of: ImaginariumView().environment(context), width: 1100, height: 900)
+        let model = ImaginariumGalleryModel(api: context.owner)
+        await model.load()
+        let shown = try text(of: ImaginariumContent(model: model, retry: {}).environment(context), width: 1100, height: 900)
         #expect(shown.contains(ImaginariumCopy.headline.text), "\(shown)")
         #expect(shown.contains(ImaginariumCopy.surpriseMe.text), "\(shown)")
         #expect(shown.contains(ImaginariumCopy.needsImageTool.text), "\(shown)")
@@ -132,7 +150,7 @@ struct ImaginariumRenderTests {
     func sheetEditing() async throws {
         let (context, watch) = try await context(withProject: true)
         defer { watch.cancel() }
-        let model = ImaginariumTryModel(entry: app(), catalogVersion: 1, api: FakeOwnerAPI())
+        let model = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: FakeOwnerAPI())
         let shown = try text(of: ImaginariumTrySheet(model: model).environment(context))
         #expect(shown.contains("Pocket to-do"), "\(shown)")
         #expect(shown.contains(ImaginariumCopy.goesToProject.filled(["project": "Imaginarium"])), "\(shown)")
@@ -151,7 +169,7 @@ struct ImaginariumRenderTests {
     func sheetWithoutProject() async throws {
         let (context, watch) = try await context(withProject: false)
         defer { watch.cancel() }
-        let model = ImaginariumTryModel(entry: app(), catalogVersion: 1, api: FakeOwnerAPI())
+        let model = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: FakeOwnerAPI())
         let shown = try text(of: ImaginariumTrySheet(model: model).environment(context))
         #expect(shown.contains(ImaginariumCopy.projectUnavailable.text), "\(shown)")
         #expect(shown.contains(ImaginariumCopy.copyPrompt.text), "\(shown)")
@@ -163,7 +181,7 @@ struct ImaginariumRenderTests {
     func sheetForPicture() async throws {
         let (context, watch) = try await context(withProject: true)
         defer { watch.cancel() }
-        let model = ImaginariumTryModel(entry: try picture(), catalogVersion: 1, api: FakeOwnerAPI())
+        let model = ImaginariumTryModel(entry: ImaginariumFixtures.picture, catalogVersion: 1, api: FakeOwnerAPI())
         let shown = try text(of: ImaginariumTrySheet(model: model).environment(context))
         #expect(shown.contains(ImaginariumCopy.needsImageTool.text), "\(shown)")
     }
@@ -173,7 +191,7 @@ struct ImaginariumRenderTests {
         let (context, watch) = try await context(withProject: true)
         defer { watch.cancel() }
 
-        let checking = ImaginariumTryModel(entry: app(), catalogVersion: 1, api: owner(completing: .ready, pending: true))
+        let checking = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: owner(completing: .ready, pending: true))
         await checking.submit(.ready, projectID: projectID)
         #expect(checking.state == .checking)
         let waiting = try text(of: ImaginariumTrySheet(model: checking).environment(context))
@@ -182,7 +200,7 @@ struct ImaginariumRenderTests {
 
         let failing = FakeOwnerAPI()
         failing.script { $0.addTask = { _, _ in throw URLError(.timedOut) } }
-        let failed = ImaginariumTryModel(entry: app(), catalogVersion: 1, api: failing)
+        let failed = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: failing)
         await failed.submit(.ready, projectID: projectID)
         guard case .failed = failed.state else {
             Issue.record("expected a failed save, got \(failed.state)")
@@ -198,7 +216,7 @@ struct ImaginariumRenderTests {
         let (context, watch) = try await context(withProject: true)
         defer { watch.cancel() }
         let reason = state == .backlog ? "Name the intended audience." : nil
-        let model = ImaginariumTryModel(entry: app(), catalogVersion: 1, api: owner(completing: state, reason: reason))
+        let model = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: owner(completing: state, reason: reason))
         await model.submit(state == .ideas ? .ideas : .ready, projectID: projectID)
         #expect(model.state == .saved(state, reason: reason))
         #expect(model.savedProjectID == projectID)

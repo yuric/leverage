@@ -77,10 +77,9 @@ module Leverage
 
         def validate_source
           entry, version = @imaginarium.values_at("entry_id", "catalog_version") if @imaginarium.is_a?(Hash)
-          return if Contract.list("imaginarium_entries").include?(entry) &&
-            version.is_a?(Integer) && version.between?(1, 2_147_483_647)
+          return if ImaginariumCatalog.includes_entry?(version, entry)
 
-          raise Invalid, "An Imaginarium task needs a catalog entry and version."
+          raise Invalid, "An Imaginarium task needs an entry from a published catalog version."
         end
 
         def validate_criteria

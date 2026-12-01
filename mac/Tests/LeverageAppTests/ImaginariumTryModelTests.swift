@@ -11,11 +11,7 @@ struct ImaginariumTryModelTests {
     private let project = UUID()
 
     private func makeModel(_ owner: FakeOwnerAPI = FakeOwnerAPI()) -> ImaginariumTryModel {
-        let entry = ImaginariumCatalog.Entry(
-            id: "pocket-to-do", category: "apps", title: "Pocket to-do", description: "A calm to-do app.",
-            minutes: 40, fills: [.init(key: "look", label: "Look", defaultValue: "paper")],
-            prompt: "Build a to-do app styled like {look}.", doneWhen: ["It opens", "Tasks are kept"], needs: [])
-        return ImaginariumTryModel(entry: entry, catalogVersion: 7, api: owner)
+        ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 7, api: owner)
     }
 
     private func owner() -> FakeOwnerAPI {

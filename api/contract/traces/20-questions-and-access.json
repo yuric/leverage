@@ -249,7 +249,7 @@
           {
             "ref": "@event:3",
             "type": "task.created",
-            "schema_version": 2,
+            "schema_version": 3,
             "at": "@t:20",
             "effective_at": "@t:20",
             "actor_kind": "owner",

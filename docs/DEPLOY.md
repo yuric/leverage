@@ -505,6 +505,45 @@ and reads it again. Then `bin/rails leverage:install_imaginarium_project`
 creates the Imaginarium project of any workspace that has none, once, and
 prints one line per workspace it wrote.
 
+## Publishing an Imaginarium catalog
+
+The API installs revision 1 from
+[`api/db/imaginarium_catalog.json`](../api/db/imaginarium_catalog.json) when
+it prepares a fresh or existing database. Keep that file as the initial
+snapshot. With the Mac app running, use its Compose project to export the
+current catalog and save the changes in a new JSON file. The commands
+below use the default support directory and Compose project.
+
+```bash
+server="$HOME/Library/Application Support/leverage/server"
+dc() { docker compose --project-directory "$server" -f "$server/compose.yaml" -p leverage-app "$@"; }
+dc run --rm -T --no-deps api bin/rails runner \
+  'puts JSON.pretty_generate(ImaginariumCatalog.latest.document)' > catalog.json
+```
+
+Set `version` to a higher integer. Edit `entries` to change a prompt or
+description, append an option, or remove one from the gallery. Keep an
+existing entry's `id` for revisions of the same option. An entry's `image`
+is a JPEG encoded as a single base64 string. A cover can be at most 256 KiB
+decoded and 2,048 pixels per side. Replace that string to update the cover.
+The command validates the full snapshot before publication. The JSON file
+can be at most 8 MiB.
+
+```bash
+dc run --rm -T --no-deps \
+  -v "$PWD/catalog.json:/tmp/catalog.json:ro" api \
+  bin/rails 'leverage:publish_imaginarium_catalog[/tmp/catalog.json]'
+```
+
+For a server started from this repository, run the same commands from
+that checkout with `docker compose` in place of `dc`. Both commands
+target the selected Compose database. Reopen the Imaginarium tab to load
+the revision. The command uses the database owner
+role, and the serving API role has read access. A repeated publication
+of identical data is safe. To undo a publication, publish the previous
+content with a higher version. The database retains earlier revisions for
+open Try it sheets, and existing tasks retain their saved text.
+
 ## Backups and restore
 
 How the backup and the restore are built is

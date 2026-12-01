@@ -20,6 +20,7 @@ module ActiveSupport
     # the application role there, as db:prepare does for the main one.
     parallelize_setup do |_worker|
       DatabaseTestHooks.grant_app_role
+      DatabaseTestHooks.seed_imaginarium_catalog
     end
 
     # Setup all fixtures in test/fixtures/*.yml for all tests in alphabetical order.
@@ -60,6 +61,11 @@ module DatabaseTestHooks
     DbGrants.apply(ActiveRecord::Base.lease_connection, password: false)
   end
 
+  # Rails' schema loader for tests and parallel workers does not run db:seed.
+  def seed_imaginarium_catalog
+    ImaginariumCatalog.install_launch!
+  end
+
   def fire_deferred_constraints
     connection = ActiveRecord::Base.lease_connection
     return unless connection.transaction_open?
@@ -76,6 +82,7 @@ end
 # schema changed (maintain_test_schema), with no rake task and so no grants:
 # grant the application role there too, for a run in one process.
 DatabaseTestHooks.grant_app_role
+DatabaseTestHooks.seed_imaginarium_catalog
 
 # The shared test support of milestone 2 (plan WP1): Scenario builds state,
 # CommittingTestCase commits, StateTableCases reads the state table and

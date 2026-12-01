@@ -53,6 +53,10 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
         return try await transport.read(.listEvents, query: query, waitSeconds: wait)
     }
 
+    public func imaginariumCatalog() async throws -> ImaginariumCatalog {
+        try await transport.read(.getImaginariumCatalog)
+    }
+
     public func board() async throws -> Board {
         try await transport.read(.getBoard)
     }

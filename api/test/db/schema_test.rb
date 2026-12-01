@@ -64,7 +64,7 @@ class SchemaTest < ActiveSupport::TestCase
   # plan HB-4).
   test "the database has exactly the tables of the Data model and the three the plan adds" do
     assert_equal ExpectedSchema::TABLES.keys.sort, public_tables.sort
-    assert_equal 32, ExpectedSchema::TABLES.size
+    assert_equal 33, ExpectedSchema::TABLES.size
   end
 
   ExpectedSchema::TABLES.each do |table, expected|
@@ -76,9 +76,9 @@ class SchemaTest < ActiveSupport::TestCase
       assert_equal expected[:indexes].map(&:to_a).sort_by(&:inspect), indexes_of(table).sort_by(&:inspect)
     end
 
-    test "#{table} has its foreign keys and a uuid primary key" do
+    test "#{table} has its foreign keys and primary key" do
       assert_equal expected[:foreign_keys].map(&:to_a).sort, foreign_keys_of(table).sort
-      assert_equal [ "id" ], primary_key_of(table)
+      assert_equal [ expected.fetch(:primary_key, "id") ], primary_key_of(table)
     end
   end
 
@@ -91,7 +91,7 @@ class SchemaTest < ActiveSupport::TestCase
     assert_equal [ [ "credentials", true, true, "{position,workspace_id}" ] ], deferrable
   end
 
-  test "every table but workspaces and backup_runs has workspace_id uuid not null with a foreign key (C8)" do
+  test "each workspace-owned table has workspace_id uuid not null with a foreign key (C8)" do
     public_tables.without(*ExpectedSchema::NOT_OWNED).each do |table|
       assert_equal [ "uuid", false, nil ], columns_of(table)["workspace_id"], table
       assert_includes foreign_keys_of(table), [ "workspace_id", "workspaces", :restrict ], table
