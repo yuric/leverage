@@ -61,8 +61,8 @@ class User < ApplicationRecord
   # workspace grant in the same transaction, and the billing rows go with
   # them. Returns :deleted, :subscription_running when Stripe would still
   # bill the account's subscription, :billing_unavailable when an open
-  # Checkout Session could not be expired in Stripe, :admin_self_deletion
-  # for an admin acting on their own account, or false for an invalid credential.
+  # Checkout Session could not be expired in Stripe, :last_admin for the only
+  # verified, unlocked admin, or false for an invalid credential.
   def self.delete_with_password(user_session, password)
     user = user_session.user
     return false unless password.is_a?(String) && password.bytesize <= 72 && user.authenticate(password)
@@ -70,28 +70,30 @@ class User < ApplicationRecord
     digest = user.password_digest
     delete_now(user) do |locked|
       next false unless locked.password_digest == digest && UserSession.exists?(user_session.id)
-      locked.admin? ? :admin_self_deletion : true
+      locked.last_usable_admin? ? :last_admin : true
     end
   rescue ActiveRecord::RecordNotFound
     false
   end
 
   def self.delete_now(user, by_admin: false)
-    user.with_lock do
-      precondition = yield(user)
-      next precondition unless precondition == true
-      # Billing sync takes the same row lock, so no subscription changes
-      # between this check and the delete.
-      next :subscription_running if user.billed_subscription?
-      # An open Checkout Session is expired first, so a late payment cannot
-      # start a subscription that no account here knows of. A payment that
-      # won the race shows as a subscription and refuses the deletion.
-      Billing::Checkout.cancel(user) if CheckoutAttempt.open_for(user)
-      next :subscription_running if user.billed_subscription?
+    with_admin_access_lock do
+      user.with_lock do
+        precondition = yield(user)
+        next precondition unless precondition == true
+        # Billing sync takes the same row lock, so no subscription changes
+        # between this check and the delete.
+        next :subscription_running if user.billed_subscription?
+        # An open Checkout Session is expired first, so a late payment cannot
+        # start a subscription that no account here knows of. A payment that
+        # won the race shows as a subscription and refuses the deletion.
+        Billing::Checkout.cancel(user) if CheckoutAttempt.open_for(user)
+        next :subscription_running if user.billed_subscription?
 
-      AccountDeletionNotice.create!(email_address: user.email_address, available_at: Time.current, by_admin: by_admin)
-      user.destroy!
-      :deleted
+        AccountDeletionNotice.create!(email_address: user.email_address, available_at: Time.current, by_admin: by_admin)
+        user.destroy!
+        :deleted
+      end
     end
   rescue ActiveRecord::RecordNotFound
     false
@@ -111,7 +113,23 @@ class User < ApplicationRecord
     verified_at? && !disabled_at?
   end
 
+  # Take this transaction lock before any user row locks. Owner deletions and
+  # admin actions must agree on which verified, unlocked admins remain.
+  # A savepoint lets delete_now roll back billing changes on a Stripe error
+  # even when invoked within an authorized admin transaction.
+  def self.with_admin_access_lock
+    transaction(requires_new: true) do
+      connection_pool.with_connection { |db| db.execute("SELECT pg_advisory_xact_lock(1718772066, 1)") }
+      yield
+    end
+  end
+
   def admin? = role == "admin"
+
+  def last_usable_admin?
+    admin? && usable? &&
+      !User.where(role: "admin", disabled_at: nil).where.not(verified_at: nil).where.not(id: id).exists?
+  end
 
   def display_name
     [first_name.presence, last_name.presence].compact.join(" ").presence || email_address

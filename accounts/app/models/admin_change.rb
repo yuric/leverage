@@ -14,8 +14,7 @@ class AdminChange < ApplicationRecord
   # transaction lock for all admin writes. Two admins cannot concurrently
   # remove one another's access using sessions checked before the changes.
   def self.authorized(session)
-    transaction do
-      connection_pool.with_connection { |db| db.execute("SELECT pg_advisory_xact_lock(1718772066, 1)") }
+    User.with_admin_access_lock do
       actor = User.lock.find_by(id: session&.user_id)
       unless actor&.admin? && actor.usable? &&
           UserSession.where(kind: "browser", user_id: actor.id).where("expires_at > ?", Time.current).exists?(session.id)
@@ -102,8 +101,7 @@ class AdminChange < ApplicationRecord
 
   def self.guard_removal!(actor, target)
     raise Forbidden, "You cannot remove your own admin access." if actor.id == target.id
-    if target.admin? && target.usable? &&
-        !User.where(role: "admin", disabled_at: nil).where.not(verified_at: nil).where.not(id: target.id).exists?
+    if target.last_usable_admin?
       raise Forbidden, "At least one verified, unlocked admin must remain."
     end
   end

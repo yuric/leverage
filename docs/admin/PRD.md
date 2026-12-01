@@ -68,16 +68,20 @@ whose apps are running and to take one down.
 Decided in the design review on 1 December 2026.
 
 - **Layout and navigation.** The admin layout is up to 72rem wide. Its
-  toolbar carries the Leverage mark and wordmark, with Users and Settings
-  in a floating segmented control. Detail pages show a back trail, such
-  as Users › Ada Lane › Pocket to-do. The live apps setting has its own
-  Settings page.
+  primary navigation provides Users and Settings. Detail pages show a
+  back trail, such as Users › Ada Lane › Pocket to-do. The live apps
+  setting has its own Settings page.
 - **Visual system.** The admin layout follows the Mac app's glass design,
   with a blue and lavender backdrop, a frosted toolbar, and nearly opaque
-  surfaces for lists, forms, and dialogs. The palette follows the browser's
-  light or dark appearance. Reduced transparency uses solid surfaces.
+  surfaces for lists, forms, and dialogs. Its floating segmented control
+  distinguishes the selected page, and the Leverage mark appears beside
+  its wordmark in the toolbar. CSS custom properties define the palette
+  and surfaces for the browser's light and dark appearances. Reduced
+  transparency removes the backdrop and blur, leaving solid surfaces.
   Body text is 16px, headings use the system font, and counts and dates
-  use tabular digits. The existing account pages keep their look.
+  use tabular digits. Text contrast is at least 4.5:1 in both appearances.
+  The admin page disallows inline styles and loads images only from the
+  same origin. Existing regular account pages keep their current look.
 - **Row actions.** Each users-list row shows four buttons: Apps, Edit, Lock
   (Unlock on a locked row) and Delete.
 - **Narrow windows.** Below 48rem each users-list row becomes two lines:
@@ -89,8 +93,7 @@ Decided in the design review on 1 December 2026.
   plan selects are labelled. Lock and Delete confirm in a native dialog:
   focus starts on Cancel, Escape closes it, and focus returns to the button
   that opened it. The typed-email field has a label and its own error text.
-  Status lines are announced. Text contrast is at least 4.5:1, and the
-  visible focus ring stays.
+  Status lines are announced, and the visible focus ring stays.
 - **App page.** Under the title, one line of figures: "412 views · 38
   visitors · 21 wake-ups · 0 errors in 7 days · 1,906 views all time", with
   tabular digits and an error count above zero in the warning color. The

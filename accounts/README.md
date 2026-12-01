@@ -92,8 +92,8 @@ and profile image storage. Development and tests use disk storage.
 | DELETE | `/admin/users/:id` | Delete after checking the typed email and billing. |
 | GET, PATCH | `/admin/settings` | Read or save the live apps per account setting. |
 
-The sign-in and admin pages use a same-origin referrer policy so browsers
-can submit forms with a verifiable Origin and a Rails CSRF token.
+The sign-in, admin and owner deletion forms use a same-origin referrer
+policy so browsers can submit a verifiable Origin and a Rails CSRF token.
 
 A changed email stays verified. The mail worker delivers a notice to the
 former address. When a Stripe Customer email update is pending, Retry on
@@ -119,6 +119,10 @@ address, which is kept in `account_deletion_notices` only until that email
 is delivered. Wrong passwords use the client's sign-in failure allowance.
 The address can sign up again as a new account with a new UUID, which
 cannot open a workspace bound to the deleted one.
+
+An admin can delete their own account here when another verified, unlocked
+admin remains. On the admin page, Delete always requires another account
+as its target.
 
 While Stripe would still bill the account's subscription (it has not ended,
 and a payment is due or another period follows), deletion is refused and
@@ -149,12 +153,14 @@ header only. Errors have a string `error` field.
 | `POST /account_deletion` | Native session bearer; `account_deletion` with `password` and `confirmation` set to `delete` | 204 |
 
 Account deletion answers 401 when the session has ended, 403 with
-`Check your password.` for a wrong password, 422 without the confirmation,
-and 409 with `code` set to `subscription_running` while Stripe would still
-bill the account's subscription, or 503 with `code` set to
+`Check your password.` for a wrong password, and 422 without the
+confirmation. The last verified, unlocked admin receives 403 with code
+`last_admin`. The service returns 409 with code `subscription_running`
+while Stripe would still bill the subscription, or 503 with code
 `billing_unavailable` and a Retry-After header when an open Checkout Session
-could not be expired in Stripe. Neither changes anything or uses the
-failure allowance. The browser form shows the same refusals.
+could not be expired in Stripe. These refusals preserve the account. Only
+a wrong password uses the failure allowance. The browser form shows the
+same refusals.
 
 The `user` object contains `id` (UUID), `email_address` and `email_verified`
 (true). `GET /session` renews an active native session under the

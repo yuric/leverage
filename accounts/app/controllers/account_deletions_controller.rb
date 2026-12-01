@@ -3,6 +3,7 @@ class AccountDeletionsController < ApplicationController
 
   def new
     return head :not_acceptable if native_request?
+    response.set_header("Referrer-Policy", "same-origin")
     @user = current_session&.user
     redirect_to new_session_path unless @user
   end
@@ -24,8 +25,8 @@ class AccountDeletionsController < ApplicationController
     outcome = false
     return unless throttle("sign-in/failures", 10) { outcome = User.delete_with_password(user_session, password) }
     return problem("Check your password.", :forbidden) unless outcome
-    if outcome == :admin_self_deletion
-      return refuse("You cannot delete your own admin account.", "admin_self_deletion", :forbidden)
+    if outcome == :last_admin
+      return refuse("You are the only admin. Make another account an admin before deleting yours.", "last_admin", :forbidden)
     end
     return refuse(User::SUBSCRIPTION_RUNNING, "subscription_running", :conflict) if outcome == :subscription_running
     if outcome == :billing_unavailable

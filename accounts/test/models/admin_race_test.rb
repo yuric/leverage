@@ -3,10 +3,11 @@ require "test_helper"
 class AdminRaceTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
-  test "concurrent demotion lock or delete always leaves a usable admin" do
-    [:demote, :lock, :delete].repeated_combination(2) do |operations|
+  test "concurrent admin actions and owner deletions always leave a usable admin" do
+    password = "an example admin password"
+    [:demote, :lock, :delete, :owner_delete].repeated_combination(2) do |operations|
       admins = 2.times.map do
-        User.create!(email_address: "#{SecureRandom.uuid}@example.test", password: "an example admin password",
+        User.create!(email_address: "#{SecureRandom.uuid}@example.test", password: password,
           role: "admin", verified_at: Time.current)
       end
       sessions = admins.map { |admin| UserSession.lookup(UserSession.issue(admin, "browser"), "browser") }
@@ -22,6 +23,11 @@ class AdminRaceTest < ActiveSupport::TestCase
             when :lock then AdminChange.lock!(sessions[i], other)
             when :demote then AdminChange.update_profile!(sessions[i], other, { role: "user" })
             when :delete then AdminChange.delete!(sessions[i], other, other.email_address)
+            when :owner_delete
+              # Delete the same target through its own password-confirmed session.
+              outcome = User.delete_with_password(sessions.fetch(1 - i), password)
+              next :refused if outcome == :last_admin
+              assert_equal :deleted, outcome
             end
             :changed
           rescue AdminChange::Forbidden
