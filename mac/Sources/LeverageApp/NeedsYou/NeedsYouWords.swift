@@ -146,6 +146,10 @@ enum NeedsYouWords {
         // The app opens this item itself (SubscriptionModel); the server
         // never lists it, and one it listed would offer nothing.
         case .subscriptionPaymentFailed: false
+        // A token that stopped working (FR-065): the server opens none until
+        // tokens carry out work, and its words and choices come with the app's
+        // token pull request (ADR 0024).
+        case .tokenStopped: false
         }
     }
 
@@ -205,6 +209,7 @@ enum NeedsYouWords {
             return NeedsYouCopy.agentRestartFailedHeading.filled(["agent": name])
         case .reclaimedTaskWaiting: return NeedsYouCopy.reclaimedTaskWaitingHeading.text
         case .subscriptionPaymentFailed: return SubscriptionCopy.paymentFailedHeading.text
+        case .tokenStopped: return NeedsYouCopy.kindOther.text
         case .questionPassedOn:
             let page = names.page(for: item)
             let agent = agentName(question(in: item, page: page)?.askingSeatID, page: page, names: names)
@@ -250,7 +255,7 @@ enum NeedsYouWords {
         case .agentTaskIncomplete: return NeedsYouCopy.agentTaskIncompleteBody.filled(["task": task])
         case .agentTasksAtLimit: return NeedsYouCopy.agentTasksAtLimitBody.text
         case .agentRestartFailed: return NeedsYouCopy.agentRestartFailedBody.text
-        case .subscriptionPaymentFailed: return ""
+        case .subscriptionPaymentFailed, .tokenStopped: return ""
         case .reclaimedTaskWaiting:
             let seat = item.facts["seat_id"]?.stringValue.flatMap(UUID.init(uuidString:))
             let agent = agentName(seat, page: names.page(for: item), names: names)
@@ -525,6 +530,7 @@ enum NeedsYouWords {
             NeedsYouCopy.agentRestartFailedHeading.filled(["agent": NeedsYouCopy.anAgent.text])
         case .reclaimedTaskWaiting: NeedsYouCopy.reclaimedTaskWaitingHeading.text
         case .subscriptionPaymentFailed: SubscriptionCopy.paymentFailedHeading.text
+        case .tokenStopped: NeedsYouCopy.kindOther.text
         case .questionPassedOn: NeedsYouCopy.kindQuestion.text
         case .approval: NeedsYouCopy.kindApproval.text
         case .stoppedAction: NeedsYouCopy.kindStopped.text

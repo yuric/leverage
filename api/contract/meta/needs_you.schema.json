@@ -47,6 +47,13 @@
               }
             ]
           },
+          "credential_kind": {
+            "description": "For an item a credential hold opens: the kind of the held credential it opens for (FR-065). Absent: any kind. Two items name one hold reason only with different kinds, and the hold reason's registry row names the login's item.",
+            "enum": [
+              "login",
+              "api_token"
+            ]
+          },
           "opened_by": {
             "description": "Who opens and closes the item. Absent means the server, which stores it and writes inbox.opened and inbox.resolved. app means the Mac app opens it from state kept on the owner's Mac: the server never stores it and no event names it.",
             "enum": [

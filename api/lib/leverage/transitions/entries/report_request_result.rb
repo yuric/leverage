@@ -112,7 +112,8 @@ module Leverage
           if all_passed?
             confirm(ctx)
             CredentialOrder.new(ctx.workspace.id).place(credential)
-            added = ctx.emit("credential.added", subject: credential, payload: {})
+            added = ctx.emit("credential.added", subject: credential,
+              payload: { model: credential.model.presence, run_spend_ceiling: nil })
             Handoff.reevaluate(ctx, cause: added, verified: credential)
             UsageReads.queue(ctx, [ credential ])
           else

@@ -21,7 +21,7 @@ struct ProviderDescriptorTests {
         for harness in Harness.allCases { #expect(harness.descriptor.harness == harness) }
     }
 
-    @Test("a login carries out work on exactly one command-line harness; a token does neither")
+    @Test("a login carries out work on exactly one command-line harness; a token does not yet (FR-071)")
     func runsWork() throws {
         for provider in Provider.allCases {
             let descriptor = provider.descriptor
@@ -31,7 +31,25 @@ struct ProviderDescriptorTests {
                 #expect(try harness(for: provider).runtime == .cliTool)
             }
         }
-        #expect(Harness.allCases.allSatisfy { $0.descriptor.acceptedTokenWireFamilies.isEmpty })
+    }
+
+    // ADR 0024 item 5: every token provider names its OpenAI-compatible chat
+    // endpoint, on the host allow-list, and the rules that judge it. The
+    // runner's track adds the harness that accepts the family (opencode);
+    // until then no harness accepts one and no harness names a key.
+    @Test("every token provider speaks openai_chat at a chat base address on its own host")
+    func tokenChatEndpoints() throws {
+        for provider in Provider.allCases where provider.kind == .apiToken {
+            let api = try #require(provider.descriptor.api)
+            #expect(api.wireFamilies?.value == [.openaiChat], "\(provider)")
+            let chat = try #require(api.chatBaseURL?.value)
+            #expect(chat.scheme == "https" && chat.host == api.baseURL.value.host, "\(provider)")
+            #expect(api.httpOutcomes?.value.isEmpty == false, "\(provider)")
+        }
+        for harness in Harness.allCases.map(\.descriptor) {
+            #expect(harness.acceptedTokenWireFamilies.isEmpty, "\(harness.harness)")
+            #expect(harness.tool?.keyVariable == nil && harness.keyHiddenFromCommands == nil, "\(harness.harness)")
+        }
     }
 
     @Test("a login's ProviderCatalog entry is its harness tool")

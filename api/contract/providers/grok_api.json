@@ -6,6 +6,10 @@
   "single_login": false,
   "api": {
     "base_url": "https://api.x.ai/v1",
+    "wire_families": [
+      "openai_chat"
+    ],
+    "chat_base_url": "https://api.x.ai/v1",
     "auth": {
       "header": "Authorization",
       "scheme": "Bearer"
@@ -14,7 +18,21 @@
     "validity_path": "/api-key",
     "request_headers": {},
     "response_headers": [],
-    "reader": "xai_key"
+    "reader": "xai_key",
+    "http_outcomes": [
+      {
+        "status": 401,
+        "outcome": "signed_out",
+        "reply": "opencode/grok_api/run-signed-out.json",
+        "basis": "invented"
+      },
+      {
+        "status": 429,
+        "outcome": "rate_limited",
+        "reply": "opencode/grok_api/run-rate-limited.json",
+        "basis": "invented"
+      }
+    ]
   },
   "sources": {
     "display_name": {
@@ -35,6 +53,16 @@
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L209",
       "evidence": "documented",
       "note": "The validity address today is base_url followed by validity_path."
+    },
+    "api.wire_families": {
+      "source": "https://docs.grok.com/developers/rest-api-reference/inference/chat-completions",
+      "evidence": "documented",
+      "note": "POST /v1/chat/completions takes OpenAI Chat requests with tools. xAI calls it the predecessor of the Responses API and says new integrations should use Responses."
+    },
+    "api.chat_base_url": {
+      "source": "https://docs.grok.com/developers/rest-api-reference/inference/chat-completions",
+      "evidence": "documented",
+      "note": "The base address of xAI's OpenAI SDK examples (https://docs.grok.com/docs/api-reference)."
     },
     "api.auth": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L209",
@@ -60,6 +88,11 @@
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageHelper/Tokens/TokenReaders.swift#L28-L31",
       "evidence": "PRD",
       "note": "The key's three blocked flags decide the check (TokenChecks.failure); no figures."
+    },
+    "api.http_outcomes": {
+      "source": "https://docs.grok.com/developers/debugging",
+      "evidence": "documented",
+      "note": "A 401 is a missing or invalid authorization token; a 403 is a key or team without permission, or blocked, so it has no rule; a 429 is a rate limit. The page defines no error code strings. Each rule is invented (ADR 0009) until a reply through the chat endpoint is recorded; the statuses and codes are as this page documents them for the provider's API."
     }
   }
 }

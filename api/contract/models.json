@@ -54,6 +54,46 @@
         {"id": "grok-4.7", "evidence": "documented", "source": "https://x.ai/build", "checked_on": "2026-11-24", "min_tool_version": null, "efforts": null},
         {"id": "grok-4.6", "evidence": "documented", "source": "https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/11-custom-models.md#selecting-a-model", "checked_on": "2026-11-24", "min_tool_version": null, "efforts": null}
       ]
+    },
+    {
+      "provider": "claude_api",
+      "models": [
+        {"id": "claude-fable-5-2", "evidence": "documented", "source": "https://platform.claude.com/docs/en/models/overview#latest-models", "checked_on": "2026-12-01", "vendor": "anthropic", "supports_tools": true, "context_window": 1000000, "price": {"input": "8", "output": "40", "cache_read": "0.20", "cache_write": "10", "long_prompt": null, "evidence": "documented", "source": "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing", "checked_on": "2026-12-01"}},
+        {"id": "claude-opus-5-5", "evidence": "documented", "source": "https://platform.claude.com/docs/en/models/overview#latest-models", "checked_on": "2026-12-01", "vendor": "anthropic", "supports_tools": true, "context_window": 1000000, "price": {"input": "4", "output": "20", "cache_read": "0.20", "cache_write": "5", "long_prompt": null, "evidence": "documented", "source": "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing", "checked_on": "2026-12-01"}},
+        {"id": "claude-sonnet-5-5", "evidence": "documented", "source": "https://platform.claude.com/docs/en/models/overview#latest-models", "checked_on": "2026-12-01", "vendor": "anthropic", "supports_tools": true, "context_window": 1000000, "price": {"input": "2", "output": "10", "cache_read": "0.10", "cache_write": "2.50", "long_prompt": null, "evidence": "documented", "source": "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing", "checked_on": "2026-12-01"}}
+      ]
+    },
+    {
+      "provider": "openai_api",
+      "models": [
+        {"id": "gpt-6.2-astra", "evidence": "documented", "source": "https://developers.openai.com/api/docs/models/gpt-6.2-astra", "checked_on": "2026-12-01", "vendor": "openai", "supports_tools": true, "context_window": 1050000, "price": {"input": "8", "output": "40", "cache_read": "0.40", "cache_write": "10", "long_prompt": {"from_prompt_tokens": 272001, "input": "16", "output": "60", "cache_read": "0.80", "cache_write": "20"}, "evidence": "documented", "source": "https://developers.openai.com/api/docs/pricing", "checked_on": "2026-12-01"}},
+        {"id": "gpt-6.2-sol", "evidence": "documented", "source": "https://developers.openai.com/api/docs/models/gpt-6.2-sol", "checked_on": "2026-12-01", "vendor": "openai", "supports_tools": true, "context_window": 1050000, "price": {"input": "2", "output": "10", "cache_read": "0.10", "cache_write": "2.50", "long_prompt": {"from_prompt_tokens": 272001, "input": "4", "output": "15", "cache_read": "0.20", "cache_write": "5"}, "evidence": "documented", "source": "https://developers.openai.com/api/docs/pricing", "checked_on": "2026-12-01"}},
+        {"id": "gpt-6.1-terra", "evidence": "documented", "source": "https://developers.openai.com/api/docs/models/gpt-6.1-terra", "checked_on": "2026-12-01", "vendor": "openai", "supports_tools": true, "context_window": 1050000, "price": {"input": "1", "output": "5", "cache_read": "0.05", "cache_write": "1.25", "long_prompt": {"from_prompt_tokens": 272001, "input": "2", "output": "7.50", "cache_read": "0.10", "cache_write": "2.50"}, "evidence": "documented", "source": "https://developers.openai.com/api/docs/models/gpt-6.1-terra", "checked_on": "2026-12-01"}}
+      ]
+    },
+    {
+      "provider": "gemini_api",
+      "models": [
+        {"id": "gemini-4-carbon", "evidence": "documented", "source": "https://aistudio.google.com/docs/models/gemini-4-carbon", "checked_on": "2026-12-01", "vendor": "google", "supports_tools": true, "context_window": 1048576, "price": {"input": "4", "output": "20", "cache_read": "0.20", "cache_write": null, "long_prompt": null, "evidence": "documented", "source": "https://aistudio.google.com/docs/pricing", "checked_on": "2026-12-01"}},
+        {"id": "gemini-4-neon", "evidence": "documented", "source": "https://aistudio.google.com/docs/models/gemini-4-neon", "checked_on": "2026-12-01", "vendor": "google", "supports_tools": true, "context_window": 1048576, "price": {"input": "3", "output": "15", "cache_read": "0.15", "cache_write": null, "long_prompt": null, "evidence": "documented", "source": "https://aistudio.google.com/docs/pricing", "checked_on": "2026-12-01"}},
+        {"id": "gemini-4-hydrogen", "evidence": "documented", "source": "https://aistudio.google.com/docs/models/gemini-4-hydrogen", "checked_on": "2026-12-01", "vendor": "google", "supports_tools": true, "context_window": 1048576, "price": {"input": "1.50", "output": "7.50", "cache_read": "0.075", "cache_write": null, "long_prompt": null, "evidence": "documented", "source": "https://aistudio.google.com/docs/pricing", "checked_on": "2026-12-01"}}
+      ]
+    },
+    {
+      "provider": "grok_api",
+      "models": [
+        {"id": "grok-4.7", "evidence": "documented", "source": "https://docs.grok.com/docs/models/grok-4.7", "checked_on": "2026-12-01", "vendor": "xai", "supports_tools": true, "context_window": 500000, "price": {"input": "2", "output": "6", "cache_read": "0.50", "cache_write": null, "long_prompt": {"from_prompt_tokens": 200000, "input": "4", "output": "12", "cache_read": "1.00", "cache_write": null}, "evidence": "documented", "source": "https://docs.grok.com/docs/models/grok-4.7", "checked_on": "2026-12-01"}},
+        {"id": "grok-4.3", "evidence": "documented", "source": "https://docs.grok.com/docs/models/grok-4.3", "checked_on": "2026-12-01", "vendor": "xai", "supports_tools": true, "context_window": 1000000, "price": {"input": "1.25", "output": "2.50", "cache_read": "0.20", "cache_write": null, "long_prompt": {"from_prompt_tokens": 200000, "input": "2.50", "output": "5.00", "cache_read": "0.40", "cache_write": null}, "evidence": "documented", "source": "https://docs.grok.com/docs/models/grok-4.3", "checked_on": "2026-12-01"}}
+      ]
+    },
+    {
+      "provider": "openrouter",
+      "models": [
+        {"id": "anthropic/claude-opus-5.5", "evidence": "documented", "source": "https://openrouter.ai/api/v1/models", "checked_on": "2026-12-01", "vendor": "anthropic", "supports_tools": true, "context_window": 1000000, "price": {"input": "4", "output": "20", "cache_read": "0.20", "cache_write": "5", "long_prompt": null, "evidence": "documented", "source": "https://openrouter.ai/api/v1/models", "checked_on": "2026-12-01"}},
+        {"id": "anthropic/claude-sonnet-5.5", "evidence": "documented", "source": "https://openrouter.ai/api/v1/models", "checked_on": "2026-12-01", "vendor": "anthropic", "supports_tools": true, "context_window": 1000000, "price": {"input": "2", "output": "10", "cache_read": "0.10", "cache_write": "2.50", "long_prompt": null, "evidence": "documented", "source": "https://openrouter.ai/api/v1/models", "checked_on": "2026-12-01"}},
+        {"id": "openai/gpt-6.2-sol", "evidence": "documented", "source": "https://openrouter.ai/api/v1/models", "checked_on": "2026-12-01", "vendor": "openai", "supports_tools": true, "context_window": 1050000, "price": {"input": "2", "output": "10", "cache_read": "0.10", "cache_write": "2.50", "long_prompt": {"from_prompt_tokens": 272000, "input": "4", "output": "15", "cache_read": "0.20", "cache_write": "5"}, "evidence": "documented", "source": "https://openrouter.ai/api/v1/models", "checked_on": "2026-12-01"}},
+        {"id": "x-ai/grok-4.7", "evidence": "documented", "source": "https://openrouter.ai/api/v1/models", "checked_on": "2026-12-01", "vendor": "xai", "supports_tools": true, "context_window": 500000, "price": {"input": "2", "output": "6", "cache_read": "0.50", "cache_write": null, "long_prompt": {"from_prompt_tokens": 200000, "input": "4", "output": "12", "cache_read": "1.00", "cache_write": null}, "evidence": "documented", "source": "https://openrouter.ai/api/v1/models", "checked_on": "2026-12-01"}}
+      ]
     }
   ]
 }

@@ -1,10 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "harnesses/<id>.json",
-  "description": "A harness descriptor (ADR 0022, PRD FR-059): what carries out the work on a credential. Its runtime is cli_tool, a provider's own command-line tool that the runner starts, or leverage_loop, a loop Leverage runs over a provider's API (not built). It names the logins and the token wire families it accepts, what work it can do, and for cli_tool the tool: its program, version arguments, account folder variable, sign-in status check, sign-in command, installer, extra environment and extra search folders. Each fact cites its source under sources. providers_contract_test.rb checks the files against the registry and the provider files; scripts/generate_swift_contract.py refuses an unknown schema_version.",
+  "description": "A harness descriptor (ADR 0022, PRD FR-059): what carries out the work on a credential. Its runtime is cli_tool, a provider's own command-line tool that the runner starts, or leverage_loop, a loop Leverage runs over a provider's API (not built). It names the logins and the token wire families it accepts, what work it can do, and for cli_tool the tool: its program, version arguments, account folder variable, the key variable of a harness that runs tokens, sign-in status check, sign-in command, installer, extra environment and extra search folders. A harness that runs tokens also records whether it hides the key from its commands (FR-069). Each fact cites its source under sources. providers_contract_test.rb checks the files against the registry and the provider files; scripts/generate_swift_contract.py refuses an unknown schema_version.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "harness", "display_name", "runtime", "accepts", "can_review", "can_act", "can_run_commands", "sources"],
+  "allOf": [
+    {
+      "if": {"required": ["tool"], "properties": {"tool": {"required": ["key_variable"]}}},
+      "then": {"required": ["key_hidden_from_commands"]},
+      "else": {"not": {"required": ["key_hidden_from_commands"]}}
+    }
+  ],
   "properties": {
     "schema_version": {"description": "The version of this schema the file follows.", "const": 1},
     "harness": {"description": "The harness's name; the file is named after it.", "$ref": "#/$defs/name"},
@@ -16,12 +23,13 @@
       "required": ["logins", "api_token_wire_families"],
       "properties": {
         "logins": {"description": "Registry login providers whose credential this harness runs.", "type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
-        "api_token_wire_families": {"description": "The wire families of token providers this harness runs. Empty while no token carries out work.", "type": "array", "uniqueItems": true, "items": {"enum": ["anthropic_messages", "gemini_generate", "openai_chat", "openai_responses"]}}
+        "api_token_wire_families": {"description": "The wire families of token providers this harness runs (ADR 0024 item 5). A token runs on the one harness whose families meet its provider's api.wire_families; no two harnesses may accept one provider.", "type": "array", "uniqueItems": true, "items": {"enum": ["anthropic_messages", "gemini_generate", "openai_chat", "openai_responses"]}}
       }
     },
     "can_review": {"description": "Whether its read-only mode answers a review (FR-063). A harness that cannot is offered no review.", "type": "boolean"},
     "can_act": {"description": "Whether it can carry out an approved outward action (FR-072).", "type": "boolean"},
     "can_run_commands": {"description": "Whether it can run commands, as a build that runs checks needs (FR-072).", "type": "boolean"},
+    "key_hidden_from_commands": {"description": "For a harness that accepts a token wire family: whether the commands it runs are kept from reading the provider key it is given (FR-069). Recorded with its evidence; required exactly when tool.key_variable is set.", "type": "boolean"},
     "tool": {
       "description": "A cli_tool harness's tool. Absent for leverage_loop.",
       "type": "object",
@@ -31,6 +39,7 @@
         "name": {"description": "The tool's program.", "type": "string", "pattern": "^[a-z][a-z0-9_-]*$"},
         "version_arguments": {"$ref": "#/$defs/arguments"},
         "account_folder_variable": {"description": "The variable that selects an account's settings folder; null for a tool with one sign-in for the Mac.", "oneOf": [{"$ref": "#/$defs/variable"}, {"type": "null"}]},
+        "key_variable": {"description": "The variable that carries a provider token in the tool's own environment, and nowhere else (FR-069, ADR 0024 item 8). Present exactly when the harness accepts a token wire family.", "$ref": "#/$defs/variable"},
         "status": {
           "description": "How the helper tells whether an account is signed in.",
           "oneOf": [

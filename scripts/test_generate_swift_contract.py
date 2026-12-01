@@ -130,6 +130,54 @@ def check_model_catalog(cases):
     cases.check("an evidence level the kit does not have fails",
                 code == 1 and "unverified" in out, out)
 
+    check_token_catalog(cases, models, swift)
+
+
+def token_entry(models, name):
+    return next(entry for entry in models["providers"] if entry["provider"] == name)
+
+
+def check_token_catalog(cases, models, swift):
+    """Token providers' model snapshots (FR-070, ADR 0024 item 14): each
+    model's vendor, tools, context window and price, generated as
+    ModelCatalog.tokenProviders; a provider without wire families refused."""
+    cases.check("token providers are generated apart from the login providers",
+                "public static let tokenProviders: [TokenProviderModels] = [" in swift
+                and "provider: .openrouter," in swift)
+    cases.check("a token model's vendor, tools and context window are generated",
+                'id: "anthropic/claude-opus-5.5", evidence: .documented' in swift
+                and 'vendor: "anthropic", supportsTools: true, contextWindow: 1000000,' in swift)
+    cases.check("a price is generated as exact decimals, with its long-prompt tier",
+                'cacheRead: Decimal(string: "0.075")!' in swift
+                and "longPrompt: CatalogLongPromptPrice(fromPromptTokens: 272001," in swift
+                and "cacheWrite: nil" in swift)
+
+    def doctored(change):
+        data = copy.deepcopy(models)
+        change(data)
+        return data
+
+    code, out, _ = run_catalog(doctored(lambda m: token_entry(m, "openrouter")["models"][0].pop("price")))
+    cases.check("a token model with no price fails and names it",
+                code == 1 and "anthropic/claude-opus-5.5" in out and "price" in out, out)
+    code, out, _ = run_catalog(doctored(lambda m: token_entry(m, "openrouter")["models"][0].pop("supports_tools")))
+    cases.check("a token model that does not say whether it supports tools fails",
+                code == 1 and "supports_tools" in out, out)
+    code, out, _ = run_catalog(doctored(
+        lambda m: token_entry(m, "openrouter")["models"][0]["price"].update(input="four")))
+    cases.check("a price that is not a decimal fails", code == 1 and "four" in out, out)
+
+    with tempfile.TemporaryDirectory() as folder:
+        providers = Path(folder) / "providers"
+        shutil.copytree(PROVIDERS, providers)
+        def no_wire(data):
+            for key in ("wire_families", "chat_base_url", "http_outcomes"):
+                del data["api"][key], data["sources"]["api." + key]
+        edit(providers / "grok_api.json", no_wire)
+        code, out, _ = run_catalog(models, "--providers", str(providers))
+    cases.check("a token provider whose descriptor names no wire family is refused in the catalog",
+                code == 1 and "grok_api" in out and "wire famil" in out, out)
+
 
 def check_agent_tools(cases, registry, openapi):
     tools_text = AGENT_TOOLS.read_text(encoding="utf-8") if AGENT_TOOLS.exists() else ""
@@ -380,6 +428,119 @@ def check_descriptors(cases):
         edit(schemas / "harnesses.schema.json", lambda data: data["$defs"]["evidence"]["enum"].pop())
     code, out, _, _ = run_descriptors(other_evidence)
     cases.check("evidence levels other than the kit's Evidence fail", code == 1 and "evidence levels" in out, out)
+
+    check_token_descriptors(cases, swift)
+
+
+def made_up_token_harness(harnesses, name="made_up_cli", families=("openai_chat",), key="MADE_UP_KEY"):
+    """A copy of grok.json as a command-line harness that runs tokens of
+    `families` with `key` in its environment, and accepts no login."""
+    def change(data):
+        data["harness"] = name
+        data["accepts"] = {"logins": [], "api_token_wire_families": list(families)}
+        data["tool"]["key_variable"] = key
+        data["key_hidden_from_commands"] = False
+        unverified = {"source": "https://example.com/made-up", "evidence": "unverified"}
+        data["sources"]["tool.key_variable"] = unverified
+        data["sources"]["key_hidden_from_commands"] = unverified
+    shutil.copy(harnesses / "grok.json", harnesses / f"{name}.json")
+    edit(harnesses / f"{name}.json", change)
+
+
+def check_token_descriptors(cases, swift):
+    """A token provider's chat endpoint and HTTP outcome rules, and a harness
+    that runs tokens (ADR 0024 items 5, 9, 10 to 13; FR-067, FR-069)."""
+    cases.check("a token provider's wire families and chat base address are generated",
+                'wireFamilies: Evidenced([.openaiChat], .documented)' in swift
+                and 'chatBaseURL: Evidenced(URL(string: "https://openrouter.ai/api/v1")!, .documented)' in swift)
+    cases.check("a token provider's HTTP outcome rules are generated with their reply files",
+                'HTTPOutcomeRule(status: 402, errorCodes: ["402"], header: nil, outcome: .limit(.spend), '
+                'replyFile: "opencode/openrouter/run-limit-spend.json", basis: .invented)' in swift
+                and 'HTTPOutcomeRule(status: 401, errorCodes: [], header: nil, outcome: .signedOut, '
+                'replyFile: "opencode/openrouter/run-signed-out.json", basis: .invented)' in swift)
+    cases.check("no generated harness records a key it hides or not while none runs tokens",
+                "keyHiddenFromCommands: nil)" in swift and "keyHiddenFromCommands: Evidenced(" not in swift)
+
+    code, out, made, _ = run_descriptors(lambda providers, harnesses, schemas: made_up_token_harness(harnesses))
+    cases.check("a made-up harness that runs openai_chat generates its key variable and its key fact",
+                code == 0 and 'keyVariable: Evidenced("MADE_UP_KEY", .unverified)' in made
+                and "keyHiddenFromCommands: Evidenced(false, .unverified)" in made
+                and "acceptedTokenWireFamilies: [.openaiChat]" in made, out)
+
+    def two(providers, harnesses, schemas):
+        made_up_token_harness(harnesses)
+        made_up_token_harness(harnesses, name="other_cli", key="OTHER_KEY")
+    code, out, _, _ = run_descriptors(two)
+    cases.check("a token provider that two harnesses would accept fails and names both",
+                code == 1 and "made_up_cli" in out and "other_cli" in out and "would accept" in out, out)
+
+    def keyless(providers, harnesses, schemas):
+        made_up_token_harness(harnesses)
+        def drop(data):
+            del data["tool"]["key_variable"], data["key_hidden_from_commands"]
+            del data["sources"]["tool.key_variable"], data["sources"]["key_hidden_from_commands"]
+        edit(harnesses / "made_up_cli.json", drop)
+    code, out, _, _ = run_descriptors(keyless)
+    cases.check("a command-line harness that runs tokens with no key variable fails",
+                code == 1 and "tool.key_variable" in out, out)
+
+    def stray_key(providers, harnesses, schemas):
+        made_up_token_harness(harnesses, families=())
+    code, out, _, _ = run_descriptors(stray_key)
+    cases.check("a key variable on a harness that runs no token fails",
+                code == 1 and "key_variable" in out and "wire family" in out, out)
+
+    def unhidden(providers, harnesses, schemas):
+        made_up_token_harness(harnesses)
+        def drop(data):
+            del data["key_hidden_from_commands"], data["sources"]["key_hidden_from_commands"]
+        edit(harnesses / "made_up_cli.json", drop)
+    code, out, _, _ = run_descriptors(unhidden)
+    cases.check("a harness that runs tokens without key_hidden_from_commands fails",
+                code == 1 and "key_hidden_from_commands" in out, out)
+
+    def no_chat(providers, harnesses, schemas):
+        def drop(data):
+            del data["api"]["chat_base_url"], data["sources"]["api.chat_base_url"]
+        edit(providers / "openrouter.json", drop)
+    code, out, _, _ = run_descriptors(no_chat)
+    cases.check("wire families with no chat base address fail", code == 1 and "chat_base_url" in out, out)
+
+    for address, why in (("https://example.com/v1", "a host off the allow-list"),
+                         ("https://127.0.0.1/v1", "a loopback address")):
+        def move(providers, harnesses, schemas, address=address):
+            edit(providers / "openrouter.json", lambda data: data["api"].update(chat_base_url=address))
+        code, out, _, _ = run_descriptors(move)
+        cases.check(f"a chat base address with {why} fails", code == 1 and "chat_base_url" in out, out)
+
+    def rule(change):
+        def doctor(providers, harnesses, schemas):
+            edit(providers / "openrouter.json", lambda data: change(data["api"]["http_outcomes"]))
+        return run_descriptors(doctor)
+
+    code, out, _, _ = rule(lambda rules: rules.append({"status": 403, "outcome": "signed_out",
+                                                       "reply": "opencode/openrouter/run-forbidden.json",
+                                                       "basis": "invented"}))
+    cases.check("a 403 rule that names no error code fails (FR-067)", code == 1 and "403" in out, out)
+    code, out, _, _ = rule(lambda rules: rules[1].pop("error_code"))
+    cases.check("a limit rule that names no error code or header fails",
+                code == 1 and "limit" in out and "error code or a header" in out, out)
+    code, out, _, _ = rule(lambda rules: rules[1].pop("window"))
+    cases.check("a limit rule with no window fails", code == 1 and "window" in out, out)
+    code, out, _, _ = rule(lambda rules: rules[0].update(header="retry-after"))
+    cases.check("a rule header the provider does not allow fails",
+                code == 1 and "retry-after" in out and "response_headers" in out, out)
+    code, out, _, _ = rule(lambda rules: rules[0].update(error_code=["x" * 65]))
+    cases.check("an error code over 64 bytes fails", code == 1 and "64 bytes" in out, out)
+    code, out, _, _ = rule(lambda rules: rules[0].update(reply="opencode/openrouter/run-missing.json"))
+    cases.check("a rule whose reply file is missing fails and names it",
+                code == 1 and "run-missing.json" in out, out)
+    code, out, _, _ = rule(lambda rules: rules[0].update(outcome="rate_limited"))
+    cases.check("a rule whose reply file shows another outcome fails",
+                code == 1 and "run-signed-out.json" in out and "does not show" in out, out)
+    code, out, _, _ = rule(lambda rules: rules[0].update(reply="opencode/openai_api/run-signed-out.json"))
+    cases.check("a rule whose reply file is another provider's fails",
+                code == 1 and "does not show" in out, out)
 
 
 class Cases:

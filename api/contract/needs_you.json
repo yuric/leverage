@@ -156,12 +156,27 @@
       "prd_item": "Account signed out",
       "about": "task",
       "hold_reason": "credential_signed_out",
+      "credential_kind": "login",
       "prd_choices": "Sign in again. It opens the provider's own sign-in window.",
       "choices": [
         {"choice": "sign_in_again", "operation_id": "sign_in_again", "when": null}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"credential_id": {"type": "string", "format": "uuid"}}, "required": ["credential_id"]},
       "closes": "When this item’s credential is verified or its hold closes. A reading that restores a signed-in candidate closes the hold and resolves its item at the reading command time."
+    },
+    {
+      "item": "token_stopped",
+      "prd_item": "Token stopped working",
+      "about": "task",
+      "hold_reason": "credential_signed_out",
+      "credential_kind": "api_token",
+      "prd_choices": "Verify the token, or remove it. It closes when the token is verified or removed.",
+      "choices": [
+        {"choice": "verify", "operation_id": "verify_credential", "when": null},
+        {"choice": "remove", "operation_id": "remove_credential", "when": null}
+      ],
+      "facts": {"type": "object", "additionalProperties": false, "properties": {"credential_id": {"type": "string", "format": "uuid"}}, "required": ["credential_id"]},
+      "closes": "When this item’s token is verified (credential.verified) or removed, or its hold closes (FR-065, ADR 0024 item 13)."
     },
     {
       "item": "limit_with_no_reset_time",

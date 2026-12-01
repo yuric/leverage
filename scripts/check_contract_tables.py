@@ -151,6 +151,8 @@ CHOICE_PHRASES = (
     (r"\bchange the budget\b", "change_budget"),
     (r"\bresume the project\b", "resume_project"),
     (r"\bsign in again\b", "sign_in_again"),
+    (r"\bverify the token\b", "verify_credential"),
+    (r"\bremove (it|the token)\b", "remove_credential"),
     (r"\bconnect an agent\b", "connect_seat"),
     (r"\bcomplete the contract\b", "complete_contract"),
     (r"\bask a planner to draft it\b", "draft_contract"),

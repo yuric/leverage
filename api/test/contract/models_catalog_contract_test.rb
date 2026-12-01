@@ -21,10 +21,48 @@ class ModelsCatalogContractTest < Minitest::Test
     assert_equal [ "probe", "probe (full environment)", "help", "documented" ], levels
   end
 
+  def token_entries = providers.reject { |entry| entry.key?("native_effort") }
+  def descriptor(provider) = JSON.parse(File.read(File.join(CONTRACT_ROOT, "providers", "#{provider}.json")))
+
   def test_every_login_provider_appears_once_and_no_other
     names = providers.map { |entry| entry["provider"] }
     assert_empty duplicates(names)
-    assert_equal login_providers.sort, names.sort
+    assert_equal login_providers.sort, (names - token_entries.map { |entry| entry["provider"] }).sort
+  end
+
+  # FR-070, ADR 0024 item 5: a token provider has a snapshot only when its
+  # descriptor names the wire families its chat endpoint speaks.
+  def test_a_token_snapshot_belongs_to_a_token_provider_that_names_its_wire_families
+    kinds = registry["credential_providers"].to_h { |entry| [ entry["provider"], entry["kind"] ] }
+    refute_empty token_entries
+    token_entries.each do |entry|
+      assert_equal "api_token", kinds[entry["provider"]], entry["provider"]
+      refute_empty descriptor(entry["provider"]).dig("api", "wire_families").to_a, entry["provider"]
+    end
+  end
+
+  # FR-070, FR-077: each token model records its vendor, tools, context
+  # window and a documented, dated price in exact decimals.
+  def test_every_token_model_has_its_facts_and_a_documented_price
+    decimal = /\A(0|[1-9][0-9]*)(\.[0-9]{1,6})?\z/
+    token_entries.each do |entry|
+      refute_empty entry["models"], entry["provider"]
+      entry["models"].each do |model|
+        where = "#{entry["provider"]} #{model["id"]}"
+        assert_includes [ true, false ], model["supports_tools"], where
+        assert_operator model["context_window"], :>, 0, where
+        assert_match(/\A[a-z][a-z0-9]*(_[a-z0-9]+)*\z/, model["vendor"], where)
+        price = model.fetch("price")
+        assert_equal "documented", price["evidence"], where
+        assert price["source"].start_with?("https://"), where
+        assert_match(/\A\d{4}-\d{2}-\d{2}\z/, price["checked_on"], where)
+        tiers = [ price, price["long_prompt"] ].compact
+        tiers.each do |tier|
+          %w[input output cache_read].each { |key| assert_match decimal, tier.fetch(key), "#{where} #{key}" }
+          assert(tier.fetch("cache_write").nil? || tier["cache_write"].match?(decimal), "#{where} cache_write")
+        end
+      end
+    end
   end
 
   def test_every_fact_names_an_allowed_level_a_source_and_a_date

@@ -7196,6 +7196,90 @@
         }
       }
     },
+    "/v1/owner/credentials/{id}/ceiling": {
+      "post": {
+        "operationId": "set_spend_ceiling",
+        "summary": "Sets an API token's per-run spend ceiling.",
+        "description": "Runs `credential.ceiling_changed` for an added API token (FR-077, ADR 0024 item 17). A run of the token that reaches its ceiling stops and holds its task with `budget`. A login has no ceiling, and naming one is 422. An unchanged ceiling completes without an event.",
+        "tags": [
+          "owner"
+        ],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": [
+          "set_spend_ceiling"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSpendCeilingRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedOutcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
     "/v1/owner/credentials/refresh": {
       "post": {
         "operationId": "refresh_usage",
@@ -8510,6 +8594,7 @@
           "sign_in_again",
           "rename_credential",
           "remove_credential",
+          "set_spend_ceiling",
           "refresh_usage",
           "reorder_credentials",
           "install_tool",
@@ -10536,6 +10621,10 @@
             "minimum": 0,
             "maximum": 100000,
             "description": "US dollars since the last report. One report carries at most 100000; a total holds at most 99999999.999999."
+          },
+          "run_ceiling_reached": {
+            "type": "boolean",
+            "description": "True when the runner stopped a token's run because its spend reached the credential's per-run spend ceiling; the server then holds the task with `budget` (FR-077, ADR 0024 item 16). Absent means false."
           }
         },
         "required": [
@@ -13943,7 +14032,7 @@
       "AddCredentialRequest": {
         "type": "object",
         "additionalProperties": false,
-        "description": "The owner supplies the credential id, which the helper keys the secret by. A pasted token goes to the helper and the Keychain on the Mac and is never part of this request. The row is inserted when this command runs, in state signed_out: until the helper reports every check passed it is not an added credential (list_credentials leaves it out, no seat can be given it, no event is written), and a failed add deletes it (milestone 2 plan IN-24). The masked label is made on the Mac. A login's model is one the catalog lists, or null for the tool's own default; the server stores what the request carries and fills in nothing. The Mac app sends the catalog's `default_model` where one is recorded, the working assumption of the PRD's open decision \"How a credential's model is set\". Effort is empty for every new credential, and model is empty for API tokens (UX-7). Strength rank is what Handoff uses.",
+        "description": "The owner supplies the credential id, which the helper keys the secret by. A pasted token goes to the helper and the Keychain on the Mac and is never part of this request. The row is inserted when this command runs, in state signed_out: until the helper reports every check passed it is not an added credential (list_credentials leaves it out, no seat can be given it, no event is written), and a failed add deletes it (milestone 2 plan IN-24). The masked label is made on the Mac. A login's model is one the catalog lists, or null for the tool's own default; the server stores what the request carries and fills in nothing. The Mac app sends the catalog's `default_model` where one is recorded, the working assumption of the PRD's open decision \"How a credential's model is set\". A token's model is one its provider's model catalog snapshot lists, and a token carries its per-run spend ceiling (FR-077, FR-082, ADR 0024 items 7 and 17). Effort is empty for every new credential. Strength rank is what Handoff uses.",
         "properties": {
           "credential_id": {
             "type": "string",
@@ -14007,6 +14096,14 @@
             ],
             "minimum": 0,
             "description": "The strength rank of work run on this credential after a handoff from another provider; null when it keeps the seat's."
+          },
+          "run_spend_ceiling": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^(0|[1-9][0-9]{0,7})(\\.[0-9]{1,6})?$",
+            "description": "An API token's per-run spend ceiling in US dollars, as a decimal string, more than 0; the Mac app offers 2.00. Null or absent for a login (FR-077, ADR 0024 item 17)."
           }
         },
         "required": [
@@ -14036,9 +14133,10 @@
             "provider": "claude_api",
             "name": "example",
             "masked_label": "••••••••",
-            "model": null,
+            "model": "claude-sonnet-5-5",
             "effort": null,
-            "strength_rank": 2
+            "strength_rank": 2,
+            "run_spend_ceiling": "2.00"
           }
         ]
       },
@@ -14063,6 +14161,25 @@
           {
             "credential_id": "00000000-0000-4000-8000-000000000155",
             "helper_request_id": "00000000-0000-4000-8000-000000000156"
+          }
+        ]
+      },
+      "SetSpendCeilingRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "run_spend_ceiling": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,7})(\\.[0-9]{1,6})?$",
+            "description": "The token's per-run spend ceiling in US dollars, as a decimal string, more than 0 (FR-077, ADR 0024 item 17)."
+          }
+        },
+        "required": [
+          "run_spend_ceiling"
+        ],
+        "examples": [
+          {
+            "run_spend_ceiling": "2.00"
           }
         ]
       },
@@ -14632,7 +14749,8 @@
               "credential.removed",
               "credential.order_changed",
               "credential.limit_reached",
-              "credential.switched"
+              "credential.switched",
+              "credential.ceiling_changed"
             ]
           },
           "schema_version": {
@@ -14834,6 +14952,7 @@
               "task_budget_reached",
               "project_budget_reached",
               "account_signed_out",
+              "token_stopped",
               "limit_with_no_reset_time",
               "no_reviewer_eligible",
               "orchestrator_offline",
@@ -14893,6 +15012,8 @@
                 "change_budget",
                 "resume_project",
                 "sign_in_again",
+                "verify",
+                "remove",
                 "connect_seat",
                 "complete_contract",
                 "draft_contract",
@@ -17557,7 +17678,8 @@
               "credential.removed",
               "credential.order_changed",
               "credential.limit_reached",
-              "credential.switched"
+              "credential.switched",
+              "credential.ceiling_changed"
             ]
           },
           "actor_kind": {
@@ -18953,7 +19075,7 @@
       "HelperRequestParams": {
         "type": "object",
         "additionalProperties": false,
-        "description": "The non-secret inputs of a helper request that the helper has no other way to learn (milestone 2 plan IN-22): the provider and kind of a credential request, the role, provider, model and effort of a seat request, and for a start request the task or review its run continues (milestone 3 plan HD-1), the provider of an install. The credential and the seat are named by the request's own ids. It never holds a credential's name or a token: the database refuses a `name` key and any key ending in `token`.",
+        "description": "The non-secret inputs of a helper request that the helper has no other way to learn (milestone 2 plan IN-22): the provider and kind of a credential request, the role, provider, model and effort of a seat request, and for a start request the harness and credential kind of its run (ADR 0024 item 6), so that the helper never infers a token run, and the task or review it continues (milestone 3 plan HD-1), the provider of an install. The credential and the seat are named by the request's own ids. It never holds a credential's name or a token: the database refuses a `name` key and any key ending in `token`.",
         "properties": {
           "provider": {
             "type": "string",
@@ -19000,6 +19122,16 @@
             ],
             "description": "The seat's effort; null for the tool's default."
           },
+          "harness": {
+            "type": "string",
+            "enum": [
+              "agy",
+              "claude_code",
+              "codex",
+              "grok"
+            ],
+            "description": "A start request's harness: the one that runs its credential's provider (ADR 0024 items 5 and 6). It is one of api/contract/harnesses/."
+          },
           "task_id": {
             "type": [
               "string",
@@ -19034,6 +19166,16 @@
             "model": "example",
             "effort": null,
             "task_id": "00000000-0000-4000-8000-000000000311",
+            "review_id": null
+          },
+          {
+            "role": "builder",
+            "provider": "claude",
+            "credential_kind": "login",
+            "harness": "claude_code",
+            "model": "example",
+            "effort": null,
+            "task_id": null,
             "review_id": null
           }
         ]

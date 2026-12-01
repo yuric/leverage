@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "provider": "gemini_api",
+    "tool": "opencode",
+    "tool_version": "2.4.3",
+    "basis": "invented",
+    "date": "2026-12-01",
+    "kind": "run",
+    "command": [
+      "run",
+      "--standalone",
+      "--format",
+      "json",
+      "--model",
+      "leverage/gemini-4-neon",
+      "--agent",
+      "leverage-build"
+    ],
+    "shows": "opencode's error line for a key the provider refuses (401) from the gemini_api chat endpoint, in the shape of the opencode spike, section 3; made up",
+    "expect": "signed_out",
+    "marker": "LVRG-REPLY-356a8caf937f",
+    "marker_place": "in place of sessionID"
+  },
+  "exit_status": 1,
+  "stdout": "{\"type\":\"error\",\"timestamp\":1764600000000,\"sessionID\":\"LVRG-REPLY-356a8caf937f\",\"error\":{\"type\":\"provider.auth\",\"message\":\"Provider request failed with HTTP 401\",\"status\":401,\"response\":{\"body\":\"{\\\"error\\\":{\\\"code\\\":\\\"authentication\\\",\\\"message\\\":\\\"Stand-in: the key is not valid.\\\"}}\"}}}\n",
+  "stderr": ""
+}

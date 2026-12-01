@@ -1,0 +1,29 @@
+{
+  "meta": {
+    "provider": "openai_api",
+    "tool": "opencode",
+    "tool_version": "2.4.3",
+    "basis": "invented",
+    "date": "2026-12-01",
+    "kind": "run",
+    "command": [
+      "run",
+      "--standalone",
+      "--format",
+      "json",
+      "--model",
+      "leverage/gpt-6.2-sol",
+      "--agent",
+      "leverage-build"
+    ],
+    "shows": "opencode's error line for a spend limit (429) from the openai_api chat endpoint, in the shape of the opencode spike, section 3; made up",
+    "expect": "limit",
+    "expect_window": "spend",
+    "expect_reset": "none",
+    "marker": "LVRG-REPLY-51e7df06975e",
+    "marker_place": "in place of sessionID"
+  },
+  "exit_status": 1,
+  "stdout": "{\"type\":\"error\",\"timestamp\":1764600000000,\"sessionID\":\"LVRG-REPLY-51e7df06975e\",\"error\":{\"type\":\"provider.quota\",\"message\":\"Provider request failed with HTTP 429\",\"status\":429,\"response\":{\"body\":\"{\\\"error\\\":{\\\"message\\\":\\\"Stand-in: credit balance exhausted.\\\",\\\"type\\\":\\\"insufficient_quota\\\",\\\"param\\\":null,\\\"code\\\":\\\"credit_balance_exhausted\\\"}}\"},\"retryAfterMs\":2000}}\n",
+  "stderr": ""
+}

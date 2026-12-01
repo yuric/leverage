@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "provider": "gemini_api",
+    "tool": "opencode",
+    "tool_version": "2.4.3",
+    "basis": "invented",
+    "date": "2026-12-01",
+    "kind": "run",
+    "command": [
+      "run",
+      "--standalone",
+      "--format",
+      "json",
+      "--model",
+      "leverage/gemini-4-neon",
+      "--agent",
+      "leverage-build"
+    ],
+    "shows": "opencode's error line for a bare 403, which no rule names (403) from the gemini_api chat endpoint, in the shape of the opencode spike, section 3; made up",
+    "expect": "failed",
+    "marker": "LVRG-REPLY-15e30cb2113c",
+    "marker_place": "in place of sessionID"
+  },
+  "exit_status": 1,
+  "stdout": "{\"type\":\"error\",\"timestamp\":1764600000000,\"sessionID\":\"LVRG-REPLY-15e30cb2113c\",\"error\":{\"type\":\"provider.auth\",\"message\":\"Provider request failed with HTTP 403\",\"status\":403,\"response\":{\"body\":\"{\\\"error\\\":{\\\"code\\\":\\\"permission_denied\\\",\\\"message\\\":\\\"Stand-in: no permission for this resource.\\\"}}\"}}}\n",
+  "stderr": ""
+}

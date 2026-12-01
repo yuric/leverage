@@ -594,6 +594,14 @@ def parser_cases(module, prd):
     if offered != ["start_seat"]:
         FAILURES.append("restart operation")
         print(f"FAIL the agent restart item's operations were read as {offered}")
+    offered = module.choice_operations("Verify the token, or remove it. It closes when the token is verified or removed.")
+    if offered != ["remove_credential", "verify_credential"]:
+        FAILURES.append("token choices")
+        print(f"FAIL the token item's choices were read as {offered}")
+    offered = module.choice_operations("Start, or Open Agents. It also closes when the owner removes the agent.")
+    if offered != ["start_seat"]:
+        FAILURES.append("removes is no Remove")
+        print(f"FAIL \"removes the agent\" was read as a choice: {offered}")
     for call in (("POST", "/v1/tasks", "creator"), ("POST", "/v1/seat/model", "any")):
         if call not in calls.values:
             FAILURES.append(f"agent call {call}")

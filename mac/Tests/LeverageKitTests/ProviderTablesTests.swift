@@ -73,6 +73,59 @@ struct ProviderTablesTests {
         #expect(made.runsWork(.claude))
     }
 
+    // ADR 0024 item 5: a token runs on the one harness whose accepted wire
+    // families meet its provider's. No generated harness accepts one yet, so
+    // a made-up one proves the path.
+    @Test("a token runs on the made-up harness that accepts its provider's wire family")
+    func tokenHarness() {
+        let made = ProviderTables.madeUp(tokenHarness: .codex, families: [.openaiChat])
+        for provider in tokens {
+            #expect(made.harness(for: provider)?.acceptedTokenWireFamilies == [.openaiChat], "\(provider)")
+            #expect(made.harness(for: provider)?.keyHiddenFromCommands?.value == false, "\(provider)")
+        }
+        #expect(logins.map { made.harness(for: $0)?.harness } == [.claudeCode, .codex, .agy, .grok])
+        #expect(made.harness(for: .codex)?.acceptedLogins == [.codex])
+    }
+
+    @Test("a harness of another wire family runs no token")
+    func otherFamily() {
+        let made = ProviderTables.madeUp(tokenHarness: .codex, families: [.anthropicMessages])
+        for provider in tokens { #expect(made.harness(for: provider) == nil, "\(provider)") }
+    }
+
+    @Test("a token whose provider names no wire family runs on no harness")
+    func noWireFamily() {
+        let made = ProviderTables.madeUp(tokenHarness: .codex, families: [.openaiChat])
+        let silent = ProviderTables(providers: made.providers.map { descriptor in
+            guard descriptor.provider == .openrouter, let api = descriptor.api else { return descriptor }
+            return ProviderDescriptor(
+                provider: descriptor.provider, displayName: descriptor.displayName, runsWork: descriptor.runsWork,
+                singleLogin: descriptor.singleLogin,
+                api: ProviderAPI(
+                    baseURL: api.baseURL, authentication: api.authentication, validityMethod: api.validityMethod,
+                    validityPath: api.validityPath, requestHeaders: api.requestHeaders,
+                    responseHeaders: api.responseHeaders, reader: api.reader))
+        }, harnesses: made.harnesses)
+        #expect(silent.harness(for: .openrouter) == nil)
+        #expect(silent.harness(for: .openaiApi) != nil)
+    }
+
+    @Test("a token provider that two harnesses would accept runs on neither")
+    func twoTokenHarnesses() {
+        let one = ProviderTables.madeUp(tokenHarness: .codex, families: [.openaiChat])
+        let both = ProviderTables.madeUp(tokenHarness: .grok, families: [.openaiChat], base: one)
+        for provider in tokens { #expect(both.harness(for: provider) == nil, "\(provider)") }
+    }
+
+    @Test("a token provider made to run work reviews when its harness can")
+    func tokenRunsWork() {
+        let harness = ProviderTables.madeUp(tokenHarness: .codex, families: [.openaiChat])
+        let made = ProviderTables.madeUp(provider: .openrouter, runsWork: true, singleLogin: false, base: harness)
+        #expect(made.runsWork(.openrouter))
+        #expect(made.canReview(.openrouter))
+        #expect(!made.canReview(.openaiApi))
+    }
+
     @Test("a made-up provider that runs no work can neither review nor be the default")
     func madeUpProvider() {
         let made = ProviderTables.madeUp(provider: .claude, runsWork: false, singleLogin: true)
@@ -99,13 +152,34 @@ extension ProviderTables {
     }
 
     /// The generated tables with `provider`'s descriptor made up.
-    static func madeUp(provider: Provider, runsWork: Bool, singleLogin: Bool) -> ProviderTables {
-        let generated = ProviderTables.generated
-        return ProviderTables(providers: generated.providers.map { descriptor in
+    static func madeUp(
+        provider: Provider, runsWork: Bool, singleLogin: Bool, base: ProviderTables = .generated
+    ) -> ProviderTables {
+        ProviderTables(providers: base.providers.map { descriptor in
             guard descriptor.provider == provider else { return descriptor }
             return ProviderDescriptor(
                 provider: provider, displayName: descriptor.displayName, runsWork: runsWork,
                 singleLogin: singleLogin, api: descriptor.api)
-        }, harnesses: generated.harnesses)
+        }, harnesses: base.harnesses)
+    }
+
+    /// `base` with one more harness: a made-up command-line harness, under
+    /// `harness`'s name and tool, that accepts no login and runs tokens of
+    /// `families` with its key in a made-up variable, which its commands can read.
+    static func madeUp(
+        tokenHarness harness: Harness, families: [WireFamily], base: ProviderTables = .generated
+    ) -> ProviderTables {
+        let model = harness.descriptor
+        let tool = model.tool.map { tool in
+            HarnessTool(
+                name: tool.name, accountFolderVariable: Evidenced(nil, .unverified), version: tool.version,
+                status: tool.status, signIn: tool.signIn, installer: tool.installer, environment: tool.environment,
+                extraSearchFolders: tool.extraSearchFolders, keyVariable: Evidenced("MADE_UP_KEY", .unverified))
+        }
+        let made = HarnessDescriptor(
+            harness: harness, displayName: "Made-up token harness", runtime: .cliTool, acceptedLogins: [],
+            acceptedTokenWireFamilies: families, canReview: true, canAct: true, canRunCommands: true, tool: tool,
+            keyHiddenFromCommands: Evidenced(false, .unverified))
+        return ProviderTables(providers: base.providers, harnesses: base.harnesses + [made])
     }
 }

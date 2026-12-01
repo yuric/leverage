@@ -100,6 +100,91 @@ class ProvidersContractTest < Minitest::Test
     assert_equal workers.sort, accepted.sort
   end
 
+  # ADR 0024 item 5: a token's harness follows from its provider, so no two
+  # harnesses accept one provider's wire families.
+  def test_no_token_provider_is_accepted_by_two_harnesses
+    providers.each do |name, descriptor|
+      spoken = descriptor.dig("api", "wire_families") || []
+      takers = harnesses.select { |_, harness| harness.dig("accepts", "api_token_wire_families").intersect?(spoken) }
+      assert_operator takers.size, :<=, 1, "#{name}: #{takers.keys.join(", ")}"
+    end
+  end
+
+  # ADR 0024 item 5, FR-078: a provider's chat endpoint facts come together,
+  # and the chat base address is https on an allowed host.
+  def test_a_chat_endpoint_names_its_wire_families_address_and_rules_together
+    providers.each do |name, descriptor|
+      api = descriptor["api"] or next
+      keys = %w[wire_families chat_base_url http_outcomes].map { |key| api.key?(key) }
+      assert_includes [ [ true ] * 3, [ false ] * 3 ], keys, name
+      next unless api.key?("chat_base_url")
+
+      uri = URI.parse(api["chat_base_url"])
+      assert_equal "https", uri.scheme, name
+      assert_includes allowed_hosts, uri.host, name
+      assert_nil uri.userinfo, name
+      assert_equal 443, uri.port, name
+    end
+  end
+
+  # FR-067, ADR 0024 items 10 to 13: a 403 rule names an error code, a limit
+  # names an error code or a header and its window, a header is one the
+  # provider allows, and every rule is invented until a reply is recorded.
+  def test_http_outcome_rules_keep_the_fr_067_bounds
+    windows = Leverage::Contract.list("limit_windows")
+    providers.each do |name, descriptor|
+      (descriptor.dig("api", "http_outcomes") || []).each_with_index do |rule, index|
+        where = "#{name} rule #{index}"
+        refute_empty rule["error_code"].to_a, where if rule["status"] == 403
+        if rule["outcome"] == "limit"
+          assert rule.key?("error_code") || rule.key?("header"), where
+          assert_includes windows, rule["window"], where
+        else
+          refute rule.key?("window"), where
+        end
+        assert_includes descriptor.dig("api", "response_headers"), rule["header"], where if rule["header"]
+        rule["error_code"].to_a.each { |code| assert_operator code.bytesize, :<=, 64, where }
+        assert_match(%r{\A[a-z_]+/#{name}/run-[a-z0-9-]+\.json\z}, rule["reply"], where)
+      end
+    end
+  end
+
+  def test_the_schema_refuses_a_403_rule_with_no_error_code_and_a_limit_with_no_window
+    descriptor = providers.fetch("openrouter")
+    [
+      { "status" => 403, "outcome" => "signed_out", "reply" => "opencode/openrouter/run-forbidden.json", "basis" => "invented" },
+      { "status" => 402, "error_code" => [ "402" ], "outcome" => "limit", "reply" => "opencode/openrouter/run-limit-spend.json",
+        "basis" => "invented" },
+      { "status" => 429, "outcome" => "limit", "window" => "spend", "reply" => "opencode/openrouter/run-rate-limited.json",
+        "basis" => "invented" },
+      { "status" => 401, "outcome" => "signed_out", "window" => "spend", "reply" => "opencode/openrouter/run-signed-out.json",
+        "basis" => "invented" }
+    ].each do |rule|
+      doctored = descriptor.merge("api" => descriptor["api"].merge("http_outcomes" => [ rule ]))
+      refute_empty meta_errors("providers", doctored), rule.inspect
+    end
+  end
+
+  # FR-069, ADR 0024 items 8 and 9: a command-line harness that runs tokens
+  # names its key variable and records whether it hides the key from its
+  # commands; no other harness names either.
+  def test_a_harness_names_a_key_exactly_when_it_runs_tokens
+    harnesses.each do |name, harness|
+      runs_tokens = harness.dig("accepts", "api_token_wire_families").any?
+      assert_equal runs_tokens && harness["runtime"] == "cli_tool", !harness.dig("tool", "key_variable").nil?, name
+      assert_equal !harness.dig("tool", "key_variable").nil?, harness.key?("key_hidden_from_commands"), name
+    end
+    doctored = JSON.parse(JSON.generate(harnesses.fetch("grok")))
+    doctored["tool"]["key_variable"] = "MADE_UP_KEY"
+    refute_empty meta_errors("harnesses", doctored), "a key variable without key_hidden_from_commands"
+  end
+
+  # ADR 0024 item 6: start_seat names its harness, one of the harness files.
+  def test_the_helper_request_names_a_harness_of_the_harness_files
+    enum = Leverage::Contract.openapi.dig("components", "schemas", "HelperRequestParams", "properties", "harness", "enum")
+    assert_equal harnesses.keys.sort, enum.sort
+  end
+
   def test_a_harness_accepts_only_wire_families_a_provider_speaks
     spoken = providers.values.flat_map { |descriptor| descriptor.dig("api", "wire_families") || [] }
     harnesses.each do |name, harness|
