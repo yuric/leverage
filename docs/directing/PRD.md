@@ -2,7 +2,7 @@
 
 This page keeps the reasons, the screen design and the build order for the
 requirements under [Directing agents](../PRD.md#directing-agents) in the main
-PRD. Those requirements, FR-087 to FR-119, are what gets built.
+PRD. Those requirements, FR-087 to FR-120, are what gets built.
 
 Status: not started. On 2026-12-01 the owner accepted six features out of
 eleven proposals. The proposals were drawn from Linear and from Grok Build,
@@ -10,7 +10,7 @@ the desktop app that was called Cursor until a rename reported on 30 November
 2026
 ([Startup Fortune](https://startupfortune.com/cursor-is-now-grok-build-as-spacex-folds-its-coding-app-into-grok/)).
 The six are the live agent floor, delegation in a chat, suggested solutions in
-Needs you, dependency tags, the command menu, and views with labels. Triage,
+Needs you, Blocked and Warning tags, the command menu, and views with labels. Triage,
 cycles, project updates, a morning brief and teammates were declined for now.
 The choices made while writing the requirements are working assumptions under
 the main PRD's Open decisions and wait for the owner.
@@ -62,7 +62,7 @@ two-column grid.
 
 Each card's menu keeps the roster's Change, Remove and permissions.
 
-### Chat (FR-091 to FR-102)
+### Chat (FR-091 to FR-102, FR-120)
 
 The Chat tab sits below Needs you. Messages run oldest first, with the newest
 at the foot, above the message field. A line above the field says "Every
@@ -80,17 +80,26 @@ connected agent can read this chat."
   shows Ask again. These lines are the app's own, and no agent reads them.
 - **New tasks.** A task an agent added for a New task request shows as a
   card under its reply.
+- **Agents mentioning.** An agent's reply can mention you or the
+  orchestrator, and the orchestrator's can mention any agent. A mention of
+  you opens "{agent} mentioned you" in Needs you, with Reply and Dismiss.
 
 In a task's Comments the same @ list asks for a reply on that task, and the
 reply arrives as a comment.
 
-### Task page and board: delegate and dependencies (FR-099, FR-100, FR-108 to FR-111)
+### Task page and board: delegate and tags (FR-099, FR-100, FR-108 to FR-111)
 
 Under the title, one row reads "Owner: You", then "Delegate to: Any agent ▾".
-Under it are the tags: "Blocked by Referral schema · Done", "Blocked by Invite
-email · In progress" and "Blocks Launch email". In that example the card
-reads "Waiting on 1 task", because a Done blocker no longer counts, and it
-names the delegate. Add blocked-by opens a search of tasks.
+Under it are the tags, for example:
+
+- "Blocked by Invite email" in the stop tone, open;
+- "Blocked by: the Stripe account is not verified", resolved, with "Resolved
+  by Claude: verified in the dashboard, screenshot attached";
+- "Warning: the API rate limit is 100 requests a minute" in the wait tone;
+- "Blocks Launch email".
+
+Once an agent claims a task with an open Blocked tag, the card reads "Claude
+is unblocking". Add tag asks for the kind, then a task or a statement.
 
 ### Needs you: suggested solutions (FR-103 to FR-107)
 
@@ -130,8 +139,9 @@ Labels are small pills with a coloured dot.
 
 ## Out of scope
 
-- A sub-task screen or a plan graph. Dependencies are tags only.
-- Agents mentioning agents, and a mention of every agent at once.
+- A sub-task screen or a plan graph. Blocked and Warning tags only.
+- Agents other than the orchestrator mentioning agents, and a mention of
+  every agent at once.
 - Naming a reviewer for a task. The review rules choose who may review.
 - Chat threads, reactions, attachments and editing a sent message.
 - Triage, cycles, project updates with health, a morning brief, and
@@ -153,7 +163,11 @@ Labels are small pills with a coloured dot.
     counted once.
   - Deleting the opening message withdraws its mentions, and a later reply
     or task for them is refused.
-  - An agent's @name opens no mention.
+  - An agent's typed @name opens no mention. A builder's reply can mention
+    the orchestrator and the owner but not another builder. The
+    orchestrator's reply can mention any agent.
+  - A fourth agent mention descending from one owner message is refused
+    `mention_limit`, and the reply still posts.
   - A seat that has not declared `mention` is never offered one.
   - A reply's run reports a limit against the mention, and the seat's
     held task keeps its lease.
@@ -175,11 +189,15 @@ Labels are small pills with a coloured dot.
   - A pick on an item that changed since it was shown runs nothing.
   - Other on a budget item adds a comment and leaves the item open.
   - The subscription item writes no job, no event and no chat message.
-- **Dependencies.**
-  - Two links committed at once cannot make a cycle.
-  - A task with a blocker not Done or Cancelled is never claimed, including
-    when the blocker is added while its claim's checks run.
-  - Adding or removing a link leaves steps, holds and Needs you unchanged.
+- **Tags.**
+  - Two Blocked tags committed at once cannot make a cycle.
+  - A task with an open Blocked tag can be claimed, and its Pass criterion
+    and Submit are refused `unblock_first` until the tag is resolved.
+  - A Blocked tag naming a task resolves when that task reaches Done.
+  - The holder resolves a Blocked tag with evidence, or changes it to a
+    Warning with a reason.
+  - A Warning tag refuses nothing.
+  - Adding or removing a tag leaves steps, holds and Needs you unchanged.
 - **Command menu.**
   - Command-K and Command-F both open the menu.
   - Typing a digit in Other never picks a solution.
@@ -203,15 +221,15 @@ Labels are small pills with a coloured dot.
 1. **Contract.** Everything the main PRD lists under "What step 1 of
    milestone 8 adds to the contract". It includes the read queries of the
    floor, the search and the views, migrations, and golden traces for
-   delegation, a mention, a task request, a dependency and a solution pick.
+   delegation, a mention, a task request, a Blocked tag resolved and a solution pick.
 2. **Floor and menu, read side.** FR-087 to FR-090 without inline solutions
    or the Replying in chat state, and FR-112 and FR-114 with navigation and
    the actions that exist today.
 3. **Suggested solutions.** FR-103 to FR-107, with the `solutions` field,
    the capability call for `propose_solutions`, the job, and the runner and
    MCP server supplying solutions. Inline solutions on the floor follow.
-4. **Dependencies.** FR-108 to FR-111, and the blocked-by menu actions.
-5. **Chat and delegation.** FR-091 to FR-102, with the runner's mention
+4. **Tags.** FR-108 to FR-111, and the tag menu actions.
+5. **Chat and delegation.** FR-091 to FR-102 and FR-120, with the runner's mention
    reply and task proposal, `mention` in the capability call, the join
    instructions, the floor's Replying in chat state, and the delegate menu
    actions.
@@ -223,8 +241,8 @@ step 3.
 
 ## Open questions
 
-1. Should a mention reply be allowed to add a comment or a blocked-by link on
-   the task it names, or stay text only?
+1. Should a mention reply be allowed to add a comment or a tag on the task it
+   names, or stay text only?
 2. Should Other on an approval be able to mean "approve with this change"?
    That would need a contract edit in Finishing, which the main PRD forbids
    today.
