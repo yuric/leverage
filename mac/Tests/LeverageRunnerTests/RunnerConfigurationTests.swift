@@ -60,11 +60,11 @@ struct RunnerConfigurationTests {
         #expect(configuration.apiBaseURL.absoluteString == "http://127.0.0.1:49152")
         #expect(configuration.seatToken == fakeToken)
         #expect(configuration.role == .builder)
-        #expect(configuration.tool.provider == .claude)
-        #expect(configuration.tool.model == "claude-model-1")
-        #expect(configuration.tool.effort == "high")
-        #expect(configuration.tool.timeoutSeconds == 120)
-        #expect(configuration.tool.accountFolder == account.path)
+        #expect(configuration.run.provider == .claude)
+        #expect(configuration.run.model == "claude-model-1")
+        #expect(configuration.run.effort == "high")
+        #expect(configuration.run.timeoutSeconds == 120)
+        #expect(try #require(configuration.run.tool).accountFolder == account.path)
         #expect(configuration.workRoot.path == folder.path("work").path)
     }
 
@@ -74,9 +74,9 @@ struct RunnerConfigurationTests {
         values["LEVERAGE_MODEL"] = ""
         values["LEVERAGE_EFFORT"] = ""
         let configuration = try RunnerConfiguration(environment: values)
-        #expect(configuration.tool.timeoutSeconds == 1800)
-        #expect(configuration.tool.model == nil)
-        #expect(configuration.tool.effort == nil)
+        #expect(configuration.run.timeoutSeconds == 1800)
+        #expect(configuration.run.model == nil)
+        #expect(configuration.run.effort == nil)
     }
 
     @Test("without a work root, task folders go under the support folder's work folder")
@@ -130,7 +130,7 @@ struct RunnerConfigurationTests {
         developer["LEVERAGE_SETTINGS_DIR"] = nil
         developer["LEVERAGE_DEV_TOOL_LOGIN"] = "1"
         let configuration = try RunnerConfiguration(environment: developer)
-        #expect(configuration.tool.accountFolder == nil)
+        #expect(try #require(configuration.run.tool).accountFolder == nil)
     }
 
     @Test("an account folder that does not exist is refused")
@@ -154,7 +154,7 @@ struct RunnerConfigurationTests {
         var values = environment(provider)
         values["LEVERAGE_SETTINGS_DIR"] = nil
         let configuration = try RunnerConfiguration(environment: values)
-        #expect(configuration.tool.accountFolder == nil)
+        #expect(try #require(configuration.run.tool).accountFolder == nil)
     }
 
     @Test("a Gemini reviewer is refused: agy's plan mode did not answer a plain prompt (step 0, CL-8)")
@@ -170,7 +170,7 @@ struct RunnerConfigurationTests {
         if provider == "gemini" || provider == "grok" { values["LEVERAGE_SETTINGS_DIR"] = nil }
         let configuration = try RunnerConfiguration(environment: values)
         #expect(configuration.role == .general)
-        #expect(configuration.tool.provider.rawValue == provider)
+        #expect(configuration.run.provider.rawValue == provider)
         #expect(configuration.continuing == nil)
     }
 
@@ -202,8 +202,9 @@ struct RunnerConfigurationTests {
     func toolBaseEnvironment() throws {
         var values = environment()
         values["LEVERAGE_HELPER_TOKEN"] = "lvh_made_up_helper_token"
-        let tool = try RunnerConfiguration(environment: values).tool
-        #expect(tool.parentEnvironment.keys.allSatisfy { !$0.hasPrefix("LEVERAGE_") })
+        let run = try RunnerConfiguration(environment: values).run
+        let tool = try #require(run.tool)
+        #expect(run.parentEnvironment.keys.allSatisfy { !$0.hasPrefix("LEVERAGE_") })
         #expect(tool.toolEnvironment.keys.allSatisfy { !$0.hasPrefix("LEVERAGE_") })
     }
 
@@ -256,8 +257,8 @@ struct RunnerConfigurationTests {
         var values = environment()
         values["LEVERAGE_SEAT_TOKEN"] = nil
         values["LEVERAGE_SEAT_ROLE"] = nil
-        let tool = try ToolConfiguration(environment: values)
-        #expect(tool.provider == .claude)
+        let run = try RunConfiguration(environment: values)
+        #expect(run.provider == .claude)
     }
 
     // Milestone 4: the planner and the orchestrator are run like a builder

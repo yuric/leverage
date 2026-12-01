@@ -183,6 +183,10 @@ simulated boot change.
 | Withdrawal rehearsal | With a controlled manifest and disposable workspace, withdraw an installed build, show the user how to get the replacement, refuse a newer schema and restore a pre-migration backup. Independently trigger a checksum mismatch alert and a missed verification-mail alert. Record evidence that the operator received both. |
 | Private user help | Open the privacy and terms pages from the real signup entry, request help without GitHub, and complete verified deletion of a disposable identity end to end. Inspect the local listener addresses and confirm production authentication protects workspace routes. Inspect the shipped app and its bundled API to establish that development login and setup cannot grant access. Verify with disposable credentials that database dumps, exports and logs contain no provider secrets. |
 
+Mac release packaging runs [the bundle access check](../scripts/check_release_bundle_access.sh)
+before creating the disk image to verify hosted sign-in settings and the
+loopback-only API binding.
+
 The channel and app part of the withdrawal rehearsal runs in CI with stand-ins
 and no network. `scripts/test_mac_release_channel.py` drives the release
 channel tool through a first release, its withdrawal with no replacement, a

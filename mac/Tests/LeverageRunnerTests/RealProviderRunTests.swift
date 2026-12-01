@@ -8,7 +8,7 @@ import Testing
 /// only by `scripts/real_provider_run.sh`, which sets the variables below.
 /// It never runs in CI, and with none of them set it does not run at all.
 ///
-/// One build prompt goes through the runner's own path: `ToolConfiguration`
+/// One build prompt goes through the runner's own path: `RunConfiguration`
 /// from an environment, the builder prompt of `Prompts.builder`, and
 /// `ProcessToolDriver.run(prompt:in:purpose: .build)`, so the tool gets
 /// exactly the arguments and the allow-listed environment a builder's run
@@ -52,7 +52,7 @@ enum RealProviderRun {
         let resultFile: URL
         let toolPath: String
         let folder: URL
-        /// The environment `ToolConfiguration` reads: this process's own
+        /// The environment `RunConfiguration` reads: this process's own
         /// without any Leverage variable, then only the check's.
         let environment: [String: String]
 
@@ -118,14 +118,18 @@ enum RealProviderRun {
 
     static func run(_ inputs: Inputs) async -> Result {
         var result = Result(provider: inputs.provider)
-        let configuration: ToolConfiguration
+        let configuration: RunConfiguration
         do {
-            configuration = try ToolConfiguration(environment: inputs.environment)
+            configuration = try RunConfiguration(environment: inputs.environment)
         } catch {
             result.reason = "the runner refused the configuration: \(error)"
             return result
         }
-        let entry = configuration.entry
+        guard let tool = configuration.tool else {
+            result.reason = "the harness has no command-line tool"
+            return result
+        }
+        let entry = tool.entry
         result.tool = entry.toolName
         guard (inputs.toolPath as NSString).lastPathComponent == entry.toolName else {
             result.reason = "the tool found is not \(entry.toolName)"
@@ -134,9 +138,9 @@ enum RealProviderRun {
         // The version and the status run beside the work folder, which stays
         // empty for the prompt.
         let beside = inputs.folder.deletingLastPathComponent().path
-        result.toolVersion = await version(configuration, in: beside)
+        result.toolVersion = await version(tool, in: beside)
 
-        switch await signedIn(configuration, in: beside) {
+        switch await signedIn(tool, in: beside) {
         case .some(false):
             result.outcome = "skipped: not signed in"
             return result
@@ -152,7 +156,7 @@ enum RealProviderRun {
         let clock = ContinuousClock()
         let started = clock.now
         do {
-            let driver = try ProcessToolDriver(tool: configuration)
+            let driver = try RunDrivers.driver(for: configuration)
             let answer = try await driver.run(prompt: prompt, in: inputs.folder, purpose: .build)
             result.exitStatus = "0"
             result.tokens = answer.tokens
@@ -207,7 +211,7 @@ enum RealProviderRun {
     }
 
     /// The first line of the catalog's version command, printable and short.
-    static func version(_ configuration: ToolConfiguration, in folder: String) async -> String {
+    static func version(_ configuration: ToolSettings, in folder: String) async -> String {
         guard let output = try? await Subprocess.run(SubprocessRequest(
             executable: configuration.toolPath, arguments: configuration.entry.version.value,
             environment: configuration.toolEnvironment, workingDirectory: folder, timeLimit: commandLimit,
@@ -225,7 +229,7 @@ enum RealProviderRun {
     /// `ToolStatus.reads`); true with no status command, where the prompt's
     /// own answer is the check; nil when the command did not answer. The
     /// output is read for the one fact and dropped.
-    static func signedIn(_ configuration: ToolConfiguration, in folder: String) async -> Bool? {
+    static func signedIn(_ configuration: ToolSettings, in folder: String) async -> Bool? {
         let check = configuration.entry.status.value
         guard let arguments = check.arguments else { return true }
         if case .testPrompt = check.reading { return true }

@@ -43,6 +43,38 @@ struct HostedSessionTests {
         }
     }
 
+    @Test("account deletion sends the password with the bearer to the account service only")
+    func deleteAccount() async throws {
+        let host = "account-deletion.test"
+        let session = StubURLProtocol.session(host: host, answer: .init(status: 204, json: ""))
+        let client = HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(host)/session")!)
+        try await client.deleteAccount("synthetic-session", password: "made-up")
+        let sent = try #require(StubURLProtocol.requests(host: host).last)
+        #expect(sent.method == "POST")
+        #expect(sent.url?.absoluteString == "https://\(host)/account_deletion")
+        #expect(sent.header("Authorization") == "Bearer synthetic-session")
+        #expect(sent.header("Content-Type") == "application/json")
+        let body = try JSONDecoder().decode([String: [String: String]].self, from: #require(sent.body))
+        #expect(body == ["account_deletion": ["password": "made-up", "confirmation": "delete"]])
+        #expect(sent.url?.query == nil)
+    }
+
+    @Test("account deletion refusals keep their meaning", arguments: [
+        (401, #"{"error":"Sign in to Leverage again."}"#, HostedSessionError.rejected),
+        (401, #"{"error":"A valid Leverage credential is required."}"#, HostedSessionError.invalidResponse),
+        (403, #"{"error":"Check your password."}"#, HostedSessionError.passwordRejected),
+        (403, #"{"error":"Forbidden"}"#, HostedSessionError.invalidResponse),
+        (422, #"{"error":"Confirm that you want to delete your Leverage account."}"#, HostedSessionError.invalidResponse),
+        (429, #"{"error":"Too many requests. Try again in 15 minutes."}"#, HostedSessionError.rateLimited),
+        (503, "{}", HostedSessionError.unavailable),
+    ])
+    func deleteAccountRefusals(status: Int, json: String, expected: HostedSessionError) async throws {
+        let host = "account-deletion-\(status)-\(UUID()).test"
+        let session = StubURLProtocol.session(host: host, answer: .init(status: status, json: json))
+        let client = HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(host)/session")!)
+        await #expect(throws: expected) { try await client.deleteAccount("synthetic-session", password: "made-up") }
+    }
+
     @Test("only the grant endpoint's own JSON refusal is a hosted rejection", arguments: [true, false])
     func grantRefusal(authoritative: Bool) async throws {
         let host = "grant-\(authoritative).test"

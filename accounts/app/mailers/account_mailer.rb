@@ -12,4 +12,9 @@ class AccountMailer < ActionMailer::Base
     @link = edit_password_reset_url(token: user.generate_token_for(:recover))
     mail(to: user.email_address, subject: "Reset your Leverage password")
   end
+
+  # The account no longer exists, so this message carries only its address.
+  def deleted(email_address)
+    mail(to: email_address, subject: "Your Leverage account is deleted")
+  end
 end

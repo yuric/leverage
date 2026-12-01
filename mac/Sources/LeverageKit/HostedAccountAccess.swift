@@ -189,6 +189,25 @@ public final class HostedAccountAccess {
         try? save(lease)
     }
 
+    /// Deletes the signed-in hosted account with its current password (FR-086).
+    /// On success, and when the account service has already ended the session,
+    /// the Keychain session is gone and this Mac's offline access is marked
+    /// for revocation: the caller finishes it with `finishRevocation`, as
+    /// sign-out does. The workspace and its data stay on the Mac. Any other
+    /// refusal leaves every credential in place.
+    public func deleteAccount(password: String) async throws {
+        guard let token = try sessions.load() else { throw HostedSessionError.rejected }
+        do {
+            try await client.deleteAccount(token, password: password)
+        } catch HostedSessionError.rejected {
+            beginRevocation()
+            try? sessions.clear()
+            throw HostedSessionError.rejected
+        }
+        beginRevocation()
+        try? sessions.clear()
+    }
+
     public typealias Revoker = @MainActor (String) async throws -> Void
 
     public func finishRevocation(using revoke: Revoker) async throws {

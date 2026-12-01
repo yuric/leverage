@@ -52,18 +52,27 @@ struct Interruption: Sendable {
         self.log = log
     }
 
-    /// The runner's: the seat's tool and account, with the credential the
-    /// run is on, if any. The status command runs with the tool's own environment (CL-10), so
-    /// it reads the same account folder as the run.
-    static func runner(tool: ToolConfiguration, credentialID: UUID?, log: Log) -> Interruption {
+    /// The runner's: the seat's run, with the credential the run is on, if
+    /// any, and the sign-in probe of the run's runtime.
+    static func runner(run: RunConfiguration, credentialID: UUID?, log: Log) -> Interruption {
         Interruption(
-            provider: tool.provider, hasCredential: credentialID != nil,
-            signInStatus: {
+            provider: run.provider, hasCredential: credentialID != nil,
+            signInStatus: signInProbe(for: run.runtime, log: log), log: log)
+    }
+
+    /// What asks whether the run's credential is still signed in, by the
+    /// harness's runtime (ADR 0022). A command-line tool's is its status
+    /// command, run with the tool's own environment (CL-10), so it reads the
+    /// same account folder as the run.
+    static func signInProbe(for runtime: RuntimeSettings, log: Log) -> @Sendable () async -> SignInAnswer {
+        switch runtime {
+        case .cliTool(let tool):
+            return {
                 await SignInStatus.check(
                     tool.entry, toolPath: tool.toolPath, environment: tool.toolEnvironment,
                     timeLimit: Interruption.statusTimeLimit, log: log)
-            },
-            log: log)
+            }
+        }
     }
 
     /// The decision after `record`, the failed run that ended at `now`. A

@@ -52,14 +52,16 @@ final class ChangeAgentModel {
     @ObservationIgnored private let holdsTask: Bool
     @ObservationIgnored private let originalStrengthRank: Int
     @ObservationIgnored private let allLogins: [ConnectAgentModel.LoginChoice]
+    @ObservationIgnored private let tables: ProviderTables
     @ObservationIgnored private let onChanged: @MainActor () async -> Void
     @ObservationIgnored private var sent: (request: ChangeSeatRequest, key: IdempotencyKey)?
 
     init(
         api: any OwnerAPI, seat: Seat, logins: [ConnectAgentModel.LoginChoice], holdsTask: Bool = false,
-        onChanged: @escaping @MainActor () async -> Void
+        onChanged: @escaping @MainActor () async -> Void, tables: ProviderTables = .generated
     ) {
         self.api = api
+        self.tables = tables
         self.seat = seat
         self.holdsTask = holdsTask
         self.allLogins = logins
@@ -130,14 +132,14 @@ final class ChangeAgentModel {
         holdsTask && seat.permissions.deliver && !permissions.deliver ? AgentsCopy.deliverOffNote.text : nil
     }
 
-    /// The logins the agent can move to: a Gemini login is left out for a
-    /// Reviewer, which the runner cannot do yet (CL-8).
+    /// The logins the agent can move to: a login whose harness cannot review
+    /// (Antigravity's, today) is left out for a Reviewer (CL-8, FR-063).
     var loginChoices: [ConnectAgentModel.LoginChoice] {
-        seat.role == .reviewer ? allLogins.filter { $0.provider != .gemini } : allLogins
+        seat.role == .reviewer ? allLogins.filter { tables.canReview($0.provider) } : allLogins
     }
 
     var geminiHiddenForReviewer: Bool {
-        seat.role == .reviewer && allLogins.contains { $0.provider == .gemini }
+        seat.role == .reviewer && allLogins.contains { !tables.canReview($0.provider) }
     }
 
     var offersEffort: Bool { !effortChoices.isEmpty }

@@ -40,9 +40,10 @@ do {
     log.error("not started: \(error)")
     exit(RunnerExit.configuration.rawValue)
 }
-let driver: ProcessToolDriver
+// The driver of the harness's runtime (ADR 0022).
+let driver: any ToolDriver
 do {
-    driver = try ProcessToolDriver(tool: configuration.tool)
+    driver = try RunDrivers.driver(for: configuration.run)
 } catch {
     log.error("not started: \(error)")
     exit(RunnerExit.configuration.rawValue)
@@ -51,9 +52,9 @@ do {
 let loop = RunnerLoop(
     role: configuration.role,
     api: AgentClient(baseURL: configuration.apiBaseURL, seatToken: configuration.seatToken),
-    driver: driver, workRoot: configuration.workRoot, home: configuration.tool.home,
-    supportFolder: configuration.tool.supportFolder,
-    interruption: .runner(tool: configuration.tool, credentialID: configuration.credentialID, log: log),
+    driver: driver, workRoot: configuration.workRoot, home: configuration.run.home,
+    supportFolder: configuration.run.supportFolder,
+    interruption: .runner(run: configuration.run, credentialID: configuration.credentialID, log: log),
     continuing: configuration.continuing, log: log)
 
 let stopSignals = loop.stopOnSignals([SIGTERM, SIGINT])

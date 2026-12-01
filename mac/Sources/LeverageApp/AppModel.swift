@@ -484,6 +484,29 @@ final class AppModel {
         }
     }
 
+    /// Whether Settings offers Delete account: signed in with a hosted account (FR-086).
+    var canDeleteHostedAccount: Bool { isSignedIn && runtime.hostedAccount != nil }
+
+    /// Deletes the hosted account with its current password (FR-086). On
+    /// success this Mac signs out as Sign out does and the sign-in screen says
+    /// the account is deleted; the workspace stays on disk, locked to the
+    /// deleted account. A wrong password or an outage changes nothing here.
+    func deleteHostedAccount(password: String) async throws {
+        guard let account = runtime.hostedAccount, let url = apiURL, let generation = activeSessionGeneration else {
+            throw HostedSessionError.onlineRequired
+        }
+        do {
+            try await account.deleteAccount(password: password)
+        } catch HostedSessionError.rejected {
+            endHostedSession(generation: generation, error: HostedSessionError.rejected)
+            throw HostedSessionError.rejected
+        }
+        hostedRecovery?.cancel()
+        sessionEnded(generation: generation)
+        signIn?.showAccountDeleted()
+        _ = try? await account.finishRevocation { try await self.revokeLocal($0, at: url) }
+    }
+
     /// The session is over, by Sign out or by a 401 from any call: forget it,
     /// stop what ran for it and show Sign in. Does nothing twice.
     private func sessionEnded(generation: UUID) {

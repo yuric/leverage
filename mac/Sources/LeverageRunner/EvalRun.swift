@@ -100,20 +100,21 @@ enum EvalRun {
         write("eval: \(options.provider.rawValue): tool \(tool)")
         guard let cases else { return 0 }
 
-        let configuration: ToolConfiguration
-        let driver: ProcessToolDriver
+        let configuration: RunConfiguration
+        let driver: any ToolDriver
         do {
-            configuration = try ToolConfiguration(
+            configuration = try RunConfiguration(
                 environment: toolEnvironment(
                     environment, provider: options.provider, tool: tool, source: path,
                     accountFolder: options.accountFolder),
                 defaultTimeout: toolRunSeconds)
-            driver = try ProcessToolDriver(tool: configuration)
+            // The driver of the harness's runtime (ADR 0022).
+            driver = try RunDrivers.driver(for: configuration)
         } catch {
             write("eval: \(options.provider.rawValue): not started: \(error)")
             return 1
         }
-        let version = await toolVersion(entry, configuration: configuration)
+        let version = await toolVersion(entry, run: configuration)
         write("eval: \(options.provider.rawValue): version \(version), \(cases.count) cases")
 
         let base = configuration.parentEnvironment[EnvironmentKeys.tmpdir].map { URL(fileURLWithPath: $0) }
@@ -218,7 +219,7 @@ enum EvalRun {
         return nil
     }
 
-    /// The environment `ToolConfiguration` reads for this run: this
+    /// The environment `RunConfiguration` reads for this run: this
     /// process's own variables without any of Leverage's, and the run's.
     static func toolEnvironment(
         _ environment: [String: String], provider: Provider, tool: String, source: ToolSource, accountFolder: String?
@@ -241,10 +242,14 @@ enum EvalRun {
 
     /// The first line of the tool's version command, on standard output or
     /// else standard error; "unknown" when it gives none.
-    static func toolVersion(_ entry: ProviderEntry, configuration: ToolConfiguration) async -> String {
+    static func toolVersion(_ entry: ProviderEntry, run: RunConfiguration) async -> String {
+        let tool: ToolSettings
+        switch run.runtime {
+        case .cliTool(let settings): tool = settings
+        }
         guard let result = try? await Subprocess.run(SubprocessRequest(
-            executable: configuration.toolPath, arguments: entry.version.value,
-            environment: configuration.toolEnvironment, timeLimit: versionTimeLimit, gracePeriod: .seconds(2))),
+            executable: tool.toolPath, arguments: entry.version.value,
+            environment: tool.toolEnvironment, timeLimit: versionTimeLimit, gracePeriod: .seconds(2))),
             result.succeeded else { return "unknown" }
         for output in [result.standardOutput, result.standardError] {
             let text = String(decoding: output, as: UTF8.self)
@@ -322,7 +327,8 @@ enum EvalRun {
                 }
             }
             guard let name = values["--provider"] else { throw Refusal(reason: "--provider is missing") }
-            guard let provider = Provider(rawValue: name), provider.facts.kind == .login,
+            // A provider that a harness runs and whose tool this runner drives.
+            guard let provider = Provider(rawValue: name), RunConfiguration.harness(for: provider) != nil,
                   ProviderShapes.shape(for: provider) != nil else {
                 throw Refusal(reason: "\(name) is not a login this runner drives")
             }

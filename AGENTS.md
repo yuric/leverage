@@ -98,7 +98,10 @@ research, and the following code and checks.
   build can link a workspace with the earlier local password and reopen it
   online after offline access expires. A valid offline lease can survive
   clock rollback and a Docker VM reboot. Earlier-password waits are kept
-  per hosted account, with a shared wait for overflow accounts.
+  per hosted account, with a shared wait for overflow accounts. The owner
+  can delete the hosted account with the current password from the web
+  account page or from Settings on the Mac, which then signs out and keeps
+  the workspace on disk, locked.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
 - `infra/accounts/`: the CloudFormation templates and operator checks for
   the [production account service](infra/accounts/README.md).
@@ -134,7 +137,8 @@ research, and the following code and checks.
   secrets are empty: `scripts/make_env.py` makes `.env` from it;
 - `scripts/`: besides the checks below, `build_app.sh` (builds
   `dist/Leverage.app`), `build_mac_release.sh` (packages the Apple Silicon
-  installer), `deploy_mac_beta.py` (runs signing, CAIO verification and live beta promotion),
+  installer and checks its access settings), `deploy_mac_beta.py` (runs
+  signing, CAIO verification and live beta promotion),
   `verify_public_mac_download.sh` (compares the public download with
   the rehearsed disk image), `smoke_app.sh`, `e2e_core_loop.sh` (the whole loop
   with stand-in tools, including the Prompt connection, model report, task
@@ -161,7 +165,8 @@ research, and the following code and checks.
   scripts), the marketing page and deployment tests, and the subscription
   preview's mock model tests, on every pull request;
   `.github/workflows/docs.yml`: the Markdown, link, PRD, rules and title
-  checks, and the comparison of the PRD's tables with the contract;
+  checks, the provider and harness ID check, and the comparison of the PRD's
+  tables with the contract;
 - `.github/workflows/deploy-marketing.yml`: publishes the checked marketing
   page from `main`, as described in [Deployment](docs/DEPLOY.md#marketing-page).
 
@@ -289,6 +294,8 @@ python3 scripts/check_imports.py                     # dependency directions
 python3 scripts/test_check_imports.py                # self-test of that check
 python3 scripts/check_registry.py                    # PRD lists vs the registry
 python3 scripts/test_check_registry.py               # self-test of that check
+python3 -I scripts/check_provider_ids.py             # provider and harness IDs in the contract
+python3 -I scripts/test_check_provider_ids.py        # self-test of that check
 python3 scripts/check_contract_tables.py             # PRD tables vs the contract
 python3 scripts/test_check_contract_tables.py        # self-test of that check
 python3 -I scripts/generate_swift_contract.py --check  # Swift copy of the contract is current
@@ -318,6 +325,7 @@ bash scripts/test_real_approval_check.sh             # the approval check agains
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
 bash scripts/test_deploy_marketing_page.sh           # the marketing deployment script, against stand-ins
+bash scripts/test_check_release_bundle_access.sh    # public bundle access settings, against stand-in bundles
 python3 -I scripts/test_mac_release_channel.py       # the release channel and the withdrawal drill's catalogs
 node --test scripts/test_beta_download.mjs           # the website's Download buttons follow those catalogs
 ```
