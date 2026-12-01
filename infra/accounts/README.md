@@ -126,6 +126,13 @@ and never put a live key in a test.
 To turn billing off, update the stack with `EnableBilling=false`. Stored
 subscription rows stay.
 
+Deleting a hosted account is refused while Stripe would still bill the
+account's subscription. Otherwise it expires any open Checkout Session in
+Stripe (refusing, retryably, if that fails), the account's billing rows go
+with it, and the Stripe Customer, its payments and receipts stay in Stripe
+under Stripe's own retention, linked to no account here. The Privacy
+page must say so before live mode.
+
 ## Backup and restore verification
 
 Run `infra/accounts/check-backup.sh` after RDS finishes initial backup

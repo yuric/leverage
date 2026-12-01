@@ -1,20 +1,63 @@
 import Foundation
+import LeverageKit
 
-/// The detector for Codex's replies (plan HD-7, HD-8).
+/// Codex, the harness `codex` (PV-2): its command line, the reading of its
+/// output, and its limit and sign-out rules (FR-068).
 ///
-/// The runner asks for JSON lines (PV-2). Only the tool's own error events
-/// are read: `error`, `turn.failed` and an item of type `error`; never an
-/// agent message, so an answer that talks of a limit or of a 401 is never
-/// taken for one. The sign-out wording was recorded from codex-cli 0.169.0
-/// with no login; every limit and rate limit reply is invented, because
-/// none has been seen, among them the structured field `limit` with
-/// `window` and `resets_at` (seconds since 1970).
-public struct CodexDetector: Detector {
-    public init() {}
+/// `codex exec <prompt> --json --sandbox <mode> --skip-git-repo-check
+/// --ephemeral -C <folder> -o <file>` (probe). A review and the check run
+/// `read-only`, a build `workspace-write` (help); `-m` when set (help).
+/// Effort is not passed: it is a configuration key, not a flag, and which
+/// key is not verified.
+///
+/// The answer is the `-o` file; the run failed when the exit is not 0 or
+/// a JSON line has `type: turn.failed`; tokens are `turn.completed`'s
+/// `usage.input_tokens` plus `usage.output_tokens` (probe). A line with
+/// `type: error` is not read for the answer: Codex prints one for each
+/// reconnect attempt, also in a run that then succeeds
+/// (replies/codex/run-signed-out.json shows them).
+///
+/// Detection (plan HD-7, HD-8): only the tool's own error events are read:
+/// `error`, `turn.failed` and an item of type `error`; never an agent
+/// message, so an answer that talks of a limit or of a 401 is never taken
+/// for one. The sign-out wording was recorded from codex-cli 0.169.0 with
+/// no login; every limit and rate limit reply is invented, because none has
+/// been seen, among them the structured field `limit` with `window` and
+/// `resets_at` (seconds since 1970).
+struct CodexTranslation: HarnessTranslation {
+    var usesOutputFile: Bool { true }
 
-    public var provider: Provider { .codex }
-    public var testedToolVersions: [String] { ["0.169.0"] }
-    public var rules: [DetectorRule] {
+    func arguments(_ input: TranslationInput) -> [String] {
+        let sandbox = input.purpose == .build ? "workspace-write" : "read-only"
+        var arguments = [
+            "exec", input.prompt, "--json", "--sandbox", sandbox, "--skip-git-repo-check", "--ephemeral",
+            "-C", input.folder,
+        ]
+        if let file = input.outputFile { arguments += ["-o", file] }
+        return arguments + HarnessTranslations.flags(model: ("-m", input.model), effort: nil)
+    }
+
+    func read(standardOutput: Data, outputFile: Data?) throws -> ToolAnswer {
+        var tokens = 0
+        for line in standardOutput.split(separator: UInt8(ascii: "\n")) {
+            guard let event = HarnessTranslations.object(Data(line)) else { continue }
+            switch event["type"] as? String {
+            case "turn.failed": throw ToolFailure.reportedError
+            case "turn.completed":
+                tokens = HarnessTranslations.sum(tokens, HarnessTranslations.tokens(event["usage"]))
+            default: continue
+            }
+        }
+        guard let outputFile, let text = String(data: outputFile, encoding: .utf8) else {
+            throw ToolFailure.unreadableOutput
+        }
+        return ToolAnswer(text: text, tokens: tokens)
+    }
+
+    // MARK: Limit and sign-out
+
+    var testedToolVersions: [String] { ["0.169.0"] }
+    var rules: [DetectorRule] {
         [
             DetectorRule(
                 name: "an error event with 401 Unauthorized is a sign-out",
@@ -39,7 +82,7 @@ public struct CodexDetector: Detector {
 
     static let signedOutPhrases = ["401 unauthorized"]
 
-    public func outcome(of run: ToolRunRecord, at now: Date) -> RunOutcome {
+    func outcome(of run: ToolRunRecord, at now: Date) -> RunOutcome {
         guard run.endedByItself else { return .failed }
         let events = ReplyReading.jsonObjects(in: run.outputText)
         guard !events.isEmpty else {

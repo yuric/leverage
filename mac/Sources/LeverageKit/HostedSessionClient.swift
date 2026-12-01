@@ -9,6 +9,12 @@ public enum HostedSessionError: Error, Equatable, Sendable {
     case localPasswordRateLimited(retryAfter: Int?)
     /// Account deletion refused the password entered for it.
     case passwordRejected
+    /// Account deletion refused while Stripe still bills the account's
+    /// subscription: the owner cancels it first.
+    case subscriptionRunning
+    /// Account deletion refused because Stripe could not expire an open
+    /// checkout; nothing changed and the owner can try again.
+    case billingUnavailable
 }
 
 /// The account service assigns the stable ID. Emails may change.
@@ -119,11 +125,20 @@ public struct HostedSessionClient: Sendable {
         return workspace.appending(path: String(operation.path.dropFirst()))
     }
 
+    private struct AccountProblem: Decodable {
+        let error: String
+        let code: String?
+    }
+
+    /// The account service's own JSON error, if the reply is one.
+    private static func accountProblem(in http: HTTPURLResponse, data: Data) -> AccountProblem? {
+        guard http.mimeType == "application/json" else { return nil }
+        return try? JSONDecoder().decode(AccountProblem.self, from: data)
+    }
+
     /// The account service's own JSON error text, if the reply is one.
     private static func problem(in http: HTTPURLResponse, data: Data) -> String? {
-        struct AccountProblem: Decodable { let error: String }
-        guard http.mimeType == "application/json" else { return nil }
-        return try? JSONDecoder().decode(AccountProblem.self, from: data).error
+        accountProblem(in: http, data: data)?.error
     }
 
     private static func isBase64URL(_ byte: UInt8) -> Bool {
@@ -180,6 +195,14 @@ public struct HostedSessionClient: Sendable {
                 throw HostedSessionError.invalidResponse
             }
             throw HostedSessionError.passwordRejected
+        case 409 where url == deletionEndpoint:
+            guard Self.accountProblem(in: http, data: data)?.code == "subscription_running" else {
+                throw HostedSessionError.invalidResponse
+            }
+            throw HostedSessionError.subscriptionRunning
+        case 503 where url == deletionEndpoint
+            && Self.accountProblem(in: http, data: data)?.code == "billing_unavailable":
+            throw HostedSessionError.billingUnavailable
         case 429: throw HostedSessionError.rateLimited
         case 500...599: throw HostedSessionError.unavailable
         default: throw HostedSessionError.invalidResponse

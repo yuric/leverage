@@ -23,7 +23,7 @@ struct RunConfigurationSplitTests {
     private static let outputFile = URL(fileURLWithPath: "/leverage-scratch/last-message.txt")
 
     private func subprocess(_ driver: ProcessToolDriver, _ request: ToolRunRequest) -> SubprocessRequest {
-        driver.subprocess(for: request, outputFile: driver.shape.usesOutputFile ? Self.outputFile : nil)
+        driver.subprocess(for: request, outputFile: driver.translation.usesOutputFile ? Self.outputFile : nil)
     }
 
     @Test("each tool's arguments for a build, a review and the check are the golden ones",
@@ -116,7 +116,7 @@ struct RunConfigurationSplitTests {
         $0.kind != .login
     })
     func tokenRefused(provider: Provider) throws {
-        #expect(RunConfiguration.harness(for: provider) == nil)
+        #expect(ProviderTables.generated.harness(for: provider) == nil)
         let setup = try DriverTests.Setup()
         var values = setup.environment(DriverTests.cases[0])
         values["LEVERAGE_PROVIDER"] = provider.rawValue

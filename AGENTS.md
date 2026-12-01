@@ -115,9 +115,10 @@ research, and the following code and checks.
   the golden traces), described in its
   [README](api/contract/README.md); `api/db/`: the migrations and
   `structure.sql` for every table of the Data model;
-- `mac/`: a Swift package with the library LeverageKit (with one limit
-  and sign-out detector per provider), the reference runner
-  LeverageRunner, the MCP server LeverageMCP, the helper LeverageHelper,
+- `mac/`: a Swift package with the library LeverageKit, the reference
+  runner LeverageRunner (with one translation per harness: its command
+  line, its output reading and its limit and sign-out detector), the MCP
+  server LeverageMCP, the helper LeverageHelper,
   the app's services
   LeverageAppServices and the Mac app LeverageApp, with Swift Testing tests,
   stand-in provider tools in `mac/Tests/StandIns/` and the provider replies
@@ -330,6 +331,8 @@ node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription 
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
 bash scripts/test_deploy_marketing_page.sh           # the marketing deployment script, against stand-ins
 bash scripts/test_check_release_bundle_access.sh    # public bundle access settings, against stand-in bundles
+python3 -I scripts/test_mac_release_channel.py       # the release channel and the withdrawal drill's catalogs
+node --test scripts/test_beta_download.mjs           # the website's Download buttons follow those catalogs
 ```
 
 After changing anything under `api/contract/registry.json` or the

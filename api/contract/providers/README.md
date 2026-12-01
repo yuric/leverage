@@ -50,18 +50,14 @@ is its own pull request, after the open decision is settled.
 | --- | --- |
 | Provider name, kind, group | `api/contract/registry.json` |
 | Display name, carries out work, single login, a token's API (base address, token header, validity request, reader kind, allowed response headers) | `api/contract/providers/<provider>.json` |
-| Runtime, accepted logins and wire families, can review, can act, can run commands, the tool (program, version, account folder variable, status check, sign-in, installer, extra environment) | `api/contract/harnesses/<harness>.json` |
+| Runtime, accepted logins and wire families, can review, can act, can run commands, the tool (program, version, account folder variable, status check, sign-in, installer, extra environment, extra search folders) | `api/contract/harnesses/<harness>.json` |
 | Models, efforts, default model, whether the driver passes an effort | `api/contract/models.json` |
 | Usage figures and tested tool versions | `api/contract/readers.json` |
 | Field names, closed values, the base-address host allow-list | `api/contract/meta/providers.schema.json`, `harnesses.schema.json` |
 | Swift copies | `mac/Sources/LeverageKit/Generated/Contract.swift` (`Provider.descriptor`, `Harness.descriptor`) and `ModelCatalog.swift` |
 | The stand-ins' copy | `mac/Tests/StandIns/providers.json` |
-| A harness's command line and output reading | `mac/Sources/LeverageRunner/<Name>Driver.swift` (one `ProviderShape` each) |
-| A harness's limit and sign-out rules | `mac/Sources/LeverageKit/Detection/<Name>Detector.swift` |
+| A harness's command line, output reading, and limit and sign-out rules | `mac/Sources/LeverageRunner/Harnesses/<Harness>/<Harness>Translation.swift` (one `HarnessTranslation` each; [the folder](../../../mac/Sources/LeverageRunner/Harnesses/README.md)) |
 | A token's verdict and figures | `mac/Sources/LeverageHelper/Tokens/TokenReaders.swift`, `TokenChecks.swift` |
-
-The two Swift code rows move into one translation file per harness under
-`mac/Sources/LeverageRunner/Harnesses/<Harness>/` in a later step.
 
 `scripts/generate_swift_contract.py` writes the Swift copies and the
 stand-ins' copy from the descriptors. Never edit them by hand.
@@ -92,11 +88,13 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   `descriptor.api`, the app's names are the descriptors' display names,
   and `ProviderCatalog.loginUsage`, `UsageReaders` and `AccountFacts` are
   keyed by harness.
-
-The runner still reads hand-written copies of some facts: the drivers'
-`ProviderShapes` and `RunnerConfiguration.reviews`. Until the later steps
-move them, change both. `RunnerConfigurationTests` fails when a
-descriptor and `RunnerConfiguration.reviews` disagree.
+- The runner, also through `ProviderTables`: the one harness that runs the
+  seat's provider (`RunConfiguration.harness`), whose runtime chooses the
+  driver and whose `canReview` decides whether a Reviewer starts and
+  whether General takes reviews. `HarnessTranslations.translation(for:)`
+  switches over the generated `Harness` enum with no `default`, so the
+  run's harness always has its translation. The helper's
+  `Launcher.harnessRuntime(for:)` asks `ProviderTables` the same question.
 
 ## Rules every descriptor follows
 
@@ -165,22 +163,29 @@ schemas' wire family lists, its adapter and stand-in, and a recipe here.
    logins it `accepts`, `can_review`, `can_act`, `can_run_commands` and
    the `tool` block, each with its source. A harness today runs a login,
    so it comes with a login provider (next recipe) or replaces an
-   existing provider's harness.
+   existing provider's harness. `tool.extra_search_folders` lists the
+   folders, relative to the home folder and with no `.` or `..` part,
+   where only this tool is looked for and which only its `PATH` holds,
+   after the folders every tool shares; `[]` when the shared ones are
+   enough. Never add a folder there for another harness's tool.
 2. Regenerate; the generated `Harness` enum gains the case.
-3. Until the translation file exists: a `ProviderShape` in
-   `mac/Sources/LeverageRunner/<Name>Driver.swift` and its case in
-   `ProviderShapes.shape(for:)`, which has a `default` and fails only at
-   run time; a detector in `mac/Sources/LeverageKit/Detection/` and its
-   case in `Detectors.detector(for:)`; its case in
-   `ProviderCatalog.loginUsage`, `UsageReaders.reader` and `AccountFacts`
-   (the compiler names each); and, if it cannot review,
-   `RunnerConfiguration.reviews`. Its tool's `ProviderEntry` is built from
+3. Its translation,
+   `mac/Sources/LeverageRunner/Harnesses/<Harness>/<Harness>Translation.swift`,
+   named after the descriptor's id (`claude_code` is `ClaudeCode`): one
+   `HarnessTranslation` with its arguments for each purpose, the reading
+   of its answer, and its limit and sign-out rules, each rule naming its
+   reply file and basis. Add its case to the exhaustive `switch` in
+   `HarnessTranslations.translation(for:)` (`Harnesses/HarnessTranslation.swift`),
+   and its cases in `ProviderCatalog.loginUsage`, `UsageReaders.reader` and
+   `AccountFacts`: the compiler names each. Whether it can review is only
+   its descriptor's `can_review`. Its tool's `ProviderEntry` is built from
    the descriptor.
 4. Stand-ins: `mac/Tests/StandIns/bin/<tool>`, its `VERSIONS` entry,
    handler and `TOOLS` row in `provider_tool.py`, its name in
    `mac/Tests/LeverageTestSupport/StandIns.swift` `toolNames`, and run
    replies under `replies/<provider>/` for limit, rate limited, signed out
-   and failed (`DetectorFixtureTests` requires each).
+   and failed (the runner's `DetectorFixtureTests` requires each, for
+   every login the harness accepts).
 5. `scripts/real_provider_run.sh`: the provider-to-program map, for the
    maintainer's check.
 6. Documents: [ARCHITECTURE, Providers' tools](../../../docs/ARCHITECTURE.md#providers-tools)
@@ -198,12 +203,14 @@ schemas' wire family lists, its adapter and stand-in, and a recipe here.
 4. A harness that accepts it: a new one (previous recipe) or an existing
    one's `accepts.logins`.
 5. Regenerate.
-6. Until the database reads the tables (the server and the app read both
-   facts from the descriptors):
-   - a single login: the database's partial unique index, which covers
-     Gemini only;
-   - if its usage or plan is read, a reader in `UsageReaders` and
-     `AccountFacts` in the helper, keyed by its harness.
+6. The server, the app and the database read `single_login` and
+   `can_review` from the descriptors. A new single-login provider needs no
+   migration (FR-064). Changing an existing provider's `single_login` does
+   not change rows already added: that needs a migration that checks for
+   duplicates and sets the column, as
+   `api/db/migrate/20261201010000_add_single_login_to_credentials.rb` does.
+   If its usage or plan is read, add a reader in `UsageReaders` and
+   `AccountFacts` in the helper, keyed by its harness.
 7. Documents: the PRD tables above, ARCHITECTURE's Providers' tools, and
    `CHANGELOG.md`.
 
@@ -232,7 +239,8 @@ python3 scripts/test_check_contract_tables.py
 python3 -I scripts/check_model_catalog.py
 python3 -I scripts/check_reply_fixtures.py
 python3 -I mac/Tests/StandIns/test_provider_tool.py
-(cd mac && swift test --filter "ProviderDescriptorTests|ProviderTablesTests|ProviderCatalogTests|DetectorFixtureTests|RunnerConfigurationTests")
+(cd mac && LEVERAGE_ONLY=kit swift test --filter "ProviderDescriptorTests|ProviderTablesTests|ProviderCatalogTests")
+(cd mac && LEVERAGE_ONLY=runner swift test --filter "DetectorFixtureTests|DriverTests|RunConfigurationSplitTests|RunnerConfigurationTests")
 ```
 
 Then the whole list under Checks and Build, test, and run in

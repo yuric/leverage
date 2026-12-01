@@ -49,10 +49,10 @@ final class Launcher: Sendable {
     }
 
     /// The runtime of the one harness whose descriptor accepts `provider`'s
-    /// credential; nil when none does, or more than one.
+    /// credential; nil when none does, or more than one. The runner asks
+    /// `ProviderTables` the same question.
     static func harnessRuntime(for provider: Provider) -> HarnessRuntime? {
-        let accepting = Harness.allCases.map(\.descriptor).filter { $0.acceptedLogins.contains(provider) }
-        return accepting.count == 1 ? accepting[0].runtime : nil
+        ProviderTables.generated.harness(for: provider)?.runtime
     }
 
     private var locator: ToolLocator { ToolLocator(settings: settings, timings: timings) }

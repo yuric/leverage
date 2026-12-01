@@ -157,6 +157,22 @@ class ProvidersContractTest < Minitest::Test
     end
   end
 
+  # A harness's extra search folders are relative to the home folder and
+  # stay inside it: no absolute path, no `.` or `..` part (ADR 0022 step 7).
+  def test_the_schema_refuses_an_extra_search_folder_outside_home
+    descriptor = harnesses.fetch("grok")
+    assert_equal [ ".grok/bin" ], descriptor.dig("tool", "extra_search_folders")
+    [ "/opt/grok/bin", "../grok/bin", ".grok/../../bin", "..", ".", "./bin", "bin/", "~/.grok/bin", "a//b", "" ].each do |folder|
+      doctored = descriptor.merge("tool" => descriptor["tool"].merge("extra_search_folders" => [ folder ]))
+      refute_empty meta_errors("harnesses", doctored), folder
+    end
+  end
+
+  def test_only_grok_has_an_extra_search_folder
+    folders = harnesses.transform_values { |harness| harness.dig("tool", "extra_search_folders") }
+    assert_equal({ "agy" => [], "claude_code" => [], "codex" => [], "grok" => [ ".grok/bin" ] }, folders)
+  end
+
   def test_the_schemas_refuse_an_unknown_schema_version
     refute_empty meta_errors("providers", providers.fetch("claude").merge("schema_version" => 2))
     refute_empty meta_errors("harnesses", harnesses.fetch("codex").merge("schema_version" => 2))
