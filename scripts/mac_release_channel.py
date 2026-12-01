@@ -3,6 +3,8 @@
 
 import argparse
 import base64
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 from pathlib import Path
@@ -27,6 +29,7 @@ EMPTY = b"""<!doctype html><html lang="en"><meta charset="utf-8">
 <p><a href="/help.html">Installation help</a> &middot; <a href="/">Age of Lever</a></p></main></html>
 """
 EMPTY_SHA = hashlib.sha256(EMPTY).hexdigest()
+STATE = Path.home() / "Library/Application Support/LeverageRelease"
 VERIFY = Path(__file__).with_name("verify_public_mac_download.sh")
 
 
@@ -70,19 +73,54 @@ def validate(catalog):
         row = rows[active]
         if row["status"] != "approved" or row["sequence"] < catalog["minimum_safe_sequence"]:
             raise ValueError("Active build is withdrawn, unapproved or below the safe sequence")
+    pending = catalog.get("pending_download")
+    if pending is not None:
+        action = pending["action"]
+        key = pending["build_id"]
+        target = pending["target"]
+        source = rows.get(active)
+        if (action not in ("promote", "withdraw", "abort") or key not in rows
+                or pending["source"] != active or pending["source_sha256"] != (source["sha256"] if source else EMPTY_SHA)
+                or not pending["source_version"] or pending["source_version"] == "null" or not pending["alias_etag"]
+                or (target is not None and (target not in rows or rows[target]["status"] != "approved"))
+                or (action == "promote" and (target != key or target == active))
+                or (action == "withdraw" and (key != active or target == key))
+                or (action == "abort" and (target != active or key == active or rows[key]["status"] != "withdrawn"))):
+            raise ValueError("Invalid pending download transaction")
+        build_key(pending["operator"])
+        build_key(pending["operation"])
     return rows
 
 
 class Storage:
     def __init__(self, folder):
         self.folder = folder
+        self.lock_fd = None
         self.cli = ["aws", "--profile", "bot-profile",
                     "--region", "us-east-1", "--output", "json", "--no-cli-pager"]
         if self.aws("sts", "get-caller-identity")["Account"] != ACCOUNT:
             raise ValueError("Select the Leverage production AWS account")
 
+    @contextmanager
+    def projection_lock(self):
+        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (STATE / "channel.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.lock_fd = lock.fileno()
+            try:
+                identity = STATE / "channel-operator"
+                if not identity.exists():
+                    temporary = STATE / "channel-operator.tmp"
+                    temporary.write_text(str(uuid.uuid4()) + "\n")
+                    temporary.replace(identity)
+                yield build_key(identity.read_text().strip())
+            finally:
+                self.lock_fd = None
+
     def aws(self, *args, missing_ok=False):
-        result = subprocess.run([*self.cli, *args], capture_output=True, text=True)
+        # An outstanding AWS write retains the local lock if its Python parent exits.
+        result = subprocess.run([*self.cli, *args], capture_output=True, text=True,
+                                pass_fds=(self.lock_fd,) if self.lock_fd is not None else ())
         if result.returncode:
             if missing_ok and any(code in result.stderr for code in ("(404)", "(NoSuchKey)")):
                 return None
@@ -117,6 +155,15 @@ class Storage:
             subprocess.run([str(VERIFY), row["tag"], row["sha256"], str(file)], check=True)
         else:
             file.write_bytes(EMPTY)
+        return file
+
+    def restore(self, row, version):
+        # Rollbacks also work after the previous GitHub asset has been removed.
+        file = self.folder / "previous-download"
+        self.aws("s3api", "get-object", "--bucket", BUCKET, "--key", DOWNLOAD,
+                 "--version-id", version, str(file))
+        if file_digest(file) != (row["sha256"] if row else EMPTY_SHA):
+            raise ValueError("Pinned download version does not match the prior catalog")
         return file
 
     def project(self, row, file, previous):
@@ -176,11 +223,22 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None):
     if action == "init" and catalog is None:
         catalog = dict(format=1, revision=0, minimum_safe_sequence=1, latest_approved=None, builds=[])
         etag = store.save(catalog, None)
+    if catalog is None and action == "pending":
+        print("null")
+        return
     if catalog is None:
         raise ValueError("Initialize the release channel first")
     rows = validate(catalog)
     active = catalog["latest_approved"]
     pending = catalog.get("pending_download")
+    if action == "pending":
+        receipt = None
+        if pending:
+            receipt = {field: pending[field] for field in ("action", "build_id")}
+            if pending["action"] == "promote":
+                receipt.update({field: rows[pending["target"]][field] for field in ("tag", "sha256")})
+        print(json.dumps(receipt))
+        return
     if action == "init":
         if pending:
             # Preserve the transaction. Registration below only permits its exact target.
@@ -219,13 +277,40 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None):
 
     if key not in rows:
         raise ValueError("Register the rehearsable candidate first")
+    if action == "abort":
+        if not pending and rows[key]["status"] == "withdrawn" and active != key:
+            store.check_edges(DOWNLOAD, row=rows.get(active))
+            store.check_edges(CATALOG, catalog=catalog)
+            return
+        if not pending or pending["action"] not in ("promote", "abort") or pending["build_id"] != key:
+            raise ValueError("Only a pending promotion of this exact UUID can be aborted")
+        if pending["action"] == "promote":
+            with store.projection_lock() as operator:
+                verify_owner(pending, operator)
+                # Fences projectors before choosing the observed ETag for the reverse write.
+                catalog, etag = store.catalog()
+                if catalog.get("pending_download") != pending:
+                    raise ValueError("The pending release changed; recheck before aborting")
+                rows = validate(catalog)
+                alias = store.alias()
+                if not alias or alias["Metadata"]["sha256"] not in (
+                        pending["source_sha256"], rows[key]["sha256"]):
+                    raise ValueError("The current download is outside the pending promotion")
+                pending = dict(pending, action="abort", target=pending["source"], alias_etag=alias["ETag"])
+                catalog["pending_download"] = pending
+                rows[key]["status"] = "withdrawn"
+                store.save(catalog, etag)
+        return finish_switch(store, pending)
+
     if action == "withdraw" and key != active:
+        if pending and key in (pending["build_id"], pending["target"], pending["source"]):
+            raise ValueError("This build participates in the pending switch; finish or abort it first")
         if not pending and rows[key]["status"] == "withdrawn" and (replacement is None or replacement == active):
             store.check_edges(DOWNLOAD, row=rows.get(active))
             store.check_edges(CATALOG, catalog=catalog)
             return
-        if pending or replacement:
-            raise ValueError("Cannot change an unrelated download during withdrawal")
+        if replacement:
+            raise ValueError("Only an active build can select a replacement")
         if rows[key]["status"] != "withdrawn":
             rows[key]["status"] = "withdrawn"
             store.save(catalog, etag)
@@ -243,37 +328,77 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None):
     if pending and any(pending.get(k) != value for k, value in change.items()):
         raise ValueError(f"Resume the pending {pending['action']} of {pending['build_id']} first")
 
-    # Prepare and verify all bytes before reserving the switch. A failed fetch leaves the current route alone.
-    alias = store.alias()
-    digest = row["sha256"] if row else EMPTY_SHA
-    # For a resumed switch the checked object can already be live. Recheck
-    # its public bytes even when the original GitHub asset is no longer accessible.
-    materialized = alias and alias.get("Metadata", {}).get("sha256") == digest
-    if not pending and action == "promote" and target == active and materialized:
-        store.artifact(row)
+    if pending:
+        return finish_switch(store, pending)
+
+    # Download the immutable release before reserving a switch. A network failure
+    # here leaves both the catalog and permanent download untouched.
+    file = store.artifact(row)
+    current = rows.get(active)
+    source_digest = current["sha256"] if current else EMPTY_SHA
+    with store.projection_lock() as operator:
+        alias = store.alias()
+        if (not alias or alias.get("Metadata", {}).get("sha256") != source_digest
+                or alias.get("VersionId") in (None, "", "null")):
+            raise ValueError("The versioned download does not match the current catalog")
+        unchanged = action == "promote" and target == active
+        if not unchanged:
+            pending = dict(**change, operator=operator, operation=str(uuid.uuid4()), source=active,
+                           source_sha256=source_digest, source_version=alias["VersionId"], alias_etag=alias["ETag"])
+            catalog["pending_download"] = pending
+            if action == "promote":
+                row["status"] = "approved"
+            store.save(catalog, etag)
+    if unchanged:
         store.check_edges(DOWNLOAD, row=row)
         store.check_edges(CATALOG, catalog=catalog)
         return
-    file = None if pending and materialized else store.artifact(row)
-    previous = alias["ETag"] if alias else None
-    if not pending:
-        pending = dict(**change, alias_etag=previous)
-        catalog["pending_download"] = pending
-        if action == "promote":
-            row["status"] = "approved"
-        etag = store.save(catalog, etag)
-    if not materialized:
-        if previous != pending["alias_etag"]:
-            raise ValueError("The download object changed outside the pending operation")
-        store.project(row, file, previous)
+    finish_switch(store, pending, file)
+
+
+def verify_owner(pending, operator):
+    if pending["operator"] != operator:
+        raise ValueError("Resume or abort on the release host that reserved this switch")
+
+
+def current_switch(store, pending):
+    catalog, etag = store.catalog()
+    rows = validate(catalog)
+    if catalog.get("pending_download") != pending or catalog["latest_approved"] != pending["source"]:
+        raise ValueError("The pending switch was superseded; recheck the release channel")
+    return catalog, etag, rows
+
+
+def finish_switch(store, pending, file=None):
+    _, _, rows = current_switch(store, pending)
+    row = rows[pending["target"]] if pending["target"] is not None else None
+    digest = row["sha256"] if row else EMPTY_SHA
+    alias = store.alias()
+    if alias["Metadata"].get("sha256") != digest and file is None:
+        file = (store.restore(row, pending["source_version"]) if pending["action"] == "abort"
+                else store.artifact(row))
+
+    with store.projection_lock() as operator:
+        verify_owner(pending, operator)
+        current_switch(store, pending)
+        alias = store.alias()
+        if alias["Metadata"].get("sha256") != digest:
+            if alias["ETag"] != pending["alias_etag"] or file is None:
+                raise ValueError("The download changed outside the pending operation")
+            store.project(row, file, alias["ETag"])
     store.check_edges(DOWNLOAD, row=row)
 
-    # Withdrawing an old UUID happens only after both hostnames serve its replacement.
-    catalog["latest_approved"] = target
-    if action == "withdraw":
-        rows[key]["status"] = "withdrawn"
-    del catalog["pending_download"]
-    store.save(catalog, etag)
+    # An unrelated emergency withdrawal is permitted while bytes propagate.
+    # Reread its changes before committing the pointer. A slow superseded
+    # promoter cannot reinstate a build rejected by an abort.
+    with store.projection_lock() as operator:
+        verify_owner(pending, operator)
+        catalog, etag, rows = current_switch(store, pending)
+        catalog["latest_approved"] = pending["target"]
+        if pending["action"] in ("withdraw", "abort"):
+            rows[pending["build_id"]]["status"] = "withdrawn"
+        del catalog["pending_download"]
+        store.save(catalog, etag)
     store.check_edges(CATALOG, catalog=catalog)
 
 
@@ -281,12 +406,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init")
-    for name in ("candidate", "promote", "withdraw"):
+    commands.add_parser("pending")
+    for name in ("candidate", "promote", "withdraw", "abort"):
         command = commands.add_parser(name)
         command.add_argument("--build-id", required=True)
         if name == "withdraw":
             command.add_argument("--replacement")
-        else:
+        elif name != "abort":
             command.add_argument("--tag", required=True)
             command.add_argument("--sha256", required=True)
     args = parser.parse_args()

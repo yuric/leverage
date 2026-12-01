@@ -2,6 +2,9 @@
 """Release-channel transitions, interrupted writes, and anonymous byte checks."""
 
 import copy
+from contextlib import nullcontext, redirect_stdout
+import io
+import json
 import hashlib
 import importlib.util
 from pathlib import Path
@@ -15,7 +18,8 @@ channel = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(channel)
 ONE = "00000000-0000-4000-8000-000000000001"
 TWO = "00000000-0000-4000-8000-000000000002"
-ASSETS = {ONE: ("v0.1.0-beta.1", b"first DMG"), TWO: ("v0.1.0-beta.2", b"second DMG")}
+THREE = "00000000-0000-4000-8000-000000000003"
+ASSETS = {THREE: ("v0.1.0-beta.3", b"third DMG"), ONE: ("v0.1.0-beta.1", b"first DMG"), TWO: ("v0.1.0-beta.2", b"second DMG")}
 
 
 def digest(data):
@@ -25,12 +29,17 @@ def digest(data):
 class ChannelFixture:
     def __init__(self):
         self.record = None
+        self.operator = "01111111-0000-4000-8000-000000000001"
+        self.versions = {}
         self.etag = None
         self.binary = None
         self.headers = None
         self.interrupt_on = None
         self.corrupt_asset = False
         self.compete = False
+
+    def projection_lock(self):
+        return nullcontext(self.operator)
 
     def catalog(self):
         return copy.deepcopy(self.record), self.etag
@@ -54,10 +63,15 @@ class ChannelFixture:
             raise ValueError("release checksum mismatch")
         return ASSETS[row["id"]][1] if row else channel.EMPTY
 
+    def restore(self, row, version):
+        return self.versions[version]
+
     def project(self, row, content, previous):
         assert previous == (self.headers or {}).get("ETag"), "concurrent alias write refused"
         self.binary = content
-        self.headers = {"ETag": digest(content), "Metadata": {"sha256": digest(content)}}
+        version = str(len(self.versions) + 1)
+        self.versions[version] = content
+        self.headers = {"VersionId": version, "ETag": digest(content), "Metadata": {"sha256": digest(content)}}
 
     def check_edges(self, key, *, row=None, catalog=None):
         if key == self.interrupt_on:
@@ -155,6 +169,95 @@ class ReleaseTest(unittest.TestCase):
         store.aws.side_effect = RuntimeError("unexpected error")
         with self.assertRaisesRegex(RuntimeError, "unexpected"):
             store.invalidate(channel.CATALOG)
+
+    def test_abort_before_projection_withdraws_without_ever_serving_rejected_bytes(self):
+        self.change("candidate", ONE)
+        with patch.object(self.store, "project", side_effect=ValueError("interrupted PUT")):
+            with self.assertRaisesRegex(ValueError, "interrupted PUT"):
+                self.change("promote", ONE)
+        old = copy.deepcopy(self.store.record["pending_download"])
+        channel.run(self.store, "abort", ONE)
+        channel.run(self.store, "abort", ONE)
+        self.assertEqual(list(self.store.versions.values()), [channel.EMPTY])
+        self.assertEqual(self.store.record["builds"][0]["status"], "withdrawn")
+        # A stale worker with an older reservation cannot project the rejected bytes.
+        with self.assertRaisesRegex(ValueError, "superseded"):
+            channel.finish_switch(self.store, old, ASSETS[ONE][1])
+        self.assertIsNone(self.store.record["latest_approved"])
+
+    def test_abort_after_projection_restores_pinned_s3_bytes_without_github(self):
+        self.change("candidate", ONE)
+        self.change("promote", ONE)
+        self.change("candidate", TWO)
+        self.store.interrupt_on = channel.DOWNLOAD
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            self.change("promote", TWO)
+        self.assertEqual(self.store.binary, ASSETS[TWO][1])
+        self.store.corrupt_asset = True
+        self.store.interrupt_on = channel.DOWNLOAD
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            channel.run(self.store, "abort", TWO)
+        self.assertEqual(self.store.record["pending_download"]["action"], "abort")
+        channel.run(self.store, "abort", TWO)
+        self.assertEqual(self.store.binary, ASSETS[ONE][1])
+        self.assertEqual(self.store.record["latest_approved"], ONE)
+        self.assertEqual(self.store.record["builds"][1]["status"], "withdrawn")
+
+    def test_emergency_withdrawal_survives_concurrent_promotion_finalization(self):
+        for key in (ONE, TWO, THREE):
+            self.change("candidate", key)
+        self.change("promote", ONE)
+        original_check = self.store.check_edges
+
+        def withdraw_between_projection_and_commit(key, **kwargs):
+            if key == channel.DOWNLOAD:
+                channel.run(self.store, "withdraw", TWO)
+                with self.assertRaisesRegex(ValueError, "pending"):
+                    channel.run(self.store, "withdraw", THREE)
+            original_check(key, **kwargs)
+
+        with patch.object(self.store, "check_edges", side_effect=withdraw_between_projection_and_commit):
+            self.change("promote", THREE)
+        self.assertEqual(self.store.record["builds"][1]["status"], "withdrawn")
+        self.assertEqual(self.store.record["latest_approved"], THREE)
+
+    def test_abort_concurrent_with_projection_cannot_reinstate_rejected_build(self):
+        self.change("candidate", ONE)
+        check = self.store.check_edges
+
+        def interrupt(key, **kwargs):
+            if key == channel.DOWNLOAD and kwargs["row"] is not None:
+                check(key, **kwargs)
+                channel.run(self.store, "abort", ONE)
+            else:
+                check(key, **kwargs)
+
+        with patch.object(self.store, "check_edges", side_effect=interrupt):
+            with self.assertRaisesRegex(ValueError, "superseded"):
+                self.change("promote", ONE)
+        self.assertIsNone(self.store.record["latest_approved"])
+        self.assertEqual(self.store.binary, channel.EMPTY)
+
+    def test_pending_is_read_only_and_bound_to_the_operator(self):
+        def read_pending(store):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                channel.run(store, "pending")
+            return json.loads(out.getvalue())
+
+        self.assertIsNone(read_pending(ChannelFixture()))
+        self.assertIsNone(read_pending(self.store))
+        self.change("candidate", ONE)
+        self.store.interrupt_on = channel.DOWNLOAD
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            self.change("promote", ONE)
+        before = copy.deepcopy(self.store.record)
+        self.assertEqual(read_pending(self.store), dict(action="promote", build_id=ONE,
+                         tag=ASSETS[ONE][0], sha256=digest(ASSETS[ONE][1])))
+        self.store.operator = TWO
+        with self.assertRaisesRegex(ValueError, "release host"):
+            channel.run(self.store, "abort", ONE)
+        self.assertEqual(before, self.store.record)
 
     def test_wait_checks_both_domains_and_rejects_html_in_place_of_download(self):
         with tempfile.TemporaryDirectory() as folder:
