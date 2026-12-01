@@ -1408,6 +1408,7 @@ Each choice is recorded in the ADR named beside it.
 | Provider API tokens | The platform's Security framework and the helper's local channel. The five provider services are catalog endpoints. | [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md) |
 | Usage readers | Bounded parsers in the helper. Login usage requires a recorded, exact tool version. | [ADR 0018](adr/0018-usage-readers-and-their-tested-versions.md) |
 | Finishing | A shared settlement path for action decisions and one scan for delayed leases | [ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md) |
+| Hosted profile images | Rails Active Storage stores attachments in PostgreSQL and objects in a private S3 bucket. | [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) |
 | Overturn after action completion | A durable event on the action | [ADR 0016](adr/0016-an-overturned-approval-that-changes-nothing-is-an-event.md) |
 
 ## Architecture decision records
@@ -1465,3 +1466,4 @@ Recorded so far:
 - [0022. Providers and harnesses](adr/0022-providers-and-harnesses.md)
 - [0023. The subscription service](adr/0023-the-subscription-service.md)
 - [0024. An API token carries out work through opencode](adr/0024-tokens-through-opencode.md)
+- [0026. Store profile images on S3 with Active Storage](adr/0026-store-profile-images-on-s3-with-active-storage.md)

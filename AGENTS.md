@@ -130,6 +130,9 @@ research, and the following code and checks.
   account page or from Settings on the Mac, which then signs out and keeps
   the workspace on disk, locked.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
+  A verified admin can manage hosted accounts in the browser at `/admin`,
+  including profiles, roles, subscriptions and the live apps per account
+  setting ([admin page](docs/admin/PRD.md#what-ships-first)).
   It also holds the subscription service (ADR 0023): Stripe Checkout,
   the customer portal, the owner's subscription state with the next
   payment's amount, receipts, plan changes, cancellation and signed Stripe

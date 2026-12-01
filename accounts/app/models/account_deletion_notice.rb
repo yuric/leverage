@@ -2,12 +2,6 @@
 # until this message is delivered, and the row refers to no other record.
 class AccountDeletionNotice < ApplicationRecord
   def self.deliver_next
-    transaction do
-      notice = where("available_at <= ?", Time.current).order(:available_at, :id).lock("FOR UPDATE SKIP LOCKED").first
-      next false unless notice
-
-      AccountMailRequest.attempt(notice) { AccountMailer.deleted(notice.email_address).deliver_now }
-      true
-    end
+    AccountMailRequest.deliver_notice(self) { |notice| AccountMailer.deleted(notice.email_address, by_admin: notice.by_admin?) }
   end
 end

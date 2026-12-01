@@ -1,0 +1,9 @@
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+  <%= link_to "Users", admin_users_path %>
+  <span aria-hidden="true">›</span>
+  <% if profile %>
+    <span aria-current="page"><%= user.display_name %></span>
+  <% else %>
+    <%= link_to user.display_name, admin_user_path(user) %>
+  <% end %>
+</nav>

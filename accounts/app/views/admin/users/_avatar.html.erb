@@ -1,0 +1,7 @@
+<span class="avatar" aria-hidden="true">
+  <% if user.image.attached? %>
+    <%= image_tag image_admin_user_path(user), alt: "", loading: "lazy" %>
+  <% else %>
+    <%= user.initials %>
+  <% end %>
+</span>

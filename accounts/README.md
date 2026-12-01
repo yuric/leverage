@@ -36,6 +36,7 @@ the deployment's secret store.
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | SMTP submission credentials. |
 | `ACCOUNTS_MAIL_FROM` | Authorized verification and recovery sender. Defaults to `accounts@ageoflever.com`. |
 | `LEVERAGE_PUBLIC_DOWNLOAD_ENABLED` | The signed-in account page shows the release download only when set to exactly `true`. Defaults off. |
+| `ACCOUNTS_PROFILE_IMAGES_BUCKET` | Private S3 bucket for admin profile images. Set on the production web task. |
 | `STRIPE_SECRET_KEY` | Web process only. Stripe API key of one environment: a sandbox key (`sk_test_`, `rk_test_`) or, after go-live, a live key. A live key switches the service to live mode. |
 | `STRIPE_WEBHOOK_SECRET` | Web process only. Signing secret of that environment's webhook endpoint (`whsec_`). |
 | `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | The recurring monthly Price id of each plan in that environment. Not secret. |
@@ -49,7 +50,8 @@ and the webhook answer 503.
 Run `bin/rails db:prepare` as a release task before starting the web process.
 The default command starts Puma on port 3000. Run `bin/mail-worker` in a second
 supervised process with the same image and configuration. It reads PostgreSQL
-mail requests and account deletion confirmations, retries transient SMTP
+mail requests, notices to former addresses and account deletion confirmations,
+retries transient SMTP
 failures with backoff and prunes expired
 sessions, grants and rate counters. Monitor pending mail age, delivery errors
 and both processes. A worker interruption immediately after SMTP acceptance
@@ -67,6 +69,40 @@ Enable the signed-in Download action after the public release asset and the
 requirements on Age of Lever are verified. Restart web replicas after changing
 the setting. The fixed URL is the latest GitHub release's
 `Leverage-macOS-arm64.dmg` asset. Unset the flag to hide it again.
+
+## Admin routes
+
+A verified, unlocked admin signs in through the browser at `/session/new`
+and opens `/admin`. Promote an existing account with `accounts:make_admin`
+and `EMAIL` in the environment. The
+[production runbook](../infra/accounts/README.md) covers the first admin
+and profile image storage. Development and tests use disk storage.
+Replacing an image, choosing Use default or deleting its account schedules
+cleanup of the old image after commit. If storage fails, the account service
+logs the error and keeps the unattached blob and object key for later cleanup.
+The profile change or account deletion still succeeds.
+
+| Method | Route | Use |
+| --- | --- | --- |
+| GET | `/admin`, `/admin/users` | List, search and page through hosted accounts. |
+| GET, PATCH | `/admin/users/:id` | Read or save the profile. Saving a password ends the account’s sessions. |
+| GET | `/admin/users/:id/edit` | Open the profile editor. |
+| GET, PUT, DELETE | `/admin/users/:id/image` | Read, upload or remove the profile image. |
+| GET, PATCH | `/admin/users/:id/change_plan` | Review the price and confirm a subscription change. |
+| GET, PATCH | `/admin/users/:id/lock` | Review and confirm Lock. |
+| PATCH | `/admin/users/:id/unlock` | Restore access. |
+| GET | `/admin/users/:id/confirm_delete` | Open the email confirmation for Delete. |
+| DELETE | `/admin/users/:id` | Delete after checking the typed email and billing. |
+| GET, PATCH | `/admin/settings` | Read or save the live apps per account setting. |
+
+The sign-in, admin and owner deletion forms use a same-origin referrer
+policy so browsers can submit a verifiable Origin and a Rails CSRF token.
+
+A changed email stays verified. The mail worker delivers a notice to the
+former address. When a Stripe Customer email update is pending, Retry on
+the profile, save the profile again, or run `bin/rails accounts:sync_stripe_emails`
+with the web task’s billing configuration. The change log keeps the acting
+admin’s ID, the target ID when applicable, the field and the time.
 
 ## Account routes
 
@@ -86,6 +122,10 @@ address, which is kept in `account_deletion_notices` only until that email
 is delivered. Wrong passwords use the client's sign-in failure allowance.
 The address can sign up again as a new account with a new UUID, which
 cannot open a workspace bound to the deleted one.
+
+An admin can delete their own account here when another verified, unlocked
+admin remains. On the admin page, Delete always requires another account
+as its target.
 
 While Stripe would still bill the account's subscription (it has not ended,
 and a payment is due or another period follows), deletion is refused and
@@ -116,12 +156,14 @@ header only. Errors have a string `error` field.
 | `POST /account_deletion` | Native session bearer; `account_deletion` with `password` and `confirmation` set to `delete` | 204 |
 
 Account deletion answers 401 when the session has ended, 403 with
-`Check your password.` for a wrong password, 422 without the confirmation,
-and 409 with `code` set to `subscription_running` while Stripe would still
-bill the account's subscription, or 503 with `code` set to
+`Check your password.` for a wrong password, and 422 without the
+confirmation. The last verified, unlocked admin receives 403 with code
+`last_admin`. The service returns 409 with code `subscription_running`
+while Stripe would still bill the subscription, or 503 with code
 `billing_unavailable` and a Retry-After header when an open Checkout Session
-could not be expired in Stripe. Neither changes anything or uses the
-failure allowance. The browser form shows the same refusals.
+could not be expired in Stripe. These refusals preserve the account. Only
+a wrong password uses the failure allowance. The browser form shows the
+same refusals.
 
 The `user` object contains `id` (UUID), `email_address` and `email_verified`
 (true). `GET /session` renews an active native session under the

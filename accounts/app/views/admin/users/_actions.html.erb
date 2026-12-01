@@ -1,0 +1,20 @@
+<% return_to = profile ? nil : "list" %>
+<div class="account-actions">
+  <% unless profile %>
+    <%= link_to "Edit", edit_admin_user_path(user), class: "button", aria: { label: "Edit #{user.display_name}" } %>
+  <% end %>
+  <% if user.id == current_admin.id %>
+    <%= button_tag "Lock", type: "button", disabled: true, class: "button", aria: { label: "Lock #{user.display_name}" } %>
+    <%= button_tag "Delete", type: "button", disabled: true, class: "button button-danger", aria: { label: "Delete #{user.display_name}" } %>
+  <% else %>
+    <% if user.disabled_at? %>
+      <%= button_to "Unlock", unlock_admin_user_path(user), method: :patch, params: { return_to: return_to }, class: "button",
+        aria: { label: "Unlock #{user.display_name}" } %>
+    <% else %>
+      <%= link_to "Lock", lock_admin_user_path(user, return_to: return_to), class: "button", aria: { label: "Lock #{user.display_name}" },
+        data: { dialog: "lock-#{user.id}" } %>
+    <% end %>
+    <%= link_to "Delete", confirm_delete_admin_user_path(user, return_to: return_to), class: "button button-danger", aria: { label: "Delete #{user.display_name}" },
+      data: { dialog: "delete-#{user.id}" } %>
+  <% end %>
+</div>

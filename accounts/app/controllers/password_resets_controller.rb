@@ -21,8 +21,7 @@ class PasswordResetsController < ApplicationController
       # A recovery link also proves control of the mailbox if a signup was
       # interrupted. This replaces any password from an unsolicited signup.
       user.update!(password: input[:password], verified_at: user.verified_at || Time.current)
-      UserSession.where(user: user).delete_all
-      AccountMailRequest.where(user: user).delete_all
+      user.end_sessions!
       true
     end
     return problem("This reset link is invalid or expired. Request a new password reset.") unless changed

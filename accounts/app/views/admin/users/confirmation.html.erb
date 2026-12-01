@@ -1,0 +1,5 @@
+<% content_for :title, "#{@action.capitalize} #{@user.display_name} · Leverage Admin" %>
+<%= render "breadcrumbs", user: @user, profile: false %>
+<section class="admin-panel confirmation-panel">
+  <%= render "confirmation_form", user: @user, action: @action, inside_dialog: false, return_to: params[:return_to] %>
+</section>

@@ -23,6 +23,16 @@ class AccountMailRequest < ApplicationRecord
     end
   end
 
+  def self.deliver_notice(model)
+    model.transaction do
+      notice = model.where("available_at <= ?", Time.current).order(:available_at, :id).lock("FOR UPDATE SKIP LOCKED").first
+      next false unless notice
+
+      attempt(notice) { yield(notice).deliver_now }
+      true
+    end
+  end
+
   # Deliver a queued message once, or schedule a retry with backoff after a
   # transient transport failure. Account deletion notices share this policy.
   def self.attempt(record)
