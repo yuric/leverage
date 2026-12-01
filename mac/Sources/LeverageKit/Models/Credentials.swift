@@ -231,6 +231,20 @@ public struct RenameCredentialRequest: Encodable, Equatable, Sendable {
     }
 }
 
+/// `SetSpendCeilingRequest`: an API token's spend ceiling per run, as the
+/// contract's decimal string.
+public struct SetSpendCeilingRequest: Encodable, Equatable, Sendable {
+    public let runSpendCeiling: String
+
+    public init(runSpendCeiling: String) {
+        self.runSpendCeiling = runSpendCeiling
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case runSpendCeiling = "run_spend_ceiling"
+    }
+}
+
 /// `ReorderCredentialsRequest`: every credential id in the new handoff order.
 public struct ReorderCredentialsRequest: Encodable, Equatable, Sendable {
     public let order: [UUID]
