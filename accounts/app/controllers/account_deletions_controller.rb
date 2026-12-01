@@ -21,9 +21,14 @@ class AccountDeletionsController < ApplicationController
       return problem("Confirm that you want to delete your Leverage account.")
     end
 
-    deleted = false
-    return unless throttle("sign-in/failures", 10) { deleted = User.delete_with_password(user_session, password) }
-    return problem("Check your password.", :forbidden) unless deleted
+    outcome = false
+    return unless throttle("sign-in/failures", 10) { outcome = User.delete_with_password(user_session, password) }
+    return problem("Check your password.", :forbidden) unless outcome
+    return refuse(User::SUBSCRIPTION_RUNNING, "subscription_running", :conflict) if outcome == :subscription_running
+    if outcome == :billing_unavailable
+      response.set_header("Retry-After", "60")
+      return refuse(User::BILLING_UNAVAILABLE, "billing_unavailable", :service_unavailable)
+    end
 
     # The log names no account: the deleted address is not kept for auditing.
     Rails.logger.info("Account deleted on request of its owner")
@@ -34,5 +39,14 @@ class AccountDeletionsController < ApplicationController
       redirect_to new_session_path, notice: "Your Leverage account is deleted. A confirmation is on its way to your email.",
         status: :see_other
     end
+  end
+
+  private
+
+  # A refusal the Mac tells apart by its code.
+  def refuse(message, code, status)
+    return render(json: { error: message, code: code }, status: status) if native_request?
+
+    problem(message, status)
   end
 end

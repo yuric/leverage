@@ -67,6 +67,48 @@ struct HostedAccountDeletionTests {
         #expect(revoked.isEmpty)
     }
 
+    @Test("a subscription Stripe still bills refuses the deletion with its own error and keeps every credential")
+    func subscriptionRunning() async throws {
+        let (account, _) = try access(answer: .init(status: 409,
+            json: #"{"error":"Your Leverage subscription is still running.","code":"subscription_running"}"#))
+        let lease = try #require(localStore.token.value)
+        await #expect(throws: HostedSessionError.subscriptionRunning) {
+            try await account.deleteAccount(password: "made-up")
+        }
+        #expect(accountStore.token.value == "made-up-account-session")
+        #expect(localStore.token.value == lease)
+        var revoked: [String] = []
+        try await account.finishRevocation { revoked.append($0) }
+        #expect(revoked.isEmpty)
+    }
+
+    @Test("an open checkout Stripe could not close refuses the deletion as retryable and keeps every credential")
+    func billingUnavailable() async throws {
+        let (account, _) = try access(answer: .init(status: 503,
+            json: #"{"error":"Leverage couldn't close your open Stripe checkout.","code":"billing_unavailable"}"#))
+        let lease = try #require(localStore.token.value)
+        await #expect(throws: HostedSessionError.billingUnavailable) {
+            try await account.deleteAccount(password: "made-up")
+        }
+        #expect(accountStore.token.value == "made-up-account-session")
+        #expect(localStore.token.value == lease)
+    }
+
+    @Test("a 503 without that code is an outage")
+    func otherOutage() async throws {
+        let (account, _) = try access(answer: .init(status: 503, json: #"{"error":"Down."}"#))
+        await #expect(throws: HostedSessionError.unavailable) { try await account.deleteAccount(password: "made-up") }
+    }
+
+    @Test("a 409 without the subscription code is not read as a running subscription")
+    func otherConflict() async throws {
+        let (account, _) = try access(answer: .init(status: 409, json: #"{"error":"Something else."}"#))
+        await #expect(throws: HostedSessionError.invalidResponse) {
+            try await account.deleteAccount(password: "made-up")
+        }
+        #expect(accountStore.token.value == "made-up-account-session")
+    }
+
     @Test("without a Keychain session nothing is sent")
     func signedOut() async throws {
         let (account, host) = try access(answer: .init(status: 204, json: ""))

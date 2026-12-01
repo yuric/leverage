@@ -84,7 +84,19 @@ workspace grant in the same transaction. A confirmation email goes to the
 address, which is kept in `account_deletion_notices` only until that email
 is delivered. Wrong passwords use the client's sign-in failure allowance.
 The address can sign up again as a new account with a new UUID, which
-cannot open a workspace bound to the deleted one. Encrypted database backups
+cannot open a workspace bound to the deleted one.
+
+While Stripe would still bill the account's subscription (it has not ended,
+and a payment is due or another period follows), deletion is refused and
+nothing changes; the owner cancels the subscription first. A subscription set
+to end with its current period does not stop deletion, and the rest of that
+paid period is lost. Otherwise deletion also removes the account's billing
+rows (its Stripe Customer binding, its subscription state and any Checkout
+attempt) in the same transaction. An open Checkout Session is expired in
+Stripe first, so a late payment cannot start an unlinked subscription. That
+is deletion's only Stripe call: the Stripe Customer, its payment records and
+receipts stay in Stripe under Stripe's retention, no longer linked to any
+account here. Encrypted database backups
 keep the deleted row until they expire. A restore from a backup taken before
 a deletion brings the account back, so repeat the deletion after any restore.
 
@@ -103,7 +115,12 @@ header only. Errors have a string `error` field.
 | `POST /account_deletion` | Native session bearer; `account_deletion` with `password` and `confirmation` set to `delete` | 204 |
 
 Account deletion answers 401 when the session has ended, 403 with
-`Check your password.` for a wrong password and 422 without the confirmation.
+`Check your password.` for a wrong password, 422 without the confirmation,
+and 409 with `code` set to `subscription_running` while Stripe would still
+bill the account's subscription, or 503 with `code` set to
+`billing_unavailable` and a Retry-After header when an open Checkout Session
+could not be expired in Stripe. Neither changes anything or uses the
+failure allowance. The browser form shows the same refusals.
 
 The `user` object contains `id` (UUID), `email_address` and `email_verified`
 (true). `GET /session` renews an active native session under the

@@ -34,6 +34,13 @@ once it makes its first release.
   versioned JSON file. It holds no passwords, tokens, sign-ins or deleted
   content, and the app says how to store it safely (FR-085).
 
+- Deleting your Leverage account is refused while Stripe still charges its
+  subscription, on the web and on the Mac, with a message to cancel the
+  subscription first. A subscription already set to end does not stop the
+  deletion, and the rest of its paid period is lost. Leverage then closes
+  any open Stripe checkout and deletes its billing records with the account;
+  Stripe keeps its own record of your payments.
+
 - The Mac download uses one permanent URL across the website, GitHub README and app. Beta releases are verified on CAIO before promotion.
 
 - All 32 Imaginarium prompts have individual cover images. The gallery
