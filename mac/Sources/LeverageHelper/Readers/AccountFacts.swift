@@ -15,8 +15,8 @@ struct AccountFacts: Sendable {
 
     init(testedCodexVersions: [String] = Provider.codex.testedToolVersions) {
         read = { account in
-            switch Provider(rawValue: account.entry.id) {
-            case .claude:
+            switch account.entry.harness {
+            case .claudeCode:
                 return await Self.claude(account)
             case .codex:
                 guard VersionGate.accepts(account.tool.version, testedVersions: testedCodexVersions),
@@ -25,7 +25,7 @@ struct AccountFacts: Sendable {
                       let facts = reply["account"], facts["type"] == .string("chatgpt")
                 else { return Result() }
                 return Self.fields(plan: facts["planType"], email: facts["email"])
-            default:
+            case .agy, .grok, nil:
                 return Result()
             }
         }

@@ -23,11 +23,12 @@ protocol UsageReader: Sendable {
 enum UsageReaders {
     typealias Lookup = @Sendable (Provider) -> (any UsageReader)?
 
+    /// The usage reader of the harness that runs the provider's logins.
     static func reader(for provider: Provider) -> (any UsageReader)? {
-        switch provider {
+        switch ProviderTables.generated.harness(for: provider)?.harness {
         case .codex: CodexUsageReader()
-        // Claude's recorded envelope has no recoverable quota grammar.
-        default: nil
+        // Claude Code's recorded envelope has no recoverable quota grammar.
+        case .claudeCode, .agy, .grok, nil: nil
         }
     }
 }

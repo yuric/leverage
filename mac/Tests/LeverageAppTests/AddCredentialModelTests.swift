@@ -564,15 +564,15 @@ struct AddCredentialModelTests {
     @Test("the picker lists all four logins and five API token providers, with names from the catalog")
     func tokenChoices() async {
         let logins: [Provider] = [.claude, .codex, .gemini, .grok]
-        let tokens = ProviderCatalog.tokenEntries
+        let tokens: [Provider] = [.claudeApi, .openaiApi, .geminiApi, .grokApi, .openrouter]
         let model = makeModel(owner(existing: [
             Fixtures.credential(Fixtures.geminiLoginID, name: "Personal", provider: .gemini)
         ], answers: [tokenPassed()]))
         await model.load()
         #expect(tokens.count == 5)
-        #expect(model.providers.map(\.provider) == logins + tokens.map(\.provider))
-        #expect(model.providers.map(\.name) ==
-            logins.compactMap { ProviderCatalog.entry(for: $0.rawValue)?.displayName } + tokens.map(\.displayName))
+        #expect(model.providers.map(\.provider) == logins + tokens)
+        #expect(model.providers.map(\.name) == (logins + tokens).map(\.descriptor.displayName))
+        #expect(model.providers.map(\.name).suffix(5) == ["Claude API", "OpenAI API", "Gemini API", "Grok API", "OpenRouter"])
         #expect(model.providers.filter(\.isAdded).map(\.provider) == [.gemini])
     }
 

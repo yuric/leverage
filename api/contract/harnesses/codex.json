@@ -45,7 +45,7 @@
   },
   "sources": {
     "display_name": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:302",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L302",
       "evidence": "PRD"
     },
     "runtime": {
@@ -79,31 +79,34 @@
       "note": "Nothing gates it today: every login's tool is given builds, whose briefing asks for checks to be run."
     },
     "tool.name": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:302",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L302",
       "evidence": "probe"
     },
     "tool.account_folder_variable": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:303",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L303",
       "evidence": "probe"
     },
     "tool.version_arguments": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:304",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L304",
       "evidence": "probe"
     },
     "tool.status": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:305-309",
-      "evidence": "probe"
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L305-L309",
+      "evidence": "probe",
+      "note": "Signed out, `codex login status` exits 1 and says \"Not logged in\" on standard error (replies/codex/status-signed-out.json); any other failure says nothing either way."
     },
     "tool.sign_in": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:310-314",
-      "evidence": "help"
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L310-L314",
+      "evidence": "help",
+      "note": "`codex login --help` lists --device-auth, and --with-api-key and --with-access-token, which read standard input; not what the plain command does."
     },
     "tool.installer": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:315-322",
-      "evidence": "documented"
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L315-L322",
+      "evidence": "documented",
+      "note": "OpenAI's README and CLI page: `curl -fsSL https://chatgpt.com/codex/install.sh | sh`. The script downloads from releases.openai.com, falling back to GitHub Releases."
     },
     "tool.environment": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:323",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L323",
       "evidence": "probe"
     }
   }

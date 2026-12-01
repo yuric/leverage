@@ -981,11 +981,12 @@ refuses malformed lines and uses a payload-free diagnostic.
 
 ## Providers' tools
 
-The runner and the helper drive four login providers' tools from one table,
-`ProviderCatalog` in LeverageKit and one driver per provider in
-`LeverageRunner`. The harness descriptors in `api/contract/harnesses/`
-state the same tool facts; nothing reads them at run time yet, and
-`ProviderDescriptorTests` fails when the two differ. The API validates model and effort against the same
+The runner and the helper drive four login providers' tools from the
+harness descriptors in `api/contract/harnesses/`, read through
+`ProviderCatalog` in LeverageKit, which builds each login's entry from
+them, and one driver per provider in `LeverageRunner`. The app and the
+helper ask `ProviderTables` which harness runs a provider and what it can
+do. The API validates model and effort against the same
 [model catalog](#interfaces) that supplies the Mac app's choices. Each
 tool fact below carries how far it is proven: `probe` ran on the
 owner's Mac on 2026-11-19 under the allow-listed environment; `help` is in

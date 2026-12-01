@@ -214,7 +214,7 @@ final class HandoffModel {
             let state: String
             let tone: Tokens.Tone
             let handsOff: String
-            if credential.kind == .apiToken {
+            if !ProviderTables.generated.runsWork(credential.provider) {
                 state = HandoffCopy.notUsedForWorkYet.text
                 tone = .plain
                 handsOff = state
