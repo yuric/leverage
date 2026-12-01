@@ -15,9 +15,6 @@ make.
 
 ### Added
 
-- Draft Privacy and Terms pages and a private support contact placeholder
-  on the Age of Lever site.
-
 - The Subscription page, opened from the account menu: with no
   subscription it offers Pro, Starter and Plus and opens Stripe Checkout
   in the browser, waits there with Open checkout again and Cancel, and
