@@ -23,17 +23,21 @@ struct ProviderCatalogTests {
         #expect(logins == ["claude", "codex", "gemini", "grok"])
     }
 
-    @Test("token entries match the registry's token providers in order")
+    @Test("every token provider has an API in its descriptor; no login has one")
     func tokensMatchRegistry() throws {
         let data = try Data(contentsOf: RegistryDecodingTests.registryURL)
         let registry = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let providers = try #require(registry?["credential_providers"] as? [[String: Any]])
         let tokens = providers.filter { $0["kind"] as? String == "api_token" }.compactMap { $0["provider"] as? String }
 
-        #expect(ProviderCatalog.tokenEntries.map(\.provider.rawValue) == tokens)
+        #expect(Provider.allCases.filter { $0.descriptor.api != nil }.map(\.rawValue) == tokens)
         #expect(tokens == ["claude_api", "openai_api", "gemini_api", "grok_api", "openrouter"])
         for provider in Provider.allCases where provider.kind == .login {
-            #expect(ProviderCatalog.tokenEntry(for: provider) == nil)
+            #expect(provider.descriptor.api == nil)
+            #expect(ProviderCatalog.entry(for: provider.rawValue) != nil)
+        }
+        for provider in Provider.allCases where provider.kind == .apiToken {
+            #expect(ProviderCatalog.entry(for: provider.rawValue) == nil)
         }
     }
 
@@ -45,20 +49,20 @@ struct ProviderCatalogTests {
         (Provider.openrouter, "OpenRouter", "https://openrouter.ai/api/v1/key", "Authorization", "Bearer"),
     ])
     func tokenCheck(provider: Provider, name: String, address: String, header: String, scheme: String) throws {
-        let entry = try #require(ProviderCatalog.tokenEntry(for: provider))
-        #expect(entry.provider == provider)
-        #expect(entry.displayName == name)
-        #expect(entry.url.value.absoluteString == address)
-        #expect(entry.url.evidence == .documented)
-        #expect(entry.method == Evidenced("GET", .prd))
-        let url = entry.url.value
+        let api = try #require(provider.descriptor.api)
+        #expect(provider.descriptor.displayName == name)
+        #expect(api.validityURL.absoluteString == address)
+        #expect(api.baseURL.evidence == .documented)
+        #expect(api.validityPath.evidence == .documented)
+        #expect(api.validityMethod == Evidenced("GET", .prd))
+        let url = api.validityURL
         #expect(url.scheme == "https")
         #expect(url.user == nil && url.password == nil && url.query == nil && url.fragment == nil)
         let authentication = TokenAuthentication(header: header, scheme: scheme.isEmpty ? nil : scheme)
-        #expect(entry.authentication == Evidenced(authentication, .documented))
+        #expect(api.authentication == Evidenced(authentication, .documented))
         let extra = provider == .claudeApi ? ["anthropic-version": "2026-10-21"] : [:]
-        #expect(entry.extraHeaders == Evidenced(extra, .documented))
-        #expect(ProviderCatalog.loginUsage(for: provider) == nil)
+        #expect(api.requestHeaders == Evidenced(extra, .documented))
+        #expect(ProviderTables.generated.harness(for: provider) == nil)
     }
 
     @Test("only documented request allowances may be read from response headers", arguments: [
@@ -69,33 +73,38 @@ struct ProviderCatalogTests {
         (Provider.openrouter, []),
     ])
     func tokenResponseHeaders(provider: Provider, headers: [String]) throws {
-        let entry = try #require(ProviderCatalog.tokenEntry(for: provider))
-        #expect(entry.responseHeaders == Evidenced(headers, .documented))
+        let api = try #require(provider.descriptor.api)
+        #expect(api.responseHeaders == Evidenced(headers, .documented))
     }
 
-    @Test("Claude's usage report and Codex's app-server retain evidence for each fact")
+    @Test("Claude Code's usage report and Codex's app-server retain evidence for each fact")
     func loginCommands() throws {
-        let claude = try #require(ProviderCatalog.loginUsage(for: .claude))
+        let claude = ProviderCatalog.loginUsage(for: .claudeCode)
         #expect(claude.arguments == Evidenced(["-p", "/usage", "--output-format", "json"], .prd))
         #expect(claude.details.contains(Evidenced("cachedUsageUtilization.utilization.cedar_ember", .prd)))
         #expect(claude.details.contains(Evidenced(".claude.json in CLAUDE_CONFIG_DIR", .probe)))
         #expect(claude.details.contains(Evidenced("Whether the entry is kept in that file", .unverified)))
 
-        let codex = try #require(ProviderCatalog.loginUsage(for: .codex))
+        let codex = ProviderCatalog.loginUsage(for: .codex)
         #expect(codex.arguments == Evidenced(["app-server"], .help))
         #expect(codex.details.contains(Evidenced("account/rateLimits/read", .schema)))
         #expect(codex.details.contains(Evidenced("account/usage/read", .schema)))
         #expect(codex.details.contains(Evidenced("One JSON object per line", .unverified)))
     }
 
-    @Test("Gemini's usage screen and Grok's help are descriptive sources", arguments: [
-        (Provider.gemini, "Antigravity interactive /usage", Evidence.documented),
-        (Provider.grok, "grok usage --json", Evidence.help),
+    @Test("Antigravity's usage screen and Grok Build's help are descriptive sources", arguments: [
+        (Harness.agy, "Antigravity interactive /usage", Evidence.documented),
+        (Harness.grok, "grok usage --json", Evidence.help),
     ])
-    func loginSources(provider: Provider, source: String, evidence: Evidence) throws {
-        let usage = try #require(ProviderCatalog.loginUsage(for: provider))
+    func loginSources(harness: Harness, source: String, evidence: Evidence) throws {
+        let usage = ProviderCatalog.loginUsage(for: harness)
         #expect(usage.source == Evidenced(source, evidence))
         #expect(usage.arguments == Evidenced(nil, .help))
+    }
+
+    @Test("each entry names the harness that runs its login")
+    func entryHarness() {
+        #expect(ProviderCatalog.entries.map(\.harness) == [.claudeCode, .codex, .agy, .grok])
     }
 
     @Test("names: the provider as the app shows it, the tool and its program")

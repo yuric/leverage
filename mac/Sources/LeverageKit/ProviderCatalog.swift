@@ -114,7 +114,8 @@ public struct Installer: Equatable, Sendable {
     }
 }
 
-/// One login provider (plan §2.2).
+/// One login provider and the tool of the harness that runs it (plan §2.2),
+/// read from the generated descriptors (`ProviderCatalog.entries`).
 public struct ProviderEntry: Equatable, Sendable {
     /// The registry's `credential_providers` name.
     public let id: String
@@ -139,6 +140,11 @@ public struct ProviderEntry: Equatable, Sendable {
     /// The login tool's model settings from the shared catalog.
     private var modelSettings: ProviderModels? {
         Provider(rawValue: id).flatMap(ModelCatalog.entry(for:))
+    }
+
+    /// The harness that runs the provider's logins.
+    public var harness: Harness? {
+        Provider(rawValue: id).flatMap { ProviderTables.generated.harness(for: $0)?.harness }
     }
 
     public var defaultModel: CatalogFact<String>? { modelSettings?.defaultModel }
@@ -169,18 +175,6 @@ public struct TokenAuthentication: Equatable, Sendable {
     public let scheme: String?
 }
 
-/// A token provider's validity check, recorded without any credential data.
-public struct TokenProviderEntry: Equatable, Sendable {
-    public let provider: Provider
-    public let displayName: String
-    public let url: Evidenced<URL>
-    public let method: Evidenced<String>
-    public let authentication: Evidenced<TokenAuthentication>
-    public let extraHeaders: Evidenced<[String: String]>
-    /// Only these documented header names may reach the reader.
-    public let responseHeaders: Evidenced<[String]>
-}
-
 /// Where login usage figures come from. Arguments describe the proposed
 /// command where there is one. Reader availability is decided separately.
 public struct LoginUsageSource: Equatable, Sendable {
@@ -189,47 +183,16 @@ public struct LoginUsageSource: Equatable, Sendable {
     public let details: [Evidenced<String>]
 }
 
-/// Names, commands, installers, environments and validity checks, with
-/// evidence for provider behavior. Login setup facts were taken on this
-/// Mac on 2026-11-19 (WP2a's step 0, with versions, statuses, help
-/// and one "ready" prompt per signed-in tool, under the allow-list).
+/// The login providers' tools, their usage sources and their environment.
+/// Every provider and harness fact is read from the generated descriptors
+/// (`ProviderTables`, PRD FR-062); a token's validity check is its
+/// provider's `descriptor.api`. Login setup facts were taken on this Mac on
+/// 2026-11-19 (WP2a's step 0); each descriptor's `sources` says how.
 public enum ProviderCatalog {
-    private static let bearer = TokenAuthentication(header: "Authorization", scheme: "Bearer")
-
-    // The PRD names the validity checks. Step D checked the full addresses,
-    // authentication and fixed headers against the vendors' documentation.
-    public static let tokenEntries: [TokenProviderEntry] = [
-        token(.claudeApi, "Claude API", "https://api.anthropic.com/v1/models", bearer,
-              extraHeaders: ["anthropic-version": "2026-10-21"],
-              responseHeaders: ["anthropic-ratelimit-requests-remaining"]),
-        token(.openaiApi, "OpenAI API", "https://api.openai.com/v1/models", bearer,
-              responseHeaders: ["x-ratelimit-remaining-requests"]),
-        token(.geminiApi, "Gemini API", "https://generativelanguage.googleapis.com/v1beta/models",
-              TokenAuthentication(header: "x-goog-api-key", scheme: nil)),
-        token(.grokApi, "Grok API", "https://api.x.ai/v1/api-key", bearer),
-        token(.openrouter, "OpenRouter", "https://openrouter.ai/api/v1/key", bearer),
-    ]
-
-    public static func tokenEntry(for provider: Provider) -> TokenProviderEntry? {
-        tokenEntries.first { $0.provider == provider }
-    }
-
-    private static func token(
-        _ provider: Provider, _ name: String, _ address: String, _ authentication: TokenAuthentication,
-        extraHeaders: [String: String] = [:], responseHeaders: [String] = []
-    ) -> TokenProviderEntry {
-        TokenProviderEntry(
-            provider: provider, displayName: name,
-            url: Evidenced(URL(string: address)!, .documented),
-            method: Evidenced("GET", .prd),
-            authentication: Evidenced(authentication, .documented),
-            extraHeaders: Evidenced(extraHeaders, .documented),
-            responseHeaders: Evidenced(responseHeaders, .documented))
-    }
-
-    public static func loginUsage(for provider: Provider) -> LoginUsageSource? {
-        switch provider {
-        case .claude:
+    /// Where a harness's login usage figures come from.
+    public static func loginUsage(for harness: Harness) -> LoginUsageSource {
+        switch harness {
+        case .claudeCode:
             return LoginUsageSource(
                 source: Evidenced("Claude Code usage report and reset entry", .prd),
                 arguments: Evidenced(["-p", "/usage", "--output-format", "json"], .prd),
@@ -259,7 +222,7 @@ public enum ProviderCatalog {
                     Evidenced("summary.lifetimeTokens and summary.peakDailyTokens", .schema),
                     Evidenced("One JSON object per line", .unverified),
                 ])
-        case .gemini:
+        case .agy:
             return LoginUsageSource(
                 source: Evidenced("Antigravity interactive /usage", .documented),
                 arguments: Evidenced(nil, .help),
@@ -269,8 +232,6 @@ public enum ProviderCatalog {
                 source: Evidenced("grok usage --json", .help),
                 arguments: Evidenced(nil, .help),
                 details: [Evidenced("Requires the tool's background service", .help)])
-        case .claudeApi, .openaiApi, .geminiApi, .grokApi, .openrouter:
-            return nil
         }
     }
 
@@ -279,84 +240,17 @@ public enum ProviderCatalog {
         EnvironmentKeys.path, EnvironmentKeys.home, EnvironmentKeys.tmpdir, EnvironmentKeys.lang,
     ]
 
-    public static let entries: [ProviderEntry] = [
-        ProviderEntry(
-            id: "claude", displayName: "Claude", toolDisplayName: "Claude Code", toolName: "claude",
-            accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe),
-            version: Evidenced(["--version"], .probe),
-            status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe),
-            // `claude auth login --help`: "Sign in to your Anthropic account";
-            // it does not say whether it opens the browser or reads input.
-            signIn: Evidenced(
-                SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown),
-                .help),
-            installer: Evidenced(
-                Installer(
-                    kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!,
-                    allowedHosts: ["claude.ai"]),
-                .documented),
-            // Without USER, `claude auth status` answers signed out on this
-            // Mac: the tool finds its login by the user's name.
-            environment: Evidenced([EnvironmentKeys.user], .probe)),
-        ProviderEntry(
-            id: "codex", displayName: "Codex", toolDisplayName: "Codex", toolName: "codex",
-            accountFolderVariable: Evidenced("CODEX_HOME", .probe),
-            version: Evidenced(["--version"], .probe),
-            // Signed out, `codex login status` exits 1 and says "Not logged
-            // in" on standard error (replies/codex/status-signed-out.json);
-            // any other failure says nothing either way.
-            status: Evidenced(
-                StatusCheck(arguments: ["login", "status"], reading: .signedOutText("Not logged in")), .probe),
-            // `codex login --help` lists --device-auth, and --with-api-key and
-            // --with-access-token, which read standard input; not what the
-            // plain command does.
-            signIn: Evidenced(
-                SignIn(arguments: ["login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help),
-            // OpenAI's README and CLI page: `curl -fsSL
-            // https://chatgpt.com/codex/install.sh | sh`. The script downloads
-            // from releases.openai.com, falling back to GitHub Releases.
-            installer: Evidenced(
-                Installer(
-                    kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!,
-                    allowedHosts: ["chatgpt.com"]),
-                .documented),
-            environment: Evidenced([], .probe)),
-        ProviderEntry(
-            id: "gemini", displayName: "Gemini", toolDisplayName: "Antigravity", toolName: "agy",
-            // One sign-in for the Mac: the PRD states it, and `agy --help`
-            // lists no account variable. No probe showed that none exists.
-            accountFolderVariable: Evidenced(nil, .help),
-            version: Evidenced(["--version"], .probe),
-            // `agy --help` lists no status and no sign-in command.
-            status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help),
-            signIn: Evidenced(
-                SignIn(arguments: nil, opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help),
-            installer: Evidenced(
-                Installer(
-                    kind: .script(shell: "/bin/bash"),
-                    url: URL(string: "https://antigravity.google/cli/install.sh")!,
-                    allowedHosts: ["antigravity.google"]),
-                .documented),
-            environment: Evidenced([], .probe)),
-        ProviderEntry(
-            id: "grok", displayName: "Grok", toolDisplayName: "Grok Build", toolName: "grok",
-            // How Grok Build keeps an account is not known; it is treated as
-            // one sign-in for the Mac (CL-21).
-            accountFolderVariable: Evidenced(nil, .unverified),
-            version: Evidenced(["--version"], .probe),
-            status: Evidenced(
-                StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")),
-                .probe),
-            // `grok login --help`: "--oauth  Force browser (loopback) login
-            // instead of device-code authentication".
-            signIn: Evidenced(
-                SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown),
-                .help),
-            // The vendor's pages answered 403 and 404 again on 2026-11-19.
-            installer: Evidenced(nil, .unverified),
-            // Grok is not signed in on this Mac, so no prompt has run.
-            environment: Evidenced([], .unverified)),
-    ]
+    /// Each login provider with its harness's tool, in registry order.
+    public static let entries: [ProviderEntry] = Provider.allCases.compactMap { provider in
+        guard let harness = ProviderTables.generated.harness(for: provider), let tool = harness.tool else {
+            return nil
+        }
+        return ProviderEntry(
+            id: provider.rawValue, displayName: provider.descriptor.displayName,
+            toolDisplayName: harness.displayName, toolName: tool.name,
+            accountFolderVariable: tool.accountFolderVariable, version: tool.version, status: tool.status,
+            signIn: tool.signIn, installer: tool.installer, environment: tool.environment)
+    }
 
     public static func entry(for id: String) -> ProviderEntry? {
         entries.first { $0.id == id }

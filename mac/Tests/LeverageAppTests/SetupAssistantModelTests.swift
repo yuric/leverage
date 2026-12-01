@@ -21,7 +21,7 @@ struct AssistantRig {
     static func make(
         credentials: CredentialsList = CredentialsList(credentials: [], asOfSeq: 3),
         seats: SeatsList = SeatsList(seats: [], asOfSeq: 3), tasks: [BoardTask] = [],
-        choice: SetupChoice = .notChosen
+        choice: SetupChoice = .notChosen, tables: ProviderTables = .generated
     ) async -> AssistantRig {
         let owner = Fixtures.owner(seats: seats, credentials: credentials, board: SetupFixtures.board(tasks))
         let store = FakeSetupProgressStore(stored: choice)
@@ -31,7 +31,7 @@ struct AssistantRig {
         navigator.show(.agents)
         let runtime = FakeAppRuntime()
         let model = SetupAssistantModel(
-            setup: setup, api: owner, helper: runtime.helper, navigator: navigator, timing: .quick)
+            setup: setup, api: owner, helper: runtime.helper, navigator: navigator, timing: .quick, tables: tables)
         return AssistantRig(owner: owner, setup: setup, store: store, navigator: navigator, model: model)
     }
 
@@ -403,7 +403,7 @@ struct SetupAssistantModelTests {
             ], asOfSeq: 3)
         let rig = await AssistantRig.make(credentials: list, choice: .started)
         #expect(rig.model.agentNote == .geminiReviews(other: "Claude, Personal"))
-        #expect(rig.model.agentRows.map(\.isGemini) == [false, true])
+        #expect(rig.model.agentRows.map(\.cannotReview) == [false, true])
         #expect(await AssistantRig.twoLogins().model.agentNote == nil)
     }
 

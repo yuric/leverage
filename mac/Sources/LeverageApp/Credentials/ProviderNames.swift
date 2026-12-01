@@ -1,23 +1,17 @@
 import LeverageKit
 
-/// The names of the providers and of their tools as the owner reads them.
-/// The four logins come from `ProviderCatalog` and the names below cover
-/// API tokens as well.
+/// The names of the providers and of their tools as the owner reads them,
+/// from the generated provider and harness descriptors (FR-062).
 enum ProviderNames {
     /// The four providers a login can be added for, in the order the mockup lists them.
     static let logins: [Provider] = ModelCatalog.providers.map(\.provider)
 
-    /// "Claude", "Codex", "Gemini", "Grok".
+    /// The providers an API token can be added for, in registry order.
+    static let tokens: [Provider] = Provider.allCases.filter { $0.kind == .apiToken }
+
+    /// "Claude", "Codex", "Gemini", "Grok", "Claude API" and on.
     static func name(_ provider: Provider) -> String {
-        if let entry = ProviderCatalog.entry(for: provider.rawValue) { return entry.displayName }
-        switch provider {
-        case .claudeApi: return "Claude API"
-        case .openaiApi: return "OpenAI API"
-        case .geminiApi: return "Gemini API"
-        case .grokApi: return "Grok API"
-        case .openrouter: return "OpenRouter"
-        case .claude, .codex, .gemini, .grok: return provider.rawValue
-        }
+        provider.descriptor.displayName
     }
 
     /// "Claude, Personal": an account as the owner reads it, never by its email or plan.
@@ -34,6 +28,6 @@ enum ProviderNames {
 
     /// The tool that runs the provider's agents: "Claude Code", "Codex", "Antigravity", "Grok Build".
     static func tool(_ provider: Provider) -> String {
-        ProviderCatalog.entry(for: provider.rawValue)?.toolDisplayName ?? name(provider)
+        ProviderTables.generated.harness(for: provider)?.displayName ?? name(provider)
     }
 }

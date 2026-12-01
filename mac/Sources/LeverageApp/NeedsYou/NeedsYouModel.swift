@@ -125,10 +125,11 @@ final class NeedsYouModel {
 
     func isWaitingForSignIn(_ id: UUID) -> Bool { waitingForSignIn.contains(id) }
     /// The line a row shows while Sign in again waits for the owner, or nil:
-    /// Antigravity has no sign-in command, so no window opens for Gemini.
+    /// a tool with no sign-in command (Antigravity) opens no window.
     func signInWaitingLine(_ id: UUID) -> String? {
         guard waitingForSignIn.contains(id) else { return nil }
-        return (waitingProviders[id] == .gemini ? NeedsYouCopy.signInWaitingGemini : .signInWaiting).text
+        let noCommand = waitingProviders[id].map { !ProviderTables.generated.hasSignInCommand($0) } ?? false
+        return (noCommand ? NeedsYouCopy.signInWaitingGemini : .signInWaiting).text
     }
     func isBusy(_ id: UUID) -> Bool { busy.contains(id) }
     /// The line a command that did not work left on that row.
@@ -473,7 +474,7 @@ final class NeedsYouModel {
             let follower = HelperRequestFollower(api: self.api, timing: self.timing)
             if let request = try await follower.follow(requestID, giveUpAfter: self.timing.giveUpAfter),
                !request.succeeded {
-                self.failures[row.id] = CredentialsCopy.failureLine(for: request, provider: provider ?? .claude)
+                self.failures[row.id] = CredentialsCopy.failureLine(for: request, provider: provider ?? ProviderTables.generated.defaultProvider)
             }
         }
         await load()

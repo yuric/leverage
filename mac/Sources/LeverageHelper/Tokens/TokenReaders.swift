@@ -3,32 +3,32 @@ import LeverageKit
 
 enum TokenReaders {
     static func responseHeaders(for provider: Provider) -> [String] {
-        ProviderCatalog.tokenEntry(for: provider)?.responseHeaders.value ?? []
+        provider.descriptor.api?.responseHeaders.value ?? []
     }
 
     static func read(provider: Provider, status: Int, headers: [String: String], body: Data) -> UsageReading {
-        guard provider.kind == .apiToken else { return UsageReading(state: .unavailable) }
+        guard provider.kind == .apiToken, let reader = provider.descriptor.api?.reader else {
+            return UsageReading(state: .unavailable)
+        }
         if status == 401 || status == 403 { return UsageReading(state: .signedOut) }
         guard status == 200, let reply = object(in: body) else { return UsageReading(state: .unavailable) }
 
-        switch provider {
-        case .openrouter:
+        switch reader {
+        case .openrouterKey:
             guard let key = reply["data"]?.objectValue else { return UsageReading(state: .unavailable) }
             return UsageReading(state: .ok, figures: openRouterFigures(key))
-        case .claudeApi, .openaiApi:
+        case .anthropicModels, .openaiModels:
             guard reply["data"]?.arrayValue != nil,
-                  provider != .openaiApi || reply["object"]?.stringValue == "list"
+                  reader != .openaiModels || reply["object"]?.stringValue == "list"
             else { return UsageReading(state: .unavailable) }
             let figure = requestsRemaining(for: provider, headers: headers)
             return UsageReading(state: .ok, figures: figure.map { [$0] } ?? [])
-        case .geminiApi:
+        case .geminiModels:
             return UsageReading(state: reply["models"]?.arrayValue != nil ? .ok : .unavailable)
-        case .grokApi:
+        case .xaiKey:
             // The block flags affect the token check. The reading reports
             // the response status and carries no figures.
             return UsageReading(state: grokBlocked(in: reply) != nil ? .ok : .unavailable)
-        case .claude, .codex, .gemini, .grok:
-            return UsageReading(state: .unavailable)
         }
     }
 
