@@ -61,8 +61,10 @@ def validate(catalog):
     for row in catalog["builds"]:
         key = build_key(row["id"])
         match = TAG.fullmatch(row["tag"])
+        source_revision = row.get("source_revision")
         if (not match or len(row["tag"]) > 80 or match[1] != row["version"] or not SHA.fullmatch(row["sha256"])
                 or not revision_number(row["sequence"]) or row["status"] not in ("approved", "candidate", "withdrawn")
+                or ("source_revision" in row and not revision_number(source_revision))
                 or key in rows or row["sequence"] in sequences or row["tag"] in tags):
             raise ValueError("Invalid or duplicate release record")
         rows[key] = row
@@ -218,7 +220,7 @@ class Storage:
             print(f"Verified https://{host}/{key}", flush=True)
 
 
-def run(store, action, key=None, tag=None, sha=None, replacement=None):
+def run(store, action, key=None, tag=None, sha=None, replacement=None, source_revision=None):
     catalog, etag = store.catalog()
     if action == "init" and catalog is None:
         catalog = dict(format=1, revision=0, minimum_safe_sequence=1, latest_approved=None, builds=[])
@@ -254,12 +256,17 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None):
         return
 
     build_key(key)
+    if source_revision is not None and not revision_number(source_revision):
+        raise ValueError("Source revision must be a positive safe integer")
     if action in ("candidate", "promote"):
         match = TAG.fullmatch(tag)
         if not match or len(tag) > 80 or not SHA.fullmatch(sha):
             raise ValueError("Provide an immutable release tag and the stapled disk image's SHA-256")
         if key in rows and (rows[key]["tag"] != tag or rows[key]["sha256"] != sha):
             raise ValueError("This UUID already identifies a different tag or checksum")
+        if (action == "candidate" and key in rows and source_revision is not None
+                and "source_revision" in rows[key] and rows[key]["source_revision"] != source_revision):
+            raise ValueError("This UUID already identifies a different source revision")
 
     if action == "candidate":
         if pending and not (pending["action"] == "promote" and pending["build_id"] == key == pending["target"] and key in rows):
@@ -269,8 +276,10 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None):
                 raise ValueError("A withdrawn build cannot become a new candidate")
         else:
             sequence = max([catalog["minimum_safe_sequence"] - 1, *(r["sequence"] for r in rows.values())]) + 1
-            catalog["builds"].append(dict(id=key, sequence=sequence, version=match[1], tag=tag, sha256=sha,
-                                          status="candidate"))
+            row = dict(id=key, sequence=sequence, version=match[1], tag=tag, sha256=sha, status="candidate")
+            if source_revision is not None:
+                row["source_revision"] = source_revision
+            catalog["builds"].append(row)
             store.save(catalog, etag)
         store.check_edges(CATALOG, catalog=catalog)
         return
@@ -415,10 +424,13 @@ def main():
         elif name != "abort":
             command.add_argument("--tag", required=True)
             command.add_argument("--sha256", required=True)
+            if name == "candidate":
+                command.add_argument("--source-revision", type=int)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="leverage-channel-") as folder:
         run(Storage(Path(folder)), args.command, getattr(args, "build_id", None), getattr(args, "tag", None),
-            getattr(args, "sha256", None), getattr(args, "replacement", None))
+            getattr(args, "sha256", None), getattr(args, "replacement", None),
+            getattr(args, "source_revision", None))
 
 
 if __name__ == "__main__":
