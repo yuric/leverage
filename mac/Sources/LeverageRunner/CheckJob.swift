@@ -44,8 +44,11 @@ struct CheckJob: Sendable {
         } else {
             action = nil
         }
-        var tokens = 0
-        for attempt in 1...(allowsSecondRun ? 2 : 1) {
+        // Every attempt's tokens and spend: an answer's, and what a failed
+        // token run paid for (FR-077). A login's failed run adds nothing.
+        var paid = RunSpent.none
+        var ceilingReached = false
+        attempts: for attempt in 1...(allowsSecondRun ? 2 : 1) {
             guard let limit = Self.timeLimit(runDueAt: claim.runDueAt, now: context.timing.now()),
                   limit >= Self.minimumRunSeconds else {
                 context.log.info("job \(claim.jobID.contractString): no time left for a tool run")
@@ -61,24 +64,39 @@ struct CheckJob: Sendable {
                 context.log.warning("job \(claim.jobID.contractString): \(reason)")
                 break
             }
-            switch try await JobToolRun.run(prompt, job: claim.jobID, timeLimit: limit, context: context) {
+            let ran = try await JobToolRun.run(prompt, job: claim.jobID, timeLimit: limit, context: context)
+            paid = paid.adding(ran.failedSpent)
+            switch ran.result {
             case .answered(let answer):
-                tokens += answer.usage.tokens
+                paid = paid.adding(RunSpent(tokens: answer.usage.tokens, spend: answer.spend))
                 if let verdict = VerdictParser.parse(
                     answer.text, nonce: nonce, mayAnswerNotApplicable: material.mayAnswerNotApplicable) {
                     context.state.toolAnswered()
-                    // Spend is 0 for a login (RD-32, CL-11).
-                    return .result(JobResultRequest(result: .ruleCheck(verdict), tokens: tokens, spend: 0))
+                    // Spend is 0 for a login (RD-32, CL-11), and a token's
+                    // is priced from the model catalog (FR-077).
+                    return .result(JobResultRequest(
+                        result: .ruleCheck(verdict), tokens: paid.tokens, spend: paid.spend))
                 }
                 context.state.toolFailed()
                 context.log.warning("job \(claim.jobID.contractString), run \(attempt): no verdict")
+            case .failed(let failure) where failure.isSpendCeiling:
+                // A second run would spend again past the ceiling.
+                context.state.toolFailed()
+                context.log.warning("job \(claim.jobID.contractString), run \(attempt): \(failure)")
+                ceilingReached = true
+                break attempts
             case .failed(let failure):
                 context.state.toolFailed()
                 context.log.warning("job \(claim.jobID.contractString), run \(attempt): \(failure)")
             case .accountStopped(let report):
+                try await JobToolRun.reportUnsent(
+                    paid, ceilingReached: false, taskID: input.taskID, job: claim.jobID, context: context)
                 return .accountStopped(report)
             }
         }
+        // No verdict, so no result carries what the runs paid for.
+        try await JobToolRun.reportUnsent(
+            paid, ceilingReached: ceilingReached, taskID: input.taskID, job: claim.jobID, context: context)
         return .noResult
     }
 
@@ -107,16 +125,57 @@ enum JobToolRun {
     /// Why the prompt is not run, or nil when it fits.
     static func tooLong(_ prompt: String) -> String? { ProcessToolDriver.tooLong(prompt) }
 
-    static func run(_ prompt: String, job: UUID, timeLimit: Int, context: FlowContext) async throws
-        -> Interruption.Result {
-        if let reason = tooLong(prompt) { return .failed(.couldNotStart(reason)) }
+    /// The run's end, and what its failed attempts paid for: a token run
+    /// that failed part way, or stopped at its ceiling, finished requests the
+    /// provider billed (FR-077). An answer carries its own spend.
+    struct Ran: Sendable {
+        let result: Interruption.Result
+        let failedSpent: RunSpent
+    }
+
+    static func run(_ prompt: String, job: UUID, timeLimit: Int, context: FlowContext) async throws -> Ran {
+        if let reason = tooLong(prompt) { return Ran(result: .failed(.couldNotStart(reason)), failedSpent: .none) }
         guard let folder = WorkFolder.makeJobFolder(workRoot: context.workRoot) else {
-            return .failed(.couldNotStart("no folder for the job's run"))
+            return Ran(result: .failed(.couldNotStart("no folder for the job's run")), failedSpent: .none)
         }
         defer { WorkFolder.removeJobFolder(folder) }
         let driver = context.driver
         let request = ToolRunRequest(
             prompt: prompt, folder: folder, purpose: .check, timeLimitSeconds: timeLimit, seatModel: true)
-        return try await context.interruption.run(for: .job(job)) { try await driver.execute(request) }
+        let paid = SpentTally()
+        let result = try await context.interruption.run(for: .job(job)) {
+            let run = try await driver.execute(request)
+            if case .failed = run { paid.add(driver.spent(by: run)) }
+            return run
+        }
+        return Ran(result: result, failedSpent: paid.total)
     }
+
+    /// Reports, with `report_cost` on the job's task, what a check or a draft
+    /// paid for when it sends no result, the one report it would have carried
+    /// it in (FR-077); with `run_ceiling_reached` when its run stopped at the
+    /// ceiling, so that the server holds the task with `budget`. Nothing is
+    /// sent when nothing was spent, so a login's job reports as before.
+    static func reportUnsent(
+        _ paid: RunSpent, ceilingReached: Bool, taskID: UUID, job: UUID, context: FlowContext
+    ) async throws {
+        guard paid.spend > 0 || ceilingReached else { return }
+        let api = context.api
+        let cost = ReportCostRequest(tokens: paid.tokens, spend: paid.spend, runCeilingReached: ceilingReached)
+        switch try await context.command("report_cost", { try await api.reportCost(taskID: taskID, cost, key: $0) }) {
+        case .completed: context.log.info("job \(job.contractString): reported the spend of a run with no result")
+        case .refused, .failed:
+            context.log.warning("job \(job.contractString): the spend of a run with no result was not accepted")
+        }
+    }
+}
+
+/// What a job's failed tool attempts paid for, added up across the
+/// interruption's attempts.
+final class SpentTally: @unchecked Sendable {
+    private let lock = NSLock()
+    private var spent = RunSpent.none
+
+    func add(_ more: RunSpent) { lock.withLock { spent = spent.adding(more) } }
+    var total: RunSpent { lock.withLock { spent } }
 }

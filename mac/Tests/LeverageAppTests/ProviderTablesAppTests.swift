@@ -227,7 +227,8 @@ struct ProviderTablesAppTests {
             #expect(ProviderNames.name(provider) == provider.descriptor.displayName)
         }
         #expect(ProviderNames.logins.map(ProviderNames.tool) == ["Claude Code", "Codex", "Antigravity", "Grok Build"])
-        #expect(ProviderNames.tool(.openrouter) == "OpenRouter")
+        // A token runs on opencode (ADR 0024 item 5).
+        #expect(ProviderNames.tool(.openrouter) == "OpenCode")
         #expect(ProviderNames.tokens == [.claudeApi, .openaiApi, .geminiApi, .grokApi, .openrouter])
     }
 }

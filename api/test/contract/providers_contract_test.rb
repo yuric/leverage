@@ -253,9 +253,11 @@ class ProvidersContractTest < Minitest::Test
     end
   end
 
-  def test_only_grok_has_an_extra_search_folder
+  # opencode's installer puts it in ~/.opencode/bin (ADR 0024).
+  def test_only_grok_and_opencode_have_an_extra_search_folder
     folders = harnesses.transform_values { |harness| harness.dig("tool", "extra_search_folders") }
-    assert_equal({ "agy" => [], "claude_code" => [], "codex" => [], "grok" => [ ".grok/bin" ] }, folders)
+    assert_equal({ "agy" => [], "claude_code" => [], "codex" => [], "grok" => [ ".grok/bin" ],
+                   "opencode" => [ ".opencode/bin" ] }, folders)
   end
 
   def test_the_schemas_refuse_an_unknown_schema_version

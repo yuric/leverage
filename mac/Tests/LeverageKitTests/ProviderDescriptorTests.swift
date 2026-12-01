@@ -34,10 +34,10 @@ struct ProviderDescriptorTests {
     }
 
     // ADR 0024 item 5: every token provider names its OpenAI-compatible chat
-    // endpoint, on the host allow-list, and the rules that judge it. The
-    // runner's track adds the harness that accepts the family (opencode);
-    // until then no harness accepts one and no harness names a key.
-    @Test("every token provider speaks openai_chat at a chat base address on its own host")
+    // endpoint, on the host allow-list, and the rules that judge it.
+    // opencode alone accepts the family and names a key, which its commands
+    // can read (ADR 0024 items 1 and 9).
+    @Test("every token provider speaks openai_chat at a chat base address on its own host; opencode runs it")
     func tokenChatEndpoints() throws {
         for provider in Provider.allCases where provider.kind == .apiToken {
             let api = try #require(provider.descriptor.api)
@@ -47,9 +47,18 @@ struct ProviderDescriptorTests {
             #expect(api.httpOutcomes?.value.isEmpty == false, "\(provider)")
         }
         for harness in Harness.allCases.map(\.descriptor) {
-            #expect(harness.acceptedTokenWireFamilies.isEmpty, "\(harness.harness)")
-            #expect(harness.tool?.keyVariable == nil && harness.keyHiddenFromCommands == nil, "\(harness.harness)")
+            let runsTokens = harness.harness == .opencode
+            #expect(harness.acceptedTokenWireFamilies == (runsTokens ? [.openaiChat] : []), "\(harness.harness)")
+            #expect((harness.tool?.keyVariable != nil) == runsTokens, "\(harness.harness)")
+            #expect((harness.keyHiddenFromCommands != nil) == runsTokens, "\(harness.harness)")
         }
+        let opencode = Harness.opencode.descriptor
+        #expect(opencode.acceptedLogins.isEmpty)
+        #expect(opencode.runtime == .cliTool)
+        #expect(opencode.keyHiddenFromCommands == Evidenced(false, .unverified))
+        #expect(opencode.tool?.keyVariable == Evidenced("LEVERAGE_OPENCODE_API_KEY", .unverified))
+        #expect(opencode.tool?.status.value.arguments == nil)
+        #expect(opencode.tool?.accountFolderVariable.value == nil)
     }
 
     @Test("a login's ProviderCatalog entry is its harness tool")

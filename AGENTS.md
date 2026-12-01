@@ -43,7 +43,11 @@ server's operation. Needs you shows Token stopped working, with Verify
 and Remove. Confirmed local credential cleanup resumes when the
 helper starts. The Handoff tab supports reordering. Codex CLI 0.169.0 is
 the only registered login usage reader. The five API token readers have
-stand-in coverage. Each token provider's descriptor names its
+stand-in coverage. The runner drives opencode 2 for an API token, with
+the prompt on standard input, the key in opencode's environment only,
+spend priced from the model catalog and a per-run spend ceiling, tested
+against a stand-in opencode; no token runs work yet (FR-071), and no real
+opencode run has been made. Each token provider's descriptor names its
 OpenAI-compatible chat endpoint and the rules that judge its failed
 requests, and the model catalog holds a priced model snapshot for each
 ([ADR 0024](docs/adr/0024-tokens-through-opencode.md)); no token carries

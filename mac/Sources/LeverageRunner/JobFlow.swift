@@ -113,7 +113,8 @@ extension JobToolRun {
             supportFolder: context.supportFolder,
             interruption: context.interruption.withoutInPlaceRetries)
         var tokens = 0
-        for attempt in 1...attempts {
+        var spend = Decimal(0)
+        attempts: for attempt in 1...attempts {
             try Task.checkCancellation()
             guard let limit = CheckJob.timeLimit(runDueAt: claim.runDueAt, now: context.timing.now()),
                   limit >= CheckJob.minimumRunSeconds else {
@@ -128,15 +129,27 @@ extension JobToolRun {
                 context.log.warning("job \(job): \(reason)")
                 return .noResult
             }
-            switch try await run(framed, job: claim.jobID, timeLimit: limit, context: runContext) {
+            let ran = try await run(framed, job: claim.jobID, timeLimit: limit, context: runContext)
+            // A failed token run's spend goes in the result, fallback
+            // included (FR-077); a login's failed run adds nothing.
+            tokens += ran.failedSpent.tokens
+            spend += ran.failedSpent.spend
+            switch ran.result {
             case .answered(let answer):
                 tokens += answer.usage.tokens
+                spend += answer.spend
                 if let result = parse(answer.text, nonce) {
                     context.state.toolAnswered()
-                    return .result(JobResultRequest(result: result, tokens: tokens, spend: 0))
+                    return .result(JobResultRequest(result: result, tokens: tokens, spend: spend))
                 }
                 context.state.toolFailed()
                 context.log.warning("job \(job), run \(attempt): no result marker")
+            case .failed(.spendCeilingReached):
+                // Counted above, and not tried again: another run would
+                // spend past the ceiling (FR-077).
+                context.state.toolFailed()
+                context.log.warning("job \(job), run \(attempt): the run's spend reached its ceiling")
+                break attempts
             case .failed(let failure):
                 context.state.toolFailed()
                 context.log.warning("job \(job), run \(attempt): \(failure)")
@@ -146,7 +159,7 @@ extension JobToolRun {
         }
         try Task.checkCancellation()
         guard let fallback else { return .noResult }
-        return .result(JobResultRequest(result: fallback, tokens: tokens, spend: 0))
+        return .result(JobResultRequest(result: fallback, tokens: tokens, spend: spend))
     }
 }
 

@@ -117,13 +117,16 @@ struct ProviderTokenChannelTests {
 
     // MARK: The run's configuration
 
+    /// A login of Claude's, or with `kind` `api_token` a token of
+    /// OpenRouter's on a priced model, run by opencode 2.
     private func environment(_ folder: TemporaryFolder, kind: String?) throws -> [String: String] {
+        let token = kind == "api_token"
         var values = [
             "LEVERAGE_API_URL": "http://127.0.0.1:49152",
             "LEVERAGE_SEAT_TOKEN": "lvs_made_up_seat_token_for_tests_only",
             "LEVERAGE_SEAT_ROLE": "builder",
-            "LEVERAGE_PROVIDER": "claude",
-            "LEVERAGE_TOOL_PATH": "/opt/example/bin/claude",
+            "LEVERAGE_PROVIDER": token ? "openrouter" : "claude",
+            "LEVERAGE_TOOL_PATH": token ? "/opt/example/bin/opencode" : "/opt/example/bin/claude",
             "LEVERAGE_SUPPORT_DIR": try folder.folder("support").path,
             "LEVERAGE_WORK_ROOT": folder.path("work").path,
             "HOME": folder.url.path,
@@ -132,6 +135,10 @@ struct ProviderTokenChannelTests {
             "USER": "standin",
         ]
         values[EnvironmentKeys.credentialKind] = kind
+        if token {
+            values[EnvironmentKeys.model] = "anthropic/claude-sonnet-5.5"
+            values[EnvironmentKeys.toolVersion] = "2.0.0-standin"
+        }
         return values
     }
 
@@ -246,7 +253,7 @@ struct ProviderTokenChannelTests {
         let folder = try TemporaryFolder(prefix: "runner-token")
         let tools = try StandIns.copy(into: folder.url)
         var values = try environment(folder, kind: "api_token")
-        values[EnvironmentKeys.toolPath] = tools.tool("claude").path
+        values[EnvironmentKeys.toolPath] = tools.tool("opencode").path
         values[EnvironmentKeys.toolDir] = tools.bin.path
         // Nothing answers here, so the run only waits to be stopped.
         values[EnvironmentKeys.apiURL] = "http://127.0.0.1:9"
@@ -285,7 +292,7 @@ struct ProviderTokenChannelTests {
         let folder = try TemporaryFolder(prefix: "runner-token")
         let tools = try StandIns.copy(into: folder.url)
         var values = try environment(folder, kind: "api_token")
-        values[EnvironmentKeys.toolPath] = tools.tool("claude").path
+        values[EnvironmentKeys.toolPath] = tools.tool("opencode").path
         values[EnvironmentKeys.toolDir] = tools.bin.path
         let support = URL(fileURLWithPath: try #require(values[EnvironmentKeys.supportDir]))
 

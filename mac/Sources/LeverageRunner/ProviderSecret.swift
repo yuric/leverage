@@ -95,6 +95,33 @@ struct ProviderSecret: Sendable, Equatable, HidesToken {
     }
 }
 
+extension ProviderSecret {
+    /// Whether the token still works, for a run's sign-in probe after a
+    /// failure its reply did not settle (ADR 0024 item 13): the provider's
+    /// validity request through the runner's `ProviderHTTP` (FR-079), judged
+    /// by `TokenValidity`. A refused token is signed out; a reply that
+    /// settles nothing, or no reply, says nothing either way. Only the
+    /// verdict is logged.
+    func signInAnswer(
+        provider: Provider, timeLimit: Duration, environment: [String: String], log: Log
+    ) async -> SignInAnswer {
+        do {
+            let http = try RunnerHTTP.executor(environment: environment)
+            let reply = try await http.get(provider, token: revealed, timeout: timeLimit)
+            let verdict = TokenValidity.verdict(of: reply, provider: provider)
+            log.info("the token's validity request says \(verdict.rawValue)")
+            switch verdict {
+            case .works: return .signedIn
+            case .rejected: return .signedOut
+            case .noAnswer: return .couldNotTell
+            }
+        } catch {
+            log.info("the token's validity request was not answered")
+            return .couldNotTell
+        }
+    }
+}
+
 extension ToolSettings {
     /// The harness's key variable holding the run's API token, for the
     /// tool's own environment and nothing else (FR-069). Empty for a run

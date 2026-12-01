@@ -142,6 +142,8 @@ VERSIONS = {
     "codex": "codex-cli 0.0.1-standin",
     "agy": "0.0.1-standin",
     "grok": "grok 0.0.1 (standin) [stable]",
+    # The runner drives opencode 2 or later (ADR 0024 item 1).
+    "opencode": "2.0.0-standin",
 }
 SIGN_IN_SECONDS = 1.0
 MARK = ".standin-signed-in"
@@ -157,6 +159,10 @@ with open(os.path.join(ROOT, "providers.json"), encoding="utf-8") as _handle:
 ACCOUNT_VARIABLES = {tool: facts["account_variable"] for tool, facts in _TOOLS.items() if facts["account_variable"]}
 # The folder of replies/ each tool's files are in: the provider's id.
 PROVIDER_FOLDERS = {tool: facts["provider"] for tool, facts in _TOOLS.items()}
+# The variable that carries a token in a token harness's environment.
+KEY_VARIABLES = {tool: facts["key_variable"] for tool, facts in _TOOLS.items() if facts.get("key_variable")}
+# The made-up token form every test uses; a real token never reaches a stand-in.
+TOKEN_MARKER = re.compile(r"LVRG-TOKEN-[0-9a-fA-F]{12}(?![0-9a-fA-F])")
 
 
 # --- State beside the stand-in ------------------------------------------------
@@ -188,7 +194,13 @@ def record_json(name, value):
 
 
 def record_call(tool, argv):
-    record_json("calls.jsonl", {"tool": tool, "argv": argv, "cwd": os.getcwd(), "env": dict(os.environ)})
+    """Records a run. A key variable's value is never written: only whether
+    it held a token of the made-up form ("[token]") or something else."""
+    env = dict(os.environ)
+    for variable in set(KEY_VARIABLES.values()):
+        if variable in env:
+            env[variable] = "[token]" if TOKEN_MARKER.fullmatch(env[variable]) else "[not a token]"
+    record_json("calls.jsonl", {"tool": tool, "argv": argv, "cwd": os.getcwd(), "env": env})
 
 
 def scenario():
@@ -700,6 +712,121 @@ def grok(argv):
     return 2
 
 
+# --- opencode (ADR 0024) ------------------------------------------------------
+
+# One request's usage, in opencode's step_finish shape (spike, section 2).
+# `cost` is made up and large: the runner must never read it.
+OPENCODE_STEP_TOKENS = {"input": 2100, "output": 40, "reasoning": 0, "cache": {"read": 0, "write": 0}}
+OPENCODE_FINAL_TOKENS = {"input": 2300, "output": 12, "reasoning": 8, "cache": {"read": 2048, "write": 0}}
+OPENCODE_IGNORED_COST = 99.0
+OPENCODE_AGENTS = ("leverage-build", "leverage-readonly")
+OPENCODE_RETRY_SECONDS = 600
+
+
+def opencode_line(kind, **data):
+    print(json.dumps({"type": kind, "timestamp": int(time.time() * 1000), "sessionID": "ses_standin", **data}))
+    sys.stdout.flush()
+
+
+def opencode_step(message, tokens, reason, text=None):
+    opencode_line("step_start", part={"id": f"prt_{message}a", "messageID": message, "type": "step-start"})
+    if text is None:
+        opencode_line("tool_use", part={"partID": f"prt_{message}b", "messageID": message, "type": "tool",
+                                        "id": f"call_{message}", "tool": "read",
+                                        "state": {"status": "completed", "input": {}, "output": "",
+                                                  "title": "read", "metadata": {}}})
+    else:
+        opencode_line("text", part={"id": f"prt_{message}b", "messageID": message, "type": "text", "text": text})
+    opencode_line("step_finish", part={"id": f"prt_{message}c", "messageID": message, "type": "step-finish",
+                                       "reason": reason, "cost": OPENCODE_IGNORED_COST, "tokens": tokens})
+
+
+def opencode_refuse(message):
+    print(f"opencode stand-in: {message}", file=sys.stderr)
+    return 2
+
+
+def play_opencode_directive(directive):
+    """Plays an opencode reply file. With "as_retry": true, its error line is
+    played as a `retry` line, as opencode reports a reply it will retry, and
+    the stand-in then waits as opencode would, until it is stopped."""
+    if not directive.get("as_retry"):
+        return play_directive(directive)
+    with open(os.path.join(REPLIES, directive["reply"]), encoding="utf-8") as handle:
+        reply = json.load(handle)
+    error = json.loads(reply["stdout"].splitlines()[0])["error"]
+    opencode_line("retry", messageID="msg_retry", attempt=1,
+                  nextRetryAt=int(time.time() * 1000) + 2000, error=error)
+    time.sleep(OPENCODE_RETRY_SECONDS)
+    return 1
+
+
+def opencode(argv):
+    """`opencode run --standalone --format json --model leverage/<model>
+    --agent <agent>`, with the prompt on standard input. It refuses any
+    other form, a configuration that is not the runner's, or a key variable
+    that is missing or not of the made-up token form; it records only
+    whether the key was there (`record_call`). Scenario keys, each optional:
+
+      "opencode_tool_steps": 1        tool-call steps before the answer
+      "opencode_step_tokens": {...}   each tool-call step's tokens
+      "opencode_step_seconds": 0      a pause after each tool-call step
+      "opencode_error_status": 500    after the tool-call steps, an error
+                                      line with this status, and exit 1
+    """
+    if argv == ["--version"]:
+        print(VERSIONS["opencode"])
+        return 0
+    if argv[:1] != ["run"]:
+        return opencode_refuse(f"unknown arguments {argv}")
+    if "--standalone" not in argv:
+        return opencode_refuse("run without --standalone would use the owner's own service")
+    if option(argv, "--format") != "json":
+        return opencode_refuse("run without --format json")
+    agent = option(argv, "--agent")
+    if agent not in OPENCODE_AGENTS:
+        return opencode_refuse(f"unknown agent {agent}")
+    model = option(argv, "--model") or ""
+    if not model.startswith("leverage/") or "--auto" in argv:
+        return opencode_refuse("the model is not the runner's provider, or --auto was passed")
+    try:
+        config = json.loads(os.environ.get("OPENCODE_CONFIG_CONTENT") or "")
+    except ValueError:
+        return opencode_refuse("OPENCODE_CONFIG_CONTENT is not JSON")
+    variable = KEY_VARIABLES["opencode"]
+    if TOKEN_MARKER.search(json.dumps(config)) or (config.get("providers", {}).get("leverage", {}).get("env")
+                                                  != [variable]) or agent not in config.get("agents", {}):
+        return opencode_refuse("the configuration is not the runner's")
+    prompt = sys.stdin.read()
+    if not prompt:
+        print(json.dumps({"type": "error", "error": {"type": "unknown", "message": "You must provide a message"}}))
+        return 1
+    key = os.environ.get(variable) or ""
+    if not TOKEN_MARKER.fullmatch(key):
+        # As a provider refuses a request with no key.
+        opencode_line("error", error={"type": "provider.auth", "status": 401,
+                                      "message": "Provider request failed with HTTP 401",
+                                      "response": {"body": json.dumps({"error": {"code": 401,
+                                                   "message": f"Stand-in: no token in {variable}."}})}})
+        return 1
+    directive = directive_for("opencode", prompt)
+    if directive:
+        return play_opencode_directive(directive)
+    plan = scenario()
+    for step in range(int(plan.get("opencode_tool_steps", 1))):
+        opencode_step(f"msg_{step}", plan.get("opencode_step_tokens") or OPENCODE_STEP_TOKENS, "tool-calls")
+        time.sleep(float(plan.get("opencode_step_seconds", 0)))
+    if plan.get("opencode_error_status"):
+        status = int(plan["opencode_error_status"])
+        opencode_line("error", error={"type": "provider.internal", "status": status,
+                                      "message": f"Provider request failed with HTTP {status}",
+                                      "response": {"body": json.dumps({"error": {"code": status}})}})
+        return 1
+    text = answer(prompt, os.getcwd())
+    opencode_step("msg_final", OPENCODE_FINAL_TOKENS, "stop", text=text)
+    return 0
+
+
 # --- Usage reads (RD-8) -------------------------------------------------------
 
 # The separate usage list matches tool and account, like run directives but
@@ -770,12 +897,12 @@ def runner(argv):
     return 0
 
 
-TOOLS = {"claude": claude, "codex": codex, "agy": agy, "grok": grok, "runner": runner}
+TOOLS = {"claude": claude, "codex": codex, "agy": agy, "grok": grok, "opencode": opencode, "runner": runner}
 
 
 def main():
     if len(sys.argv) < 2 or sys.argv[1] not in TOOLS:
-        print("usage: provider_tool.py claude|codex|agy|grok|runner [arguments]", file=sys.stderr)
+        print("usage: provider_tool.py claude|codex|agy|grok|opencode|runner [arguments]", file=sys.stderr)
         return 2
     tool, argv = sys.argv[1], sys.argv[2:]
     if tool != "runner":

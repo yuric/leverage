@@ -17,10 +17,18 @@ struct ProviderTablesTests {
         #expect(tables.harnesses.map(\.harness) == Harness.allCases)
     }
 
-    @Test("each login runs on the harness that accepts it; a token on none")
+    @Test("each login runs on the harness that accepts it; a token on opencode, whose commands can read its key")
     func harnesses() {
         #expect(logins.map { tables.harness(for: $0)?.harness } == [.claudeCode, .codex, .agy, .grok])
-        for provider in tokens { #expect(tables.harness(for: provider) == nil, "\(provider)") }
+        for provider in tokens {
+            let harness = tables.harness(for: provider)
+            #expect(harness?.harness == .opencode, "\(provider)")
+            #expect(harness?.acceptedTokenWireFamilies == [.openaiChat], "\(provider)")
+            #expect(harness?.tool?.keyVariable?.value == "LEVERAGE_OPENCODE_API_KEY", "\(provider)")
+            #expect(harness?.keyHiddenFromCommands?.value == false, "\(provider)")
+            // FR-071: no token runs work until its own switch-on pull request.
+            #expect(!tables.runsWork(provider), "\(provider)")
+        }
     }
 
     // The runner and the helper ask this one question (ADR 0022): a provider
@@ -163,11 +171,17 @@ extension ProviderTables {
         }, harnesses: base.harnesses)
     }
 
+    /// The generated tables without the harnesses that run tokens (opencode),
+    /// so that a made-up one is the only harness a token could run on.
+    static let withoutTokenHarnesses = ProviderTables(
+        providers: ProviderTables.generated.providers,
+        harnesses: ProviderTables.generated.harnesses.filter(\.acceptedTokenWireFamilies.isEmpty))
+
     /// `base` with one more harness: a made-up command-line harness, under
     /// `harness`'s name and tool, that accepts no login and runs tokens of
     /// `families` with its key in a made-up variable, which its commands can read.
     static func madeUp(
-        tokenHarness harness: Harness, families: [WireFamily], base: ProviderTables = .generated
+        tokenHarness harness: Harness, families: [WireFamily], base: ProviderTables = .withoutTokenHarnesses
     ) -> ProviderTables {
         let model = harness.descriptor
         let tool = model.tool.map { tool in

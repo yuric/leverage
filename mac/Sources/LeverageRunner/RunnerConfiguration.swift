@@ -34,6 +34,21 @@ enum RunnerConfigurationError: Error, Equatable, CustomStringConvertible {
     /// A run on an API token got no usable token on its standard input
     /// (FR-069). The reason never holds a byte of what was read.
     case providerToken(ProviderSecret.ReadFailure)
+    /// The credential kind is not the provider's kind: a token for a login
+    /// provider, or a login for a token provider.
+    case credentialKindNotProviders(provider: Provider, kind: CredentialKind)
+    /// A run on an API token with no model: a token carries one (FR-082).
+    case noTokenModel(Provider)
+    /// A run on an API token whose model has no catalog price, so its spend
+    /// cannot be computed (FR-077, ADR 0024 item 15).
+    case unpricedModel(provider: Provider, model: String)
+    /// A run on an API token whose model does not support tools, which is
+    /// never a seat's model (ADR 0024 item 14).
+    case modelWithoutTools(provider: Provider, model: String)
+    /// `LEVERAGE_RUN_SPEND_CEILING` is not a decimal amount above 0.
+    case invalidSpendCeiling(String)
+    /// The harness's translation does not drive the tool the helper found.
+    case toolVersionRefused(String)
 
     var description: String {
         switch self {
@@ -55,6 +70,17 @@ enum RunnerConfigurationError: Error, Equatable, CustomStringConvertible {
         case .unsupportedCredentialKind(let kind):
             "\(EnvironmentKeys.credentialKind) is not a credential kind this runner takes: \(kind)"
         case .providerToken(let failure): failure.description
+        case .credentialKindNotProviders(let provider, let kind):
+            "\(provider.rawValue) has no credential of kind \(kind.rawValue)"
+        case .noTokenModel(let provider):
+            "a run on a \(provider.rawValue) API token needs its model (\(EnvironmentKeys.model))"
+        case .unpricedModel(let provider, let model):
+            "\(model) has no price in the model catalog for \(provider.rawValue), so a run's spend cannot be computed"
+        case .modelWithoutTools(let provider, let model):
+            "\(model) of \(provider.rawValue) does not support tools, which a run needs"
+        case .invalidSpendCeiling(let value):
+            "\(EnvironmentKeys.runSpendCeiling) is not an amount above 0: \(value)"
+        case .toolVersionRefused(let reason): reason
         }
     }
 }
@@ -114,9 +140,19 @@ struct RunConfiguration: Sendable, Equatable {
     /// folder with `RunFolders.create` and removes it when the run ends
     /// (ADR 0024 item 4).
     let runFolder: URL?
+    /// The catalog prices of a run on an API token's model; nil for a login,
+    /// whose spend is 0 (FR-077, ADR 0024 item 15).
+    let pricing: RunPricing?
+    /// The per-run spend ceiling of a run on an API token, from
+    /// `LEVERAGE_RUN_SPEND_CEILING`; nil when none is set, and then no run
+    /// is stopped for its spend (ADR 0024 item 16).
+    let spendCeiling: Decimal?
 
     /// `readProviderToken` is called once, and only for a run on an API
-    /// token, after everything else is read.
+    /// token, after everything else is read. A run on a token is refused
+    /// before any tool starts when its model has no catalog price or does
+    /// not support tools, and any run when the harness's translation does
+    /// not drive the tool version the helper found.
     init(
         environment: [String: String], defaultTimeout: Int = RunConfiguration.defaultTimeoutSeconds,
         readProviderToken: () throws -> ProviderSecret = { try ProviderSecret.readLine(from: STDIN_FILENO) }
@@ -134,9 +170,16 @@ struct RunConfiguration: Sendable, Equatable {
         else {
             throw RunnerConfigurationError.unsupportedProvider(providerName)
         }
+        guard provider.kind == credentialKind else {
+            throw RunnerConfigurationError.credentialKindNotProviders(provider: provider, kind: credentialKind)
+        }
         let runtime = try RuntimeSettings(
             runtime: harness.descriptor.runtime, harness: harness, provider: provider, environment: environment,
             credentialKind: credentialKind)
+        if let reason = HarnessTranslations.translation(for: harness, provider: provider)
+            .refusal(toolVersion: value(EnvironmentKeys.toolVersion)) {
+            throw RunnerConfigurationError.toolVersionRefused(reason)
+        }
 
         var timeout = defaultTimeout
         if let text = value(EnvironmentKeys.toolTimeoutSeconds) {
@@ -144,10 +187,20 @@ struct RunConfiguration: Sendable, Equatable {
             timeout = seconds
         }
 
+        let model = value(EnvironmentKeys.model)
+        switch credentialKind {
+        case .login:
+            pricing = nil
+            spendCeiling = nil
+        case .apiToken:
+            pricing = try Self.pricing(provider: provider, model: model)
+            spendCeiling = try value(EnvironmentKeys.runSpendCeiling).map(Self.spendCeiling(_:))
+        }
+
         let home = environment[EnvironmentKeys.home] ?? NSHomeDirectory()
         self.provider = provider
         self.harness = harness
-        model = value(EnvironmentKeys.model)
+        self.model = model
         effort = value(EnvironmentKeys.effort)
         timeoutSeconds = timeout
         supportFolder = value(EnvironmentKeys.supportDir) ?? "\(home)/Library/Application Support/leverage"
@@ -166,6 +219,29 @@ struct RunConfiguration: Sendable, Equatable {
         }
         self.runtime = runtime.completed(
             parentEnvironment: parentEnvironment, supportFolder: supportFolder, providerToken: providerToken)
+    }
+
+    /// The prices of a token run on `model`: its provider's catalog entry,
+    /// which must exist and support tools (FR-077, ADR 0024 items 14, 15).
+    static func pricing(provider: Provider, model: String?) throws -> RunPricing {
+        guard let model else { throw RunnerConfigurationError.noTokenModel(provider) }
+        guard let entry = ModelCatalog.tokenEntry(for: provider)?.model(model) else {
+            throw RunnerConfigurationError.unpricedModel(provider: provider, model: model)
+        }
+        guard entry.supportsTools else {
+            throw RunnerConfigurationError.modelWithoutTools(provider: provider, model: model)
+        }
+        return RunPricing(price: entry.price)
+    }
+
+    /// The contract's decimal string (`run_spend_ceiling`: up to eight whole
+    /// digits and six decimals), above 0.
+    static func spendCeiling(_ text: String) throws -> Decimal {
+        let pattern = #"^(0|[1-9][0-9]{0,7})(\.[0-9]{1,6})?$"#
+        guard text.range(of: pattern, options: .regularExpression) != nil,
+              let amount = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")), amount > 0
+        else { throw RunnerConfigurationError.invalidSpendCeiling(text) }
+        return amount
     }
 
     /// The run's credential kind: `login` when the variable is absent.

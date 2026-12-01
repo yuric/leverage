@@ -4,7 +4,7 @@ import LeverageKit
 /// A reviewer's work on one review: claim it, acknowledge its briefing,
 /// drive the tool once, read-only, in the work folder, and give the
 /// verdict: passed, or failed naming the builder criteria the tool failed,
-/// with the tool's tokens and spend 0 for a login (CL-6, CL-11). A pass that
+/// with the tool's tokens and spend (0 for a login, CL-6, CL-11). A pass that
 /// answers `pending` (a model check at "when the review has passed",
 /// milestone 4) is waited on by its key, with the heartbeat running; once it
 /// is decided, a pass or a failed review alike, the flow ends.
@@ -141,7 +141,7 @@ struct ReviewerFlow: Sendable {
             : "Criterion \(failed.map { String($0.number) }.joined(separator: ", ")) does not hold.")
         let verdict = GiveVerdictRequest(
             verdict: failed.isEmpty ? .passed : .failed, failedCriteria: failed.map(\.criterion.id), notes: notes,
-            tokens: answer.usage.tokens, spend: 0)
+            tokens: answer.usage.tokens, spend: answer.spend)
         if let step = try await check(context.command("give_verdict", {
             try await api.giveVerdict(reviewID: reviewID, verdict, key: $0)
         }), reviewID) { return step }

@@ -100,7 +100,9 @@ struct RunnerConfigurationTests {
     func roleAndProvider() {
         #expect(refusal { $0["LEVERAGE_SEAT_ROLE"] = nil } == .missing("LEVERAGE_SEAT_ROLE"))
         #expect(refusal { $0["LEVERAGE_SEAT_ROLE"] = "auditor" } == .unsupportedRole("auditor"))
-        #expect(refusal { $0["LEVERAGE_PROVIDER"] = "claude_api" } == .unsupportedProvider("claude_api"))
+        #expect(refusal { $0["LEVERAGE_PROVIDER"] = "claude_api" }
+            == .credentialKindNotProviders(provider: .claudeApi, kind: .login))
+        #expect(refusal { $0["LEVERAGE_PROVIDER"] = "made_up" } == .unsupportedProvider("made_up"))
         #expect(refusal { $0["LEVERAGE_PROVIDER"] = nil } == .missing("LEVERAGE_PROVIDER"))
     }
 

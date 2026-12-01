@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "harness": "opencode",
+  "display_name": "OpenCode",
+  "runtime": "cli_tool",
+  "accepts": {
+    "logins": [],
+    "api_token_wire_families": [
+      "openai_chat"
+    ]
+  },
+  "can_review": true,
+  "can_act": true,
+  "can_run_commands": true,
+  "key_hidden_from_commands": false,
+  "tool": {
+    "name": "opencode",
+    "version_arguments": [
+      "--version"
+    ],
+    "account_folder_variable": null,
+    "key_variable": "LEVERAGE_OPENCODE_API_KEY",
+    "status": {
+      "arguments": null,
+      "reading": "test_prompt"
+    },
+    "sign_in": {
+      "arguments": null,
+      "opens_browser_itself": "no",
+      "reads_from_terminal": "no"
+    },
+    "installer": {
+      "kind": "script",
+      "shell": "/bin/bash",
+      "url": "https://opencode.ai/v2/install",
+      "allowed_hosts": [
+        "opencode.ai",
+        "registry.npmjs.org"
+      ]
+    },
+    "environment": [
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_CACHE_HOME",
+      "XDG_STATE_HOME",
+      "OPENCODE_CONFIG_CONTENT",
+      "OPENCODE_DB",
+      "OPENCODE_DISABLE_PROJECT_CONFIG",
+      "OPENCODE_DISABLE_CLAUDE_CODE",
+      "OPENCODE_DISABLE_MODELS_FETCH",
+      "OPENCODE_DISABLE_AUTOUPDATE"
+    ],
+    "extra_search_folders": [
+      ".opencode/bin"
+    ]
+  },
+  "sources": {
+    "display_name": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/services/site/src/docs/content/index.mdx#L6",
+      "evidence": "documented"
+    },
+    "runtime": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/packages/cli/src/commands/commands.ts#L419-L469",
+      "evidence": "unverified",
+      "note": "A command-line tool; `opencode run --standalone --format json` is its headless command (opencode spike, section 1). Read in source at release 2.4.3's line, not run."
+    },
+    "accepts.logins": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/services/site/src/docs/content/providers.mdx#L80-L117",
+      "evidence": "documented",
+      "note": "opencode has no login of its own that Leverage uses; it runs on a provider's key."
+    },
+    "accepts.api_token_wire_families": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/services/site/src/docs/content/providers.mdx#L229-L262",
+      "evidence": "documented",
+      "note": "Its openai-compatible package speaks OpenAI Chat (ADR 0024 item 1). Every token provider keeps runs_work false until its own switch-on pull request (FR-071)."
+    },
+    "can_review": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/packages/cli/src/run/noninteractive.ts#L97-L112",
+      "evidence": "unverified",
+      "note": "The leverage-readonly agent denies every action but read, glob, grep and list, and a headless run rejects every ask (opencode spike, section 6). No reviewer run captured."
+    },
+    "can_act": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/packages/schema/src/agent.ts#L47-L61",
+      "evidence": "unverified",
+      "note": "The leverage-build agent keeps the default permissions, which allow every action. No outward action run captured."
+    },
+    "can_run_commands": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/packages/core/src/tool/plugin/shell.ts#L495-L500",
+      "evidence": "unverified",
+      "note": "Its shell tool runs commands for the leverage-build agent. Read in source, not run."
+    },
+    "key_hidden_from_commands": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/packages/core/src/shell.ts#L820-L831",
+      "evidence": "unverified",
+      "note": "A shell command's environment is the server's whole process environment, the key variable included, and the shell tool filters nothing (shell.ts L950-L958, tool/plugin/shell.ts L495-L500; opencode spike, section 7). A read-only run has no shell tool. Read in source, not run."
+    },
+    "tool.name": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/packages/cli/package.json#L7-L10",
+      "evidence": "unverified"
+    },
+    "tool.version_arguments": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/packages/cli/src/index.ts#L143",
+      "evidence": "unverified",
+      "note": "effect/cli prints the version; its exact form is not known. The runner refuses a version below 2 (ADR 0024 item 1)."
+    },
+    "tool.account_folder_variable": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/packages/util/src/global-roots.ts#L4-L19",
+      "evidence": "unverified",
+      "note": "No account folder: a token run keeps its state in the run's own folder through the XDG variables in tool.environment."
+    },
+    "tool.key_variable": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/packages/core/src/config/plugin/provider.ts#L38-L43",
+      "evidence": "unverified",
+      "note": "Leverage's own name, listed in providers.leverage.env of OPENCODE_CONFIG_CONTENT and read from the server's environment (integration.ts L716-L719)."
+    },
+    "tool.status": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/packages/cli/src/commands/handlers/auth/list.ts#L19-L50",
+      "evidence": "unverified",
+      "note": "No sign-in for a key: auth list shows only that the variable is set. A run's sign-in probe asks the token's validity request instead."
+    },
+    "tool.sign_in": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/services/site/src/docs/content/cli/commands.mdx#L16-L33",
+      "evidence": "documented",
+      "note": "A key from the environment needs no sign-in."
+    },
+    "tool.installer": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/install#L24-L25",
+      "evidence": "unverified",
+      "note": "The repository's script fetches from opencode.ai and registry.npmjs.org (L179-L212) and installs to ~/.opencode/bin (L69). That the URL serves this file is not checked."
+    },
+    "tool.environment": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/packages/cli/src/server-process.ts#L114-L140",
+      "evidence": "unverified",
+      "note": "Each holds no secret; the runner sets every one for each run (ADR 0024 items 3 and 4; opencode spike, section 5)."
+    },
+    "tool.extra_search_folders": {
+      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/install#L69",
+      "evidence": "unverified"
+    }
+  }
+}

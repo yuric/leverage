@@ -262,11 +262,12 @@ struct LauncherTests {
     }
 
     // ADR 0022: the launcher branches on the harness's runtime before it
-    // locates anything. Only a command-line tool is run today.
-    @Test("every login runs on a command-line harness; an API token runs on none")
+    // locates anything. Only a command-line tool is run today; an API token
+    // runs on opencode's (ADR 0024 item 1).
+    @Test("every login and every API token runs on a command-line harness")
     func runtimeOfEachProvider() {
         for provider in Provider.allCases {
-            #expect(Launcher.harnessRuntime(for: provider) == (provider.kind == .login ? .cliTool : nil), "\(provider)")
+            #expect(Launcher.harnessRuntime(for: provider) == .cliTool, "\(provider)")
         }
     }
 

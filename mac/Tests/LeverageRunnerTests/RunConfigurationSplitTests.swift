@@ -112,15 +112,14 @@ struct RunConfigurationSplitTests {
         }
     }
 
-    @Test("an API token has no harness, and is refused as before", arguments: Provider.allCases.filter {
-        $0.kind != .login
-    })
+    @Test("an API token runs on opencode, and a run that does not say it is on a token is refused",
+          arguments: Provider.allCases.filter { $0.kind != .login })
     func tokenRefused(provider: Provider) throws {
-        #expect(ProviderTables.generated.harness(for: provider) == nil)
+        #expect(ProviderTables.generated.harness(for: provider)?.harness == .opencode)
         let setup = try DriverTests.Setup()
         var values = setup.environment(DriverTests.cases[0])
         values["LEVERAGE_PROVIDER"] = provider.rawValue
-        #expect(throws: RunnerConfigurationError.unsupportedProvider(provider.rawValue)) {
+        #expect(throws: RunnerConfigurationError.credentialKindNotProviders(provider: provider, kind: .login)) {
             try RunConfiguration(environment: values)
         }
     }
