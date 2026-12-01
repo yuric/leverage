@@ -53,7 +53,7 @@ public enum StandIns {
 /// One copy of the stand-ins, in a test's own temporary folder.
 public struct StandInTools: Sendable {
     static let scripts = [
-        "stand_in_runner.sh", "installer.sh", "big_output.sh", "sleeping_grandchild.sh",
+        "stand_in_runner.sh", "installer.sh", "big_output.sh", "sleeping_grandchild.sh", "token_runner.sh",
     ]
 
     public let root: URL
@@ -69,6 +69,9 @@ public struct StandInTools: Sendable {
     public func file(_ name: String) -> URL { root.appendingPathComponent(name) }
 
     public var runner: URL { file("stand_in_runner.sh") }
+    /// The token channel's stand-in runner, which records the sizes of its
+    /// standard input and exits (`token_runner.sh`).
+    public var tokenRunner: URL { file("token_runner.sh") }
     public var installer: URL { file("installer.sh") }
     public var archive: URL { file("standin-tool.tar.gz") }
     /// The copy's reply files, which the stand-ins play.
@@ -124,6 +127,19 @@ public struct StandInTools: Sendable {
         return try String(contentsOf: log, encoding: .utf8)
             .split(separator: "\n")
             .map { try JSONDecoder().decode(StandInCall.self, from: Data($0.utf8)) }
+    }
+
+    /// What each start of the token channel's stand-in runner recorded.
+    public func tokenRunnerStarts() throws -> [StandInTokenRunnerStart] {
+        let folder = state.appendingPathComponent("token-runner", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            .filter { $0.hasSuffix(".json") }
+            .map { name in
+                try JSONDecoder().decode(
+                    StandInTokenRunnerStart.self, from: Data(contentsOf: folder.appendingPathComponent(name)))
+            }
+            .sorted { $0.pid < $1.pid }
     }
 
     /// What each start of the stand-in runner recorded, by process id.
@@ -295,6 +311,27 @@ public struct StandInCall: Decodable, Sendable {
 }
 
 /// One start of the stand-in runner.
+/// What `token_runner.sh` saw of its standard input: sizes, never bytes.
+public struct StandInTokenRunnerStart: Decodable, Sendable {
+    public let pid: Int32
+    public let stdinIsDevNull: Bool
+    public let inputBytes: Int
+    public let inputLines: Int
+    public let endsWithNewline: Bool
+    public let holdsMarker: Bool
+    public let argv: [String]
+    public let env: [String: String]
+
+    enum CodingKeys: String, CodingKey {
+        case pid, argv, env
+        case stdinIsDevNull = "stdin_is_dev_null"
+        case inputBytes = "input_bytes"
+        case inputLines = "input_lines"
+        case endsWithNewline = "ends_with_newline"
+        case holdsMarker = "holds_marker"
+    }
+}
+
 public struct StandInRunnerStart: Decodable, Sendable {
     public let argv: [String]
     public let env: [String: String]

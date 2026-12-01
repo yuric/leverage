@@ -33,7 +33,7 @@ final class HelperRuntime: Sendable {
         self.settings = settings
         self.timings = timings
         self.log = log
-        launcher = Launcher(api: api, settings: settings, timings: timings, log: log)
+        launcher = Launcher(api: api, settings: settings, timings: timings, log: log, vault: vault)
         let prober = prober ?? RunnerProbe(timings: timings)
         cleanup = CredentialCleanup(
             folders: AccountFolders(supportFolder: settings.supportFolder), pending: pending, vault: vault,
@@ -94,8 +94,11 @@ final class HelperRuntime: Sendable {
     }
 
     /// Runs the request loop until `401` or `shutdown()`, and answers the
-    /// helper's exit code.
+    /// helper's exit code. First it removes what runs on an API token left
+    /// under `<support folder>/runs/`: no run of this helper has started yet
+    /// (FR-069, ADR 0024 item 4).
     func run() async -> Int32 {
+        removeLeftoverRunFolders()
         let loop = RequestLoop(
             api: api, timings: timings, log: log, running: cleanup.requests,
             onUnaccepted: { [self] request, result in await resultNotAccepted(request, result) }
@@ -111,6 +114,15 @@ final class HelperRuntime: Sendable {
         let end = await task.value
         if end == .unauthorized { await launcher.stopAll() }
         return HelperExitCode.code(for: end)
+    }
+
+    func removeLeftoverRunFolders() {
+        do {
+            let removed = try RunFolders.removeAll(supportFolder: settings.supportFolder.path)
+            if removed > 0 { log.info("removed \(removed) leftover run folder(s)") }
+        } catch {
+            log.warning("leftover run folders were not all removed: \(error)")
+        }
     }
 
     /// Ends the loop and every request in it, and stops every run; each

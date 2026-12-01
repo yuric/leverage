@@ -57,6 +57,47 @@ struct SubprocessTests {
         #expect(result.endedBy == nil)
     }
 
+    @Test("bytes given at the start are the child's whole standard input, then end of file")
+    func inputOnceThenClosed() async throws {
+        let bytes = Data("LVRG-TOKEN-0a1b2c3d4e5f\n".utf8)
+        let child = try await Subprocess.start(
+            .init(executable: "/usr/bin/wc", arguments: ["-c"], environment: [:],
+                  timeLimit: Patience.scaled(.seconds(30))),
+            input: bytes)
+        defer { child.stop() }
+
+        // wc ends only at end of file, so its count proves the close.
+        let result = await child.wait()
+        #expect(result.succeeded)
+        #expect(String(decoding: result.standardOutput, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "\(bytes.count)")
+    }
+
+    @Test("bytes larger than a socket's buffer still all reach a child that reads them")
+    func inputLargerThanBuffer() async throws {
+        let bytes = Data(repeating: 0x41, count: 1 << 20)
+        let child = try await Subprocess.start(
+            .init(executable: "/usr/bin/wc", arguments: ["-c"], environment: [:],
+                  timeLimit: Patience.scaled(.seconds(30))),
+            input: bytes)
+        defer { child.stop() }
+
+        let result = await child.wait()
+        #expect(result.succeeded)
+        #expect(String(decoding: result.standardOutput, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "\(bytes.count)")
+    }
+
+    @Test("a write to a child that never reads its input fails and stops the child")
+    func inputRefusedStopsChild() async throws {
+        await #expect(throws: (any Error).self) {
+            _ = try await Subprocess.start(
+                .init(executable: "/bin/sh", arguments: ["-c", "exec 0<&-; exit 0"], environment: [:],
+                      timeLimit: Patience.scaled(.seconds(30))),
+                input: Data(repeating: 0x41, count: 4 << 20))
+        }
+    }
+
     @Test("a session exchanges one line at a time until its input is closed")
     func sessionExchangesLines() async throws {
         let child = try Subprocess.startSession(.init(

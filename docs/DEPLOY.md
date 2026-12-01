@@ -390,6 +390,7 @@ folder under your home folder, are not refused.
 | Tools Leverage unpacked | `<support folder>/tools/<provider>/` |
 | Where a provider's tool is looked for, and its `PATH` | `<support folder>/tools/<provider>/`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, then for Grok Build alone `~/.grok/bin`; the helper's own `PATH` is searched last but is not passed on. Only `LEVERAGE_TOOL_DIR` when it is set |
 | A task's folder when the task names none | `<support folder>/work/<task id>/` |
+| A run on an API token's own folder (FR-069) | `<support folder>/runs/<run id>/`, mode 0700, holding no secret; the runner removes it when the run ends and the helper empties `runs/` when it starts |
 | Logs | `<support folder>/logs/app.log` (the app: why the server or its services did not start), `logs/helper.log` (the helper) and `logs/seat-<id>.log` (each run); `docker compose -p leverage-app logs api sweep` for the server |
 | The owner's session | The login Keychain, service `leverage`, account `owner-session` |
 | What the API answered | Nowhere on the Mac: the app, the helper, the runner and the MCP server call the API with no URL cache and no cookies |

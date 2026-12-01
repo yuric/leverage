@@ -897,7 +897,9 @@ and `USER` for Claude.
   folder 0700, files 0600), `accounts/<credential id>/` (a Claude or Codex
   login's own settings folder, made new by Add and removed after a failed
   Add or confirmed Remove), `tools/<provider>/` (a tool Leverage unpacked),
-  `work/<task id>/` (a task's folder when it names none), `logs/`
+  `work/<task id>/` (a task's folder when it names none), `runs/<run
+  id>/` (a run on an API token's own folder, mode 0700, holding no secret,
+  removed when the run ends and emptied at the helper's start), `logs/`
   (`app.log`, `helper.log` and one `seat-<id>.log` per run), `backups/` (the daily
   dumps, folder 0700), `inbox-cursor` (mode 0600: one number, the `seq` of
   the last Needs you item the app announced, so that each is announced
@@ -1267,6 +1269,22 @@ the server. Security review starts here; see [SECURITY.md](../SECURITY.md).
   The loopback test override is refused by a bundled program, the
   helper or the runner, and accepts only a marked made-up token. The app's helper environment omits the
   override. [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md)
+- **A token's way to a run** (FR-069). For a `start_seat` whose
+  `credential_kind` is `api_token`, the launcher reads the token from the
+  vault before it asks for the seat token; a token that is missing, cannot
+  be read or was saved for another provider fails the start as a sign-in
+  does. It sets `LEVERAGE_CREDENTIAL_KIND=api_token` and writes the token
+  once, as one line, to the runner's standard input, which it then closes
+  (`Subprocess.start(_:input:)`); a login's runner reads `/dev/null`. The
+  runner reads that line only for `api_token`, at most 8 KiB within
+  5 seconds, and holds it as a `ProviderSecret`, which prints a mask and is
+  not Codable. A token run needs no account folder. The tool's environment
+  never holds the token: `ToolSettings.keyEnvironment(variable:)` gives it
+  to a harness whose descriptor names a key variable, and no harness does
+  yet. A token run also has `runs/<run id>/` in the support folder, mode
+  0700, which the runner removes when the run ends, a stop signal
+  included, and the helper empties `runs/` when it starts, never following
+  a link. [ADR 0024](adr/0024-tokens-through-opencode.md)
 - **Usage and account facts.** Readers treat replies as bounded, untrusted
   input and keep no raw reply. The Codex session checks the account home
   during initialization. Its request methods are `initialize`,

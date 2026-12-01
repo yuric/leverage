@@ -20,6 +20,12 @@ import Glibc
 /// first, which ends the old run's, then the old run is stopped as any run
 /// is, then the new one starts; the old run's end is not reported (HD-10).
 ///
+/// A run on an API token (the request's `credential_kind` is `api_token`)
+/// gets no account folder. The helper reads the token from the token vault
+/// and writes it once, as one line, to the runner's standard input, which
+/// it then closes; the environment says only `LEVERAGE_CREDENTIAL_KIND`
+/// (FR-069, ADR 0024 item 8). A login's runner reads /dev/null.
+///
 /// When a run ends by a stop or by itself, `report_run_stopped` says so;
 /// when it ends with code 5 and its report line, the account stopped and
 /// `InterruptionReporter` sends `report_limit` or `report_signed_out`
@@ -30,6 +36,8 @@ final class Launcher: Sendable {
     let timings: HelperTimings
     let log: Log
     let registry = RunRegistry()
+    /// Where an API token's value is read at a start, and nowhere else.
+    private let vault: any TokenVault
     private let now: @Sendable () -> Date
     /// The runtime of the harness that runs a provider's credential, or nil
     /// when no harness runs it (ADR 0022).
@@ -37,6 +45,7 @@ final class Launcher: Sendable {
 
     init(
         api: any HelperAPI, settings: HelperSettings, timings: HelperTimings, log: Log,
+        vault: any TokenVault = MemoryTokenVault(),
         now: @escaping @Sendable () -> Date = { Date() },
         runtime: @escaping @Sendable (Provider) -> HarnessRuntime? = Launcher.harnessRuntime(for:)
     ) {
@@ -44,6 +53,7 @@ final class Launcher: Sendable {
         self.settings = settings
         self.timings = timings
         self.log = log
+        self.vault = vault
         self.now = now
         self.runtime = runtime
     }
@@ -68,9 +78,12 @@ final class Launcher: Sendable {
         guard let seat = request.seatID, let credential = request.credentialID,
               request.params.role != nil, let provider = request.params.provider
         else {
-            log.error("start_seat request \(request.id.contractString) lacks its seat, login or role")
+            log.error("start_seat request \(request.id.contractString) lacks its seat, credential or role")
             return failed()
         }
+        // The request says which kind of credential it is; the helper never
+        // infers a token run (ADR 0024 item 6). None is a login, as before.
+        let kind = request.params.credentialKind ?? .login
         // The harness's runtime decides what is located, before anything is
         // (ADR 0022). Only a command-line tool is run today.
         switch runtime(provider) {
@@ -82,25 +95,37 @@ final class Launcher: Sendable {
                     + "which this helper cannot start yet")
             return failed()
         case nil:
-            log.error("start_seat request \(request.id.contractString) lacks its seat, login or role")
+            log.error(
+                "start_seat request \(request.id.contractString): no harness runs \(provider.rawValue)'s "
+                    + "\(kind.rawValue) yet")
             return failed()
         }
         guard let entry = ProviderCatalog.entry(for: provider.rawValue) else {
-            log.error("start_seat request \(request.id.contractString) lacks its seat, login or role")
+            log.error(
+                "start_seat request \(request.id.contractString): \(provider.rawValue) has no tool to run")
             return failed()
         }
         guard let tool = await locator.locate(entry) else {
             return failed([HelperCheckResult(check: .toolInstalled, passed: false, failure: .notInstalled)])
         }
+        let notSignedIn = [HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn)]
         var accountFolder: URL?
-        if entry.accountFolderVariable.value != nil {
-            // Never the Mac's own sign-in: only the folder the add made.
-            accountFolder = AccountFolders(supportFolder: settings.supportFolder).existing(for: credential)
-            if accountFolder == nil {
-                return failed(
-                    [HelperCheckResult(check: .signedIn, passed: false, failure: .notSignedIn)],
-                    version: tool.version)
+        // A token's value, held only until it is written to the runner.
+        var providerToken: String?
+        switch kind {
+        case .login:
+            if entry.accountFolderVariable.value != nil {
+                // Never the Mac's own sign-in: only the folder the add made.
+                accountFolder = AccountFolders(supportFolder: settings.supportFolder).existing(for: credential)
+                if accountFolder == nil { return failed(notSignedIn, version: tool.version) }
             }
+        case .apiToken:
+            // Read before the seat token is asked for, so a missing token
+            // ends no running seat's token (HD-2).
+            guard let value = readProviderToken(credential, provider: provider, request: request) else {
+                return failed(notSignedIn, version: tool.version)
+            }
+            providerToken = value
         }
 
         // The token first (HD-2): when it is not given, a run of the seat
@@ -118,9 +143,19 @@ final class Launcher: Sendable {
         let process: RunningSubprocess
         do {
             try FileManager.default.createDirectory(at: settings.logsFolder, withIntermediateDirectories: true)
-            process = try Subprocess.start(runnerRequest(
+            let runner = runnerRequest(
                 seatID: seat, seatToken: token, params: request.params, tool: tool, accountFolder: accountFolder,
-                credentialID: credential))
+                credentialID: credential)
+            if let value = providerToken {
+                // One line on standard input, closed at once (FR-069).
+                var line = Data(value.utf8)
+                providerToken = nil
+                line.append(0x0A)
+                defer { line.resetBytes(in: 0..<line.count) }
+                process = try await Subprocess.start(runner, input: line)
+            } else {
+                process = try Subprocess.start(runner)
+            }
         } catch {
             log.error("could not start the run of seat \(seat.contractString)")
             return failed(version: tool.version)
@@ -142,6 +177,32 @@ final class Launcher: Sendable {
         run.watch(with: Task { await self.watchUntilEnd(run, after: started) })
         await withTaskCancellationHandler { await started.value } onCancel: { started.cancel() }
         return HelperRequestResult(outcome: .finished, checks: [], toolVersion: tool.version)
+    }
+
+    /// The API token of `credential` from the vault; nil, logged without
+    /// any value, when it is not there, cannot be read or was saved for
+    /// another provider.
+    private func readProviderToken(_ credential: UUID, provider: Provider, request: HelperRequest) -> String? {
+        let stored: ProviderToken?
+        do {
+            stored = try vault.read(credentialID: credential)
+        } catch {
+            log.error("start_seat request \(request.id.contractString): the token store could not be read")
+            return nil
+        }
+        guard let stored else {
+            log.error(
+                "start_seat request \(request.id.contractString): credential \(credential.contractString) "
+                    + "has no API token in the token store")
+            return nil
+        }
+        guard stored.provider == provider else {
+            log.error(
+                "start_seat request \(request.id.contractString): the API token of credential "
+                    + "\(credential.contractString) was saved for another provider")
+            return nil
+        }
+        return stored.value
     }
 
     /// The seat's fresh token (PK-7). A repeated answer carries none, so it
@@ -167,7 +228,9 @@ final class Launcher: Sendable {
     /// its standard error, its log, to the seat's log file and then becomes
     /// the runner. Its standard output stays on the pipe the helper reads,
     /// where the runner prints its one report line (HD-6). The seat token is
-    /// in the environment and nowhere else.
+    /// in the environment and nowhere else. A run on an API token is told
+    /// so by `LEVERAGE_CREDENTIAL_KIND`; its token goes on standard input,
+    /// never here.
     func runnerRequest(
         seatID: UUID, seatToken: String, params: HelperRequestParams, tool: LocatedTool, accountFolder: URL?,
         credentialID: UUID? = nil
@@ -177,6 +240,9 @@ final class Launcher: Sendable {
             EnvironmentKeys.seatToken: seatToken,
         ]
         if let credentialID { values[EnvironmentKeys.credentialID] = credentialID.contractString }
+        if params.credentialKind == .apiToken {
+            values[EnvironmentKeys.credentialKind] = CredentialKind.apiToken.rawValue
+        }
         if let role = params.role { values[EnvironmentKeys.seatRole] = role.rawValue }
         if let model = params.model, !model.isEmpty { values[EnvironmentKeys.model] = model }
         if let effort = params.effort, !effort.isEmpty { values[EnvironmentKeys.effort] = effort }
