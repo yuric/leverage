@@ -15,6 +15,15 @@ function block(pattern, source = page) {
   return match[0]
 }
 
+test('the marketing page provides a beta request form with an accessible result', () => {
+  const form = block(/<form data-beta-request[^>]*>[\s\S]*?<\/form>/)
+  assert.match(form, /method="post"/)
+  assert.match(form, /name="email" type="email"[^>]*required/)
+  assert.match(form, /name="message"[^>]*maxlength="1500"/)
+  assert.match(form, /role="status"[^>]*data-beta-request-status/)
+  assert.match(page, /<script type="module" src="\.\/beta-request\.mjs">/)
+})
+
 test('the Handoff section appears before the Imaginarium', () => {
   const demoSections = [...page.matchAll(/<section\b[^>]*\sid="(handoffs|imaginarium)"/g)]
     .map(([, id]) => id)
