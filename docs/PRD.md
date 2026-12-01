@@ -222,6 +222,7 @@ Every Needs you item has choices that work, or has none and says what closes it.
 | Task budget reached | Task | `budget` | Raise the cap, or cancel. |
 | Project budget reached | Project | `project_paused` | Change the budget, or resume the project. |
 | Account signed out | Task | `credential_signed_out` | Sign in again. It opens the provider's own sign-in window. |
+| Token stopped working | Task | `credential_signed_out` | Verify the token, or remove it. It closes when the token is verified or removed. |
 | Limit with no reset time | Task | `credential_limit` | None. It closes when a reading shows capacity. |
 | No reviewer is eligible | Task | None | Connect an agent who can review, or turn the rule off. It closes on its own when a connected seat may review the task. |
 | Orchestrator offline | Workspace | None | None. It closes on its own when a seat with the role polls again. |
@@ -1158,7 +1159,7 @@ These tables are part of the shared contract, which is listed in full under Buil
 | `commands` | Idempotency and command outcomes | Caller kind, caller id, key, command, outcome, stored result |
 | `sweep_runs` | Proof the timer sweep is alive | Ran at, tasks touched, workspace timers fired |
 | `backup_runs` | Proof the daily backup ran | Ran at, file name, size |
-| `credentials` | Logins and API tokens. Never the secret, the settings folder or the keychain reference: those stay on the owner's Mac, where the helper keeps them by credential id. | Kind, provider, name, masked label, plan, account email, state (active or signed out), limited until, position in the handoff order, the model, effort and strength rank used when work reaches it from another provider, last verified, whether its provider allows a single login |
+| `credentials` | Logins and API tokens. Never the secret, the settings folder or the keychain reference: those stay on the owner's Mac, where the helper keeps them by credential id. | Kind, provider, name, masked label, plan, account email, state (active or signed out), limited until, position in the handoff order, the model, effort and strength rank used when work reaches it from another provider, last verified, whether its provider allows a single login, a token's run spend ceiling |
 | `credential_readings` | What a provider reported for an account | Credential, observed at, state, and one entry per figure: label, kind (limit, activity or allowance), percent used, reset time, value |
 | `helpers` | The helper on the owner's Mac | Name, token hash, last reported |
 

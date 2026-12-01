@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "provider": "openai_api",
+    "tool": "opencode",
+    "tool_version": "2.4.3",
+    "basis": "invented",
+    "date": "2026-12-01",
+    "kind": "run",
+    "command": [
+      "run",
+      "--standalone",
+      "--format",
+      "json",
+      "--model",
+      "leverage/gpt-6.2-sol",
+      "--agent",
+      "leverage-build"
+    ],
+    "shows": "opencode's error line for a bare 403, which no rule names (403) from the openai_api chat endpoint, in the shape of the opencode spike, section 3; made up",
+    "expect": "failed",
+    "marker": "LVRG-REPLY-c5f04af319cc",
+    "marker_place": "in place of sessionID"
+  },
+  "exit_status": 1,
+  "stdout": "{\"type\":\"error\",\"timestamp\":1764600000000,\"sessionID\":\"LVRG-REPLY-c5f04af319cc\",\"error\":{\"type\":\"provider.auth\",\"message\":\"Provider request failed with HTTP 403\",\"status\":403,\"response\":{\"body\":\"{\\\"error\\\":{\\\"message\\\":\\\"Stand-in: region not supported.\\\",\\\"type\\\":\\\"request_forbidden\\\",\\\"param\\\":null,\\\"code\\\":\\\"unsupported_country_region_territory\\\"}}\"}}}\n",
+  "stderr": ""
+}

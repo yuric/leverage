@@ -80,7 +80,7 @@ class ProvidersTest < ActiveSupport::TestCase
     assert_not P.installs_tool?("made-up-provider")
   end
 
-  test "the real descriptors: logins carry out work on one harness each, tokens on none" do
+  test "the real descriptors: logins carry out work on one harness each, tokens on none yet" do
     assert_equal %w[claude codex gemini grok], P.names.select { |provider| P.login?(provider) }
     assert_equal %w[claude codex gemini grok], P.working
     assert_equal({ "claude" => "claude_code", "codex" => "codex", "gemini" => "agy", "grok" => "grok" },
@@ -139,6 +139,80 @@ class ProvidersTest < ActiveSupport::TestCase
     assert_includes P.working, "madeup_api"
     assert_not P.login?("madeup_api")
     assert_not P.cannot_review?("madeup")
+  end
+
+  # ADR 0024 item 5: a token runs on the one harness whose accepted wire
+  # families meet its provider's api.wire_families. No real harness accepts
+  # one yet, so a made-up harness "madeup_tok" proves the path.
+  def add_token_harness(root, name: "madeup_tok", families: [ "openai_chat" ], can_review: true)
+    root.join("harnesses/#{name}.json").write(JSON.generate("schema_version" => 1, "harness" => name,
+      "display_name" => "Made-up token CLI", "runtime" => "cli_tool",
+      "accepts" => { "logins" => [], "api_token_wire_families" => families },
+      "can_review" => can_review, "can_act" => true, "can_run_commands" => true,
+      "key_hidden_from_commands" => false, "sources" => {}))
+  end
+
+  def speak(root, provider, families)
+    edit_json(root.join("providers/#{provider}.json")) { |descriptor| descriptor["api"] = { "wire_families" => families } }
+  end
+
+  test "the real descriptors: every token provider speaks openai_chat, and no harness accepts it yet" do
+    %w[claude_api openai_api gemini_api grok_api openrouter].each do |token|
+      assert_equal [ "openai_chat" ], P.wire_families(token), token
+      assert_nil P.harness_for(token), token
+    end
+    assert_empty P.wire_families("claude")
+    assert_empty P.wire_families("made-up-provider")
+  end
+
+  test "made-up descriptors: a token runs on the harness that accepts its provider's wire family" do
+    made_up_contract do |root|
+      add_made_up_providers(root, can_review: true)
+      speak(root, "madeup_api", [ "openai_chat" ])
+      add_token_harness(root)
+    end
+
+    assert_equal "madeup_tok", P.harness_for("madeup_api")
+    %w[claude_api openai_api gemini_api grok_api openrouter].each { |token| assert_equal "madeup_tok", P.harness_for(token), token }
+    assert_equal "madeup_cli", P.harness_for("madeup")
+    assert_equal "claude_code", P.harness_for("claude")
+    assert P.installs_tool?("madeup_api")
+    assert_not P.cannot_review?("madeup_api")
+    assert_not P.runs_work?("madeup_api"), "a harness does not switch a token on (FR-071)"
+  end
+
+  test "made-up descriptors: a token of another wire family, or of none, runs on no harness" do
+    made_up_contract do |root|
+      add_made_up_providers(root, can_review: true)
+      speak(root, "madeup_api", [ "anthropic_messages" ])
+      add_token_harness(root)
+    end
+
+    assert_nil P.harness_for("madeup_api")
+    assert_not P.installs_tool?("madeup_api")
+  end
+
+  test "made-up descriptors: a token that two harnesses would accept runs on neither" do
+    made_up_contract do |root|
+      add_made_up_providers(root, can_review: true)
+      speak(root, "madeup_api", [ "openai_chat" ])
+      add_token_harness(root)
+      add_token_harness(root, name: "madeup_other")
+    end
+
+    assert_nil P.harness_for("madeup_api")
+    assert_nil P.harness_for("openrouter")
+    assert_equal "madeup_cli", P.harness_for("madeup")
+  end
+
+  test "made-up descriptors: a token on a harness that cannot review cannot review" do
+    made_up_contract do |root|
+      add_made_up_providers(root, can_review: true)
+      speak(root, "madeup_api", [ "openai_chat" ])
+      add_token_harness(root, can_review: false)
+    end
+
+    assert P.cannot_review?("madeup_api")
   end
 
   test "a changed contract root is read afresh, and the default comes back after it" do

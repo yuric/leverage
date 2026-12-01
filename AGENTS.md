@@ -38,7 +38,11 @@ credential, with token Add, Refresh, Verify all,
 Rename and Remove. Confirmed local credential cleanup resumes when the
 helper starts. The Handoff tab supports reordering. Codex CLI 0.169.0 is
 the only registered login usage reader. The five API token readers have
-stand-in coverage.
+stand-in coverage. Each token provider's descriptor names its
+OpenAI-compatible chat endpoint and the rules that judge its failed
+requests, and the model catalog holds a priced model snapshot for each
+([ADR 0024](docs/adr/0024-tokens-through-opencode.md)); no token carries
+out work yet.
 
 Add task and Edit contract use the task's title and details. Upgrading
 folds existing task goals into their details. Add task can fill the work
@@ -163,6 +167,8 @@ research, and the following code and checks.
   `e2e_questions_approvals.sh` (eight stand-in cases, with MCP),
   `e2e_credentials.sh` (three stand-in cases with replay and secret scans),
   `capture_reader_reply.py` (a maintainer-only developer check),
+  `refresh_models.py` (the maintainer rewrites a token provider's model
+  snapshot from its listing; it refuses under CI),
   `restore_drill.sh` (a backup restored into an emptied cluster),
   `speed_run.sh`, `secret_scan.py`, `make_env.py` (makes `.env` with
   values of its own), `check_home_paths.py`, `generate_swift_contract.py`,
@@ -322,6 +328,7 @@ python3 -I scripts/generate_swift_contract.py --check  # Swift copy of the contr
 python3 -I scripts/test_generate_swift_contract.py   # self-test of the generator
 python3 -I scripts/check_model_catalog.py            # model catalog and its use agree
 python3 -I scripts/test_check_model_catalog.py       # self-test of the catalog check
+python3 -I scripts/test_refresh_models.py            # self-test of the maintainer's snapshot refresh
 python3 -I scripts/test_app_compose.py               # self-test of the bundle's compose file
 python3 -I scripts/test_secret_scan.py               # self-test of the secret scan
 python3 -I scripts/test_make_env.py                  # the .env generator, and the example's empty secrets

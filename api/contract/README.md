@@ -26,7 +26,7 @@ and leaves its meaning to the PRD.
 | `needs_you.json` | The Needs you items, their choices and the facts each stores. |
 | `readers.json` | The credential readers per provider, and which are provisional. |
 | `goal_fold.json` | How a task's goal was folded into its details, with examples (decisions.md, UI-1). |
-| `models.json` | The model catalog: each login provider's models, the efforts each accepts and its default model, each with how it is known (decisions.md, UX-4). |
+| `models.json` | The model catalog: each login provider's models, the efforts each accepts and its default model, and each token provider's priced model snapshot, each with how it is known (decisions.md, UX-4; FR-070). |
 | `providers/<provider>.json` | One provider descriptor per registry credential provider: display name, whether it carries out work, single login, and a token's API, each fact with its source ([ADR 0022](../../docs/adr/0022-providers-and-harnesses.md)). [Its README](providers/README.md) is the guide to adding a provider or a harness. |
 | `harnesses/<harness>.json` | One harness descriptor per harness: runtime, the logins it accepts, what work it can do and its command-line tool, each fact with its source. |
 | `openapi.json` | The agent, owner and helper interfaces, in OpenAPI 3.1. |
@@ -1080,3 +1080,45 @@ provider that carries out work. The generator refuses an unknown schema
 version, an unsourced fact, a base address off the allow-list and a
 loopback host. The guide [Adding a provider or a harness](providers/README.md)
 lists the files and checks for each kind of addition.
+
+## What tokens through a command-line harness added
+
+[ADR 0024](../../docs/adr/0024-tokens-through-opencode.md) has an API
+token carry out work through a command-line harness that takes a key,
+opencode first. This contract is what its runner, helper, server and app
+pull requests build against; no token runs work yet (FR-071).
+
+- Each token provider's descriptor names `api.wire_families`
+  (`openai_chat` for all five), `api.chat_base_url` on the host
+  allow-list, and `api.http_outcomes`: the rules that judge a failed chat
+  request (FR-067), each naming its reply file under
+  `mac/Tests/StandIns/replies/opencode/<provider>/` and `invented` until a
+  real reply is recorded. A 401 signs a token out, a 429 is rate limited,
+  a documented spend or credit reply is a `spend` limit, and a 403 with no
+  invalid-key code is failed. `HTTPOutcomes.rules(for:)` returns them.
+- `meta/harnesses.schema.json` admits `tool.key_variable` and
+  `key_hidden_from_commands` (FR-069). A token's harness is the one whose
+  `accepts.api_token_wire_families` meet its provider's wire families;
+  the generator refuses a provider two harnesses would accept.
+  `ProviderTables.harness(for:)` and `Leverage::Providers.harness_for`
+  answer it. The runner's pull request adds `harnesses/opencode.json`.
+- `models.json` holds a dated, priced snapshot per token provider: each
+  model's vendor, `supports_tools`, context window and price in US dollars
+  per million tokens, as decimal strings, with a long-prompt tier where the
+  vendor prices one. `ModelCatalog.tokenProviders` on the Mac and
+  `Leverage::ModelCatalog.price` on the server read it.
+  `scripts/refresh_models.py`, run by the maintainer only, rewrites a
+  snapshot's ids and dates from the provider's listing.
+- `credential.added` version 2 carries the credential's `model` and a
+  token's `run_spend_ceiling`. The owner command that changes a ceiling,
+  `set_spend_ceiling`, and its event `credential.ceiling_changed` come with
+  the server's implementation: the contract tests hold every registered
+  command to a transitions entry and a route, and every event type to a
+  state-table row that writes it, so they land together.
+  `AddCredentialRequest` takes `run_spend_ceiling`; `report_cost` takes
+  `run_ceiling_reached`; `HelperRequestParams` names a start's `harness`
+  beside its `credential_kind`.
+- `needs_you.json` defines `token_stopped`, opened by a
+  `credential_signed_out` hold on a token, with Verify and Remove. An item
+  may name the `credential_kind` it opens for; `account_signed_out` is the
+  login's, which the hold reason's registry row names.

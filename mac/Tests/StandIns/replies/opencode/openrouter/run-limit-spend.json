@@ -1,0 +1,29 @@
+{
+  "meta": {
+    "provider": "openrouter",
+    "tool": "opencode",
+    "tool_version": "2.4.3",
+    "basis": "invented",
+    "date": "2026-12-01",
+    "kind": "run",
+    "command": [
+      "run",
+      "--standalone",
+      "--format",
+      "json",
+      "--model",
+      "leverage/anthropic/claude-sonnet-5.5",
+      "--agent",
+      "leverage-build"
+    ],
+    "shows": "opencode's error line for a spend limit (402) from the openrouter chat endpoint, in the shape of the opencode spike, section 3; made up",
+    "expect": "limit",
+    "expect_window": "spend",
+    "expect_reset": "none",
+    "marker": "LVRG-REPLY-f9cd0a9e4692",
+    "marker_place": "in place of sessionID"
+  },
+  "exit_status": 1,
+  "stdout": "{\"type\":\"error\",\"timestamp\":1764600000000,\"sessionID\":\"LVRG-REPLY-f9cd0a9e4692\",\"error\":{\"type\":\"provider.quota\",\"message\":\"Provider request failed with HTTP 402\",\"status\":402,\"response\":{\"body\":\"{\\\"error\\\":{\\\"code\\\":402,\\\"message\\\":\\\"Stand-in: insufficient credits.\\\"}}\"}}}\n",
+  "stderr": ""
+}

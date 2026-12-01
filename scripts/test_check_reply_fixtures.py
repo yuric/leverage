@@ -97,6 +97,48 @@ class CheckReplyFixtures(unittest.TestCase):
         result = self.check()
         self.assertNotEqual(result.returncode, 0, "no reply file at all must not pass")
 
+    # ADR 0024 items 10 to 13: a token's run replies live under the harness
+    # that runs it, replies/<harness>/<provider>/run-*.json, and are opencode
+    # error lines; each harness folder is one a provider's http_outcomes names.
+    def token_reply(self, provider="openrouter", tool="opencode"):
+        reply = clean_reply()
+        reply["meta"].update(provider=provider, tool=tool, expect="limit", expect_window="spend",
+                             expect_reset="none")
+        line = {"type": "error", "sessionID": reply["meta"]["marker"],
+                "error": {"type": "provider.quota", "status": 402,
+                          "response": {"body": json.dumps({"error": {"code": 402, "message": "Stand-in."}})}}}
+        reply["stdout"] = json.dumps(line) + "\n"
+        return reply
+
+    def test_a_token_run_reply_under_its_harness_passes(self):
+        self.put(self.token_reply(), provider="opencode/openrouter")
+        self.assert_passes()
+
+    def test_a_token_run_reply_outside_a_harness_folder_fails(self):
+        self.put(self.token_reply(), provider="openrouter")
+        self.assert_fails("a token's run reply in its usage folder")
+
+    def test_a_token_run_reply_must_name_its_harness_as_its_tool(self):
+        self.put(self.token_reply(tool="claude"), provider="opencode/openrouter")
+        self.assert_fails("a reply under opencode/ whose tool is another")
+
+    def test_a_harness_folder_holds_token_providers_only(self):
+        self.put(clean_reply(), provider="opencode/claude")
+        result = self.check()
+        self.assertNotEqual(result.returncode, 0, "a login's reply under a harness folder must not pass")
+
+    def test_a_harness_folder_no_rule_names_is_unknown(self):
+        self.put(self.token_reply(tool="made_up_cli"), provider="made_up_cli/openrouter")
+        result = self.check()
+        self.assertNotEqual(result.returncode, 0, "a harness folder no provider's rule names must not pass")
+        self.assertIn("unrecognized", result.stdout)
+
+    def test_a_harness_folder_holds_run_replies_only(self):
+        reply = self.token_reply()
+        reply["meta"]["kind"] = "status"
+        self.put(reply, provider="opencode/openrouter")
+        self.assert_fails("a status reply under a harness folder")
+
     def test_an_email_address_fails(self):
         reply = clean_reply()
         reply["stderr"] = "Signed in as someone.real@example.com\n"

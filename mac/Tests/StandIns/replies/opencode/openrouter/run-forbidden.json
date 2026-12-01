@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "provider": "openrouter",
+    "tool": "opencode",
+    "tool_version": "2.4.3",
+    "basis": "invented",
+    "date": "2026-12-01",
+    "kind": "run",
+    "command": [
+      "run",
+      "--standalone",
+      "--format",
+      "json",
+      "--model",
+      "leverage/anthropic/claude-sonnet-5.5",
+      "--agent",
+      "leverage-build"
+    ],
+    "shows": "opencode's error line for a bare 403, which no rule names (403) from the openrouter chat endpoint, in the shape of the opencode spike, section 3; made up",
+    "expect": "failed",
+    "marker": "LVRG-REPLY-4f74fdf11128",
+    "marker_place": "in place of sessionID"
+  },
+  "exit_status": 1,
+  "stdout": "{\"type\":\"error\",\"timestamp\":1764600000000,\"sessionID\":\"LVRG-REPLY-4f74fdf11128\",\"error\":{\"type\":\"provider.auth\",\"message\":\"Provider request failed with HTTP 403\",\"status\":403,\"response\":{\"body\":\"{\\\"error\\\":{\\\"code\\\":403,\\\"message\\\":\\\"Stand-in: blocked for this model.\\\"}}\"}}}\n",
+  "stderr": ""
+}

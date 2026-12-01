@@ -38,7 +38,9 @@ What is written:
     ModelCatalog.swift: each login provider's models, the efforts each
     accepts, its minimum tool version, the default model and whether the
     driver passes an effort, each with its evidence as the kit's Evidence
-    (contract decisions UX-4, UX-5);
+    (contract decisions UX-4, UX-5); and, as ModelCatalog.tokenProviders,
+    each token provider's priced snapshot (FR-070), refused for a provider
+    whose descriptor names no wire family or a model with no price;
   * the provider and harness descriptors, api/contract/providers/<id>.json
     and harnesses/<id>.json (ADR 0022, PRD FR-059), as Provider.descriptor
     and Harness.descriptor with the closed Harness, HarnessRuntime,
@@ -50,7 +52,14 @@ What is written:
     the allow-list (FR-078), a fact with no source, a source that is
     neither an external https page nor a repository permalink at a full
     commit (a bare `path:line` among them), and evidence levels that differ from the
-    kit's hand-written Evidence enum (the contract's one vocabulary).
+    kit's hand-written Evidence enum (the contract's one vocabulary). For
+    tokens (ADR 0024) it writes each provider's wire families, chat base
+    address and HTTP outcome rules, and each harness's key variable and
+    whether it hides the key; it refuses a chat base address off the
+    allow-list, a 403 rule with no error code, a limit with no error code,
+    header or window, a rule whose reply file (--replies) does not show it,
+    a provider two harnesses would accept, and a key variable or key fact
+    on a harness that runs no token, or missing on one that does.
 
 The registry keys in SERVER_ONLY (guards, timers' due-time sources, policy
 effects, job kinds) are the server's machinery and are not written; `hooks`
@@ -92,6 +101,7 @@ DEFAULT_HARNESSES = ROOT / "api" / "contract" / "harnesses"
 DEFAULT_SCHEMAS = ROOT / "api" / "contract" / "meta"
 DEFAULT_OUTPUT = ROOT / "mac" / "Sources" / "LeverageKit" / "Generated" / "Contract.swift"
 DEFAULT_STAND_INS = ROOT / "mac" / "Tests" / "StandIns" / "providers.json"
+DEFAULT_REPLIES = ROOT / "mac" / "Tests" / "StandIns" / "replies"
 
 VALUE = re.compile(r"^[a-z][a-z0-9]*(?:[._][a-z0-9]+)*$")
 
@@ -576,9 +586,83 @@ def read_descriptor_folder(folder, schema, id_key, nested):
     return descriptors
 
 
-def load_descriptors(registry, providers_folder, harnesses_folder, schemas_folder):
+# A token provider's chat endpoint facts, stated all together or not at all.
+CHAT_KEYS = ("wire_families", "chat_base_url", "http_outcomes")
+# The most bytes of an error field an HTTPReplyRecord keeps (FR-067).
+FIELD_BYTE_LIMIT = 64
+
+
+def check_address(name, field, value, allowed):
+    """A descriptor address: https on an allowed host, with no user, port,
+    query, fragment or dot part, and never a loopback host (FR-078)."""
+    address = urllib.parse.urlsplit(value)
+    host = address.hostname or ""
+    if is_loopback(host):
+        raise Problem(f"providers/{name}.json: {field} names the loopback host {host!r}")
+    if (address.scheme != "https" or host not in allowed or address.port is not None or address.username
+            or address.password or address.query or address.fragment
+            or any(part in (".", "..") for part in address.path.split("/"))):
+        raise Problem(f"providers/{name}.json: {field} {value!r} is not https on an allowed host "
+                      f"({', '.join(allowed)})")
+
+
+def check_outcome_rule(where, name, api, rule, windows, replies_folder):
+    """One api.http_outcomes rule (FR-067, ADR 0024 items 10 to 13): a 403
+    names an error code, a limit names an error code or a header and its
+    window, each code fits the record's bound, a header is one the provider
+    allows, and the reply file it names shows it."""
+    status, codes, header = rule["status"], rule.get("error_code", []), rule.get("header")
+    outcome, window = rule["outcome"], rule.get("window")
+    if not isinstance(status, int) or not 400 <= status <= 599:
+        raise Problem(f"{where}: status {status!r} is not an HTTP error status")
+    if status == 403 and not codes:
+        raise Problem(f"{where}: a 403 rule names the error code that says the key is invalid, so that a "
+                      "refusal for one model or region never signs a credential out (FR-067)")
+    if outcome == "limit" and not codes and header is None:
+        raise Problem(f"{where}: a limit rule names an error code or a header that names its window (FR-067)")
+    if (outcome == "limit") != (window is not None):
+        raise Problem(f"{where}: a limit rule names its window, and no other rule does")
+    if window is not None and window not in windows:
+        raise Problem(f"{where}: window {window!r} is not one of the registry's limit_windows")
+    for code in codes:
+        if len(code.encode("utf-8")) > FIELD_BYTE_LIMIT:
+            raise Problem(f"{where}: error code {code[:16]!r}... is over {FIELD_BYTE_LIMIT} bytes, more than a "
+                          "reply record keeps (FR-067)")
+    if header is not None and header not in api["response_headers"]:
+        raise Problem(f"{where}: header {header!r} is not one of the provider's api.response_headers")
+    reply = rule["reply"]
+    parts = reply.split("/")
+    path = replies_folder.joinpath(*parts)
+    if len(parts) != 3 or any(part in ("", ".", "..") for part in parts) or not path.is_file():
+        raise Problem(f"{where}: its reply file {reply} is not a file under mac/Tests/StandIns/replies/")
+    meta = json.loads(path.read_text(encoding="utf-8")).get("meta", {})
+    if (parts[1] != name or meta.get("provider") != name or meta.get("expect") != outcome
+            or meta.get("basis") != rule["basis"] or (window is not None and meta.get("expect_window") != window)):
+        raise Problem(f"{where}: the reply file {reply} does not show this rule: its meta must name provider "
+                      f"{name}, expect {outcome}{', window ' + window if window else ''} and basis {rule['basis']}")
+
+
+def check_key_facts(name, harness):
+    """A command-line harness that runs tokens names the variable its tool
+    reads the key from, and records whether it hides the key from the
+    commands it runs; no other harness does either (FR-069, ADR 0024 item 9)."""
+    families = harness["accepts"]["api_token_wire_families"]
+    key = harness.get("tool", {}).get("key_variable")
+    if families and harness["runtime"] == "cli_tool" and key is None:
+        raise Problem(f"harnesses/{name}.json: a command-line harness that runs a token wire family names "
+                      "tool.key_variable, the one variable that holds the key (FR-069)")
+    if key is not None and not families:
+        raise Problem(f"harnesses/{name}.json: tool.key_variable names a key, but the harness accepts no "
+                      "token wire family")
+    if (key is not None) != ("key_hidden_from_commands" in harness):
+        raise Problem(f"harnesses/{name}.json: key_hidden_from_commands is recorded, with its evidence, exactly "
+                      "when tool.key_variable is named (FR-069)")
+
+
+def load_descriptors(registry, providers_folder, harnesses_folder, schemas_folder, replies_folder=None):
     """The provider and harness descriptors, checked against the registry
     and the schemas' closed values (FR-059, FR-078)."""
+    replies_folder = replies_folder or DEFAULT_REPLIES
     provider_schema = json.loads((schemas_folder / "providers.schema.json").read_text(encoding="utf-8"))
     harness_schema = json.loads((schemas_folder / "harnesses.schema.json").read_text(encoding="utf-8"))
     kit = kit_evidence_levels()
@@ -597,23 +681,29 @@ def load_descriptors(registry, providers_folder, harnesses_folder, schemas_folde
     if sorted(providers) != sorted(kinds):
         raise Problem("providers/: expected one file per registry provider; missing "
                       f"{sorted(set(kinds) - set(providers))}, unknown {sorted(set(providers) - set(kinds))}")
+    windows = registry["lists"]["limit_windows"]
     for name, descriptor in providers.items():
         api = descriptor.get("api")
         if (api is not None) != (kinds[name] == "api_token"):
             raise Problem(f"providers/{name}.json: a token provider has api, a login has none")
         if api is None:
             continue
-        address = urllib.parse.urlsplit(api["base_url"])
-        host = address.hostname or ""
-        if is_loopback(host):
-            raise Problem(f"providers/{name}.json: base_url names the loopback host {host!r}")
-        if (address.scheme != "https" or host not in allowed or address.port is not None or address.username
-                or address.password or address.query or address.fragment
-                or any(part in (".", "..") for part in address.path.split("/"))):
-            raise Problem(f"providers/{name}.json: base_url {api['base_url']!r} is not https on an allowed host "
-                          f"({', '.join(allowed)})")
+        check_address(name, "base_url", api["base_url"], allowed)
         if api["reader"] not in defs["reader"]["enum"]:
             raise Problem(f"providers/{name}.json: reader {api['reader']!r} is not a known reader kind")
+        chat = [key in api for key in CHAT_KEYS]
+        if any(chat) and not all(chat):
+            raise Problem(f"providers/{name}.json: api.{', api.'.join(CHAT_KEYS)} are stated together "
+                          "(ADR 0024 item 5)")
+        if not all(chat):
+            continue
+        for family in api["wire_families"]:
+            if family not in defs["wire_family"]["enum"]:
+                raise Problem(f"providers/{name}.json: wire family {family!r} is not one of the schema's")
+        check_address(name, "chat_base_url", api["chat_base_url"], allowed)
+        for index, rule in enumerate(api["http_outcomes"]):
+            check_outcome_rule(f"providers/{name}.json api.http_outcomes[{index}]", name, api, rule, windows,
+                               replies_folder)
     families = harness_schema["properties"]["accepts"]["properties"]["api_token_wire_families"]["items"]["enum"]
     if families != defs["wire_family"]["enum"]:
         raise Problem("harnesses schema: its wire families differ from the providers schema's")
@@ -627,6 +717,14 @@ def load_descriptors(registry, providers_folder, harnesses_folder, schemas_folde
             if not is_home_folder(folder):
                 raise Problem(f"harnesses/{name}.json: tool.extra_search_folders {folder!r} is not a folder "
                               "inside the home folder (relative, no . or .. part)")
+        check_key_facts(name, harness)
+    for name, descriptor in providers.items():
+        spoken = set((descriptor.get("api") or {}).get("wire_families") or [])
+        takers = sorted(harness for harness, entry in harnesses.items()
+                        if spoken & set(entry["accepts"]["api_token_wire_families"]))
+        if len(takers) > 1:
+            raise Problem(f"providers/{name}.json: harnesses {', '.join(takers)} would accept it; a token's harness "
+                          "follows from its provider, so only one may accept its wire families (ADR 0024 item 5)")
     return {"providers": providers, "harnesses": harnesses, "registry_order": list(kinds),
             "runtimes": harness_schema["properties"]["runtime"]["enum"],
             "wire_families": defs["wire_family"]["enum"], "readers": defs["reader"]["enum"]}
@@ -644,6 +742,30 @@ public struct ProviderAPI: Equatable, Sendable {
     /// Only these response headers may reach the token's reader.
     public let responseHeaders: Evidenced<[String]>
     public let reader: TokenReaderKind
+    /// The formats the chat endpoint speaks; nil where it is not recorded (ADR 0024 item 5).
+    public let wireFamilies: Evidenced<[WireFamily]>?
+    /// The chat endpoint's base address, on the host allow-list (FR-078); nil with `wireFamilies`.
+    public let chatBaseURL: Evidenced<URL>?
+    /// The rules that judge a failed chat request, first match wins (FR-067); nil with `wireFamilies`.
+    public let httpOutcomes: Evidenced<[HTTPOutcomeRule]>?
+
+    public init(
+        baseURL: Evidenced<URL>, authentication: Evidenced<TokenAuthentication>, validityMethod: Evidenced<String>,
+        validityPath: Evidenced<String>, requestHeaders: Evidenced<[String: String]>,
+        responseHeaders: Evidenced<[String]>, reader: TokenReaderKind, wireFamilies: Evidenced<[WireFamily]>? = nil,
+        chatBaseURL: Evidenced<URL>? = nil, httpOutcomes: Evidenced<[HTTPOutcomeRule]>? = nil
+    ) {
+        self.baseURL = baseURL
+        self.authentication = authentication
+        self.validityMethod = validityMethod
+        self.validityPath = validityPath
+        self.requestHeaders = requestHeaders
+        self.responseHeaders = responseHeaders
+        self.reader = reader
+        self.wireFamilies = wireFamilies
+        self.chatBaseURL = chatBaseURL
+        self.httpOutcomes = httpOutcomes
+    }
 
     /// The validity request's address: the base address, then the path.
     public var validityURL: URL { URL(string: baseURL.value.absoluteString + validityPath.value)! }
@@ -677,6 +799,25 @@ public struct HarnessTool: Equatable, Sendable {
     /// Folders relative to the home folder where only this tool is looked
     /// for and which only its `PATH` holds, after the shared ones.
     public let extraSearchFolders: Evidenced<[String]>
+    /// The one variable of the tool's environment that holds a provider
+    /// token (FR-069); nil for a tool that runs no token.
+    public let keyVariable: Evidenced<String>?
+
+    public init(
+        name: String, accountFolderVariable: Evidenced<String?>, version: Evidenced<[String]>,
+        status: Evidenced<StatusCheck>, signIn: Evidenced<SignIn>, installer: Evidenced<Installer?>,
+        environment: Evidenced<[String]>, extraSearchFolders: Evidenced<[String]>, keyVariable: Evidenced<String>? = nil
+    ) {
+        self.name = name
+        self.accountFolderVariable = accountFolderVariable
+        self.version = version
+        self.status = status
+        self.signIn = signIn
+        self.installer = installer
+        self.environment = environment
+        self.extraSearchFolders = extraSearchFolders
+        self.keyVariable = keyVariable
+    }
 }
 
 /// A harness descriptor (api/contract/harnesses/<id>.json, ADR 0022): what
@@ -697,6 +838,26 @@ public struct HarnessDescriptor: Equatable, Sendable {
     public let canRunCommands: Bool
     /// Nil for a harness that is not a command-line tool.
     public let tool: HarnessTool?
+    /// For a harness that runs tokens: whether the commands it runs are kept
+    /// from reading the key (FR-069, ADR 0024 item 9); nil for one that runs none.
+    public let keyHiddenFromCommands: Evidenced<Bool>?
+
+    public init(
+        harness: Harness, displayName: String, runtime: HarnessRuntime, acceptedLogins: [Provider],
+        acceptedTokenWireFamilies: [WireFamily], canReview: Bool, canAct: Bool, canRunCommands: Bool,
+        tool: HarnessTool?, keyHiddenFromCommands: Evidenced<Bool>? = nil
+    ) {
+        self.harness = harness
+        self.displayName = displayName
+        self.runtime = runtime
+        self.acceptedLogins = acceptedLogins
+        self.acceptedTokenWireFamilies = acceptedTokenWireFamilies
+        self.canReview = canReview
+        self.canAct = canAct
+        self.canRunCommands = canRunCommands
+        self.tool = tool
+        self.keyHiddenFromCommands = keyHiddenFromCommands
+    }
 }"""
 
 
@@ -754,8 +915,30 @@ def provider_swift(descriptor):
         ("responseHeaders", swift_evidenced(swift_strings(api["response_headers"]), descriptor, "api.response_headers")),
         ("reader", "." + case_name(api["reader"])),
     ]
+    if "wire_families" in api:
+        rules = ",\n".join("                    " + outcome_rule_swift(rule) for rule in api["http_outcomes"])
+        api_fields += [
+            ("wireFamilies", swift_evidenced(swift_cases(api["wire_families"]), descriptor, "api.wire_families")),
+            ("chatBaseURL", swift_evidenced(swift_url(api["chat_base_url"]), descriptor, "api.chat_base_url")),
+            ("httpOutcomes", swift_evidenced("[\n" + rules + ",\n                ]" if rules else "[]",
+                                             descriptor, "api.http_outcomes")),
+        ]
+    else:
+        api_fields += [("wireFamilies", "nil"), ("chatBaseURL", "nil"), ("httpOutcomes", "nil")]
     api_text = "ProviderAPI(" + ", ".join(f"{label}: {value}" for label, value in api_fields) + ")"
     return swift_call("ProviderDescriptor", fields + [("api", api_text)])
+
+
+def outcome_rule_swift(rule):
+    """One api.http_outcomes rule as an HTTPOutcomeRule."""
+    if rule["outcome"] == "limit":
+        outcome = ".limit(." + case_name(rule["window"]) + ")"
+    else:
+        outcome = "." + case_name(rule["outcome"])
+    header = "nil" if rule.get("header") is None else swift_string(rule["header"])
+    return (f"HTTPOutcomeRule(status: {rule['status']}, errorCodes: {swift_strings(rule.get('error_code', []))}, "
+            f"header: {header}, outcome: {outcome}, replyFile: {swift_string(rule['reply'])}, "
+            f"basis: .{case_name(rule['basis'])})")
 
 
 def harness_swift(descriptor):
@@ -770,7 +953,7 @@ def harness_swift(descriptor):
               ("canRunCommands", swift_bool(descriptor["can_run_commands"]))]
     tool = descriptor.get("tool")
     if tool is None:
-        return swift_call("HarnessDescriptor", fields + [("tool", "nil")])
+        return swift_call("HarnessDescriptor", fields + [("tool", "nil"), key_hidden_swift(descriptor)])
     status = tool["status"]
     if status["reading"] == "json_field":
         reading = ".jsonField(" + swift_string(status["field"]) + ")"
@@ -803,9 +986,18 @@ def harness_swift(descriptor):
         ("environment", swift_evidenced(swift_strings(tool["environment"]), descriptor, "tool.environment")),
         ("extraSearchFolders", swift_evidenced(swift_strings(tool["extra_search_folders"]), descriptor,
                                                "tool.extra_search_folders")),
+        ("keyVariable", "nil" if "key_variable" not in tool
+         else swift_evidenced(swift_string(tool["key_variable"]), descriptor, "tool.key_variable")),
     ]
     tool_text = "HarnessTool(" + ", ".join(f"{label}: {value}" for label, value in tool_fields) + ")"
-    return swift_call("HarnessDescriptor", fields + [("tool", tool_text)])
+    return swift_call("HarnessDescriptor", fields + [("tool", tool_text), key_hidden_swift(descriptor)])
+
+
+def key_hidden_swift(descriptor):
+    if "key_hidden_from_commands" not in descriptor:
+        return ("keyHiddenFromCommands", "nil")
+    return ("keyHiddenFromCommands", swift_evidenced(swift_bool(descriptor["key_hidden_from_commands"]), descriptor,
+                                                     "key_hidden_from_commands"))
 
 
 def descriptor_blocks(descriptors):
@@ -965,9 +1157,69 @@ public enum AgentTools {
     return "\n".join(lines)
 
 
-def generate_models(models, registry):
-    """ModelCatalog.swift: the model catalog for the Mac (UX-4)."""
+DECIMAL = re.compile(r"^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$")
+
+
+def token_models_swift(entry, descriptor, where_provider):
+    """One token provider's snapshot as TokenProviderModels (FR-070, ADR 0024
+    item 14). Refuses a provider whose descriptor names no wire family, and a
+    model without its vendor, tools, context window or price."""
+    name = entry["provider"]
+    if not (descriptor.get("api") or {}).get("wire_families"):
+        raise Problem(f"models.json: {name} is a token provider whose descriptor names no wire families, so no "
+                      "model of it runs (ADR 0024 item 5)")
+
+    def decimal(value, where):
+        if value is None:
+            return "nil"
+        if not isinstance(value, str) or not DECIMAL.match(value):
+            raise Problem(f"models.json: {where}: {value!r} is not a price in US dollars per million tokens")
+        return f"Decimal(string: {swift_string(value)})!"
+
+    def rates(prices, where):
+        return (f"input: {decimal(prices['input'], where)}, output: {decimal(prices['output'], where)}, "
+                f"cacheRead: {decimal(prices['cache_read'], where)}, "
+                f"cacheWrite: {decimal(prices['cache_write'], where)}")
+
+    lines = ["        TokenProviderModels(", f"            provider: .{case_name(name)},"]
+    if not entry["models"]:
+        return lines + ["            models: []),"]
+    lines.append("            models: [")
+    for model in entry["models"]:
+        where = f"{name} {model.get('id')}"
+        for key in ("vendor", "supports_tools", "context_window", "price"):
+            if key not in model:
+                raise Problem(f"models.json: {where}: a token model states {key} (FR-070)")
+        if not isinstance(model["supports_tools"], bool):
+            raise Problem(f"models.json: {where}: supports_tools is true or false")
+        if not isinstance(model["context_window"], int) or model["context_window"] < 1:
+            raise Problem(f"models.json: {where}: context_window is a whole number of tokens")
+        price = model["price"]
+        long_prompt = price["long_prompt"]
+        if long_prompt is None:
+            long_text = "nil"
+        else:
+            long_text = (f"CatalogLongPromptPrice(fromPromptTokens: {int(long_prompt['from_prompt_tokens'])}, "
+                         f"{rates(long_prompt, where + ' long_prompt')})")
+        lines += [
+            "                CatalogTokenModel(",
+            f"                    id: {swift_string(model['id'])}, {where_provider(model, where)},",
+            f"                    vendor: {swift_string(model['vendor'])}, "
+            f"supportsTools: {swift_bool(model['supports_tools'])}, contextWindow: {model['context_window']},",
+            f"                    price: CatalogPrice(",
+            f"                        {rates(price, where + ' price')},",
+            f"                        longPrompt: {long_text},",
+            f"                        {where_provider(price, where + ' price')})),",
+        ]
+    return lines + ["            ]),"]
+
+
+def generate_models(models, registry, descriptors=None):
+    """ModelCatalog.swift: the model catalog for the Mac (UX-4): the login
+    providers' models, and the token providers' priced snapshots (FR-070)."""
     logins = {entry["provider"] for entry in registry["credential_providers"] if entry["kind"] == "login"}
+    tokens = {entry["provider"] for entry in registry["credential_providers"] if entry["kind"] == "api_token"}
+    provider_files = (descriptors or {}).get("providers", {})
 
     def evidence(fact, where):
         level = fact["evidence"]
@@ -984,10 +1236,12 @@ def generate_models(models, registry):
 
     lines = ["""\
 // Generated by scripts/generate_swift_contract.py from
-// api/contract/models.json and registry.json.
+// api/contract/models.json, registry.json and providers/.
 // Do not edit: change the contract and run
 //   python3 -I scripts/generate_swift_contract.py
 // CI fails when this file differs from a fresh run (rule AR-002).
+
+import Foundation
 
 /// A fact of the model catalog, with how it is known (contract decision UX-4).
 public struct CatalogFact<Value: Equatable & Sendable>: Equatable, Sendable {
@@ -1038,22 +1292,110 @@ public struct ProviderModels: Equatable, Sendable {
     }
 }
 
+/// The prices of one kind of request, in US dollars per million tokens.
+public struct CatalogRates: Equatable, Sendable {
+    /// Input not read from a cache.
+    public let input: Decimal
+    /// Output, reasoning included.
+    public let output: Decimal
+    /// Input read from the prompt cache.
+    public let cacheRead: Decimal
+    /// Input written to the prompt cache; nil where the vendor states no
+    /// price for a write, and written tokens then count at `input`.
+    public let cacheWrite: Decimal?
+}
+
+/// The prices of a request whose prompt (input, cache reads and cache
+/// writes) has at least `fromPromptTokens` tokens; they apply to the whole request.
+public struct CatalogLongPromptPrice: Equatable, Sendable {
+    public let fromPromptTokens: Int
+    public let rates: CatalogRates
+
+    public init(fromPromptTokens: Int, input: Decimal, output: Decimal, cacheRead: Decimal, cacheWrite: Decimal?) {
+        self.fromPromptTokens = fromPromptTokens
+        self.rates = CatalogRates(input: input, output: output, cacheRead: cacheRead, cacheWrite: cacheWrite)
+    }
+}
+
+/// A token model's price from its vendor's pricing page (FR-070, FR-077).
+public struct CatalogPrice: Equatable, Sendable {
+    public let rates: CatalogRates
+    /// Nil where the page names no long-prompt tier.
+    public let longPrompt: CatalogLongPromptPrice?
+    public let evidence: Evidence
+    public let source: String
+    public let checkedOn: String
+
+    public init(
+        input: Decimal, output: Decimal, cacheRead: Decimal, cacheWrite: Decimal?, longPrompt: CatalogLongPromptPrice?,
+        evidence: Evidence, source: String, checkedOn: String
+    ) {
+        self.rates = CatalogRates(input: input, output: output, cacheRead: cacheRead, cacheWrite: cacheWrite)
+        self.longPrompt = longPrompt
+        self.evidence = evidence
+        self.source = source
+        self.checkedOn = checkedOn
+    }
+
+    /// The rates of one request whose prompt has `promptTokens` tokens.
+    public func rates(promptTokens: Int) -> CatalogRates {
+        guard let longPrompt, promptTokens >= longPrompt.fromPromptTokens else { return rates }
+        return longPrompt.rates
+    }
+}
+
+/// One model a token provider's chat endpoint serves (FR-070).
+public struct CatalogTokenModel: Equatable, Sendable {
+    /// The exact name the chat endpoint accepts.
+    public let id: String
+    public let evidence: Evidence
+    public let source: String
+    public let checkedOn: String
+    /// Who makes the model; an aggregator's models have other vendors (FR-075).
+    public let vendor: String
+    /// A model that does not support tools is never a seat's model.
+    public let supportsTools: Bool
+    public let contextWindow: Int
+    public let price: CatalogPrice
+}
+
+/// One token provider's dated model snapshot.
+public struct TokenProviderModels: Equatable, Sendable {
+    public let provider: Provider
+    /// In drop-down order.
+    public let models: [CatalogTokenModel]
+
+    public func model(_ id: String) -> CatalogTokenModel? { models.first { $0.id == id } }
+}
+
 /// The contract's model catalog (api/contract/models.json): the one list the
-/// app offers and the server accepts (UX-4, UX-7).
+/// app offers and the server accepts (UX-4, UX-7, FR-070).
 public enum ModelCatalog {
+    /// A login provider's models; nil for a token provider.
     public static func entry(for provider: Provider) -> ProviderModels? {
         providers.first { $0.provider == provider }
     }
 
+    /// A token provider's snapshot; nil for a login provider or a token
+    /// provider with none.
+    public static func tokenEntry(for provider: Provider) -> TokenProviderModels? {
+        tokenProviders.first { $0.provider == provider }
+    }
+
+    /// The login providers' models.
     public static let providers: [ProviderModels] = ["""]
     seen = set()
+    token_lines = []
     for entry in models["providers"]:
         name = entry["provider"]
-        if name not in logins:
-            raise Problem(f"models.json: {name} is not a login provider")
         if name in seen:
             raise Problem(f"models.json: {name} is listed twice")
         seen.add(name)
+        if name in tokens and name in provider_files:
+            token_lines += token_models_swift(entry, provider_files[name], fact_fields)
+            continue
+        if name not in logins:
+            raise Problem(f"models.json: {name} is not a login provider, nor a token provider with a descriptor")
         native = entry["native_effort"]
         lines.append("        ProviderModels(")
         lines.append(f"            provider: .{case_name(name)},")
@@ -1083,6 +1425,9 @@ public enum ModelCatalog {
             lines.append(f"                    minToolVersion: {minimum},")
             lines.append(f"                    efforts: {efforts_text}),")
         lines.append("            ]),")
+    lines += ["    ]", "", "    /// The token providers' priced snapshots (FR-070).",
+              "    public static let tokenProviders: [TokenProviderModels] = ["]
+    lines += token_lines
     lines += ["    ]", "}", ""]
     return "\n".join(lines)
 
@@ -1140,6 +1485,8 @@ def main(argv):
     parser.add_argument("--providers", type=Path, default=DEFAULT_PROVIDERS)
     parser.add_argument("--harnesses", type=Path, default=DEFAULT_HARNESSES)
     parser.add_argument("--schemas", type=Path, default=DEFAULT_SCHEMAS)
+    parser.add_argument("--replies", type=Path, default=DEFAULT_REPLIES,
+                        help="the stand-ins' reply files, which each HTTP outcome rule names")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--stand-ins", type=Path, default=None,
                         help="the stand-ins' JSON copy; default: mac/Tests/StandIns/providers.json, "
@@ -1154,11 +1501,12 @@ def main(argv):
         readers = json.loads(arguments.readers.read_text(encoding="utf-8"))
         roles = json.loads(arguments.roles.read_text(encoding="utf-8"))
         models = json.loads(arguments.models.read_text(encoding="utf-8"))
-        descriptors = load_descriptors(registry, arguments.providers, arguments.harnesses, arguments.schemas)
+        descriptors = load_descriptors(registry, arguments.providers, arguments.harnesses, arguments.schemas,
+                                       arguments.replies)
         outputs = {
             arguments.output: generate(registry, openapi, hooks, readers, descriptors),
             arguments.output.with_name("AgentTools.swift"): generate_tools(registry, openapi, roles),
-            arguments.output.with_name("ModelCatalog.swift"): generate_models(models, registry),
+            arguments.output.with_name("ModelCatalog.swift"): generate_models(models, registry, descriptors),
             stand_ins: stand_in_providers(descriptors),
         }
         for output, text in outputs.items():

@@ -25,7 +25,8 @@ module PayloadRules
     [ "task.claimed", "model" ] => "PRD Credentials, What is recorded",
     [ "review.started", "model" ] => "PRD Credentials, What is recorded",
     [ "job.claimed", "model" ] => "PRD Credentials, What is recorded",
-    [ "credential.switched", "model" ] => "PRD Credentials, What is recorded"
+    [ "credential.switched", "model" ] => "PRD Credentials, What is recorded",
+    [ "credential.added", "model" ] => "PRD FR-082: every token carries a model; ADR 0024 item 7"
   }.freeze
 
   # (type, property) => [vocabulary, relation]. The property's enum, less
@@ -441,7 +442,8 @@ class PayloadSchemasTest < Minitest::Test
     PayloadRules::OPEN_STRINGS.each_key do |type, property|
       next unless property == "model"
 
-      pattern = Regexp.new(schema_for(type, 1).fetch("properties").fetch(property).fetch("pattern"))
+      latest = registry["event_types"].find { |entry| entry["type"] == type }.fetch("schema_versions").max
+      pattern = Regexp.new(schema_for(type, latest).fetch("properties").fetch(property).fetch("pattern"))
       refute_match pattern, "someone@example.test", "#{type}.#{property}"
       assert_match pattern, "claude-model-1", "#{type}.#{property}"
     end

@@ -41,7 +41,8 @@ class ReportRequestResultTest < ActiveSupport::TestCase
     assert_not_nil credential.last_verified_at
     assert_equal [ "credential.added" ], written.map(&:type)
     event = written.first
-    assert_equal [ "credential", credential.id, "app", @scenario.helper.id, "add-passed-key", {} ],
+    assert_equal [ "credential", credential.id, "app", @scenario.helper.id, "add-passed-key",
+                   { "model" => credential.model.presence, "run_spend_ceiling" => nil } ],
       [ event.subject_kind, event.subject_id, event.actor_kind, event.actor_id, event.command_id, event.payload ]
     assert_equal credential.last_verified_at, event.at
     request.reload

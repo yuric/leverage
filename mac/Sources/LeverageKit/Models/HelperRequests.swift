@@ -5,6 +5,8 @@ import Foundation
 public struct HelperRequestParams: Codable, Equatable, Sendable {
     public let provider: Provider?
     public let credentialKind: CredentialKind?
+    /// A start request's harness, so the helper never infers a token run (ADR 0024 item 6).
+    public let harness: Harness?
     public let role: SeatRole?
     /// The seat's model; nil for the tool's default.
     public let model: String?
@@ -18,7 +20,8 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
 
     public init(
         provider: Provider? = nil, credentialKind: CredentialKind? = nil, role: SeatRole? = nil,
-        model: String? = nil, effort: String? = nil, taskID: UUID? = nil, reviewID: UUID? = nil
+        model: String? = nil, effort: String? = nil, taskID: UUID? = nil, reviewID: UUID? = nil,
+        harness: Harness? = nil
     ) {
         self.provider = provider
         self.credentialKind = credentialKind
@@ -27,10 +30,11 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
         self.effort = effort
         self.taskID = taskID
         self.reviewID = reviewID
+        self.harness = harness
     }
 
     enum CodingKeys: String, CodingKey {
-        case provider, role, model, effort
+        case provider, role, model, effort, harness
         case taskID = "task_id"
         case reviewID = "review_id"
         case credentialKind = "credential_kind"

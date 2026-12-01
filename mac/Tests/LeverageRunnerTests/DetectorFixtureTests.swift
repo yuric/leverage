@@ -406,14 +406,17 @@ struct RecordedReply: Sendable {
 
     var fileName: String { (path as NSString).lastPathComponent }
 
-    /// Every run and status reply's path, sorted. Usage replies have their
-    /// own shape and are exercised by the helper's reader fixture tests.
+    /// Every login's run and status reply's path, sorted. Usage replies have
+    /// their own shape and are exercised by the helper's reader fixture
+    /// tests. A token's run replies, under `<harness>/<provider>/`, show its
+    /// provider's HTTP outcome rules, which `HTTPOutcomesTests` holds them to.
     static let paths: [String] = {
         let root = StandIns.replies
         let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?
             .compactMap { $0 as? URL }
             .filter { $0.pathExtension == "json" && !$0.lastPathComponent.hasPrefix("usage-") } ?? []
         return files.map { String($0.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count + 1)) }
+            .filter { path in path.split(separator: "/").first.flatMap { Provider(rawValue: String($0)) } != nil }
             .sorted()
     }()
 
