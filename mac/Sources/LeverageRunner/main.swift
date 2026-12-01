@@ -10,6 +10,8 @@ import LeverageKit
 // going away (a crash, SIGKILL) is the same stop (RunnerParent, PK-8). When
 // the account stops (a limit or a sign-out) it exits 5 and prints one
 // report line on standard output, for the helper to send (HD-5, HD-6).
+// A run on an API token reads the token once from standard input and holds
+// it in memory only (FR-069).
 
 let environment = ProcessInfo.processInfo.environment
 
@@ -63,9 +65,27 @@ let parentWatch = RunnerParent.watch { [loop] in
     loop.stop()
 }
 
+// A run on an API token has a folder of its own, made once a stop is a
+// stop and removed however the run ends, the stop signals included (FR-069,
+// ADR 0024 item 4). One a crash leaves goes at the helper's next start.
+if let runFolder = configuration.run.runFolder {
+    do {
+        try RunFolders.create(runFolder)
+    } catch {
+        log.error("not started: the run's folder was not made: \(error)")
+        exit(RunnerExit.configuration.rawValue)
+    }
+}
 log.info("started: \(configuration)")
 let code = await loop.run()
 parentWatch?.cancel()
 stopSignals.forEach { $0.cancel() }
+if let runFolder = configuration.run.runFolder {
+    do {
+        try RunFolders.remove(runFolder)
+    } catch {
+        log.warning("the run's folder was not removed: \(error)")
+    }
+}
 // Code 5: the report line, the runner's one line on standard output (HD-6).
 exit(RunnerEnd.finish(code: code, report: loop.endReport, log: log, write: RunnerEnd.standardOutput))
