@@ -184,7 +184,7 @@ class Storage:
             # The site deployment role already has distribution-scoped invalidation
             # access. Its workflow never receives the bot's AWS credentials.
             choice = {DOWNLOAD: "download", CATALOG: "catalog"}[key]
-            url = subprocess.check_output(["gh", "workflow", "run", "invalidate-mac-channel.yml",
+            url = subprocess.check_output(["gh", "workflow", "run", "deploy-marketing.yml",
                 "-R", "yuric/leverage", "--ref", "main", "-f", f"object={choice}"], text=True).strip()
             match = re.fullmatch(r"https://github\.com/yuric/leverage/actions/runs/([0-9]+)", url)
             if not match:
