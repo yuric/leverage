@@ -248,6 +248,12 @@ jobs:
         run: scripts/e2e_questions_approvals.sh
       - name: The credentials end-to-end run
         run: scripts/e2e_credentials.sh
+      # API tokens that carry out work (FR-071, ADR 0024 item 21): six
+      # cases on the stand-in opencode and the stand-in provider API, each
+      # on a compose project of its own, with the replay, the recovery
+      # times and the secret scan with the token markers.
+      - name: The tokens' end-to-end run
+        run: scripts/e2e_tokens.sh
       # A backup restored into a cluster whose volume was removed, from a
       # seeded log (milestone 3 plan §5.3).
       - name: The restore drill

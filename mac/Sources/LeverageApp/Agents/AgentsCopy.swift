@@ -75,7 +75,7 @@ enum AgentsCopy: OwnerFacingCopy {
         case .stopping: "Stopping…"
         case .remove: "Remove"
         case .copied: "Copied"
-        case .startFailed: "{name} could not start. Check its login in Credentials."
+        case .startFailed: "{name} could not start. Check its login or token in Credentials."
         case .stopFailed: "{name} did not stop. Try again."
         case .stateNotRunning: "Not running."
         case .stateWaitingFor: "Waiting for {account}."

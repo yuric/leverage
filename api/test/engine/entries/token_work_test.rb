@@ -26,11 +26,21 @@ class TokenWorkTest < ActiveSupport::TestCase
 
   # --- candidates (rule 1, FR-071, FR-082) ------------------------------------------------
 
-  test "with the real descriptors a token is no candidate, whatever it carries" do
+  test "while every token provider says it carries out no work, a token is no candidate, whatever it carries" do
+    tokens_switched_off
     login, token, seat = login_then_token
 
     assert_equal [ login.id ], Leverage::Candidates.for(seat).map(&:id)
     assert_not_includes Leverage::Providers.runnable, token.provider
+  end
+
+  test "FR-071: with the real descriptors a Claude API token below the seat's own runs on opencode and is a candidate" do
+    login = scenario.credential(provider: "claude", model: "claude-opus-5-5")
+    token = scenario.token_credential(provider: "claude_api", model: "claude-sonnet-5-5", run_spend_ceiling: "2.00")
+    seat = scenario.seat(role: "builder", credential: login, model: "claude-opus-5-5")
+
+    assert_equal [ login.id, token.id ], Leverage::Candidates.for(seat).map(&:id)
+    assert_equal "opencode", Leverage::Providers.harness_for(token.provider)
   end
 
   test "once its provider carries out work on a harness, a token below the seat's own is a candidate" do
@@ -119,7 +129,8 @@ class TokenWorkTest < ActiveSupport::TestCase
     [ login, token, seat, task ]
   end
 
-  test "with the real descriptors a report on a token is invalid" do
+  test "while its provider carries out no work, a report on a token is invalid" do
+    tokens_switched_off
     token = scenario.token_credential(provider: "openrouter", model: TokenWorld::MODEL, run_spend_ceiling: "2.00")
     seat = scenario.seat(role: "builder", credential: scenario.credential)
     task = scenario.task(state: "working", builder: seat)

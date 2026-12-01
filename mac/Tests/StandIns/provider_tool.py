@@ -193,14 +193,43 @@ def record_json(name, value):
             out.write(line + "\n")
 
 
+def parent_process():
+    """What the process that started this one, the runner for a seat's run,
+    shows of a token: its program's name, whether its arguments and
+    environment could be read, and whether either holds a token of the
+    made-up form (FR-069). Never a value. Linux reads /proc, macOS `ps -E`,
+    which shows the environment of a process of the same user."""
+    parent = os.getppid()
+    try:
+        with open(f"/proc/{parent}/cmdline", "rb") as handle:
+            arguments = handle.read().decode("utf-8", "replace").split("\0")
+        with open(f"/proc/{parent}/environ", "rb") as handle:
+            environment = handle.read().decode("utf-8", "replace").split("\0")
+        program = arguments[0] if arguments else ""
+        text = "\n".join(arguments + environment)
+        read = any(entry.startswith("PATH=") for entry in environment)
+    except OSError:
+        def ps(*columns):
+            return subprocess.run(["/bin/ps", *columns, "-p", str(parent)], capture_output=True, text=True,
+                                  check=False).stdout.strip()
+        program = ps("-o", "comm=")
+        text = ps("-E", "-ww", "-o", "command=")
+        read = " PATH=" in text
+    return {"program": os.path.basename(program), "read": read, "holds_token": bool(TOKEN_MARKER.search(text))}
+
+
 def record_call(tool, argv):
     """Records a run. A key variable's value is never written: only whether
-    it held a token of the made-up form ("[token]") or something else."""
+    it held a token of the made-up form ("[token]") or something else. For
+    a token harness, what its parent process shows of a token too."""
     env = dict(os.environ)
     for variable in set(KEY_VARIABLES.values()):
         if variable in env:
             env[variable] = "[token]" if TOKEN_MARKER.fullmatch(env[variable]) else "[not a token]"
-    record_json("calls.jsonl", {"tool": tool, "argv": argv, "cwd": os.getcwd(), "env": env})
+    call = {"tool": tool, "argv": argv, "cwd": os.getcwd(), "env": env}
+    if tool in KEY_VARIABLES:
+        call["parent"] = parent_process()
+    record_json("calls.jsonl", call)
 
 
 def scenario():

@@ -6,9 +6,11 @@ module Leverage
       # seat.connected. The SM-42 side events (No reviewer is eligible) are
       # not written in this milestone (SC-11).
       #
-      # With credential_id, a seat the app runs: an API credential is 422
-      # invalid (TK-4). An unknown or unfinished login is 404. The provider is the
-      # login's, and naming another is 422 invalid. The seat has no token
+      # With credential_id, a seat the app runs: an API token is 422
+      # invalid while its provider carries out no work, or while it has no
+      # model or no per-run spend ceiling (TK-4, FR-071). An unknown or
+      # unfinished credential is 404. The provider is the credential's, and
+      # naming another is 422 invalid. The seat has no token
       # until the helper picks up its start (issue_seat_token); it is
       # stopped, wanted running, and start_seat is queued (IN-30).
       #
@@ -61,7 +63,12 @@ module Leverage
 
         def load_login(ctx, credential_id)
           @credential = Credential.find_by(id: credential_id, workspace_id: ctx.workspace.id)
-          raise Invalid, "A seat's credential must be a login" if @credential && !Providers.runs_work?(@credential.provider)
+          # A credential that carries out work (FR-071): a login, or a token
+          # whose provider carries out work and that has a model and a
+          # per-run spend ceiling (FR-077, FR-082, ADR 0024 items 7 and 17).
+          if @credential && !(Providers.runs_work?(@credential.provider) && @credential.runnable_token_settings?)
+            raise Invalid, "A seat's credential must carry out work"
+          end
           raise NotFound, "No such login" unless @credential&.last_verified_at
           raise Invalid, "The seat's provider is its login's" if @provider && @provider != @credential.provider
 

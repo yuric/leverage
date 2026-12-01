@@ -2,7 +2,7 @@
 
 This page keeps the reasons, the screen design and the build order for the
 requirements under [Directing agents](../PRD.md#directing-agents) in the main
-PRD. Those requirements, FR-087 to FR-120, are what gets built.
+PRD. Those requirements, FR-087 to FR-119 and FR-121, are what gets built.
 
 Status: not started. On 2026-12-01 the owner accepted six features out of
 eleven proposals. The proposals were drawn from Linear and from Grok Build,
@@ -62,7 +62,7 @@ two-column grid.
 
 Each card's menu keeps the roster's Change, Remove and permissions.
 
-### Chat (FR-091 to FR-102, FR-120)
+### Chat (FR-091 to FR-102, FR-121)
 
 The Chat tab sits below Needs you. Messages run oldest first, with the newest
 at the foot, above the message field. A line above the field says "Every
@@ -237,7 +237,7 @@ Labels are small pills with a coloured dot.
    the capability call for `propose_solutions`, the job, and the runner and
    MCP server supplying solutions. Inline solutions on the floor follow.
 4. **Tags.** FR-108 to FR-111, and the tag menu actions.
-5. **Chat and delegation.** FR-091 to FR-102 and FR-120, with the runner's mention
+5. **Chat and delegation.** FR-091 to FR-102 and FR-121, with the runner's mention
    reply and task proposal, `mention` in the capability call, the join
    instructions, the floor's Replying in chat state, and the delegate menu
    actions.

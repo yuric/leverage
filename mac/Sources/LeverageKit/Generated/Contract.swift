@@ -1509,7 +1509,7 @@ extension Provider {
         case .claudeApi: return ProviderDescriptor(
                 provider: .claudeApi,
                 displayName: "Claude API",
-                runsWork: false,
+                runsWork: true,
                 singleLogin: false,
                 api: ProviderAPI(baseURL: Evidenced(URL(string: "https://api.anthropic.com/v1")!, .documented), authentication: Evidenced(TokenAuthentication(header: "Authorization", scheme: "Bearer"), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/models", .documented), requestHeaders: Evidenced(["anthropic-version": "2026-10-21"], .documented), responseHeaders: Evidenced(["anthropic-ratelimit-requests-remaining"], .documented), reader: .anthropicModels, wireFamilies: Evidenced([.openaiChat], .documented), chatBaseURL: Evidenced(URL(string: "https://api.anthropic.com/v1")!, .documented), httpOutcomes: Evidenced([
                     HTTPOutcomeRule(status: 401, errorCodes: [], header: nil, outcome: .signedOut, replyFile: "opencode/claude_api/run-signed-out.json", basis: .invented),
@@ -1519,7 +1519,7 @@ extension Provider {
         case .openaiApi: return ProviderDescriptor(
                 provider: .openaiApi,
                 displayName: "OpenAI API",
-                runsWork: false,
+                runsWork: true,
                 singleLogin: false,
                 api: ProviderAPI(baseURL: Evidenced(URL(string: "https://api.openai.com/v1")!, .documented), authentication: Evidenced(TokenAuthentication(header: "Authorization", scheme: "Bearer"), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/models", .documented), requestHeaders: Evidenced([:], .documented), responseHeaders: Evidenced(["x-ratelimit-remaining-requests"], .documented), reader: .openaiModels, wireFamilies: Evidenced([.openaiChat], .documented), chatBaseURL: Evidenced(URL(string: "https://api.openai.com/v1")!, .documented), httpOutcomes: Evidenced([
                     HTTPOutcomeRule(status: 401, errorCodes: [], header: nil, outcome: .signedOut, replyFile: "opencode/openai_api/run-signed-out.json", basis: .invented),
@@ -1529,7 +1529,7 @@ extension Provider {
         case .geminiApi: return ProviderDescriptor(
                 provider: .geminiApi,
                 displayName: "Gemini API",
-                runsWork: false,
+                runsWork: true,
                 singleLogin: false,
                 api: ProviderAPI(baseURL: Evidenced(URL(string: "https://generativelanguage.googleapis.com/v1beta")!, .documented), authentication: Evidenced(TokenAuthentication(header: "x-goog-api-key", scheme: nil), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/models", .documented), requestHeaders: Evidenced([:], .documented), responseHeaders: Evidenced([], .documented), reader: .geminiModels, wireFamilies: Evidenced([.openaiChat], .documented), chatBaseURL: Evidenced(URL(string: "https://generativelanguage.googleapis.com/v1beta/openai")!, .documented), httpOutcomes: Evidenced([
                     HTTPOutcomeRule(status: 401, errorCodes: [], header: nil, outcome: .signedOut, replyFile: "opencode/gemini_api/run-signed-out.json", basis: .invented),
@@ -1539,7 +1539,7 @@ extension Provider {
         case .grokApi: return ProviderDescriptor(
                 provider: .grokApi,
                 displayName: "Grok API",
-                runsWork: false,
+                runsWork: true,
                 singleLogin: false,
                 api: ProviderAPI(baseURL: Evidenced(URL(string: "https://api.x.ai/v1")!, .documented), authentication: Evidenced(TokenAuthentication(header: "Authorization", scheme: "Bearer"), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/api-key", .documented), requestHeaders: Evidenced([:], .documented), responseHeaders: Evidenced([], .documented), reader: .xaiKey, wireFamilies: Evidenced([.openaiChat], .documented), chatBaseURL: Evidenced(URL(string: "https://api.x.ai/v1")!, .documented), httpOutcomes: Evidenced([
                     HTTPOutcomeRule(status: 401, errorCodes: [], header: nil, outcome: .signedOut, replyFile: "opencode/grok_api/run-signed-out.json", basis: .invented),

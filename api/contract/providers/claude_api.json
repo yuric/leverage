@@ -2,7 +2,7 @@
   "schema_version": 1,
   "provider": "claude_api",
   "display_name": "Claude API",
-  "runs_work": false,
+  "runs_work": true,
   "single_login": false,
   "api": {
     "base_url": "https://api.anthropic.com/v1",
@@ -54,9 +54,9 @@
       "evidence": "PRD"
     },
     "runs_work": {
-      "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/RunnerConfiguration.swift#L106-L113",
+      "source": "https://github.com/yuric/leverage/blob/cbe75b15576578e171cd69ad5b61a35eaeab6714/docs/adr/0024-tokens-through-opencode.md?plain=1#L151-L153",
       "evidence": "PRD",
-      "note": "The runner refuses a token's provider (FR-071)."
+      "note": "A token runs on opencode, the one harness that accepts openai_chat (ADR 0024 items 1 and 5), and api.wire_families and api.chat_base_url name a documented chat endpoint. Switched on in its own pull request after the stand-in end-to-end cases of scripts/e2e_tokens.sh passed (FR-071). No real opencode run on a real token has been recorded."
     },
     "single_login": {
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/docs/PRD.md?plain=1#L918",

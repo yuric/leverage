@@ -46,15 +46,19 @@ the only registered login usage reader. The five API token readers have
 stand-in coverage. The runner drives opencode 2 for an API token, with
 the prompt on standard input, the key in opencode's environment only,
 spend priced from the model catalog and a per-run spend ceiling, tested
-against a stand-in opencode; no token runs work yet (FR-071), and no real
-opencode run has been made. Each token provider's descriptor names its
-OpenAI-compatible chat endpoint and the rules that judge its failed
-requests, and the model catalog holds a priced model snapshot for each
-([ADR 0024](docs/adr/0024-tokens-through-opencode.md)); no token carries
-out work yet. The server hands work to an API token once its provider's
-descriptor says it carries out work; a token's model and per-run spend
-ceiling are set at Add credential, and the ceiling is changed with
-`set_spend_ceiling`.
+against a stand-in opencode; no real opencode run has been made. Each
+token provider's descriptor names its OpenAI-compatible chat endpoint and
+the rules that judge its failed requests, and the model catalog holds a
+priced model snapshot for each
+([ADR 0024](docs/adr/0024-tokens-through-opencode.md)). Tokens of the
+Claude API, OpenAI API, Gemini API and Grok API carry out work through
+opencode, which the owner installs (FR-071); OpenRouter's do not until
+the owner decides FR-075. A token's model and per-run spend ceiling are
+set at Add credential, and the ceiling is changed with
+`set_spend_ceiling`. Stand-in end-to-end cases show a token that stops
+working held until Verify, a spend limit handed off, a run stopped at its
+ceiling and held with `budget`, a run held with `budget` at its task's cap, a model with no price never started, and
+a Claude login handing off to a Claude API token.
 
 Add task and Edit contract use the task's title and details. Upgrading
 folds existing task goals into their details. Add task can fill the work
@@ -178,6 +182,8 @@ research, and the following code and checks.
   task from the form to Done and two builders giving a task back),
   `e2e_questions_approvals.sh` (eight stand-in cases, with MCP),
   `e2e_credentials.sh` (three stand-in cases with replay and secret scans),
+  `e2e_tokens.sh` (six stand-in cases of API tokens that carry out work,
+  with replay, recovery times and secret scans),
   `capture_reader_reply.py` (a maintainer-only developer check),
   `refresh_models.py` (the maintainer rewrites a token provider's model
   snapshot from its listing; it refuses under CI),
@@ -195,7 +201,8 @@ research, and the following code and checks.
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
   migrations-from-zero check, the import check, the home folder check, the
   reply-file check, the capture self-test, app bundle, on Linux the end-to-end runs (`e2e_core_loop.sh`,
-  `e2e_handoff.sh`, `e2e_rule_checks.sh`, `e2e_questions_approvals.sh`, `e2e_credentials.sh`)
+  `e2e_handoff.sh`, `e2e_rule_checks.sh`, `e2e_questions_approvals.sh`, `e2e_credentials.sh`,
+  `e2e_tokens.sh`)
   and the restore drill, on Linux the made-up provider check, and the
   eval suite's checks (`check_evals.py` and the self-tests of the eval
   scripts), the marketing page and deployment tests, and the subscription
@@ -485,6 +492,7 @@ scripts/e2e_handoff.sh                               # six interrupted runs and 
 scripts/e2e_rule_checks.sh                           # nine runs, one compose project each
 scripts/e2e_questions_approvals.sh                   # eight runs with stand-ins, including MCP
 scripts/e2e_credentials.sh                          # three stand-in Credentials cases
+scripts/e2e_tokens.sh                                # six stand-in cases of tokens that carry out work
 scripts/restore_drill.sh                             # back up, empty the cluster, restore, replay
 python3 -I scripts/made_up_provider_check.py         # a made-up provider by data alone: build the runner lane, run its suites
 scripts/speed_run.sh                                 # 50 seats for 120 s; prints the speed table

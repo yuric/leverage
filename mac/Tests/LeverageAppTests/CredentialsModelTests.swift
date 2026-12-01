@@ -224,7 +224,9 @@ struct CredentialsModelTests {
     func changeCeilingOnlyForWorkingTokens() async {
         let owner = owner([
             Fixtures.credential(Fixtures.loginID, name: "Personal"),
-            Fixtures.token(Fixtures.geminiLoginID, name: "Work", position: 2),
+            // OpenRouter does not run work until the owner decides FR-075.
+            Fixtures.token(Fixtures.geminiLoginID, name: "Work", provider: .openrouter, model: "x-ai/grok-4.7",
+                           position: 2),
         ])
         let model = makeModel(owner)
         await model.load()

@@ -45,11 +45,12 @@ these steps, a descriptor schema or a kind of harness updates this guide.
   signed out or failed. Handoff, the holds and the restart sweep act on
   the outcome, never on the provider or the harness (FR-066).
 
-Today every login runs on exactly one harness, every token provider runs
-on opencode (`harnesses/opencode.json`, the one harness that accepts
-`openai_chat`), and every token provider says `"runs_work": false`
-(FR-071), so no token is offered for work yet. Switching a provider on is
-its own pull request.
+Today every login runs on exactly one harness and every token provider
+runs on opencode (`harnesses/opencode.json`, the one harness that accepts
+`openai_chat`). The Claude API, OpenAI API, Gemini API and Grok API say
+`"runs_work": true`; OpenRouter says false until the owner decides how
+the provider rule treats an aggregator (FR-075). Switching a provider on
+is its own pull request (FR-071).
 
 ## Where each fact lives
 
@@ -408,7 +409,9 @@ does on `openai_chat` ([ADR 0024](../../../docs/adr/0024-tokens-through-opencode
    in `models.json`, or does not support tools, is refused before any tool
    starts.
 8. Turning a provider's `runs_work` to true is a pull request of its own,
-   after the stand-in end-to-end cases pass (FR-071).
+   after the stand-in end-to-end cases pass (FR-071): add or adapt a case
+   in `mac/Tests/LeverageEndToEndTests/TokenWorkEndToEndTests.swift` and
+   run `scripts/e2e_tokens.sh`.
 
 ## Checks
 

@@ -102,7 +102,8 @@ struct CredentialRowTests {
         #expect(token.actions == [.rename, .changeCeiling, .verify, .remove])
 
         // The same token while its provider does not run work (FR-071).
-        let idle = CredentialRow(entry, now: now, calendar: AgentFixtures.utc, locale: AgentFixtures.usEnglish)
+        let idle = CredentialRow(
+            entry, now: now, calendar: AgentFixtures.utc, locale: AgentFixtures.usEnglish, tables: .tokensOff)
         #expect(!idle.runsWork)
         #expect(idle.tokenLine == "Not used for work yet. Leverage checks it and shows what its provider reports.")
         #expect(idle.modelLine == nil)
