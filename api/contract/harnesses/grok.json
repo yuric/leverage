@@ -38,7 +38,7 @@
   },
   "sources": {
     "display_name": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:342",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L342",
       "evidence": "PRD"
     },
     "runtime": {
@@ -72,32 +72,36 @@
       "note": "Nothing gates it today: every login's tool is given builds, whose briefing asks for checks to be run."
     },
     "tool.name": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:342",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L342",
       "evidence": "probe"
     },
     "tool.account_folder_variable": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:343-345",
-      "evidence": "unverified"
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L343-L345",
+      "evidence": "unverified",
+      "note": "How Grok Build keeps an account is not known; it is treated as one sign-in for the Mac (CL-21)."
     },
     "tool.version_arguments": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:346",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L346",
       "evidence": "probe"
     },
     "tool.status": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:347-349",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L347-L349",
       "evidence": "probe"
     },
     "tool.sign_in": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:350-354",
-      "evidence": "help"
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L350-L354",
+      "evidence": "help",
+      "note": "`grok login --help`: \"--oauth  Force browser (loopback) login instead of device-code authentication\"."
     },
     "tool.installer": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:355-356",
-      "evidence": "unverified"
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L355-L356",
+      "evidence": "unverified",
+      "note": "The vendor's pages answered 403 and 404 again on 2026-11-19."
     },
     "tool.environment": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:357-358",
-      "evidence": "unverified"
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L357-L358",
+      "evidence": "unverified",
+      "note": "Grok was not signed in on the Mac that took the facts, so no prompt has run."
     }
   }
 }

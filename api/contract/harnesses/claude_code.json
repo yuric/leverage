@@ -48,7 +48,7 @@
   },
   "sources": {
     "display_name": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:284",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L284",
       "evidence": "PRD"
     },
     "runtime": {
@@ -82,32 +82,34 @@
       "note": "Nothing gates it today: every login's tool is given builds, whose briefing asks for checks to be run."
     },
     "tool.name": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:284",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L284",
       "evidence": "probe"
     },
     "tool.account_folder_variable": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:285",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L285",
       "evidence": "probe"
     },
     "tool.version_arguments": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:286",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L286",
       "evidence": "probe"
     },
     "tool.status": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:287",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L287",
       "evidence": "probe"
     },
     "tool.sign_in": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:288-292",
-      "evidence": "help"
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L288-L292",
+      "evidence": "help",
+      "note": "`claude auth login --help`: \"Sign in to your Anthropic account\"; it does not say whether it opens the browser or reads input."
     },
     "tool.installer": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:293-297",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L293-L297",
       "evidence": "documented"
     },
     "tool.environment": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:298-300",
-      "evidence": "probe"
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L298-L300",
+      "evidence": "probe",
+      "note": "Without USER, `claude auth status` answers signed out on the Mac that took the facts: the tool finds its login by the user's name."
     }
   }
 }

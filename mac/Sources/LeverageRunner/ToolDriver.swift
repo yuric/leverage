@@ -199,13 +199,17 @@ enum ProviderShapes {
 /// environment, standard input closed, the work folder as its folder, the
 /// time limit, and the whole process group ended on a stop (CL-10, CL-23).
 struct ProcessToolDriver: ToolDriver {
-    let tool: ToolConfiguration
+    /// The run's neutral part: the model, effort and time limit it passes.
+    let run: RunConfiguration
+    /// The command-line tool it starts.
+    let tool: ToolSettings
     let shape: any ProviderShape
 
-    init(tool: ToolConfiguration) throws {
-        guard let shape = ProviderShapes.shape(for: tool.provider) else {
-            throw RunnerConfigurationError.unsupportedProvider(tool.provider.rawValue)
+    init(run: RunConfiguration, tool: ToolSettings) throws {
+        guard let shape = ProviderShapes.shape(for: run.provider) else {
+            throw RunnerConfigurationError.unsupportedProvider(run.provider.rawValue)
         }
+        self.run = run
         self.tool = tool
         self.shape = shape
     }
@@ -227,7 +231,7 @@ struct ProcessToolDriver: ToolDriver {
     }
 
     func execute(_ request: ToolRunRequest) async throws -> ToolRun {
-        let prompt = request.prompt, folder = request.folder, purpose = request.purpose
+        let prompt = request.prompt
         // Refused here, with a reason that names the sizes, where the Mac
         // would only answer `E2BIG`. A build, a review and an outward
         // action reach this check; a job asks first (`JobToolRun`).
@@ -236,7 +240,7 @@ struct ProcessToolDriver: ToolDriver {
         // work folder and removed after the run.
         var scratch: URL?
         if shape.usesOutputFile {
-            let base = tool.parentEnvironment[EnvironmentKeys.tmpdir].map { URL(fileURLWithPath: $0) }
+            let base = run.parentEnvironment[EnvironmentKeys.tmpdir].map { URL(fileURLWithPath: $0) }
                 ?? FileManager.default.temporaryDirectory
             let made = base.appendingPathComponent("leverage-run-\(UUID().uuidString.lowercased())")
             do {
@@ -250,16 +254,7 @@ struct ProcessToolDriver: ToolDriver {
         defer { if let scratch { try? FileManager.default.removeItem(at: scratch) } }
         let outputFile = scratch?.appendingPathComponent("last-message.txt")
 
-        let seat = request.seatModel
-        // A caller's limit (a job's, RD-34) only ever shortens the run.
-        let seconds = max(1, min(request.timeLimitSeconds ?? tool.timeoutSeconds, tool.timeoutSeconds))
-        let input = ShapeInput(
-            prompt: prompt, folder: folder.path, purpose: purpose,
-            model: seat ? tool.model : nil, effort: seat ? tool.effort : nil,
-            outputFile: outputFile?.path, timeoutSeconds: seconds)
-        let subprocess = SubprocessRequest(
-            executable: tool.toolPath, arguments: shape.arguments(input), environment: tool.toolEnvironment,
-            workingDirectory: folder.path, timeLimit: .seconds(seconds))
+        let subprocess = subprocess(for: request, outputFile: outputFile)
 
         let result: SubprocessResult
         do {
@@ -283,11 +278,39 @@ struct ProcessToolDriver: ToolDriver {
         }
     }
 
+    /// The tool's process for `request`: its program, its arguments from
+    /// the harness's shape, its whole environment, the work folder, and the
+    /// time limit. `outputFile` is where a tool that writes its answer to a
+    /// file is told to write it.
+    func subprocess(for request: ToolRunRequest, outputFile: URL?) -> SubprocessRequest {
+        let seat = request.seatModel
+        // A caller's limit (a job's, RD-34) only ever shortens the run.
+        let seconds = max(1, min(request.timeLimitSeconds ?? run.timeoutSeconds, run.timeoutSeconds))
+        let input = ShapeInput(
+            prompt: request.prompt, folder: request.folder.path, purpose: request.purpose,
+            model: seat ? run.model : nil, effort: seat ? run.effort : nil,
+            outputFile: outputFile?.path, timeoutSeconds: seconds)
+        return SubprocessRequest(
+            executable: tool.toolPath, arguments: shape.arguments(input), environment: tool.toolEnvironment,
+            workingDirectory: request.folder.path, timeLimit: .seconds(seconds))
+    }
+
     private static func reason(_ error: SubprocessError) -> String {
         switch error {
         case .notAbsolute: "the path is not absolute"
         case .notExecutable: "the program is missing or cannot be run"
         case .startFailed(let call, let errno): "\(call) failed with \(errno)"
+        }
+    }
+}
+
+/// The driver of a run, chosen by its harness's runtime (ADR 0022): the
+/// process driver for a command-line tool. `main`, `Probe` and `EvalRun`
+/// each take their driver from here.
+enum RunDrivers {
+    static func driver(for run: RunConfiguration) throws -> any ToolDriver {
+        switch run.runtime {
+        case .cliTool(let tool): try ProcessToolDriver(run: run, tool: tool)
         }
     }
 }

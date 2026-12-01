@@ -48,7 +48,7 @@ enum CodexAppServer {
     ) async -> Response? {
         let timeLeft = account.deadline - ContinuousClock.now
         guard !Task.isCancelled, timeLeft > .zero, let folder = account.accountFolder,
-              let arguments = ProviderCatalog.loginUsage(for: .codex)?.arguments.value,
+              let arguments = ProviderCatalog.loginUsage(for: .codex).arguments.value,
               let child = try? Subprocess.startSession(.init(
                 executable: account.tool.path, arguments: arguments, environment: account.environment,
                 workingDirectory: account.workingDirectory.path, timeLimit: timeLeft,

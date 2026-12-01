@@ -13,6 +13,11 @@ once it makes its first release.
 - Draft Privacy and Terms pages and a private support contact placeholder
   on the Age of Lever site.
 
+- You can delete your Leverage account from your account page on the web or
+  from Settings on the Mac, with your current password. Every browser and Mac
+  is signed out at once and a confirmation email follows. The workspace stays
+  on your Mac, locked to the deleted account.
+
 - The account row shows the subscription's plan, "No subscription", or
   "Card declined" under the email, and its menu shows the plan with its
   price. A subscription payment that does not go through opens one

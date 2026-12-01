@@ -1,5 +1,5 @@
 <h1>Create your Leverage account</h1>
-<p>Use this account on the web and in Leverage for Mac. We use your email to verify your account and help you recover access.</p>
+<p>Use this account on the web and in Leverage for Mac. We use your email to verify your account and help you recover access. You can delete your account at any time from your account page or from Settings in Leverage for Mac.</p>
 <%= form_with url: registration_path, scope: :registration do |form| %>
   <%= form.label :email_address, "Email address" %>
   <%= form.email_field :email_address, required: true, maxlength: 254, autocomplete: "username" %>
