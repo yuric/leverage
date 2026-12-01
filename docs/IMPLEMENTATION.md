@@ -26,6 +26,13 @@ person can pick it up after an interruption.
 
 ## How the build is run
 
+On 2026-12-01 the owner delegated milestone 8, Directing agents, to Claude
+as managing agent and Codex as implementer. The six checkpoints ship in
+one pull request. Claude reviews each checkpoint in the pull request and
+runs the adversarial review. Codex proceeds after each approval. Only
+Claude or the owner merges. The owner reviews Claude's decisions after
+the final report.
+
 The owner delegated this build to one managing agent on 2026-11-19, under
 the delegated-run rule in [CONTRIBUTING.md](../CONTRIBUTING.md). Claude Code
 (Claude Fable 5.2) started as the managing agent. The owner told Codex
@@ -135,6 +142,10 @@ The run ends when the build is done or the owner stops it.
   [#57](https://github.com/yuric/leverage/pull/57)
 
 ### In flight
+
+- Directing agents is in its contract checkpoint on
+  `codex/directing-agents`. The [milestone pull request](https://github.com/yuric/leverage/pull/codex%2Fdirecting-agents)
+  tracks FR-121 to FR-154 and Claude's checkpoint reviews.
 
 - Admin page v1. The owner accepted it on 1 December 2026: the requirements
   are in [the PRD](PRD.md#admin-page) as FR-087 to FR-103, with the design,
@@ -254,7 +265,7 @@ the PRD's milestone list. How the build is run locally is in
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
 | 7 | Analytics page | Not in this build | | See question 1 |
-| 8 | Directing agents | Not started | | The owner accepted six features on 2026-12-01 and kept every choice recorded under the PRD's Open decisions. Requirements FR-121 to FR-154; design and build order in [docs/directing/PRD.md](directing/PRD.md) |
+| 8 | Directing agents | In progress | [milestone pull request](https://github.com/yuric/leverage/pull/codex%2Fdirecting-agents) | The owner accepted six features on 2026-12-01 and kept every choice recorded under the PRD's Open decisions. Requirements FR-121 to FR-154; design and build order in [docs/directing/PRD.md](directing/PRD.md) |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
 `Not in this build`.
