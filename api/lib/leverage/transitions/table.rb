@@ -38,7 +38,9 @@ module Leverage
         change_task_project change_task_cap install_imaginarium_project
       ].freeze
       WORKSPACE = %w[delete_content change_workspace_settings].freeze
-      CREDENTIALS = %w[rename_credential remove_credential reorder_credentials refresh_usage report_reading].freeze
+      CREDENTIALS = %w[
+        rename_credential set_spend_ceiling remove_credential reorder_credentials refresh_usage report_reading
+      ].freeze
       COMMANDS = (TASK_LOOP + TIMERS + SIGN_IN + ACCOUNTS + HANDOFF + OWNER_CONTROLS + RULES + CHECKS + JOBS +
         FINISHING + QUESTIONS + PROJECTS + WORKSPACE + CREDENTIALS).freeze
 

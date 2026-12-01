@@ -50,7 +50,7 @@ class SeatRunPlacementTest < ActiveSupport::TestCase
 
     start = starts(seat).sole
     assert_equal [ @own.id, "queued" ], [ start.credential_id, start.state ]
-    assert_equal({ "role" => "builder", "provider" => "claude", "model" => "made-up-model", "effort" => nil }, start.params)
+    assert_equal({ "role" => "builder", "provider" => "claude", "credential_kind" => "login", "harness" => "claude_code", "model" => "made-up-model", "effort" => nil }, start.params)
   end
 
   test "an idle running seat whose own login is limited moves to the first available one below" do

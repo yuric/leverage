@@ -90,6 +90,7 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
     id = @scenario.credential.id
     operations = {
       "rename_credential" => [ { "id" => id }, { "name" => "Made-up rename" } ],
+      "set_spend_ceiling" => [ { "id" => id }, { "run_spend_ceiling" => "3.00" } ],
       "remove_credential" => [ { "id" => id }, nil ],
       "reorder_credentials" => [ {}, { "order" => [ id ] } ],
       "refresh_usage" => [ {}, nil ],

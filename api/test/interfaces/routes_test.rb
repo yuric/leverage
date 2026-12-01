@@ -42,7 +42,8 @@ class RoutesTest < ActiveSupport::TestCase
   ].freeze
 
   MILESTONE_6 = %w[
-    rename_credential remove_credential reorder_credentials refresh_usage verify_all_credentials report_reading
+    rename_credential set_spend_ceiling remove_credential reorder_credentials refresh_usage verify_all_credentials
+    report_reading
   ].freeze
 
   JOIN_OPERATIONS = {

@@ -6,7 +6,7 @@ class StateTableCredentialsTest < ActiveSupport::TestCase
   include AccountsSupport
 
   COMMANDS = %w[add_credential verify_credential].freeze
-  NEW_COMMANDS = %w[rename_credential remove_credential reorder_credentials refresh_usage].freeze
+  NEW_COMMANDS = %w[rename_credential set_spend_ceiling remove_credential reorder_credentials refresh_usage].freeze
 
   setup { use_scenario }
 
@@ -22,6 +22,8 @@ class StateTableCredentialsTest < ActiveSupport::TestCase
     when "verify_credential" then owner_request(command, { "id" => scenario.credential.id })
     when "rename_credential"
       owner_request(command, { "id" => scenario.credential.id, "name" => "Made-up renamed account" })
+    when "set_spend_ceiling"
+      owner_request(command, { "id" => scenario.token_credential.id, "run_spend_ceiling" => "3.00" })
     when "remove_credential" then owner_request(command, { "id" => scenario.credential.id })
     when "reorder_credentials"
       first = scenario.credential

@@ -123,6 +123,7 @@ module Leverage
         "change_workspace_settings" => "v1/owner/settings#update",
         # Milestone 6's six (its plan §2.3, CT-1).
         "rename_credential" => "v1/owner/credentials#rename",
+        "set_spend_ceiling" => "v1/owner/credentials#ceiling",
         "remove_credential" => "v1/owner/credentials#remove",
         "reorder_credentials" => "v1/owner/credentials#reorder",
         "refresh_usage" => "v1/owner/credentials#refresh",

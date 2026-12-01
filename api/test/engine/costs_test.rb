@@ -166,6 +166,88 @@ class CostsTest < ActiveSupport::TestCase
     assert_equal [ "project_paused" ], Leverage::Holds.open_holds(@task).map(&:reason)
   end
 
+  # FR-077, ADR 0024 item 16.
+  test "a report that the run reached its per-run spend ceiling holds the task with budget, whatever its cap" do
+    @task.update!(budget_cap: nil)
+
+    events = events_written do
+      assert_completed(seat_command(@builder, "report_cost", cost_params.merge("run_ceiling_reached" => true)))
+    end
+
+    assert_equal %w[cost.reported hold.opened inbox.opened], types(events)
+    cost, opened, item = events
+    assert_equal [ cost.id, { "reason" => "budget", "rule_id" => nil, "credential_id" => nil, "rule_check_id" => nil } ],
+      [ opened.cause_id, opened.payload ]
+    assert_equal({ "kind" => "task_budget_reached" }, item.payload)
+    assert_equal [ "budget" ], Leverage::Holds.open_holds(@task).map(&:reason)
+  end
+
+  test "a report without the ceiling flag, or with it false, holds nothing under the cap" do
+    @task.update!(budget_cap: nil)
+
+    events = events_written do
+      assert_completed(seat_command(@builder, "report_cost", cost_params))
+      assert_completed(seat_command(@builder, "report_cost", cost_params.merge("run_ceiling_reached" => false)))
+    end
+
+    assert_equal %w[cost.reported cost.reported], types(events)
+    assert_empty Leverage::Holds.open_holds(@task)
+  end
+
+  test "a second ceiling report keeps the one budget hold" do
+    @task.update!(budget_cap: nil)
+    2.times { assert_completed(seat_command(@builder, "report_cost", cost_params.merge("run_ceiling_reached" => true))) }
+
+    assert_equal 1, Hold.where(task_id: @task.id, reason: "budget", closed_at: nil).count
+  end
+
+  # PR #94's runner: a check or draft job and a reviewer report paid token
+  # spend on the task they work on.
+  test "a seat holding a claimed job on the task reports with the job as subject, counted against the project only" do
+    orchestrator = own_seat(role: "orchestrator")
+    job = scenario.job(kind: "rule_check", task: @task, state: "claimed", seat: orchestrator)
+
+    events = events_written do
+      assert_completed(seat_command(orchestrator, "report_cost", cost_params.merge("run_ceiling_reached" => true)))
+    end
+
+    assert_equal %w[cost.reported hold.opened inbox.opened], types(events)
+    assert_equal [ "job", job.id, "seat", orchestrator.id ],
+      events.first.values_at(:subject_kind, :subject_id, :actor_kind, :actor_id)
+    assert_equal [ 0, 1 ], [ @task.reload.spent, @project.reload.spent ]
+    assert_equal [ "budget" ], Leverage::Holds.open_holds(@task).map(&:reason)
+  end
+
+  test "the reviewer of the task's open review reports with the review as subject" do
+    reviewer = own_seat(role: "reviewer")
+    task = scenario.task(state: "in_review", project: @project)
+    review = scenario.review(task, reviewer: reviewer)
+
+    events = events_written do
+      assert_completed(seat_command(reviewer, "report_cost", { "id" => task.id, "tokens" => 50, "spend" => 1,
+                                                               "run_ceiling_reached" => true }))
+    end
+
+    assert_equal %w[cost.reported hold.opened inbox.opened], types(events)
+    assert_equal [ "review", review.id ], events.first.values_at(:subject_kind, :subject_id)
+    assert_equal 1, task.reload.spent
+  end
+
+  test "a seat that neither holds the task nor a job on it nor reviews it is refused and writes nothing" do
+    other = own_seat
+    orchestrator = own_seat(role: "orchestrator")
+    elsewhere = scenario.task(state: "working", project: @project)
+    scenario.job(kind: "rule_check", task: elsewhere, state: "claimed", seat: orchestrator)
+
+    events = events_written do
+      assert_refused("not_holder", seat_command(other, "report_cost", cost_params))
+      assert_refused("not_holder", seat_command(orchestrator, "report_cost", cost_params))
+    end
+
+    assert_empty events
+    assert_equal 0, @task.reload.spent
+  end
+
   test "an existing budget hold is kept when the holder reports again" do
     policy("task_held")
     scenario.hold(@task, reason: "budget")

@@ -29,6 +29,11 @@ module V1
         run_command("rename_credential", params: checked_body("rename_credential").merge("id" => uuid_param!(:id)))
       end
 
+      # A token's per-run spend ceiling (FR-077, ADR 0024 item 17).
+      def ceiling
+        run_command("set_spend_ceiling", params: checked_body("set_spend_ceiling").merge("id" => uuid_param!(:id)))
+      end
+
       def remove
         run_command("remove_credential", params: checked_body("remove_credential").merge("id" => uuid_param!(:id)))
       end

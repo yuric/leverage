@@ -59,6 +59,11 @@ module Leverage
       # The providers that carry out work, in registry order.
       def working = names.select { |provider| runs_work?(provider) }
 
+      # The providers whose credentials a seat's run can be placed on: they
+      # carry out work and one harness accepts them (a token's by its wire
+      # family, ADR 0024 item 5).
+      def runnable = working.reject { |provider| harness_for(provider).nil? }
+
       # Whether a workspace holds at most one login of the provider (its
       # tool has one sign-in for the whole Mac).
       def single_login?(provider) = descriptor(provider)&.fetch("single_login") == true
@@ -81,12 +86,35 @@ module Leverage
       # A harness's can_review fact. Raises KeyError for an unknown harness.
       def can_review?(harness) = table.harnesses.fetch(harness).fetch("can_review") == true
 
+      # A harness's can_act fact: whether it can carry out an approved
+      # outward action (FR-072). Raises KeyError for an unknown harness.
+      def can_act?(harness) = table.harnesses.fetch(harness).fetch("can_act") == true
+
+      # A harness's can_run_commands fact: whether a build on it can run
+      # the commands its criteria are checked with (FR-072). Raises KeyError
+      # for an unknown harness.
+      def can_run_commands?(harness) = table.harnesses.fetch(harness).fetch("can_run_commands") == true
+
       # Whether the harness a credential of the provider runs on cannot
       # review (FR-063: Antigravity's, not a rule about Gemini). False for a
       # provider no harness accepts, which runs no review anyway.
       def cannot_review?(provider)
         harness = harness_for(provider)
         !harness.nil? && !can_review?(harness)
+      end
+
+      # Whether the provider's harness can carry out an approved outward
+      # action; false for a provider no harness accepts (FR-072).
+      def acts?(provider)
+        harness = harness_for(provider)
+        !harness.nil? && can_act?(harness)
+      end
+
+      # Whether the provider's harness can run commands; false for a
+      # provider no harness accepts (FR-072).
+      def runs_commands?(provider)
+        harness = harness_for(provider)
+        !harness.nil? && can_run_commands?(harness)
       end
 
       # Whether the provider has a tool to install: a command-line harness

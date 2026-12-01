@@ -68,7 +68,11 @@ class StateTableProjectsTest < ActiveSupport::TestCase
     end
   end
 
+  # A row with no holder reports as the seat its "who" names first: the
+  # reviewer of the open review, or a seat holding a claimed job on the task.
   def cost_report(kase)
+    return job_or_review_cost_report(kase) if kase.row && !kase.who.include?("holder")
+
     builder = scenario.seat(role: "builder")
     task = if kase.from == "finishing"
       scenario.finishing_task(builder: builder, actions: [
@@ -82,5 +86,17 @@ class StateTableProjectsTest < ActiveSupport::TestCase
     task.update!(holder_seat_id: builder.id, lease_due_at: from_now(120)) if kase.invalid_state?
 
     [ task, builder, { "id" => task.id, "tokens" => 80, "spend" => 0.125 } ]
+  end
+
+  def job_or_review_cost_report(kase)
+    task = scenario.task(state: kase.from)
+    caller = if kase.who.first == "reviewer"
+      scenario.seat(role: "reviewer").tap { |reviewer| scenario.review(task, reviewer: reviewer) }
+    else
+      scenario.seat(role: "orchestrator").tap do |orchestrator|
+        scenario.job(kind: "rule_check", task: task, state: "claimed", seat: orchestrator)
+      end
+    end
+    [ task, caller, { "id" => task.id, "tokens" => 80, "spend" => 0.125 } ]
   end
 end

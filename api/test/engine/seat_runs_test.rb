@@ -138,7 +138,7 @@ class SeatRunsTest < ActiveSupport::TestCase
 
     assert_equal [ "start_seat", "queued", seat.id, same.id ],
       [ request.kind, request.state, request.seat_id, request.credential_id ]
-    assert_equal({ "role" => "builder", "provider" => "claude", "model" => "seat-model", "effort" => "low",
+    assert_equal({ "role" => "builder", "provider" => "claude", "credential_kind" => "login", "harness" => "claude_code", "model" => "seat-model", "effort" => "low",
                    "task_id" => task.id }, request.params)
     assert_equal [ request ], starts(seat)
   end
@@ -151,7 +151,7 @@ class SeatRunsTest < ActiveSupport::TestCase
 
     request = Leverage::SeatRuns.ensure_run_on(ctx, reviewer, grok, review)
 
-    assert_equal({ "role" => "reviewer", "provider" => "grok", "model" => "grok-made-up-model", "effort" => nil,
+    assert_equal({ "role" => "reviewer", "provider" => "grok", "credential_kind" => "login", "harness" => "grok", "model" => "grok-made-up-model", "effort" => nil,
                    "review_id" => review.id }, request.params)
     assert_equal grok.id, request.credential_id
   end
@@ -162,7 +162,7 @@ class SeatRunsTest < ActiveSupport::TestCase
 
     request = Leverage::SeatRuns.ensure_run_on(ctx, seat, own, nil)
 
-    assert_equal %w[effort model provider role], request.params.keys.sort
+    assert_equal %w[credential_kind effort harness model provider role], request.params.keys.sort
     refute_includes request.attributes.to_json, seat.name
     refute_includes request.attributes.to_json, own.name
     assert_empty request.params.keys.grep(/name|token/)

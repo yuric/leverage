@@ -63,6 +63,21 @@ class ReportRequestResultTest < ActiveSupport::TestCase
     assert_first_read(credential, at: written.first.at)
   end
 
+  test "a passed token add writes credential.added version 2 with its model and per-run spend ceiling" do
+    credential = @scenario.token_credential(provider: "openrouter", added: false, model: "anthropic/claude-sonnet-5.5",
+      run_spend_ceiling: "2.50")
+    request = queue_request("run_add_checks", credential: credential, state: "picked_up",
+      params: { "provider" => credential.provider, "credential_kind" => credential.kind })
+
+    written = events_written do
+      assert_completed(report(request, result_body(checks: [ check("token_works") ], tool_version: nil)))
+    end
+
+    added = written.sole
+    assert_equal [ "credential.added", 2, { "model" => "anthropic/claude-sonnet-5.5", "run_spend_ceiling" => 2.5 } ],
+      [ added.type, added.schema_version, added.payload ]
+  end
+
   test "a passed token add places it last and queues its first read (CR-13, CR-29)" do
     credential = @scenario.token_credential(added: false)
     login = @scenario.credential
