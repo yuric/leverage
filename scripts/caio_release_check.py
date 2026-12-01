@@ -77,21 +77,65 @@ def mount(dmg):
             run('hdiutil', 'detach', folder)
 
 
-def exact_process(support, executable):
-    try:
-        pid = int((support / 'app.lock').read_text().strip())
-    except (ValueError, FileNotFoundError):
-        return None
+def process_path(pid):
     buf = ctypes.create_string_buffer(4096)
     libproc = ctypes.CDLL('/usr/lib/libproc.dylib')
-    if pid > 1 and libproc.proc_pidpath(pid, buf, len(buf)) > 0:
-        if Path(os.fsdecode(buf.value)).resolve() == executable.resolve():
-            return pid
+    if 1 < pid < 2**31 and libproc.proc_pidpath(pid, buf, len(buf)) > 0:
+        return Path(os.fsdecode(buf.value)).resolve()
     return None
 
 
+def lock_process(support):
+    try:
+        pid = int((support / 'app.lock').read_text().strip())
+    except (ValueError, FileNotFoundError):
+        return None, None
+    return pid, process_path(pid)
+
+
+def translocated_copy(pid, observed, expected, support):
+    # App Translocation runs a read-only shadow under a unique mount. Never
+    # signal a process on its name, bundle identifier, or a PID file alone.
+    if (not observed or 'AppTranslocation' not in observed.parts
+            or observed.parts[-4:] != ('Leverage.app', 'Contents', 'MacOS', 'LeverageApp')):
+        return False
+    lock = (support / 'app.lock').resolve()
+    held = subprocess.run(['/usr/sbin/lsof', '-nP', '-w', '-a', '-p', str(pid), '-F', 'pn', '--', lock],
+                          capture_output=True, text=True, timeout=15)
+    if held.returncode or not {f'p{pid}', f'n{lock}'} <= set(held.stdout.splitlines()):
+        return False
+    try:
+        if (sha256(observed) != sha256(expected)
+                or (observed.parents[1] / 'Info.plist').read_bytes() != (expected.parents[1] / 'Info.plist').read_bytes()):
+            return False
+    except FileNotFoundError:
+        return False
+    # The expected Mach-O includes the original CodeDirectory and its sealed
+    # resources digest. Verify the shadow's seal against those same bytes.
+    seal = subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', observed.parents[2]],
+                          stdout=sys.stderr, timeout=90)
+    return seal.returncode == 0 and process_path(pid) == observed
+
+
+def stop_own_app(support, executable):
+    pid, path = lock_process(support)
+    if path is None or (path != executable and not translocated_copy(pid, path, executable, support)):
+        return
+    if process_path(pid) != path:
+        return
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    for _ in range(40):
+        if process_path(pid) != path:
+            return
+        time.sleep(.25)
+    raise RuntimeError('Rehearsal app is still running.')
+
+
 def launch(app, support, project, build):
-    executable = app / 'Contents/MacOS/LeverageApp'
+    executable = (app / 'Contents/MacOS/LeverageApp').resolve()
     image = f'leverage-api:release-{build}-arm64'
     require(not output(DOCKER, 'image', 'ls', '-q', image), 'The candidate server image is already on CAIO.')
     compose = support / 'server/compose.yaml'
@@ -104,7 +148,10 @@ def launch(app, support, project, build):
         mark = support / 'logs/app.log'
         deadline = time.monotonic() + 390
         while time.monotonic() < deadline:
-            if (exact_process(support, executable) and mark.is_file()
+            _, path = lock_process(support)
+            if path and path != executable:
+                raise RuntimeError('The running app uses a different path from the installed bundle. Check App Translocation on CAIO.')
+            if (path == executable and mark.is_file()
                     and 'app info: Hosted sign-in screen appeared\n' in mark.read_text()):
                 actual = output(*commands, 'exec', '-T', 'api', 'cat', '/etc/leverage-release-build', '/etc/leverage-owner-auth')
                 require(actual.splitlines() == [build, 'hosted'], 'The running server does not match the hosted candidate.')
@@ -112,14 +159,7 @@ def launch(app, support, project, build):
             time.sleep(2)
         raise RuntimeError('CAIO did not show hosted sign-in. Check the CAIO GUI, ordinary Apple Open prompt, candidate record, and Docker Desktop.')
     finally:
-        pid = exact_process(support, executable)
-        if pid:
-            os.kill(pid, 15)
-            for _ in range(40):
-                if exact_process(support, executable) != pid:
-                    break
-                time.sleep(.25)
-            require(exact_process(support, executable) != pid, 'Rehearsal app is still running.')
+        stop_own_app(support, executable)
         if compose.exists():
             run(*commands, 'down', '--volumes', '--timeout', '15')
         require(not output(DOCKER, 'ps', '-aq', '--filter', f'label=com.docker.compose.project={project}'),
