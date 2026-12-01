@@ -206,6 +206,11 @@ owner has read it.
 
 ## Working rules
 
+- **Adding a provider or harness?** Follow the guide at
+  `api/contract/providers/README.md` once it exists (PRD FR-084). Until
+  the first implementation pull request creates it, the architecture is
+  [ADR 0022](docs/adr/0022-providers-and-harnesses.md) and its
+  [proposal](docs/research/multi-provider-architecture/option-descriptor-registry-two-ports.md).
 - **Follow the engineering practices.** They are in
   [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#engineering-practices):
   test-driven development first.
