@@ -107,7 +107,7 @@ assert_rejected 'read-only release permit'
 sed '/LEVERAGE_MCP_COMMAND:/a\
       LEVERAGE_PROVIDER_API_BASE: http://127.0.0.1:4000
 ' "$fixture/public.yaml" > "$resources/compose.yaml"
-assert_rejected 'unexpected environment setting'
+assert_rejected 'unexpected environment setting: LEVERAGE_PROVIDER_API_BASE'
 cp "$fixture/public.yaml" "$resources/compose.yaml"
 
 python3 -I - "$app/Contents/Info.plist" <<'PY'
@@ -136,3 +136,35 @@ assert_rejected 'Info.plist'
 mv "$fixture/plist" "$app/Contents/Info.plist"
 mv "$resources/compose.yaml" "$fixture/compose.yaml"
 assert_rejected 'compose.yaml'
+
+# Compose 2.40 inlines the env file into each service's environment and drops
+# env_file. Those app-written keys must pass; any other key must still fail.
+real_docker=$(command -v docker)
+mkdir -p "$fixture/shim"
+cat > "$fixture/shim/docker" <<SHIM
+#!/usr/bin/env bash
+"$real_docker" "\$@" | python3 -I -c '
+import json, os, sys
+config = json.load(sys.stdin)
+extra = os.path.exists("$fixture/extra-key") and open("$fixture/extra-key").read().strip()
+for service in config["services"].values():
+    for item in service.pop("env_file", []):
+        for line in open(item["path"]).read().splitlines():
+            key, _, value = line.partition("=")
+            service.setdefault("environment", {})[key] = value
+    if extra:
+        service.setdefault("environment", {})[extra] = "x"
+json.dump(config, sys.stdout)
+'
+SHIM
+chmod +x "$fixture/shim/docker"
+make_image hosted "$build" production
+cp "$fixture/public.yaml" "$resources/compose.yaml"
+PATH="$fixture/shim:$PATH" "$script" "$app"
+echo LEVERAGE_DEV_LOGIN > "$fixture/extra-key"
+if PATH="$fixture/shim:$PATH" "$script" "$app" > "$fixture/output" 2>&1 \
+  || ! grep -Fq 'unexpected environment setting: LEVERAGE_DEV_LOGIN' "$fixture/output"; then
+  cat "$fixture/output" >&2
+  echo "Expected an inlined env file plus an extra key to be rejected by name." >&2
+  exit 1
+fi

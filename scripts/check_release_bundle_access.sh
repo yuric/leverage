@@ -119,10 +119,15 @@ def check_compose(path, image):
                 "sweep": set(),
                 "backup": {"BACKUP_DIR", "BACKUP_KEEP", "BACKUP_EVERY_HOURS"},
             }[name]
-            require(set(service.get("environment", {})) <= allowed, f"{name} has an unexpected environment setting")
+            # Newer Compose releases fold the env file's own keys into the service's
+            # environment; those are the app-written settings, not overrides.
+            env_file_keys = {line.split("=", 1)[0] for line in env_file.read_text().splitlines() if "=" in line}
+            extra = sorted(set(service.get("environment", {})) - allowed - env_file_keys)
+            require(not extra, f"{name} has an unexpected environment setting: {', '.join(extra)}")
             env_files = service.get("env_file", [])
-            require(len(env_files) == 1 and env_files[0].get("path") == str(env_file)
-                    and env_files[0].get("required", True) and not env_files[0].get("format"),
+            # Compose 2.40 inlines the env file into the environment and drops env_file.
+            require(not env_files or (len(env_files) == 1 and env_files[0].get("path") == str(env_file)
+                    and env_files[0].get("required", True) and not env_files[0].get("format")),
                     f"{name} must use only the app-generated environment file")
             volumes = service.get("volumes", [])
             permits = [volume for volume in volumes if volume.get("target") == PERMIT_TARGET]
