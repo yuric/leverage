@@ -97,10 +97,10 @@ module Leverage
           @report["checks"].any? do |check|
             next false unless check["passed"] == false
 
-            if credential.kind == "api_token"
-              check["check"] == "token_works" && %w[rejected not_signed_in].include?(check["failure"])
-            else
+            if Providers.login?(credential.provider)
               check["check"] == "signed_in"
+            else
+              check["check"] == "token_works" && %w[rejected not_signed_in].include?(check["failure"])
             end
           end
         end

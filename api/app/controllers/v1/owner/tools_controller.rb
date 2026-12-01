@@ -14,11 +14,12 @@ module V1
 
       private
 
-      # A provider the contract lists names a tool; anything else names nothing.
+      # A provider the registry lists (Leverage::Providers; the interface's
+      # PathProvider enum is held equal to it) names a tool; anything else
+      # names nothing.
       def provider
         value = params[:provider].to_s
-        providers = Leverage::Contract.openapi.dig("components", "parameters", "PathProvider", "schema", "enum")
-        raise NotFound, "No such provider" unless providers.include?(value)
+        raise NotFound, "No such provider" unless Leverage::Providers.known?(value)
 
         value
       end
