@@ -177,8 +177,9 @@ The run ends when the build is done or the owner stops it.
 The owner chose path 2a on 2026-12-01: an API token carries out work
 through a command-line harness that takes a key, opencode first, and
 delegated its decisions, which
-[ADR 0024](adr/0024-tokens-through-opencode.md) records. What merged, in
-order:
+[ADR 0024](adr/0024-tokens-through-opencode.md) records. The run's
+record, with what it met, is [runs/phase-2a-run.md](runs/phase-2a-run.md).
+What merged, in order:
 
 - The ADR. [#90](https://github.com/yuric/leverage/pull/90)
 - The token from the helper to the runner on standard input (FR-069).
