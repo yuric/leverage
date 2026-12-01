@@ -107,6 +107,9 @@ final class ScreenContext {
     let inbox: InboxWatcher
     /// First-run setup: the assistant, the checklist, or neither (docs/onboarding/PRD.md).
     let setup: SetupModel
+    /// Leverage's own subscription on this Mac: the account row's second
+    /// line and the Subscription item of Needs you (FR-001, FR-017, FR-023).
+    let subscription: SubscriptionModel
     private(set) var paneProjects: [Project] = []
     private(set) var ownerEmail: String?
     @ObservationIgnored private var isReadingOwnerIdentity = false
@@ -126,7 +129,12 @@ final class ScreenContext {
             select: { [navigator] in navigator.show(.needsYou) })
         self.setup = SetupModel(
             api: owner, store: runtime.setupProgress, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) })
+        self.subscription = SubscriptionModel(
+            store: runtime.subscriptionStore, service: runtime.subscriptionService, notifier: runtime.notifier)
     }
+
+    /// The Needs you tab's count: the server's open items and the app's own.
+    var needsYouCount: Int { inbox.openCount + subscription.needsYouRows.count }
 
     /// Loads the email for this session without delaying the workspace.
     /// Opening the account menu can retry a failed read.

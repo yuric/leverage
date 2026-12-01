@@ -41,4 +41,23 @@ module ContractTestHelpers
   def duplicates(values)
     values.tally.select { |_, count| count > 1 }.keys
   end
+
+  # The Needs you items the Mac app opens from state on the owner's Mac
+  # (opened_by "app"): the server never stores them and no event names them.
+  def app_opened_needs_you_items
+    Leverage::Contract.needs_you.fetch("items").select { |entry| entry["opened_by"] == "app" }
+  end
+
+  # The items the server stores and inbox.opened can name.
+  def logged_needs_you_items
+    registry.fetch("needs_you_items") - app_opened_needs_you_items.map { |entry| entry["item"] }
+  end
+
+  # The choices an item the server stores can offer.
+  def server_inbox_choices
+    server = Leverage::Contract.needs_you.fetch("items").reject { |entry| entry["opened_by"] == "app" }
+    offered = server.flat_map { |entry| entry["choices"].map { |choice| choice["choice"] } }
+    app_only = app_opened_needs_you_items.flat_map { |entry| entry["choices"].map { |choice| choice["choice"] } }
+    Leverage::Contract.list("inbox_choices") - (app_only - offered)
+  end
 end

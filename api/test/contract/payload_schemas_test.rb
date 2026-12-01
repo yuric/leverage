@@ -45,7 +45,7 @@ module PayloadRules
     [ "check.queued", "subject_kind" ] => [ "lists.check_subject_kinds", :equal ],
     [ "check.finished", "subject_kind" ] => [ "lists.check_subject_kinds", :equal ],
     [ "job.queued", "kind" ] => [ "job_kinds", :equal ],
-    [ "inbox.opened", "kind" ] => [ "needs_you_items", :equal ],
+    [ "inbox.opened", "kind" ] => [ "logged_needs_you_items", :equal ],
     [ "inbox.resolved", "choice" ] => [ "inbox_resolution_choices", :equal ],
     [ "credential.limit_reached", "window" ] => [ "lists.limit_windows", :equal ]
   }.freeze
@@ -249,8 +249,13 @@ module PayloadRules
     when "release_reasons" then registry["release_reasons"].map { |entry| entry["reason"] }
     when "job_kinds" then registry["job_kinds"].map { |entry| entry["kind"] }
     when "policy_effects" then registry["policy_effects"].values.flatten.uniq
+    when "logged_needs_you_items"
+      app_opened = Leverage::Contract.needs_you.fetch("items").select { |item| item["opened_by"] == "app" }
+      registry.fetch("needs_you_items") - app_opened.map { |item| item["item"] }
     when "inbox_resolution_choices"
       Leverage::Contract.needs_you.fetch("items").flat_map do |item|
+        next [] if item["opened_by"] == "app"
+
         item.fetch("choices").filter_map { |choice| choice.fetch("choice") if choice.fetch("operation_id") }
       end.uniq
     else registry.fetch(name)
