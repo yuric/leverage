@@ -2,7 +2,7 @@
   "schema_version": 1,
   "provider": "openrouter",
   "display_name": "OpenRouter",
-  "runs_work": false,
+  "runs_work": true,
   "single_login": false,
   "api": {
     "base_url": "https://openrouter.ai/api/v1",
@@ -50,9 +50,9 @@
       "evidence": "PRD"
     },
     "runs_work": {
-      "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/RunnerConfiguration.swift#L106-L113",
+      "source": "https://github.com/yuric/leverage/blob/cbe75b15576578e171cd69ad5b61a35eaeab6714/docs/adr/0024-tokens-through-opencode.md?plain=1#L150",
       "evidence": "PRD",
-      "note": "Not switched on with the other token providers: FR-075 asks the owner to decide whether the provider rule compares the vendor of the model an aggregator's token runs before such a token carries out work, and that decision is open (PRD, Open questions; ADR 0024 item 20 is Proposed). Its chat endpoint is documented and opencode accepts its wire family."
+      "note": "The owner decided FR-075 on 2026-12-01: OpenRouter counts as its own provider, and the provider rule does not compare the vendor of the model it runs (ADR 0024 item 20). A token runs on opencode, the one harness that accepts openai_chat (ADR 0024 items 1 and 5), and api.wire_families and api.chat_base_url name a documented chat endpoint. Switched on in its own pull request (FR-071). No real opencode run on a real token has been recorded."
     },
     "single_login": {
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/docs/PRD.md?plain=1#L918",

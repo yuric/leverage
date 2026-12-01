@@ -202,7 +202,8 @@ order:
   made-up harness ([#99](https://github.com/yuric/leverage/pull/99)).
 - The switch-on: `scripts/e2e_tokens.sh` and the Claude API, OpenAI API,
   Gemini API and Grok API descriptors set to `runs_work: true` (FR-071,
-  ADR 0024 item 21). OpenRouter stays off (question 29).
+  ADR 0024 item 21). OpenRouter followed in its own pull request once the
+  owner answered question 29.
 
 Pull requests 95 to 99 were open when the switch-on was written; its
 description says which had merged when it was opened.
@@ -3271,6 +3272,8 @@ skeleton's pull request description, as rule AR-004 asks.
     API, the Gemini API and the Grok API, and leaves OpenRouter off.
     **Alternative.** Accept item 20 as the FR-075 decision and switch
     OpenRouter on in a pull request of its own.
+    **Answered 2026-12-01:** the owner chose the alternative. OpenRouter
+    counts as its own provider and carries out work through opencode.
 
 ## Waiting for the owner
 
@@ -3282,8 +3285,7 @@ run is also listed here until the owner has read it.
 | --- | --- |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102) and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and acknowledge the PR after review. |
 | [ADR 0024](adr/0024-tokens-through-opencode.md) | The owner chose path 2a on 2026-12-01 and delegated its decisions. Read the ADR: the per-credential harness, the token on standard input, the inline opencode configuration, the key that build commands can read, the per-run spend ceiling and its budget hold. Merging it as `Accepted` is the review |
-| A real opencode run on a real token | The maintainer's developer check: install opencode 2, add a Claude API, OpenAI API, Gemini API or Grok API token in the app with a small per-run ceiling, connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
-| OpenRouter tokens and the aggregator rule | Decide FR-075 (question 29): until then OpenRouter tokens carry out no work |
+| A real opencode run on a real token | The maintainer's developer check: install opencode 2, add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling, connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner can set it in Rules > Workspace settings. The setting is empty. Handoff stays not called done until the owner sets it. The six scripted cases used a verification bar of 900 seconds. |
 | Pull requests 3 to 7 | Merged on the owner's instruction before the run started; their AI-assistance boxes are unticked |
 | Pull requests 8, 9 and 10 | Merged in the delegated run after an adversarial review; their AI-assistance boxes are unticked. Pull request 9 lists the choices made for the owner in the PRD |

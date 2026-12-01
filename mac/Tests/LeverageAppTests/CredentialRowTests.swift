@@ -12,7 +12,8 @@ struct CredentialRowTests {
     private func row(
         kind: CredentialKind = .login, provider: Provider = .codex, state: CredentialState = .active,
         reading: ReadingState = .ok, secondsOld: TimeInterval = 0, version: String? = nil,
-        testedVersions: [String]? = nil, figures: [Figure] = [], resets: [Reset]? = nil, model: String? = nil
+        testedVersions: [String]? = nil, figures: [Figure] = [], resets: [Reset]? = nil, model: String? = nil,
+        tables: ProviderTables = .generated
     ) -> CredentialRow {
         CredentialRow(
             CredentialWithReading(
@@ -20,7 +21,8 @@ struct CredentialRowTests {
                                        position: 1, model: model),
                 reading: CredentialReading(credentialID: id, observedAt: now.addingTimeInterval(-secondsOld),
                                            state: reading, toolVersion: version, figures: figures, resets: resets)),
-            now: now, calendar: AgentFixtures.utc, locale: AgentFixtures.usEnglish, testedVersions: testedVersions)
+            now: now, calendar: AgentFixtures.utc, locale: AgentFixtures.usEnglish, testedVersions: testedVersions,
+            tables: tables)
     }
 
     @Test("each supplied figure has one tile and zero remains zero")
@@ -81,7 +83,9 @@ struct CredentialRowTests {
 
     @Test("a stopped token says to remove and add it again and has no sign-in action or model")
     func token() {
-        let token = row(kind: .apiToken, provider: .openrouter, state: .signedOut, model: "Example")
+        // A token of a provider that does not carry out work: every one does
+        // now, so the tables are the ones from before the switch-on (FR-071).
+        let token = row(kind: .apiToken, provider: .openrouter, state: .signedOut, model: "Example", tables: .tokensOff)
         #expect(token.usage == "This token no longer works. Remove it and add it again.")
         #expect(token.tokenLine == "Not used for work yet. Leverage checks it and shows what its provider reports.")
         #expect(token.modelLine == nil)

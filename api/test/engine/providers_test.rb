@@ -80,13 +80,13 @@ class ProvidersTest < ActiveSupport::TestCase
     assert_not P.installs_tool?("made-up-provider")
   end
 
-  test "the real descriptors: logins carry out work on one harness each, tokens on opencode (FR-071, FR-075)" do
-    tokens = %w[claude_api openai_api gemini_api grok_api]
+  test "the real descriptors: logins carry out work on one harness each, every token on opencode (FR-071, FR-075)" do
+    tokens = %w[claude_api openai_api gemini_api grok_api openrouter]
     assert_equal %w[claude codex gemini grok], P.names.select { |provider| P.login?(provider) }
     assert_equal (%w[claude codex gemini grok] + tokens).sort, P.working.sort
     assert_equal({ "claude" => "claude_code", "codex" => "codex", "gemini" => "agy", "grok" => "grok" },
       (P.working - tokens).to_h { |provider| [ provider, P.harness_for(provider) ] })
-    assert_not P.runs_work?("openrouter"), "FR-075: not until the owner decides the aggregator rule"
+    assert P.runs_work?("openrouter"), "FR-075: OpenRouter counts as its own provider"
     assert_equal "opencode", P.harness_for("openrouter")
     tokens.each do |token|
       assert_not P.login?(token), token
@@ -256,7 +256,7 @@ class ProvidersTest < ActiveSupport::TestCase
   end
 
   test "runnable: the providers that carry out work and that one harness accepts" do
-    assert_equal %w[claude claude_api codex gemini gemini_api grok grok_api openai_api], P.runnable.sort
+    assert_equal %w[claude claude_api codex gemini gemini_api grok grok_api openai_api openrouter], P.runnable.sort
 
     made_up_contract do |root|
       add_made_up_providers(root, can_review: true)

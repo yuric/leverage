@@ -51,9 +51,9 @@ token provider's descriptor names its OpenAI-compatible chat endpoint and
 the rules that judge its failed requests, and the model catalog holds a
 priced model snapshot for each
 ([ADR 0024](docs/adr/0024-tokens-through-opencode.md)). Tokens of the
-Claude API, OpenAI API, Gemini API and Grok API carry out work through
-opencode, which the owner installs (FR-071); OpenRouter's do not until
-the owner decides FR-075. A token's model and per-run spend ceiling are
+Claude API, OpenAI API, Gemini API, Grok API and OpenRouter carry out work
+through opencode, which the owner installs (FR-071); OpenRouter counts as
+its own provider (FR-075). A token's model and per-run spend ceiling are
 set at Add credential, and the ceiling is changed with
 `set_spend_ceiling`. Stand-in end-to-end cases show a token that stops
 working held until Verify, a spend limit handed off, a run stopped at its
