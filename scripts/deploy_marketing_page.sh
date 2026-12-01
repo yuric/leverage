@@ -57,11 +57,15 @@ invalidation=$(aws cloudfront create-invalidation --distribution-id "$MARKETING_
 aws cloudfront wait invalidation-completed --distribution-id "$MARKETING_DISTRIBUTION" \
   --id "$invalidation"
 for host in ageoflever.com www.ageoflever.com; do
-  if ! curl --fail --silent --show-error --retry 2 --max-time 25 \
-    --proto '=https' "https://$host/" | cmp "$site_path/index.html" -; then
-    echo "The checked index was not served by https://$host/." >&2
-    exit 1
-  fi
+  for path in '' help.html privacy.html terms.html; do
+    url="https://$host/$path"
+    file="$site_path/${path:-index.html}"
+    if ! curl --fail --silent --show-error --retry 2 --max-time 25 \
+      --proto '=https' "$url" | cmp "$file" -; then
+      echo "The checked file $file was not served by $url." >&2
+      exit 1
+    fi
+  done
 done
 write_state "$tree"
 echo "Published marketing tree $tree (CloudFront invalidation $invalidation)."

@@ -35,8 +35,9 @@ on distribution `E2753A9QFGUJ6U`. Long-lived credentials are unnecessary.
 
 GitHub Actions serializes deployments. The publisher uploads assets before
 the index, removes retired files, waits for CloudFront invalidation, and
-checks that both public HTTPS URLs serve the checked index. It then records
-the published Git tree in `.well-known/deployed-marketing-revision`.
+compares the home, Help, Privacy and Terms pages on both public HTTPS
+hostnames with the files in the checkout. It then records the published Git
+tree in `.well-known/deployed-marketing-revision`.
 
 To retry an interrupted deployment, run **Deploy Age of Lever** from the
 GitHub Actions tab on `main`. A retry still requires successful `CI` and

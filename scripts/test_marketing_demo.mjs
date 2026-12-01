@@ -3,10 +3,14 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { mountWorkflow } from '../marketing-page/workflow.mjs'
 
-const page = readFileSync(new URL('../marketing-page/index.html', import.meta.url), 'utf8')
+function marketingPage(filename) {
+  return readFileSync(new URL(`../marketing-page/${filename}`, import.meta.url), 'utf8')
+}
 
-function block(pattern) {
-  const match = page.match(pattern)
+const page = marketingPage('index.html')
+
+function block(pattern, source = page) {
+  const match = source.match(pattern)
   assert.ok(match, `the page has no block matching ${pattern}`)
   return match[0]
 }
@@ -32,6 +36,29 @@ test('the footer says Leverage is not affiliated with any provider the page name
   assert.ok(providers.length > 0)
   providers.forEach((name) => assert.match(footer, new RegExp(`\\b${name}\\b`)))
 })
+
+for (const filename of ['index.html', 'help.html']) {
+  test(`${filename} links to Privacy and Terms in its footer`, () => {
+    const footer = block(/<footer\b[^>]*>[\s\S]*?<\/footer>/, marketingPage(filename))
+    assert.match(footer, /<a\s+href="(?:\.\/)?privacy\.html"[^>]*>\s*Privacy/)
+    assert.match(footer, /<a\s+href="(?:\.\/)?terms\.html"[^>]*>\s*Terms/)
+  })
+}
+
+test('Help offers an email route for support in its Contact section', () => {
+  const contact = block(/<section\b[^>]*\bid="contact"[^>]*>[\s\S]*?<\/section>/, marketingPage('help.html'))
+  assert.match(contact, />\s*Contact\s*<\/h[2-6]>/)
+  const contactText = contact.replace(/<!--[\s\S]*?-->|<[^>]*>/g, ' ')
+  assert.match(contactText, /\[Support email — to be filled by the owner\]|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i)
+})
+
+for (const [filename, heading] of [['privacy.html', /Privacy/], ['terms.html', /Terms/]]) {
+  test(`${filename} is a standalone page with the shared Help stylesheet`, () => {
+    const source = marketingPage(filename)
+    assert.match(source, /<link\b[^>]*\bhref="(?:\.\/)?help\.css"/)
+    assert.match(block(/<h1\b[^>]*>[\s\S]*?<\/h1>/, source), heading)
+  })
+}
 
 const fields = ['title', 'brief', 'check', 'delivery']
 
