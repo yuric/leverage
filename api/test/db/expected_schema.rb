@@ -113,7 +113,10 @@ module ExpectedSchema
         "last_verified_at" => time,
         # FR-064: the provider descriptor's single_login, set by Add
         # credential; no default, so every insert states it.
-        "single_login" => col("boolean")
+        "single_login" => col("boolean"),
+        # FR-077, ADR 0024 item 17: a token's per-run spend ceiling; null
+        # for a login (a check constraint).
+        "run_spend_ceiling" => money
       ).merge(STAMPS),
       indexes: [
         idx("workspace_id", "kind", "provider", "name", unique: true),

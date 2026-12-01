@@ -34,7 +34,9 @@ class ReadersTest < Minitest::Test
 
   def test_token_readers_are_provisional_and_openai_is_not_verified
     tokens = readers.select { |reader| reader["kind"] == "api_token" }
-    assert_equal 5, tokens.size
+    # One per token provider in the registry, however many it lists (FR-076).
+    expected = registry.fetch("credential_providers").select { |p| p["kind"] == "api_token" }.map { |p| p["provider"] }
+    assert_equal expected, tokens.map { |reader| reader["provider"] }
     tokens.each do |reader|
       assert_equal true, reader["provisional"], reader["provider"]
       assert_equal "none", reader.dig("capture", "usage"), reader["provider"]

@@ -760,7 +760,8 @@ module Leverage
         when "inbox.resolved"
           opened = task_history_before(event).find_by(type: "inbox.opened", subject_id: event.subject_id)
           kind = opened&.payload&.fetch("kind", nil)
-          kind == "no_reviewer_eligible" || (%w[check_could_not_run check_past_rerun_limit limit_with_no_reset_time account_signed_out].include?(kind) &&
+          kind == "no_reviewer_eligible" || (%w[check_could_not_run check_past_rerun_limit limit_with_no_reset_time account_signed_out
+                                                   token_stopped].include?(kind) &&
             events.any? { |other| other.type == "hold.closed" && other.task_id == event.task_id && other.seq < event.seq })
         else false
         end

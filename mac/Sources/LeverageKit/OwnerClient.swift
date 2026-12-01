@@ -173,11 +173,11 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
             .installTool, path: ["provider": provider.rawValue], body: InstallToolRequest(), key: key)
     }
 
-    /// The contract has no `set_spend_ceiling` yet: the server adds it in a
-    /// pull request of its own, and this call is wired to it there.
     public func setSpendCeiling(credentialID: UUID, ceiling: String, key: IdempotencyKey) async throws
         -> PlainOutcome {
-        throw LeverageClientError.notServedYet("set_spend_ceiling")
+        try await transport.command(
+            .setSpendCeiling, path: ["id": credentialID.contractString],
+            body: SetSpendCeilingRequest(runSpendCeiling: ceiling), key: key)
     }
 
     public func listInbox(afterSeq: Int?, wait: Int?) async throws -> InboxPage {

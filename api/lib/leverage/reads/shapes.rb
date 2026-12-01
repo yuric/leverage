@@ -108,7 +108,8 @@ module Leverage
           state: credential.state, limited_until: time(credential.limited_until), limited_since: time(credential.limited_since),
           position: credential.position,
           model: credential.model, effort: credential.effort, strength_rank: credential.strength_rank,
-          last_verified_at: time(credential.last_verified_at) }
+          last_verified_at: time(credential.last_verified_at),
+          run_spend_ceiling: credential.run_spend_ceiling&.to_s("F") }
       end
 
       # What the server wants done on the Mac, with each check's progress. It

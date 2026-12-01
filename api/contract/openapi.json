@@ -7122,6 +7122,90 @@
         }
       }
     },
+    "/v1/owner/credentials/{id}/ceiling": {
+      "post": {
+        "operationId": "set_spend_ceiling",
+        "summary": "Sets an API token's per-run spend ceiling.",
+        "description": "The ceiling is US dollars, more than zero, as a decimal string (FR-077, ADR 0024 item 17). Only an added API token has one; a login is invalid (422). An unchanged ceiling completes without an event; a changed one writes `credential.ceiling_changed`. A run already started keeps the ceiling it started with.",
+        "tags": [
+          "owner"
+        ],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": [
+          "set_spend_ceiling"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSpendCeilingRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedOutcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
     "/v1/owner/credentials/{id}/remove": {
       "post": {
         "operationId": "remove_credential",
@@ -8509,6 +8593,7 @@
           "verify_credential",
           "sign_in_again",
           "rename_credential",
+          "set_spend_ceiling",
           "remove_credential",
           "refresh_usage",
           "reorder_credentials",
@@ -13426,6 +13511,14 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "run_spend_ceiling": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^(0|[1-9][0-9]{0,7})(\\.[0-9]{1,6})?$",
+            "description": "An API token's per-run spend ceiling in US dollars, as a decimal string; null for a login and for a token added without one, which is no candidate until it has one (FR-077, ADR 0024 item 17). set_spend_ceiling changes it. The server always sends it; it is optional so that a client built before it still reads the list."
           }
         },
         "required": [
@@ -13461,7 +13554,8 @@
             "model": "example",
             "effort": "example",
             "strength_rank": 1,
-            "last_verified_at": "2026-01-01T00:00:00Z"
+            "last_verified_at": "2026-01-01T00:00:00Z",
+            "run_spend_ceiling": null
           }
         ]
       },
@@ -13916,7 +14010,8 @@
               "model": "example",
               "effort": "example",
               "strength_rank": 1,
-              "last_verified_at": "2026-01-01T00:00:00Z"
+              "last_verified_at": "2026-01-01T00:00:00Z",
+              "run_spend_ceiling": null
             },
             "reading": {
               "credential_id": "00000000-0000-4000-8000-000000000153",
@@ -14095,6 +14190,25 @@
         "examples": [
           {
             "name": "example"
+          }
+        ]
+      },
+      "SetSpendCeilingRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "run_spend_ceiling": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,7})(\\.[0-9]{1,6})?$",
+            "description": "The token's new per-run spend ceiling in US dollars, as a decimal string, more than 0 (FR-077, ADR 0024 item 17)."
+          }
+        },
+        "required": [
+          "run_spend_ceiling"
+        ],
+        "examples": [
+          {
+            "run_spend_ceiling": "5.00"
           }
         ]
       },
@@ -14642,6 +14756,7 @@
               "credential.verified",
               "credential.signed_out",
               "credential.renamed",
+              "credential.ceiling_changed",
               "credential.removed",
               "credential.order_changed",
               "credential.limit_reached",
@@ -17570,6 +17685,7 @@
               "credential.verified",
               "credential.signed_out",
               "credential.renamed",
+              "credential.ceiling_changed",
               "credential.removed",
               "credential.order_changed",
               "credential.limit_reached",
@@ -17804,7 +17920,8 @@
                   "model": "example",
                   "effort": "example",
                   "strength_rank": 1,
-                  "last_verified_at": "2026-01-01T00:00:00Z"
+                  "last_verified_at": "2026-01-01T00:00:00Z",
+                  "run_spend_ceiling": null
                 },
                 "reading": {
                   "credential_id": "00000000-0000-4000-8000-000000000238",

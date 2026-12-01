@@ -121,7 +121,7 @@ class IssueHelperTokenTest < ActiveSupport::TestCase
     assert_equal [ wanted.id ], starts.map(&:seat_id)
     start = starts.first
     assert_equal wanted.credential_id, start.credential_id
-    assert_equal({ "role" => "reviewer", "provider" => "codex", "model" => nil, "effort" => "high" }, start.params)
+    assert_equal({ "role" => "reviewer", "provider" => "codex", "credential_kind" => "login", "harness" => "codex", "model" => nil, "effort" => "high" }, start.params)
     assert_not_includes start.attributes.to_json, wanted.name
   end
 
@@ -148,7 +148,7 @@ class IssueHelperTokenTest < ActiveSupport::TestCase
 
     start = HelperRequest.find_by!(seat_id: seat.id, kind: "start_seat", state: "queued")
     assert_equal other.id, start.credential_id
-    assert_equal({ "role" => "builder", "provider" => "codex", "model" => nil, "effort" => nil, "task_id" => task.id },
+    assert_equal({ "role" => "builder", "provider" => "codex", "credential_kind" => "login", "harness" => "codex", "model" => nil, "effort" => nil, "task_id" => task.id },
       start.params)
     assert_nil seat.reload.run_credential_id, "the old run is over"
   end

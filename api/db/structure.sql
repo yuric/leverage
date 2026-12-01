@@ -211,8 +211,10 @@ CREATE TABLE public.credentials (
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     limited_since timestamp with time zone,
     single_login boolean NOT NULL,
+    run_spend_ceiling numeric(14,6),
     CONSTRAINT credentials_limited_until_needs_limited_since CHECK (((limited_until IS NULL) OR (limited_since IS NOT NULL))),
-    CONSTRAINT credentials_masked_label_is_fixed CHECK (((masked_label IS NULL) OR (masked_label = '••••••••'::text)))
+    CONSTRAINT credentials_masked_label_is_fixed CHECK (((masked_label IS NULL) OR (masked_label = '••••••••'::text))),
+    CONSTRAINT credentials_run_spend_ceiling_is_a_tokens CHECK (((run_spend_ceiling IS NULL) OR ((kind = 'api_token'::text) AND (run_spend_ceiling > (0)::numeric))))
 );
 
 
@@ -2583,6 +2585,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261201020000'),
 ('20261201010000'),
 ('20261130000400'),
 ('20261130000300'),

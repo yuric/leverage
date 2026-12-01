@@ -87,6 +87,15 @@ module Leverage
       end
     end
 
+    # FR-077, ADR 0024 item 16: the runner stopped a token's run at the
+    # credential's per-run spend ceiling. The task is held with budget,
+    # whatever its own cap, so the owner decides in Task budget reached
+    # before more is spent; the hold names no rule. cause is the
+    # cost.reported Event of the report that said so.
+    def run_ceiling_reached(ctx, task, cause:)
+      hold_task(ctx, task, rule_id: nil, cause: cause)
+    end
+
     def hold_task(ctx, task, rule_id:, cause:)
       return if Holds.ended?(ctx, task) || Holds.open_holds(task).any? { |hold| hold.reason == "budget" }
 
