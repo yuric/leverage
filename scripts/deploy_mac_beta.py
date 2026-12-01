@@ -155,7 +155,13 @@ def deploy(commit):
                 f"Hosted signup is pending.\n\nSHA-256: `{digest}`\n\n[Installation help](https://ageoflever.com/help.html)")
         run("scripts/verify_public_mac_download.sh", tag, digest)
         run(*channel, "promote", *selection)
-        run("scripts/verify_mac_rehearsal.sh", "public", tag, digest)
+        public = json.loads(output("scripts/verify_mac_rehearsal.sh", "public", tag, digest))
+        urls = {f"https://{host}/download/mac" for host in ("ageoflever.com", "www.ageoflever.com")}
+        urls.add(f"https://github.com/{REPO}/releases/download/{tag}/{DMG}")
+        if (public.get("stage") != "public-downloads" or public.get("host") != "Caio" or public.get("tag") != tag
+                or public.get("sha256") != digest or set(public.get("urls", [])) != urls or not public.get("verified_at")):
+            raise ValueError("CAIO did not verify all three public downloads.")
+        (STATE / f"{build}-public.json").write_text(json.dumps(public, indent=2) + "\n")
         print(f"Production verified on CAIO: {tag} {commit} SHA-256 {digest}")
 
 

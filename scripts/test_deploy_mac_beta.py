@@ -41,6 +41,12 @@ class MacBetaReleaseTest(unittest.TestCase):
                 return json.dumps(dict(host="Caio", stage="hosted-sign-in", gatekeeper="accepted", notarization="stapled",
                                        build_id=BUILD, source_commit=SHA, sha256=DIGEST, macos="26", chip="Apple M4",
                                        docker_desktop="4.99", docker_engine="29", verified_at="2026-11-30T12:00:00Z"))
+            if args[:2] == ("scripts/verify_mac_rehearsal.sh", "public"):
+                run(*args)
+                urls = ["https://ageoflever.com/download/mac", "https://www.ageoflever.com/download/mac",
+                        f"https://github.com/yuric/leverage/releases/download/{TAG}/{DMG}"]
+                return json.dumps(dict(host="Caio", stage="public-downloads", tag=TAG, sha256=DIGEST,
+                                       urls=urls, verified_at="2026-11-30T12:05:00Z"))
             self.fail(args)
 
         def run(*args):

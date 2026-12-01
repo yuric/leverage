@@ -163,6 +163,9 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None):
     pending = catalog.get("pending_download")
     if action == "init":
         if pending:
+            # Preserve the transaction. Registration below only permits its exact target.
+            if pending["action"] == "promote":
+                return
             raise ValueError("Resume the pending release operation")
         alias = store.alias()
         current = rows.get(active)
@@ -181,7 +184,7 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None):
             raise ValueError("This UUID already identifies a different tag or checksum")
 
     if action == "candidate":
-        if pending:
+        if pending and not (pending["action"] == "promote" and pending["build_id"] == key == pending["target"] and key in rows):
             raise ValueError("Resume the pending download operation before registering another build")
         if key in rows:
             if rows[key]["status"] == "withdrawn":
@@ -214,6 +217,8 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None):
     if row and (row["status"] == "withdrawn" or row["sequence"] < catalog["minimum_safe_sequence"]
                 or (action == "withdraw" and (row["status"] != "approved" or target == key))):
         raise ValueError("The requested download is ineligible")
+    if action == "promote" and active and row["sequence"] < rows[active]["sequence"]:
+        raise ValueError("Older build is ineligible for forward promotion. Use explicit withdrawal and replacement.")
     change = dict(action=action, build_id=key, target=target)
     if pending and any(pending.get(k) != value for k, value in change.items()):
         raise ValueError(f"Resume the pending {pending['action']} of {pending['build_id']} first")

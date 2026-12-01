@@ -114,9 +114,11 @@ class ReleaseTest(unittest.TestCase):
         self.change("candidate", TWO)
         self.change("promote", TWO)
         before = copy.deepcopy(self.store.record)
+        with self.assertRaisesRegex(ValueError, "Older build"):
+            self.change("promote", ONE)
         self.store.corrupt_asset = True
         with self.assertRaisesRegex(ValueError, "checksum"):
-            self.change("promote", ONE)
+            self.change("promote", TWO)
         self.assertEqual(before, self.store.record)
         self.assertEqual(ASSETS[TWO][1], self.store.binary)
         self.store.record["minimum_safe_sequence"] = 2
@@ -131,6 +133,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual("promote", self.store.record["pending_download"]["action"])
         with self.assertRaisesRegex(ValueError, "pending"):
             self.change("candidate", TWO)
+        channel.run(self.store, "init")
+        self.change("candidate", ONE)
         self.change("promote", ONE)
         self.assertEqual(ONE, self.store.record["latest_approved"])
         self.assertNotIn("pending_download", self.store.record)
