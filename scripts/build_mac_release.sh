@@ -37,6 +37,7 @@ staging="$work/staging"
   --signing-identity "$LEVERAGE_SIGNING_IDENTITY" ${scratch[@]+"${scratch[@]}"}
 
 app="$staging/Leverage.app"
+"$root/scripts/check_release_bundle_access.sh" "$app"
 for product in LeverageApp LeverageHelper LeverageRunner LeverageMCP; do
   if [ "$(lipo -archs "$app/Contents/MacOS/$product")" != arm64 ]; then
     echo "build_mac_release: $product is not Apple Silicon" >&2

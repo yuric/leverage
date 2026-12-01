@@ -29,6 +29,7 @@ jobs:
       - run: node --test scripts/test_marketing_demo.mjs scripts/test_beta_download.mjs
       - run: bash scripts/test_deploy_marketing_page.sh
       - run: bash scripts/test_verify_public_mac_download.sh
+      - run: bash scripts/test_check_release_bundle_access.sh
       - run: bash scripts/test_mac_release_credentials.sh
 
   accounts:
@@ -153,6 +154,10 @@ jobs:
         env:
           LEVERAGE_TEST_PATIENCE: "4"
         run: swift test --no-parallel
+      - name: Test the compiled public release access guard
+        run: |
+          swift test --no-parallel --scratch-path "$RUNNER_TEMP/leverage-public" \
+            -Xswiftc -DLEVERAGE_PUBLIC_RELEASE --filter LiveTests
       - name: Test the MCP server in its own lane
         env:
           LEVERAGE_ONLY: mcp

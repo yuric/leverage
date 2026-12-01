@@ -128,8 +128,9 @@ research, and the following code and checks.
   secrets are empty: `scripts/make_env.py` makes `.env` from it;
 - `scripts/`: besides the checks below, `build_app.sh` (builds
   `dist/Leverage.app`), `build_mac_release.sh` (packages the Apple Silicon
-  installer), `verify_public_mac_download.sh` (compares the public download with
-  the rehearsed disk image), `smoke_app.sh`, `e2e_core_loop.sh` (the whole loop
+  installer and checks its access settings), `verify_public_mac_download.sh`
+  (compares the public download with the rehearsed disk image), `smoke_app.sh`,
+  `e2e_core_loop.sh` (the whole loop
   with stand-in tools, including the Prompt connection, model report, task
   creation and Deliver cases), `e2e_handoff.sh`
   (six runs interrupted by a limit or a sign-out and one restart case,
@@ -312,6 +313,7 @@ bash scripts/test_real_approval_check.sh             # the approval check agains
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
 bash scripts/test_deploy_marketing_page.sh           # the marketing deployment script, against stand-ins
+bash scripts/test_check_release_bundle_access.sh    # public bundle access settings, against stand-in bundles
 ```
 
 After changing anything under `api/contract/registry.json` or the
