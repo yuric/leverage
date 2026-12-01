@@ -10,14 +10,14 @@ cat > "$fixture/curl" <<'CURL'
 case "${!#}" in
   https://api.github.com/repos/yuric/leverage/releases/tags/v0.1.0-beta.1)
     printf '{"tag_name":"v0.1.0-beta.1","draft":%s,"prerelease":%s,"assets":[{"name":"Leverage-macOS-arm64.dmg","state":"uploaded","id":42}]}' "${DRAFT:-false}" "${BETA:-true}" ;;
-  https://api.github.com/repos/yuric/leverage/releases/latest)
+  https://api.github.com/repos/yuric/leverage/releases/tags/v1.0.0)
     id=37
     if [[ -n ${SWITCH_ASSET:-} ]]; then
       [[ -e "$SWITCH_ASSET" ]] && id=42
       touch "$SWITCH_ASSET"
     fi
-    printf '{"tag_name":"v1","draft":false,"prerelease":false,"assets":[{"name":"Leverage-macOS-arm64.dmg","state":"uploaded","id":%s}]}\n' "$id" ;;
-  https://github.com/yuric/leverage/releases/download/v0.1.0-beta.1/Leverage-macOS-arm64.dmg|https://github.com/yuric/leverage/releases/latest/download/Leverage-macOS-arm64.dmg)
+    printf '{"tag_name":"v1.0.0","draft":false,"prerelease":false,"assets":[{"name":"Leverage-macOS-arm64.dmg","state":"uploaded","id":%s}]}\n' "$id" ;;
+  https://github.com/yuric/leverage/releases/download/v0.1.0-beta.1/Leverage-macOS-arm64.dmg|https://github.com/yuric/leverage/releases/download/v1.0.0/Leverage-macOS-arm64.dmg)
     printf 'verified bytes'; exit "${DOWNLOAD_STATUS:-0}" ;;
   *) exit 2 ;;
 esac
@@ -25,19 +25,20 @@ CURL
 chmod +x "$fixture/curl"
 sum=$(printf 'verified bytes' | shasum -a 256)
 digest=${sum%% *}
-"$script" v1 "$digest"
+"$script" v1.0.0 "$digest"
 assert_rejected() {
   if "$@"; then
     echo 'Expected verification to fail.' >&2
     exit 1
   fi
 }
-assert_rejected "$script" v2 "$digest"
-assert_rejected "$script" v1 "$(printf '%064d' 0)"
-assert_rejected env DOWNLOAD_STATUS=22 "$script" v1 "$digest"
-assert_rejected env SWITCH_ASSET="$fixture/switch" "$script" v1 "$digest"
+assert_rejected "$script" v2.0.0 "$digest"
+assert_rejected "$script" v1.0.0 "$(printf '%064d' 0)"
+assert_rejected env DOWNLOAD_STATUS=22 "$script" v1.0.0 "$digest"
+assert_rejected env SWITCH_ASSET="$fixture/switch" "$script" v1.0.0 "$digest"
 
-"$script" v0.1.0-beta.1 "$digest"
+"$script" v0.1.0-beta.1 "$digest" "$fixture/asset.dmg"
+[[ $(cat "$fixture/asset.dmg") == "verified bytes" ]]
 assert_rejected env DRAFT=true "$script" v0.1.0-beta.1 "$digest"
 assert_rejected env BETA=false "$script" v0.1.0-beta.1 "$digest"
 assert_rejected "$script" v0.1.0-beta.1 "$(printf '%064d' 0)"

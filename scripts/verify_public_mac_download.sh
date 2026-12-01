@@ -2,8 +2,8 @@
 # Compare the anonymous website download with the artifact rehearsed on the Mac.
 set -euo pipefail
 
-if [[ $# != 2 || -z $1 || ! $2 =~ ^[0-9a-f]{64}$ ]]; then
-  echo 'Usage: verify_public_mac_download.sh RELEASE_TAG REHEARSED_SHA256' >&2
+if [[ $# -lt 2 || $# -gt 3 || ! $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$ || ! $2 =~ ^[0-9a-f]{64}$ ]]; then
+  echo 'Usage: verify_public_mac_download.sh RELEASE_TAG REHEARSED_SHA256 [OUTPUT_FILE]' >&2
   exit 2
 fi
 tag=$1
@@ -11,14 +11,10 @@ expected=$2
 asset=Leverage-macOS-arm64.dmg
 repo=https://github.com/yuric/leverage
 api=https://api.github.com/repos/yuric/leverage/releases
-release_url="$api/latest"
-download_url="$repo/releases/latest/download/$asset"
+release_url="$api/tags/$tag"
+download_url="$repo/releases/download/$tag/$asset"
 prerelease=false
-if [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]; then
-  release_url="$api/tags/$tag"
-  download_url="$repo/releases/download/$tag/$asset"
-  prerelease=true
-fi
+[[ $tag != *-beta.* ]] || prerelease=true
 # --disable must be the first argument to keep local curl settings and
 # credentials out of this check. Both the initial and redirect hops use TLS.
 fetch=(curl --disable --fail --location --silent --show-error --proto '=https'
@@ -32,7 +28,10 @@ current_release() {
 }
 
 before=$(current_release) || { echo "The public release does not contain $tag/$asset." >&2; exit 1; }
-actual=$("${fetch[@]}" "$download_url" | shasum -a 256)
+local_file=$(mktemp)
+trap 'rm -f -- "$local_file"' EXIT
+"${fetch[@]}" "$download_url" > "$local_file"
+actual=$(shasum -a 256 "$local_file")
 if [[ ${actual%% *} != "$expected" ]]; then
   echo 'The public download differs from the rehearsed DMG.' >&2
   exit 1
@@ -41,5 +40,8 @@ after=$(current_release)
 if [[ $after != "$before" ]]; then
   echo 'The public release asset changed during the download.' >&2
   exit 1
+fi
+if [[ $# == 3 ]]; then
+  mv -- "$local_file" "$3"
 fi
 printf 'Verified %s/%s SHA-256 %s\n' "$tag" "$asset" "$expected"

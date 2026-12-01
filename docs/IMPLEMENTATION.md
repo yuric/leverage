@@ -66,10 +66,10 @@ The run ends when the build is done or the owner stops it.
 
 | | |
 | --- | --- |
-| **As of** | 2026-11-25 |
-| **On `main`** | The rules, the PRD with the gate settled, the design reference, the provider-terms record, the skeleton, the contract (milestone 1), the Core loop (milestone 2), Handoff (milestone 3), Rule checks (milestone 4), Questions and approvals (milestone 5), Credentials (milestone 6), the General role and landing prompt ([#20](https://github.com/yuric/leverage/pull/20)), the General mode eval runs and expanded specific-details budget ([#21](https://github.com/yuric/leverage/pull/21)), and the [Imaginarium prompt gallery proposal](imaginarium/PRD.md) ([#22](https://github.com/yuric/leverage/pull/22)), App round 2, the Imaginarium gallery, Subscription steps 1 and 2, and the offline subscription preview with its billing handoff |
-| **Local deployment record** | The owner's Mac was verified at `a2c63b6` on 2026-11-24. The event-log audit passed for 1 workspace and 10 events. Earlier verified deployments include `2573be4` and `300db09`. Pull requests 41 to 44 are on `main` and are not recorded as verified on the owner's Mac. |
-| **Next** | Settle the [subscription decisions](PRD.md#open-decisions) before building the billing service. |
+| **As of** | 2026-11-30 |
+| **On `main`** | The rules, the PRD with the gate settled, the design reference, the provider-terms record, the skeleton, the contract (milestone 1), the Core loop (milestone 2), Handoff (milestone 3), Rule checks (milestone 4), Questions and approvals (milestone 5), Credentials (milestone 6), the General role and landing prompt ([#20](https://github.com/yuric/leverage/pull/20)), the General mode eval runs and expanded specific-details budget ([#21](https://github.com/yuric/leverage/pull/21)), and the [Imaginarium prompt gallery proposal](imaginarium/PRD.md) ([#22](https://github.com/yuric/leverage/pull/22)), App round 2, the Imaginarium gallery, Subscription steps 1 and 2, and the offline subscription preview with its billing handoff, then pull requests 45 to 57: the post-handoff review fixes, the first public Mac release and shared signup, the builder's blocking question, task comments, automatic agent restarts, hosted sign-in lockout fixes, the hosted account service on AWS, the verified beta downloads, the database-backed Imaginarium catalog, the task-claim lease rules, the `action.stopped` listing fix and the providers and harnesses architecture |
+| **Local deployment record** | The owner's Mac was verified at `a2c63b6` on 2026-11-24. The event-log audit passed for 1 workspace and 10 events. Earlier verified deployments include `2573be4` and `300db09`. Pull requests 41 to 57 are on `main` and are not recorded as verified on the owner's Mac. |
+| **Next** | The first orchestrated run, planned in `docs/runs/first-orchestrated-run.md` (it lands in its own pull request), and Providers phase 1 (see [In flight](#in-flight)). The [subscription decisions](PRD.md#open-decisions) still have to be settled before the billing service is built. |
 
 ### Recent merges
 
@@ -102,59 +102,62 @@ The run ends when the build is done or the owner stops it.
   change, the sweep restarted the agent three times, the item opened, and
   replay, audit and the secret scan passed. See question 25.
   [#50](https://github.com/yuric/leverage/pull/50)
+- The fixes from the 2026-11-25 review of pull requests 34 to 44 and of
+  the whole repository. The choices made for the owner are question 22.
+  [#45](https://github.com/yuric/leverage/pull/45)
+- Dependabot's bootsnap update in `api/`.
+  [#46](https://github.com/yuric/leverage/pull/46)
+- The first public Mac release and shared signup: the release manifest, the
+  hosted account clients and the first-public-release requirements. See the
+  [release requirements](first-public-release.md).
+  [#47](https://github.com/yuric/leverage/pull/47)
+- Hosted sign-in no longer locks the owner out: leases are budgeted from
+  the Mac's own clocks, adoption waits are isolated, and the agent restart
+  timer waits for hosted workspace access to resume. See question 26.
+  [#51](https://github.com/yuric/leverage/pull/51)
+- The shared Leverage account service on AWS: the
+  [templates and operator checks](../infra/accounts/README.md).
+  [#52](https://github.com/yuric/leverage/pull/52)
+- Verified beta downloads on Age of Lever.
+  [#53](https://github.com/yuric/leverage/pull/53)
+- The task-claim lease rules (FR-055 through FR-058): give-back, renewal
+  on a builder comment, the Ready reminder and the silence budget by
+  connection type. See question 27 and
+  [Shipped rules](PRD.md#shipped-rules).
+  [#54](https://github.com/yuric/leverage/pull/54)
+- The database-backed Imaginarium catalog and its covers. It updates
+  FR-026 through FR-029; the four open questions are still the owner's
+  (question 28). [#55](https://github.com/yuric/leverage/pull/55)
+- `action.stopped` is listed for a rule turned off or removed.
+  [#56](https://github.com/yuric/leverage/pull/56)
+- The providers and harnesses architecture:
+  [ADR 0022](adr/0022-providers-and-harnesses.md) and FR-059 to FR-084.
+  [#57](https://github.com/yuric/leverage/pull/57)
 
 ### In flight
 
-- The [hosted account rollout](../infra/accounts/README.md) uses an ARM64
-  web and mail worker image. Its IAM bootstrap, private database, mail delivery
-  and external verification have separate operational checks.
+- The unattended deploy of the latest approved Mac beta on CAIO is open as
+  [#58](https://github.com/yuric/leverage/pull/58), not merged.
 
 - Providers and harnesses. The owner accepted
   [ADR 0022](adr/0022-providers-and-harnesses.md), and its requirements are in
   [the PRD](PRD.md#providers-and-harnesses) as FR-059 to FR-084. The research
   and the three voted proposals are in
   [research/multi-provider-architecture/](research/multi-provider-architecture/README.md).
-  No code has changed yet. Phase 1 (descriptors, capability facts, the CLI
-  port clean-up and the moved detectors, about 6 to 9 weeks) starts with the
-  pull request that creates `api/contract/providers/` and its README guide
-  (FR-084). How a task runs on an API token is still open (see Waiting for
-  the owner).
+  No code has changed yet: `api/contract/providers/` does not exist.
+  Phase 1 (descriptors, capability facts, the CLI port clean-up and the
+  moved detectors, about 6 to 9 weeks) starts with the pull request that
+  creates it and its README guide (FR-084). How a task runs on an API token
+  is still open (see Waiting for the owner).
 
-- The database-backed Imaginarium gallery is on `codex/database-imaginarium-catalog`.
-  It implements the catalog update to FR-026 through FR-029 and adds entry
-  covers to the gallery and Try it sheet.
-  [Pull request](https://github.com/yuric/leverage/pulls?q=is%3Apr+head%3Acodex%2Fdatabase-imaginarium-catalog).
-
-- The public Mac build checks the exact installed release and verifies a pre-upgrade backup before schema migration. The initial manifest has no candidate. The signed installer and site still need a rehearsal against the [release requirements](first-public-release.md).
-- The task-claim rules break the give-back loop, renew a task claim on a
-  builder comment, remind the owner about work that stays Ready after expiry,
-  and set a silence budget by connection type. The branch is
-  `feat/task-claim-lease-rules`. See question 27 and
-  [Shipped rules](PRD.md#shipped-rules). The managing agent reviews this branch
-  before publishing it.
-
-- Prevent hosted sign-in from locking out the owner, on
-  `fix/hosted-sign-in-lockouts`. This follows the
-  [review of the first public Mac release](https://github.com/yuric/leverage/pull/47#issuecomment-7270934362),
-  which merged in #47. The managing agent reviews and publishes the fix
-  from this branch. First-user rehearsal and the other release gates
-  remain open. The agent restart timer waits for hosted workspace access
-  to resume. See the [release requirements](first-public-release.md).
-
-- The app-run builder question fix follows [Clients](PRD.md#clients).
-  The added Questions and approvals case exercises the routed question
-  and the owner's answer with stand-in tools. It failed on the original
-  runner when the task was released while the test waited for its Needs
-  you item. With the fix the original builder reached Done on one
-  claim, and replay and the secret scan passed. See question 23.
-- Task comments on `feat/task-comments` implement FR-045 through FR-047.
-- The fixes from the 2026-11-25 review of pull requests 34 to 44 and of
-  the whole repository, made by Claude Code agents on six branches cut
-  from `036087a` (engine, log audit, API hardening, Mac, documents, and
-  scripts and evals) and brought together on `fix/post-handoff-review`.
-  They go to `main` in one pull request,
-  [#45](https://github.com/yuric/leverage/pull/45). None of it is merged. The choices made for
-  the owner are question 22.
+- The public Mac release has open gates. The initial manifest has no
+  candidate, and the signed installer and the site still need a rehearsal
+  against the [release requirements](first-public-release.md), including the
+  first-user rehearsal. The hosted account service's templates are merged
+  ([#52](https://github.com/yuric/leverage/pull/52)); whether its stacks are
+  provisioned in production, and the IAM bootstrap, private database, mail
+  delivery and external verification checks, are operational steps this file
+  cannot verify.
 
 ### General role and landing prompt on `main`
 
@@ -2721,7 +2724,7 @@ skeleton's pull request description, as rule AR-004 asks.
 
 22. **The choices made for the owner in the review fixes of
     2026-11-25.** The agents that fixed the review's findings (see
-    [In flight](#in-flight)) took these choices; the owner made none of
+    [#45](https://github.com/yuric/leverage/pull/45)) took these choices; the owner made none of
     them. Most are recorded in the
     [contract decisions](../api/contract/decisions.md) with their
     alternatives. Work proceeds with them.
@@ -3174,6 +3177,31 @@ skeleton's pull request description, as rule AR-004 asks.
       the four new rules. Keep each installed rule and its switch, and run
       the existing default update in the same transition.
 
+28. **The open questions of the Imaginarium gallery, after the database
+    catalog.** The gallery now reads its catalog from the local API
+    ([#55](https://github.com/yuric/leverage/pull/55)). The owner has not
+    answered the four [open questions](imaginarium/PRD.md#open-questions),
+    which question 18 answered for the build only. Work proceeds with those
+    answers.
+
+    - **Where agents build.** Gallery tasks use the ordinary per-task work
+      folder. **Alternative.** A new folder per task under
+      `~/Leverage/Imaginarium/`, set as the task's work reference when it is
+      sent.
+    - **Picture prompts with no image tool.** Send to Ready is not refused,
+      and the tile and sheet say the prompt needs an agent with an image
+      tool. **Alternative.** Refuse it, or hold the task in Blocked with a
+      Needs you item until an agent with an image tool connects.
+    - **Renaming or deleting the project.** The server refuses to delete
+      the Imaginarium project's content, and the gallery says the project is
+      unavailable if its content has been deleted. The content of its Done
+      and Cancelled tasks can be deleted. **Alternative.** The owner may
+      rename the project but not delete it.
+    - **The specific-details check.** Every Send to Ready runs the usual
+      rule checks, at a model-check cost. **Alternative.** Skip the check on
+      prompts the owner has not edited, since catalog prompts are written to
+      pass it.
+
 ## Waiting for the owner
 
 Merged pull requests keep both AI-assistance boxes unticked until the owner
@@ -3215,7 +3243,7 @@ run is also listed here until the owner has read it.
 | Pull request 15 | The Rule checks milestone is merged. Its AI-assistance boxes remain for the owner. |
 | Questions and approvals pull request ([#16](https://github.com/yuric/leverage/pull/16)) | Both AI-assistance boxes await the owner's review. |
 | Pull requests 17 to 33 | Merged before Claude Code handed the run to Codex (the Credentials milestone, the General role, the Imaginarium project and catalog, onboarding, the subscription proposal, App round 1, the marketing page and test and audit fixes). Both AI-assistance boxes are unticked on each, as GitHub showed on 2026-11-25 |
-| Pull requests 34 to 36 and 38 to 44 | Merged while Codex managed the run. Both AI-assistance boxes are unticked on each, as GitHub showed on 2026-11-25. Each description records its review only in Codex's own words. The first review of all ten that is recorded as done by an agent other than Codex ran on 2026-11-25 (see [In flight](#in-flight)) |
+| Pull requests 34 to 36 and 38 to 44 | Merged while Codex managed the run. Both AI-assistance boxes are unticked on each, as GitHub showed on 2026-11-25. Each description records its review only in Codex's own words. The first review of all ten that is recorded as done by an agent other than Codex ran on 2026-11-25 (see [pull request 45](https://github.com/yuric/leverage/pull/45)) |
 | Pull request 37 | Dependabot's update of the Markdown lint action, merged in the run. It has no AI-assistance section |
 | [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md), [ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md) and [ADR 0016](adr/0016-an-overturned-approval-that-changes-nothing-is-an-event.md) | The owner reads the MCP, Finishing and overturn records. |
 | The owner's MCP run | Connect an agent through MCP from Agents and let the agent finish one task. |
@@ -3232,9 +3260,10 @@ run is also listed here until the owner has read it.
 | General role and landing prompt | Read the choices in question 15, including the limits for a custom review-pass check, a task given back across providers and the orchestrator offline notice during General work. |
 | App round 2 ([#35](https://github.com/yuric/leverage/pull/35)) | Read the choices in question 17, including the limits on tasks agents add and the two new Needs you items. |
 | Imaginarium gallery ([#36](https://github.com/yuric/leverage/pull/36)) | Accept or change FR-030 to FR-041 and the build's answers to the gallery's open questions (question 18). |
+| The Imaginarium gallery's four open questions ([#55](https://github.com/yuric/leverage/pull/55)) | Answer where agents build, picture prompts with no image tool, renaming or deleting the project, and whether the specific-details check runs on unedited prompts (question 28). The build's answers stand until then. |
 | The providers' terms for people who add a login | Decide whether the Age of Lever page carries a terms note, and whether the PRD's decision that no warning is shown when a Gemini login is added still stands (question 20). |
 | The providers' brand and trademark guidelines | No person has read them. Read them and decide whether the tinted glyphs beside the provider names on the Age of Lever page stay (question 21). |
-| The review fixes of 2026-11-25 ([In flight](#in-flight)) | Read the choices in question 22, among them the PRD readings UX-13a, UX-13b, UX-13c, UX-11d, UX-17, DB-55 and DB-57. The most visible: with one General agent and the shipped specific-details rule on, a task that agent adds now ends its check in error instead of being checked by the agent itself. |
+| The review fixes of 2026-11-25 ([#45](https://github.com/yuric/leverage/pull/45), merged) | Read the choices in question 22, among them the PRD readings UX-13a, UX-13b, UX-13c, UX-11d, UX-17, DB-55 and DB-57. The most visible: with one General agent and the shipped specific-details rule on, a task that agent adds now ends its check in error instead of being checked by the agent itself. |
 | ADR and decision text written in the review fixes | Consequences added to the accepted [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) (Dependabot's coverage and the written-out Ruby tag), [ADR 0010](adr/0010-daily-backup-and-restore.md) (the migrate step, the refused later dump, restored events with transaction id 0) and [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md) (what CI binds eval results to), one sentence changed in [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) (where `LEVERAGE_API_DB_PASSWORD` is kept), and the reworded decision UX-5. No decision is superseded. The owner reads and keeps, rewords or rejects them. |
 | The stricter log audit against real data | The review fixes make `leverage:verify_log`, and so `bin/restore`, refuse some groups it passed. Nobody has run it against the owner's database or a kept backup. Run `leverage:verify_log` from these fixes against the live database and the newest backup before they are deployed. |
 | Dependabot's first run | Whether Dependabot reads the Ruby image in `api/Dockerfile` and the PostgreSQL image in `compose.yaml`, and whether `library/ruby` and `postgres` are the names its ignore rules need, is unverified. Check the first `docker` and `docker-compose` runs, and whether the new "Subscription preview tests" check should be required. |
