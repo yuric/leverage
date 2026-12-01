@@ -1247,7 +1247,10 @@ class OpenCode(StandInTestCase):
 
         self.run_opencode("Reply with the single word ready.")
         clean = parent_of_last_call()
-        self.assertEqual(clean["program"], os.path.basename(sys.executable))
+        # The parent's program name is whatever the system reports for this
+        # Python: "python3.15" from a plain build, "Python" from a macOS
+        # framework build, as on GitHub's runner. Only that it is read matters.
+        self.assertTrue(clean["program"])
         self.assertTrue(clean["read"])
         self.assertFalse(clean["holds_token"])
 
