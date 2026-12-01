@@ -60,3 +60,14 @@ struct TokenChecks: Sendable {
         }
     }
 }
+
+extension ProviderHTTP.Failure {
+    /// The check failure the owner sees for a request that got no reply.
+    var checkFailure: HelperCheckFailure {
+        switch code {
+        case .timedOut: .timedOut
+        case .unreachable: .unreachable
+        case .invalidOverride, .unsupportedProvider, .invalidTestToken, .redirect, .bodyTooLarge, .invalidResponse: .noAnswer
+        }
+    }
+}

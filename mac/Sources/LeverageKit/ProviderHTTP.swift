@@ -1,34 +1,43 @@
 import Foundation
-import LeverageKit
 
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
 
-/// The single catalog request used to check a token or read its usage (TK-2).
-/// Errors carry only a known host and a code, even when Foundation's error
-/// includes details of the original request or provider reply.
-struct ProviderHTTP: Sendable {
-    struct Response: Sendable {
-        let status: Int
-        let headers: [String: String]
-        let body: Data
+/// The one executor of provider HTTP on the Mac (ADR 0022, PRD FR-079).
+/// Today it sends the single catalog request used to check a token or read
+/// its usage (TK-2), for the helper; a run that sends requests of its own
+/// will use it too. Its guards: the loopback override is refused in a
+/// bundled program, a request to the override needs the test token marker,
+/// no redirect is followed, the reply body is capped, the session keeps no
+/// cache, cookies or credentials, and only the provider's allowed response
+/// headers come back. Errors carry only a known host and a code, even when
+/// Foundation's error includes details of the original request or provider
+/// reply.
+public struct ProviderHTTP: Sendable {
+    public struct Response: Sendable {
+        public let status: Int
+        public let headers: [String: String]
+        public let body: Data
+
+        public init(status: Int, headers: [String: String], body: Data) {
+            self.status = status
+            self.headers = headers
+            self.body = body
+        }
     }
 
-    struct Failure: Error, Equatable {
-        enum Code: String, Sendable {
+    public struct Failure: Error, Equatable, Sendable {
+        public enum Code: String, Sendable {
             case invalidOverride, unsupportedProvider, invalidTestToken, redirect, bodyTooLarge, invalidResponse, unreachable, timedOut
         }
 
-        let host: String
-        let code: Code
+        public let host: String
+        public let code: Code
 
-        var checkFailure: HelperCheckFailure {
-            switch code {
-            case .timedOut: .timedOut
-            case .unreachable: .unreachable
-            case .invalidOverride, .unsupportedProvider, .invalidTestToken, .redirect, .bodyTooLarge, .invalidResponse: .noAnswer
-            }
+        public init(host: String, code: Code) {
+            self.host = host
+            self.code = code
         }
     }
 
@@ -37,20 +46,21 @@ struct ProviderHTTP: Sendable {
     private let loopbackBase: URL?
     private let protocolClasses: [AnyClass]?
 
-    init() {
+    public init() {
         loopbackBase = nil
         protocolClasses = nil
     }
 
-    /// Read the override once, at helper startup. Only a development helper
-    /// outside an app bundle can send test requests to the loopback origin.
-    init(executableURL: URL, environment: [String: String], protocolClasses: [AnyClass]? = nil) throws {
+    /// Read the override once, at the program's startup. Only a development
+    /// program outside an app bundle can send test requests to the loopback
+    /// origin.
+    public init(executableURL: URL, environment: [String: String], protocolClasses: [AnyClass]? = nil) throws {
         self.protocolClasses = protocolClasses
         guard let override = environment[EnvironmentKeys.providerAPIBase] else {
             loopbackBase = nil
             return
         }
-        guard !TokenVaults.isBundled(executableURL: executableURL),
+        guard !BundledProgram.isBundled(executableURL: executableURL),
               let address = URLComponents(string: override), address.scheme?.lowercased() == "http",
               address.percentEncodedHost == Self.loopback, address.user == nil, address.password == nil,
               address.query == nil, address.fragment == nil, address.path.isEmpty || address.path == "/",
@@ -60,7 +70,7 @@ struct ProviderHTTP: Sendable {
         loopbackBase = base
     }
 
-    func get(_ provider: Provider, token: String, timeout: Duration) async throws -> Response {
+    public func get(_ provider: Provider, token: String, timeout: Duration) async throws -> Response {
         try Task.checkCancellation()
         guard let api = provider.descriptor.api else {
             throw Failure(host: "", code: .unsupportedProvider)
@@ -95,7 +105,7 @@ struct ProviderHTTP: Sendable {
         configuration.urlCredentialStorage = nil
         configuration.timeoutIntervalForRequest = interval
         configuration.timeoutIntervalForResource = interval
-        let transfer = ProviderReplyTransfer(host: host, headerNames: TokenReaders.responseHeaders(for: provider))
+        let transfer = ProviderReplyTransfer(host: host, headerNames: provider.descriptor.api?.responseHeaders.value ?? [])
         let session = URLSession(configuration: configuration, delegate: transfer, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
