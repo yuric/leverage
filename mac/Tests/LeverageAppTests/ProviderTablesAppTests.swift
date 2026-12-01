@@ -270,11 +270,15 @@ extension ProviderTables {
             harness: .codex, displayName: "Made-up harness", runtime: .cliTool, acceptedLogins: [],
             acceptedTokenWireFamilies: Array(families), canReview: canReview, canAct: true, canRunCommands: true,
             tool: nil, keyHiddenFromCommands: Evidenced(false, .documented))
+        // The made-up harness is the only one that accepts these wire
+        // families, so a token's harness is never ambiguous (ADR 0024 item 5)
+        // and the test's canReview is the one read.
+        let others = generated.harnesses.filter { Set($0.acceptedTokenWireFamilies).isDisjoint(with: families) }
         return ProviderTables(providers: generated.providers.map { descriptor in
             guard providers.contains(descriptor.provider) else { return descriptor }
             return ProviderDescriptor(
                 provider: descriptor.provider, displayName: descriptor.displayName, runsWork: true,
                 singleLogin: descriptor.singleLogin, api: descriptor.api)
-        }, harnesses: generated.harnesses + [harness])
+        }, harnesses: others + [harness])
     }
 }
