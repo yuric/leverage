@@ -210,6 +210,7 @@ CREATE TABLE public.credentials (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     limited_since timestamp with time zone,
+    single_login boolean NOT NULL,
     CONSTRAINT credentials_limited_until_needs_limited_since CHECK (((limited_until IS NULL) OR (limited_since IS NOT NULL))),
     CONSTRAINT credentials_masked_label_is_fixed CHECK (((masked_label IS NULL) OR (masked_label = '••••••••'::text)))
 );
@@ -1229,10 +1230,10 @@ CREATE INDEX index_credential_readings_on_workspace_id ON public.credential_read
 
 
 --
--- Name: index_credentials_one_gemini_login_per_workspace; Type: INDEX; Schema: public; Owner: -
+-- Name: index_credentials_one_single_login_per_workspace; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX index_credentials_one_gemini_login_per_workspace ON public.credentials USING btree (workspace_id) WHERE ((provider = 'gemini'::text) AND (kind = 'login'::text));
+CREATE UNIQUE INDEX index_credentials_one_single_login_per_workspace ON public.credentials USING btree (workspace_id, provider) WHERE (single_login AND (kind = 'login'::text));
 
 
 --
@@ -2582,6 +2583,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261201010000'),
 ('20261130000400'),
 ('20261130000300'),
 ('20261130000200'),

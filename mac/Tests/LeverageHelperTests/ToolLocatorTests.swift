@@ -31,7 +31,7 @@ struct ToolLocatorTests {
 
         let folders = locator.searchFolders(for: codex)
 
-        #expect(Array(folders.prefix(5)) == ProviderCatalog.searchFolders(
+        #expect(Array(folders.prefix(4)) == ProviderCatalog.searchFolders(
             for: "codex", home: rig.home.path, supportFolder: rig.support.path, toolDir: nil))
         #expect(Array(folders.suffix(3)) == ["/somewhere/bin", "/usr/bin", "/bin"])
     }

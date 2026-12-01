@@ -4,9 +4,9 @@ import Testing
 @testable import LeverageKit
 
 /// The shared types of detection (plan §2.2, HD-5, HD-7): what a detector is
-/// given, what it answers, the words that name a window, and the lookup from
-/// a provider to its detector. What each detector answers for each reply
-/// file is `DetectorFixtureTests`.
+/// given and what it answers. The detectors themselves are the runner's
+/// harness translations, and what each answers for each reply file is the
+/// runner's `DetectorFixtureTests`.
 @Suite("Detection types")
 struct DetectionTypesTests {
     private let secretText = "standin.owner@example.invalid Stand-in Example Org"
@@ -50,53 +50,6 @@ struct DetectionTypesTests {
         #expect(RunOutcome.signedOut.stopsTheAccount)
         #expect(!RunOutcome.rateLimited.stopsTheAccount)
         #expect(!RunOutcome.failed.stopsTheAccount)
-    }
-
-    @Test("a structured field names a window by the contract's word, in any case")
-    func windowNamed() {
-        #expect(LimitWindowWords.window(named: "five_hour") == .fiveHour)
-        #expect(LimitWindowWords.window(named: "WEEKLY") == .weekly)
-        #expect(LimitWindowWords.window(named: "per-model") == .perModel)
-        #expect(LimitWindowWords.window(named: " spend ") == .spend)
-        #expect(LimitWindowWords.window(named: "daily") == nil)
-        #expect(LimitWindowWords.window(named: "") == nil)
-    }
-
-    @Test("every window has its words, and the contract's own word is among them")
-    func everyWindowHasWords() {
-        for window in LimitWindow.allCases {
-            #expect(LimitWindowWords.words(for: window).contains(window.rawValue), "\(window)")
-        }
-    }
-
-    @Test("free text names a window only by a whole word", arguments: [
-        ("You've reached your 5-hour limit.", [LimitWindow.fiveHour]),
-        ("five hour usage limit reached", [.fiveHour]),
-        ("Weekly limit reached; per-model limit also reached", [.weekly, .perModel]),
-        ("per model limit, then the weekly one", [.perModel, .weekly]),
-        ("monthly spend cap reached", [.spend]),
-        ("Rate limited. Try again in 5 seconds.", []),
-        ("You are spending fast", []),
-        ("biweekly report", []),
-        ("five_hourly", []),
-        ("", []),
-    ])
-    func windowsInText(text: String, windows: [LimitWindow]) {
-        #expect(LimitWindowWords.windows(in: text) == windows)
-        #expect(LimitWindowWords.window(in: text) == windows.first)
-    }
-
-    @Test("each login provider has its detector; an API token has none")
-    func lookup() throws {
-        for provider in Provider.allCases {
-            let detector = Detectors.detector(for: provider)
-            if provider.kind == .login {
-                #expect(try #require(detector).provider == provider)
-            } else {
-                #expect(detector == nil, "\(provider)")
-            }
-        }
-        #expect(Detectors.detector(for: .gemini) is AntigravityDetector)
     }
 
     @Test("a reply file's basis is spelled as the reply files spell it")

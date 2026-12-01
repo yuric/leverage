@@ -110,12 +110,15 @@ module ExpectedSchema
         "model" => text(null: true),
         "effort" => text(null: true),
         "strength_rank" => int(null: true),
-        "last_verified_at" => time
+        "last_verified_at" => time,
+        # FR-064: the provider descriptor's single_login, set by Add
+        # credential; no default, so every insert states it.
+        "single_login" => col("boolean")
       ).merge(STAMPS),
       indexes: [
         idx("workspace_id", "kind", "provider", "name", unique: true),
         idx("workspace_id", "position", unique: true),
-        idx("workspace_id", unique: true, where: "((provider = 'gemini'::text) AND (kind = 'login'::text))")
+        idx("workspace_id", "provider", unique: true, where: "(single_login AND (kind = 'login'::text))")
       ],
       foreign_keys: [ fk("workspace_id", "workspaces") ],
       deferrable_uniques: [ %w[workspace_id position] ]
@@ -705,7 +708,6 @@ module ExpectedSchema
 
   # Values a partial index names, and the registry list each must be in.
   INDEX_VALUES = {
-    "credentials.provider = 'gemini'" => [ "gemini", :credential_providers ],
     "credentials.kind = 'login'" => [ "login", "credential_kinds" ],
     "inbox_items.kind = 'orchestrator_offline'" => [ "orchestrator_offline", :needs_you_items ],
     "inbox_items.kind = 'agent_restart_failed'" => [ "agent_restart_failed", :needs_you_items ],

@@ -209,7 +209,7 @@ struct ProviderCatalogTests {
 
         #expect(claude == [
             "PATH": "/opt/tools/claude:/support/tools/claude:/Users/someone/.local/bin:/opt/homebrew/bin"
-                + ":/usr/local/bin:/Users/someone/.grok/bin:/usr/bin:/bin",
+                + ":/usr/local/bin:/usr/bin:/bin",
             "HOME": "/Users/someone", "TMPDIR": "/tmp/x/", "LANG": "en_US.UTF-8", "USER": "someone",
             "CLAUDE_CONFIG_DIR": "/support/accounts/abc",
         ])
@@ -219,7 +219,27 @@ struct ProviderCatalogTests {
             accountFolder: nil, supportFolder: "/support")
         #expect(Set(gemini.keys) == ["PATH", "HOME", "TMPDIR", "LANG"])
         #expect(gemini["PATH"] == "/Users/someone/.local/bin:/support/tools/gemini:/opt/homebrew/bin"
-            + ":/usr/local/bin:/Users/someone/.grok/bin:/usr/bin:/bin")
+            + ":/usr/local/bin:/usr/bin:/bin")
+    }
+
+    @Test("only Grok Build's PATH holds its harness's extra search folder, after the shared ones")
+    func extraSearchFolderIsGroksAlone() throws {
+        let parent = ["PATH": "/somewhere/else", "HOME": "/Users/someone"]
+        func path(_ id: String) throws -> String? {
+            ProviderCatalog.toolEnvironment(
+                for: try entry(id), from: parent, toolFolder: "/opt/tools/\(id)", accountFolder: nil,
+                supportFolder: "/support")["PATH"]
+        }
+
+        #expect(try path("grok") == "/opt/tools/grok:/support/tools/grok:/Users/someone/.local/bin"
+            + ":/opt/homebrew/bin:/usr/local/bin:/Users/someone/.grok/bin:/usr/bin:/bin")
+        for id in ["claude", "codex", "gemini"] {
+            #expect(try path(id)?.contains(".grok") == false, "\(id)")
+        }
+        #expect(Harness.grok.descriptor.tool?.extraSearchFolders.value == [".grok/bin"])
+        for harness in Harness.allCases where harness != .grok {
+            #expect(harness.descriptor.tool?.extraSearchFolders.value == [], "\(harness)")
+        }
     }
 
     @Test("with LEVERAGE_TOOL_DIR set, that folder is the only one searched")
@@ -229,8 +249,14 @@ struct ProviderCatalogTests {
             == ["/tmp/standins/bin"])
         #expect(ProviderCatalog.searchFolders(
             for: "codex", home: "/Users/someone", supportFolder: "/support", toolDir: nil)
-            == ["/support/tools/codex", "/Users/someone/.local/bin", "/opt/homebrew/bin",
-                "/usr/local/bin", "/Users/someone/.grok/bin"])
+            == ["/support/tools/codex", "/Users/someone/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"])
+        #expect(ProviderCatalog.searchFolders(
+            for: "grok", home: "/Users/someone", supportFolder: "/support", toolDir: nil)
+            == ["/support/tools/grok", "/Users/someone/.local/bin", "/opt/homebrew/bin", "/usr/local/bin",
+                "/Users/someone/.grok/bin"])
+        #expect(ProviderCatalog.searchFolders(
+            for: "grok", home: "/Users/someone", supportFolder: "/support", toolDir: "/tmp/standins/bin")
+            == ["/tmp/standins/bin"])
     }
 
     @Test("no evidence level below probe is called proven")
