@@ -958,7 +958,7 @@ Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
 - [ ] The network scan in continuous integration finds no provider host.
 - [ ] The provider rule's tests cover both answers to the aggregator decision.
 - [ ] A test in continuous integration adds a made-up provider to a copy of the contract, regenerates, builds the runner on Linux, and runs the conformance suite and the chosen way of carrying out a token's work against the stand-in to an answer.
-- [ ] A stand-in token run reports spend before it ends. A run that crosses the task's cap is held with `budget`. A run on a model with no price never starts.
+- [x] A stand-in token run reports spend before it ends. A run that crosses the task's cap is held with `budget`. A run on a model with no price never starts.
 - [ ] The generator and the contract tests refuse a base address whose host is off the allow-list, and a loopback host.
 - [ ] The helper's `ProviderHTTP` tests are moved first and pass unchanged. A test shows that a bundled runner refuses the loopback override.
 - [ ] Own loop: a conformance test for each wire family carries a reasoning block byte for byte through a tool call.

@@ -266,6 +266,67 @@ struct TokenWorkEndToEndTests {
         }
     }
 
+    /// FR-077 and the budget rule's task cap: a token run whose reported
+    /// spend, priced from the catalog, crosses the task's own cap is held
+    /// with `budget` by the shipped rule "Projects pause when they reach
+    /// their budget", and Needs you opens Task budget reached. The token's
+    /// per-run ceiling is far above the spend, so the runner stops nothing
+    /// and the hold is the rule's, not the ceiling's.
+    @Test("a token run whose spend crosses the task's cap is held with budget")
+    func testTaskCapHoldsWithBudget() async throws {
+        // claude-sonnet-5-5 costs $2 per million input tokens: two tool
+        // steps of 10,000 input tokens are $0.04, past the task's $0.03 cap
+        // and far below the token's $2.00 ceiling.
+        let cap = Decimal(string: "0.03")!
+        let token = Token(provider: .claudeApi, number: 7, model: "claude-sonnet-5-5", ceiling: "2.00")
+        try await withTokenWorld("token-task-cap", tokens: [token]) { world in
+            try world.tools.write(scenario: StandInScenario(
+                reviews: [.init()], opencodeToolSteps: 2, opencodeStepTokens: .init(input: 10000, output: 0)))
+            // The harness turns the shipped rules off; the task cap is this
+            // one rule's, so it is turned on again.
+            let rules = try await world.owner.listRules().rules
+            let budgetRule = try #require(rules.first { $0.version.key == "project_budget_pause" }?.rule.id)
+            _ = try await world.owner.enableRule(ruleID: budgetRule, key: IdempotencyKey()).completedResult()
+            let reviewerLogin = try await world.owner.addLogin(.codex, name: "Reviewer", deadline: deadline)
+            let tokenID = try await world.add(token, name: "Claude API")
+            let builder = try await world.owner.connect("Builder", role: .builder, login: tokenID)
+            let reviewer = try await world.owner.connect("Reviewer", role: .reviewer, login: reviewerLogin)
+            try await world.owner.waitUntilRunning([builder, reviewer])
+
+            let title = "A token run crosses its task's cap"
+            guard let task = try await world.owner.addTask(
+                AddTaskRequest(title: title, priority: .normal, workReference: world.work.path, state: .backlog),
+                key: IdempotencyKey()).completedResult()?.taskID else {
+                throw EndToEndFailure("add_task answered no task")
+            }
+            _ = try await world.owner.completeContract(taskID: task, CompleteContractRequest(
+                title: title, details: "Made by the end-to-end run.",
+                criteria: criteria.map { CriterionInput(text: $0) }
+                    + [CriterionInput(text: "An independent reviewer agrees.", kind: .review)],
+                budgetCap: cap, workReference: world.work.path), key: IdempotencyKey()).completedResult()
+
+            let held = try await world.follower.wait(
+                for: "the budget hold", deadline: 180,
+                failing: { $0.taskID == task && ($0.type == .taskCancelled || $0.type == .taskSubmitted) },
+                where: { $0.taskID == task && $0.type == .holdOpened })
+            #expect(held.string("reason") == HoldReason.budget.rawValue)
+            #expect(held.id("rule_id") == budgetRule, "the task cap's rule held it, not the per-run ceiling")
+            let costs = await world.follower.events(of: task).filter { $0.type == .costReported && $0.seq < held.seq }
+            let spent = costs.compactMap { $0.payload["spend"]?.numberValue }.reduce(0, +)
+            #expect(!costs.isEmpty && costs.allSatisfy { $0.actorID == builder }, "the builder reported spend")
+            #expect(spent >= 0.03 && spent < 2, "the reported spend crossed the cap, below the ceiling: \(spent)")
+            let item = try await world.follower.wait(for: "Task budget reached", deadline: deadline) {
+                $0.type == .inboxOpened && $0.taskID == task
+            }
+            let items = try await world.owner.listInbox(afterSeq: nil, wait: nil).items
+            #expect(items.first { $0.id == item.subjectID }?.kind == .taskBudgetReached)
+            let page = try await world.owner.task(id: task)
+            #expect(page.task.spent >= cap, "the task's spend is at or past its cap")
+            try await stopTokenSeats(world, [builder, reviewer])
+            try await checkTokenKept(world, tokens: [token], runs: try world.opencodeRuns().count)
+        }
+    }
+
     /// FR-077, ADR 0024 item 15: a run on a model with no catalog price
     /// never starts. The server refuses such a model at Add credential,
     /// and the runner, given one anyway, ends before opencode is run.

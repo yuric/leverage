@@ -203,8 +203,6 @@ What is not verified:
 - Every limit and sign-out rule of a token provider, and every opencode
   reply file, is `invented` (ADR 0009) until a real reply is recorded.
 - ADR 0024 is Proposed until the owner reads it.
-- A task's own cap crossed by a token run is not shown end to end; the
-  per-run ceiling's budget hold is.
 
 ### General role and landing prompt on `main`
 

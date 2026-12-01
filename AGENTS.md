@@ -57,7 +57,7 @@ the owner decides FR-075. A token's model and per-run spend ceiling are
 set at Add credential, and the ceiling is changed with
 `set_spend_ceiling`. Stand-in end-to-end cases show a token that stops
 working held until Verify, a spend limit handed off, a run stopped at its
-ceiling and held with `budget`, a model with no price never started, and
+ceiling and held with `budget`, a run held with `budget` at its task's cap, a model with no price never started, and
 a Claude login handing off to a Claude API token.
 
 Add task and Edit contract use the task's title and details. Upgrading
@@ -182,7 +182,7 @@ research, and the following code and checks.
   task from the form to Done and two builders giving a task back),
   `e2e_questions_approvals.sh` (eight stand-in cases, with MCP),
   `e2e_credentials.sh` (three stand-in cases with replay and secret scans),
-  `e2e_tokens.sh` (five stand-in cases of API tokens that carry out work,
+  `e2e_tokens.sh` (six stand-in cases of API tokens that carry out work,
   with replay, recovery times and secret scans),
   `capture_reader_reply.py` (a maintainer-only developer check),
   `refresh_models.py` (the maintainer rewrites a token provider's model
@@ -488,7 +488,7 @@ scripts/e2e_handoff.sh                               # six interrupted runs and 
 scripts/e2e_rule_checks.sh                           # nine runs, one compose project each
 scripts/e2e_questions_approvals.sh                   # eight runs with stand-ins, including MCP
 scripts/e2e_credentials.sh                          # three stand-in Credentials cases
-scripts/e2e_tokens.sh                                # five stand-in cases of tokens that carry out work
+scripts/e2e_tokens.sh                                # six stand-in cases of tokens that carry out work
 scripts/restore_drill.sh                             # back up, empty the cluster, restore, replay
 scripts/speed_run.sh                                 # 50 seats for 120 s; prints the speed table
 scripts/build_app.sh && scripts/smoke_app.sh         # build dist/Leverage.app, open it, check its server
