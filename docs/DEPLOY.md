@@ -145,6 +145,22 @@ and promotes it. CAIO downloads the GitHub asset and the apex and www
 URLs and checks that their bytes match the tested DMG. The public
 release record includes its source commit and build identifier.
 
+A running public app reads the manifest before offering **Update App**.
+An installation directly in Applications or the owner's Applications folder
+can install a newer approved build in place. Sparkle presents the update and
+asks the owner to install and relaunch. The helper stops as part of the
+ordinary quit sequence. A source build opens the verified download. A release
+withdrawal still uses the Update required screen.
+
+Public builds embed Sparkle 2.9.5 and Leverage's Ed25519 public key. On the
+trusted release Mac, use the pinned Sparkle distribution's `generate_keys`
+tool with `--account leverage-production` to provision that product's key
+in the Keychain. Keep access to the signing account across releases. After
+Apple staples the DMG, the release command signs the DMG and its single-item
+`Leverage-appcast.xml` and attaches the appcast to the same GitHub release.
+Existing staged releases without updater metadata keep their download path.
+[ADR 0026](adr/0026-owner-initiated-mac-updates.md)
+
 To withdraw a release or select a previously approved compatible build,
 use the same production profile and the release channel tool:
 

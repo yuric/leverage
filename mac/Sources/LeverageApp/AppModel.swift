@@ -56,6 +56,10 @@ final class AppModel {
     @ObservationIgnored private var helperStart: Task<Void, Never>?
     @ObservationIgnored private var releasePause: Task<Void, Never>?
     @ObservationIgnored private var helperStop: Task<Void, Never>?
+    private(set) var availableUpdate: ReleaseUpdate?
+    @ObservationIgnored private let installer = AppUpdateInstaller()
+    @ObservationIgnored private let sourceUpdate: @MainActor () async -> ReleaseUpdate?
+    @ObservationIgnored private var sourceCheckGeneration = 0
     private(set) var offlineDeadline: Date?
     @ObservationIgnored private var hostedLease: HostedWorkspaceLease?
     @ObservationIgnored private var leaseDeadline: Task<Void, Never>?
@@ -73,13 +77,15 @@ final class AppModel {
     init(
         runtime: any AppRuntime, makeOwnerAPI: @escaping @Sendable (URL, String?) -> any OwnerAPI,
         pollInterval: Duration = .milliseconds(500), hostedCheckInterval: Duration = .seconds(15 * 60),
-        networkChanges: @escaping @Sendable () -> AsyncStream<Bool> = HostedNetworkMonitor.changes
+        networkChanges: @escaping @Sendable () -> AsyncStream<Bool> = HostedNetworkMonitor.changes,
+        sourceUpdate: @escaping @MainActor () async -> ReleaseUpdate? = AppModel.bundledSourceUpdate
     ) {
         self.runtime = runtime
         self.makeOwnerAPI = makeOwnerAPI
         self.pollInterval = pollInterval
         self.hostedCheckInterval = hostedCheckInterval
         self.networkChanges = networkChanges
+        self.sourceUpdate = sourceUpdate
     }
 
     // MARK: launch
@@ -117,8 +123,10 @@ final class AppModel {
         guard let gate = runtime.releaseGate else { return true }
         let decision = await gate.check { runtime.hostedAccount?.offlineReleaseDeadline() }
         guard !Task.isCancelled else { return false }
+        availableUpdate = gate.availableUpdate
         guard decision != .allowed else { return true }
         activeSessionGeneration = nil
+        availableUpdate = nil
         hostedCheck?.cancel()
         hostedRecovery?.cancel()
         leaseDeadline?.cancel()
@@ -140,6 +148,43 @@ final class AppModel {
         releasePause = pause
         await pause.value
         return false
+    }
+
+    private static func bundledSourceUpdate() async -> ReleaseUpdate? {
+        guard Bundle.main.bundleIdentifier == "local.leverage.app",
+              let info = Bundle.main.infoDictionary,
+              let version = info["CFBundleShortVersionString"] as? String else { return nil }
+        return await ReleaseGate.sourceUpdate(version: version, revision: info["LeverageSourceRevision"] as? Int)
+    }
+
+    @discardableResult
+    func refreshUpdate() async -> ReleaseUpdate? {
+        guard isSignedIn, !isQuitting, let generation = activeSessionGeneration else { return nil }
+        if runtime.releaseGate != nil {
+            guard await releaseAllowsWork() else { return nil }
+        } else {
+            sourceCheckGeneration += 1
+            let attempt = sourceCheckGeneration
+            let update = await sourceUpdate()
+            guard !Task.isCancelled, attempt == sourceCheckGeneration,
+                  generation == activeSessionGeneration, !isQuitting else { return nil }
+            availableUpdate = update
+        }
+        return generation == activeSessionGeneration && !isQuitting ? availableUpdate : nil
+    }
+
+    /// Public releases already refresh while signed in. Source builds check
+    /// when the window becomes active and every six hours it stays active.
+    func watchSourceUpdates() async {
+        guard runtime.releaseGate == nil else { return }
+        while !Task.isCancelled {
+            await refreshUpdate()
+            do { try await Task.sleep(for: .seconds(6 * 3600)) } catch { return }
+        }
+    }
+
+    func activateUpdate(_ update: ReleaseUpdate) async -> AppUpdateInstaller.Outcome {
+        await installer.activate(update) { [weak self] in await self?.refreshUpdate() }
     }
 
     /// The start-up screens' Check again and Try again.
@@ -512,6 +557,7 @@ final class AppModel {
     private func sessionEnded(generation: UUID) {
         guard phase == .ready, activeSessionGeneration == generation, let url = apiURL else { return }
         activeSessionGeneration = nil
+        availableUpdate = nil
         hostedCheck?.cancel()
         hostedCheck = nil
         leaseDeadline?.cancel()

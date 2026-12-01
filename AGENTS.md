@@ -75,7 +75,9 @@ menu, sets the appearance: Same as this Mac, Light or Dark. An account
 row at the foot of the side pane shows the signed-in owner's email and
 the subscription's plan, "No subscription" or "Card declined", and
 opens a menu headed by the plan and its price, with Subscription,
-Settings and Sign out. Subscription opens the Subscription page: the
+Settings and Sign out. A newer approved Mac build shows Update App just
+above that row. Eligible signed copies update in place with Sparkle. Source
+builds open the verified download. Subscription opens the Subscription page: the
 three plans and Stripe Checkout in the browser, or the plan, the next
 payment with the amount Stripe will charge, the payment method with
 Update through Stripe's customer portal, the receipts with View, and

@@ -17,6 +17,114 @@ struct ReleaseGateTests {
         """.utf8)
     }
 
+    @Test func sourceBuildOnlyOffersAnApprovedNewerBuild() throws {
+        let original = String(decoding: manifest(latest: true), as: UTF8.self)
+        let indexed = original.replacingOccurrences(of: #""sequence":2,"#, with: #""sequence":2,"source_revision":42,"#)
+        func offer(_ body: String, version: String = "0.1.1", revision: Int? = 41) throws -> ReleaseUpdate? {
+            try ReleaseGate.sourceUpdate(in: Data(body.utf8), version: version, revision: revision)
+        }
+        #expect(try offer(indexed)?.sourceRevision == 42)
+        #expect(try offer(indexed, revision: 42) == nil)
+        #expect(try offer(indexed, revision: 43) == nil)
+        #expect(try offer(indexed, revision: nil) == nil)
+        #expect(try offer(original, version: "0.1.0", revision: nil)?.buildID == Self.other)
+        #expect(try offer(original) == nil)
+        #expect(try offer(String(decoding: manifest(), as: UTF8.self)) == nil)
+        #expect(try offer(indexed.replacingOccurrences(of: #""format":1,"#, with: #""format":1,"pending_download":{},"#)) == nil)
+    }
+
+    @Test func invalidUpdateMetadataHidesTheOfferWithoutLockingTheInstalledWorkspace() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let manifestText = String(decoding: manifest(latest: true), as: UTF8.self)
+        for invalid in [#""unknown""#, "-1", "9007199254740992"] {
+            let data = Data(manifestText.replacingOccurrences(of: #""sequence":2,"#,
+                with: #""sequence":2,"source_revision":\#(invalid),"#).utf8)
+            let gate = ReleaseGate(buildID: Self.id, folder: dir, fetch: { data })
+            #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+            #expect(gate.availableUpdate == nil)
+            #expect(try ReleaseGate.sourceUpdate(in: data, version: "0.1.0", revision: 1) == nil)
+        }
+    }
+
+    @Test func newerApprovedBuildWithSameVersionIsAnOptionalUpdate() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let data = String(decoding: manifest(latest: true), as: UTF8.self)
+            .replacingOccurrences(of: "0.1.1", with: "0.1.0")
+        let gate = ReleaseGate(buildID: Self.id, folder: dir, fetch: { Data(data.utf8) })
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+        let update = try #require(gate.availableUpdate)
+        #expect(update.buildID == Self.other)
+        #expect(update.sequence == 2)
+        #expect(update.version == "0.1.0")
+        #expect(update.tag == "v0.1.0-beta.1")
+        #expect(update.downloadURL == currentDownload)
+    }
+
+    @Test func pendingDownloadHidesUpdateEvenWithAnExistingStatusRecord() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let body = Locked(manifest(latest: true))
+        let original = ReleaseGate(buildID: Self.id, folder: dir, fetch: { body.value })
+        #expect(await original.check(offlineDeadline: { nil }) == .allowed)
+        #expect(original.availableUpdate != nil)
+        let recordURL = dir.appendingPathComponent("status.json")
+        let record = try Data(contentsOf: recordURL)
+        #expect(!String(decoding: record, as: UTF8.self).contains("pending_download"))
+
+        let response = String(decoding: body.value, as: UTF8.self)
+        body.value = Data(response.replacingOccurrences(of: #""format":1,"#,
+            with: #""format":1,"pending_download":{"action":"promote"},"#).utf8)
+        let reopened = ReleaseGate(buildID: Self.id, folder: dir, fetch: { body.value })
+        #expect(await reopened.check(offlineDeadline: { nil }) == .allowed)
+        #expect(reopened.availableUpdate == nil)
+        body.value = manifest(2, latest: true)
+        #expect(await reopened.check(offlineDeadline: { nil }) == .allowed)
+        #expect(reopened.availableUpdate != nil)
+    }
+
+    @Test func offlineStaleAndWithdrawnChecksHideTheOptionalUpdate() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let body = Locked<Result<Data, Error>>(.success(manifest(2, latest: true)))
+        let gate = ReleaseGate(buildID: Self.id, folder: dir, fetch: { try body.value.get() })
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+        #expect(gate.availableUpdate != nil)
+        body.value = .failure(URLError(.notConnectedToInternet))
+        #expect(await gate.check(offlineDeadline: { .distantFuture }) == .allowed)
+        #expect(gate.availableUpdate == nil)
+        body.value = .success(manifest(2, latest: true))
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+        #expect(gate.availableUpdate != nil)
+        body.value = .success(manifest(latest: true))
+        #expect(await gate.check(offlineDeadline: { .distantFuture }) == .unavailable)
+        #expect(gate.availableUpdate == nil)
+        body.value = .success(manifest(2, latest: true))
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+        #expect(gate.availableUpdate != nil)
+        body.value = .success(manifest(3, status: "withdrawn", latest: true))
+        #expect(await gate.check(offlineDeadline: { nil }) == .updateRequired(replacement: currentDownload))
+        #expect(gate.availableUpdate == nil)
+    }
+
+    @Test func currentOrOlderApprovedBuildIsNotAnUpdate() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let current = String(decoding: manifest(latest: true), as: UTF8.self)
+            .replacingOccurrences(of: #""status":"candidate""#, with: #""status":"approved","tag":"v0.1.0""#)
+        let body = Locked(Data(current.utf8))
+        let gate = ReleaseGate(buildID: Self.other, folder: dir, fetch: { body.value })
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+        #expect(gate.availableUpdate == nil)
+        body.value = Data(current
+            .replacingOccurrences(of: #""revision":1"#, with: #""revision":2"#)
+            .replacingOccurrences(of: #""latest_approved":"\#(Self.other)""#, with: #""latest_approved":"\#(Self.id)""#)
+            .utf8)
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+        #expect(gate.availableUpdate == nil)
+    }
+
     @Test func promotionMetadataKeepsTheListedBuildAvailable() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
