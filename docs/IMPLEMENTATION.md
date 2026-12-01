@@ -136,6 +136,10 @@ The run ends when the build is done or the owner stops it.
 
 ### In flight
 
+- The public marketing beta request and owner alerts are tracked in
+  [#102](https://github.com/yuric/leverage/pull/102). The marketing deploy
+  verifies the published page and a test request verifies owner delivery.
+
 - The unattended deploy of the latest approved Mac beta on CAIO is open as
   [#58](https://github.com/yuric/leverage/pull/58), not merged.
 
@@ -3210,6 +3214,7 @@ run is also listed here until the owner has read it.
 
 | Item | What is waiting |
 | --- | --- |
+| [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102) and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and acknowledge the PR after review. |
 | [ADR 0024](adr/0024-tokens-through-opencode.md) | The owner chose path 2a on 2026-12-01 and delegated its decisions. Read the ADR: the per-credential harness, the token on standard input, the inline opencode configuration, the key that build commands can read, the per-run spend ceiling and its budget hold. Merging it as `Accepted` is the review |
 | The recovery time ceiling | The owner can set it in Rules > Workspace settings. The setting is empty. Handoff stays not called done until the owner sets it. The six scripted cases used a verification bar of 900 seconds. |
 | Pull requests 3 to 7 | Merged on the owner's instruction before the run started; their AI-assistance boxes are unticked |
