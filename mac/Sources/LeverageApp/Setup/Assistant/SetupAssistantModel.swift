@@ -49,7 +49,7 @@ final class SetupAssistantModel {
         let provider: Provider
         let name: String
         let tool: String
-        /// Gemini builds but does not review yet.
+        /// A provider whose harness cannot review (Gemini, today) builds but does not review yet.
         let note: String?
         /// A login of this provider was added: the tile cannot be picked.
         let isAdded: Bool
@@ -61,7 +61,8 @@ final class SetupAssistantModel {
         let login: SetupModel.Login
         let isOn: Bool
         let isConnected: Bool
-        var isGemini: Bool { login.provider == .gemini }
+        /// Its harness cannot review (FR-063): Antigravity's, today.
+        let cannotReview: Bool
         var id: UUID { login.id }
     }
 
@@ -110,6 +111,7 @@ final class SetupAssistantModel {
     @ObservationIgnored private let helper: any HelperSupervising
     @ObservationIgnored private let navigator: Navigator
     @ObservationIgnored private let timing: FollowTiming
+    @ObservationIgnored private let tables: ProviderTables
     /// Agents connected from this screen, so a retry never sends them again
     /// even when the read after it failed.
     @ObservationIgnored private var connectedHere: Set<UUID> = []
@@ -120,9 +122,10 @@ final class SetupAssistantModel {
 
     init(
         setup: SetupModel, api: any OwnerAPI, helper: any HelperSupervising, navigator: Navigator,
-        timing: FollowTiming = .normal
+        timing: FollowTiming = .normal, tables: ProviderTables = .generated
     ) {
         self.setup = setup
+        self.tables = tables
         self.api = api
         self.helper = helper
         self.navigator = navigator
@@ -190,7 +193,7 @@ final class SetupAssistantModel {
         return ProviderNames.logins.map { provider in
             ProviderTile(
                 provider: provider, name: ProviderNames.name(provider), tool: ProviderNames.tool(provider),
-                note: provider == .gemini ? SetupAssistantCopy.geminiTileNote.text : nil,
+                note: tables.canReview(provider) ? nil : SetupAssistantCopy.geminiTileNote.text,
                 isAdded: added.contains(provider))
         }
     }
@@ -272,7 +275,9 @@ final class SetupAssistantModel {
 
     var agentRows: [AgentRow] {
         facts.logins.map { login in
-            AgentRow(login: login, isOn: !agentsOff.contains(login.id), isConnected: isConnected(login.id))
+            AgentRow(
+                login: login, isOn: !agentsOff.contains(login.id), isConnected: isConnected(login.id),
+                cannotReview: !tables.canReview(login.provider))
         }
     }
 
@@ -299,8 +304,8 @@ final class SetupAssistantModel {
         var providers: [Provider] = []
         for row in rows where !providers.contains(row.login.provider) { providers.append(row.login.provider) }
         if providers.count < SetupModel.Facts.providersNeeded { return .oneProvider }
-        let others = rows.filter { !$0.isGemini }
-        if rows.contains(where: \.isGemini), others.count == 1, let other = others.first {
+        let others = rows.filter { !$0.cannotReview }
+        if rows.contains(where: \.cannotReview), others.count == 1, let other = others.first {
             return .geminiReviews(other: other.login.label)
         }
         return nil

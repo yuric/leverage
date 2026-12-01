@@ -39,7 +39,7 @@
   },
   "sources": {
     "display_name": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:325",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L325",
       "evidence": "PRD"
     },
     "runtime": {
@@ -73,31 +73,33 @@
       "note": "Nothing gates it today: every login's tool is given builds, whose briefing asks for checks to be run."
     },
     "tool.name": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:325",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L325",
       "evidence": "probe"
     },
     "tool.account_folder_variable": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:326-328",
-      "evidence": "help"
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L326-L328",
+      "evidence": "help",
+      "note": "One sign-in for the Mac: the PRD states it, and `agy --help` lists no account variable. No probe showed that none exists."
     },
     "tool.version_arguments": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:329",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L329",
       "evidence": "probe"
     },
     "tool.status": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:330-331",
-      "evidence": "help"
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L330-L331",
+      "evidence": "help",
+      "note": "`agy --help` lists no status and no sign-in command."
     },
     "tool.sign_in": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:332-333",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L332-L333",
       "evidence": "help"
     },
     "tool.installer": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:334-339",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L334-L339",
       "evidence": "documented"
     },
     "tool.environment": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:340",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L340",
       "evidence": "probe"
     }
   }

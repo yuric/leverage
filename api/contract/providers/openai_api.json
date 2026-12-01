@@ -20,7 +20,7 @@
   },
   "sources": {
     "display_name": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:205-206",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L205-L206",
       "evidence": "PRD"
     },
     "runs_work": {
@@ -34,28 +34,28 @@
       "note": "Only a login can be single."
     },
     "api.base_url": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:205-206,223",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L205-L206",
       "evidence": "documented",
       "note": "The validity address today is base_url followed by validity_path."
     },
     "api.auth": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:205-206,197,225",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L205-L206",
       "evidence": "documented"
     },
     "api.validity_method": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:224",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L224",
       "evidence": "PRD"
     },
     "api.validity_path": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:205-206,223",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L205-L206",
       "evidence": "documented"
     },
     "api.request_headers": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:205-206,226",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L205-L206",
       "evidence": "documented"
     },
     "api.response_headers": {
-      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:205-206,227",
+      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L205-L206",
       "evidence": "documented"
     },
     "api.reader": {

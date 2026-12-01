@@ -48,7 +48,7 @@ private struct AgentSwitchRow: View {
                 Text(verbatim: row.login.label)
                     .font(.system(size: Tokens.FontSize.body, weight: .semibold))
                 AssistantMuted(text: line)
-                if row.isGemini {
+                if row.cannotReview {
                     AssistantMuted(text: SetupAssistantCopy.geminiRowNote.text)
                 }
             }

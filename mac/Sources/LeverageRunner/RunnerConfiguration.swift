@@ -19,6 +19,9 @@ enum RunnerConfigurationError: Error, Equatable, CustomStringConvertible {
     /// The provider is not run in this role: agy's plan mode did not answer a
     /// plain prompt in WP11's step 0, so it cannot review (CL-8).
     case reviewerNotOffered(Provider)
+    /// The harness runs on a runtime this runner does not have (ADR 0022):
+    /// today, Leverage's own loop.
+    case runtimeNotBuilt(harness: String, runtime: String)
     /// The variable does not hold an id.
     case notAnIdentifier(String)
     /// Both a task and a review to continue.
@@ -38,6 +41,8 @@ enum RunnerConfigurationError: Error, Equatable, CustomStringConvertible {
         case .accountFolderMissing(let path): "the account folder \(path) does not exist"
         case .invalidTimeout(let value): "\(EnvironmentKeys.toolTimeoutSeconds) is not a positive number: \(value)"
         case .reviewerNotOffered(let provider): "\(provider.rawValue) is not offered as a reviewer yet"
+        case .runtimeNotBuilt(let harness, let runtime):
+            "the harness \(harness) runs on \(runtime), which this runner does not have yet"
         case .notAnIdentifier(let name): "\(name) is not an id"
         case .twoWorksToContinue:
             "\(EnvironmentKeys.continueTaskID) and \(EnvironmentKeys.continueReviewID) are both set"
@@ -68,9 +73,12 @@ enum RunnerSubcommand: Equatable, Sendable {
     }
 }
 
-/// What a tool run needs: the provider's tool, its account and its limits.
-/// The probe needs only this; a seat's run needs `RunnerConfiguration`.
-struct ToolConfiguration: Sendable, Equatable {
+/// The runtime-neutral part of a run (ADR 0022): the credential's provider,
+/// the harness that carries out the work, the seat's model and effort, the
+/// time limit, and the folders. The part that depends on how the harness
+/// runs is `runtime`. The probe and the eval harness need only this; a
+/// seat's run needs `RunnerConfiguration`, which holds it.
+struct RunConfiguration: Sendable, Equatable {
     /// A seat's tool run (plan §2.4).
     static let defaultTimeoutSeconds = 1800
     /// The probe's one test prompt: the inventory's probes took 6 to 7
@@ -78,21 +86,19 @@ struct ToolConfiguration: Sendable, Equatable {
     static let probeTimeoutSeconds = 120
 
     let provider: Provider
-    let entry: ProviderEntry
-    let toolPath: String
-    /// The account's settings folder; nil for a provider with one sign-in
-    /// for the Mac, and under the developer switch (PV-6).
-    let accountFolder: String?
+    /// The one harness that accepts the provider's credential.
+    let harness: Harness
     let model: String?
     let effort: String?
     let timeoutSeconds: Int
     let supportFolder: String
-    let toolDir: String?
     /// The runner's own environment without any Leverage variable: what
     /// the tool's allow-list takes `HOME`, `TMPDIR`, `LANG` and `USER` from.
     let parentEnvironment: [String: String]
+    /// The settings of the harness's runtime.
+    let runtime: RuntimeSettings
 
-    init(environment: [String: String], defaultTimeout: Int = ToolConfiguration.defaultTimeoutSeconds) throws {
+    init(environment: [String: String], defaultTimeout: Int = RunConfiguration.defaultTimeoutSeconds) throws {
         func value(_ name: String) -> String? {
             environment[name].flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
         }
@@ -100,9 +106,92 @@ struct ToolConfiguration: Sendable, Equatable {
         guard let providerName = value(EnvironmentKeys.provider) else {
             throw RunnerConfigurationError.missing(EnvironmentKeys.provider)
         }
-        guard let provider = Provider(rawValue: providerName), provider.facts.kind == .login,
-              let entry = ProviderCatalog.entry(for: provider.rawValue) else {
+        guard let provider = Provider(rawValue: providerName), let harness = Self.harness(for: provider) else {
             throw RunnerConfigurationError.unsupportedProvider(providerName)
+        }
+        let runtime = try RuntimeSettings(
+            runtime: harness.descriptor.runtime, harness: harness, provider: provider, environment: environment)
+
+        var timeout = defaultTimeout
+        if let text = value(EnvironmentKeys.toolTimeoutSeconds) {
+            guard let seconds = Int(text), seconds > 0 else { throw RunnerConfigurationError.invalidTimeout(text) }
+            timeout = seconds
+        }
+
+        let home = environment[EnvironmentKeys.home] ?? NSHomeDirectory()
+        self.provider = provider
+        self.harness = harness
+        model = value(EnvironmentKeys.model)
+        effort = value(EnvironmentKeys.effort)
+        timeoutSeconds = timeout
+        supportFolder = value(EnvironmentKeys.supportDir) ?? "\(home)/Library/Application Support/leverage"
+        parentEnvironment = environment.filter { !$0.key.hasPrefix("LEVERAGE_") }
+        self.runtime = runtime.completed(parentEnvironment: parentEnvironment, supportFolder: supportFolder)
+    }
+
+    /// The harness that carries out work on `provider`'s credential: the one
+    /// whose descriptor accepts it. Nil when none does, or more than one; no
+    /// harness accepts an API token yet (ADR 0022), so a token has none.
+    static func harness(for provider: Provider) -> Harness? {
+        let accepting = Harness.allCases.filter { $0.descriptor.acceptedLogins.contains(provider) }
+        return accepting.count == 1 ? accepting[0] : nil
+    }
+
+    /// The command-line tool's settings, or nil for a run that has no tool.
+    var tool: ToolSettings? {
+        switch runtime {
+        case .cliTool(let tool): tool
+        }
+    }
+
+    var home: String { parentEnvironment[EnvironmentKeys.home] ?? NSHomeDirectory() }
+}
+
+/// The part of a run that depends on its harness's runtime (ADR 0022).
+/// Only `cli_tool` is built: a `leverage_loop` harness is refused when the
+/// configuration is read, so it has no case yet.
+enum RuntimeSettings: Sendable, Equatable {
+    case cliTool(ToolSettings)
+
+    /// The settings `runtime` needs, read from the environment, or the
+    /// refusal of a runtime this runner does not have.
+    init(runtime: HarnessRuntime, harness: Harness, provider: Provider, environment: [String: String]) throws {
+        switch runtime {
+        case .cliTool:
+            self = .cliTool(try ToolSettings(provider: provider, environment: environment))
+        case .leverageLoop:
+            throw RunnerConfigurationError.runtimeNotBuilt(harness: harness.rawValue, runtime: runtime.rawValue)
+        }
+    }
+
+    /// With what comes from the neutral part: the tool's whole environment.
+    fileprivate func completed(parentEnvironment: [String: String], supportFolder: String) -> RuntimeSettings {
+        switch self {
+        case .cliTool(let tool):
+            .cliTool(tool.with(parentEnvironment: parentEnvironment, supportFolder: supportFolder))
+        }
+    }
+}
+
+/// A command-line harness's settings for one run: the tool, the account
+/// folder it reads, and the environment it is given (CL-10).
+struct ToolSettings: Sendable, Equatable {
+    let entry: ProviderEntry
+    let toolPath: String
+    /// The account's settings folder; nil for a provider with one sign-in
+    /// for the Mac, and under the developer switch (PV-6).
+    let accountFolder: String?
+    let toolDir: String?
+    /// The tool's whole environment (CL-10), from the one home of it.
+    private(set) var toolEnvironment: [String: String] = [:]
+
+    init(provider: Provider, environment: [String: String]) throws {
+        func value(_ name: String) -> String? {
+            environment[name].flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        }
+
+        guard let entry = ProviderCatalog.entry(for: provider.rawValue) else {
+            throw RunnerConfigurationError.unsupportedProvider(provider.rawValue)
         }
         guard let toolPath = value(EnvironmentKeys.toolPath) else {
             throw RunnerConfigurationError.missing(EnvironmentKeys.toolPath)
@@ -121,35 +210,20 @@ struct ToolConfiguration: Sendable, Equatable {
                 throw RunnerConfigurationError.noAccountFolder(provider)
             }
         }
-
-        var timeout = defaultTimeout
-        if let text = value(EnvironmentKeys.toolTimeoutSeconds) {
-            guard let seconds = Int(text), seconds > 0 else { throw RunnerConfigurationError.invalidTimeout(text) }
-            timeout = seconds
-        }
-
-        let home = environment[EnvironmentKeys.home] ?? NSHomeDirectory()
-        self.provider = provider
         self.entry = entry
         self.toolPath = toolPath
         self.accountFolder = accountFolder
-        model = value(EnvironmentKeys.model)
-        effort = value(EnvironmentKeys.effort)
-        timeoutSeconds = timeout
-        supportFolder = value(EnvironmentKeys.supportDir) ?? "\(home)/Library/Application Support/leverage"
         toolDir = value(EnvironmentKeys.toolDir)
-        parentEnvironment = environment.filter { !$0.key.hasPrefix("LEVERAGE_") }
     }
 
-    /// The tool's whole environment (CL-10), from the one home of it.
-    var toolEnvironment: [String: String] {
-        ProviderCatalog.toolEnvironment(
+    fileprivate func with(parentEnvironment: [String: String], supportFolder: String) -> ToolSettings {
+        var settings = self
+        settings.toolEnvironment = ProviderCatalog.toolEnvironment(
             for: entry, from: parentEnvironment,
             toolFolder: (toolPath as NSString).deletingLastPathComponent,
             accountFolder: accountFolder, supportFolder: supportFolder, toolDir: toolDir)
+        return settings
     }
-
-    var home: String { parentEnvironment[EnvironmentKeys.home] ?? NSHomeDirectory() }
 }
 
 /// A seat's run, from the environment the helper's launcher gives it
@@ -158,7 +232,8 @@ struct RunnerConfiguration: Sendable, CustomStringConvertible, CustomDebugString
     let apiBaseURL: URL
     let seatToken: String
     let role: SeatRole
-    let tool: ToolConfiguration
+    /// The run's neutral part and its runtime's settings.
+    let run: RunConfiguration
     /// Where a task with no work reference gets its folder (CL-7).
     let workRoot: URL
     /// The credential the run is on; nil for a seat that connects on its
@@ -179,19 +254,19 @@ struct RunnerConfiguration: Sendable, CustomStringConvertible, CustomDebugString
         guard let role = SeatRole(rawValue: roleName) else {
             throw RunnerConfigurationError.unsupportedRole(roleName)
         }
-        let tool = try ToolConfiguration(environment: environment)
-        if role == .reviewer, !Self.reviews(tool.provider) {
-            throw RunnerConfigurationError.reviewerNotOffered(tool.provider)
+        let run = try RunConfiguration(environment: environment)
+        if role == .reviewer, !Self.reviews(run.provider) {
+            throw RunnerConfigurationError.reviewerNotOffered(run.provider)
         }
 
         apiBaseURL = Configuration(environment: environment).apiBaseURL
         seatToken = token
         self.role = role
-        self.tool = tool
+        self.run = run
         if let root = environment[EnvironmentKeys.workRoot], !root.isEmpty {
             workRoot = URL(fileURLWithPath: root, isDirectory: true)
         } else {
-            workRoot = URL(fileURLWithPath: tool.supportFolder, isDirectory: true)
+            workRoot = URL(fileURLWithPath: run.supportFolder, isDirectory: true)
                 .appendingPathComponent("work", isDirectory: true)
         }
         credentialID = try Self.identifier(EnvironmentKeys.credentialID, in: environment)
@@ -233,7 +308,7 @@ struct RunnerConfiguration: Sendable, CustomStringConvertible, CustomDebugString
 
     var description: String {
         "RunnerConfiguration(api: \(apiBaseURL.absoluteString), role: \(role.rawValue), "
-            + "provider: \(tool.provider.rawValue), credential: \(credentialID?.contractString ?? "none"), "
+            + "provider: \(run.provider.rawValue), credential: \(credentialID?.contractString ?? "none"), "
             + "continuing: \(continuing.map(Self.describe) ?? "nothing"), seat token: [removed])"
     }
 

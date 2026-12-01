@@ -79,14 +79,24 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   the harness that accepts it and whether that harness can review or is a
   command-line tool. No other Ruby under `api/lib/` or `api/app/` names a
   provider; `api/test/contract/provider_names_test.rb` fails when one does.
+- The Mac app and the helper, through `ProviderTables` in
+  `mac/Sources/LeverageKit/ProviderTables.swift`: which harness runs a
+  provider, `runsWork`, `singleLogin`, `canReview` and whether the tool
+  has a sign-in command. Connect, Change, the roster and the setup
+  assistant offer only credentials that run work and hide from a Reviewer
+  a login whose harness cannot review; Handoff shows a credential that
+  runs no work as not used for work yet; Add credential marks a single
+  login; the sign-in copy follows the tool's sign-in command.
+  `ProviderCatalog.entries` (each login's tool) is built from the harness
+  descriptors, a token's validity request is its provider's
+  `descriptor.api`, the app's names are the descriptors' display names,
+  and `ProviderCatalog.loginUsage`, `UsageReaders` and `AccountFacts` are
+  keyed by harness.
 
-The app, the helper and the runner still read hand-written copies of the
-same facts: `ProviderCatalog` in LeverageKit, the drivers'
-`ProviderShapes`, `RunnerConfiguration.reviews`, and constants in the app.
-Until the later steps move them, change both. The Swift tests
-`ProviderDescriptorTests` and `RunnerConfigurationTests` fail when a
-descriptor and `ProviderCatalog` or `RunnerConfiguration.reviews`
-disagree.
+The runner still reads hand-written copies of some facts: the drivers'
+`ProviderShapes` and `RunnerConfiguration.reviews`. Until the later steps
+move them, change both. `RunnerConfigurationTests` fails when a
+descriptor and `RunnerConfiguration.reviews` disagree.
 
 ## Rules every descriptor follows
 
@@ -133,11 +143,9 @@ reply one of today's reader kinds reads (`anthropic_models`,
    its own.
 5. Run `python3 -I scripts/generate_swift_contract.py` and commit the
    regenerated files.
-6. Until the Mac reads the tables: its `TokenProviderEntry` in
-   `mac/Sources/LeverageKit/ProviderCatalog.swift`, its case in
-   `TokenReaders.read`, the token list in `ProviderCatalog.loginUsage`,
-   and its name in `mac/Sources/LeverageApp/Credentials/ProviderNames.swift`.
-   The compiler names each exhaustive switch the new case breaks.
+6. Nothing on the Mac: the helper's token check and `TokenReaders.read`
+   follow the descriptor's `api` and its reader kind, and the app takes
+   its name from the descriptor.
 7. `mac/Tests/StandIns/replies/<provider>/usage-*.json`: its validity
    replies. `provider_api.py` serves the endpoint from the stand-ins' copy.
 
@@ -163,9 +171,11 @@ schemas' wire family lists, its adapter and stand-in, and a recipe here.
    `mac/Sources/LeverageRunner/<Name>Driver.swift` and its case in
    `ProviderShapes.shape(for:)`, which has a `default` and fails only at
    run time; a detector in `mac/Sources/LeverageKit/Detection/` and its
-   case in `Detectors.detector(for:)`; the tool's `ProviderEntry` in
-   `ProviderCatalog.swift`; and, if it cannot review,
-   `RunnerConfiguration.reviews`.
+   case in `Detectors.detector(for:)`; its case in
+   `ProviderCatalog.loginUsage`, `UsageReaders.reader` and `AccountFacts`
+   (the compiler names each); and, if it cannot review,
+   `RunnerConfiguration.reviews`. Its tool's `ProviderEntry` is built from
+   the descriptor.
 4. Stand-ins: `mac/Tests/StandIns/bin/<tool>`, its `VERSIONS` entry,
    handler and `TOOLS` row in `provider_tool.py`, its name in
    `mac/Tests/LeverageTestSupport/StandIns.swift` `toolNames`, and run
@@ -188,16 +198,12 @@ schemas' wire family lists, its adapter and stand-in, and a recipe here.
 4. A harness that accepts it: a new one (previous recipe) or an existing
    one's `accepts.logins`.
 5. Regenerate.
-6. Until the app and the database read the tables (the server reads both
+6. Until the database reads the tables (the server and the app read both
    facts from the descriptors):
-   - a single login: `oneForTheMac` in
-     `mac/Sources/LeverageApp/Credentials/AddCredentialModel.swift`, and
-     the database's partial unique index, which covers Gemini only;
-   - a harness that cannot review: the app's Connect, Change and setup
-     assistant models;
-   - `ProviderNames.swift`, `TokenReaders.read`'s login case list,
-     `ProviderCatalog.loginUsage`, and, if its usage or plan is read,
-     `UsageReaders` and `AccountFacts` in the helper.
+   - a single login: the database's partial unique index, which covers
+     Gemini only;
+   - if its usage or plan is read, a reader in `UsageReaders` and
+     `AccountFacts` in the helper, keyed by its harness.
 7. Documents: the PRD tables above, ARCHITECTURE's Providers' tools, and
    `CHANGELOG.md`.
 
@@ -219,11 +225,14 @@ python3 -I scripts/generate_swift_contract.py --check
 python3 -I scripts/test_generate_swift_contract.py
 docker compose run --rm --no-deps --entrypoint "" -v "$PWD/api:/rails" api bin/contract_test
 python3 scripts/check_registry.py
+python3 -I scripts/check_provider_ids.py
+python3 -I scripts/test_check_provider_ids.py
 python3 scripts/check_contract_tables.py
+python3 scripts/test_check_contract_tables.py
 python3 -I scripts/check_model_catalog.py
 python3 -I scripts/check_reply_fixtures.py
 python3 -I mac/Tests/StandIns/test_provider_tool.py
-(cd mac && swift test --filter "ProviderDescriptorTests|ProviderCatalogTests|DetectorFixtureTests|RunnerConfigurationTests")
+(cd mac && swift test --filter "ProviderDescriptorTests|ProviderTablesTests|ProviderCatalogTests|DetectorFixtureTests|RunnerConfigurationTests")
 ```
 
 Then the whole list under Checks and Build, test, and run in

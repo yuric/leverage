@@ -62,7 +62,7 @@ struct ProviderHTTP: Sendable {
 
     func get(_ provider: Provider, token: String, timeout: Duration) async throws -> Response {
         try Task.checkCancellation()
-        guard let entry = ProviderCatalog.tokenEntry(for: provider) else {
+        guard let api = provider.descriptor.api else {
             throw Failure(host: "", code: .unsupportedProvider)
         }
         let address: URL
@@ -70,9 +70,9 @@ struct ProviderHTTP: Sendable {
             guard token.range(of: Self.testMarker, options: .regularExpression) != nil else {
                 throw Failure(host: Self.loopback, code: .invalidTestToken)
             }
-            address = loopbackBase.appending(path: String(entry.url.value.path.drop(while: { $0 == "/" })))
+            address = loopbackBase.appending(path: String(api.validityURL.path.drop(while: { $0 == "/" })))
         } else {
-            address = entry.url.value
+            address = api.validityURL
         }
         let host = address.host() ?? ""
         guard timeout > .zero else { throw Failure(host: host, code: .timedOut) }
@@ -80,11 +80,11 @@ struct ProviderHTTP: Sendable {
         let (seconds, attoseconds) = timeout.components
         let interval = Double(seconds) + Double(attoseconds) / 1e18
         var request = URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: interval)
-        request.httpMethod = entry.method.value
+        request.httpMethod = api.validityMethod.value
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        for (header, value) in entry.extraHeaders.value { request.setValue(value, forHTTPHeaderField: header) }
-        let auth = entry.authentication.value
+        for (header, value) in api.requestHeaders.value { request.setValue(value, forHTTPHeaderField: header) }
+        let auth = api.authentication.value
         request.setValue(auth.scheme.map { "\($0) \(token)" } ?? token, forHTTPHeaderField: auth.header)
 
         let configuration = URLSessionConfiguration.ephemeral

@@ -10,9 +10,16 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_000003) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+
+  create_table "account_deletion_notices", force: :cascade do |t|
+    t.string "email_address", limit: 254, null: false
+    t.datetime "available_at", null: false
+    t.integer "attempts", default: 0, null: false
+    t.index ["available_at"], name: "index_account_deletion_notices_on_available_at"
+  end
 
   create_table "account_mail_requests", force: :cascade do |t|
     t.uuid "user_id", null: false

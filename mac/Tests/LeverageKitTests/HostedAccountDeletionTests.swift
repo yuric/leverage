@@ -1,0 +1,77 @@
+import Foundation
+import LeverageTestSupport
+import Testing
+
+@testable import LeverageKit
+
+@MainActor
+@Suite("Deleting the hosted account on the Mac")
+struct HostedAccountDeletionTests {
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+    private let token = "made-up-local-session"
+    private let accountStore = FakeSessionStore()
+    private let localStore = FakeSessionStore()
+
+    private func access(answer: StubURLProtocol.Answer) throws -> (HostedAccountAccess, String) {
+        let host = "account-deletion-\(UUID()).test"
+        let lease = HostedWorkspaceLease(accountID: UUID(), localToken: token, validatedAt: start,
+            expiresAt: start.addingTimeInterval(604_800), lastSeen: start)
+        try localStore.save(String(decoding: JSONEncoder().encode(lease), as: UTF8.self))
+        try accountStore.save("made-up-account-session")
+        let session = StubURLProtocol.session(host: host, answer: answer)
+        let account = HostedAccountAccess(
+            client: .init(session: session, accountEndpoint: URL(string: "https://\(host)/session")!),
+            sessions: accountStore, leases: localStore, now: { [start] in start }, elapsed: { 0 })
+        return (account, host)
+    }
+
+    @Test("a deleted account forgets the Keychain session and revokes this Mac's offline access")
+    func deleted() async throws {
+        let (account, host) = try access(answer: .init(status: 204, json: ""))
+        try await account.deleteAccount(password: "made-up")
+        #expect(accountStore.token.value == nil)
+        #expect(throws: HostedSessionError.onlineRequired) {
+            _ = try account.checkpoint(HostedWorkspaceLease(accountID: UUID(), localToken: token,
+                validatedAt: start, expiresAt: start, lastSeen: start))
+        }
+        var revoked: [String] = []
+        try await account.finishRevocation { revoked.append($0) }
+        #expect(revoked == [token])
+        #expect(localStore.token.value == nil)
+        #expect(StubURLProtocol.requests(host: host).map { $0.url?.path } == ["/account_deletion"])
+    }
+
+    @Test("an ended hosted session also locks this Mac, and the account is not reported deleted")
+    func sessionEnded() async throws {
+        let (account, _) = try access(answer: .init(status: 401, json: #"{"error":"Sign in to Leverage again."}"#))
+        await #expect(throws: HostedSessionError.rejected) { try await account.deleteAccount(password: "made-up") }
+        #expect(accountStore.token.value == nil)
+        var revoked: [String] = []
+        try await account.finishRevocation { revoked.append($0) }
+        #expect(revoked == [token])
+    }
+
+    @Test("a wrong password, a rate limit or an outage keeps every credential", arguments: [
+        StubURLProtocol.Answer(status: 403, json: #"{"error":"Check your password."}"#),
+        StubURLProtocol.Answer(status: 429, json: #"{"error":"Too many requests. Try again in 15 minutes."}"#),
+        StubURLProtocol.Answer.failure(.notConnectedToInternet),
+    ])
+    func refused(answer: StubURLProtocol.Answer) async throws {
+        let (account, _) = try access(answer: answer)
+        let lease = try #require(localStore.token.value)
+        await #expect(throws: (any Error).self) { try await account.deleteAccount(password: "made-up") }
+        #expect(accountStore.token.value == "made-up-account-session")
+        #expect(localStore.token.value == lease)
+        var revoked: [String] = []
+        try await account.finishRevocation { revoked.append($0) }
+        #expect(revoked.isEmpty)
+    }
+
+    @Test("without a Keychain session nothing is sent")
+    func signedOut() async throws {
+        let (account, host) = try access(answer: .init(status: 204, json: ""))
+        try accountStore.clear()
+        await #expect(throws: HostedSessionError.rejected) { try await account.deleteAccount(password: "made-up") }
+        #expect(StubURLProtocol.requests(host: host).isEmpty)
+    }
+}

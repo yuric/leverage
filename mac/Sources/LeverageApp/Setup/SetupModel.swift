@@ -126,7 +126,8 @@ final class SetupModel {
 
         /// The facts of one read of the Credentials list, the roster and the board.
         init(credentials: [Credential], seats: [Seat], tasks: [TaskSummary]) {
-            logins = credentials.filter { $0.kind == .login }.sorted { $0.position < $1.position }
+            logins = credentials.filter { ProviderTables.generated.runsWork($0.provider) }
+                .sorted { $0.position < $1.position }
                 .map { Login(id: $0.id, provider: $0.provider, label: ProviderNames.account($0)) }
             agents = seats.filter { $0.removedAt == nil }
                 .map { Agent(id: $0.id, name: $0.name, provider: $0.provider, credentialID: $0.credentialID) }
