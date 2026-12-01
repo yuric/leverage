@@ -1,5 +1,4 @@
-// GitHub's stable Latest URL excludes prereleases. Use the fixed asset
-// of the beta that the release operator has explicitly approved.
+// Keep the click target independent of the release visible when the tab opened.
 export function betaDownloadURL(manifest) {
   if (manifest?.format !== 1 || !Number.isSafeInteger(manifest.revision) || manifest.revision < 1 ||
       !Number.isSafeInteger(manifest.minimum_safe_sequence) || manifest.minimum_safe_sequence < 1 ||
@@ -24,10 +23,10 @@ export function betaDownloadURL(manifest) {
   const matches = manifest.builds.filter(build => build.id === manifest.latest_approved);
   if (matches.length !== 1) return null;
   const [build] = matches;
-  if (build.status !== 'approved' || !Number.isSafeInteger(build.sequence) ||
-      build.sequence < manifest.minimum_safe_sequence || typeof build.tag !== 'string' ||
-      !/^v\d+\.\d+\.\d+-beta\.[1-9]\d*$/.test(build.tag) || !build.tag.startsWith(`v${build.version}-beta.`)) return null;
-  return `https://github.com/yuric/leverage/releases/download/${build.tag}/Leverage-macOS-arm64.dmg`;
+  const releaseTag = /^v(\d+\.\d+\.\d+)(?:-beta\.[1-9]\d*)?$/.exec(build.tag);
+  if (build.status !== 'approved' || build.sequence < manifest.minimum_safe_sequence ||
+      !releaseTag || releaseTag[1] !== build.version) return null;
+  return 'https://ageoflever.com/download/mac';
 }
 
 async function showBeta() {
