@@ -74,7 +74,8 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   carries out work, whether it allows a single login, its display name,
   the harness that accepts it and whether that harness can review or is a
   command-line tool. No other Ruby under `api/lib/` or `api/app/` names a
-  provider; `api/test/contract/provider_names_test.rb` fails when one does.
+  provider; `scripts/check_provider_ids.py` and
+  `api/test/contract/provider_names_test.rb` fail when one does.
 - The Mac app and the helper, through `ProviderTables` in
   `mac/Sources/LeverageKit/ProviderTables.swift`: which harness runs a
   provider, `runsWork`, `singleLogin`, `canReview` and whether the tool
@@ -87,7 +88,13 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   descriptors, a token's validity request is its provider's
   `descriptor.api`, the app's names are the descriptors' display names,
   and `ProviderCatalog.loginUsage`, `UsageReaders` and `AccountFacts` are
-  keyed by harness.
+  keyed by harness. `scripts/check_provider_ids.py` fails on
+  `oneForTheMac`, a comparison with a provider or harness case
+  (`== .gemini`) or a `case` pattern on one in `mac/Sources/` outside its
+  allowed paths: the generated files, `ProviderTables.swift`,
+  `ProviderCatalog.swift` (case patterns only, for `loginUsage`), the harness
+  translations and the helper's usage readers. The script says why each
+  is allowed.
 - The runner, also through `ProviderTables`: the one harness that runs the
   seat's provider (`RunConfiguration.harness`), whose runtime chooses the
   driver and whose `canReview` decides whether a Reviewer starts and

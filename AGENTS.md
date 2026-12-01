@@ -299,7 +299,7 @@ python3 scripts/check_imports.py                     # dependency directions
 python3 scripts/test_check_imports.py                # self-test of that check
 python3 scripts/check_registry.py                    # PRD lists vs the registry
 python3 scripts/test_check_registry.py               # self-test of that check
-python3 -I scripts/check_provider_ids.py             # provider and harness IDs in the contract
+python3 -I scripts/check_provider_ids.py             # provider IDs in the contract, provider names in code
 python3 -I scripts/test_check_provider_ids.py        # self-test of that check
 python3 scripts/check_contract_tables.py             # PRD tables vs the contract
 python3 scripts/test_check_contract_tables.py        # self-test of that check
