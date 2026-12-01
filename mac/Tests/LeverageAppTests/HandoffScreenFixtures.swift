@@ -34,6 +34,18 @@ extension AgentFixtures {
                 position: position))
     }
 
+    /// An API token with the model it runs and its per-run spend ceiling
+    /// (FR-077, FR-082); a nil model is a token added before it had one.
+    static func token(
+        _ id: UUID, name: String, provider: Provider = .claudeApi, state: CredentialState = .active,
+        model: String? = "claude-sonnet-5-5", ceiling: String? = "2.00", position: Int
+    ) -> CredentialWithReading {
+        CredentialWithReading(
+            credential: Credential(
+                id: id, kind: .apiToken, provider: provider, name: name, maskedLabel: "…abcd", state: state,
+                position: position, model: model, runSpendCeiling: ceiling))
+    }
+
     /// A seat whose run is on a login (HD-3).
     static func runningSeat(
         _ id: UUID, name: String, provider: Provider = .claude, credential: UUID, runOn: UUID? = nil,

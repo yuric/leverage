@@ -1261,6 +1261,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
     case claudeCode = "claude_code"
     case codex
     case grok
+    case opencode
 
     /// The harness's descriptor (harnesses/<id>.json).
     public var descriptor: HarnessDescriptor {
@@ -1309,6 +1310,17 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canRunCommands: true,
                 tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(nil, .unverified), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .unverified), keyVariable: nil),
                 keyHiddenFromCommands: nil)
+        case .opencode: return HarnessDescriptor(
+                harness: .opencode,
+                displayName: "OpenCode",
+                runtime: .cliTool,
+                acceptedLogins: [],
+                acceptedTokenWireFamilies: [.openaiChat],
+                canReview: true,
+                canAct: true,
+                canRunCommands: true,
+                tool: HarnessTool(name: "opencode", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .unverified), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .unverified), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .no, readsFromTerminal: .no), .documented), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://opencode.ai/v2/install")!, allowedHosts: ["opencode.ai", "registry.npmjs.org"]), .unverified), environment: Evidenced(["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_AUTOUPDATE"], .unverified), extraSearchFolders: Evidenced([".opencode/bin"], .unverified), keyVariable: Evidenced("LEVERAGE_OPENCODE_API_KEY", .unverified)),
+                keyHiddenFromCommands: Evidenced(false, .unverified))
         }
     }
 }

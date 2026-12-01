@@ -24,10 +24,27 @@ public struct RequestAccessRequest: Encodable, Equatable, Sendable {
 public struct ReportCostRequest: Encodable, Equatable, Sendable {
     public let tokens: Int
     public let spend: Decimal
+    /// True when the runner stopped a token's run because its spend reached
+    /// the credential's per-run ceiling (FR-077, ADR 0024 item 16). Sent
+    /// only when true: absent means false.
+    public let runCeilingReached: Bool
 
-    public init(tokens: Int, spend: Decimal) {
+    public init(tokens: Int, spend: Decimal, runCeilingReached: Bool = false) {
         self.tokens = tokens
         self.spend = spend
+        self.runCeilingReached = runCeilingReached
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case tokens, spend
+        case runCeilingReached = "run_ceiling_reached"
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(tokens, forKey: .tokens)
+        try container.encode(spend, forKey: .spend)
+        if runCeilingReached { try container.encode(true, forKey: .runCeilingReached) }
     }
 }
 

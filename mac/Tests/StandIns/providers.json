@@ -80,6 +80,12 @@
       "harness": "grok",
       "provider": "grok",
       "account_variable": null
+    },
+    "opencode": {
+      "harness": "opencode",
+      "provider": null,
+      "account_variable": null,
+      "key_variable": "LEVERAGE_OPENCODE_API_KEY"
     }
   }
 }

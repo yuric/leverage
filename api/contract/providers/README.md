@@ -45,10 +45,11 @@ these steps, a descriptor schema or a kind of harness updates this guide.
   signed out or failed. Handoff, the holds and the restart sweep act on
   the outcome, never on the provider or the harness (FR-066).
 
-Today every login runs on exactly one harness, no harness accepts a token
-wire family yet (the runner's pull request adds `harnesses/opencode.json`
-with its translation), and every token provider says `"runs_work": false`
-(FR-071). Switching a provider on is its own pull request.
+Today every login runs on exactly one harness, every token provider runs
+on opencode (`harnesses/opencode.json`, the one harness that accepts
+`openai_chat`), and every token provider says `"runs_work": false`
+(FR-071), so no token is offered for work yet. Switching a provider on is
+its own pull request.
 
 ## Where each fact lives
 
@@ -104,8 +105,10 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   a login whose harness cannot review; Handoff shows a credential that
   runs no work as not used for work yet; Add credential marks a single
   login; the sign-in copy follows the tool's sign-in command.
-  `ProviderCatalog.entries` (each login's tool) is built from the harness
-  descriptors, a token's validity request is its provider's
+  `ProviderCatalog.entries` (each login's tool) and
+  `ProviderCatalog.tokenEntries` (each token provider's harness tool,
+  opencode, which the helper's launcher finds for a token's run) are built
+  from the harness descriptors, a token's validity request is its provider's
   `descriptor.api`, the app's names are the descriptors' display names,
   and `ProviderCatalog.loginUsage`, `UsageReaders` and `AccountFacts` are
   keyed by harness. `scripts/check_provider_ids.py` fails on
@@ -118,14 +121,17 @@ stand-ins' copy from the descriptors. Never edit them by hand.
 - The runner, also through `ProviderTables`: the one harness that runs the
   seat's provider (`RunConfiguration.harness`), whose runtime chooses the
   driver and whose `canReview` decides whether a Reviewer starts and
-  whether General takes reviews. `HarnessTranslations.translation(for:)`
+  whether General takes reviews. `HarnessTranslations.translation(for:provider:)`
   switches over the generated `Harness` enum with no `default`, so the
   run's harness always has its translation. The helper's
   `Launcher.harnessRuntime(for:)` asks `ProviderTables` the same question.
   `Interruption` asks the harness's translation about a failed tool run,
   and `HTTPOutcomes.rules(for:)` about a failed provider request; that
   lookup answers the provider's generated `api.httpOutcomes`, and no rules
-  for a login.
+  for a login. opencode's translation reads the provider's
+  `api.chatBaseURL` for its inline configuration and judges its `error`
+  and `retry` lines by `HTTPOutcomes.rules(for:)`. A token run's
+  `RunConfiguration` reads its model's price from `ModelCatalog.tokenEntry`.
 
 ## Rules every descriptor follows
 
@@ -270,7 +276,9 @@ step 10), with nothing calling them for a run yet:
 - `Interruption` (runner): routes a reply record to `HTTPOutcomes` and
   treats its rate limit as a failure.
 - `RunUsage` (runner): input, output and cache tokens and a stated cost
-  in each answer; spend is not computed from it yet (FR-077).
+  in each answer. `RunPricing` computes a token run's spend from it and the
+  model catalog's prices, request by request (FR-077); `SpendMeter` holds
+  the running total against the per-run ceiling.
 - Not built: the tool version a run with no command-line tool reports
   (FR-081), a `TODO` in `Interruption.report`.
 
@@ -359,14 +367,33 @@ does on `openai_chat` ([ADR 0024](../../../docs/adr/0024-tokens-through-opencode
    such provider; `HarnessTool.keyVariable` and
    `HarnessDescriptor.keyHiddenFromCommands` carry the key facts.
 6. Its translation, its stand-in and its case in the exhaustive
-   `switch`, as for any command-line harness. The token reaches the
-   runner once, on its standard input, and only the tool's own
-   environment holds it, in the key variable (FR-069). The translation
-   builds an `HTTPReplyRecord` from the tool's report of a failed request,
-   and `HTTPOutcomes` decides the outcome from the provider's rules.
+   `switch`, as for any command-line harness, and its case in
+   `ProviderCatalog.loginUsage`, `UsageReaders.reader` and `AccountFacts`,
+   which read no usage from a tool that runs only tokens. The token
+   reaches the runner once, on its standard input, and only the tool's own
+   environment holds it, in the key variable (FR-069): the translation's
+   `environment(_:tool:)` adds `ToolSettings.keyEnvironment(variable:)` to
+   that run's child environment, and nothing else holds it. The
+   translation is given the provider
+   (`HarnessTranslations.translation(for:provider:)`), builds an
+   `HTTPReplyRecord` from the tool's report of a failed request, and
+   `HTTPOutcomes` decides the outcome from the provider's rules; its
+   `rules` name each rule's reply file and the provider's bare 403. It
+   reads each request's usage in `watch(line:)`, which `RunPricing` prices
+   and the driver stops at the per-run ceiling (FR-077), and it may refuse
+   a tool version (`refusal(toolVersion:)`, from `LEVERAGE_TOOL_VERSION`)
+   and take the prompt on standard input (`promptOnStandardInput`). Its
+   stand-in reads the key variable from the stand-ins' copy
+   (`providers.json` `tools.<tool>.key_variable`) and records only whether
+   it held a made-up token. `DetectorFixtureTests` reads the reply files
+   under `<harness>/<provider>/`.
 7. The helper's start request names the harness and the credential kind
    (`HelperRequestParams.harness` and `credential_kind`), so it never
-   infers a token run.
+   infers a token run; the launcher refuses a harness that does not run
+   the provider, and hands the request's `run_spend_ceiling` to the runner
+   as `LEVERAGE_RUN_SPEND_CEILING`. A token run whose model has no price
+   in `models.json`, or does not support tools, is refused before any tool
+   starts.
 8. Turning a provider's `runs_work` to true is a pull request of its own,
    after the stand-in end-to-end cases pass (FR-071).
 
@@ -389,7 +416,7 @@ python3 -I scripts/check_reply_fixtures.py
 python3 -I scripts/test_check_reply_fixtures.py
 python3 -I mac/Tests/StandIns/test_provider_tool.py
 (cd mac && LEVERAGE_ONLY=kit swift test --filter "ProviderDescriptorTests|ProviderTablesTests|ProviderCatalogTests|ProviderHTTPTests|HTTPReplyRecordTests|HTTPOutcomesTests|TokenValidityTests")
-(cd mac && LEVERAGE_ONLY=runner swift test --filter "DetectorFixtureTests|DriverTests|RunConfigurationSplitTests|RunnerConfigurationTests|InterruptionTests|RunUsageTests|RunnerHTTPTests")
+(cd mac && LEVERAGE_ONLY=runner swift test --filter "DetectorFixtureTests|DriverTests|RunConfigurationSplitTests|RunnerConfigurationTests|InterruptionTests|RunUsageTests|RunnerHTTPTests|OpenCodeTranslationTests|ProviderTokenChannelTests")
 ```
 
 Then the whole list under Checks and Build, test, and run in

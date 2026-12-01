@@ -27,6 +27,9 @@ enum RunnerEnvironment {
             EnvironmentKeys.path: "/usr/bin:/bin",
             EnvironmentKeys.provider: provider,
             EnvironmentKeys.toolPath: tool.path,
+            // The runner refuses a tool version its harness's translation
+            // does not drive (opencode before 2, ADR 0024 item 1).
+            EnvironmentKeys.toolVersion: tool.version,
             EnvironmentKeys.supportDir: settings.supportFolder.path,
             EnvironmentKeys.workRoot: settings.workRoot.path,
         ]

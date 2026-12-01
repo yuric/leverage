@@ -80,7 +80,7 @@ class ProvidersTest < ActiveSupport::TestCase
     assert_not P.installs_tool?("made-up-provider")
   end
 
-  test "the real descriptors: logins carry out work on one harness each, tokens on none yet" do
+  test "the real descriptors: logins carry out work on one harness each, tokens run on opencode but not yet" do
     assert_equal %w[claude codex gemini grok], P.names.select { |provider| P.login?(provider) }
     assert_equal %w[claude codex gemini grok], P.working
     assert_equal({ "claude" => "claude_code", "codex" => "codex", "gemini" => "agy", "grok" => "grok" },
@@ -88,8 +88,8 @@ class ProvidersTest < ActiveSupport::TestCase
     %w[claude_api openai_api gemini_api grok_api openrouter].each do |token|
       assert_not P.login?(token), token
       assert_not P.runs_work?(token), token
-      assert_nil P.harness_for(token), token
-      assert_not P.installs_tool?(token), token
+      assert_equal "opencode", P.harness_for(token), token
+      assert P.installs_tool?(token), token
     end
     %w[claude codex gemini grok].each { |login| assert P.installs_tool?(login), login }
   end
@@ -142,9 +142,10 @@ class ProvidersTest < ActiveSupport::TestCase
   end
 
   # ADR 0024 item 5: a token runs on the one harness whose accepted wire
-  # families meet its provider's api.wire_families. No real harness accepts
-  # one yet, so a made-up harness "madeup_tok" proves the path.
+  # families meet its provider's api.wire_families. A made-up harness
+  # "madeup_tok" proves the path in place of opencode, which the copy loses.
   def add_token_harness(root, name: "madeup_tok", families: [ "openai_chat" ], can_review: true)
+    FileUtils.rm_f(root.join("harnesses/opencode.json"))
     root.join("harnesses/#{name}.json").write(JSON.generate("schema_version" => 1, "harness" => name,
       "display_name" => "Made-up token CLI", "runtime" => "cli_tool",
       "accepts" => { "logins" => [], "api_token_wire_families" => families },
@@ -156,11 +157,12 @@ class ProvidersTest < ActiveSupport::TestCase
     edit_json(root.join("providers/#{provider}.json")) { |descriptor| descriptor["api"] = { "wire_families" => families } }
   end
 
-  test "the real descriptors: every token provider speaks openai_chat, and no harness accepts it yet" do
+  test "the real descriptors: every token provider speaks openai_chat, which opencode accepts" do
     %w[claude_api openai_api gemini_api grok_api openrouter].each do |token|
       assert_equal [ "openai_chat" ], P.wire_families(token), token
-      assert_nil P.harness_for(token), token
+      assert_equal "opencode", P.harness_for(token), token
     end
+    assert P.can_review?("opencode")
     assert_empty P.wire_families("claude")
     assert_empty P.wire_families("made-up-provider")
   end

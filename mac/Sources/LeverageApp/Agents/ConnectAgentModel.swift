@@ -26,28 +26,39 @@ final class ConnectAgentModel {
         case failed(String)
     }
 
-    /// One login the owner can pick.
-    struct LoginChoice: Identifiable, Equatable, Sendable {
+    /// One credential the owner can pick: a login, or a token whose
+    /// provider carries out work (FR-071).
+    struct CredentialChoice: Identifiable, Equatable, Sendable {
         let id: UUID
         let provider: Provider
-        /// "Claude, Personal"
+        /// "Claude, Personal", or "Claude API, Work · claude-sonnet-5-5" for a token.
         let label: String
         let toolVersion: String?
+        /// A token's model: its seat runs that model and no other (ADR 0024 item 7).
+        let tokenModel: String?
 
-        init(id: UUID, provider: Provider, label: String, toolVersion: String? = nil) {
+        init(id: UUID, provider: Provider, label: String, toolVersion: String? = nil, tokenModel: String? = nil) {
             self.id = id
             self.provider = provider
             self.label = label
             self.toolVersion = toolVersion
+            self.tokenModel = tokenModel
         }
 
-        /// A login of the Credentials list, labelled by its provider and name, never its email.
+        /// A credential of the Credentials list, labelled by its provider and
+        /// name, never its email; a token also by its model.
         init(_ entry: CredentialWithReading) {
             let credential = entry.credential
+            let account = ProviderNames.account(credential)
+            let model = credential.kind == .apiToken ? credential.model : nil
             self.init(
-                id: credential.id, provider: credential.provider, label: ProviderNames.account(credential),
-                toolVersion: entry.reading?.toolVersion)
+                id: credential.id, provider: credential.provider,
+                label: model.map { AgentsCopy.tokenChoice.filled(["account": account, "model": $0]) } ?? account,
+                toolVersion: entry.reading?.toolVersion, tokenModel: model)
         }
+
+        /// The model choices for an agent on it, or nil for a login's.
+        var fixedModelChoices: [AgentSettingChoice]? { tokenModel.map(AgentSettingChoice.tokenModel) }
     }
 
     /// The roles Connect offers, in the order shown by the picker (GA-10).
@@ -59,20 +70,22 @@ final class ConnectAgentModel {
             clearFormLines()
             modelName = ""
             effort = ""
+            fixTokenModel()
         }
     }
     var role: SeatRole = .general {
         didSet {
             if role != oldValue { clearFormLines() }
-            keepALoginPicked()
+            keepACredentialPicked()
         }
     }
     var credentialID: UUID? {
         didSet {
-            if loginProvider(for: oldValue) != loginProvider(for: credentialID) || !isModelAvailable {
+            if credentialProvider(for: oldValue) != credentialProvider(for: credentialID) || !isModelAvailable {
                 modelName = ""
                 effort = ""
             }
+            fixTokenModel()
         }
     }
     var name = "" {
@@ -94,7 +107,7 @@ final class ConnectAgentModel {
     private(set) var nameLine: String?
     private var connectFailure: String?
     private(set) var prompt: LandingPromptModel?
-    private var allLogins: [LoginChoice] = []
+    private var allCredentials: [CredentialChoice] = []
 
     @ObservationIgnored private let api: any OwnerAPI
     @ObservationIgnored private let copy: @MainActor (String) -> Void
@@ -138,38 +151,49 @@ final class ConnectAgentModel {
 
     // MARK: the form
 
-    /// The logins the role can run on: a login whose harness cannot review
+    /// The credentials the role can run on: one whose harness cannot review
     /// (Antigravity's, today) is left out for a Reviewer (CL-8, FR-063).
-    var logins: [LoginChoice] {
-        role == .reviewer ? allLogins.filter { tables.canReview($0.provider) } : allLogins
+    var credentials: [CredentialChoice] {
+        role == .reviewer ? allCredentials.filter { tables.canReview($0.provider) } : allCredentials
     }
 
     var geminiHiddenForReviewer: Bool {
-        role == .reviewer && allLogins.contains { !tables.canReview($0.provider) }
+        role == .reviewer && allCredentials.contains { !tables.canReview($0.provider) }
+    }
+
+    /// "Login", or "Login or token" once a token is among the choices.
+    var credentialLabel: String {
+        (allCredentials.contains { $0.tokenModel != nil } ? AgentsCopy.loginOrTokenLabel : .loginLabel).text
+    }
+
+    /// A token's seat runs the token's model: it is set whenever a token is picked.
+    private func fixTokenModel() {
+        guard mode == .runOnLogin, let model = selectedCredential?.tokenModel else { return }
+        if modelName != model { modelName = model }
     }
 
     /// The provider whose tool the agent will run: the picked login's, or
     /// the one chosen for an agent that connects on its own.
     var chosenProvider: Provider? {
         switch mode {
-        case .runOnLogin: selectedLogin?.provider
+        case .runOnLogin: selectedCredential?.provider
         case .connectsOnItsOwn: provider
         }
     }
 
-    private var selectedLogin: LoginChoice? { logins.first { $0.id == credentialID } }
+    private var selectedCredential: CredentialChoice? { credentials.first { $0.id == credentialID } }
 
-    private func loginProvider(for id: UUID?) -> Provider? {
-        allLogins.first { $0.id == id }?.provider
+    private func credentialProvider(for id: UUID?) -> Provider? {
+        allCredentials.first { $0.id == id }?.provider
     }
 
     var modelChoices: [AgentSettingChoice] {
-        guard mode == .runOnLogin, let login = selectedLogin else { return [] }
-        return AgentSettingChoice.models(provider: login.provider, installed: login.toolVersion)
+        guard mode == .runOnLogin, let login = selectedCredential else { return [] }
+        return login.fixedModelChoices ?? AgentSettingChoice.models(provider: login.provider, installed: login.toolVersion)
     }
 
     var effortChoices: [AgentSettingChoice] {
-        guard mode == .runOnLogin, let login = selectedLogin else { return [] }
+        guard mode == .runOnLogin, let login = selectedCredential else { return [] }
         return AgentSettingChoice.efforts(provider: login.provider, model: modelName)
     }
 
@@ -180,7 +204,7 @@ final class ConnectAgentModel {
     }
 
     /// The owner chose Native and has yet to add any login.
-    var needsLogin: Bool { mode == .runOnLogin && loginRead == .loaded && allLogins.isEmpty }
+    var needsLogin: Bool { mode == .runOnLogin && loginRead == .loaded && allCredentials.isEmpty }
 
     var failure: String? {
         if mode == .runOnLogin, case .failed(let sentence) = loginRead { return sentence }
@@ -201,9 +225,9 @@ final class ConnectAgentModel {
         connectFailure = nil
     }
 
-    private func keepALoginPicked() {
-        if let current = credentialID, logins.contains(where: { $0.id == current }) { return }
-        credentialID = logins.first?.id
+    private func keepACredentialPicked() {
+        if let current = credentialID, credentials.contains(where: { $0.id == current }) { return }
+        credentialID = credentials.first?.id
     }
 
     /// The first read picks the preferred login, and names the agent after
@@ -211,22 +235,23 @@ final class ConnectAgentModel {
     private func applyPreferredLogin() {
         guard !preferenceApplied else { return }
         preferenceApplied = true
-        guard let id = preferredLoginID, let login = logins.first(where: { $0.id == id }) else { return }
+        guard let id = preferredLoginID, let login = credentials.first(where: { $0.id == id }) else { return }
         credentialID = login.id
         if trimmedName.isEmpty { name = preferredName ?? login.label }
     }
 
-    /// Reads the logins that can be picked.
+    /// Reads the credentials that can be picked: those that run work.
     func load() async {
         guard !finished, !Task.isCancelled else { return }
         loginRead = .loading
         do {
             let list = try await api.credentials()
             guard !finished, !Task.isCancelled else { return }
-            allLogins = list.credentials.filter { tables.runsWork($0.credential.provider) }.map(LoginChoice.init)
+            allCredentials = list.credentials.filter { $0.credential.runsWork(tables) }.map(CredentialChoice.init)
             applyPreferredLogin()
-            keepALoginPicked()
+            keepACredentialPicked()
             if mode == .runOnLogin && !isModelAvailable { modelName = "" }
+            fixTokenModel()
             loginRead = .loaded
         } catch is CancellationError {
             return
@@ -243,7 +268,7 @@ final class ConnectAgentModel {
         let effortText = effortChoices.contains { $0.value == effort } ? effort : ""
         switch mode {
         case .runOnLogin:
-            guard let login = selectedLogin else { return nil }
+            guard let login = selectedCredential else { return nil }
             return ConnectSeatRequest(
                 name: typed, role: role, provider: login.provider, model: modelName, effort: effortText,
                 strengthRank: strengthRank, credentialID: login.id, permissions: permissions)

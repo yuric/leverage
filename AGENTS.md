@@ -35,10 +35,19 @@ Deliver tasks and Create tasks. A Prompt agent with Create tasks can add
 a task with criteria, and the task log and Activity name the creating
 seat. Credentials lists both kinds of
 credential, with token Add, Refresh, Verify all,
-Rename and Remove. Confirmed local credential cleanup resumes when the
+Rename and Remove. Add token asks for the model the token runs and its
+per-run spend ceiling. A token whose provider runs work shows them on its
+row, where the ceiling can be changed, and is offered by Connect, Change
+and Handoff like a login; the app's call to set the ceiling waits for the
+server's operation. Needs you shows Token stopped working, with Verify
+and Remove. Confirmed local credential cleanup resumes when the
 helper starts. The Handoff tab supports reordering. Codex CLI 0.169.0 is
 the only registered login usage reader. The five API token readers have
-stand-in coverage. Each token provider's descriptor names its
+stand-in coverage. The runner drives opencode 2 for an API token, with
+the prompt on standard input, the key in opencode's environment only,
+spend priced from the model catalog and a per-run spend ceiling, tested
+against a stand-in opencode; no token runs work yet (FR-071), and no real
+opencode run has been made. Each token provider's descriptor names its
 OpenAI-compatible chat endpoint and the rules that judge its failed
 requests, and the model catalog holds a priced model snapshot for each
 ([ADR 0024](docs/adr/0024-tokens-through-opencode.md)); no token carries

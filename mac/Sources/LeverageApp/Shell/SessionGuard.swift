@@ -332,6 +332,10 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.removeCredential(credentialID: credentialID, key: key) }
     }
 
+    func setSpendCeiling(credentialID: UUID, ceiling: String, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.setSpendCeiling(credentialID: credentialID, ceiling: ceiling, key: key) }
+    }
+
     func refreshUsage(key: IdempotencyKey) async throws -> CommandOutcome<QueuedRequests> {
         try await guarded { try await base.refreshUsage(key: key) }
     }

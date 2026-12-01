@@ -28,7 +28,8 @@ enum UsageReaders {
         switch ProviderTables.generated.harness(for: provider)?.harness {
         case .codex: CodexUsageReader()
         // Claude Code's recorded envelope has no recoverable quota grammar.
-        case .claudeCode, .agy, .grok, nil: nil
+        // opencode runs only tokens, whose usage the token readers read.
+        case .claudeCode, .agy, .grok, .opencode, nil: nil
         }
     }
 }

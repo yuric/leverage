@@ -15,4 +15,11 @@ extension Credential {
     func isAvailable(at now: Date) -> Bool {
         state == .active && !isLimited(at: now)
     }
+
+    /// Whether work can run on it: its provider carries out work (FR-071),
+    /// and an API token also carries a model. A token added before it had
+    /// one runs nothing until it has one (FR-082, ADR 0024 item 7).
+    func runsWork(_ tables: ProviderTables = .generated) -> Bool {
+        tables.runsWork(provider) && (kind == .login || model?.isEmpty == false)
+    }
 }

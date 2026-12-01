@@ -11,11 +11,13 @@ enum ToolPurpose: String, Sendable, CaseIterable {
     case review
 }
 
-/// The text a tool answered and the usage its output gives (none where it
-/// gives none, CL-11).
+/// The text a tool answered, the usage its output gives (none where it
+/// gives none, CL-11), and the spend of a run on an API token, priced from
+/// the model catalog (FR-077); 0 for a login.
 struct ToolAnswer: Equatable, Sendable {
     let text: String
     let usage: RunUsage
+    var spend: Decimal = 0
 }
 
 /// How a tool run failed. A failure is a release (CL-22) unless
@@ -30,6 +32,12 @@ enum ToolFailure: Error, Equatable, Sendable, CustomStringConvertible {
     /// `SUCCESS`, a failed turn, the signed-out text).
     case reportedError
     case unreadableOutput
+    /// The runner stopped a run on an API token because its spend reached
+    /// the per-run ceiling (FR-077, ADR 0024 item 16), with the tokens and
+    /// the spend of the requests that finished. It is no interruption: the
+    /// builder reports it with `run_ceiling_reached` and the server holds
+    /// the task for the owner.
+    case spendCeilingReached(tokens: Int, spend: Decimal)
 
     var description: String {
         switch self {
@@ -39,7 +47,14 @@ enum ToolFailure: Error, Equatable, Sendable, CustomStringConvertible {
         case .timedOut: "the tool ran past its time limit"
         case .reportedError: "the tool reported an error"
         case .unreadableOutput: "the tool's output could not be read"
+        case .spendCeilingReached(_, let spend): "the run's spend, \(spend) US dollars, reached its ceiling"
         }
+    }
+
+    /// Whether the runner stopped the run at its spend ceiling.
+    var isSpendCeiling: Bool {
+        if case .spendCeilingReached = self { return true }
+        return false
     }
 }
 
@@ -84,9 +99,27 @@ struct ToolRunRequest: Equatable, Sendable {
 /// throws.
 protocol ToolDriver: Sendable {
     func execute(_ request: ToolRunRequest) async throws -> ToolRun
+    /// What `run`, one of this driver's runs, paid for (FR-077): an answer's
+    /// tokens and spend, a run stopped at its ceiling's, and for a run on an
+    /// API token that failed part way, the requests it finished. The default
+    /// reports a failure other than the ceiling as nothing, as a login's is.
+    func spent(by run: ToolRun) -> RunSpent
+}
+
+extension ToolRun {
+    /// What the run itself states it paid for: an answer's tokens and
+    /// spend, or a ceiling stop's; nothing for any other failure.
+    var reported: RunSpent {
+        switch self {
+        case .answered(let answer): RunSpent(tokens: answer.usage.tokens, spend: answer.spend)
+        case .failed(.spendCeilingReached(let tokens, let spend), _): RunSpent(tokens: tokens, spend: spend)
+        case .failed: .none
+        }
+    }
 }
 
 extension ToolDriver {
+    func spent(by run: ToolRun) -> RunSpent { run.reported }
     /// A run with the configuration's limit, and the seat's model unless it
     /// is the answering check (milestone 2's form).
     func execute(prompt: String, in folder: URL, purpose: ToolPurpose) async throws -> ToolRun {
@@ -104,10 +137,12 @@ extension ToolDriver {
 }
 
 /// Runs a harness's tool as a child process: the allow-listed
-/// environment, standard input closed, the work folder as its folder, the
+/// environment, standard input closed (or holding only the prompt, for a
+/// translation that reads it there), the work folder as its folder, the
 /// time limit, and the whole process group ended on a stop (CL-10, CL-23).
 /// What the tool is given and how its answer is read is the harness's
-/// translation.
+/// translation. A run on an API token is priced from the model catalog and
+/// stopped once its spend reaches the per-run ceiling (FR-077).
 struct ProcessToolDriver: ToolDriver {
     /// The run's neutral part: the model, effort and time limit it passes.
     let run: RunConfiguration
@@ -119,7 +154,7 @@ struct ProcessToolDriver: ToolDriver {
     init(run: RunConfiguration, tool: ToolSettings) {
         self.run = run
         self.tool = tool
-        translation = HarnessTranslations.translation(for: run.harness)
+        translation = HarnessTranslations.translation(for: run.harness, provider: run.provider)
     }
 
     /// The most bytes of prompt a tool run is started with, whatever it is
@@ -165,13 +200,35 @@ struct ProcessToolDriver: ToolDriver {
         let subprocess = subprocess(for: request, outputFile: outputFile)
 
         let result: SubprocessResult
+        var stoppedFor: OutputLine?
         do {
-            result = try await Subprocess.run(subprocess)
+            if translation.promptOnStandardInput {
+                (result, stoppedFor) = try await watched(subprocess, prompt: prompt)
+            } else {
+                result = try await Subprocess.run(subprocess)
+            }
         } catch let error as SubprocessError {
             return .failed(.couldNotStart(Self.reason(error)), nil)
+        } catch is SubprocessInputError {
+            return .failed(.couldNotStart("the prompt could not be written to the tool"), nil)
         }
-        if Task.isCancelled || result.endedBy == .stop { throw CancellationError() }
+        // A stop the driver made for the tool's own output is no stop of
+        // the run; any other is.
+        if Task.isCancelled || (result.endedBy == .stop && stoppedFor == nil) { throw CancellationError() }
         let record = RunEvidence.process(ToolRunRecord(result))
+        switch stoppedFor {
+        case .usage?:
+            // The per-run ceiling: nothing to judge (FR-077).
+            var meter = SpendMeter(pricing: run.pricing, ceiling: run.spendCeiling)
+            for line in result.standardOutput.split(separator: UInt8(ascii: "\n")) {
+                if case .usage(let request) = translation.watch(line: Data(line)) { meter.add(request) }
+            }
+            return .failed(.spendCeilingReached(tokens: meter.usage.tokens, spend: meter.spend), nil)
+        case .stopNow?:
+            return .failed(.reportedError, record)
+        case .nothing?, nil:
+            break
+        }
         if result.endedBy == .timeLimit { return .failed(.timedOut, record) }
         switch result.termination {
         case .signaled(let signal): return .failed(.signaled(signal), record)
@@ -180,9 +237,60 @@ struct ProcessToolDriver: ToolDriver {
         }
         let written = outputFile.flatMap { try? Data(contentsOf: $0) }
         do {
-            return .answered(try translation.read(standardOutput: result.standardOutput, outputFile: written))
+            let answer = try translation.read(standardOutput: result.standardOutput, outputFile: written)
+            let spend = run.pricing?.spend(ofOutput: result.standardOutput, translation: translation) ?? 0
+            return .answered(ToolAnswer(text: answer.text, usage: answer.usage, spend: spend))
         } catch let failure as ToolFailure {
             return .failed(failure, record)
+        }
+    }
+
+    /// A failed run on an API token paid for every request it finished
+    /// before the failure: their tokens and spend, metered from the tool's
+    /// output as a finished run's are (FR-077). A login's failed run, and a
+    /// run that never started, report nothing, as before.
+    func spent(by toolRun: ToolRun) -> RunSpent {
+        guard case .failed(let failure, let evidence) = toolRun, !failure.isSpendCeiling, let pricing = run.pricing,
+              case .process(let record)? = evidence
+        else { return toolRun.reported }
+        var meter = SpendMeter(pricing: pricing, ceiling: nil)
+        for line in record.standardOutput.split(separator: UInt8(ascii: "\n")) {
+            if case .usage(let request) = translation.watch(line: Data(line)) { meter.add(request) }
+        }
+        return RunSpent(tokens: meter.usage.tokens, spend: meter.spend)
+    }
+
+    /// Runs a tool that reads its prompt from standard input: the prompt is
+    /// written once and the input closed, and each line of standard output
+    /// is read while it runs. A line that says to stop, or a request that
+    /// brings the run's spend to its ceiling, stops the tool and its group
+    /// at once; the result says which (`.stopNow`, or `.usage` for the
+    /// ceiling). Cancelling the calling task stops the tool.
+    private func watched(_ subprocess: SubprocessRequest, prompt: String) async throws
+        -> (SubprocessResult, OutputLine?) {
+        let child = try await Subprocess.start(subprocess, input: Data(prompt.utf8))
+        return await withTaskCancellationHandler {
+            var meter = SpendMeter(pricing: run.pricing, ceiling: run.spendCeiling)
+            var stoppedFor: OutputLine?
+            while let line = await child.readLine() {
+                guard stoppedFor == nil else { continue }
+                switch translation.watch(line: line) {
+                case .nothing:
+                    continue
+                case .usage(let request):
+                    meter.add(request)
+                    if meter.reachedCeiling {
+                        stoppedFor = .usage(meter.usage)
+                        child.stop()
+                    }
+                case .stopNow:
+                    stoppedFor = .stopNow
+                    child.stop()
+                }
+            }
+            return (await child.wait(), stoppedFor)
+        } onCancel: {
+            child.stop()
         }
     }
 
@@ -194,12 +302,17 @@ struct ProcessToolDriver: ToolDriver {
         let seat = request.seatModel
         // A caller's limit (a job's, RD-34) only ever shortens the run.
         let seconds = max(1, min(request.timeLimitSeconds ?? run.timeoutSeconds, run.timeoutSeconds))
+        // A run on an API token always passes its model: the token's model
+        // is its credential's, and the run is priced on it (FR-077, FR-082).
+        let model = seat || run.pricing != nil ? run.model : nil
         let input = TranslationInput(
             prompt: request.prompt, folder: request.folder.path, purpose: request.purpose,
-            model: seat ? run.model : nil, effort: seat ? run.effort : nil,
-            outputFile: outputFile?.path, timeoutSeconds: seconds)
+            model: model, effort: seat ? run.effort : nil,
+            outputFile: outputFile?.path, timeoutSeconds: seconds, provider: run.provider,
+            runFolder: run.runFolder?.path)
         return SubprocessRequest(
-            executable: tool.toolPath, arguments: translation.arguments(input), environment: tool.toolEnvironment,
+            executable: tool.toolPath, arguments: translation.arguments(input),
+            environment: translation.environment(input, tool: tool),
             workingDirectory: request.folder.path, timeLimit: .seconds(seconds))
     }
 

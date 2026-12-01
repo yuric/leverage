@@ -709,7 +709,7 @@ Leverage shares nothing with any other program on the Mac: no code, no usage rea
 One button, Add credential, opens a pop-up with two steps. The owner never has to find the next thing to click, and never opens a terminal.
 
 1. **Pick.** A login for one of four providers, or an API token for one of five.
-2. **Name it.** A token is pasted here too. One button: Sign in for a login, Add for a token.
+2. **Name it.** A token is pasted here too. For a token whose provider has models in the model catalog, the owner also picks the model it runs, from that provider's priced models that support tools, each shown with its price per million input and output tokens, and sets its per-run spend ceiling, with $2.00 offered. Both go in the Add command (FR-077, FR-082). One button: Sign in for a login, Add for a token.
 
 The app then runs the checks itself through the helper, ticks each one off, saves the credential and closes the pop-up.
 
@@ -722,7 +722,7 @@ The app then runs the checks itself through the helper, ticks each one off, save
 
 ### What each account shows
 
-Each account is one row: a status dot (active or signed out), the name, the provider's plan and the account email where the provider gives them, and one small tile per figure. A limit tile shows percent used and the reset time. Actions sit behind one menu: rename, verify, sign in again, remove. A token has no sign in again; today one that stopped working is removed and added again. Once tokens carry out work, a token that stops working during a run opens its own Needs you item, with Verify and Remove (see Providers and harnesses).
+Each account is one row: a status dot (active or signed out), the name, the provider's plan and the account email where the provider gives them, and one small tile per figure. A limit tile shows percent used and the reset time. Actions sit behind one menu: rename, verify, sign in again, remove. A token has no sign in again; today one that stopped working is removed and added again. Once tokens carry out work, a token that stops working during a run opens its own Needs you item, with Verify and Remove (see Providers and harnesses). A token whose provider carries out work also shows the model it runs, its per-run spend ceiling, and one line saying that the commands a build runs can read the token. Its menu adds Change spend ceiling. A token added before it had a model says it is not used for work until it is added again with one. A token whose provider does not carry out work says it is not used for work yet.
 
 - Only figures the provider supplied are shown. Nothing is estimated, and a real zero shows as 0.
 - Every login account shows its available resets. A provider with no resets shows a dash.
@@ -763,7 +763,7 @@ Account balance and spend need an admin or management token at every provider. T
 
 Handoff is what keeps work going when a credential stops. A credential stops when a run on it hits a provider limit, or when it is found signed out during a run. The work then moves to the next credential in the handoff order. Handoff has its own tab in the left pane, called Handoff. The tab shows the handoff rules as fixed sentences, and the handoff order.
 
-The handoff order is one list of every credential, whatever its provider. Each row names the credential it hands off to, and the last row hands off to nobody. A login hands off to the next login below it, passing over API tokens. A token's row says it is not used for work yet. Both sentences change when tokens carry out work, in the pull request that lets a token provider do so.
+The handoff order is one list of every credential, whatever its provider. Each row names the credential it hands off to, and the last row hands off to nobody. A credential hands off to the next credential below it that carries out work, passing over the others. A token carries out work once its provider does and it has a model (FR-071, FR-082); until then its row says it is not used for work yet.
 
 - The owner reorders the list by dragging a row up or down. A line shows where the row will land, and a hint above the list names the position.
 - Up and down buttons on each row do the same from the keyboard.

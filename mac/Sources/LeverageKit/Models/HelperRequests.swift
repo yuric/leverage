@@ -17,11 +17,16 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
     public let taskID: UUID?
     /// A start request's review to continue.
     public let reviewID: UUID?
+    /// A start request's per-run spend ceiling in US dollars, as the
+    /// contract's decimal string: an API token's `run_spend_ceiling`, which
+    /// the helper hands the runner as `LEVERAGE_RUN_SPEND_CEILING` (FR-077,
+    /// ADR 0024 item 16). Nil for a login.
+    public let runSpendCeiling: String?
 
     public init(
         provider: Provider? = nil, credentialKind: CredentialKind? = nil, role: SeatRole? = nil,
         model: String? = nil, effort: String? = nil, taskID: UUID? = nil, reviewID: UUID? = nil,
-        harness: Harness? = nil
+        harness: Harness? = nil, runSpendCeiling: String? = nil
     ) {
         self.provider = provider
         self.credentialKind = credentialKind
@@ -31,6 +36,7 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
         self.taskID = taskID
         self.reviewID = reviewID
         self.harness = harness
+        self.runSpendCeiling = runSpendCeiling
     }
 
     enum CodingKeys: String, CodingKey {
@@ -38,6 +44,7 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
         case taskID = "task_id"
         case reviewID = "review_id"
         case credentialKind = "credential_kind"
+        case runSpendCeiling = "run_spend_ceiling"
     }
 }
 

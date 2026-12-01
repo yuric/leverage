@@ -100,6 +100,14 @@ final class Launcher: Sendable {
                     + "\(kind.rawValue) yet")
             return failed()
         }
+        // A request that names a harness names the one that runs its
+        // provider (ADR 0024 item 6); any other is not started on a guess.
+        if let named = request.params.harness, named != ProviderTables.generated.harness(for: provider)?.harness {
+            log.error(
+                "start_seat request \(request.id.contractString): \(named.rawValue) does not run "
+                    + "\(provider.rawValue)'s credentials")
+            return failed()
+        }
         guard let entry = ProviderCatalog.entry(for: provider.rawValue) else {
             log.error(
                 "start_seat request \(request.id.contractString): \(provider.rawValue) has no tool to run")
@@ -242,6 +250,12 @@ final class Launcher: Sendable {
         if let credentialID { values[EnvironmentKeys.credentialID] = credentialID.contractString }
         if params.credentialKind == .apiToken {
             values[EnvironmentKeys.credentialKind] = CredentialKind.apiToken.rawValue
+            // The runner stops the tool once the run's spend reaches it
+            // (FR-077, ADR 0024 item 16); it refuses a value that is no
+            // amount, so it is passed as the request gave it.
+            if let ceiling = params.runSpendCeiling, !ceiling.isEmpty {
+                values[EnvironmentKeys.runSpendCeiling] = ceiling
+            }
         }
         if let role = params.role { values[EnvironmentKeys.seatRole] = role.rawValue }
         if let model = params.model, !model.isEmpty { values[EnvironmentKeys.model] = model }

@@ -19139,14 +19139,18 @@
               "agy",
               "claude_code",
               "codex",
-              "grok"
+              "grok",
+              "opencode"
             ],
             "description": "A start request's harness: the one that runs its credential's provider (ADR 0024 items 5 and 6). It is one of api/contract/harnesses/."
           },
           "run_spend_ceiling": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "pattern": "^(0|[1-9][0-9]{0,7})(\\.[0-9]{1,6})?$",
-            "description": "A start request's per-run spend ceiling in US dollars, as a decimal string, when its credential is an API token (FR-077, ADR 0024 items 16 and 17). Absent for a login."
+            "description": "A start request's per-run spend ceiling in US dollars, as a decimal string: the API token's `run_spend_ceiling`, which the helper hands the runner as `LEVERAGE_RUN_SPEND_CEILING`. The runner stops the tool once the run's spend reaches it and reports `run_ceiling_reached` (FR-077, ADR 0024 item 16). Null or absent for a login, and then no run is stopped for its spend."
           },
           "task_id": {
             "type": [
