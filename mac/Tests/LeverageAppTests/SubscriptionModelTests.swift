@@ -52,7 +52,7 @@ struct SubscriptionModelTests {
         let (model, store) = makeModel(stored: .active(plan: .pro, renewsOn: Self.day("2027-02-15")))
         await model.refresh()
         #expect(model.state == .none)
-        #expect(store.stored.value == .none)
+        #expect(store.stored.value == SubscriptionSnapshot.none)
         #expect(model.rowLine == SubscriptionLine(text: "No subscription", isProblem: false))
     }
 
@@ -70,7 +70,7 @@ struct SubscriptionModelTests {
     @Test("a state that cannot be kept still shows")
     func failedSaveStillShows() async {
         let service = FakeSubscriptionService()
-        service.answer.value = .success(.paymentDue(Self.declined))
+        service.answer(.paymentDue(Self.declined))
         let store = FakeSubscriptionStore()
         store.failure.value = CocoaError(.fileWriteNoPermission)
         let (model, _) = makeModel(service: service, store: store)
@@ -143,7 +143,7 @@ struct SubscriptionModelTests {
     func announcesOnce() async {
         let notifier = FakeNotifier()
         let service = FakeSubscriptionService()
-        service.answer.value = .success(.paymentDue(Self.declined))
+        service.answer(.paymentDue(Self.declined))
         let store = FakeSubscriptionStore(stored: .active(plan: .plus, renewsOn: Self.day("2027-01-15")))
         let (model, _) = makeModel(service: service, store: store, notifier: notifier)
 
@@ -161,7 +161,7 @@ struct SubscriptionModelTests {
 
         let next = SubscriptionPaymentDue(
             plan: .plus, amountCents: 2000, declinedOn: Self.day("2027-02-15"), payBy: Self.day("2027-03-01"))
-        service.answer.value = .success(.paymentDue(next))
+        service.answer(.paymentDue(next))
         await relaunched.refresh()
         #expect(notifier.posted.value.count == 2)
     }
@@ -171,7 +171,7 @@ struct SubscriptionModelTests {
         let service = FakeSubscriptionService()
         let (model, _) = makeModel(stored: .paymentDue(Self.declined), service: service)
         #expect(model.needsYouRow != nil)
-        service.answer.value = .success(.active(plan: .plus, renewsOn: Self.day("2027-02-15")))
+        service.answer(.active(plan: .plus, renewsOn: Self.day("2027-02-15")))
         await model.refresh()
         #expect(model.needsYouRow == nil)
         #expect(model.rowLine == SubscriptionLine(text: "Plus", isProblem: false))
@@ -198,7 +198,7 @@ struct SubscriptionModelTests {
     func count() async throws {
         let rig = ShellRig()
         rig.scriptSignIn(ownerExists: true)
-        rig.runtime.fakeSubscriptionStore.stored.value = .paymentDue(Self.declined)
+        rig.runtime.fakeSubscriptionStore.stored.value = SubscriptionSnapshot(.paymentDue(Self.declined))
         try rig.runtime.sessions.save(ShellFixtures.madeUpSessionToken)
         let model = rig.makeModel()
         await model.launch()

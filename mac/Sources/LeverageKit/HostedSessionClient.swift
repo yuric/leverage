@@ -27,7 +27,8 @@ public struct HostedLogin: Decodable, Sendable, HidesToken {
 }
 
 public struct HostedSessionClient: Sendable {
-    private static let origin = URL(string: "https://accounts.ageoflever.com")!
+    /// The account host: sign-in and the subscription service (ADR 0023).
+    static let origin = URL(string: "https://accounts.ageoflever.com")!
     public static var signupURL: URL { origin.appending(path: "signup") }
     public static var recoveryURL: URL { origin.appending(path: "forgot-password") }
 
@@ -166,7 +167,7 @@ public struct HostedSessionClient: Sendable {
 }
 
 /// Keep passwords and bearers on the endpoint selected for the operation.
-private final class NoAccountRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+final class NoAccountRedirects: NSObject, URLSessionTaskDelegate, Sendable {
     static let shared = NoAccountRedirects()
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,

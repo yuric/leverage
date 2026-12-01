@@ -30,7 +30,7 @@ struct NeedsYouDecidedRenderSmokeTests {
         let rig = ShellRig()
         rig.scriptSignIn(ownerExists: true)
         rig.runtime.fakeSessions.token.value = "stored-made-up-token"
-        rig.runtime.fakeSubscriptionStore.stored.value = .paymentDue(SubscriptionModelTests.declined)
+        rig.runtime.fakeSubscriptionStore.stored.value = SubscriptionSnapshot(.paymentDue(SubscriptionModelTests.declined))
         let app = rig.makeModel()
         await app.start()
         let context = try #require(app.screens)

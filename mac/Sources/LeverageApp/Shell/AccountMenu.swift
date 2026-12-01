@@ -27,9 +27,9 @@ struct AccountMenu: View {
             }
             .padding(.horizontal, 8)
             .frame(minHeight: 44)
-            .foregroundStyle(settingsAreOpen ? Tokens.Palette.tabOnForeground : Tokens.Palette.tabForeground)
+            .foregroundStyle(isSelected ? Tokens.Palette.tabOnForeground : Tokens.Palette.tabForeground)
             .background {
-                if settingsAreOpen {
+                if isSelected {
                     RoundedRectangle(cornerRadius: Tokens.Radius.control)
                         .fill(Tokens.Palette.tabOnBackground)
                         .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
@@ -46,7 +46,7 @@ struct AccountMenu: View {
         .accessibilityLabel(ShellCopy.accountMenu.text)
         .accessibilityValue(
             Text(verbatim: Self.accessibilityValue(email: context.ownerEmail, line: context.subscription.rowLine.text)))
-        .accessibilityAddTraits(settingsAreOpen ? .isSelected : [])
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .onChange(of: context.ownerEmail) { _, email in
             anchor.updateTitle(email ?? ShellCopy.account.text)
         }
@@ -101,18 +101,28 @@ struct AccountMenu: View {
         Self.perform(
             anchor.showMenu(
                 title: context.ownerEmail ?? ShellCopy.account.text, planLine: context.subscription.menuLine),
+            openSubscription: { [navigator = context.navigator] in navigator.show(.subscription) },
             openSettings: { openSettings() }, signOut: signOut)
     }
 
-    /// Runs what the owner chose: Settings opens Settings, Sign out does
-    /// what the app menu's Sign out does (FR-004). Returns the sign-out's
-    /// task, if one started.
+    /// The row is drawn as selected, as a tab is, while the Subscription page
+    /// or Settings is open (FR-002).
+    private var isSelected: Bool {
+        settingsAreOpen || context.navigator.place == .subscription
+    }
+
+    /// Runs what the owner chose: Subscription opens the Subscription page,
+    /// Settings opens Settings, Sign out does what the app menu's Sign out
+    /// does (FR-004). Returns the sign-out's task, if one started.
     @discardableResult
     static func perform(
-        _ choice: AccountMenuAnchor.Choice?, openSettings: () -> Void,
+        _ choice: AccountMenuAnchor.Choice?, openSubscription: () -> Void = {}, openSettings: () -> Void,
         signOut: @escaping @MainActor () async -> Void
     ) -> Task<Void, Never>? {
         switch choice {
+        case .subscription:
+            openSubscription()
+            return nil
         case .settings:
             openSettings()
             return nil
@@ -135,7 +145,7 @@ private struct AccountMenuAttachment: NSViewRepresentable {
 }
 
 final class AccountMenuAnchor: NSView {
-    enum Choice { case settings, signOut }
+    enum Choice { case subscription, settings, signOut }
 
     /// The item the owner chose in the menu last shown.
     private(set) var choice: Choice?
@@ -157,7 +167,7 @@ final class AccountMenuAnchor: NSView {
     }
 
     /// The menu: a header of the email and the plan with its price, then
-    /// Subscription, not yet available, Settings ⌘ , and Sign out (FR-002).
+    /// Subscription, Settings ⌘ , and Sign out (FR-002).
     /// A choice is recorded in `choice`.
     func makeMenu(title: String, planLine: String) -> NSMenu {
         choice = nil
@@ -172,9 +182,10 @@ final class AccountMenuAnchor: NSView {
         planItem = plan
         menu.addItem(plan)
 
-        let subscription = NSMenuItem(title: ShellCopy.subscription.text, action: nil, keyEquivalent: "")
+        let subscription = NSMenuItem(
+            title: ShellCopy.subscription.text, action: #selector(chooseSubscription), keyEquivalent: "")
         subscription.image = NSImage(systemSymbolName: "creditcard", accessibilityDescription: nil)
-        subscription.isEnabled = false
+        subscription.target = self
         menu.addItem(subscription)
 
         let settings = NSMenuItem(title: ShellCopy.settings.text, action: #selector(chooseSettings), keyEquivalent: ",")
@@ -198,6 +209,7 @@ final class AccountMenuAnchor: NSView {
         planItem?.title = line
     }
 
+    @objc private func chooseSubscription() { choice = .subscription }
     @objc private func chooseSettings() { choice = .settings }
     @objc private func chooseSignOut() { choice = .signOut }
 }

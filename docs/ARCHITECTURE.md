@@ -877,8 +877,8 @@ and `USER` for Claude.
   dumps, folder 0700), `inbox-cursor` (mode 0600: one number, the `seq` of
   the last Needs you item the app announced, so that each is announced
   once across restarts), `subscription.json` (mode 0600: the
-  subscription's state as the Mac last learned it, outside the event log,
-  FR-023) and `app.lock`. A provider's own sign-in lives in
+  subscription's state and payment method summary as the Mac last learned
+  them, outside the event log, FR-016, FR-023) and `app.lock`. A provider's own sign-in lives in
   that folder or, for a provider with one sign-in for the Mac, where the
   tool keeps it. The bundled helper keeps API tokens in the Keychain as
   described in [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md).
@@ -923,6 +923,19 @@ Earlier-password proofs run under the workspace lock. Retry timestamps
 use the PostgreSQL clock. The persisted account rows track individual
 waits and membership in the workspace retry pool. A row without a hosted
 account ID tracks the wait shared by overflow accounts.
+
+### The subscription service's client
+
+`HostedSubscriptionClient` in LeverageKit is the app's client of the
+subscription service at the account host ([ADR 0023](adr/0023-the-subscription-service.md)).
+It reads the native session's bearer from the same Keychain store as
+`HostedAccountAccess` for each call and follows no redirect. It reads the
+subscription, opens and expires Checkout and opens Stripe's customer
+portal; the app opens the pages it answers with in the default browser and
+logs none of their URLs. `Live` passes it only in the public build, where
+the hosted session exists; every other build passes
+`NoSubscriptionService`, which has no subscription and opens nothing. The
+local API never holds the bearer and never calls the service.
 
 ## Interfaces
 

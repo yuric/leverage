@@ -10,6 +10,16 @@ once it makes its first release.
 
 ### Added
 
+- The Subscription page, opened from the account menu: with no
+  subscription it offers Pro, Starter and Plus and opens Stripe Checkout
+  in the browser, waits there with Open checkout again and Cancel, and
+  says "You're on [plan]" by itself once the payment goes through. With a
+  subscription it shows the plan, the next payment, the payment method
+  and a failed payment's deadline, and opens Stripe's pages for Update,
+  receipts, Change plan and Cancel subscription. The Needs you item's
+  Update payment method and Open Subscription now work. The app reaches
+  the subscription service with the hosted sign-in and never sees a card.
+
 - The account row shows the subscription's plan, "No subscription", or
   "Card declined" under the email, and its menu shows the plan with its
   price. A subscription payment that does not go through opens one
