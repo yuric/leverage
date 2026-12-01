@@ -121,9 +121,17 @@ def check_compose(path, image):
             }[name]
             # Newer Compose releases fold the env file's own keys into the service's
             # environment; those are the app-written settings, not overrides.
-            env_file_keys = {line.split("=", 1)[0] for line in env_file.read_text().splitlines() if "=" in line}
+            written = dict(line.split("=", 1) for line in env_file.read_text().splitlines() if "=" in line)
+            env_file_keys = set(written)
             extra = sorted(set(service.get("environment", {})) - allowed - env_file_keys)
             require(not extra, f"{name} has an unexpected environment setting: {', '.join(extra)}")
+            # A key the env file writes must keep the written value. The backup
+            # service blanks the database password by design.
+            changed = sorted(
+                key for key, value in service.get("environment", {}).items()
+                if key in written and str(value) != written[key]
+                and not (key == "LEVERAGE_API_DB_PASSWORD" and value in ("", None)))
+            require(not changed, f"{name} overrides an environment setting: {', '.join(changed)}")
             env_files = service.get("env_file", [])
             # Compose 2.40 inlines the env file into the environment and drops env_file.
             require(not env_files or (len(env_files) == 1 and env_files[0].get("path") == str(env_file)

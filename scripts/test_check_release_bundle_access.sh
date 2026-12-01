@@ -147,6 +147,7 @@ cat > "$fixture/shim/docker" <<SHIM
 import json, os, sys
 config = json.load(sys.stdin)
 extra = os.path.exists("$fixture/extra-key") and open("$fixture/extra-key").read().strip()
+override = os.path.exists("$fixture/override-key") and open("$fixture/override-key").read().strip()
 for service in config["services"].values():
     for item in service.pop("env_file", []):
         for line in open(item["path"]).read().splitlines():
@@ -154,6 +155,8 @@ for service in config["services"].values():
             service.setdefault("environment", {})[key] = value
     if extra:
         service.setdefault("environment", {})[extra] = "x"
+    if override:
+        service["environment"][override] = "true"
 json.dump(config, sys.stdout)
 '
 SHIM
@@ -168,3 +171,13 @@ if PATH="$fixture/shim:$PATH" "$script" "$app" > "$fixture/output" 2>&1 \
   echo "Expected an inlined env file plus an extra key to be rejected by name." >&2
   exit 1
 fi
+rm "$fixture/extra-key"
+for key in RAILS_FORCE_SSL API_IMAGE_TAG SECRET_KEY_BASE; do
+  echo "$key" > "$fixture/override-key"
+  if PATH="$fixture/shim:$PATH" "$script" "$app" > "$fixture/output" 2>&1 \
+    || ! grep -Fq "overrides an environment setting: $key" "$fixture/output"; then
+    cat "$fixture/output" >&2
+    echo "Expected a changed $key value to be rejected by name." >&2
+    exit 1
+  fi
+done
