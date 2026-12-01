@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise check_provider_ids.py on the real contract and isolated fixtures."""
+"""Exercise check_provider_ids.py on the real contract, isolated fixtures and made-up code."""
 
 import json
 import subprocess
@@ -172,6 +172,107 @@ class ProviderIdsTest(unittest.TestCase):
 
     def test_malformed_json_names_its_file(self):
         self.assert_rejected({"traces/malformed.json": "{"}, "traces/malformed.json")
+
+
+REAL_CONTRACT = SCRIPT.parent.parent / "api" / "contract"
+
+
+class ProviderNamesInCodeTest(unittest.TestCase):
+    """The names lint on made-up code, with the real registry's names."""
+
+    def run_code(self, files):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, content in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), "--contract", str(REAL_CONTRACT), "--root", str(root)],
+                capture_output=True, text=True, check=False)
+        return result.returncode, result.stdout + result.stderr
+
+    def assert_offences(self, files, *locations):
+        code, output = self.run_code(files)
+        self.assertEqual(code, 1, output)
+        for location in locations:
+            self.assertIn(location, output)
+        reported = [line for line in output.splitlines() if ".rb:" in line or ".swift:" in line]
+        self.assertEqual(len(reported), len(locations), output)
+
+    def test_clean_code_passes(self):
+        code, output = self.run_code({
+            "api/lib/leverage/made_up.rb": "group = Leverage::Providers.group(provider)\n",
+            "mac/Sources/LeverageApp/MadeUp.swift": "let review = ProviderTables.generated.canReview(provider)\n",
+        })
+        self.assertEqual(code, 0, output)
+
+    def test_ruby_provider_name_fails(self):
+        self.assert_offences({"api/lib/leverage/made_up.rb": "\n".join([
+            '# "gemini" in a comment is prose, not code',
+            'a = provider == "gemini"',
+            "b = { 'grok' => 1 }",
+            "c = :codex",
+            "d = %w[claude other]",
+            'e = "geminis are not a provider"',
+            "f = Leverage::Providers.group(provider)",
+            'g = "openrouter"',
+        ]) + "\n", "api/app/models/made_up.rb": 'KIND = "claude_api"\n'},
+            "api/lib/leverage/made_up.rb:2:", "api/lib/leverage/made_up.rb:3:",
+            "api/lib/leverage/made_up.rb:4:", "api/lib/leverage/made_up.rb:5:",
+            "api/lib/leverage/made_up.rb:8:", "api/app/models/made_up.rb:1:")
+
+    def test_ruby_allowed_in_providers_module_and_outside_lib_and_app(self):
+        code, output = self.run_code({
+            "api/lib/leverage/providers.rb": 'DEFAULT = "gemini"\n',
+            "api/test/made_up_test.rb": 'assert_equal "gemini", provider\n',
+            "api/db/migrate/1_made_up.rb": 'execute "UPDATE credentials SET provider = \'grok\'"\n',
+        })
+        self.assertEqual(code, 0, output)
+
+    def test_swift_equals_gemini_fails(self):
+        self.assert_offences({"mac/Sources/LeverageApp/MadeUp.swift": "\n".join([
+            "// provider == .gemini in a comment is prose",
+            "if provider == .gemini { return }",
+            "guard credential.provider != .grok else { return }",
+            "let same = Provider.codex == provider",
+            "let review = harness == .agy",
+            "let other = provider == .geminiApi",
+            "let fine = provider == .unknownThing",
+            "let member = settings.gemini == 1",
+        ]) + "\n"},
+            "MadeUp.swift:2:", "MadeUp.swift:3:", "MadeUp.swift:4:", "MadeUp.swift:5:", "MadeUp.swift:6:")
+
+    def test_swift_one_for_the_mac_fails(self):
+        self.assert_offences({"mac/Sources/LeverageApp/MadeUp.swift":
+                              "static let oneForTheMac: Set<Provider> = [.gemini, .grok]\n"},
+                             "MadeUp.swift:1: oneForTheMac")
+
+    def test_swift_case_pattern_fails(self):
+        self.assert_offences({"mac/Sources/LeverageRunner/MadeUp.swift": "\n".join([
+            "switch provider {",
+            "case .gemini: return false",
+            "case .claude, .codex: return true",
+            "case .cliTool(let tool): return tool.ok",
+            "}",
+            "if case .grok = provider { return }",
+            "enum Local { case gemini }",
+        ]) + "\n"}, "MadeUp.swift:2:", "MadeUp.swift:3:", "MadeUp.swift:6:")
+
+    def test_swift_allowed_paths(self):
+        code, output = self.run_code({
+            "mac/Sources/LeverageKit/Generated/Contract.swift": "case .gemini: return x == .gemini\n",
+            "mac/Sources/LeverageKit/ProviderTables.swift": "if provider == .gemini { }\n",
+            "mac/Sources/LeverageRunner/Harnesses/HarnessTranslation.swift": "case .agy: AgyTranslation()\n",
+            "mac/Sources/LeverageHelper/Readers/ClaudeUsageReader.swift": "guard harness == .claudeCode else {}\n",
+            "mac/Sources/LeverageKit/ProviderCatalog.swift": "case .codex:\n",
+            "mac/Tests/LeverageAppTests/MadeUpTests.swift": "#expect(model.provider == .gemini)\n",
+        })
+        self.assertEqual(code, 0, output)
+
+    def test_allowed_path_admits_only_its_kinds(self):
+        self.assert_offences({"mac/Sources/LeverageKit/ProviderCatalog.swift": "if provider == .gemini { }\n"},
+                             "ProviderCatalog.swift:1:")
 
 
 if __name__ == "__main__":

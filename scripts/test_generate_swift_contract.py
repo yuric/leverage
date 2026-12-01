@@ -338,11 +338,31 @@ def check_descriptors(cases):
     code, out, _, _ = run_descriptors(unsourced)
     cases.check("a fact with no source fails and names it", code == 1 and "api.reader" in out, out)
 
-    def far_line(providers, harnesses, schemas):
-        edit(harnesses / "codex.json",
-             lambda data: data["sources"]["tool.name"].update(source="mac/Sources/LeverageKit/ProviderCatalog.swift:99999"))
-    code, out, _, _ = run_descriptors(far_line)
-    cases.check("a source line the file does not have fails", code == 1 and "99999" in out, out)
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    for source, why in (("mac/Sources/LeverageKit/ProviderCatalog.swift:12", "a bare path:line"),
+                        ("mac/Sources/LeverageKit/ProviderCatalog.swift", "a bare path"),
+                        (f"https://github.com/yuric/leverage/blob/{sha[:7]}/mac/Sources/LeverageKit/ProviderCatalog.swift#L12",
+                         "a short commit"),
+                        ("https://github.com/yuric/leverage/blob/main/mac/Sources/LeverageKit/ProviderCatalog.swift#L12",
+                         "a branch"),
+                        (f"https://github.com/yuric/leverage/blob/{sha}/mac/Sources/LeverageKit/ProviderCatalog.swift",
+                         "no lines"),
+                        (f"https://github.com/yuric/leverage/blob/{sha}/mac/Sources/LeverageKit/ProviderCatalog.swift#L9-L3",
+                         "lines in reverse")):
+        def unpinned(providers, harnesses, schemas, source=source):
+            edit(harnesses / "codex.json", lambda data: data["sources"]["tool.name"].update(source=source))
+        code, out, _, _ = run_descriptors(unpinned)
+        cases.check(f"a source with {why} fails, names the fact and says how to pin it",
+                    code == 1 and "codex.json tool.name" in out and "<40-character commit>" in out, out)
+    for source, why in ((f"https://github.com/yuric/leverage/blob/{sha}/mac/Sources/LeverageKit/ProviderCatalog.swift#L12",
+                         "a permalink to one line"),
+                        (f"https://github.com/yuric/leverage/blob/{sha}/docs/PRD.md?plain=1#L12-L14",
+                         "a permalink to Markdown lines"),
+                        ("https://developers.openai.com/codex/cli", "an external page")):
+        def pinned(providers, harnesses, schemas, source=source):
+            edit(harnesses / "codex.json", lambda data: data["sources"]["tool.name"].update(source=source))
+        code, out, _, _ = run_descriptors(pinned)
+        cases.check(f"a source that is {why} passes", code == 0, out)
 
     cases.check("grok's harness has its extra search folder and the others have none",
                 re.search(r'harness: \.grok,(?:\n.*?)*?extraSearchFolders: Evidenced\(\[".grok/bin"\]', swift)
