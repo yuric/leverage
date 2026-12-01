@@ -36,8 +36,10 @@ wise: it is the best way to find out whether the change fits the project's
 
 1. Fork the repository and create a branch from `main`.
 2. Make your change. Keep it focused: one logical change per pull request.
-3. Update the documentation the change affects, and add a line to the
-   `Unreleased` section of [CHANGELOG.md](CHANGELOG.md) if it is user-visible.
+3. Update the documentation the change affects, and if it is user-visible,
+   add a changelog entry as a file of its own in `changelog.d/`, as
+   [changelog.d/README.md](changelog.d/README.md) describes, rather than
+   editing [CHANGELOG.md](CHANGELOG.md).
 4. Give the pull request a title that follows
    [Conventional Commits](https://www.conventionalcommits.org/), for example
    `docs: clarify the acceptance criteria`. The title is checked

@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project will follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 once it makes its first release.
 
+Entries for the next release wait in [changelog.d/](changelog.d/README.md),
+one file per pull request, until `scripts/changelog.py --release` folds them
+in here; `python3 -I scripts/changelog.py --render` shows the section they
+make.
+
 ## [Unreleased]
 
 ### Added
