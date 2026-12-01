@@ -31,6 +31,7 @@ jobs:
       - run: python3 -I scripts/test_deploy_mac_beta.py
       - run: python3 -I scripts/test_mac_release_channel.py
       - run: bash scripts/test_verify_public_mac_download.sh
+      - run: bash scripts/test_check_release_bundle_access.sh
       - run: python3 -I scripts/test_caio_release_check.py
       - run: bash scripts/test_mac_release_credentials.sh
       - run: python3 -I scripts/test_mac_draft_assets.py
@@ -157,6 +158,10 @@ jobs:
         env:
           LEVERAGE_TEST_PATIENCE: "4"
         run: swift test --no-parallel
+      - name: Test the compiled public release access guard
+        run: |
+          swift test --no-parallel --scratch-path "$RUNNER_TEMP/leverage-public" \
+            -Xswiftc -DLEVERAGE_PUBLIC_RELEASE --filter LiveTests
       - name: Test the MCP server in its own lane
         env:
           LEVERAGE_ONLY: mcp
