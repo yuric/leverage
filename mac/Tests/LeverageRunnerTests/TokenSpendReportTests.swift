@@ -144,4 +144,66 @@ struct TokenSpendReportTests {
         #expect(call.path["id"] == input.taskID.contractString)
         #expect(call.body?["run_ceiling_reached"] == .bool(true))
     }
+
+    private func reviewHarness(_ driver: ScriptedDriver) throws -> (Harness, ReviewerFlowTests, RunnerLoop) {
+        let harness = try Harness()
+        let tests = ReviewerFlowTests()
+        let loop = tests.reviewer(harness, driver: driver)
+        harness.api.script { $0.reportCost = { _, _, _ in Fixture.done(.reportCost) } }
+        harness.next([NextItem(kind: .review)], then: loop)
+        return (harness, tests, loop)
+    }
+
+    @Test("a token review that fails after two step_finish lines reports that spend, then is given back")
+    func reviewFailedSpend() async throws {
+        let driver = ScriptedDriver { _, _ in .fail(.exited(1)) }
+        driver.payOnFailure(RunSpent(tokens: 4_280, spend: Decimal(string: "0.0092")!))
+        let (harness, tests, loop) = try reviewHarness(driver)
+
+        #expect(await runToEnd(loop) == 0)
+
+        let call = try #require(harness.calls(.reportCost).first)
+        #expect(call.path["id"] == tests.taskID.contractString)
+        #expect(call.body?["tokens"]?.intValue == 4_280)
+        #expect(call.body?["spend"] == .number(0.0092))
+        #expect(call.body?["run_ceiling_reached"] == nil)
+        #expect(!harness.calls(.releaseReview).isEmpty)
+        #expect(harness.calls(.giveVerdict).isEmpty)
+    }
+
+    @Test("a token review stopped at its ceiling reports with run_ceiling_reached, then is given back")
+    func reviewCeiling() async throws {
+        let driver = ScriptedDriver { _, _ in .fail(.spendCeilingReached(tokens: 3_000_000, spend: 6)) }
+        let (harness, tests, loop) = try reviewHarness(driver)
+
+        #expect(await runToEnd(loop) == 0)
+
+        let call = try #require(harness.calls(.reportCost).first)
+        #expect(call.path["id"] == tests.taskID.contractString)
+        #expect(call.body?["run_ceiling_reached"] == .bool(true))
+        #expect(call.body?["spend"] == .number(6))
+        #expect(call.body?["tokens"]?.intValue == 3_000_000)
+        #expect(!harness.calls(.releaseReview).isEmpty)
+    }
+
+    @Test("a refused report does not stop the review being given back")
+    func reviewReportRefused() async throws {
+        let driver = ScriptedDriver { _, _ in .fail(.spendCeilingReached(tokens: 1, spend: 1)) }
+        let (harness, _, loop) = try reviewHarness(driver)
+        harness.api.script { $0.reportCost = { _, _, _ in Fixture.refused(.forbidden, .reportCost) } }
+
+        #expect(await runToEnd(loop) == 0)
+        #expect(!harness.calls(.releaseReview).isEmpty)
+    }
+
+    @Test("a login's review that fails sends no report_cost")
+    func loginReviewReportsNothing() async throws {
+        let driver = ScriptedDriver { _, _ in .fail(.exited(1)) }
+        let (harness, _, loop) = try reviewHarness(driver)
+
+        #expect(await runToEnd(loop) == 0)
+
+        #expect(harness.calls(.reportCost).isEmpty)
+        #expect(!harness.calls(.releaseReview).isEmpty)
+    }
 }
