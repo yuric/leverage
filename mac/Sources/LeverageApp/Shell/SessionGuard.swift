@@ -56,6 +56,10 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.imaginariumCatalog() }
     }
 
+    func workspaceExport() async throws -> WorkspaceExport {
+        try await guarded { try await base.workspaceExport() }
+    }
+
     func board() async throws -> Board { try await guarded { try await base.board() } }
 
     func task(id: UUID) async throws -> TaskPage { try await guarded { try await base.task(id: id) } }

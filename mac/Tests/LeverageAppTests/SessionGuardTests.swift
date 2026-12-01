@@ -110,6 +110,24 @@ struct SessionGuardTests {
         #expect(fake.calls == [FakeCall(.getOwnerIdentity), FakeCall(.getOwnerIdentity)])
     }
 
+    @Test("an export read respects the session and workspace guards",
+          arguments: [TransportErrorCode.unauthenticated, .workspaceLocked])
+    func workspaceExport(code: TransportErrorCode) async {
+        let fake = FakeOwnerAPI()
+        let signedOut = Locked(0)
+        let locked = Locked(0)
+        let guardAPI = SessionGuard(
+            base: fake, onUnauthenticated: { signedOut.update { $0 += 1 } },
+            onWorkspaceLocked: { locked.update { $0 += 1 } })
+        let error = TransportError(code: code, message: "made up")
+        fake.script { $0.workspaceExport = { throw error } }
+
+        await #expect(throws: error) { _ = try await guardAPI.workspaceExport() }
+        #expect(signedOut.value == (code == .unauthenticated ? 1 : 0))
+        #expect(locked.value == (code == .workspaceLocked ? 1 : 0))
+        #expect(fake.calls == [FakeCall(.getWorkspaceExport)])
+    }
+
     @Test("a catalog read respects the session and workspace guards",
           arguments: [TransportErrorCode.unauthenticated, .workspaceLocked])
     func imaginariumCatalog(code: TransportErrorCode) async {
