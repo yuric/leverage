@@ -105,6 +105,9 @@ The run ends when the build is done or the owner stops it.
 
 ### In flight
 
+- The [hosted account rollout](../infra/accounts/README.md) uses an ARM64
+  web and mail worker image. Its IAM bootstrap, private database, mail delivery
+  and external verification have separate operational checks.
 - The database-backed Imaginarium gallery is on `codex/database-imaginarium-catalog`.
   It implements the catalog update to FR-026 through FR-029 and adds entry
   covers to the gallery and Try it sheet.
