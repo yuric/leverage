@@ -12,8 +12,8 @@ the desktop app that was called Cursor until a rename reported on 30 November
 The six are the live agent floor, delegation in a chat, suggested solutions in
 Needs you, Blocked and Warning tags, the command menu, and views with labels. Triage,
 cycles, project updates, a morning brief and teammates were declined for now.
-The choices made while writing the requirements are working assumptions under
-the main PRD's Open decisions and wait for the owner.
+The owner kept every choice made while writing the requirements, as the main
+PRD's Open decisions record.
 
 ## Why
 
