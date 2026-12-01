@@ -256,6 +256,33 @@ final class HostedSignInTests {
         await second.prepareToQuit()
     }
 
+    @Test("an offline workspace locks when reconnecting after the hosted account was disabled")
+    func disabledWhileOffline() async throws {
+        accountStore.token.value = "synthetic-account"
+        let (online, _) = model([.init(status: 200, json: #"{"user":\#(user)}"#), grantReply])
+        await online.launch()
+        try #require(online.phase == .ready)
+        await online.prepareToQuit()
+
+        let network = AsyncStream<Bool>.makeStream()
+        let (offline, runtime) = model([.failure(.notConnectedToInternet),
+            .init(status: 401, json: rejection)], networkChanges: { network.stream })
+        await offline.launch()
+        try #require(offline.phase == .ready && offline.offlineDeadline != nil)
+        network.continuation.yield(false)
+        network.continuation.yield(true)
+
+        #expect(await ShellFixtures.eventually { offline.phase == .signIn })
+        #expect(offline.screens == nil)
+        #expect(offline.signIn?.failure == .hostedRejected)
+        #expect(accountStore.token.value == nil)
+        #expect(accountRequests.map(\.method) == ["GET", "GET"])
+        #expect(await ShellFixtures.eventually { runtime.fakeHelper.stopCount.value >= 1 })
+        #expect(await ShellFixtures.eventually { owner.calls.contains { $0.operation == .signOutOwner } })
+        network.continuation.finish()
+        await offline.prepareToQuit()
+    }
+
     @Test("cold-launch rejection revokes the cached workspace bearer and retries a failed local sign-out on restart")
     func coldRevocation() async {
         accountStore.token.value = "synthetic-account"

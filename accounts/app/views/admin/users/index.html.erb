@@ -1,0 +1,85 @@
+<% content_for :title, "Users · Leverage Admin" %>
+
+<div class="users-heading">
+  <div>
+    <h1>Users</h1>
+    <p class="account-count tabular"><%= number_with_delimiter(@total_accounts) %> <%= "account".pluralize(@total_accounts) %> · <%= number_with_delimiter(@locked_count) %> locked</p>
+  </div>
+  <%= form_with url: admin_users_path, method: :get, class: "search-form" do |form| %>
+    <%= form.label :q, "Search name or email", class: "visually-hidden" %>
+    <div class="search-fields">
+      <%= form.search_field :q, value: @query, placeholder: "Search name or email", autocomplete: "off" %>
+      <%= form.submit "Search", class: "button-primary" %>
+    </div>
+  <% end %>
+</div>
+
+<% if @users.empty? %>
+  <div class="empty-state">
+    <% if @query.present? %>
+      <p role="status">No account matches ‘<%= @query %>’.</p>
+      <%= link_to "Clear search", admin_users_path %>
+    <% else %>
+      <p role="status">No accounts.</p>
+    <% end %>
+  </div>
+<% else %>
+  <table class="users-table" aria-label="Accounts" role="table">
+    <thead role="rowgroup">
+      <tr role="row">
+        <th scope="col" role="columnheader">Account</th>
+        <th scope="col" role="columnheader">Role</th>
+        <th scope="col" role="columnheader">Plan</th>
+        <th scope="col" role="columnheader">Last sign-in</th>
+        <th scope="col" role="columnheader">Sign-ins</th>
+        <th scope="col" role="columnheader">Actions</th>
+      </tr>
+    </thead>
+    <tbody role="rowgroup">
+      <% @users.each do |user| %>
+        <tr class="<%= "locked-row" if user.disabled_at? %>" role="row">
+          <td class="account-cell" role="cell">
+            <div class="account-identity">
+              <%= render "avatar", user: user %>
+              <div class="identity-text">
+                <span class="account-name"><%= user.display_name %></span>
+                <% unless user.display_name == user.email_address %>
+                  <span class="account-email"><%= user.email_address %></span>
+                <% end %>
+                <% if user.disabled_at? %><span class="locked-tag">Locked</span><% end %>
+              </div>
+            </div>
+          </td>
+          <td class="role-cell" role="cell">
+            <%= form_with url: admin_user_path(user), method: :patch, scope: :user, class: "row-form" do |form| %>
+              <%= hidden_field_tag :return_to, "list", id: nil %>
+              <%= form.label :role, "Role for #{user.display_name}", for: "role-#{user.id}", class: "visually-hidden" %>
+              <%= form.select :role, admin_role_options(user), { selected: user.role }, id: "role-#{user.id}", disabled: user.id == current_admin.id %>
+              <% unless user.id == current_admin.id %>
+                <%= form.button "Save", class: "button-plain", aria: { label: "Save role for #{user.display_name}" } %>
+              <% end %>
+            <% end %>
+          </td>
+          <td class="plan-cell" role="cell"><%= render "plan", user: user, row: true %></td>
+          <td class="last-sign-in tabular" role="cell"><%= admin_sign_in_time(user.last_sign_in_at) %></td>
+          <td class="sign-in-count tabular" role="cell"><%= number_with_delimiter(user.sign_in_count) %></td>
+          <td class="actions-cell" role="cell"><%= render "actions", user: user, profile: false %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+
+  <nav class="pagination tabular" aria-label="Users pagination">
+    <% if @page > 1 %>
+      <%= link_to "Previous", admin_users_path(q: @query.presence, page: @page - 1), class: "button", rel: "prev" %>
+    <% end %>
+    <span role="status"><%= admin_page_range(@page, @matched_count, @users.size) %></span>
+    <% if @page * Admin::UsersController::PAGE_SIZE < @matched_count %>
+      <%= link_to "Next", admin_users_path(q: @query.presence, page: @page + 1), class: "button", rel: "next" %>
+    <% end %>
+  </nav>
+
+  <% @users.each do |user| %>
+    <%= render "dialogs", user: user, return_to: "list" unless user.id == current_admin.id %>
+  <% end %>
+<% end %>

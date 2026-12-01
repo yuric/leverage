@@ -1389,7 +1389,7 @@ Each choice is recorded in the ADR named beside it.
 | Ruby and Rails | Ruby 4.0.10 (image `ruby:4.0.10-slim`), Rails 8.1.4.1; gem versions fixed in `api/Gemfile.lock` | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | PostgreSQL version | 17.12 (image `postgres:17.12-trixie`) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | API checks | Minitest, RuboCop (`rubocop-rails-omakase`); no security scanner (question 6 in [IMPLEMENTATION.md](IMPLEMENTATION.md#questions-for-the-owner)) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
-| Swift | Swift tools version 6.2, macOS 14 or later. Public Mac builds link Sparkle 2.9.5 for owner-initiated installation ([ADR 0026](adr/0026-owner-initiated-mac-updates.md)) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
+| Swift | Swift tools version 6.2, macOS 14 or later. Public Mac builds link Sparkle 2.9.5 for owner-initiated installation ([ADR 0027](adr/0027-owner-initiated-mac-updates.md)) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | Swift tests | Swift Testing | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | Continuous integration | GitHub Actions: `ubuntu-24.04` for the API, the import check and the `e2e` job (the whole loop, with the helper and the runner built for Linux), `macos-26` for Swift and the app bundle | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md), [ADR 0005](adr/0005-code-units-of-the-core-loop.md) |
 | Code units | `api`, and the Swift units `LeverageKit`, `LeverageRunner`, `LeverageHelper`, `LeverageAppServices`, `LeverageApp`, with their test units, under [Components](#allowed-dependency-directions); build subsets by `LEVERAGE_ONLY` | [ADR 0005](adr/0005-code-units-of-the-core-loop.md) |
@@ -1408,6 +1408,7 @@ Each choice is recorded in the ADR named beside it.
 | Provider API tokens | The platform's Security framework and the helper's local channel. The five provider services are catalog endpoints. | [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md) |
 | Usage readers | Bounded parsers in the helper. Login usage requires a recorded, exact tool version. | [ADR 0018](adr/0018-usage-readers-and-their-tested-versions.md) |
 | Finishing | A shared settlement path for action decisions and one scan for delayed leases | [ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md) |
+| Hosted profile images | Rails Active Storage stores attachments in PostgreSQL and objects in a private S3 bucket. | [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) |
 | Overturn after action completion | A durable event on the action | [ADR 0016](adr/0016-an-overturned-approval-that-changes-nothing-is-an-event.md) |
 
 ## Architecture decision records
@@ -1465,4 +1466,5 @@ Recorded so far:
 - [0022. Providers and harnesses](adr/0022-providers-and-harnesses.md)
 - [0023. The subscription service](adr/0023-the-subscription-service.md)
 - [0024. An API token carries out work through opencode](adr/0024-tokens-through-opencode.md)
-- [0026. Owner-initiated Mac updates](adr/0026-owner-initiated-mac-updates.md)
+- [0026. Store profile images on S3 with Active Storage](adr/0026-store-profile-images-on-s3-with-active-storage.md)
+- [0027. Owner-initiated Mac updates](adr/0027-owner-initiated-mac-updates.md)

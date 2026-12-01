@@ -72,7 +72,7 @@ The run ends when the build is done or the owner stops it.
 | **Next** | The first orchestrated run, planned in `docs/runs/first-orchestrated-run.md` (it lands in its own pull request), and Providers phase 1 (see [In flight](#in-flight)). The [subscription decisions](PRD.md#open-decisions) still have to be settled before the billing service is built. |
 
 The Update App change to FR-001 uses the existing release channel and adds
-[ADR 0026](adr/0026-owner-initiated-mac-updates.md). The owner selected
+[ADR 0027](adr/0027-owner-initiated-mac-updates.md). The owner selected
 in-place installation for signed releases and the download for source builds.
 
 ### Recent merges
@@ -143,9 +143,9 @@ in-place installation for signed releases and the download for source builds.
 - Admin page v1. The owner accepted it on 1 December 2026: the requirements
   are in [the PRD](PRD.md#admin-page) as FR-087 to FR-103, with the design,
   screen decisions and what ships first in
-  [docs/admin/PRD.md](admin/PRD.md). Codex builds it in its own pull
-  request from `main`; Claude reviews it and approves before it merges. No
-  code has changed yet. Hosted apps stay a proposal in
+  [docs/admin/PRD.md](admin/PRD.md). Codex is building it on `codex/admin-v1`
+  from `main` in [#105](https://github.com/yuric/leverage/pull/105).
+  Claude reviews and approves it before merge. Hosted apps stay a proposal in
   [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) until a Lambda spike and a
   second eng review.
 
@@ -181,8 +181,9 @@ in-place installation for signed releases and the download for source builds.
 The owner chose path 2a on 2026-12-01: an API token carries out work
 through a command-line harness that takes a key, opencode first, and
 delegated its decisions, which
-[ADR 0024](adr/0024-tokens-through-opencode.md) records. What merged, in
-order:
+[ADR 0024](adr/0024-tokens-through-opencode.md) records. The run's
+record, with what it met, is [runs/phase-2a-run.md](runs/phase-2a-run.md).
+What merged, in order:
 
 - The ADR. [#90](https://github.com/yuric/leverage/pull/90)
 - The token from the helper to the runner on standard input (FR-069).
@@ -206,7 +207,8 @@ order:
   made-up harness ([#99](https://github.com/yuric/leverage/pull/99)).
 - The switch-on: `scripts/e2e_tokens.sh` and the Claude API, OpenAI API,
   Gemini API and Grok API descriptors set to `runs_work: true` (FR-071,
-  ADR 0024 item 21). OpenRouter stays off (question 29).
+  ADR 0024 item 21). OpenRouter followed in its own pull request once the
+  owner answered question 29.
 
 Pull requests 95 to 99 were open when the switch-on was written; its
 description says which had merged when it was opened.
@@ -257,6 +259,7 @@ the PRD's milestone list. How the build is run locally is in
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
 | 7 | Analytics page | Not in this build | | See question 1 |
+| 8 | Directing agents | Not started | | The owner accepted six features on 2026-12-01 and kept every choice recorded under the PRD's Open decisions. Requirements FR-121 to FR-154; design and build order in [docs/directing/PRD.md](directing/PRD.md) |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
 `Not in this build`.
@@ -3275,6 +3278,27 @@ skeleton's pull request description, as rule AR-004 asks.
     API, the Gemini API and the Grok API, and leaves OpenRouter off.
     **Alternative.** Accept item 20 as the FR-075 decision and switch
     OpenRouter on in a pull request of its own.
+    **Answered 2026-12-01:** the owner chose the alternative. OpenRouter
+    counts as its own provider and carries out work through opencode.
+
+30. **Admin v1.** The owner specified that the web task retries a pending
+    Stripe Customer email on the next admin save, on Retry, or through
+    `accounts:sync_stripe_emails`. An automatic retry in the mail worker
+    would require giving that worker Stripe secrets. Should a future release
+    schedule a separate web task for these retries?
+    The deletion notice for an admin deletion reads “Your Leverage account
+    was deleted by the Leverage team.” The owner reviews that wording.
+    The browser check found that account forms sent a null Origin with
+    `Referrer-Policy: no-referrer` and Rails refused it. Every account page
+    now uses `same-origin` to preserve the Origin for CSRF checks.
+    For `last_admin`, the Mac currently shows “Leverage couldn’t confirm
+    the deletion. Check your connection and try again.” Should it show the
+    reason the account service gives instead?
+    The admin plan failure uses the States table’s typographic apostrophe.
+    The earlier billing runbook granted Subscriptions read access. The
+    existing plan and cancel calls update subscriptions, so the runbook
+    now names Subscriptions write access alongside Prices read access.
+    The operator verifies those restricted-key permissions before rollout.
 
 ## Waiting for the owner
 
@@ -3285,11 +3309,11 @@ run is also listed here until the owner has read it.
 | Item | What is waiting |
 | --- | --- |
 | Signed Mac update rehearsal | On a separate Mac, install a Developer ID release into Applications and update to a newer approved build of the same marketing version. Verify normal quit during download, extraction and the ready dialog. Check that Sparkle finishes cancellation before exit. Verify confirmed replacement and relaunch, helper shutdown and workspace migration. The disposable signing test verifies the two signatures and rejects altered bytes. |
-| [ADR 0026](adr/0026-owner-initiated-mac-updates.md) | Read the implementation of the owner-selected Mac update strategy, including release signing and source ordering. |
+| [ADR 0027](adr/0027-owner-initiated-mac-updates.md) | Read the implementation of the owner-selected Mac update strategy, including release signing and source ordering. |
+| [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105) and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | Claude reviews and approves the change. The owner reads the profile storage decision and the questions in item 30. |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102) and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and acknowledge the PR after review. |
 | [ADR 0024](adr/0024-tokens-through-opencode.md) | The owner chose path 2a on 2026-12-01 and delegated its decisions. Read the ADR: the per-credential harness, the token on standard input, the inline opencode configuration, the key that build commands can read, the per-run spend ceiling and its budget hold. Merging it as `Accepted` is the review |
-| A real opencode run on a real token | The maintainer's developer check: install opencode 2, add a Claude API, OpenAI API, Gemini API or Grok API token in the app with a small per-run ceiling, connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
-| OpenRouter tokens and the aggregator rule | Decide FR-075 (question 29): until then OpenRouter tokens carry out no work |
+| A real opencode run on a real token | The maintainer's developer check: install opencode 2, add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling, connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner can set it in Rules > Workspace settings. The setting is empty. Handoff stays not called done until the owner sets it. The six scripted cases used a verification bar of 900 seconds. |
 | Pull requests 3 to 7 | Merged on the owner's instruction before the run started; their AI-assistance boxes are unticked |
 | Pull requests 8, 9 and 10 | Merged in the delegated run after an adversarial review; their AI-assistance boxes are unticked. Pull request 9 lists the choices made for the owner in the PRD |

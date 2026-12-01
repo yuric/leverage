@@ -4,6 +4,8 @@ require "active_record/railtie"
 require "action_controller/railtie"
 require "action_view/railtie"
 require "action_mailer/railtie"
+require "active_job/railtie"
+require "active_storage/engine"
 require "rails/test_unit/railtie"
 
 Bundler.require(*Rails.groups)
@@ -11,11 +13,16 @@ Bundler.require(*Rails.groups)
 module LeverageAccounts
   class Application < Rails::Application
     config.load_defaults 8.1
-    config.filter_parameters += %i[password token grant email_address authorization]
+    config.active_storage.draw_routes = false
+    config.active_storage.variant_processor = :disabled
+    config.active_storage.track_variants = false
+    config.active_storage.analyzers = []
+    config.active_storage.previewers = []
+    config.filter_parameters += %i[password token grant email_address typed_email authorization confirmation image] + [/\Aq\z/]
     config.action_mailer.logger = nil
     config.action_mailer.raise_delivery_errors = true
     config.action_dispatch.default_headers.merge!(
-      "Referrer-Policy" => "no-referrer",
+      "Referrer-Policy" => "same-origin",
       "Content-Security-Policy" => "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
     )
     config.session_store :cookie_store, key: Rails.env.production? ? "__Host-leverage_browser" : "_leverage_browser",

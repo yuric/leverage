@@ -55,3 +55,6 @@ __pycache__/
 
 # The daily backup's dumps on a developer's own run (LEVERAGE_BACKUP_DIR)
 /backups/
+
+# Hosted account images stored on disk in development
+/accounts/storage/

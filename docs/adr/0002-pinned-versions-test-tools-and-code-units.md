@@ -1,6 +1,6 @@
 # 0002. Pinned versions, test tools and code units of the skeleton
 
-Status: Superseded by 0026
+Status: Superseded by 0027
 
 ## Context
 

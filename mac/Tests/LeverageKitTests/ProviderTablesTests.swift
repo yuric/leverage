@@ -28,8 +28,8 @@ struct ProviderTablesTests {
             #expect(harness?.keyHiddenFromCommands?.value == false, "\(provider)")
             // FR-071: each token provider was switched on in its own pull
             // request, once the stand-in end-to-end cases passed; OpenRouter
-            // waits for the owner's decision on an aggregator (FR-075).
-            #expect(tables.runsWork(provider) == (provider != .openrouter), "\(provider)")
+            // once the owner decided it counts as its own provider (FR-075).
+            #expect(tables.runsWork(provider), "\(provider)")
         }
     }
 
@@ -56,16 +56,14 @@ struct ProviderTablesTests {
             #expect(tables.runsWork(provider) == provider.descriptor.runsWork, "\(provider)")
             #expect(tables.singleLogin(provider) == provider.descriptor.singleLogin, "\(provider)")
         }
-        #expect(Provider.allCases.filter(tables.runsWork) == Provider.allCases.filter { $0 != .openrouter })
+        #expect(Provider.allCases.filter(tables.runsWork) == Provider.allCases)
         #expect(Provider.allCases.filter(tables.singleLogin) == [.gemini, .grok])
     }
 
     @Test("a provider can review when its harness can")
     func canReview() {
-        // opencode can review, so every token provider that runs work can
-        // (FR-071); OpenRouter does not run work yet (FR-075).
-        #expect(Provider.allCases.filter(tables.canReview)
-            == [.claude, .codex, .grok] + tokens.filter { $0 != .openrouter })
+        // opencode can review, so every token provider can (FR-071, FR-075).
+        #expect(Provider.allCases.filter(tables.canReview) == [.claude, .codex, .grok] + tokens)
     }
 
     @Test("only Antigravity has no sign-in command")

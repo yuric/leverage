@@ -224,11 +224,14 @@ struct CredentialsModelTests {
     func changeCeilingOnlyForWorkingTokens() async {
         let owner = owner([
             Fixtures.credential(Fixtures.loginID, name: "Personal"),
-            // OpenRouter does not run work until the owner decides FR-075.
             Fixtures.token(Fixtures.geminiLoginID, name: "Work", provider: .openrouter, model: "x-ai/grok-4.7",
                            position: 2),
         ])
-        let model = makeModel(owner)
+        // Every token provider carries out work now, so the tables are the
+        // ones from before the switch-on: no token provider does (FR-071).
+        let model = CredentialsModel(
+            api: owner, noteRead: { _ in }, now: { now }, timing: .quick, calendar: Fixtures.utc,
+            locale: Fixtures.usEnglish, helper: FakeAppRuntime().helper, tables: .tokensOff)
         await model.load()
         #expect(await model.setCeiling(Fixtures.loginID, to: "3") != nil)
         #expect(await model.setCeiling(Fixtures.geminiLoginID, to: "3") != nil)

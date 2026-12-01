@@ -327,8 +327,9 @@ All 29 tasks were done between 2026-11-30 and 2026-12-01: PR #56 merged, the
 stale branches deleted, and 28 pull requests merged, every one from PR #60 to
 PR #88 except PR #69, which was not from this run. What remains is the
 owner's: ADR 0023 and its addendum, the Stripe sandbox, the Privacy and Terms
-placeholders and legal review, the open questions listed in the pull requests,
-and the choice of path 2a or 2b for Providers phase 2.
+placeholders and legal review, and the open questions listed in the pull
+requests. The owner chose path 2a for Providers phase 2 on 2026-12-01; that
+run is recorded in [phase-2a-run.md](phase-2a-run.md).
 
 ## Manual steps
 

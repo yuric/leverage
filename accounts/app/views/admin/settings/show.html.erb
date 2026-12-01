@@ -1,0 +1,9 @@
+<% content_for :title, "Settings · Leverage Admin" %>
+<h1>Settings</h1>
+<%= form_with url: admin_settings_path, method: :patch, class: "admin-panel settings-form" do |form| %>
+  <%= form.label :live_apps_per_account, "Live apps per account" %>
+  <%= form.number_field :live_apps_per_account, value: @limit, min: 1, step: 1, required: true,
+    aria: admin_field_validity(:live_apps_per_account) %>
+  <%= admin_field_error(:live_apps_per_account) %>
+  <div class="form-actions"><%= form.submit "Save", class: "button-primary" %></div>
+<% end %>
