@@ -1418,3 +1418,4 @@ Recorded so far:
 - [0021. Host the account service on AWS](adr/0021-host-the-account-service-on-aws.md)
 - [0022. Providers and harnesses](adr/0022-providers-and-harnesses.md)
 - [0023. The subscription service](adr/0023-the-subscription-service.md)
+- [0024. An API token carries out work through opencode](adr/0024-tokens-through-opencode.md)
