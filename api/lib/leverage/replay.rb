@@ -13,7 +13,8 @@ module Leverage
   #   criteria      state       reviews  verdict       actions  state
   #   comments      retained ids, task, author, and creation time
   #   seats         automatic restart count
-  #   inbox_items   affected seat and state of each exhausted restart item
+  #   inbox_items   state and subject of restart, claim eligibility and reclaim
+  #                 wait items, and the former builder and wait at opening
   #   holds         the open set with reasons
   #   rule_checks   result, and override (who and when)
   #   rules         enabled and current version
@@ -88,6 +89,7 @@ module Leverage
     INTERNAL = %w[provisional provisional_failed claim_settled_at].freeze
     # A provisional claim becomes the claim, or ends with the holder.
     ENDS_PROVISIONAL = %w[task.claimed task.released task.cancelled].freeze
+    CLAIM_ITEMS = [ ClaimRefusals::ITEM, ReviewerEligibility::ITEM ].freeze
     BATCH = 1_000
 
     module_function
@@ -150,7 +152,9 @@ module Leverage
         comments: rows(scope.call(Comment), %w[task_id author_kind author_seat_id created_at]),
         actions: rows(scope.call(Action), %w[state]),
         seats: rows(scope.call(Seat).where("run_restart_attempts > 0"), %w[run_restart_attempts]),
-        inbox_items: rows(scope.call(InboxItem).where(kind: SeatRestarts::ITEM), %w[about_kind about_id state]),
+        inbox_items: rows(scope.call(InboxItem).where(kind: SeatRestarts::ITEM), %w[about_kind about_id state])
+          .merge(rows(scope.call(InboxItem).where(kind: ReclaimWait::ITEM), %w[about_kind about_id state facts]))
+          .merge(rows(scope.call(InboxItem).where(kind: CLAIM_ITEMS), %w[kind about_kind about_id state])),
         holds: rows(scope.call(Hold).where(closed_at: nil), %w[reason]),
         rule_checks: rows(scope.call(RuleCheck), %w[result overridden_by_user_id overridden_at]),
         rules: rows(scope.call(Rule), %w[enabled current_version]),
@@ -199,6 +203,19 @@ module Leverage
         projection[:inbox_items][payload.fetch("inbox_item_id")] = {
           "about_kind" => "seat", "about_id" => event.subject_id, "state" => "open"
         }
+      when "inbox.opened"
+        if payload["kind"] == ReclaimWait::ITEM
+          expiry = Event.find_by(id: event.cause_id, workspace_id: event.workspace_id, task_id: event.task_id,
+            type: "task.lease_expired")
+          facts = ReclaimWait.facts_for(expiry, at: event.at) if expiry
+          projection[:inbox_items][event.subject_id] = {
+            "about_kind" => "task", "about_id" => event.task_id, "state" => "open", "facts" => facts
+          }
+        elsif CLAIM_ITEMS.include?(payload["kind"])
+          projection[:inbox_items][event.subject_id] = {
+            "kind" => payload["kind"], "about_kind" => "task", "about_id" => event.task_id, "state" => "open"
+          }
+        end
       when "inbox.resolved"
         item = projection[:inbox_items][event.subject_id]
         item["state"] = "resolved" if item

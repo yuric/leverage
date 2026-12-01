@@ -349,9 +349,9 @@ def doctored_contract_cases(contract):
          ["hooks", "`task.before_ready`", "Checkers", "`model`"])
 
     def policy_gate(c):
-        entry(c["hooks.json"]["hooks"], "hook", "review.assign")["failed_gate"] = "refuse"
+        entry(c["hooks.json"]["hooks"], "hook", "task.reclaim_wait")["failed_gate"] = "refuse"
     case("a policy hook given a failed-gate effect", policy_gate,
-         ["hooks", "`review.assign`", "policy", "failed_gate"])
+         ["hooks", "`task.reclaim_wait`", "policy", "failed_gate"])
 
     def gate_effect_lost(c):
         entry(c["hooks.json"]["hooks"], "hook", "task.before_submit")["failed_gate"] = None
@@ -417,6 +417,12 @@ def doctored_contract_cases(contract):
         item["choices"] = [ch for ch in item["choices"] if ch["choice"] != "open_agents"]
     case("a Needs you navigation choice dropped from the structured list", navigation_dropped,
          ["Needs you", "Agent stopped repeatedly", "navigation", "`open_agents`"])
+
+    def open_task_dropped(c):
+        item = entry(c["needs_you.json"]["items"], "item", "reclaimed_task_waiting")
+        item["choices"] = [ch for ch in item["choices"] if ch["choice"] != "open_task"]
+    case("the reclaimed task navigation choice dropped from the structured list", open_task_dropped,
+         ["Needs you", "A task that was taken back is still waiting", "navigation", "`open_task`"])
 
     def next_kinds(c):
         kinds = c["registry.json"]["next_kinds"]

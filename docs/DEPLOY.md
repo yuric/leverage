@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | One environment on the owner's Mac. The app starts the server's containers, with all seven shipped rules active. Credentials can add, check and manage API tokens. |
+| **Status** | One environment on the owner's Mac. The app starts the server's containers, with nine of the eleven shipped rules on by default. Credentials can add, check and manage API tokens. |
 | **Last updated** | 2026-11-25 |
 
 This document says how to run and operate Leverage: how to stand it up from
@@ -217,7 +217,7 @@ terms yourself before relying on that reading
    answers a test prompt.
 4. In Agents, choose Connect. Choose "Native: run on my login" and pick
    a login. General is selected by default. For a first task with the
-   seven shipped rules on, connect two General agents on different
+   shipped defaults, connect two General agents on different
    providers that support review. You can also connect a Builder and a
    Reviewer on different providers, and an Orchestrator that can share
    either login. A seat the app runs starts at once. Rules, at the foot
@@ -492,8 +492,8 @@ again; the API's own role, `leverage_api`, gets its new password from
 an owner's installation.
 
 Each time the server starts, after the database is prepared,
-`bin/rails leverage:install_shipped_rules` writes the seven shipped rules
-of any workspace that has none. On upgrade it also moves an unchanged
+`bin/rails leverage:install_shipped_rules` writes the missing shipped rules
+in each workspace. On upgrade it also moves an unchanged
 "Every task needs specific details" rule from its previous shipped default
 to the new default. The upgrade preserves the rule's switch setting and
 any owner edits. See [Shipped rules](PRD.md#shipped-rules). The command
@@ -753,7 +753,7 @@ sets:
 | `LEVERAGE_ONLY` | `mac/Package.swift` | Builds one lane of the package: `kit`, `runner`, `helper`, `services`, `app`, `mcp` or `e2e`. |
 | `LEVERAGE_TEST_PATIENCE` | Mac tests | A multiplier, at least 1 (default 1), for the tests' waits and the ceilings handed to the code under test; CI sets 4 on its slow macOS runner. |
 | `LEVERAGE_NOTIFICATIONS` | app | `off` keeps the app from asking for or posting a notification; `scripts/smoke_app.sh` sets it. A notification is posted only by the app opened as `Leverage.app`. |
-| `LEVERAGE_E2E`, `LEVERAGE_E2E_DIR` | end-to-end tests | Switch the end-to-end tests on (`1` for the core loop's, `handoff` for the six interrupted runs, `rule_checks` for the eight rule-check runs, `questions_approvals` for the eight questions-and-approvals runs, `credentials` for the three Credentials cases), and the folder each test keeps its files in; `scripts/e2e_core_loop.sh`, `scripts/e2e_handoff.sh`, `scripts/e2e_rule_checks.sh`, `scripts/e2e_questions_approvals.sh` and `scripts/e2e_credentials.sh` set both. |
+| `LEVERAGE_E2E`, `LEVERAGE_E2E_DIR` | end-to-end tests | Switch the end-to-end tests on (`1` for the core loop's, `handoff` for the six interrupted runs, `rule_checks` for the nine rule-check runs, `questions_approvals` for the eight questions-and-approvals runs, `credentials` for the three Credentials cases), and the folder each test keeps its files in; `scripts/e2e_core_loop.sh`, `scripts/e2e_handoff.sh`, `scripts/e2e_rule_checks.sh`, `scripts/e2e_questions_approvals.sh` and `scripts/e2e_credentials.sh` set both. |
 | `LEVERAGE_EVAL`, `LEVERAGE_EVAL_REAL` | `LeverageRunner eval`, `scripts/eval_rule.sh` | The eval suite's name, without which neither runs, and `1` for a run on the real tools, which only the maintainer sets, by hand ([Eval suites and real checks](#eval-suites-and-real-checks)). |
 
 The helper's and a seat's tokens, and the run's inputs (among them
@@ -835,13 +835,14 @@ recovery time against a working bar of 900 seconds
 (not the owner's ceiling, which is not set), scans for secrets and the
 reply files' text, and runs the restore drill on the last interruption
 case's log.
-`scripts/e2e_rule_checks.sh` runs eight tests, each in a compose project of
-its own with the shipped rules on and stand-in tools answering the checks.
+`scripts/e2e_rule_checks.sh` runs nine tests, each in a compose project of
+its own with the shipped defaults and stand-in tools answering the checks.
 It covers a task from the form to Done with dedicated roles, a vague task
 sent back for details, a custom rule that blocks a submit, a fourth try
 that waits for the owner to let it through, the orchestrator stopped and
 started again, the provider rule, a drafted contract, and a task from the
-form to Done with two General agents. Each test checks the log, prints
+form to Done with two General agents, plus two builders giving a task
+back until the owner edits it. Each test checks the log, prints
 each rule's timing, and scans events and logs for secrets, markers and
 the test's task text.
 `scripts/e2e_questions_approvals.sh` exercises questions, outward actions,
@@ -857,7 +858,7 @@ log, dumps it, removes the volume and restores into the new cluster.
 `scripts/smoke_app.sh` opens the built app with a support folder and a
 compose project of its own (`leverage-smoke-<pid>`), notifications off and tokens in memory,
 waits for the server's health and the first dump, checks that sign-up
-wrote the seven shipped rules and that a second start of the server wrote
+wrote the eleven shipped rules and that a second start of the server wrote
 none again, and removes both.
 
 A developer check with a provider's real tool, never in CI, proves the

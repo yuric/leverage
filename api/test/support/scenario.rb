@@ -409,12 +409,14 @@ class Scenario
                   instruction: "Made-up instruction: pass work that says what it changed.", checker_role: "orchestrator",
                   on_fail: "block", route: "builder", queue_timeout_seconds: nil, run_timeout_seconds: nil }.freeze
 
-  # The seven shipped rules (Rules::Shipped), each at version 1 with
+  # The shipped rules (Rules::Shipped), each at version 1 with
   # rule.created by the owner, as create_owner writes them (L434). off:
-  # the keys created switched off. Returns the Rules, in shipped order.
+  # the keys switched off in addition to the defaults. Returns the Rules,
+  # in shipped order.
   def with_shipped_rules(off: [])
     Leverage::Rules::Shipped.all.map do |record|
-      rule(key: record.key, origin: "shipped", enabled: !off.include?(record.key), **record.version_fields.except(:key, :origin))
+      rule(key: record.key, origin: "shipped", enabled: record.enabled && !off.include?(record.key),
+        **record.version_fields.except(:key, :origin))
     end
   end
 

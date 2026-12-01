@@ -17,7 +17,7 @@ workspace lock defers due restarts. Work completed in the current run or
 the owner’s Start can reset the budget.
 The roster shows current connection and restart status. See
 [Restarting agents](docs/PRD.md#restarting-agents). The database is backed
-up daily, with a tested restore. All seven shipped rules act. A new
+up daily, with a tested restore. Eleven shipped rules act, nine on by default. A new
 installation opens the setup assistant, and the setup checklist with its
 spotlight takes over when the assistant is left
 ([docs/onboarding/PRD.md](docs/onboarding/PRD.md));
@@ -83,7 +83,7 @@ research, and the following code and checks.
   `bin/rails leverage:recovery_times` prints each interrupted run's
   recovery time, `bin/rails leverage:rule_timing` each rule's runs and
   times, and `bin/rails leverage:install_shipped_rules` (run before the
-  server starts) installs the shipped rules in workspaces with no rules
+  server starts) installs missing shipped rules in every workspace
   and updates rules that still match an earlier shipped default, and
   `bin/rails leverage:install_imaginarium_project` (run after it) creates
   the Imaginarium project of every workspace that has none;
@@ -132,8 +132,8 @@ research, and the following code and checks.
   creation and Deliver cases), `e2e_handoff.sh`
   (six runs interrupted by a limit or a sign-out and one restart case,
   with stand-in tools),
-  `e2e_rule_checks.sh` (eight runs with the rules on, including two General
-  agents taking a task from the form to Done),
+  `e2e_rule_checks.sh` (nine runs, including two General agents taking a
+  task from the form to Done and two builders giving a task back),
   `e2e_questions_approvals.sh` (eight stand-in cases, with MCP),
   `e2e_credentials.sh` (three stand-in cases with replay and secret scans),
   `capture_reader_reply.py` (a maintainer-only developer check),
@@ -416,7 +416,7 @@ else):
 ```bash
 scripts/e2e_core_loop.sh                             # the whole loop, including a prompt-connected agent
 scripts/e2e_handoff.sh                               # six interrupted runs and a restart case, one compose project each
-scripts/e2e_rule_checks.sh                           # eight runs with the rules on, one compose project each
+scripts/e2e_rule_checks.sh                           # nine runs, one compose project each
 scripts/e2e_questions_approvals.sh                   # eight runs with stand-ins, including MCP
 scripts/e2e_credentials.sh                          # three stand-in Credentials cases
 scripts/restore_drill.sh                             # back up, empty the cluster, restore, replay

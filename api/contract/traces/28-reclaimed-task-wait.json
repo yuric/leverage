@@ -1,0 +1,222 @@
+{
+  "name": "28-reclaimed-task-wait",
+  "description": "A builder loses a task when its lease expires. The sweep opens one Needs you item after the uninterrupted wait. The same builder claims it again and the item closes.",
+  "covers": [
+    "FR-057: a reclaimed task that stays in Ready opens one Needs you item at the threshold",
+    "PRD tests 1 and 8 (replay and the golden trace)"
+  ],
+  "setup": {
+    "settings": {"lease_length_seconds": 600},
+    "users": [
+      {"id": "$user:owner"}
+    ],
+    "helpers": [
+      {"id": "$helper:mac", "name": "Owner's Mac"}
+    ],
+    "credentials": [
+      {"id": "$credential:claude_login", "kind": "login", "provider": "claude", "name": "Claude", "state": "active", "limited_until": null, "position": 1, "model": null, "effort": null, "strength_rank": null}
+    ],
+    "seats": [
+      {"id": "$seat:builder", "name": "Builder", "provider": "claude", "model": "claude-model-1", "effort": "high", "role": "builder", "strength_rank": 1, "credential_id": "$credential:claude_login", "enabled": true, "paused": false, "last_polled_at": null}
+    ],
+    "projects": [],
+    "rules": [
+      {"id": "$rule:acceptance_criteria", "key": "acceptance_criteria", "origin": "shipped", "current_version": 1, "current_version_id": "$rule_version:acceptance_criteria_1", "enabled": false},
+      {"id": "$rule:specific_details", "key": "specific_details", "origin": "shipped", "current_version": 1, "current_version_id": "$rule_version:specific_details_1", "enabled": false},
+      {"id": "$rule:ask_orchestrator_first", "key": "ask_orchestrator_first", "origin": "shipped", "current_version": 1, "current_version_id": "$rule_version:ask_orchestrator_first_1", "enabled": false},
+      {"id": "$rule:different_provider_review", "key": "different_provider_review", "origin": "shipped", "current_version": 1, "current_version_id": "$rule_version:different_provider_review_1", "enabled": false},
+      {"id": "$rule:escalate_after_failed_reviews", "key": "escalate_after_failed_reviews", "origin": "shipped", "current_version": 1, "current_version_id": "$rule_version:escalate_after_failed_reviews_1", "enabled": false},
+      {"id": "$rule:project_budget_pause", "key": "project_budget_pause", "origin": "shipped", "current_version": 1, "current_version_id": "$rule_version:project_budget_pause_1", "enabled": false},
+      {"id": "$rule:orchestrator_approves_actions", "key": "orchestrator_approves_actions", "origin": "shipped", "current_version": 1, "current_version_id": "$rule_version:orchestrator_approves_actions_1", "enabled": false},
+      {"id": "$rule:give_back_exclusion", "key": "give_back_exclusion", "origin": "shipped", "current_version": 1, "current_version_id": "$rule_version:give_back_exclusion_1", "enabled": false},
+      {"id": "$rule:comment_renews_claim", "key": "comment_renews_claim", "origin": "shipped", "current_version": 1, "current_version_id": "$rule_version:comment_renews_claim_1", "enabled": false},
+      {"id": "$rule:reclaim_wait", "key": "reclaim_wait", "origin": "shipped", "current_version": 1, "current_version_id": "$rule_version:reclaim_wait_1", "enabled": true},
+      {"id": "$rule:claim_lease_length", "key": "claim_lease_length", "origin": "shipped", "current_version": 1, "current_version_id": "$rule_version:claim_lease_length_1", "enabled": false}
+    ]
+  },
+  "commands": [
+    {
+      "at": "@t:0",
+      "caller": "$user:owner",
+      "command": "add_task",
+      "operation_id": "add_task",
+      "key": "$key:t1_add",
+      "path_params": {},
+      "body": {"title": "Update the pricing page", "details": "The page shows this year's prices.", "priority": "normal", "work_reference": "~/work/pricing-page", "state": "backlog"},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:1", "type": "task.created", "schema_version": 3, "at": "@t:0", "effective_at": "@t:0", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_add", "payload": {"state": "backlog", "added_action_ids": [], "imaginarium_entry": null, "added_criterion_ids": []}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "wait_contract", "step_class": "waiting", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:1"}
+        ],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:10",
+      "caller": "$user:owner",
+      "command": "complete_contract",
+      "operation_id": "complete_contract",
+      "key": "$key:t1_complete",
+      "path_params": {"id": "$task:1"},
+      "body": {"title": "Update the pricing page", "details": "The page shows this year's prices.\n\nUse the figures in the price list.", "criteria": [{"text": "The copy names this year's prices.", "kind": "build"}, {"text": "An independent reviewer agrees.", "kind": "review"}], "actions": [], "minimum_strength_rank": null, "budget_cap": null, "work_reference": "~/work/pricing-page"},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:2", "type": "task.contract_changed", "schema_version": 1, "at": "@t:10", "effective_at": "@t:10", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_complete", "payload": {"contract_version": 1, "minimum_strength_rank": null, "added_criterion_ids": ["$criterion:t1_copy", "$criterion:t1_review"], "reset_criterion_ids": [], "removed_criterion_ids": [], "added_action_ids": [], "removed_action_ids": []}},
+          {"ref": "@event:3", "type": "task.ready", "schema_version": 1, "at": "@t:10", "effective_at": "@t:10", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_complete", "payload": {"wait_cause": null}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "wait_ready", "step_class": "waiting", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:3"}
+        ],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "wait_contract", "closing_event_id": "@event:3"}
+        ]
+      }
+    },
+    {
+      "at": "@t:20",
+      "caller": "$seat:builder",
+      "command": "claim",
+      "operation_id": "claim_next_task",
+      "key": "$key:t1_claim_20",
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:4", "type": "task.claimed", "schema_version": 1, "at": "@t:20", "effective_at": "@t:20", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_claim_20", "payload": {"seat_id": "$seat:builder", "credential_id": "$credential:claude_login", "model": "claude-model-1"}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "briefing", "step_class": "working", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": "$seat:builder", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:4"}
+        ],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "wait_ready", "closing_event_id": "@event:4"}
+        ],
+        "result_fields": {"credential_id": "$credential:claude_login", "model": "claude-model-1"}
+      }
+    },
+    {
+      "at": "@t:621",
+      "caller": "app",
+      "command": "builder_lease_expiry",
+      "operation_id": null,
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:5", "type": "task.lease_expired", "schema_version": 1, "at": "@t:621", "effective_at": "@t:620", "actor_kind": "app", "actor_id": null, "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": null, "payload": {"wait_cause": null}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "wait_ready", "step_class": "waiting", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:5"}
+        ],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "briefing", "closing_event_id": "@event:5"}
+        ]
+      }
+    },
+    {
+      "at": "@t:2419",
+      "caller": "app",
+      "command": "reclaim_wait",
+      "operation_id": null,
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:2420",
+      "caller": "app",
+      "command": "reclaim_wait",
+      "operation_id": null,
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:6", "type": "check.finished", "schema_version": 1, "at": "@t:2420", "effective_at": "@t:2420", "actor_kind": "app", "actor_id": null, "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "rule_check", "subject_id": "$rule_check:reclaimed", "cause_id": null, "command_id": null, "payload": {"hook": "task.reclaim_wait", "rule_id": "$rule:reclaim_wait", "rule_version_id": "$rule_version:reclaim_wait_1", "result": "applied", "effect": "reclaimed_task_waiting", "wait_cause": null, "subject_kind": "event", "subject_id": "@event:5", "input_hash": "cb3e8e41fe5236dd5cf42faa73aa965800760d09c1693345dc2ebf8f727b92a4"}},
+          {"ref": "@event:7", "type": "inbox.opened", "schema_version": 1, "at": "@t:2420", "effective_at": "@t:2420", "actor_kind": "app", "actor_id": null, "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:reclaimed", "cause_id": "@event:5", "command_id": null, "payload": {"kind": "reclaimed_task_waiting"}}
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:2421",
+      "caller": "app",
+      "command": "reclaim_wait",
+      "operation_id": null,
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:2430",
+      "caller": "$seat:builder",
+      "command": "claim",
+      "operation_id": "claim_next_task",
+      "key": "$key:t1_claim_2430",
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:8", "type": "task.claimed", "schema_version": 1, "at": "@t:2430", "effective_at": "@t:2430", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_claim_2430", "payload": {"seat_id": "$seat:builder", "credential_id": "$credential:claude_login", "model": "claude-model-1"}},
+          {"ref": "@event:9", "type": "inbox.resolved", "schema_version": 1, "at": "@t:2430", "effective_at": "@t:2430", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:reclaimed", "cause_id": "@event:8", "command_id": "$key:t1_claim_2430", "payload": {"choice": null}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "briefing", "step_class": "working", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": "$seat:builder", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:8"}
+        ],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "wait_ready", "closing_event_id": "@event:8"}
+        ],
+        "result_fields": {"credential_id": "$credential:claude_login", "model": "claude-model-1"}
+      }
+    },
+    {
+      "at": "@t:2440",
+      "caller": "$user:owner",
+      "command": "cancel",
+      "operation_id": "cancel_task",
+      "key": "$key:t1_cancel",
+      "path_params": {"id": "$task:1"},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:10", "type": "task.cancelled", "schema_version": 1, "at": "@t:2440", "effective_at": "@t:2440", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_cancel", "payload": {}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "briefing", "closing_event_id": "@event:10"}
+        ]
+      }
+    }
+  ]
+}

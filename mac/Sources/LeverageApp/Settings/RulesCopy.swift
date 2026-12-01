@@ -27,6 +27,7 @@ enum RulesCopy: OwnerFacingCopy {
     case addTitle, changeTitle, nameLabel, namePlaceholder, instructionLabel, instructionPlaceholder
     case momentLabel, scopeLabel, onFailLabel, numbersLabel
     case parameterMinimumCount, parameterThreshold
+    case parameterWaitMinutes, parameterAppMinutes, parameterSelfConnectedMinutes
     case save, add, cancel, saving, revertToDefault, removeRule, removeAsk, removeKeep
 
     var text: String {
@@ -85,6 +86,9 @@ enum RulesCopy: OwnerFacingCopy {
         case .numbersLabel: "Numbers"
         case .parameterMinimumCount: "Fewest acceptance criteria"
         case .parameterThreshold: "Failed reviews before a stronger model"
+        case .parameterWaitMinutes: "Minutes before notifying you"
+        case .parameterAppMinutes: "Minutes for agents Leverage runs"
+        case .parameterSelfConnectedMinutes: "Minutes for agents that connect on their own"
         case .save: "Save"
         case .add: "Add rule"
         case .cancel: "Cancel"
@@ -101,6 +105,9 @@ enum RulesCopy: OwnerFacingCopy {
         switch key {
         case "minimum_count": Self.parameterMinimumCount.text
         case "threshold": Self.parameterThreshold.text
+        case "minutes": Self.parameterWaitMinutes.text
+        case "app_minutes": Self.parameterAppMinutes.text
+        case "self_connected_minutes": Self.parameterSelfConnectedMinutes.text
         default: key.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }

@@ -120,7 +120,7 @@ struct NeedsYouButton: Identifiable, Equatable, Sendable {
     enum Action: Hashable, Sendable {
         case signInAgain, allowAnotherTry, changeTask, cancelTask, completeContract, draftContract
         case letThroughOnce, runAgain, turnRuleOff, connectAgent
-        case startAgent, openAgents
+        case startAgent, openAgents, openTask
         case keepAssumption, answerDifferently, approve, stop, returnForRework, offerAgain
         case markDone(UUID), waive(UUID)
         case grantAccess, raiseCap, changeBudget, resumeProject
@@ -140,13 +140,15 @@ enum NeedsYouWords {
         case .refusedForEveryAgent, .checkPastRerunLimit, .checkCouldNotRun, .noReviewerEligible,
             .orchestratorOffline: true
         case .questionPassedOn, .approval, .stoppedAction, .unconfirmedAction, .accessRequest,
-            .taskBudgetReached, .projectBudgetReached, .agentTaskIncomplete, .agentTasksAtLimit, .agentRestartFailed: true
+            .taskBudgetReached, .projectBudgetReached, .agentTaskIncomplete, .agentTasksAtLimit, .agentRestartFailed,
+            .reclaimedTaskWaiting: true
         }
     }
 
     static func needsTaskPage(_ kind: NeedsYouItem) -> Bool {
         switch kind {
-        case .questionPassedOn, .approval, .stoppedAction, .unconfirmedAction, .accessRequest, .taskBudgetReached:
+        case .questionPassedOn, .approval, .stoppedAction, .unconfirmedAction, .accessRequest, .taskBudgetReached,
+            .reclaimedTaskWaiting:
             true
         default: false
         }
@@ -197,6 +199,7 @@ enum NeedsYouWords {
         case .agentRestartFailed:
             let name = agentName(item.aboutID, page: nil, names: names)
             return NeedsYouCopy.agentRestartFailedHeading.filled(["agent": name])
+        case .reclaimedTaskWaiting: return NeedsYouCopy.reclaimedTaskWaitingHeading.text
         case .questionPassedOn:
             let page = names.page(for: item)
             let agent = agentName(question(in: item, page: page)?.askingSeatID, page: page, names: names)
@@ -242,6 +245,13 @@ enum NeedsYouWords {
         case .agentTaskIncomplete: return NeedsYouCopy.agentTaskIncompleteBody.filled(["task": task])
         case .agentTasksAtLimit: return NeedsYouCopy.agentTasksAtLimitBody.text
         case .agentRestartFailed: return NeedsYouCopy.agentRestartFailedBody.text
+        case .reclaimedTaskWaiting:
+            let seat = item.facts["seat_id"]?.stringValue.flatMap(UUID.init(uuidString:))
+            let agent = agentName(seat, page: names.page(for: item), names: names)
+            let body = NeedsYouCopy.reclaimedTaskWaitingBody.filled(["task": task, "agent": agent])
+            guard let minutes = item.facts["waited_minutes"]?.numberValue, minutes.isFinite, minutes >= 0 else { return body }
+            let time = Duration.seconds(minutes * 60).formatted(.units(allowed: [.minutes], width: .wide))
+            return body + " " + NeedsYouCopy.reclaimedTaskWaitingDuration.filled(["time": time])
         case .refusedForEveryAgent: return NeedsYouCopy.refusedBody.filled(["task": task])
         case .checkPastRerunLimit: return NeedsYouCopy.rerunBody.filled(["task": task])
         case .checkCouldNotRun: return NeedsYouCopy.couldNotRunBody.filled(["task": task])
@@ -336,6 +346,10 @@ enum NeedsYouWords {
         let action = action(in: item, page: page)
         return item.choices.flatMap { choice -> [NeedsYouButton] in
             switch (item.kind, choice) {
+            case (.reclaimedTaskWaiting, .openTask) where taskID(of: item) != nil:
+                return [button(.openTask, .openTask)]
+            case (.reclaimedTaskWaiting, .openAgents):
+                return [button(.openAgents, .openAgents)]
             case (.questionPassedOn, .answer):
                 guard let question = question(in: item, page: page) else { return [] }
                 let different = button(.answerDifferently, .answerDifferently)
@@ -503,6 +517,7 @@ enum NeedsYouWords {
         case .agentTasksAtLimit: NeedsYouCopy.agentTasksAtLimitHeading.text
         case .agentRestartFailed:
             NeedsYouCopy.agentRestartFailedHeading.filled(["agent": NeedsYouCopy.anAgent.text])
+        case .reclaimedTaskWaiting: NeedsYouCopy.reclaimedTaskWaitingHeading.text
         case .questionPassedOn: NeedsYouCopy.kindQuestion.text
         case .approval: NeedsYouCopy.kindApproval.text
         case .stoppedAction: NeedsYouCopy.kindStopped.text

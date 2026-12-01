@@ -297,6 +297,25 @@ struct RuleEditorModelTests {
         #expect(threshold.parameters.map(\.text) == ["2"])
     }
 
+    @Test("claim rules label the minutes for each use and save them as numbers")
+    func claimRuleParameters() async throws {
+        let waitModel = makeRig(.change(try shipped("reclaim_wait"))).model
+        #expect(waitModel.parameters.map(\.label) == ["Minutes before notifying you"])
+        #expect(waitModel.parameters.map(\.text) == ["30"])
+
+        let rig = makeRig(.change(try shipped("claim_lease_length")))
+        #expect(rig.model.parameters.map(\.label) == [
+            "Minutes for agents Leverage runs", "Minutes for agents that connect on their own",
+        ])
+        #expect(rig.model.parameters.map(\.text) == ["15", "40"])
+        try #require(rig.model.parameters.count == 2)
+        rig.model.parameters[1].text = "55"
+        await rig.model.save()
+        #expect(rig.owner.calls.first?.body?["parameters"] == .object([
+            "app_minutes": .number(15), "self_connected_minutes": .number(55),
+        ]))
+    }
+
     @Test("a number is saved with the other parameters as they were, and the instruction stays none")
     func appRuleSaves() async throws {
         let row = try shipped("acceptance_criteria")

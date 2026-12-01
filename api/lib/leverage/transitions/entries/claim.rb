@@ -47,7 +47,8 @@ module Leverage
           # A builder lease past its due time has ended (EN-14): its timer
           # runs first, so its task is back in Ready and claimable now.
           Timers.apply_claimable(ctx, :task)
-          @task = Eligibility.next_task(@seat, at: ctx.at)
+          @task, skipped = Eligibility.task_and_skipped(@seat, at: ctx.at)
+          skipped.each { |task| record_give_back(ctx, task) }
         end
 
         def refusals(ctx)
@@ -89,7 +90,13 @@ module Leverage
           @seat.reload
           @seat.enabled && Permissions.builds?(@seat) && !@seat.paused && @seat.removed_at.nil? &&
             Finishing.waiting_for(@seat).empty? && Eligibility.placed_for?(@seat, @task, ctx.at) &&
-            (@seat.role != "general" || Eligibility.claim_standing?(@seat, @task))
+            (@seat.role != "general" || Eligibility.claim_standing?(@seat, @task)) &&
+            !Eligibility.give_back?(@seat, @task)
+        end
+
+        def record_give_back(ctx, task)
+          Gate.check_hook(ctx, task, hook: Eligibility::CLAIM_HOOK, subject_kind: "seat",
+            subject_id: @seat.id, seat: @seat, only: Rules::Checkers::GiveBackExclusion::KEY)
         end
 
         # A task row in the contract's TaskSummary shape.

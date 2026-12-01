@@ -185,6 +185,20 @@ class StateTableTimersTest < ActiveSupport::TestCase
     assert_empty events_after(before), "no restart is due"
   end
 
+  RECLAIM_TIMERS = %w[reclaim_wait].freeze
+
+  StateTableCases.define(self, RECLAIM_TIMERS) do |kase|
+    before = last_seq
+    outcome = timer(kase.command)
+
+    assert_nil kase.from
+    assert_nil kase.to
+    assert_equal %w[app], kase.who
+    assert outcome.completed?
+    assert_equal [], outcome.result.fetch("notified_task_ids")
+    assert_empty events_after(before), "no reclaim wait is due"
+  end
+
   QUESTION_TIMERS = %w[question_job_queue_timeout question_job_run_timeout].freeze
 
   StateTableCases.define(self, QUESTION_TIMERS) do |kase|

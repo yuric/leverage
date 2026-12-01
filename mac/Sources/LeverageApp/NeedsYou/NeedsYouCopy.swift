@@ -38,6 +38,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
     case agentTaskIncompleteHeading, agentTaskIncompleteBody, agentTasksAtLimitHeading, agentTasksAtLimitBody
     case completeContract, draftContract
     case agentRestartFailedHeading, agentRestartFailedBody, openAgents
+    case reclaimedTaskWaitingHeading, reclaimedTaskWaitingBody, reclaimedTaskWaitingDuration, openTask
 
     // An item whose details could not be read.
     case detailsUnavailable
@@ -172,6 +173,10 @@ enum NeedsYouCopy: OwnerFacingCopy {
         case .agentRestartFailedHeading: "{agent} stopped and needs you"
         case .agentRestartFailedBody: "Leverage tried three times to get it running again. Choose Start to try again."
         case .openAgents: "Open Agents"
+        case .reclaimedTaskWaitingHeading: "No agent has picked up this task"
+        case .reclaimedTaskWaitingBody: "“{task}” returned to Ready. {agent} stopped reporting."
+        case .reclaimedTaskWaitingDuration: "It has waited {time}."
+        case .openTask: "Open task"
 
         case .detailsUnavailable: "The details could not be read."
 

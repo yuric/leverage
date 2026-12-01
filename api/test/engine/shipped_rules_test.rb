@@ -1,6 +1,6 @@
 require "test_helper"
 
-# Leverage::Rules::Shipped (milestone 4 plan §2.1, WP1): the seven shipped
+# Leverage::Rules::Shipped (milestone 4 plan §2.1, WP1): the shipped
 # rules as the version fields a workspace's records are written with, read
 # from shipped_rules.json, and what Revert to default writes (L342, L434).
 # The class is not ShippedRulesTest, which is the contract's test of the
@@ -10,8 +10,8 @@ class ShippedRecordsTest < ActiveSupport::TestCase
 
   def json_rules = Leverage::Contract.shipped_rules.fetch("rules")
 
-  test "all is the seven rules of shipped_rules.json, in its order" do
-    assert_equal 7, Shipped.all.size
+  test "all has the eleven rules of shipped_rules.json, in its order" do
+    assert_equal 11, Shipped.all.size
     assert_equal json_rules.map { |rule| rule.fetch("key") }, Shipped.all.map(&:key)
     assert Shipped.all.frozen?
   end
@@ -31,6 +31,8 @@ class ShippedRecordsTest < ActiveSupport::TestCase
     assert_equal({ "threshold" => 2 }, Shipped.find("escalate_after_failed_reviews").parameters)
     assert_equal({}, Shipped.find("different_provider_review").parameters)
     assert_equal({}, Shipped.find("specific_details").parameters)
+    assert_equal({ "minutes" => 30 }, Shipped.find("reclaim_wait").parameters)
+    assert_equal({ "app_minutes" => 15, "self_connected_minutes" => 40 }, Shipped.find("claim_lease_length").parameters)
     assert_equal({ "minimum_count" => { "type" => "integer", "minimum" => 0, "default" => 1 } },
       Shipped.find("acceptance_criteria").parameter_schema)
   end

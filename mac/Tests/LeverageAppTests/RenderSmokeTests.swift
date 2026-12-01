@@ -130,7 +130,7 @@ struct RenderSmokeTests {
             NeedsYouFixtures.item(.approval, seq: 4),
         ])
         let owner = NeedsYouFixtures.owner(open: open)
-        let model = NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { _ in })
+        let model = NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { _, _ in })
         await model.load()
         #expect(model.rows.count == 4)
         #expect(drawsSomething(render(NeedsYouContent(model: model, notificationsAreOff: true))))

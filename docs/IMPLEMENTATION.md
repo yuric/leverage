@@ -111,6 +111,12 @@ The run ends when the build is done or the owner stops it.
   [Pull request](https://github.com/yuric/leverage/pulls?q=is%3Apr+head%3Acodex%2Fdatabase-imaginarium-catalog).
 
 - The public Mac build checks the exact installed release and verifies a pre-upgrade backup before schema migration. The initial manifest has no candidate. The signed installer and site still need a rehearsal against the [release requirements](first-public-release.md).
+- The task-claim rules break the give-back loop, renew a task claim on a
+  builder comment, remind the owner about work that stays Ready after expiry,
+  and set a silence budget by connection type. The branch is
+  `feat/task-claim-lease-rules`. See question 27 and
+  [Shipped rules](PRD.md#shipped-rules). The managing agent reviews this branch
+  before publishing it.
 
 - Prevent hosted sign-in from locking out the owner, on
   `fix/hosted-sign-in-lockouts`. This follows the
@@ -1604,8 +1610,7 @@ build 17F113, Swift 6.3.3).
 | `leverage-api` images | `m2`, `m2-rc`, `m3`, `m3-rc`, `m4`, `m4-rc`, `0.1.0` and others the scripts tag | Built from `api/Dockerfile` in the Mac's Docker | The milestones' tests and runs; `0.1.0` is the one `dist/Leverage.app` starts |
 | `swift` image | `6.4.2-noble` (by digest, the one milestone 2 recorded) | Docker Hub official image | Building and running the `e2e` lane on Linux on the Mac; no file refers to it |
 
-The Core loop, Handoff, Rule checks and Questions and approvals milestones installed nothing on the Mac. `lychee`, the link
-check, is not installed on the Mac, so it runs only in CI.
+The Core loop, Handoff, Rule checks and Questions and approvals milestones installed nothing on the Mac. The task-claim rules branch ran the offline link check using Lychee 0.24.2 from a temporary directory.
 
 The direct gems, their licenses and why each is needed are listed in the
 skeleton's pull request description, as rule AR-004 asks.
@@ -3103,6 +3108,57 @@ skeleton's pull request description, as rule AR-004 asks.
       the service should trust and how to verify the client address at the
       deployed edge. The branch keeps the current configuration.
 
+27. **Task-claim rules (FR-055 through FR-058).**
+    - **Review give-back.** Count the reviewer's explicit release call as
+      unable to continue. The alternative is a new required reason on that
+      call. A release caused by a credential report or by the app leaves
+      the reviewer eligible.
+    - **Refusal and resets.** Keep the claim-next refusal `not_eligible`.
+      Record the refusal once per release, version and round. The
+      alternative is a new refusal and a check on every poll. Use owner
+      actions and a changed work reference in the task's event history
+      to reset the exclusion. Turning the switch off immediately permits
+      claims, and turning it on again restores exclusions whose reset has
+      yet to occur. The alternative is forgetting exclusions when it is off.
+      Keep the standard gate's Only note it setting, which logs the check
+      and permits the claim. The alternative is fixing the gate to block.
+    - **Ready item.** Use Refused for every agent without a hold and with
+      Edit contract, Turn the rule off and Cancel. The alternative is a hold
+      that must be lifted before a newly connected builder can claim. Use
+      the existing 90-second poll window and app run status to count
+      connected alternatives, including those currently busy. The
+      alternative is to count every configured agent. A review with no
+      other eligible reviewer uses No reviewer is eligible with the
+      give-back rule's switch instead of opening a second item.
+    - **Comments.** Renew the current builder's claim in the same transaction
+      as the comment. A paused clock stays paused with the full budget left,
+      like a heartbeat. The alternative is to leave its remaining time
+      untouched. Reviewer comments stay available and leave the review
+      lease alone. The alternative is also renewing a review from comments.
+    - **Reminder.** Allow whole minutes from 1 through 1,440. Start the
+      wait at the effective expiry and apply the current threshold even to
+      an existing uninterrupted wait in Ready. The alternatives are wider
+      bounds and freezing the threshold at expiry. Use the task's Ready
+      state, including a hold that displays it in Blocked. The alternative
+      is restarting the wait when that hold closes. Keep an open item through
+      rule edits and provisional claims until actual claim or departure
+      from Ready. The alternatives are retracting it on rule edits or
+      counting a provisional claim as pickup. Show elapsed
+      time at read time and the former agent's recorded name, with “An
+      agent” if details are unavailable. Open task goes to the task page.
+      The alternatives are a frozen duration and opening Edit contract.
+    - **Connection length.** Apply the same connection-aware policy to
+      builder and reviewer grants and renewals, including a builder in
+      Finishing. Count the chosen length once per task, round, seat and
+      rule version. The alternatives are applying it only in Working or
+      recording one new check every heartbeat. Keep bounds in the API;
+      the Settings screen uses the existing integer editor with labels
+      for the two connection types.
+    - **Startup.** Add every missing shipped rule, including to a partially
+      installed workspace. The alternative is a one-time special case for
+      the four new rules. Keep each installed rule and its switch, and run
+      the existing default update in the same transition.
+
 ## Waiting for the owner
 
 Merged pull requests keep both AI-assistance boxes unticked until the owner
@@ -3166,7 +3222,6 @@ run is also listed here until the owner has read it.
 | ADR and decision text written in the review fixes | Consequences added to the accepted [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) (Dependabot's coverage and the written-out Ruby tag), [ADR 0010](adr/0010-daily-backup-and-restore.md) (the migrate step, the refused later dump, restored events with transaction id 0) and [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md) (what CI binds eval results to), one sentence changed in [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) (where `LEVERAGE_API_DB_PASSWORD` is kept), and the reworded decision UX-5. No decision is superseded. The owner reads and keeps, rewords or rejects them. |
 | The stricter log audit against real data | The review fixes make `leverage:verify_log`, and so `bin/restore`, refuse some groups it passed. Nobody has run it against the owner's database or a kept backup. Run `leverage:verify_log` from these fixes against the live database and the newest backup before they are deployed. |
 | Dependabot's first run | Whether Dependabot reads the Ruby image in `api/Dockerfile` and the PostgreSQL image in `compose.yaml`, and whether `library/ruby` and `postgres` are the names its ignore rules need, is unverified. Check the first `docker` and `docker-compose` runs, and whether the new "Subscription preview tests" check should be required. |
-| Released work offered back to the seat that released it | Decide whether Eligibility stops offering a task or review to the seat that gave it back with `unable_to_continue` until its contract or work reference changes, and whether work no seat can take opens a Needs you item. Until then the runner stops after three give-backs in a row, so one task whose work reference is a link stops each app-run builder that meets it. A PRD change. |
 | Local secrets the server does not list | Decide whether the helper deletes, at start-up, every Keychain item and accounts folder whose id the server does not list, and with what guards. It would delete live secrets if the app were ever pointed at an older or empty database. Until then [DEPLOY.md](DEPLOY.md#where-things-live) says how to delete leftovers by hand. |
 | Eval results and the prompt frame | Decide whether eval results are bound to the rendered check and approval prompt frame (golden prompt files, a Swift test and a `prompt_frame_sha256` in each result). Today a change to the frame in the runner, to the parsers or to a driver's check-mode flags leaves the eval check green, as ADR 0013 and the eval READMEs say; a false "run again" costs a budgeted real-tool run. |
 | A seat with Work on tasks off, or turned off | Decide whether the join call list includes `claim_next_job` for a seat with Work on tasks off (always, or only while it holds a job), whether `permissions.create` reads false for a turned-off seat, and whether a turned-off reviewer may still pass the review it holds. |

@@ -3,8 +3,7 @@ require_relative "rule_support"
 require_relative "../../support/trace_runner"
 
 # Entries::InstallShippedRules (PRD L434 with Q-12; milestone 4 plan RD-1
-# to RD-3, S-1): the app writes the seven shipped rules of a workspace that
-# has none, as the app with no key, through Timers.apply_workspace (the
+# to RD-3, S-1): the app writes the missing shipped rules of a workspace, as the app with no key, through Timers.apply_workspace (the
 # path the sweep uses for a workspace timer). It also upgrades untouched
 # superseded shipped defaults (UI-5).
 class InstallShippedRulesTest < ActiveSupport::TestCase
@@ -26,7 +25,7 @@ class InstallShippedRulesTest < ActiveSupport::TestCase
     assert_completed(outcome)
     written = events.where("seq > ?", before).to_a
     rules = Rule.where(workspace_id: scenario.workspace_id).to_a.index_by(&:id)
-    assert_equal [ "rule.created" ] * 7, written.map(&:type)
+    assert_equal [ "rule.created" ] * 11, written.map(&:type)
     assert_equal Leverage::Rules::Shipped.all.map(&:key), written.map { |event| rules.fetch(event.subject_id).key }
     written.each do |event|
       assert_equal [ "app", nil, nil, nil ], [ event.actor_kind, event.actor_id, event.command_id, event.task_id ]
@@ -37,7 +36,8 @@ class InstallShippedRulesTest < ActiveSupport::TestCase
     assert_nil Command.find_by(workspace_id: scenario.workspace_id, command: "install_shipped_rules"), "no key, no commands row"
   end
 
-  test "a workspace with rules and no superseded default is refused invalid_state and gets nothing" do
+  test "a workspace with the shipped rules and no superseded default is refused invalid_state and gets nothing" do
+    scenario.with_shipped_rules
     scenario.rule
     counts = [ Rule.count, Event.count ]
 
@@ -69,10 +69,10 @@ class InstallShippedRulesTest < ActiveSupport::TestCase
       assert_equal [ 2, enabled, shipped.fetch("instruction"), "app", nil ],
         [ version.version, rule.enabled, version.instruction, version.author_kind, version.author_id ]
       assert_equal earlier, old.reload.instruction
-      assert_equal 1, Rule.where(workspace_id: scenario.workspace_id).count
+      assert_equal 11, Rule.where(workspace_id: scenario.workspace_id).count
       written = events.where("seq > ?", before).to_a
-      assert_equal 1, written.size
-      event = written.first
+      assert_equal [ *Array.new(10, "rule.created"), "rule.reverted" ], written.map(&:type)
+      event = written.last
       assert_equal [ "rule.reverted", rule.id, "app", nil, nil ],
         [ event.type, event.subject_id, event.actor_kind, event.actor_id, event.command_id ]
       assert_equal({ "rule_version_id" => version.id, "version" => 2 }, event.payload)
@@ -92,6 +92,11 @@ class InstallShippedRulesTest < ActiveSupport::TestCase
     other = Scenario.new
     earlier = shipped.fetch("superseded_instructions").first
     changed_timeout = other.rule(key: "specific_details", origin: "shipped", instruction: earlier, run_timeout_seconds: 91)
+    [ scenario, other ].each do |workspace|
+      Leverage::Rules::Shipped.all.reject { |record| record.key == "specific_details" }.each do |record|
+        workspace.rule(key: record.key, enabled: record.enabled, origin: "shipped")
+      end
+    end
 
     assert_no_difference [ -> { Event.count }, -> { RuleVersion.count } ] do
       assert_refused("invalid_state", install)
@@ -106,7 +111,7 @@ class InstallShippedRulesTest < ActiveSupport::TestCase
   # so its setup cannot be built as written (in WP8's notes, for the trace's
   # owner). Its first command needs no login: the copy run here leaves out
   # the second Gemini login and the seats on it.
-  test "trace 19's first command: the seven rule.created on a workspace with none" do
+  test "trace 19's first command writes rule.created for every shipped rule" do
     name = "19-provider-rule-offline-and-jobs"
     trace = Leverage::Contract.trace(name).deep_dup
     setup = trace.fetch("setup")
@@ -115,6 +120,6 @@ class InstallShippedRulesTest < ActiveSupport::TestCase
     runner = TraceRunner.new(name, trace: trace).run(1)
 
     assert_empty runner.failures
-    assert_equal 7, Rule.where(workspace_id: runner.workspace_id).count
+    assert_equal Leverage::Rules::Shipped.all.size, Rule.where(workspace_id: runner.workspace_id).count
   end
 end

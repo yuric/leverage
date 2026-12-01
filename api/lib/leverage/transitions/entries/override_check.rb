@@ -69,6 +69,7 @@ module Leverage
 
         def overridable?
           return false if @check.overridden_at || @task.nil? || @task.state == "cancelled"
+          return false if RuleVersion.find(@check.rule_version_id).key == Rules::Checkers::GiveBackExclusion::KEY
           if @check.hook == ACTION_HOOK
             return false unless @task.state == "finishing" && @check.round == @task.round && !Gate.approval_check?(@check) && action
             return @check.result == "failed" && other_action_gates_cleared? if stopped_hold

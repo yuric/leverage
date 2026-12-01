@@ -6,8 +6,8 @@ import Testing
 // What the rule-check tests share (milestone 4 plan §5.2, RT-8, RT-9):
 // each starts at the first sign-in on a database of its own, which
 // scripts/e2e_rule_checks.sh starts for that one test, so creating the owner
-// writes the seven shipped rules, on. The helper starts every agent, an
-// orchestrator among them, as it starts a builder. The stand-ins answer
+// writes the shipped rule defaults. The helper starts the app-run agents,
+// including the orchestrator. The stand-ins answer
 // checks and drafts as the test's scenario says, and count prompts; nothing
 // reads a clock. Every wait is a long poll on the owner's log or inbox
 // under a deadline.

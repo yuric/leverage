@@ -5,7 +5,7 @@ import Testing
 
 @Suite("Two General agents", .enabled(if: ruleChecksEnabled))
 struct GeneralAgentsEndToEndTests {
-    @Test("two General agents take a task from the form to Done with the shipped rules on")
+    @Test("two General agents take a task from the form to Done with the shipped defaults")
     func testTwoGeneralAgentsFormToDone() async throws {
         try await withRuleChecksWorld("two-general-agents") { world in
             let claude = try await world.addLogin(.claude, name: "One")
@@ -20,7 +20,8 @@ struct GeneralAgentsEndToEndTests {
             }
 
             let shipped = try await world.owner.listRules().rules.filter { $0.version.origin == .shipped }
-            #expect(shipped.count == 7 && shipped.allSatisfy { $0.rule.enabled })
+            #expect(shipped.count == 11)
+            #expect(Set(shipped.filter { !$0.rule.enabled }.map(\.rule.key)) == ["reclaim_wait", "claim_lease_length"])
             let details = try await world.shippedRule("specific_details").rule.id
             let added = try await world.addTask(title: "General agents \(world.markers[0])")
             try #require(added.contract.outcome == .pending)

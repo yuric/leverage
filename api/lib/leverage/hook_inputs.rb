@@ -60,7 +60,10 @@ module Leverage
       when "review.assign" then { "seat_id" => required(seat, hook).id }
       when "review.failed" then { "review_id" => required(review, hook).id }
       when "question.asked" then { "question" => params["text"] }
+      when "comment.added" then { "event_id" => params.fetch("event_id") }
+      when "lease.length" then { "seat_id" => required(seat, hook).id }
       when "cost.reported" then { "event_id" => params["event_id"] }
+      when "task.reclaim_wait" then { "expiry_event_id" => params["expiry_event_id"] }
       else raise ArgumentError, "unknown hook #{hook.inspect}"
       end
     end

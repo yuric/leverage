@@ -7,7 +7,7 @@
   "properties": {
     "hook": {
       "description": "The hook the check ran at.",
-      "enum": ["task.before_ready", "task.before_claim", "task.before_submit", "task.before_done", "action.requested", "review.assign", "review.failed", "question.asked", "cost.reported"]
+      "enum": ["task.before_ready", "task.before_claim", "task.before_submit", "task.before_done", "action.requested", "review.assign", "review.failed", "question.asked", "cost.reported", "comment.added", "task.reclaim_wait", "lease.length"]
     },
     "rule_id": {
       "description": "The rule.",
@@ -25,14 +25,14 @@
     },
     "effect": {
       "description": "For applied, the policy's effect; else null.",
-      "enum": ["approved", "stopped", "passed_to_owner", "refused", "same_builder", "to_ready", "escalated", "to_orchestrator", "to_owner", "project_paused", "task_held", null]
+      "enum": ["approved", "stopped", "passed_to_owner", "refused", "same_builder", "to_ready", "escalated", "to_orchestrator", "to_owner", "project_paused", "task_held", "reclaimed_task_waiting", "claim_renewed", "lease_length_selected", null]
     },
     "wait_cause": {
       "description": "Why the wait_ready step this event opens is waiting: credential_limit when no seat is eligible only because no candidate is available and none is signed out, else null. Null when the event opens no wait_ready step. Fixed when the step opens (PRD, Rules for steps, rule 8).",
       "enum": ["credential_limit", null]
     },
     "subject_kind": {
-      "description": "The kind of the check's subject: seat at task.before_claim and review.assign, question at question.asked, action at action.requested, review at review.failed, event at cost.reported; null at a hook with no subject (L408).",
+      "description": "The kind of the check's subject: seat at task.before_claim and review.assign, question at question.asked, action at action.requested, review at review.failed, event at cost.reported or task.reclaim_wait; null at a hook with no subject (L408).",
       "enum": ["seat", "question", "action", "review", "event", null]
     },
     "subject_id": {

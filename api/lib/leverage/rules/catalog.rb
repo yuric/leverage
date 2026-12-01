@@ -18,7 +18,10 @@ module Leverage
       #
       # Returns an Array of Entry.
       def at(workspace_id, hook)
-        enabled(workspace_id).select { |entry| entry.version.hook == hook && AppCheckers.runs?(entry.version) }
+        enabled(workspace_id).select do |entry|
+          matches = entry.version.hook == hook || (hook == "review.assign" && entry.rule.key == Checkers::GiveBackExclusion::KEY)
+          matches && AppCheckers.runs?(entry.version)
+        end
       end
 
       # Every enabled, not removed rule of the workspace with its current

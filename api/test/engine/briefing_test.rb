@@ -237,7 +237,7 @@ class BriefingTest < ActiveSupport::TestCase
     use_engine
     rules = @scenario.with_shipped_rules.to_h { |rule| [ rule.key, rule ] }
     keys = %w[acceptance_criteria specific_details ask_orchestrator_first different_provider_review
-      escalate_after_failed_reviews project_budget_pause orchestrator_approves_actions]
+      escalate_after_failed_reviews project_budget_pause orchestrator_approves_actions give_back_exclusion comment_renews_claim]
     acting = rules.values_at(*keys)
     versions = acting.map { |rule| @scenario.current_version(rule) }
     briefing = B.for(@task, seat: @builder)
@@ -252,7 +252,9 @@ class BriefingTest < ActiveSupport::TestCase
       "An agent on a provider that built the task may not review it.",
       "After 2 failed reviews a task goes to a stronger agent.",
       "A project pauses when its reported spending reaches its budget, and a task when it reaches its own limit.",
-      versions[6].instruction
+      versions[6].instruction,
+      "If you give back a task or review you cannot continue, wait for the owner to act before taking it again.",
+      "A progress comment keeps the task you are working on claimed, just like a heartbeat."
     ]
     assert expected_instructions == briefing["rules"].pluck("instruction")
     parts = acting.map { |rule| { "kind" => "rule", "id" => rule.id, "version" => 1 } }

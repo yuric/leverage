@@ -40,7 +40,10 @@ class HookInputsTest < ActiveSupport::TestCase
       "review.assign" => { params: {}, seat: seat },
       "review.failed" => { params: {}, review: review },
       "question.asked" => { params: { "text" => "Which made-up page?" } },
-      "cost.reported" => { params: { "event_id" => SecureRandom.uuid } }
+      "cost.reported" => { params: { "event_id" => SecureRandom.uuid } },
+      "comment.added" => { params: { "event_id" => SecureRandom.uuid } },
+      "task.reclaim_wait" => { params: { "expiry_event_id" => SecureRandom.uuid } },
+      "lease.length" => { params: {}, seat: seat }
     }
   end
 

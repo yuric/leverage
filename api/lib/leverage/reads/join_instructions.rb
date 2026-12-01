@@ -10,7 +10,7 @@ module Leverage
 
       Call = Data.define(:id, :method, :path)
 
-      Page = Data.define(:role, :seat_name, :address, :operations, :calls, :lease_seconds, :mcp_command, :permissions, :models, :enabled) do
+      Page = Data.define(:role, :seat_name, :address, :operations, :calls, :lease_seconds, :mcp_command, :permissions, :models, :enabled, :comments_renew_claim) do
         def article = role == "orchestrator" ? "an" : "a"
         def builds? = Roles.acts_as?(role, "builder")
         def reviews? = Roles.acts_as?(role, "reviewer")
@@ -46,7 +46,7 @@ module Leverage
         page = Page.new(role: role, seat_name: seat_name, address: address, operations: operations,
           calls: (http_calls(operations) if connection == "http"), lease_seconds: lease_seconds(seat),
           mcp_command: (mcp_command if connection == "mcp"), permissions: permissions, models: models,
-          enabled: seat.enabled)
+          enabled: seat.enabled, comments_renew_claim: Leverage::Rules::Catalog.at(seat.workspace_id, "comment.added").any?)
         source = Rails.root.join("config", template).read
         text = ERB.new(source, trim_mode: "-").result(page.get_binding)
         { role: role, connection: connection, permissions: permissions, models: models, text: "#{text.strip}\n" }
@@ -79,7 +79,12 @@ module Leverage
       def lease_seconds(seat)
         return unless Roles.acts_as?(seat.role, "builder") || Roles.acts_as?(seat.role, "reviewer")
 
-        Workspace.where(id: seat.workspace_id).pick(:lease_length_seconds)
+        workspace = Workspace.find(seat.workspace_id)
+        entry = Leverage::Rules::Catalog.at(workspace.id, Leverage::Rules::Checkers::ClaimLeaseLength::HOOK).first
+        return workspace.lease_length_seconds unless entry
+
+        selected = Leverage::Rules::Checkers::ClaimLeaseLength.seconds(entry.version, seat)
+        entry.version.scope_kind == "all_tasks" ? selected : [ selected, workspace.lease_length_seconds ].min
       end
 
       def mcp_command

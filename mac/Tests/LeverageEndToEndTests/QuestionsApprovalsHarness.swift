@@ -56,7 +56,8 @@ final class QuestionsApprovalsWorld {
         try encoder.encode(scenario).write(to: tools.state.appendingPathComponent("scenario.json"))
 
         let rules = try await owner.listRules().rules.filter { $0.version.origin == .shipped }
-        #expect(rules.count == 7 && rules.allSatisfy { $0.rule.enabled })
+        #expect(rules.count == 11)
+        #expect(Set(rules.filter { !$0.rule.enabled }.map(\.rule.key)) == ["reclaim_wait", "claim_lease_length"])
         reviewer = try await connectManaged("Reviewer", role: .reviewer, provider: .codex, login: "Team")
         orchestrator = try await connectManaged("Orchestrator", role: .orchestrator, provider: .gemini, login: "Studio")
     }

@@ -36,11 +36,12 @@ module Leverage
 
     module_function
 
-    # Writes the seven shipped rules at version 1, each with rule.created
+    # Writes missing shipped rules at version 1, each with rule.created
     # (create_owner, install_shipped_rules), in shipped_rules.json's order.
     # Returns the Rules.
     def install_shipped(ctx)
-      Rules::Shipped.all.map do |record|
+      installed = Rule.where(workspace_id: ctx.workspace.id).pluck(:key)
+      Rules::Shipped.all.reject { |record| installed.include?(record.key) }.map do |record|
         create(ctx, key: record.key, enabled: record.enabled, columns: record.version_fields)
       end
     end
@@ -332,6 +333,9 @@ module Leverage
         field = schema.fetch(name)
         unless field.fetch("type") == "integer" && value.is_a?(Integer) && value >= field.fetch("minimum", value)
           invalid("#{name} is a whole number of at least #{field.fetch("minimum", 0)}")
+        end
+        if field.key?("maximum") && value > field.fetch("maximum")
+          invalid("#{name} is a whole number of at most #{field.fetch("maximum")}")
         end
       end
       parameters
