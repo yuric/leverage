@@ -82,8 +82,9 @@ class JobQueueTest < ActiveSupport::TestCase
 
   # --- next_for: who may claim and what (L545, RD-35, RD-36, RC-49) -----------
 
-  test "jobs are given out oldest first, by queued time and then id, each to the role that claims its kind (IF-13)" do
-    jobs = Array.new(3) { check_job }.sort_by(&:id)
+  test "jobs are given out oldest first, by queued time and then queue order, each to the role that claims its kind (IF-13)" do
+    created = Array.new(3) { check_job }
+    jobs = created.sort_by(&:id)
     base = jobs.first.reload.queued_at
     jobs.reverse.each_with_index { |job, index| Job.where(id: job.id).update_all(queued_at: base - 10 + index) }
     planner = scenario.planner(credential: scenario.credential(provider: "claude"))
@@ -92,7 +93,22 @@ class JobQueueTest < ActiveSupport::TestCase
     assert_equal jobs.last.id, J.next_for(@orchestrator)&.id, "the oldest, whose id is the highest"
     assert_equal draft.id, J.next_for(planner)&.id
     Job.where(id: jobs.map(&:id)).update_all(queued_at: base)
-    assert_equal jobs.first.id, J.next_for(@orchestrator)&.id, "the same time: the lowest id"
+    assert_equal created.first.id, J.next_for(@orchestrator)&.id, "the same time: the first queued"
+  end
+
+  # One command can queue several jobs at one time (each shipped rule at a
+  # hook queues its check). Their ids are random, so the job given out
+  # first is the one whose job.queued came first, not the lowest id.
+  test "jobs queued at the same time are given out in the order of their job.queued events" do
+    planner = scenario.planner(credential: scenario.credential(provider: "claude"))
+    ids = [ "ffffffff-ffff-4fff-bfff-ffffffffffff", "00000000-0000-4000-8000-000000000000" ]
+    jobs = ids.map do |id|
+      task = scenario.task(state: "backlog")
+      inside(scenario.owner) { |ctx| J.queue(ctx, kind: "contract_draft", task: task, target: task, seat_role: "planner", input: {}, id: id) }
+    end
+    Job.where(id: ids).update_all(queued_at: jobs.first.reload.queued_at)
+
+    assert_equal ids.first, J.next_for(planner)&.id, "the first queued, although its id is the highest"
   end
 
   test "a seat that holds a job gets that job again, whatever is queued (RD-35, RD-40)" do
