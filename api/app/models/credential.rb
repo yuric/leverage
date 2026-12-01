@@ -13,6 +13,20 @@ class Credential < ApplicationRecord
     value.gsub(/\A[[:space:]]+|[[:space:]]+\z/, "") if value.is_a?(String)
   end
 
+  # Whether the provider allows one login per workspace: its provider
+  # descriptor's single_login (FR-064). Add credential copies it onto the
+  # row, where a partial unique index enforces it.
+  def self.single_login?(provider) = provider_descriptor(provider).fetch("single_login")
+
+  # The provider descriptor in api/contract/providers/, for a provider the
+  # registry lists. Raises KeyError for any other name.
+  def self.provider_descriptor(provider)
+    listed = Leverage::Contract.registry.fetch("credential_providers").any? { |entry| entry.fetch("provider") == provider }
+    raise KeyError, "No provider descriptor for #{provider.inspect}" unless listed
+
+    Leverage::Contract.load("providers/#{provider}.json")
+  end
+
   def self.name_taken?(workspace_id:, provider:, kind:, name:, except: nil)
     others = where(workspace_id: workspace_id, provider: provider, kind: kind)
     others = others.where.not(id: except) if except

@@ -63,10 +63,13 @@ module DbRows
       model: "made-up-model", effort: "medium", role: "builder", strength_rank: 1 }.merge(values))
   end
 
+  # single_login is the provider descriptor's, as Add credential sets it
+  # (FR-064), unless a test names it.
   def credential(**values)
     @positions = (@positions || 0) + 1
-    insert("credentials", { workspace_id: workspace, kind: "login", provider: "claude",
-      name: "account #{@positions}", position: @positions }.merge(values))
+    row = { workspace_id: workspace, kind: "login", provider: "claude",
+      name: "account #{@positions}", position: @positions }.merge(values)
+    insert("credentials", { single_login: Credential.single_login?(row.fetch(:provider)) }.merge(row))
   end
 
   def next_seq

@@ -193,7 +193,8 @@ class BackupRestoreTest < CommittingTestCase
   end
 
   # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
-  NEWEST_MIGRATION = "20261130000400".freeze
+  NEWEST_MIGRATION = "20261201010000".freeze
+  IMAGINARIUM_CATALOG_MIGRATION = "20261130000400".freeze
   ADOPTION_LIMIT_MIGRATION = "20261130000300".freeze
   LEASE_BUDGET_MIGRATION = "20261130000200".freeze
   ADOPTION_ATTEMPTS_MIGRATION = "20261130000100".freeze
@@ -204,6 +205,10 @@ class BackupRestoreTest < CommittingTestCase
   STEP_REPAIR_MIGRATION = "20261125190000".freeze
   IMAGINARIUM_SOURCE_MIGRATION = "20261125000100".freeze
   BEFORE_NEWEST_MIGRATION = <<~SQL.freeze
+    DROP INDEX index_credentials_one_single_login_per_workspace;
+    ALTER TABLE credentials DROP COLUMN single_login;
+    CREATE UNIQUE INDEX index_credentials_one_gemini_login_per_workspace ON credentials (workspace_id)
+      WHERE provider = 'gemini' AND kind = 'login';
     DROP TABLE imaginarium_catalogs;
     DROP TABLE hosted_adoption_attempts;
     ALTER TABLE sessions DROP COLUMN lease_boot_id, DROP COLUMN lease_remaining_us,
@@ -217,7 +222,7 @@ class BackupRestoreTest < CommittingTestCase
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
     DELETE FROM schema_migrations WHERE version IN
-      ('#{NEWEST_MIGRATION}', '#{ADOPTION_LIMIT_MIGRATION}', '#{LEASE_BUDGET_MIGRATION}',
+      ('#{NEWEST_MIGRATION}', '#{IMAGINARIUM_CATALOG_MIGRATION}', '#{ADOPTION_LIMIT_MIGRATION}', '#{LEASE_BUDGET_MIGRATION}',
        '#{ADOPTION_ATTEMPTS_MIGRATION}', '#{HOSTED_LEASE_MIGRATION}',
        '#{HOSTED_BINDING_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}',
        '#{STEP_REPAIR_MIGRATION}', '#{IMAGINARIUM_SOURCE_MIGRATION}');
@@ -291,6 +296,10 @@ class BackupRestoreTest < CommittingTestCase
     assert_match(/workspace #{walk.workspace_id}: #{walked.size} events, replay ok, audit ok/, out)
     on_database(@scratch) do
       assert_includes migration_versions, NEWEST_MIGRATION
+      refute_empty Credential.all
+      assert_equal Credential.all.map { |row| Credential.single_login?(row.provider) }, Credential.all.map(&:single_login),
+        "FR-064: the restore sets single_login from the descriptors"
+      assert_includes migration_versions, IMAGINARIUM_CATALOG_MIGRATION
       assert_includes migration_versions, ADOPTION_LIMIT_MIGRATION
       assert_includes migration_versions, LEASE_BUDGET_MIGRATION
       assert_includes migration_versions, HOSTED_BINDING_MIGRATION

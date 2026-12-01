@@ -324,7 +324,7 @@ class ReportLimitTest < ActiveSupport::TestCase
     assert_empty cancelled, "the owner's waiting command is not the reviewer's"
 
     other_seat = scenario.seat(role: "reviewer", credential: scenario.credential(provider: "codex"))
-    third_login = scenario.credential(provider: "grok")
+    third_login = scenario.credential(provider: "claude")
     third = scenario.seat(role: "reviewer", credential: third_login)
     third_task = scenario.task(state: "in_review")
     third_review = scenario.review(third_task, reviewer: third)

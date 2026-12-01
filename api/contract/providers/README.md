@@ -183,10 +183,14 @@ schemas' wire family lists, its adapter and stand-in, and a recipe here.
    one's `accepts.logins`.
 5. Regenerate.
 6. Until the server and the app read the tables:
-   - a single login: `SINGLE_LOGIN_PROVIDERS` in
-     `api/lib/leverage/transitions/entries/add_credential.rb` and
-     `oneForTheMac` in
-     `mac/Sources/LeverageApp/Credentials/AddCredentialModel.swift`;
+   - a single login: `oneForTheMac` in
+     `mac/Sources/LeverageApp/Credentials/AddCredentialModel.swift`. The
+     server and the database read `single_login` from the descriptor, so
+     a new provider needs no migration (FR-064). Changing an existing
+     provider's `single_login` does not change rows already added: that
+     needs a migration that checks for duplicates and sets the column, as
+     `api/db/migrate/20261201010000_add_single_login_to_credentials.rb`
+     does;
    - a harness that cannot review: the Gemini checks in
      `api/lib/leverage/candidates.rb` and `api/lib/leverage/eligibility.rb`
      and the app's Connect, Change and setup assistant models;

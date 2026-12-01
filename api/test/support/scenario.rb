@@ -90,6 +90,7 @@ class Scenario
     @positions += 1
     values = { id: id || SecureRandom.uuid, workspace_id: workspace_id, kind: kind, provider: provider,
                name: name || "Made-up account #{@positions}", position: @positions,
+               single_login: Credential.single_login?(provider),
                state: added ? "active" : "signed_out", last_verified_at: (Time.current if added) }
     if columns[:limited_until] && !columns.key?(:limited_since)
       columns[:limited_since] = [ database_now, columns[:limited_until] ].min

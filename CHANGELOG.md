@@ -10,6 +10,11 @@ once it makes its first release.
 
 ### Added
 
+- The database now refuses a second login of a provider that allows one
+  login per workspace (Gemini and Grok), as the provider's descriptor
+  says. Upgrading stops, naming the logins to remove, if a workspace
+  already holds two.
+
 - The Mac download uses one permanent URL across the website, GitHub README and app. Beta releases are verified on CAIO before promotion.
 
 - All 32 Imaginarium prompts have individual cover images. The gallery

@@ -1128,7 +1128,7 @@ These tables are part of the shared contract, which is listed in full under Buil
 | `commands` | Idempotency and command outcomes | Caller kind, caller id, key, command, outcome, stored result |
 | `sweep_runs` | Proof the timer sweep is alive | Ran at, tasks touched, workspace timers fired |
 | `backup_runs` | Proof the daily backup ran | Ran at, file name, size |
-| `credentials` | Logins and API tokens. Never the secret, the settings folder or the keychain reference: those stay on the owner's Mac, where the helper keeps them by credential id. | Kind, provider, name, masked label, plan, account email, state (active or signed out), limited until, position in the handoff order, the model, effort and strength rank used when work reaches it from another provider, last verified |
+| `credentials` | Logins and API tokens. Never the secret, the settings folder or the keychain reference: those stay on the owner's Mac, where the helper keeps them by credential id. | Kind, provider, name, masked label, plan, account email, state (active or signed out), limited until, position in the handoff order, the model, effort and strength rank used when work reaches it from another provider, last verified, whether its provider allows a single login |
 | `credential_readings` | What a provider reported for an account | Credential, observed at, state, and one entry per figure: label, kind (limit, activity or allowance), percent used, reset time, value |
 | `helpers` | The helper on the owner's Mac | Name, token hash, last reported |
 
@@ -1140,7 +1140,7 @@ Constraints the database enforces, not the application code alone:
 - `task_steps` allows at most one open row per task.
 - `rule_checks` is unique on task, rule version, hook, round, subject and input hash.
 - A change to `tasks.state` without an event for that task in the same transaction is rejected by a trigger.
-- Today a unique index allows one Gemini login per workspace, and the application code alone allows one Grok login. Under Providers and harnesses, `credentials` gains a `single_login` column set from the provider descriptor, and one partial unique index on it allows one login per workspace for every provider whose descriptor says so.
+- `credentials.single_login` is set from the provider descriptor when a credential is added, and one partial unique index on it allows one login per workspace for every provider whose descriptor says so: Gemini and Grok today (FR-064).
 - Every table carries `workspace_id` and every query filters on it. Row-level security is added if one installation ever serves several owners.
 
 ### What the replay test rebuilds
