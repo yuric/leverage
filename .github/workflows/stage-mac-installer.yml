@@ -4,7 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Version tag on the checked main commit
+        description: Version tag for the signed draft on checked main
+        required: true
+        type: string
+      candidate_sha256:
+        description: SHA-256 of Leverage-signed-candidate.dmg
         required: true
         type: string
 
@@ -15,73 +19,53 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check:
+  notarize:
     if: github.repository == 'yuric/leverage' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: macos-26
+    environment: leverage-mac-release
+    timeout-minutes: 120
     permissions:
-      contents: read
       actions: read
+      contents: write
+    env:
+      TAG: ${{ inputs.release_tag }}
+      CANDIDATE_SHA256: ${{ inputs.candidate_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify tag, source version and checks
+      - name: Verify checked source and download the private draft
         env:
-          TAG: ${{ inputs.release_tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(sed -n 's/^[[:space:]]*VERSION = "\([^"]*\)"[[:space:]]*$/\1/p' api/config/application.rb)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if [[ "$TAG" != "v$version" ]]; then
-            [[ "$TAG" == "v$version-beta."* && ${TAG#"v$version-beta."} =~ ^[1-9][0-9]*$ ]]
-          fi
-          [[ "$(git rev-parse --verify "refs/tags/$TAG^{commit}")" == "$GITHUB_SHA" ]]
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$ ]] || exit 1
+          [[ "$CANDIDATE_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          revision=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          git merge-base --is-ancestor "$revision" "$GITHUB_SHA"
           for workflow in ci.yml docs.yml; do
             result=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
-              -f event=push -f branch=main -f head_sha="$GITHUB_SHA" -f per_page=1 \
+              -f event=push -f branch=main -f head_sha="$revision" -f per_page=1 \
               --jq '.workflow_runs[0].conclusion')
-            [[ "$result" == success ]]
+            [[ "$result" == success ]] || exit 1
           done
-
-  sign:
-    needs: check
-    runs-on: [self-hosted, macOS, ARM64, leverage-release]
-    environment: leverage-mac-release
-    timeout-minutes: 120
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Sign and notarize the installer
+          gh release view "$TAG" --json isDraft,assets | jq -e --arg digest "sha256:$CANDIDATE_SHA256" \
+            '.isDraft and any(.assets[]; .name == "Leverage-signed-candidate.dmg" and .digest == $digest)' >/dev/null
+          gh release download "$TAG" -p Leverage-signed-candidate.dmg -D "$RUNNER_TEMP"
+          echo "SOURCE_COMMIT=$revision" >> "$GITHUB_ENV"
+      - name: Verify signature, notarize and staple
         env:
-          LEVERAGE_SIGNING_IDENTITY: ${{ vars.LEVERAGE_SIGNING_IDENTITY }}
-          LEVERAGE_CERT_P12_BASE64: ${{ secrets.LEVERAGE_CERT_P12_BASE64 }}
-          LEVERAGE_CERT_PASSWORD: ${{ secrets.LEVERAGE_CERT_PASSWORD }}
           LEVERAGE_NOTARY_APPLE_ID: ${{ secrets.LEVERAGE_NOTARY_APPLE_ID }}
           LEVERAGE_NOTARY_TEAM_ID: ${{ secrets.LEVERAGE_NOTARY_TEAM_ID }}
           LEVERAGE_NOTARY_PASSWORD: ${{ secrets.LEVERAGE_NOTARY_PASSWORD }}
-        run: scripts/build_mac_release_ci.sh
-      - name: Stage the rehearsable bytes
+        run: scripts/notarize_mac_candidate.sh "$RUNNER_TEMP/Leverage-signed-candidate.dmg" "$RUNNER_TEMP/final"
+      - name: Finalize the draft for rehearsal
         env:
-          TAG: ${{ inputs.release_tag }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/leverage-artifacts/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          cd "$RUNNER_TEMP/leverage-artifacts/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          version=${TAG#v}
-          cp "$GITHUB_WORKSPACE/dist/Leverage-${version%%-beta.*}-macOS-arm64.dmg" Leverage-macOS-arm64.dmg
-          shasum -a 256 Leverage-macOS-arm64.dmg > SHA256SUMS
-      - name: Create the private draft for rehearsal
-        env:
-          TAG: ${{ inputs.release_tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd "$RUNNER_TEMP/leverage-artifacts/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          options=()
-          if [[ "$TAG" == *-beta.* ]]; then options+=(--prerelease --latest=false); fi
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft "${options[@]}" \
-            --title "Leverage $TAG" --notes "Installer staged for the first-user rehearsal." \
-            Leverage-macOS-arm64.dmg SHA256SUMS
+          gh release view "$TAG" --json isDraft,assets | jq -e --arg digest "sha256:$CANDIDATE_SHA256" \
+            '.isDraft and any(.assets[]; .name == "Leverage-signed-candidate.dmg" and .digest == $digest)' >/dev/null
+          for file in Leverage-macOS-arm64.dmg SHA256SUMS build.json; do
+            gh release upload "$TAG" "$RUNNER_TEMP/final/$file" --clobber
+          done
+          gh release delete-asset "$TAG" Leverage-signed-candidate.dmg --yes

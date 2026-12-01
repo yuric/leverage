@@ -100,7 +100,10 @@ A retry of the same revision uses its existing tag. Run from a checkout
 of this repository with GitHub CLI authenticated for releases and AWS
 CLI profile `bot-profile` configured for the production account.
 
-The Mac uses its Developer ID signing identity locally. The protected
+The build Mac reads the identity name from the GitHub environment variable
+`LEVERAGE_SIGNING_IDENTITY` and signs locally with its unlocked Keychain.
+Configure `LEVERAGE_NOTARY_APPLE_ID`, `LEVERAGE_NOTARY_TEAM_ID` and
+`LEVERAGE_NOTARY_PASSWORD` once as environment secrets. The protected
 `leverage-mac-release` environment supplies the Apple notarization
 credentials to an ephemeral GitHub-hosted macOS job. The job staples the
 ticket and stores the signed DMG, final checksum and build metadata in a
