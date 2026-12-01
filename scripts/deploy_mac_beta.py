@@ -76,6 +76,10 @@ def select_revision():
     return commit
 
 
+class ChecksFailed(ValueError):
+    """The selected main push cannot be released."""
+
+
 def wait_for_checks(commit):
     end = time.monotonic() + 90 * 60
     while time.monotonic() < end:
@@ -87,7 +91,7 @@ def wait_for_checks(commit):
             if not runs or runs[0]["status"] != "completed":
                 pending.append(workflow)
             elif runs[0]["conclusion"] != "success":
-                raise ValueError(f"{workflow} did not pass: {runs[0]['html_url']}")
+                raise ChecksFailed(f"{workflow} did not pass: {runs[0]['html_url']}")
         if not pending:
             return
         print(f"Waiting for {', '.join(pending)} on {commit[:12]}", flush=True)
@@ -233,7 +237,17 @@ def start():
     with (STATE / "deploy.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         commit = select_revision()
-        wait_for_checks(commit)
+        while True:
+            try:
+                wait_for_checks(commit)
+                break
+            except ChecksFailed:
+                # A newer main push cancels older CI. Move forward only before
+                # allocating a tag or changing an existing in-flight release.
+                newest = main_revision()
+                if (STATE / "in-flight.json").exists() or newest == commit:
+                    raise
+                commit = newest
         checkpoint(commit=commit)
         checkout = STATE / commit
         if not checkout.exists():
