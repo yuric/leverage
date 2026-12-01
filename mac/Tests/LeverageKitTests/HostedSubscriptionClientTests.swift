@@ -153,6 +153,141 @@ struct HostedSubscriptionClientTests {
         ])
     }
 
+    @Test("an active subscription's next payment is read with its amount; a payment due its period's end (FR-012)")
+    func nextPaymentAndPeriodEnd() async throws {
+        let host = "next-payment.subscription.test"
+        let client = client(host, answers: [
+            Self.json(200, #"{"subscription":{"status":"active","plan":"plus","renews_on":"2027-01-15T10:30:00Z","next_payment":{"amount_cents":2163,"currency":"usd"}}}"#),
+            Self.json(200, #"{"subscription":{"status":"active","plan":"plus","renews_on":"2027-01-15T10:30:00Z","next_payment":{"currency":"usd"}}}"#),
+            Self.json(200, #"{"subscription":{"status":"payment_due","payment_due":{"plan":"plus","amount_cents":2000,"declined_on":"2026-12-15T08:00:00Z","pay_by":"2026-12-29T08:00:00Z","period_ends_on":"2027-01-15T10:30:00Z"}}}"#),
+        ])
+        #expect(try await client.subscription() == SubscriptionSnapshot(
+            .active(plan: .plus, renewsOn: Self.utc("2027-01-15T10:30:00Z")),
+            nextPayment: SubscriptionNextPayment(amountCents: 2163, currency: "usd")))
+        let unreadable = try await client.subscription()
+        #expect(unreadable.nextPayment == nil, "a next payment that cannot be read is left out")
+        #expect(unreadable.state.plan == .plus)
+        #expect(try await client.subscription().state == .paymentDue(SubscriptionPaymentDue(
+            plan: .plus, amountCents: 2000, declinedOn: Self.utc("2026-12-15T08:00:00Z"),
+            payBy: Self.utc("2026-12-29T08:00:00Z"), periodEndsOn: Self.utc("2027-01-15T10:30:00Z"))))
+    }
+
+    // MARK: receipts, plan changes and cancelling (FR-012 to FR-015)
+
+    @Test("receipts are read with the bearer, newest first as the service lists them, an unknown plan as none")
+    func receipts() async throws {
+        let host = "receipts.subscription.test"
+        let client = client(host, answers: [
+            Self.json(200, #"{"receipts":[{"id":"in_made_up_2","paid_on":"2026-12-15T08:00:00Z","amount_cents":2163,"currency":"usd","plan":"plus","url":"https://invoice.stripe.com/i/made_up_2","pdf_url":"https://pay.stripe.com/invoice/made_up_2/pdf"},{"id":"in_made_up_1","paid_on":"2026-11-15T08:00:00Z","amount_cents":700,"currency":"usd","plan":"gold","url":"https://invoice.stripe.com/i/made_up_1","pdf_url":null}]}"#),
+            Self.json(200, #"{"receipts":[]}"#),
+        ])
+        let receipts = try await client.receipts()
+        #expect(receipts == [
+            SubscriptionReceipt(
+                id: "in_made_up_2", paidOn: Self.utc("2026-12-15T08:00:00Z"), amountCents: 2163, currency: "usd",
+                plan: .plus, url: URL(string: "https://invoice.stripe.com/i/made_up_2")!,
+                pdfURL: URL(string: "https://pay.stripe.com/invoice/made_up_2/pdf")!),
+            SubscriptionReceipt(
+                id: "in_made_up_1", paidOn: Self.utc("2026-11-15T08:00:00Z"), amountCents: 700, currency: "usd",
+                plan: nil, url: URL(string: "https://invoice.stripe.com/i/made_up_1")!, pdfURL: nil),
+        ])
+        #expect(try await client.receipts().isEmpty)
+        let sent = StubURLProtocol.requests(host: host)
+        #expect(sent.count == 2)
+        #expect(sent.allSatisfy { $0.method == "GET" && $0.url?.path() == "/subscription/receipts" })
+        #expect(sent.allSatisfy { $0.header("Authorization") == "Bearer \(Self.bearer)" })
+    }
+
+    @Test("a receipt whose page is not HTTPS is dropped, and the others are kept; a bad PDF link alone is left out")
+    func receiptPagesChecked() async throws {
+        let host = "receipt-pages.subscription.test"
+        let row = { (id: String, url: String, pdf: String) in
+            #"{"id":"\#(id)","paid_on":"2026-12-15T08:00:00Z","amount_cents":2000,"currency":"usd","plan":"plus","url":"\#(url)","pdf_url":"\#(pdf)"}"#
+        }
+        let rows = [
+            row("in_http", "http://invoice.stripe.com/i/1", "https://pay.stripe.com/1"),
+            row("in_script", "javascript:alert(1)", "https://pay.stripe.com/1"),
+            row("in_user", "https://someone@invoice.stripe.com/i/1", "https://pay.stripe.com/1"),
+            row("in_kept", "https://invoice.stripe.com/i/kept", "http://pay.stripe.com/kept"),
+        ]
+        let client = client(host, answers: [
+            Self.json(200, #"{"receipts":[\#(rows.joined(separator: ","))]}"#),
+            Self.json(200, #"{"receipts":{"id":"in_1"}}"#),
+            Self.json(200, #"{"receipts":[{"id":"in_1"}]}"#),
+        ])
+        let kept = try await client.receipts()
+        #expect(kept.map(\.id) == ["in_kept"])
+        #expect(kept.first?.pdfURL == nil)
+        for _ in 0..<2 {
+            await #expect(throws: SubscriptionServiceError.invalidResponse) { _ = try await client.receipts() }
+        }
+    }
+
+    @Test("a plan change posts the plan key and returns the subscription the service answers with (FR-014)")
+    func changePlan() async throws {
+        let host = "plan.subscription.test"
+        let client = client(host, answers: [
+            Self.json(200, #"{"subscription":{"status":"active","plan":"pro","renews_on":"2027-01-15T10:30:00Z","next_payment":{"amount_cents":17000,"currency":"usd"}}}"#),
+        ])
+        let answer = try await client.changePlan(to: .pro)
+        #expect(answer.state == .active(plan: .pro, renewsOn: Self.utc("2027-01-15T10:30:00Z")))
+        #expect(answer.nextPayment == SubscriptionNextPayment(amountCents: 17000, currency: "usd"))
+        let sent = try #require(StubURLProtocol.requests(host: host).first)
+        #expect(sent.method == "POST")
+        #expect(sent.url?.path() == "/subscription/plan")
+        #expect(sent.header("Authorization") == "Bearer \(Self.bearer)")
+        #expect(sent.header("Content-Type") == "application/json")
+        #expect(try JSONDecoder().decode([String: String].self, from: #require(sent.body)) == ["plan": "pro"])
+    }
+
+    @Test("cancelling posts an empty body and returns the subscription, cancelled with its end date (FR-015)")
+    func cancelSubscription() async throws {
+        let host = "cancel-subscription.subscription.test"
+        let client = client(host, answers: [
+            Self.json(200, #"{"subscription":{"status":"cancelled","plan":"plus","ends_on":"2027-01-15T10:30:00Z"}}"#),
+        ])
+        #expect(try await client.cancelSubscription()
+            == SubscriptionSnapshot(.cancelled(plan: .plus, endsOn: Self.utc("2027-01-15T10:30:00Z"))))
+        let sent = try #require(StubURLProtocol.requests(host: host).first)
+        #expect(sent.method == "POST")
+        #expect(sent.url?.path() == "/subscription/cancel")
+        #expect(sent.header("Authorization") == "Bearer \(Self.bearer)")
+        #expect(try JSONDecoder().decode([String: String].self, from: #require(sent.body)) == [:])
+    }
+
+    @Test("a 409 to a plan change or cancel means there is nothing to manage; 502 and 503 are told apart")
+    func manageRefusals() async throws {
+        let host = "manage-refusals.subscription.test"
+        let conflict = Self.json(409, #"{"error":"There is no subscription to change."}"#)
+        let client = client(host, answers: [
+            conflict, conflict,
+            Self.json(502, #"{"error":"Stripe could not be reached."}"#),
+            Self.json(503, #"{"error":"Billing is not set up."}"#),
+            Self.json(502, #"{"error":"Stripe could not be reached."}"#),
+            Self.json(503, #"{"error":"Billing is not set up."}"#),
+            Self.json(422, #"{"error":"Unknown plan."}"#),
+            Self.json(201, #"{"subscription":{"status":"none"}}"#),
+        ])
+        await #expect(throws: SubscriptionServiceError.nothingToManage) { _ = try await client.changePlan(to: .plus) }
+        await #expect(throws: SubscriptionServiceError.nothingToManage) { _ = try await client.cancelSubscription() }
+        await #expect(throws: SubscriptionServiceError.stripeFailed) { _ = try await client.receipts() }
+        await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await client.receipts() }
+        await #expect(throws: SubscriptionServiceError.stripeFailed) { _ = try await client.cancelSubscription() }
+        await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await client.changePlan(to: .pro) }
+        await #expect(throws: SubscriptionServiceError.invalidResponse) { _ = try await client.changePlan(to: .pro) }
+        await #expect(throws: SubscriptionServiceError.invalidResponse) { _ = try await client.cancelSubscription() }
+    }
+
+    @Test("with no hosted session no receipt, plan change or cancel is sent")
+    func manageNeedsBearer() async throws {
+        let host = "manage-unsigned.subscription.test"
+        let client = client(host, answers: [Self.json(200, #"{"receipts":[]}"#)], token: nil)
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.receipts() }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.changePlan(to: .pro) }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.cancelSubscription() }
+        #expect(StubURLProtocol.requests(host: host).isEmpty)
+    }
+
     // MARK: refusals
 
     @Test(

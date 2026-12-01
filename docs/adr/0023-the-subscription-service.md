@@ -248,3 +248,42 @@ This pull request records the decision and adds no dependency.
   and Link as Checkout does, and whether it pays a failed renewal. The
   documents list both wallets as supported in the portal; the sandbox
   checks of the billing handoff confirm it.
+
+## Addendum: managing the subscription from the app
+
+Added on 2026-12-01 by the pull request that closes the gaps the Mac's
+Subscription page listed (task D5), for the owner to review with this
+ADR. The service now answers the app's Change plan, Cancel subscription
+and receipts itself, as the Decision above says it does, instead of
+sending the owner to Stripe's portal to confirm again. Four details
+differ from, or add to, the text above:
+
+1. **Idempotency keys of a plan change and a cancellation.** The service
+   keeps no row per plan change or cancellation. Their keys are derived
+   from the subscription snapshot row and the moment it last changed
+   (`subscription-<row>-plan-<plan>-<time>`, `subscription-<row>-cancel-<time>`).
+   The owner's account row is locked for the call, and the snapshot takes
+   Stripe's answer before the lock is released, so a retry of the same
+   request repeats its key and a later change gets a key of its own.
+   Choosing the plan Stripe already has, or cancelling a subscription
+   already set to end, writes nothing.
+2. **The next payment's amount is read, not stored.** For an active
+   subscription the state read asks Stripe for a preview of the next
+   invoice
+   ([Create a preview invoice](https://docs.stripe.com/api/invoices/create_preview))
+   and answers its `amount_due`, which includes tax, a plan change's
+   proration and any credit. The read was answered from stored state
+   alone before; when Stripe cannot answer, the amount is left out and
+   the read still succeeds.
+3. **Receipts are the paid invoices.** The receipts are the bound
+   Customer's last 24 paid invoices
+   ([List all invoices](https://docs.stripe.com/api/invoices/list)), each
+   with its Stripe-hosted invoice page, which View opens, and its PDF.
+   They are read when the app asks and are not stored, as above.
+4. **No plan change once the subscription is set to end.** A change would
+   leave a proration that Stripe still collects at the end of the period
+   ([Cancel subscriptions](https://docs.stripe.com/billing/subscriptions/cancel)),
+   so the service refuses it. Cancelling sets `cancel_at_period_end`
+   ([Update a subscription](https://docs.stripe.com/api/subscriptions/update)).
+   There is no route to undo a cancellation, since FR-015 shows no offer
+   to stay.

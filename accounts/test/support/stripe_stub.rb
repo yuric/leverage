@@ -21,6 +21,9 @@ module StripeStub
       @saved_environment = StripeStub.environment.keys.index_with { |key| ENV[key] }
       ENV.update(StripeStub.environment)
       WebMock.disable_net_connect!
+      # The state read asks Stripe for the next invoice. Unless a test says
+      # otherwise, Stripe cannot preview it, and the read leaves it out.
+      stub_stripe(:post, "/invoices/create_preview", { error: { type: "invalid_request_error", message: "No upcoming invoice" } }, status: 404)
     end
     base.teardown do
       @saved_environment.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
@@ -69,6 +72,29 @@ module StripeStub
     { id: id, object: "invoice", status: status, amount_due: amount_due, currency: "usd", customer: "cus_test_1",
       attempt_count: attempt_count,
       parent: { type: "subscription_details", subscription_details: { subscription: subscription } } }
+  end
+
+  # A preview of the subscription's next invoice, tax included.
+  def preview_object(amount_due: 2163, currency: "usd")
+    { id: "upcoming_in_test_1", object: "invoice", status: "draft", amount_due: amount_due, currency: currency,
+      customer: "cus_test_1", total: amount_due }
+  end
+
+  # A paid invoice of a plan, with its line's price; a proration line first
+  # when one is given, as Stripe sorts them.
+  def paid_invoice(id, plan: "plus", paid_at: Time.utc(2026, 12, 15), amount_paid: 2000, proration_price: nil, hosted: true)
+    line = ->(price, proration) do
+      { id: "il_#{SecureRandom.hex(4)}", object: "line_item", amount: amount_paid, currency: "usd",
+        parent: { type: "subscription_item_details", subscription_item_details: { proration: proration, subscription: "sub_test_1" } },
+        pricing: { type: "price_details", price_details: { price: price, product: "prod_test_1" } } }
+    end
+    lines = [line.call(plan ? StripeStub::PRICES.fetch(plan, plan) : "price_other", false)]
+    lines.unshift(line.call(proration_price, true)) if proration_price
+    { id: id, object: "invoice", status: "paid", amount_paid: amount_paid, currency: "usd", customer: "cus_test_1",
+      created: paid_at.to_i - 60, status_transitions: { paid_at: paid_at.to_i },
+      hosted_invoice_url: hosted ? "https://invoice.stripe.com/i/acct_test/#{id}" : nil,
+      invoice_pdf: hosted ? "https://pay.stripe.com/invoice/acct_test/#{id}/pdf" : nil,
+      lines: { object: "list", data: lines, has_more: false } }
   end
 
   def event_payload(type, object, id: "evt_#{SecureRandom.hex(8)}", created: Time.current, livemode: false)

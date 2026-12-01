@@ -17,10 +17,6 @@ class Subscription < ApplicationRecord
     current_environment.find_by(user: user)
   end
 
-  def self.state_for(user)
-    self.for(user)&.state || NONE
-  end
-
   def ongoing?
     ONGOING.include?(status)
   end
@@ -55,8 +51,11 @@ class Subscription < ApplicationRecord
 
     summary = payment_method_summary
     shown = if payment_due?
-      { status: "payment_due", payment_due: { plan: plan, amount_cents: failed_amount_cents,
-        declined_on: time(first_failed_at), pay_by: time(payment_due_by) } }
+      due = { plan: plan, amount_cents: failed_amount_cents, declined_on: time(first_failed_at), pay_by: time(payment_due_by) }
+      # The end of the paid period: the day the subscription ends if it is
+      # cancelled while the payment is due.
+      due[:period_ends_on] = time(current_period_end) if current_period_end
+      { status: "payment_due", payment_due: due }
     elsif cancel_at_period_end || cancel_at
       { status: "cancelled", plan: plan, ends_on: time(cancel_at || current_period_end) }
     else

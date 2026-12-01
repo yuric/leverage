@@ -49,6 +49,9 @@ struct SubscriptionTests {
         await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.openCheckout(for: .plus) }
         await #expect(throws: SubscriptionServiceError.notSetUp) { try await service.cancelCheckout() }
         await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.openPortal(nil) }
+        #expect(try await service.receipts().isEmpty)
+        await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.changePlan(to: .pro) }
+        await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.cancelSubscription() }
     }
 
     @Test("a store kept in memory starts with no subscription and keeps what it is given")
@@ -105,5 +108,52 @@ struct SubscriptionTests {
             #expect(try JSONDecoder.subscription.decode(SubscriptionPaymentMethod.self, from: data).last4 == nil)
         }
         #expect(SubscriptionPaymentMethod(kind: .card, last4: "0042").last4 == "0042")
+    }
+
+    // MARK: the next payment and the paid period (FR-012, FR-015)
+
+    @Test("a next payment is written beside the state and read back; a file without one reads as none")
+    func nextPaymentCoding() throws {
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        let snapshot = SubscriptionSnapshot(
+            .active(plan: .plus, renewsOn: day), paymentMethod: .init(kind: .link),
+            nextPayment: SubscriptionNextPayment(amountCents: 2163, currency: "usd"))
+        let data = try JSONEncoder.subscription.encode(snapshot)
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(Set(object.keys) == ["status", "plan", "renews_on", "payment_method", "next_payment"])
+        let next = try #require(object["next_payment"] as? [String: Any])
+        #expect(next["amount_cents"] as? Int == 2163)
+        #expect(next["currency"] as? String == "usd")
+        #expect(try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: data) == snapshot)
+
+        let earlier = Data(#"{"plan":"plus","renews_on":"2027-01-15T00:00:00Z","status":"active","payment_method":{"kind":"link"}}"#.utf8)
+        let read = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: earlier)
+        #expect(read.nextPayment == nil)
+        #expect(read.paymentMethod == SubscriptionPaymentMethod(kind: .link))
+        let broken = Data(#"{"status":"active","plan":"plus","renews_on":"2027-01-15T00:00:00Z","next_payment":{"amount_cents":"lots"}}"#.utf8)
+        let lenient = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: broken)
+        #expect(lenient.nextPayment == nil)
+        #expect(lenient.state.plan == .plus)
+    }
+
+    @Test("a payment due keeps the end of the paid period when the service gives it, and reads without it")
+    func periodEndsOn() throws {
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        let ends = Date(timeIntervalSince1970: 1_801_209_600)
+        let due = SubscriptionPaymentDue(plan: .plus, amountCents: 2000, declinedOn: day, payBy: day, periodEndsOn: ends)
+        let data = try JSONEncoder.subscription.encode(SubscriptionState.paymentDue(due))
+        #expect(String(decoding: data, as: UTF8.self).contains(#""period_ends_on":"#))
+        #expect(try JSONDecoder.subscription.decode(SubscriptionState.self, from: data) == .paymentDue(due))
+
+        let without = SubscriptionPaymentDue(plan: .plus, amountCents: 2000, declinedOn: day, payBy: day)
+        #expect(without.periodEndsOn == nil)
+        let bare = try JSONEncoder.subscription.encode(without)
+        #expect(!String(decoding: bare, as: UTF8.self).contains("period_ends_on"))
+        let earlier = Data(#"{"status":"payment_due","payment_due":{"plan":"plus","amount_cents":2000,"declined_on":"2026-12-15T08:00:00Z","pay_by":"2026-12-29T08:00:00Z"}}"#.utf8)
+        guard case .paymentDue(let read) = try JSONDecoder.subscription.decode(SubscriptionState.self, from: earlier) else {
+            Issue.record("not a payment due")
+            return
+        }
+        #expect(read.periodEndsOn == nil)
     }
 }

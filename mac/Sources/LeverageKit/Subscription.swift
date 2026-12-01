@@ -25,19 +25,23 @@ public enum SubscriptionPlan: String, Codable, CaseIterable, Sendable {
 }
 
 /// A subscription payment that did not go through (FR-017, FR-018): the
-/// plan it was for, the amount in US cents, the day it was declined, and the
-/// day by which the owner can update the payment method.
+/// plan it was for, the amount in US cents, the day it was declined, the
+/// day by which the owner can update the payment method and, when the
+/// service reports it, the end of the period already paid for: the day the
+/// subscription ends if it is cancelled now (FR-015).
 public struct SubscriptionPaymentDue: Codable, Equatable, Sendable {
     public let plan: SubscriptionPlan
     public let amountCents: Int
     public let declinedOn: Date
     public let payBy: Date
+    public let periodEndsOn: Date?
 
-    public init(plan: SubscriptionPlan, amountCents: Int, declinedOn: Date, payBy: Date) {
+    public init(plan: SubscriptionPlan, amountCents: Int, declinedOn: Date, payBy: Date, periodEndsOn: Date? = nil) {
         self.plan = plan
         self.amountCents = amountCents
         self.declinedOn = declinedOn
         self.payBy = payBy
+        self.periodEndsOn = periodEndsOn
     }
 
     enum CodingKeys: String, CodingKey {
@@ -45,6 +49,25 @@ public struct SubscriptionPaymentDue: Codable, Equatable, Sendable {
         case amountCents = "amount_cents"
         case declinedOn = "declined_on"
         case payBy = "pay_by"
+        case periodEndsOn = "period_ends_on"
+    }
+}
+
+/// What Stripe will charge at an active subscription's next renewal
+/// (FR-012): its upcoming invoice's amount due, with tax, proration and
+/// credit included, in cents of a lowercase ISO currency.
+public struct SubscriptionNextPayment: Codable, Equatable, Sendable {
+    public let amountCents: Int
+    public let currency: String
+
+    public init(amountCents: Int, currency: String) {
+        self.amountCents = amountCents
+        self.currency = currency
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case amountCents = "amount_cents"
+        case currency
     }
 }
 
@@ -213,16 +236,22 @@ extension SubscriptionPaymentMethod: Codable {
 }
 
 /// The subscription as the service last reported it, as this Mac keeps it
-/// (FR-023): its state and, when Stripe reports one, the payment method
-/// summary of FR-016. Written flat, in the service's own shape: the state's
-/// keys, and `payment_method` beside them.
+/// (FR-023): its state and, when Stripe reports them, the payment method
+/// summary of FR-016 and the next payment's amount (FR-012). Written flat,
+/// in the service's own shape: the state's keys, and `payment_method` and
+/// `next_payment` beside them.
 public struct SubscriptionSnapshot: Equatable, Sendable {
     public var state: SubscriptionState
     public var paymentMethod: SubscriptionPaymentMethod?
+    public var nextPayment: SubscriptionNextPayment?
 
-    public init(_ state: SubscriptionState, paymentMethod: SubscriptionPaymentMethod? = nil) {
+    public init(
+        _ state: SubscriptionState, paymentMethod: SubscriptionPaymentMethod? = nil,
+        nextPayment: SubscriptionNextPayment? = nil
+    ) {
         self.state = state
         self.paymentMethod = paymentMethod
+        self.nextPayment = nextPayment
     }
 
     /// No subscription and no payment method.
@@ -230,19 +259,54 @@ public struct SubscriptionSnapshot: Equatable, Sendable {
 }
 
 extension SubscriptionSnapshot: Codable {
-    private enum CodingKeys: String, CodingKey { case paymentMethod = "payment_method" }
+    private enum CodingKeys: String, CodingKey {
+        case paymentMethod = "payment_method"
+        case nextPayment = "next_payment"
+    }
 
-    /// A payment method that cannot be read is left out; the state still is.
+    /// A payment method or next payment that cannot be read is left out;
+    /// the state still is.
     public init(from decoder: any Decoder) throws {
         state = try SubscriptionState(from: decoder)
         let container = try decoder.container(keyedBy: CodingKeys.self)
         paymentMethod = (try? container.decodeIfPresent(SubscriptionPaymentMethod.self, forKey: .paymentMethod)) ?? nil
+        nextPayment = (try? container.decodeIfPresent(SubscriptionNextPayment.self, forKey: .nextPayment)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
         try state.encode(to: encoder)
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(paymentMethod, forKey: .paymentMethod)
+        try container.encodeIfPresent(nextPayment, forKey: .nextPayment)
+    }
+}
+
+/// A paid invoice of the owner's subscription, as the receipts list shows
+/// it (FR-012): the day it was paid, the amount in cents of a lowercase ISO
+/// currency, the plan when its price is one of the three, and Stripe's page
+/// for it, which View opens (FR-013). Receipts are read when the page asks
+/// and kept in memory only, never on this Mac's disk (ADR 0023); their URLs
+/// are never logged.
+public struct SubscriptionReceipt: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let paidOn: Date
+    public let amountCents: Int
+    public let currency: String
+    public let plan: SubscriptionPlan?
+    public let url: URL
+    public let pdfURL: URL?
+
+    public init(
+        id: String, paidOn: Date, amountCents: Int, currency: String, plan: SubscriptionPlan?, url: URL,
+        pdfURL: URL? = nil
+    ) {
+        self.id = id
+        self.paidOn = paidOn
+        self.amountCents = amountCents
+        self.currency = currency
+        self.plan = plan
+        self.url = url
+        self.pdfURL = pdfURL
     }
 }
 
@@ -288,7 +352,8 @@ public enum SubscriptionServiceError: Error, Equatable, Sendable {
     case signedOut
     /// Checkout refused: a subscription has not ended (409).
     case alreadySubscribed
-    /// The portal refused: no subscription to manage (409).
+    /// The portal, a plan change or a cancel refused: no subscription to
+    /// manage, or one already set to end (409).
     case nothingToManage
     /// The service could not be reached, was busy, or a proxy answered.
     case unreachable
@@ -297,8 +362,9 @@ public enum SubscriptionServiceError: Error, Equatable, Sendable {
 }
 
 /// The subscription service at the account host (FR-021, ADR 0023): reads
-/// the owner's subscription, opens and cancels Checkout, and opens Stripe's
-/// customer portal.
+/// the owner's subscription and receipts, opens and cancels Checkout,
+/// changes the plan, cancels the subscription, and opens Stripe's customer
+/// portal.
 public protocol SubscriptionServiceClient: Sendable {
     /// What is this owner's subscription?
     func subscription() async throws -> SubscriptionSnapshot
@@ -308,6 +374,14 @@ public protocol SubscriptionServiceClient: Sendable {
     func cancelCheckout() async throws
     /// Opens Stripe's customer portal, at `flow` when one is given.
     func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL
+    /// The owner's paid receipts, newest first (FR-012).
+    func receipts() async throws -> [SubscriptionReceipt]
+    /// Moves the subscription to `plan`; the difference in price is on the
+    /// next invoice (FR-014). Answers the subscription as it now is.
+    func changePlan(to plan: SubscriptionPlan) async throws -> SubscriptionSnapshot
+    /// Cancels the subscription at the end of the paid period (FR-015).
+    /// Answers the subscription as it now is.
+    func cancelSubscription() async throws -> SubscriptionSnapshot
 }
 
 /// The client of a build with no hosted session, so no subscription
@@ -324,6 +398,16 @@ public struct NoSubscriptionService: SubscriptionServiceClient {
     public func cancelCheckout() async throws { throw SubscriptionServiceError.notSetUp }
 
     public func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL {
+        throw SubscriptionServiceError.notSetUp
+    }
+
+    public func receipts() async throws -> [SubscriptionReceipt] { [] }
+
+    public func changePlan(to plan: SubscriptionPlan) async throws -> SubscriptionSnapshot {
+        throw SubscriptionServiceError.notSetUp
+    }
+
+    public func cancelSubscription() async throws -> SubscriptionSnapshot {
         throw SubscriptionServiceError.notSetUp
     }
 }

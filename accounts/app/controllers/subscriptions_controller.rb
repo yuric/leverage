@@ -12,7 +12,28 @@ class SubscriptionsController < ActionController::API
   end
 
   def show
-    render json: { subscription: Subscription.state_for(@user) }
+    render json: { subscription: state }
+  end
+
+  def receipts
+    render json: { receipts: Billing::Receipts.for(@user) }
+  end
+
+  def change_plan
+    plan = params[:plan]
+    return problem("Choose starter, plus or pro.", :unprocessable_entity) unless Billing::PLANS.include?(plan)
+
+    case Billing::Changes.change_plan(@user, plan)
+    when :no_subscription then problem("There is no subscription to change.", :conflict)
+    when :ending then problem("The subscription is set to end. Subscribe again after it ends.", :conflict)
+    else render json: { subscription: state }
+    end
+  end
+
+  def cancel
+    return problem("There is no subscription to cancel.", :conflict) if Billing::Changes.cancel(@user) == :no_subscription
+
+    render json: { subscription: state }
   end
 
   def create_checkout
@@ -42,6 +63,17 @@ class SubscriptionsController < ActionController::API
   end
 
   private
+
+  # The state the Mac decodes; an active subscription also has its next
+  # payment's amount when Stripe can preview it.
+  def state
+    row = Subscription.for(@user)
+    shown = row&.state || Subscription::NONE
+    return shown unless shown[:status] == "active"
+
+    next_payment = Billing::NextPayment.for(@user, row)
+    next_payment ? shown.merge(next_payment: next_payment) : shown
+  end
 
   def authenticate
     match = /\ABearer (\S+)\z/i.match(request.authorization.to_s)

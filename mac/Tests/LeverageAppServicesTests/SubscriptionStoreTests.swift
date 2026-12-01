@@ -21,6 +21,11 @@ struct SubscriptionStoreTests {
             .paymentDue(SubscriptionPaymentDue(plan: .pro, amountCents: 10_000, declinedOn: day, payBy: later)),
             paymentMethod: SubscriptionPaymentMethod(kind: .applePay)),
         SubscriptionSnapshot(.cancelled(plan: .starter, endsOn: later)),
+        SubscriptionSnapshot(
+            .active(plan: .pro, renewsOn: later), paymentMethod: card,
+            nextPayment: SubscriptionNextPayment(amountCents: 10_863, currency: "usd")),
+        SubscriptionSnapshot(.paymentDue(SubscriptionPaymentDue(
+            plan: .plus, amountCents: 2000, declinedOn: day, payBy: later, periodEndsOn: later))),
     ]
 
     @Test("every state written is read back by a new store on the same folder")

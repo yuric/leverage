@@ -86,7 +86,32 @@ struct SubscriptionRenderTests {
         let text = try text(of: SubscriptionContent(model: rig.page, email: nil), height: 720)
         #expect(shows(text, ["Your subscription", "Active", "Plus, $20 a month", "Change plan",
                              "$20.00 on February 15, 2027", "Visa ending in 4242", "Expires 12/30", "Update",
-                             "Receipts", "View receipts", "Cancel subscription"]))
+                             "Receipts", "Cancel subscription"]))
+    }
+
+    @Test("the receipts list each paid invoice newest first with its date, amount, plan, Paid and View (FR-012)")
+    func receipts() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(
+            .active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews),
+            paymentMethod: SubscriptionPageModelTests.visa,
+            nextPayment: SubscriptionNextPayment(amountCents: 2163, currency: "usd")))
+        rig.service.receiptsAnswer.value = .success(SubscriptionPageModelTests.receipts)
+        await rig.page.loadReceipts()
+        let text = try text(of: SubscriptionContent(model: rig.page, email: nil), height: 900)
+        #expect(shows(text, ["$21.63 on February 15, 2027", "Receipts", "January 15, 2027", "$21.63, Plus",
+                             "December 15, 2026", "$20.00, Plus", "November 15, 2026", "$7.00", "Paid", "View"]))
+        let newest = try #require(text.range(of: "January 15, 2027"))
+        let older = try #require(text.range(of: "December 15, 2026"))
+        #expect(newest.lowerBound < older.lowerBound)
+    }
+
+    @Test("receipts that cannot be read leave View receipts, which opens Stripe's portal")
+    func receiptsFallback() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews)))
+        rig.service.receiptsAnswer.value = .failure(SubscriptionServiceError.unreachable)
+        await rig.page.loadReceipts()
+        let text = try text(of: SubscriptionContent(model: rig.page, email: nil), height: 720)
+        #expect(shows(text, ["Your receipts could not be read", "View receipts"]))
     }
 
     @Test("a failed payment shows the banner with the date to update by (FR-017)")
@@ -130,9 +155,11 @@ struct SubscriptionRenderTests {
         rig.page.dismiss()
 
         rig.page.showChangePlan()
-        #expect(shows(try text(of: sheet, width: 660, height: 420), [
-            "Change plan", "Your plan", "Choose Pro", "Choose Starter",
+        let changePlan = try text(of: sheet, width: 660, height: 420)
+        #expect(shows(changePlan, [
+            "Change plan", "Your plan", "Choose Pro", "Choose Starter", "added to or taken off your next payment",
         ]))
+        #expect(!changePlan.contains("browser"))
         rig.page.dismiss()
 
         rig.page.askToCancel()
@@ -140,6 +167,16 @@ struct SubscriptionRenderTests {
             "Cancel subscription?", "ends on February 15, 2027", "No further payment is taken",
             "Keep subscription", "Cancel subscription",
         ]))
+        rig.page.dismiss()
+
+        let due = SubscriptionPaymentDue(
+            plan: .plus, amountCents: 2000, declinedOn: SubscriptionModelTests.day("2027-01-15"),
+            payBy: SubscriptionModelTests.day("2027-01-29"), periodEndsOn: SubscriptionPageModelTests.renews)
+        let dueRig = Rig(stored: SubscriptionSnapshot(.paymentDue(due)))
+        dueRig.page.askToCancel()
+        let dueSheet = try text(of: SubscriptionSheet(model: dueRig.page, email: nil), width: 460, height: 320)
+        #expect(shows(dueSheet, ["ends on February 15, 2027"]))
+        #expect(!dueSheet.contains("Stripe opens"))
     }
 
     @Test("a failure shows on the page with Try again")

@@ -955,9 +955,10 @@ account ID tracks the wait shared by overflow accounts.
 subscription service at the account host ([ADR 0023](adr/0023-the-subscription-service.md)).
 It reads the native session's bearer from the same Keychain store as
 `HostedAccountAccess` for each call and follows no redirect. It reads the
-subscription, opens and expires Checkout and opens Stripe's customer
-portal; the app opens the pages it answers with in the default browser and
-logs none of their URLs. `Live` passes it only in the public build, where
+subscription and its receipts, opens and expires Checkout, changes the plan,
+cancels the subscription and opens Stripe's customer portal; the app opens
+the pages it answers with, receipts' included, in the default browser and
+logs none of their URLs. Receipts are kept in memory only. `Live` passes it only in the public build, where
 the hosted session exists; every other build passes
 `NoSubscriptionService`, which has no subscription and opens nothing. The
 local API never holds the bearer and never calls the service.
