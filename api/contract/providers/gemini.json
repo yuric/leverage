@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "provider": "gemini",
+  "display_name": "Gemini",
+  "runs_work": true,
+  "single_login": true,
+  "sources": {
+    "display_name": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:325",
+      "evidence": "PRD"
+    },
+    "runs_work": {
+      "source": "mac/Sources/LeverageRunner/RunnerConfiguration.swift:103-106",
+      "evidence": "PRD",
+      "note": "The runner starts only a login's tool; PRD, Open decisions: an API token is not an available candidate."
+    },
+    "single_login": {
+      "source": "api/lib/leverage/transitions/entries/add_credential.rb:26",
+      "evidence": "PRD",
+      "note": "Antigravity has one sign-in for the whole Mac (PRD, Two kinds); the database also allows one (api/db/structure.sql:1235)."
+    }
+  }
+}

@@ -222,6 +222,7 @@
     {"operation_id": "get_imaginarium_catalog", "method": "GET", "path": "/v1/owner/imaginarium/catalog", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "get_task", "method": "GET", "path": "/v1/owner/tasks/{id}", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "list_decisions", "method": "GET", "path": "/v1/owner/decisions", "caller": "owner", "commands": ["read"], "tag": "owner"},
+    {"operation_id": "get_workspace_export", "method": "GET", "path": "/v1/owner/export", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "list_seats", "method": "GET", "path": "/v1/owner/seats", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "list_projects", "method": "GET", "path": "/v1/owner/projects", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "list_rules", "method": "GET", "path": "/v1/owner/rules", "caller": "owner", "commands": ["read"], "tag": "owner"},

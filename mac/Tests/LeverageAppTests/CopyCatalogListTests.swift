@@ -15,7 +15,7 @@ struct CopyCatalogListTests {
             "CredentialsCopy", "AddTokenCopy", "NeedsYouCopy", "HandoffCopy", "ImaginariumCopy", "RulesCopy",
             "AppearanceSettingsCopy", "DecidedCopy",
             "ActivityCopy", "ProjectsCopy", "WorkspaceSettingsCopy", "SetupAssistantCopy", "SetupChecklistCopy",
-            "SubscriptionCopy",
+            "SubscriptionCopy", "ExportCopy",
         ])
         for catalog in CopyCatalogs.all {
             #expect(!catalog.allTexts.isEmpty)

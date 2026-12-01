@@ -35,5 +35,6 @@ enum CopyCatalogs {
         SetupAssistantCopy.self,
         SetupChecklistCopy.self,
         SubscriptionCopy.self,
+        ExportCopy.self,
     ]
 }

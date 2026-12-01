@@ -24,6 +24,13 @@ struct LeverageApp: App {
                     .keyboardShortcut("n")
                     .disabled(!model.isSignedIn)
             }
+            CommandGroup(after: .newItem) {
+                Button(ExportCopy.menuItem.text) {
+                    let api = model.screens?.owner
+                    Task { await WorkspaceExportFlow.run(api: api) }
+                }
+                .disabled(!model.isSignedIn)
+            }
             CommandGroup(before: .appTermination) {
                 Button(ShellCopy.signOut.text) { Task { await model.signOut() } }
                     .disabled(!model.canSignOut)

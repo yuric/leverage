@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "provider": "openai_api",
+  "display_name": "OpenAI API",
+  "runs_work": false,
+  "single_login": false,
+  "api": {
+    "base_url": "https://api.openai.com/v1",
+    "auth": {
+      "header": "Authorization",
+      "scheme": "Bearer"
+    },
+    "validity_method": "GET",
+    "validity_path": "/models",
+    "request_headers": {},
+    "response_headers": [
+      "x-ratelimit-remaining-requests"
+    ],
+    "reader": "openai_models"
+  },
+  "sources": {
+    "display_name": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:205-206",
+      "evidence": "PRD"
+    },
+    "runs_work": {
+      "source": "mac/Sources/LeverageRunner/RunnerConfiguration.swift:103-106",
+      "evidence": "PRD",
+      "note": "The runner refuses a token's provider (FR-071)."
+    },
+    "single_login": {
+      "source": "api/lib/leverage/transitions/entries/add_credential.rb:26",
+      "evidence": "PRD",
+      "note": "Only a login can be single."
+    },
+    "api.base_url": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:205-206,223",
+      "evidence": "documented",
+      "note": "The validity address today is base_url followed by validity_path."
+    },
+    "api.auth": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:205-206,197,225",
+      "evidence": "documented"
+    },
+    "api.validity_method": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:224",
+      "evidence": "PRD"
+    },
+    "api.validity_path": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:205-206,223",
+      "evidence": "documented"
+    },
+    "api.request_headers": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:205-206,226",
+      "evidence": "documented"
+    },
+    "api.response_headers": {
+      "source": "mac/Sources/LeverageKit/ProviderCatalog.swift:205-206,227",
+      "evidence": "documented"
+    },
+    "api.reader": {
+      "source": "mac/Sources/LeverageHelper/Tokens/TokenReaders.swift:18-23",
+      "evidence": "PRD",
+      "note": "A 200 reply with a data list whose object is list; its figure is the first allowed response header."
+    }
+  }
+}

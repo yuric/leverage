@@ -27,6 +27,8 @@ and leaves its meaning to the PRD.
 | `readers.json` | The credential readers per provider, and which are provisional. |
 | `goal_fold.json` | How a task's goal was folded into its details, with examples (decisions.md, UI-1). |
 | `models.json` | The model catalog: each login provider's models, the efforts each accepts and its default model, each with how it is known (decisions.md, UX-4). |
+| `providers/<provider>.json` | One provider descriptor per registry credential provider: display name, whether it carries out work, single login, and a token's API, each fact with its source ([ADR 0022](../../docs/adr/0022-providers-and-harnesses.md)). [Its README](providers/README.md) is the guide to adding a provider or a harness. |
+| `harnesses/<harness>.json` | One harness descriptor per harness: runtime, the logins it accepts, what work it can do and its command-line tool, each fact with its source. |
 | `openapi.json` | The agent, owner and helper interfaces, in OpenAPI 3.1. |
 | `traces/<nn>-<name>.json` | The golden traces. |
 | `meta/<file>.schema.json` | The shape of each data file above, in JSON Schema 2020-12. |
@@ -363,7 +365,10 @@ How the traces write what the PRD leaves to the writer:
   `registry.json` from its own path and decodes it into plain `Codable`
   structs with explicit coding keys (`.convertFromSnakeCase` would also
   rewrite the keys of `lists`). No Swift code reads the contract at run
-  time yet.
+  time yet. `scripts/generate_swift_contract.py` writes the fixed lists,
+  the model catalog and the provider and harness descriptors into
+  `mac/Sources/LeverageKit/Generated/`, and a JSON copy of the descriptors
+  that the stand-ins read into `mac/Tests/StandIns/providers.json`.
 
 ## Tests
 
@@ -1009,6 +1014,26 @@ under [Account menu](decisions.md#account-menu).
   like `get_workspace_settings`, not `x-provisional`.
 - It adds no command, event, state table row or Needs you item.
 
+## What Export workspace added
+
+Export workspace is [FR-085](../../docs/PRD.md#hosted-workspace-access).
+
+- The registry and `openapi.json` gain the owner read
+  `get_workspace_export` (`GET /v1/owner/export`, caller `owner`, command
+  `read`, tag `owner`, security `ownerSession`), answered with
+  `Cache-Control: no-store`. It is final, not `x-provisional`.
+- It returns `WorkspaceExport`: `format` (`leverage-workspace-export`),
+  `format_version` (1), `exported_at`, `as_of_seq`, the projects whose
+  content is present (`ExportProject` with its `ExportBriefEntry` list),
+  their tasks (`ExportTask` with `ExportCriterion`, `ExportEvidence`,
+  `ExportAction`, `ExportQuestion`, `ExportComment`, `ExportReview` and
+  `ExportEvent`), and how many projects and tasks were left out because
+  their content was deleted. People are named, not identified: a seat by
+  its name, the owner as `Owner`, the app as `Leverage`. An event carries
+  its `seq`, time, type and actor, never its payload. A change to this
+  shape raises `format_version`.
+- It adds no command, event, state table row or Needs you item.
+
 ## What the subscription's Needs you item added
 
 `needs_you.json` defines `subscription_payment_failed` (FR-017, FR-018),
@@ -1036,3 +1061,22 @@ reset and any resolution link to the work event through `cause_id`.
 `InboxItem` refers to a seat. The `open_agents` choice opens the Agents
 screen and leaves the item open. `Seat` adds optional, nullable
 `present` and `restart_pending` fields for the roster.
+
+## What providers and harnesses added
+
+[ADR 0022](../../docs/adr/0022-providers-and-harnesses.md) splits who
+issues and bills a credential, its provider, from what carries out the
+work on it, its harness. `providers/` holds one descriptor per registry
+credential provider and `harnesses/` one per harness, each with
+`schema_version` 1 and a `sources` entry for every fact: where today's
+code or documents state it and how it is known, in the kit's evidence
+levels, of which `models.json` admits the first four. The descriptors
+state today's facts only; nothing on the server or the Mac reads them at
+run time yet. `meta/providers.schema.json` holds the base-address host
+allow-list, which names no loopback host (FR-078).
+`providers_contract_test.rb` checks each file against its schema, one
+provider file per registry provider (FR-059), and one harness for each
+provider that carries out work. The generator refuses an unknown schema
+version, an unsourced fact, a base address off the allow-list and a
+loopback host. The guide [Adding a provider or a harness](providers/README.md)
+lists the files and checks for each kind of addition.

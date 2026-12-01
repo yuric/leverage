@@ -1,0 +1,368 @@
+import Foundation
+
+// `WorkspaceExport` and the components it names (FR-085): a portable,
+// readable copy of the workspace's projects and tasks. Timestamps stay the
+// contract's own strings and enumerated values stay plain strings, so a file
+// written today still reads after the lists grow. A nullable field is always
+// written, as `null`, because every field of the contract is required.
+
+/// `WorkspaceExport`.
+public struct WorkspaceExport: Codable, Equatable, Sendable {
+    public let format: String
+    public let formatVersion: Int
+    public let exportedAt: String
+    public let asOfSeq: Int
+    public let projects: [ExportProject]
+    public let tasks: [ExportTask]
+    /// Projects left out because their content was deleted.
+    public let deletedProjects: Int
+    /// Tasks left out because their content was deleted.
+    public let deletedTasks: Int
+
+    public init(
+        format: String = "leverage-workspace-export", formatVersion: Int = 1, exportedAt: String, asOfSeq: Int,
+        projects: [ExportProject], tasks: [ExportTask], deletedProjects: Int, deletedTasks: Int
+    ) {
+        self.format = format
+        self.formatVersion = formatVersion
+        self.exportedAt = exportedAt
+        self.asOfSeq = asOfSeq
+        self.projects = projects
+        self.tasks = tasks
+        self.deletedProjects = deletedProjects
+        self.deletedTasks = deletedTasks
+    }
+
+    /// The keys of the contract.
+    public static let contractKeys = [
+        "format", "format_version", "exported_at", "as_of_seq", "projects", "tasks", "deleted_projects",
+        "deleted_tasks",
+    ]
+
+    enum CodingKeys: String, CodingKey {
+        case format
+        case formatVersion = "format_version"
+        case exportedAt = "exported_at"
+        case asOfSeq = "as_of_seq"
+        case projects, tasks
+        case deletedProjects = "deleted_projects"
+        case deletedTasks = "deleted_tasks"
+    }
+}
+
+/// `ExportProject`.
+public struct ExportProject: Codable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let goal: String
+    public let imaginarium: Bool
+    public let createdAt: String
+    public let brief: [ExportBriefEntry]
+
+    public init(
+        id: String, name: String, goal: String, imaginarium: Bool, createdAt: String, brief: [ExportBriefEntry]
+    ) {
+        self.id = id
+        self.name = name
+        self.goal = goal
+        self.imaginarium = imaginarium
+        self.createdAt = createdAt
+        self.brief = brief
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, goal, imaginarium
+        case createdAt = "created_at"
+        case brief
+    }
+}
+
+/// `ExportBriefEntry`: kind is `rule`, `decision` or `lesson`.
+public struct ExportBriefEntry: Codable, Equatable, Sendable {
+    public let kind: String
+    public let text: String
+
+    public init(kind: String, text: String) {
+        self.kind = kind
+        self.text = text
+    }
+}
+
+/// `ExportTask`.
+public struct ExportTask: Codable, Equatable, Sendable {
+    public let id: String
+    public let projectID: String?
+    public let title: String
+    public let details: String
+    public let workReference: String?
+    public let state: String
+    public let priority: String
+    public let round: Int
+    public let imaginariumEntryID: String?
+    public let createdAt: String
+    public let updatedAt: String
+    public let criteria: [ExportCriterion]
+    public let actions: [ExportAction]
+    public let questions: [ExportQuestion]
+    public let comments: [ExportComment]
+    public let reviews: [ExportReview]
+    public let timeline: [ExportEvent]
+
+    public init(
+        id: String, projectID: String?, title: String, details: String, workReference: String?, state: String,
+        priority: String, round: Int, imaginariumEntryID: String?, createdAt: String, updatedAt: String,
+        criteria: [ExportCriterion], actions: [ExportAction], questions: [ExportQuestion],
+        comments: [ExportComment], reviews: [ExportReview], timeline: [ExportEvent]
+    ) {
+        self.id = id
+        self.projectID = projectID
+        self.title = title
+        self.details = details
+        self.workReference = workReference
+        self.state = state
+        self.priority = priority
+        self.round = round
+        self.imaginariumEntryID = imaginariumEntryID
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.criteria = criteria
+        self.actions = actions
+        self.questions = questions
+        self.comments = comments
+        self.reviews = reviews
+        self.timeline = timeline
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case projectID = "project_id"
+        case title, details
+        case workReference = "work_reference"
+        case state, priority, round
+        case imaginariumEntryID = "imaginarium_entry_id"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+        case criteria, actions, questions, comments, reviews, timeline
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(projectID, forKey: .projectID)
+        try c.encode(title, forKey: .title)
+        try c.encode(details, forKey: .details)
+        try c.encode(workReference, forKey: .workReference)
+        try c.encode(state, forKey: .state)
+        try c.encode(priority, forKey: .priority)
+        try c.encode(round, forKey: .round)
+        try c.encode(imaginariumEntryID, forKey: .imaginariumEntryID)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encode(criteria, forKey: .criteria)
+        try c.encode(actions, forKey: .actions)
+        try c.encode(questions, forKey: .questions)
+        try c.encode(comments, forKey: .comments)
+        try c.encode(reviews, forKey: .reviews)
+        try c.encode(timeline, forKey: .timeline)
+    }
+}
+
+/// `ExportCriterion`: kind is `build` or `review`, state `open`, `started` or `passed`.
+public struct ExportCriterion: Codable, Equatable, Sendable {
+    public let position: Int
+    public let kind: String
+    public let text: String
+    public let state: String
+    public let passedAt: String?
+    public let evidence: [ExportEvidence]
+
+    public init(
+        position: Int, kind: String, text: String, state: String, passedAt: String?, evidence: [ExportEvidence]
+    ) {
+        self.position = position
+        self.kind = kind
+        self.text = text
+        self.state = state
+        self.passedAt = passedAt
+        self.evidence = evidence
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case position, kind, text, state
+        case passedAt = "passed_at"
+        case evidence
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(position, forKey: .position)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(text, forKey: .text)
+        try c.encode(state, forKey: .state)
+        try c.encode(passedAt, forKey: .passedAt)
+        try c.encode(evidence, forKey: .evidence)
+    }
+}
+
+/// `ExportEvidence`: kind is `link` or `note`.
+public struct ExportEvidence: Codable, Equatable, Sendable {
+    public let kind: String
+    public let value: String
+    public let createdAt: String
+
+    public init(kind: String, value: String, createdAt: String) {
+        self.kind = kind
+        self.value = value
+        self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kind, value
+        case createdAt = "created_at"
+    }
+}
+
+/// `ExportAction`: an outward action of the contract.
+public struct ExportAction: Codable, Equatable, Sendable {
+    public let position: Int
+    public let kind: String
+    public let description: String
+    public let state: String
+
+    public init(position: Int, kind: String, description: String, state: String) {
+        self.position = position
+        self.kind = kind
+        self.description = description
+        self.state = state
+    }
+}
+
+/// `ExportQuestion`.
+public struct ExportQuestion: Codable, Equatable, Sendable {
+    public let text: String
+    public let assumption: String?
+    public let blocking: Bool
+    public let outcome: String
+    public let answer: String?
+    public let basis: String?
+    public let askedBy: String
+    public let askedAt: String
+    public let answeredAt: String?
+
+    public init(
+        text: String, assumption: String?, blocking: Bool, outcome: String, answer: String?, basis: String?,
+        askedBy: String, askedAt: String, answeredAt: String?
+    ) {
+        self.text = text
+        self.assumption = assumption
+        self.blocking = blocking
+        self.outcome = outcome
+        self.answer = answer
+        self.basis = basis
+        self.askedBy = askedBy
+        self.askedAt = askedAt
+        self.answeredAt = answeredAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case text, assumption, blocking, outcome, answer, basis
+        case askedBy = "asked_by"
+        case askedAt = "asked_at"
+        case answeredAt = "answered_at"
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(text, forKey: .text)
+        try c.encode(assumption, forKey: .assumption)
+        try c.encode(blocking, forKey: .blocking)
+        try c.encode(outcome, forKey: .outcome)
+        try c.encode(answer, forKey: .answer)
+        try c.encode(basis, forKey: .basis)
+        try c.encode(askedBy, forKey: .askedBy)
+        try c.encode(askedAt, forKey: .askedAt)
+        try c.encode(answeredAt, forKey: .answeredAt)
+    }
+}
+
+/// `ExportComment`: author kind is `owner` or `seat`.
+public struct ExportComment: Codable, Equatable, Sendable {
+    public let authorKind: String
+    public let author: String
+    public let text: String
+    public let createdAt: String
+
+    public init(authorKind: String, author: String, text: String, createdAt: String) {
+        self.authorKind = authorKind
+        self.author = author
+        self.text = text
+        self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case authorKind = "author_kind"
+        case author, text
+        case createdAt = "created_at"
+    }
+}
+
+/// `ExportReview`: one review round.
+public struct ExportReview: Codable, Equatable, Sendable {
+    public let round: Int
+    public let handoffNote: String?
+    public let reviewer: String?
+    public let verdict: String?
+    public let notes: String?
+    public let createdAt: String
+
+    public init(
+        round: Int, handoffNote: String?, reviewer: String?, verdict: String?, notes: String?, createdAt: String
+    ) {
+        self.round = round
+        self.handoffNote = handoffNote
+        self.reviewer = reviewer
+        self.verdict = verdict
+        self.notes = notes
+        self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case round
+        case handoffNote = "handoff_note"
+        case reviewer, verdict, notes
+        case createdAt = "created_at"
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(round, forKey: .round)
+        try c.encode(handoffNote, forKey: .handoffNote)
+        try c.encode(reviewer, forKey: .reviewer)
+        try c.encode(verdict, forKey: .verdict)
+        try c.encode(notes, forKey: .notes)
+        try c.encode(createdAt, forKey: .createdAt)
+    }
+}
+
+/// `ExportEvent`: one event of the task's log, without its payload.
+public struct ExportEvent: Codable, Equatable, Sendable {
+    public let seq: Int
+    public let at: String
+    public let type: String
+    public let actorKind: String
+    public let actor: String
+
+    public init(seq: Int, at: String, type: String, actorKind: String, actor: String) {
+        self.seq = seq
+        self.at = at
+        self.type = type
+        self.actorKind = actorKind
+        self.actor = actor
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case seq, at, type
+        case actorKind = "actor_kind"
+        case actor
+    }
+}

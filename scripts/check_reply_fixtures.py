@@ -24,14 +24,28 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ROOT = os.path.join(os.path.dirname(HERE), "mac", "Tests", "StandIns", "replies")
 
-LOGIN_PROVIDERS = {"claude", "codex", "gemini", "grok"}
+CONTRACT = os.path.join(os.path.dirname(HERE), "api", "contract")
+
+
+def contract_providers():
+    """The registry's login providers, and each token provider's allowed
+    response headers from its provider descriptor (api/contract/providers/)."""
+    with open(os.path.join(CONTRACT, "registry.json"), encoding="utf-8") as handle:
+        registry = json.load(handle)["credential_providers"]
+    logins, headers = set(), {}
+    for entry in registry:
+        if entry["kind"] == "login":
+            logins.add(entry["provider"])
+            continue
+        path = os.path.join(CONTRACT, "providers", entry["provider"] + ".json")
+        with open(path, encoding="utf-8") as handle:
+            headers[entry["provider"]] = set(json.load(handle)["api"]["response_headers"])
+    return logins, headers
+
+
 # RD-6. These are response headers, distinct from the authentication and
 # version headers sent in a request.
-RESPONSE_HEADERS = {
-    "claude_api": {"anthropic-ratelimit-requests-remaining"},
-    "openai_api": {"x-ratelimit-remaining-requests"},
-    "openrouter": set(), "gemini_api": set(), "grok_api": set(),
-}
+LOGIN_PROVIDERS, RESPONSE_HEADERS = contract_providers()
 PROVIDERS = LOGIN_PROVIDERS | RESPONSE_HEADERS.keys()
 USAGE_BASES = {"made_from_recorded", "made_from_schema", "made_from_documentation", "made_from_prd"}
 SESSION_METHODS = {"initialize", "account/read", "account/usage/read", "account/rateLimits/read"}
