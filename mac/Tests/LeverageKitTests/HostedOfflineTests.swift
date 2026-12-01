@@ -21,9 +21,9 @@ struct HostedOfflineTests {
     }
 
     private func access(_ host: String, now: Locked<Date>, elapsed: Locked<TimeInterval>,
-                        response: StubURLProtocol.Answer = .failure(.notConnectedToInternet),
+                        responses: [StubURLProtocol.Answer] = [.failure(.notConnectedToInternet)],
                         boot: UUID = UUID()) -> HostedAccountAccess {
-        let session = StubURLProtocol.session(host: host, answer: response)
+        let session = StubURLProtocol.session(host: host, answers: responses)
         return HostedAccountAccess(
             client: .init(session: session, accountEndpoint: URL(string: "https://\(host)/session")!),
             sessions: accountStore, leases: localStore, now: { now.value }, elapsed: { elapsed.value }, boot: boot)
@@ -31,17 +31,19 @@ struct HostedOfflineTests {
 
     private let url = URL(string: "http://127.0.0.1:47130")!
 
-    @Test("offline reopen allows the last second, persists last-seen and locks exactly at seven days")
-    func boundary() async throws {
+    @Test("offline reopen allows the last second, persists last-seen and locks at or after seven days",
+          arguments: [0.0, 1.0])
+    func boundary(secondsAfterExpiry: TimeInterval) async throws {
         try writeLease()
         let wall = Locked(start.addingTimeInterval(604_799)), elapsed = Locked(0.0)
-        let service = access("offline-boundary.test", now: wall, elapsed: elapsed)
+        let service = access("offline-\(UUID()).test", now: wall, elapsed: elapsed)
         let restored = try #require(try await service.restore(at: url, revoking: { _ in }))
         #expect(restored.offline && restored.lease.accountID == subject)
         #expect(restored.lease.validatedAt == start)
         #expect(restored.lease.lastSeen == wall.value)
-        elapsed.value = 1
-        wall.value = start.addingTimeInterval(604_800)
+        #expect(try service.checkpoint(restored.lease).1 == 1)
+        elapsed.value = 1 + secondsAfterExpiry
+        wall.value = start.addingTimeInterval(604_800 + secondsAfterExpiry)
         await #expect(throws: HostedSessionError.onlineRequired) { _ = try await service.restore(at: url, revoking: { _ in }) }
         try await service.finishRevocation { _ in }
         #expect(try localStore.load() == nil)
@@ -83,15 +85,28 @@ struct HostedOfflineTests {
         #expect(restored.lease.expiresAt == start.addingTimeInterval(604_800))
     }
 
-    @Test("a native account rejection discards the lease and the hosted credential")
+    @Test("a hosted rejection on the next online check ends offline access")
     func rejection() async throws {
         try writeLease()
-        let service = access("offline-rejection.test", now: Locked(start), elapsed: Locked(0),
-            response: .init(status: 401, json: #"{"error":"Sign in to Leverage again."}"#))
-        await #expect(throws: HostedSessionError.rejected) { _ = try await service.restore(at: url, revoking: { _ in }) }
-        try await service.finishRevocation { _ in }
-        #expect(try localStore.load() == nil)
+        let wall = Locked(start), elapsed = Locked(0.0)
+        let service = access("offline-rejection.test", now: wall, elapsed: elapsed, responses: [
+            .failure(.notConnectedToInternet), .init(status: 401, json: #"{"error":"Sign in to Leverage again."}"#),
+        ])
+        let restored = try #require(try await service.restore(at: url, revoking: { _ in }))
+        #expect(restored.offline)
+
+        wall.value = start.addingTimeInterval(60)
+        elapsed.value = 60
+        #expect(try service.checkpoint(restored.lease).1 == 604_740)
+        var revoked: [String] = []
+        await #expect(throws: HostedSessionError.rejected) {
+            _ = try await service.restore(at: url, revoking: { revoked.append($0) })
+        }
+        #expect(throws: HostedSessionError.onlineRequired) { _ = try service.checkpoint(restored.lease) }
         #expect(try accountStore.load() == nil)
+        try await service.finishRevocation { revoked.append($0) }
+        #expect(revoked == [token])
+        #expect(try localStore.load() == nil)
     }
 
     @Test("an inconclusive response preserves the lease and its existing deadline", arguments: [
@@ -103,7 +118,7 @@ struct HostedOfflineTests {
     ])
     func inconclusiveResponse(response: StubURLProtocol.Answer) async throws {
         try writeLease()
-        let service = access("offline-\(UUID()).test", now: Locked(start), elapsed: Locked(0), response: response)
+        let service = access("offline-\(UUID()).test", now: Locked(start), elapsed: Locked(0), responses: [response])
         let result = try #require(try await service.restore(at: url, revoking: { _ in Issue.record("revoked lease") }))
         #expect(result.offline)
         #expect(result.lease.localToken == token)

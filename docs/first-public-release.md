@@ -144,6 +144,10 @@ The tester records the last completed step and observed error for any failure. N
 
 ### Additional release gates
 
+Swift tests in macOS CI use injected clocks to cover the seven-day boundary,
+rollback, forward jumps, hosted revocation on the next online check, and a
+simulated boot change.
+
 | Gate | Evidence required before the invitation |
 | --- | --- |
 | Offline ownership | Reopen offline just before and exactly at seven days using a controlled clock. Confirm an outage preserves the original deadline and a cached token cannot advance it. Check sign-out, online and offline password reset, revoked and expired native sessions, disable/delete, and offline expiry across restart. Confirm sign-out and revocation stop managed runs. Confirm rollback preserves a valid lease, a forward step can expire it, and correcting the clock leaves expiry in place. After online recovery, confirm agents can retry their original commands within the work lease. Reconnect a disabled user with an active session and confirm access locks. |
