@@ -76,8 +76,8 @@ connected agent can read this chat."
   project or "No project".
 - **While waiting.** Under a message, the app shows "replying…" while an
   agent has started its reply. After 10 minutes with no reply it shows the
-  agent's state and Ask another agent. These lines are the app's own, and no
-  agent reads them.
+  agent's state and Ask another agent. An attempt that ended without a reply
+  shows Ask again. These lines are the app's own, and no agent reads them.
 - **New tasks.** A task an agent added for a New task request shows as a
   card under its reply.
 
@@ -106,11 +106,12 @@ Each item is a card. From top to bottom it shows:
 
 For an access request about a missing key, the solutions might be:
 
-1. "I've added the Stripe test key to the project's settings" (done).
-2. "Use Stripe's test mode with a stand-in key for now" (done).
-3. "The key is on its way; build the rest first" (not done; the item stays
-   open).
-4. Other.
+1. "I've added the Stripe test key to the project's settings" (settles it).
+2. "Use Stripe's test mode with a stand-in key for now" (settles it).
+3. "The key is on its way" (saved as a response; the request stays open, and
+   the item shows when the agent has read it).
+4. Cancel the task.
+5. Other.
 
 For a budget item they might be "Raise the cap to $12", recommended because
 the last two reviews cost $5.40, and "Cancel the task".
@@ -147,7 +148,11 @@ Labels are small pills with a coloured dot.
   - The owner mentions two agents in one message, and both reply once,
     through HTTP and through the MCP server.
   - A same-key retry returns the first reply.
-  - A second start during a reservation is refused.
+  - A second start during an open attempt is refused.
+  - A late reply from an ended attempt changes nothing, and its spend is
+    counted once.
+  - Deleting the opening message withdraws its mentions, and a later reply
+    or task for them is refused.
   - An agent's @name opens no mention.
   - A seat that has not declared `mention` is never offered one.
   - A reply's run reports a limit against the mention, and the seat's
@@ -164,14 +169,16 @@ Labels are small pills with a coloured dot.
   - A blocking question without `solutions` is accepted from an old client.
   - A list of one solution is refused.
   - Picking solution 2 of a question passed on answers it with that text.
-  - A not-done access solution leaves the hold open. A done one closes only
-    its own request.
+  - A response that does not settle an access request leaves the hold open
+    and reaches the asking agent as `answer`. One that settles it closes
+    only its own request.
   - A pick on an item that changed since it was shown runs nothing.
   - Other on a budget item adds a comment and leaves the item open.
   - The subscription item writes no job, no event and no chat message.
 - **Dependencies.**
   - Two links committed at once cannot make a cycle.
-  - A task with a blocker not Done or Cancelled is never claimed.
+  - A task with a blocker not Done or Cancelled is never claimed, including
+    when the blocker is added while its claim's checks run.
   - Adding or removing a link leaves steps, holds and Needs you unchanged.
 - **Command menu.**
   - Command-K and Command-F both open the menu.
@@ -181,6 +188,9 @@ Labels are small pills with a coloured dot.
   - Removing a label removes it from every task, and replay agrees.
   - A removed given view is not added back by a second upgrade.
   - A view's count equals its list.
+  - A committed change shows in the list and the counts within 5 seconds.
+  - With no new event, a task enters No change for a day within one minute of
+    reaching 24 hours.
 - **Deletion and export.**
   - Deleting a task's content removes its replies, its solutions and its
     notes, and they are absent from the chat, the mention material and the
@@ -194,14 +204,16 @@ Labels are small pills with a coloured dot.
    milestone 8 adds to the contract". It includes the read queries of the
    floor, the search and the views, migrations, and golden traces for
    delegation, a mention, a task request, a dependency and a solution pick.
-2. **Floor and menu, read side.** FR-087 to FR-090 without inline solutions,
-   and FR-112 and FR-114 with navigation and the actions that exist today.
+2. **Floor and menu, read side.** FR-087 to FR-090 without inline solutions
+   or the Replying in chat state, and FR-112 and FR-114 with navigation and
+   the actions that exist today.
 3. **Suggested solutions.** FR-103 to FR-107, with the `solutions` field,
-   the `propose_solutions` job, and the runner and MCP server supplying
-   solutions. Inline solutions on the floor follow.
+   the capability call for `propose_solutions`, the job, and the runner and
+   MCP server supplying solutions. Inline solutions on the floor follow.
 4. **Dependencies.** FR-108 to FR-111, and the blocked-by menu actions.
 5. **Chat and delegation.** FR-091 to FR-102, with the runner's mention
-   reply, the capability call, the join instructions, and the delegate menu
+   reply and task proposal, `mention` in the capability call, the join
+   instructions, the floor's Replying in chat state, and the delegate menu
    actions.
 6. **Views and labels.** FR-115 to FR-119, and the label menu action.
 
