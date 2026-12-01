@@ -985,7 +985,7 @@ The Leverage server runs on the owner's Mac. Stripe needs a secret key and sends
 
 | ID | Requirement |
 | --- | --- |
-| FR-005 | The Settings window has one section, Appearance, with three choices, Same as this Mac, Light and Dark, each shown as a small picture of the window. The default follows the Mac's appearance. The choice applies at once, is kept on this Mac, and is the same after the app restarts. |
+| FR-005 | The Settings window has a section, Appearance, with three choices, Same as this Mac, Light and Dark, each shown as a small picture of the window. The default follows the Mac's appearance. The choice applies at once, is kept on this Mac, and is the same after the app restarts. While the owner is signed in with a hosted Leverage account, a second section, Leverage account, offers Delete Account (FR-086). |
 | FR-006 | The left pane has no Settings tab. A tab called Rules holds the rules and the workspace settings, and later Skills, Roles and Analytics (What the app shows in version 1). |
 
 ### Choosing a plan and paying: functional requirements
@@ -1085,6 +1085,18 @@ describe the hosted account, offline access and recovery.
 | FR-052 | On an existing local workspace, the owner uses their earlier local password with a verified Leverage account to link it once. Keep the workspace data and record the link in the log with identifiers only. Persist escalating waits for wrong local passwords per presenting hosted account and use a shared wait for additional accounts when the workspace’s retry pool is full. Tell the presenting account when it can try again. Development password sign-in remains available in development builds. |
 | FR-053 | Preserve offline access for up to seven days after verified online validation for the bound account. The Mac and device API budget that time independently and enforce the original wall expiry. A valid lease survives clock rollback, sleep and restart, including a Docker VM reboot, and upgrades from an earlier session use the remaining wall expiry capped at seven days. A forward clock step can spend the allowance early. Expiry persists after a clock correction. A fresh verified grant for the bound account restores access, and the owner can sign in online without signing out first. |
 | FR-054 | Active native sessions renew within a fixed maximum age. Device sign-out ends the named session even when the clocks disagree. |
+| FR-086 | The owner can delete their hosted Leverage account from the signed-in account page on the web, or from the Leverage account section of Settings on the Mac. Deletion needs a signed-in session, the account's current password entered again for it, and an explicit confirmation. A session, an email or a password alone cannot delete it. Before confirming, both say that the account with its email and password is deleted and every browser and Mac is signed out, that the workspace and its data, and any export, stay on the Mac locked to the deleted account, and that a new account with the same email cannot open it. The Mac offers Export Workspace first when the app has it. Deletion removes the account at once with every session and unused workspace grant, and sends a confirmation to the address. Wrong passwords use the sign-in failure allowance of FR-051. The address can sign up again as a new account. On success the Mac forgets its hosted session and offline access, ends its device session and shows Sign in, which says the account is deleted. The signup form says how to delete an account. |
+
+Acceptance for FR-086: account service tests delete through the web and
+native routes. Without the session, the password or the confirmation,
+nothing is deleted. Afterwards every earlier session and an issued
+workspace grant are refused, one confirmation email reaches the address,
+an earlier emailed link fails, and the address can register again with a
+new account ID. The log names no email, password, token or account ID.
+Mac tests send the password with the bearer only to the account service,
+clear the Keychain session and the offline access record, end the device
+session and show Sign in. A wrong password or an outage changes nothing
+on the Mac.
 
 Lease accounting spends the greatest of zero, the wall-time advance and the
 elapsed-time advance on the same boot. Time while the system is stopped and

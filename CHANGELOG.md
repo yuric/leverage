@@ -10,6 +10,11 @@ once it makes its first release.
 
 ### Added
 
+- You can delete your Leverage account from your account page on the web or
+  from Settings on the Mac, with your current password. Every browser and Mac
+  is signed out at once and a confirmation email follows. The workspace stays
+  on your Mac, locked to the deleted account.
+
 - All 32 Imaginarium prompts have individual cover images. The gallery
   reads prompts, descriptions and artwork from the local database, so
   catalog revisions can be published without rebuilding the Mac app.

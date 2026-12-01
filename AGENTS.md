@@ -93,7 +93,10 @@ research, and the following code and checks.
   build can link a workspace with the earlier local password and reopen it
   online after offline access expires. A valid offline lease can survive
   clock rollback and a Docker VM reboot. Earlier-password waits are kept
-  per hosted account, with a shared wait for overflow accounts.
+  per hosted account, with a shared wait for overflow accounts. The owner
+  can delete the hosted account with the current password from the web
+  account page or from Settings on the Mac, which then signs out and keeps
+  the workspace on disk, locked.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
 - `infra/accounts/`: the CloudFormation templates and operator checks for
   the [production account service](infra/accounts/README.md).

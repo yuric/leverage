@@ -660,7 +660,9 @@ adds the MCP server.
   Handoff tab with a reorderable list and its eight fixed rules, and
   the Rules tab with Rules and Workspace settings, Projects, Activity and
   Decided for you. The app's Settings window keeps its appearance choice
-  in macOS preferences. The sidebar account menu reads the sign-in email
+  in macOS preferences and, for a hosted account, offers Delete Account,
+  which calls the account service with the Keychain bearer and the
+  password and then revokes the device session as Sign out does. The sidebar account menu reads the sign-in email
   for the current owner session, opens the same native Settings window
   and calls the same sign-out action as the Leverage menu. The task page
   includes questions, outward actions and task settings.
