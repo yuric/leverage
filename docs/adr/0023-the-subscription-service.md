@@ -1,0 +1,229 @@
+# 0023. The subscription service
+
+Status: Proposed
+
+The owner delegated these decisions to the orchestrator on 2026-11-30.
+They were chosen in the first orchestrated run and are awaiting the
+owner's review. Merging with status `Accepted` is that review.
+
+## Context
+
+The owner pays for Leverage with a monthly subscription through Stripe
+([Subscription](../PRD.md#subscription)). Stripe needs a secret key and
+sends events to a public HTTPS address, and neither can live on the
+owner's Mac, so FR-021 asks for a service the maintainer runs. FR-024
+asks for this ADR, naming the service under rule AR-004 and how the app
+reaches it, before any of FR-007 to FR-020 is built.
+
+The [billing handoff](../subscription/billing-handoff.md) left one
+question for this ADR: what the Mac presents to the service, where it is
+kept, how the binding is recovered or revoked, and whether the email is
+proven before it is bound to a Stripe Customer. Since it was written,
+[ADR 0020](0020-hosted-leverage-accounts.md) and
+[ADR 0021](0021-host-the-account-service-on-aws.md) added a hosted
+account service on AWS (`accounts/`). Its account has an immutable UUID,
+and it issues a native session only to an account whose email is
+verified (`User#usable?`, `UserSession.lookup`). The app keeps that
+session's bearer in its Keychain session store and sends it to the
+account host (`HostedSessionClient`, `HostedAccountAccess`).
+
+The PRD's open decisions on plans, use without a subscription, failed
+payments, plan changes, support, the host, privacy, tax and Stripe's
+details are answered below.
+
+## Decision
+
+### Plans, and use without a subscription
+
+1. Every plan includes the whole app. The plans differ in support only:
+   - Starter, $7 a month: community support through GitHub.
+   - Plus, $20 a month: private email support, answered within three
+     business days.
+   - Pro, $100 a month: private email support, answered within one
+     business day.
+
+   The plan cards' wording is a placeholder for the owner to write.
+2. With no subscription the app works fully and nothing is limited. The
+   account row's second line reads "No subscription" (FR-001).
+3. A failed payment is retried by Stripe for 14 days, and the app shows
+   that date (FR-017). At that date the subscription ends, and private
+   support with it. Nothing in the app stops (FR-020). Stripe is set to
+   Smart Retries over 2 weeks, with "Cancel the subscription" when the
+   retries fail ([Automate payment retries](https://docs.stripe.com/billing/revenue-recovery/smart-retries)).
+   The service shows the date as the first failed attempt of the invoice
+   plus 14 days.
+4. A plan change in the middle of a month (FR-014) uses Stripe's default
+   proration, `proration_behavior=create_prorations`: the difference is
+   added to, or credited on, the next invoice. Nothing is charged at the
+   moment of the change ([Prorations](https://docs.stripe.com/billing/subscriptions/prorations)).
+5. [MAINTENANCE.md](../../MAINTENANCE.md) says that subscribers get the
+   support of their plan, and that everyone else, as the MIT License
+   says, is owed none.
+
+### Where the service runs, and how the app reaches it
+
+1. The subscription service is part of the hosted account service in
+   `accounts/` (ADR 0020, ADR 0021): the same Rails application, image,
+   ECS web task and RDS database, in tables of its own. It is not a
+   second service, host or database.
+2. The app reaches it over HTTPS at the account host, as it already does
+   for sign-in, with the native session bearer it already holds. The
+   bearer stays where the hosted session is kept today, the app's
+   Keychain session store. Signing out, password recovery and an expired
+   session revoke it, and with it every billing call. A new Mac recovers
+   the binding by signing in to the same hosted account. The local
+   Leverage API does not hold the bearer and does not call the service.
+3. The owner is bound to one Stripe Customer by the hosted account. The
+   binding row holds the account's UUID, which is the "id the service
+   issues" of FR-022, and the Customer's id. It is made only for an
+   account whose email is verified, which every account with a native
+   session is, and the verified email is what Stripe receives for
+   receipts. An email alone never authorizes a call.
+4. The service answers the app's billing calls only for the owner of the
+   bearer: read the subscription, open or reopen Checkout for a plan,
+   expire a pending Checkout, open Stripe's page for updating the payment
+   method, change the plan, and cancel at the end of the paid period. The
+   app sends a plan key (`starter`, `plus`, `pro`); the service maps it
+   to the Price of the current Stripe environment.
+
+### Checkout and Stripe's pages
+
+1. Checkout is Stripe-hosted Checkout in `subscription` mode, opened in
+   the owner's default browser (FR-009), with cards, Link and Apple Pay.
+   Stripe's documents confirm that:
+   - Link and Apple Pay are supported in Checkout and carry no "not
+     supported when using Checkout in subscription mode" note, and both
+     are supported in Subscriptions and in the customer portal
+     ([wallets product support](https://docs.stripe.com/payments/payment-methods/payment-method-support#product-support)).
+   - Apple Pay needs no domain registration for hosted Checkout: "For
+     Payment Links or hosted Checkout, Apple Pay works with no additional
+     configuration"; registration is needed only for Elements or embedded
+     Checkout ([Apple Pay](https://docs.stripe.com/apple-pay?platform=web)).
+2. Update (FR-013) opens Stripe's customer portal for the bound Customer.
+   View opens the invoice's Stripe-hosted page.
+3. Stripe Tax is on: Checkout and the subscription calculate tax
+   automatically ([Collect tax with Checkout](https://docs.stripe.com/tax/checkout)).
+4. Choosing twice never starts two subscriptions (FR-011). Opening
+   Checkout locks the owner's account row, as `UserSession` already does
+   for sign-in, and reopens the owner's one open Checkout Session for the
+   same plan instead of creating another. A unique index allows one open
+   attempt per owner. The service refuses Checkout while the owner has a
+   subscription that has not ended; Change plan handles that case.
+   Cancel expires the open session. A completion that wins the race with
+   expiry is kept, and the app shows it.
+
+### Webhooks and writes to Stripe
+
+1. Stripe sends events to one fixed HTTPS path on the account host. The
+   web task verifies the `Stripe-Signature` header over the raw body with
+   the endpoint's signing secret and Stripe's timestamp tolerance, and
+   refuses an event whose `livemode` does not match the service's
+   environment.
+2. Each event id is recorded with a unique index before it is handled. A
+   repeated id answers success and does nothing. An event is treated as a
+   signal only: the service fetches the current Customer, subscription
+   and invoice from Stripe and replaces its snapshot, so retried and
+   out-of-order deliveries settle to Stripe's current state. A failure
+   answers an error status, and Stripe delivers the event again.
+3. The events handled are Checkout completion and expiry, subscription
+   creation, update and deletion, invoice payment and failure, and
+   changes to the Customer's default payment method.
+4. Every write to Stripe carries an `Idempotency-Key` derived from the
+   service's own row (the Checkout attempt, the plan change or the
+   cancellation), so a retried request never repeats a write.
+
+### What is stored
+
+The service's tables hold, per hosted account: the Stripe Customer id and
+environment; the subscription id, plan key, status, current period end,
+`cancel_at_period_end`, and, while a payment is due, the failed invoice's
+id, amount, the date of its first failure and the date it ends; the
+payment method summary of FR-016 (its kind, and for a card its brand,
+last four digits and expiry date); the open Checkout attempt; and the
+handled event ids. Receipts are read from Stripe when the app asks and
+are not stored. No card number or security code reaches the service,
+since Stripe's pages collect them. The service stores no task, project,
+rule, credential or event of the owner's (FR-022). Raw webhook bodies,
+Checkout and portal URLs and receipt URLs are never logged.
+
+### Secrets and environments
+
+1. One Stripe account. Development and tests use a Stripe sandbox. Live
+   mode is used only after the owner's go-live. No live key is ever used
+   in a test, and automated tests call no Stripe endpoint at all.
+2. The Stripe API key, a restricted key where its permissions cover the
+   calls, and the webhook signing secret are Secrets Manager entries
+   loaded by the web task's execution role, as its database password and
+   signing secret are (ADR 0021,
+   [account operations](../../infra/accounts/README.md)). Only the web
+   task receives them. They are never on the owner's Mac or in this
+   repository (FR-021).
+
+### Dependency and service (AR-004)
+
+- **Stripe**, an external service, used under the Stripe Services
+  Agreement. Its REST API is pinned to the API version the gem below
+  pins. Payments, cards, wallets, receipts, retries and tax need a
+  payment processor; nothing in Leverage can do that.
+- **The `stripe` gem** ([stripe-ruby](https://github.com/stripe/stripe-ruby)),
+  MIT License, on rubygems.org; 21.1.0 is the current release on
+  2026-11-30. The pull request that adds it to `accounts/Gemfile` pins
+  the exact version, as that Gemfile does for every gem, and names it
+  under AR-004 again. Plain HTTP was considered: the calls are few, but
+  the gem is Stripe's own client, and it brings webhook signature
+  verification with a constant-time comparison and a timestamp
+  tolerance, idempotency keys with safe retries, and a pinned API
+  version. Writing those by hand is where billing integrations go wrong.
+
+This pull request records the decision and adds no dependency.
+
+## Alternatives considered
+
+- **A separate subscription service** with its own host and database. It
+  would need a second way to authenticate the owner and a second
+  deployment, for a handful of tables and calls. The account service
+  already proves who the owner is.
+- **Binding by email alone.** An email is not a credential, and the
+  account's email may change while its UUID stays.
+- **Embedded Checkout or Elements.** They need Apple Pay domain
+  registration and put payment pages under Leverage's origin. Hosted
+  Checkout keeps the card entirely on Stripe's page.
+- **Limiting the app without a subscription.** The owner chose a fully
+  working app, with support as the only difference.
+- **Charging the proration at once** (`always_invoice`). It adds an extra
+  charge in the middle of a month; Stripe's default carries the
+  difference to the next invoice.
+- **Plain HTTP to Stripe.** See the AR-004 declaration above.
+
+## Consequences
+
+- Billing depends on the account service's availability and its single
+  database instance (ADR 0021). The app needs no subscription to work,
+  so an outage hides only the subscription's state.
+- The account service gains its first third-party dependency besides
+  Rails, PostgreSQL, Puma, bcrypt and SES, and its first inbound calls
+  from a third party, Stripe's webhooks.
+- Leverage pays Stripe's processing, Billing and Stripe Tax fees, and is
+  responsible for tax registrations where Stripe Tax reports they are
+  due.
+- The Privacy page linked from signup
+  (`https://ageoflever.com/privacy.html`, not in this repository) must
+  name Stripe as payment processor before live mode.
+- Private email support needs a monitored address and someone to answer
+  it within the plans' times.
+
+## What stays open
+
+- The plan cards' copy, which the owner writes.
+- The private support address.
+- How the local API learns that a payment is due, for the Needs you item
+  of FR-018, while keeping the state outside the event log (FR-023).
+- What happens to the Stripe Customer and its subscription when a hosted
+  account is deleted.
+- Changing a hosted account's email: ADR 0020 keeps the UUID, but
+  `accounts/` has no email change today. When it has one, the service
+  updates the Customer's email.
+- Whether the customer portal's payment method update offers Apple Pay
+  and Link as Checkout does, and whether it pays a failed renewal. The
+  documents list both wallets as supported in the portal; the sandbox
+  checks of the billing handoff confirm it.
