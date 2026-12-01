@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -43,6 +44,15 @@ class ReleaseCheckTests(unittest.TestCase):
                 with patch.object(check, 'run', perform), self.assertRaisesRegex(RuntimeError, 'Public bytes differ'):
                     check.public('v1.2.3', self.digest)
                 self.assertEqual(len(urls), index)
+
+    def test_another_release_host_cannot_share_the_same_rehearsal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lock_folder = Path(folder) / 'rehearsal'
+            with check.stage_lock(lock_folder), self.assertRaisesRegex(RuntimeError, 'Another release host'):
+                with check.stage_lock(lock_folder):
+                    self.fail('a concurrent rehearsal took the lock')
+            with check.stage_lock(lock_folder):
+                self.assertTrue((lock_folder / 'stage.lock').is_file())
 
     def test_a_virtual_mac_cannot_issue_a_receipt(self):
         with patch.object(check, 'output', side_effect=['Caio', 'arm64', '1']), patch.object(check, 'public') as public:

@@ -1,11 +1,13 @@
 """On-device checks used by verify_mac_rehearsal.sh. A receipt means every check passed."""
 import ctypes
 import datetime
+import fcntl
 import hashlib
 import json
 import os
 import plistlib
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -166,13 +168,31 @@ def stage(path, build, source, expected):
             'docker_engine': engine, 'docker_desktop': docker_desktop}
 
 
+@contextmanager
+def stage_lock(folder):
+    folder.mkdir(mode=0o700, exist_ok=True, parents=True)
+    # Keep a single inode across invocations. Closing it releases the lock,
+    # including on process exit, without unlink races between release hosts.
+    with (folder / 'stage.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError('Another release host is rehearsing an installer on CAIO.')
+        yield
+
+
+def interrupted(signum, _frame):
+    raise InterruptedError(f'Installer verification interrupted by signal {signum}.')
+
+
 def main(args):
     host = output('scutil', '--get', 'LocalHostName')
     require(host.lower() == 'caio' and output('uname', '-m') == 'arm64'
             and output('sysctl', '-n', 'kern.hv_vmm_present') == '0', 'This verification requires the physical Apple Silicon Mac CAIO.')
     require(args and re.fullmatch('[0-9a-f]{64}', args[-1]), 'Missing SHA-256.')
     if args[0] == 'stage' and len(args) == 5:
-        result = stage(*args[1:])
+        with stage_lock(Path.home() / 'Library/Caches/local.leverage.release-rehearsal'):
+            result = stage(*args[1:])
     elif args[0] == 'public' and len(args) == 3:
         result = public(*args[1:])
     else:
@@ -182,6 +202,9 @@ def main(args):
 
 
 if __name__ == '__main__':
+    os.umask(0o077)
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, interrupted)
     try:
         main(sys.argv[1:])
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
