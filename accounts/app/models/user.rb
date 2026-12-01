@@ -33,6 +33,29 @@ class User < ApplicationRecord
       next false if candidate.disabled_at? || !find_by_token_for(purpose, token)
       yield candidate
     end
+  rescue ActiveRecord::RecordNotFound
+    # The account was deleted after the link was read.
+    false
+  end
+
+  # Deletes the account of a still-valid session after a fresh password check.
+  # The database removes every session and, through them, every unused
+  # workspace grant in the same transaction. Returns whether it deleted.
+  def self.delete_with_password(user_session, password)
+    user = user_session.user
+    return false unless password.is_a?(String) && password.bytesize <= 72 && user.authenticate(password)
+
+    digest = user.password_digest
+    user.with_lock do
+      # A password reset or another deletion since the check wins.
+      next false unless user.password_digest == digest && UserSession.exists?(user_session.id)
+
+      AccountDeletionNotice.create!(email_address: user.email_address, available_at: Time.current)
+      user.destroy!
+      true
+    end
+  rescue ActiveRecord::RecordNotFound
+    false
   end
 
   def usable?
