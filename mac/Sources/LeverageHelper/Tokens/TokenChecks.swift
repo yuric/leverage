@@ -49,14 +49,13 @@ struct TokenChecks: Sendable {
         }
     }
 
+    /// The check's failure for the token's verdict (LeverageKit's
+    /// `TokenValidity`), or nil when the token works.
     private static func failure(of reply: ProviderHTTP.Response, provider: Provider) -> HelperCheckFailure? {
-        switch reply.status {
-        case 401, 403: return .rejected
-        case 200:
-            guard provider.descriptor.api?.reader == .xaiKey else { return nil }
-            guard let blocked = TokenReaders.grokBlocked(in: reply.body) else { return .noAnswer }
-            return blocked ? .rejected : nil
-        default: return .noAnswer
+        switch TokenValidity.verdict(of: reply, provider: provider) {
+        case .works: nil
+        case .rejected: .rejected
+        case .noAnswer: .noAnswer
         }
     }
 }

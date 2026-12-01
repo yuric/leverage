@@ -122,12 +122,4 @@ struct TokenReaderFixtureTests {
             provider: .openaiApi, status: 200, headers: [header: "0"], body: body)
         #expect(zero.figures.first?.value == .number(0))
     }
-
-    @Test("Grok's three documented block flags each make its token check fail",
-          arguments: ["api_key_blocked", "api_key_disabled", "team_blocked"])
-    func grokBlocked(flag: String) {
-        #expect(TokenReaders.grokBlocked(in: Data(#"{"\#(flag)":true}"#.utf8)) == true)
-        #expect(TokenReaders.grokBlocked(in: Data(#"{"\#(flag)":false}"#.utf8)) == false)
-        #expect(TokenReaders.grokBlocked(in: Data(#"{"\#(flag)":"false"}"#.utf8)) == nil)
-    }
 }
