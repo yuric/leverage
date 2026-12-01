@@ -1014,6 +1014,26 @@ under [Account menu](decisions.md#account-menu).
   like `get_workspace_settings`, not `x-provisional`.
 - It adds no command, event, state table row or Needs you item.
 
+## What Export workspace added
+
+Export workspace is [FR-085](../../docs/PRD.md#hosted-workspace-access).
+
+- The registry and `openapi.json` gain the owner read
+  `get_workspace_export` (`GET /v1/owner/export`, caller `owner`, command
+  `read`, tag `owner`, security `ownerSession`), answered with
+  `Cache-Control: no-store`. It is final, not `x-provisional`.
+- It returns `WorkspaceExport`: `format` (`leverage-workspace-export`),
+  `format_version` (1), `exported_at`, `as_of_seq`, the projects whose
+  content is present (`ExportProject` with its `ExportBriefEntry` list),
+  their tasks (`ExportTask` with `ExportCriterion`, `ExportEvidence`,
+  `ExportAction`, `ExportQuestion`, `ExportComment`, `ExportReview` and
+  `ExportEvent`), and how many projects and tasks were left out because
+  their content was deleted. People are named, not identified: a seat by
+  its name, the owner as `Owner`, the app as `Leverage`. An event carries
+  its `seq`, time, type and actor, never its payload. A change to this
+  shape raises `format_version`.
+- It adds no command, event, state table row or Needs you item.
+
 ## What app-run agent recovery added
 
 The app-run agent recovery rules are in
