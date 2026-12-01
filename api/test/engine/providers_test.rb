@@ -218,7 +218,7 @@ class ProvidersTest < ActiveSupport::TestCase
   end
 
   test "FR-072: the real harnesses can act and run commands; an unknown harness is an error" do
-    %w[agy claude_code codex grok].each do |harness|
+    %w[agy claude_code codex grok opencode].each do |harness|
       assert P.can_act?(harness), harness
       assert P.can_run_commands?(harness), harness
     end
@@ -226,7 +226,10 @@ class ProvidersTest < ActiveSupport::TestCase
       assert P.acts?(login), login
       assert P.runs_commands?(login), login
     end
-    assert_not P.acts?("openrouter"), "no harness accepts a token yet"
+    # A token answers through opencode, the harness that accepts its wire
+    # family (ADR 0024 items 1 and 5).
+    assert P.acts?("openrouter"), "opencode runs an OpenRouter token"
+    assert P.runs_commands?("openrouter"), "opencode runs an OpenRouter token"
     assert_not P.runs_commands?("made-up-provider")
     assert_raises(KeyError) { P.can_act?("made-up-harness") }
     assert_raises(KeyError) { P.can_run_commands?("made-up-harness") }

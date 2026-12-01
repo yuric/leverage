@@ -33,6 +33,13 @@ module TokenWorld
     root = Pathname.new(@token_world)
     descriptor = root.join("providers/#{PROVIDER}.json")
     descriptor.write(JSON.pretty_generate(JSON.parse(descriptor.read).merge("runs_work" => true)))
+    # The made-up harness is the only one that accepts openai_chat, so the
+    # token's harness is never ambiguous (ADR 0024 item 5) and the test's
+    # capabilities are the ones the server reads.
+    root.glob("harnesses/*.json").each do |file|
+      accepted = JSON.parse(file.read).dig("accepts", "api_token_wire_families") || []
+      file.delete if accepted.include?("openai_chat")
+    end
     root.join("harnesses/#{HARNESS}.json").write(JSON.generate("schema_version" => 1, "harness" => HARNESS,
       "display_name" => "Made-up Chat", "runtime" => "cli_tool",
       "accepts" => { "logins" => [], "api_token_wire_families" => [ "openai_chat" ] },
