@@ -56,9 +56,11 @@ row at the foot of the side pane shows the signed-in owner's email and
 the subscription's plan, "No subscription" or "Card declined", and
 opens a menu headed by the plan and its price, with Subscription,
 Settings and Sign out. Subscription opens the Subscription page: the
-three plans and Stripe Checkout in the browser, or the plan, next
-payment, payment method, receipts link, Change plan and Cancel
-subscription through Stripe's customer portal. The subscription's state
+three plans and Stripe Checkout in the browser, or the plan, the next
+payment with the amount Stripe will charge, the payment method with
+Update through Stripe's customer portal, the receipts with View, and
+Change plan and Cancel subscription, which the service carries out
+without a Stripe page. The subscription's state
 and payment method summary are kept on the Mac, outside the event log,
 and a failed payment opens a Subscription item in Needs you that the app
 opens itself, whose buttons open Stripe's payment page and the
@@ -109,9 +111,10 @@ research, and the following code and checks.
   the workspace on disk, locked.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
   It also holds the subscription service (ADR 0023): Stripe Checkout,
-  the customer portal, the owner's subscription state and signed Stripe
+  the customer portal, the owner's subscription state with the next
+  payment's amount, receipts, plan changes, cancellation and signed Stripe
   events, tested with Stripe stubbed and off until its Stripe secrets and
-  Prices are set. The Mac app does not call it yet.
+  Prices are set. The public Mac build calls it.
 - `infra/accounts/`: the CloudFormation templates and operator checks for
   the [production account service](infra/accounts/README.md).
 - `api/contract/`: the contract every part is built against (the fixed

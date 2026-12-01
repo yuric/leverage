@@ -139,8 +139,13 @@ and turning it on is in [Billing](../../infra/accounts/README.md#billing).
   objects for Checkout, subscription, invoice and Customer events.
 - [x] Tests with Stripe stubbed at the HTTP layer, including a scan of the
   logs and rows for keys, page URLs, bearers and event bodies.
-- [ ] The Mac's client of the service, the Subscription page and its
+- [x] The Mac's client of the service, the Subscription page and its
   buttons.
+- [x] The receipts read from Stripe, a plan change with Stripe's default
+  proration, cancelling at the end of the paid period without a Stripe
+  page, the next payment's amount from Stripe's invoice preview, and the
+  end of the paid period while a payment is due. The details are in the
+  [ADR's addendum](../adr/0023-the-subscription-service.md#addendum-managing-the-subscription-from-the-app).
 - [ ] The Stripe sandbox setup and the sandbox checks below.
 
 ## Owner decisions and sandbox acceptance
@@ -184,20 +189,19 @@ available.
   waiting sheet with Open checkout again and Cancel, and "You're on
   [plan]" once the payment goes through. The app reads the subscription
   every three seconds while waiting and each time it comes to the front.
-- [x] The Subscription page: the plan and price, the next payment (the
-  plan's price; the service does not report the next invoice), what the
-  plan includes, the payment method, a failed payment's banner and
-  deadline, and Cancel subscription with its end date.
-- [x] Update, View receipts, Change plan and Cancel subscription open the
-  customer portal at its payment method, front page, plan change and
-  cancellation flows. The account menu's Subscription entry and the Needs
-  you item's two buttons open the page and Stripe's payment page.
-- [ ] Receipts listed in the app, each with View (FR-012, FR-013): the
-  service has no receipts route, so View receipts opens the portal's own
-  list.
-- [ ] A plan change applied from the plan the owner chose (FR-014): the
-  service opens the portal's plan change without a plan, so Stripe asks
-  again.
-- [ ] Cancel at the end of the period from the app's own question (FR-015):
-  the service has no cancel route, so the portal confirms it too.
+- [x] The Subscription page: the plan and price, the next payment with
+  the amount Stripe will charge (the plan's price when the service cannot
+  report it), what the plan includes, the payment method, a failed
+  payment's banner and deadline, and Cancel subscription with its end
+  date, also while a payment is due.
+- [x] Update opens the customer portal at its payment method flow. The
+  account menu's Subscription entry and the Needs you item's two buttons
+  open the page and Stripe's payment page.
+- [x] Receipts listed in the app, newest first, each with its date, amount,
+  plan, Paid and View, which opens Stripe's invoice page (FR-012, FR-013).
+  When they cannot be read, View receipts opens the portal's own list.
+- [x] A plan change applied from the plan the owner chose (FR-014), with
+  no Stripe page.
+- [x] Cancel at the end of the period from the app's own question (FR-015),
+  with no Stripe page.
 - [ ] Checked by a person in the running app, and the sandbox checks below.
