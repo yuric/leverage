@@ -1034,6 +1034,19 @@ Export workspace is [FR-085](../../docs/PRD.md#hosted-workspace-access).
   shape raises `format_version`.
 - It adds no command, event, state table row or Needs you item.
 
+## What the subscription's Needs you item added
+
+`needs_you.json` defines `subscription_payment_failed` (FR-017, FR-018),
+about the workspace, with no hold and no facts, and the choices
+`update_payment_method` and `open_subscription`, which open a page and
+run no operation. It is the one item marked `opened_by: app`: the Mac
+app opens and closes it from the subscription's state kept on the
+owner's Mac, outside the event log (FR-023), and the server never stores
+it. The registry lists the item and its choices, so the Swift copy has
+them; `inbox.opened`, `InboxItem` and `inbox.resolved` leave them out,
+and no other contract file names the item. The decision is under
+[Subscription](decisions.md#subscription).
+
 ## What app-run agent recovery added
 
 The app-run agent recovery rules are in

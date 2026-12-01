@@ -17,7 +17,7 @@ module Leverage
         def load(ctx)
           @credential = Credential.find_by(id: ctx.request.params["id"], workspace_id: ctx.workspace.id)
           raise NotFound, "No such credential" unless @credential
-          raise Invalid, "Sign in again is for an added login" unless @credential.kind == "login" && @credential.last_verified_at
+          raise Invalid, "Sign in again is for an added login" unless Providers.login?(@credential.provider) && @credential.last_verified_at
         end
 
         def refusals(_ctx) = [ state_refusal(nil) ].compact

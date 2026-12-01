@@ -64,7 +64,7 @@ module Leverage
 
         def check_job_shape
           raise Invalid, "The path and the body name the same credential." unless @params["credential_id"] == @credential.id
-          raise Invalid, "Only an added login is reported on." unless @credential.kind == "login" && @credential.last_verified_at
+          raise Invalid, "Only an added login is reported on." unless Providers.runs_work?(@credential.provider) && @credential.last_verified_at
           raise Invalid, "A seat that connects on its own has no account the app reports on." unless @seat.credential_id
           raise Invalid, "A report names exactly one of a task, a review or a job." if @params["task_id"] || @params["review_id"]
         end

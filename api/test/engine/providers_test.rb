@@ -1,0 +1,207 @@
+require "test_helper"
+require "fileutils"
+require "tmpdir"
+
+# Leverage::Providers (PRD FR-060, FR-061, FR-063; ADR 0022): the one place
+# the server reads a provider's group, kind, whether it carries out work,
+# whether it allows a single login, its display name and its harness's
+# capabilities. Answered from the real descriptors, from made-up ones in a
+# copy of the contract, and for the two review questions from the rows.
+class ProvidersTest < ActiveSupport::TestCase
+  P = Leverage::Providers
+
+  REAL_CONTRACT = Rails.root.join("contract")
+
+  teardown do
+    Leverage::Contract.root = nil
+    FileUtils.remove_entry(@contract) if @contract
+  end
+
+  # A copy of the whole contract, which the block may change, read in place
+  # of the real one until teardown.
+  def made_up_contract
+    @contract = Dir.mktmpdir("contract")
+    FileUtils.cp_r("#{REAL_CONTRACT}/.", @contract)
+    yield Pathname.new(@contract)
+    Leverage::Contract.root = @contract
+  end
+
+  def edit_json(path)
+    data = JSON.parse(path.read)
+    yield data
+    path.write(JSON.pretty_generate(data))
+  end
+
+  # A made-up login provider "madeup" in its own group, on a made-up
+  # command-line harness "madeup_cli" with the given capability, and a
+  # made-up token provider "madeup_api" of the same group.
+  def add_made_up_providers(root, can_review:, single_login: false)
+    edit_json(root.join("registry.json")) do |registry|
+      registry["credential_providers"] += [
+        { "provider" => "madeup", "kind" => "login", "provider_group" => "madeup_group" },
+        { "provider" => "madeup_api", "kind" => "api_token", "provider_group" => "madeup_group" }
+      ]
+    end
+    root.join("providers/madeup.json").write(JSON.generate("schema_version" => 1, "provider" => "madeup",
+      "display_name" => "Made-up Login", "runs_work" => true, "single_login" => single_login, "sources" => {}))
+    root.join("providers/madeup_api.json").write(JSON.generate("schema_version" => 1, "provider" => "madeup_api",
+      "display_name" => "Made-up API", "runs_work" => false, "single_login" => false, "sources" => {}))
+    root.join("harnesses/madeup_cli.json").write(JSON.generate("schema_version" => 1, "harness" => "madeup_cli",
+      "display_name" => "Made-up CLI", "runtime" => "cli_tool",
+      "accepts" => { "logins" => [ "madeup" ], "api_token_wire_families" => [] },
+      "can_review" => can_review, "can_act" => true, "can_run_commands" => true, "sources" => {}))
+  end
+
+  test "the real descriptors: every registry provider, in registry order, with its kind and group" do
+    registry = Leverage::Contract.registry.fetch("credential_providers")
+    assert_equal registry.map { |entry| entry.fetch("provider") }, P.names
+    registry.each do |entry|
+      assert_equal entry.fetch("kind"), P.kind(entry.fetch("provider"))
+      assert_equal entry.fetch("provider_group"), P.group(entry.fetch("provider"))
+      assert_equal entry.fetch("provider_group"), P.group!(entry.fetch("provider"))
+      assert P.known?(entry.fetch("provider"))
+    end
+    assert_equal "anthropic", P.group("claude_api")
+    assert_equal "openrouter", P.group("openrouter")
+  end
+
+  test "an unknown provider is its own group to group and an error to group!" do
+    assert_equal "made-up-provider", P.group("made-up-provider")
+    assert_nil P.group(nil)
+    error = assert_raises(ArgumentError) { P.group!("made-up-provider") }
+    assert_equal 'unknown provider "made-up-provider"', error.message
+    assert_not P.known?("made-up-provider")
+    assert_nil P.kind("made-up-provider")
+    assert_not P.login?("made-up-provider")
+    assert_not P.runs_work?("made-up-provider")
+    assert_not P.single_login?("made-up-provider")
+    assert_nil P.harness_for("made-up-provider")
+    assert_not P.cannot_review?("made-up-provider")
+    assert_not P.installs_tool?("made-up-provider")
+  end
+
+  test "the real descriptors: logins carry out work on one harness each, tokens on none" do
+    assert_equal %w[claude codex gemini grok], P.names.select { |provider| P.login?(provider) }
+    assert_equal %w[claude codex gemini grok], P.working
+    assert_equal({ "claude" => "claude_code", "codex" => "codex", "gemini" => "agy", "grok" => "grok" },
+      P.working.to_h { |provider| [ provider, P.harness_for(provider) ] })
+    %w[claude_api openai_api gemini_api grok_api openrouter].each do |token|
+      assert_not P.login?(token), token
+      assert_not P.runs_work?(token), token
+      assert_nil P.harness_for(token), token
+      assert_not P.installs_tool?(token), token
+    end
+    %w[claude codex gemini grok].each { |login| assert P.installs_tool?(login), login }
+  end
+
+  test "the real descriptors: Gemini and Grok allow a single login, with their display names" do
+    assert_equal %w[gemini grok], P.names.select { |provider| P.single_login?(provider) }
+    assert_equal "Gemini", P.display_name("gemini")
+    assert_equal "Grok", P.display_name("grok")
+    assert_equal "Claude API", P.display_name("claude_api")
+    assert_nil P.display_name("made-up-provider")
+  end
+
+  test "the real descriptors: only Antigravity cannot review, so only a Gemini login's harness cannot" do
+    assert_equal %w[agy], %w[agy claude_code codex grok].reject { |harness| P.can_review?(harness) }
+    assert_equal %w[gemini], P.names.select { |provider| P.cannot_review?(provider) }
+    assert_not P.cannot_review?(nil)
+    assert_raises(KeyError) { P.can_review?("made-up-harness") }
+  end
+
+  test "made-up descriptors: a new login, token and harness are answered from the files alone" do
+    made_up_contract { |root| add_made_up_providers(root, can_review: false, single_login: true) }
+
+    assert_includes P.names, "madeup"
+    assert_equal "madeup_group", P.group("madeup")
+    assert_equal "madeup_group", P.group!("madeup_api")
+    assert P.login?("madeup")
+    assert P.runs_work?("madeup")
+    assert P.single_login?("madeup")
+    assert_equal "Made-up Login", P.display_name("madeup")
+    assert_equal "madeup_cli", P.harness_for("madeup")
+    assert P.installs_tool?("madeup")
+    assert_not P.can_review?("madeup_cli")
+    assert P.cannot_review?("madeup")
+    assert_not P.login?("madeup_api")
+    assert_not P.runs_work?("madeup_api")
+    assert_includes P.working, "madeup"
+    assert_not_includes P.working, "madeup_api"
+  end
+
+  test "made-up descriptors: a token that carries out work counts as working, and is still no login" do
+    made_up_contract do |root|
+      add_made_up_providers(root, can_review: true)
+      edit_json(root.join("providers/madeup_api.json")) { |descriptor| descriptor["runs_work"] = true }
+    end
+
+    assert P.runs_work?("madeup_api")
+    assert_includes P.working, "madeup_api"
+    assert_not P.login?("madeup_api")
+    assert_not P.cannot_review?("madeup")
+  end
+
+  test "a changed contract root is read afresh, and the default comes back after it" do
+    made_up_contract { |root| add_made_up_providers(root, can_review: true) }
+    assert P.known?("madeup")
+
+    Leverage::Contract.root = nil
+    assert_not P.known?("madeup")
+  end
+
+  test "FR-063: a General seat on a made-up harness that cannot review passes over that login for a review, as on Gemini" do
+    made_up_contract do |root|
+      edit_json(root.join("harnesses/codex.json")) { |descriptor| descriptor["can_review"] = false }
+    end
+    scenario = Scenario.new
+    codex = scenario.credential(provider: "codex")
+    claude = scenario.credential(provider: "claude")
+    general = scenario.seat(role: "general", credential: codex)
+    reviewer = scenario.seat(role: "reviewer", credential: codex)
+    task = scenario.task(state: "in_review")
+    review = Review.find_by!(task_id: task.id)
+    now = scenario.database_now
+
+    assert_equal claude, Leverage::Candidates.first_available(general, review, now)
+    assert_equal codex, Leverage::Candidates.first_available(general, task, now)
+    assert_equal codex, Leverage::Candidates.first_available(reviewer, review, now)
+    assert Leverage::Eligibility.general_cannot_review?(general, "codex")
+    assert_not Leverage::Eligibility.general_cannot_review?(reviewer, "codex")
+    assert Leverage::Eligibility.general_cannot_review?(general, "gemini"),
+      "with the made-up contract Antigravity is unchanged, so Gemini still cannot review"
+  end
+
+  test "FR-063: with the real descriptors a General seat on Gemini cannot review, and one on any other login can" do
+    scenario = Scenario.new
+    gemini = scenario.seat(role: "general", credential: scenario.credential(provider: "gemini"))
+    own = scenario.seat(role: "general", provider: "gemini")
+
+    assert Leverage::Eligibility.general_cannot_review?(gemini, "gemini")
+    assert_not Leverage::Eligibility.general_cannot_review?(gemini, "codex")
+    assert_not Leverage::Eligibility.general_cannot_review?(gemini, nil)
+    assert_not Leverage::Eligibility.general_cannot_review?(own, "gemini"), "a seat that connects on its own is not run by the app"
+  end
+
+  test "the two review questions: the seat's (Eligibility) and the run's (the provider rule)" do
+    scenario = Scenario.new
+    codex = scenario.credential(provider: "codex")
+    claude = scenario.credential(provider: "claude")
+    app_run = scenario.seat(role: "reviewer", credential: codex)
+    own = scenario.seat(role: "reviewer", provider: "grok_api")
+
+    assert_equal "codex", P.seat_review_provider(app_run)
+    assert_equal "codex", P.run_review_provider(app_run)
+    assert_equal "grok_api", P.seat_review_provider(own)
+    assert_equal "grok_api", P.run_review_provider(own)
+
+    app_run.update_columns(run_credential_id: claude.id)
+    assert_equal "claude", P.seat_review_provider(app_run)
+    assert_equal "claude", P.run_review_provider(app_run)
+
+    # They differ only for a seat that connects on its own and still names a
+    # run's credential: the seat's question keeps its own provider.
+    own.update_columns(run_credential_id: claude.id)
+    assert_equal "grok_api", P.seat_review_provider(own)
+    assert_equal "claude", P.run_review_provider(own)
+  end
+end

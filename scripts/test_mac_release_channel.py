@@ -164,6 +164,7 @@ class ReleaseTest(unittest.TestCase):
         with patch.object(channel.subprocess, "check_output", return_value="https://github.com/yuric/leverage/actions/runs/42") as gh, \
              patch.object(channel.subprocess, "run") as watch:
             store.invalidate(channel.DOWNLOAD)
+            self.assertIn("deploy-marketing.yml", gh.call_args.args[0])
             self.assertIn("object=download", gh.call_args.args[0])
             self.assertIn("42", watch.call_args.args[0])
         store.aws.side_effect = RuntimeError("unexpected error")
