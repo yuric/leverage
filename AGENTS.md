@@ -54,11 +54,16 @@ The Settings window, opened from the Leverage menu (⌘ ,) or the account
 menu, sets the appearance: Same as this Mac, Light or Dark. An account
 row at the foot of the side pane shows the signed-in owner's email and
 the subscription's plan, "No subscription" or "Card declined", and
-opens a menu headed by the plan and its price, with Settings and Sign
-out; its Subscription entry is disabled. The subscription's state is
-kept on the Mac, outside the event log, and a failed payment opens a
-Subscription item in Needs you that the app opens itself. No
-subscription service is connected yet: a stand-in reports no
+opens a menu headed by the plan and its price, with Subscription,
+Settings and Sign out. Subscription opens the Subscription page: the
+three plans and Stripe Checkout in the browser, or the plan, next
+payment, payment method, receipts link, Change plan and Cancel
+subscription through Stripe's customer portal. The subscription's state
+and payment method summary are kept on the Mac, outside the event log,
+and a failed payment opens a Subscription item in Needs you that the app
+opens itself, whose buttons open Stripe's payment page and the
+Subscription page. The public build reaches the subscription service
+with the hosted session; other builds have none and show no
 subscription. Every workspace has an
 Imaginarium project. The Imaginarium tab, below Handoff, loads the published prompt catalog from
 the local API. The first revision has 32 illustrated prompts. The owner can
@@ -158,7 +163,9 @@ research, and the following code and checks.
   `restore_drill.sh` (a backup restored into an emptied cluster),
   `speed_run.sh`, `secret_scan.py`, `make_env.py` (makes `.env` with
   values of its own), `check_home_paths.py`, `generate_swift_contract.py`,
-  `app_compose.py`, and the maintainer's runs on real tools,
+  `app_compose.py`, `changelog.py` (checks, renders and releases the
+  changelog fragments in `changelog.d/`), and the maintainer's runs on
+  real tools,
   `eval_rule.sh` (both suites, scored by `eval_score.py`),
   `real_rule_check.sh`, `real_mcp_run.sh` and `real_approval_check.sh`;
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
@@ -169,8 +176,8 @@ research, and the following code and checks.
   eval suite's checks (`check_evals.py` and the self-tests of the eval
   scripts), the marketing page and deployment tests, and the subscription
   preview's mock model tests, on every pull request;
-  `.github/workflows/docs.yml`: the Markdown, link, PRD, rules and title
-  checks, the provider and harness ID check, and the comparison of the PRD's
+  `.github/workflows/docs.yml`: the Markdown, link, PRD, rules, changelog
+  fragment and title checks, the provider and harness ID check, and the comparison of the PRD's
   tables with the contract;
 - `.github/workflows/deploy-marketing.yml`: publishes the checked marketing
   page from `main`, as described in [Deployment](docs/DEPLOY.md#marketing-page).
@@ -273,8 +280,11 @@ owner has read it.
   why when it is not obvious. The pull request title is checked automatically.
 - Reference requirement IDs from the PRD (`FR-001`, `NFR-001`) in commits and
   pull requests that implement them.
-- Add user-visible changes to the `Unreleased` section of
-  [CHANGELOG.md](CHANGELOG.md).
+- Record a user-visible change as a file of its own in `changelog.d/`
+  (format in [changelog.d/README.md](changelog.d/README.md)), not as an
+  edit of the `Unreleased` section of [CHANGELOG.md](CHANGELOG.md): the
+  fragments never conflict between parallel pull requests, and a release
+  folds them in with `scripts/changelog.py --release`.
 - Disclose AI assistance: commits authored with an agent carry a
   `Co-Authored-By` trailer naming it. An agent adds the trailer itself
   when its tool does not, on every commit, including documentation and
@@ -295,6 +305,8 @@ lychee --offline --include-fragments './**/*.md'     # links between files
 python3 scripts/check_prd_ids.py                     # PRD requirement IDs
 python3 scripts/check_rules.py                       # architecture rules
 python3 scripts/test_check_rules.py                  # self-test of that check
+python3 -I scripts/changelog.py --check --base origin/main  # changelog.d/ fragments, no direct Unreleased edit
+python3 -I scripts/test_changelog.py                 # self-test of that script
 python3 scripts/check_imports.py                     # dependency directions
 python3 scripts/test_check_imports.py                # self-test of that check
 python3 scripts/check_registry.py                    # PRD lists vs the registry
