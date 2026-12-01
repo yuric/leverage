@@ -97,7 +97,8 @@ class Scenario
     end
     transaction do
       credential = Credential.create!(**values, **columns)
-      append("credential.added", subject: credential) if added
+      append("credential.added", subject: credential, payload: { model: credential.model.presence,
+        run_spend_ceiling: Leverage::SpendCeiling.payload(credential.run_spend_ceiling) }) if added
       credential
     end
   end

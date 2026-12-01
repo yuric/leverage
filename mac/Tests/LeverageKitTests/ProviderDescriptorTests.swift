@@ -21,17 +21,47 @@ struct ProviderDescriptorTests {
         for harness in Harness.allCases { #expect(harness.descriptor.harness == harness) }
     }
 
-    @Test("a login carries out work on exactly one command-line harness; a token does neither")
+    @Test("a provider runs on exactly one command-line harness, a token on opencode; all but OpenRouter carry out work (FR-071, FR-075)")
     func runsWork() throws {
         for provider in Provider.allCases {
             let descriptor = provider.descriptor
-            #expect(descriptor.runsWork == (provider.kind == .login), "\(provider)")
+            #expect(descriptor.runsWork == (provider != .openrouter), "\(provider)")
             #expect((descriptor.api == nil) == (provider.kind == .login), "\(provider)")
             if provider.kind == .login {
                 #expect(try harness(for: provider).runtime == .cliTool)
+            } else {
+                let opencode = ProviderTables.generated.harness(for: provider)
+                #expect(opencode?.harness == .opencode && opencode?.runtime == .cliTool, "\(provider)")
             }
         }
-        #expect(Harness.allCases.allSatisfy { $0.descriptor.acceptedTokenWireFamilies.isEmpty })
+    }
+
+    // ADR 0024 item 5: every token provider names its OpenAI-compatible chat
+    // endpoint, on the host allow-list, and the rules that judge it.
+    // opencode alone accepts the family and names a key, which its commands
+    // can read (ADR 0024 items 1 and 9).
+    @Test("every token provider speaks openai_chat at a chat base address on its own host; opencode runs it")
+    func tokenChatEndpoints() throws {
+        for provider in Provider.allCases where provider.kind == .apiToken {
+            let api = try #require(provider.descriptor.api)
+            #expect(api.wireFamilies?.value == [.openaiChat], "\(provider)")
+            let chat = try #require(api.chatBaseURL?.value)
+            #expect(chat.scheme == "https" && chat.host == api.baseURL.value.host, "\(provider)")
+            #expect(api.httpOutcomes?.value.isEmpty == false, "\(provider)")
+        }
+        for harness in Harness.allCases.map(\.descriptor) {
+            let runsTokens = harness.harness == .opencode
+            #expect(harness.acceptedTokenWireFamilies == (runsTokens ? [.openaiChat] : []), "\(harness.harness)")
+            #expect((harness.tool?.keyVariable != nil) == runsTokens, "\(harness.harness)")
+            #expect((harness.keyHiddenFromCommands != nil) == runsTokens, "\(harness.harness)")
+        }
+        let opencode = Harness.opencode.descriptor
+        #expect(opencode.acceptedLogins.isEmpty)
+        #expect(opencode.runtime == .cliTool)
+        #expect(opencode.keyHiddenFromCommands == Evidenced(false, .unverified))
+        #expect(opencode.tool?.keyVariable == Evidenced("LEVERAGE_OPENCODE_API_KEY", .unverified))
+        #expect(opencode.tool?.status.value.arguments == nil)
+        #expect(opencode.tool?.accountFolderVariable.value == nil)
     }
 
     @Test("a login's ProviderCatalog entry is its harness tool")

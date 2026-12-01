@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "providers/<id>.json",
-  "description": "A provider descriptor (ADR 0022, PRD FR-059): what Leverage knows about one registry credential provider, the side that issues and bills a credential. Its kind and provider group stay in registry.json. A token provider also describes its API: the base address, on the host allow-list below (FR-078), the header that carries the token, the request that checks it, and the response headers its reader may take. Each fact cites its source under sources. providers_contract_test.rb checks the files against the registry and the harnesses; scripts/generate_swift_contract.py refuses an unknown schema_version.",
+  "description": "A provider descriptor (ADR 0022, PRD FR-059): what Leverage knows about one registry credential provider, the side that issues and bills a credential. Its kind and provider group stay in registry.json. A token provider also describes its API: the base address, on the host allow-list below (FR-078), the header that carries the token, the request that checks it, and the response headers its reader may take; and, where its chat endpoint is recorded (ADR 0024), the wire families it speaks, the chat endpoint's base address and the rules that judge a failed request. Each fact cites its source under sources. providers_contract_test.rb checks the files against the registry and the harnesses; scripts/generate_swift_contract.py refuses an unknown schema_version.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "provider", "display_name", "runs_work", "single_login", "sources"],
@@ -9,20 +9,35 @@
     "schema_version": {"description": "The version of this schema the file follows.", "const": 1},
     "provider": {"description": "A registry credential_providers name; the file is named after it.", "$ref": "#/$defs/name"},
     "display_name": {"description": "The provider as the app names it.", "type": "string", "minLength": 1, "maxLength": 100},
-    "runs_work": {"description": "Whether a credential of this provider carries out work. Every token provider says false until the open decision on what carries out a task on a token is settled (FR-071).", "type": "boolean"},
+    "runs_work": {"description": "Whether a credential of this provider carries out work. Every token provider ships saying false; a pull request of its own switches one on (FR-071, ADR 0024 item 21).", "type": "boolean"},
     "single_login": {"description": "Whether a workspace holds at most one login of this provider (FR-064). Always false for a token provider.", "type": "boolean"},
     "api": {
       "description": "A token provider's API. Absent for a login provider.",
       "type": "object",
       "additionalProperties": false,
       "required": ["base_url", "auth", "validity_method", "validity_path", "request_headers", "response_headers", "reader"],
+      "dependentRequired": {
+        "wire_families": ["chat_base_url", "http_outcomes"],
+        "chat_base_url": ["wire_families"],
+        "http_outcomes": ["wire_families"]
+      },
       "properties": {
         "base_url": {"$ref": "#/$defs/base_url"},
         "wire_families": {
-          "description": "The request and reply formats the API speaks. Not recorded yet: nothing in Leverage sends a model request.",
+          "description": "The request and reply formats the API's chat endpoint speaks, each with its source (ADR 0024 item 5). A token runs on the one harness whose accepts.api_token_wire_families meets these. Absent for a provider whose chat endpoint is not recorded; present together with chat_base_url and http_outcomes.",
           "type": "array",
+          "minItems": 1,
           "uniqueItems": true,
           "items": {"$ref": "#/$defs/wire_family"}
+        },
+        "chat_base_url": {
+          "description": "The base address of the chat endpoint for the wire families, on the host allow-list (FR-078). A harness appends its own path (for openai_chat, /chat/completions).",
+          "$ref": "#/$defs/base_url"
+        },
+        "http_outcomes": {
+          "description": "The rules that judge a failed request to the chat endpoint from its bounded record (FR-067, ADR 0024 items 10 to 13), first match wins. A reply no rule matches is failed. A 403 rule names an error code that says the key is invalid; a limit names an error code or a header that names the window. Each rule names the reply file that shows it, under mac/Tests/StandIns/replies/.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/http_outcome"}
         },
         "auth": {
           "description": "The request header that carries the token, and the scheme before it, or null for none.",
@@ -71,6 +86,32 @@
       "pattern": "^https://(api\\.anthropic\\.com|api\\.openai\\.com|generativelanguage\\.googleapis\\.com|api\\.x\\.ai|openrouter\\.ai)(/[A-Za-z0-9._~-]+)*$"
     },
     "wire_family": {"enum": ["anthropic_messages", "gemini_generate", "openai_chat", "openai_responses"]},
+    "http_outcome": {
+      "description": "One rule of api.http_outcomes: a reply status, and the error codes or header that must be present, that give an outcome (Swift HTTPOutcomeRule).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "outcome", "reply", "basis"],
+      "properties": {
+        "status": {"description": "The reply's HTTP status.", "type": "integer", "minimum": 400, "maximum": 599},
+        "error_code": {
+          "description": "Values of the reply's error.code or error.type, any one of which matches; a whole-number error.code is compared as its decimal text. Each is at most 64 bytes (FR-067). Absent: any.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+        },
+        "header": {"description": "A response header the reply must have, in lower case; it must be one of api.response_headers. Absent: none.", "type": "string", "pattern": "^[a-z0-9-]+$"},
+        "outcome": {"enum": ["limit", "rate_limited", "signed_out"]},
+        "window": {"description": "The limit window, for a limit only (registry lists.limit_windows).", "enum": ["five_hour", "weekly", "per_model", "spend"]},
+        "reply": {"description": "The reply file that shows the rule, relative to mac/Tests/StandIns/replies/: <harness>/<provider>/run-<what>.json.", "type": "string", "pattern": "^[a-z][a-z0-9_]*/[a-z][a-z0-9_]*/run-[a-z0-9]+(-[a-z0-9]+)*\\.json$"},
+        "basis": {"description": "How the reply file was made (ADR 0009): invented until a real reply is recorded.", "enum": ["recorded_no_login", "invented", "made_from_observed"]}
+      },
+      "allOf": [
+        {"if": {"properties": {"outcome": {"const": "limit"}}}, "then": {"required": ["window"]}, "else": {"not": {"required": ["window"]}}},
+        {"if": {"properties": {"status": {"const": 403}}}, "then": {"required": ["error_code"]}},
+        {"if": {"properties": {"outcome": {"const": "limit"}}}, "then": {"anyOf": [{"required": ["error_code"]}, {"required": ["header"]}]}}
+      ]
+    },
     "reader": {
       "description": "One per branch of the helper's TokenReaders today.",
       "enum": ["anthropic_models", "gemini_models", "openai_models", "openrouter_key", "xai_key"]

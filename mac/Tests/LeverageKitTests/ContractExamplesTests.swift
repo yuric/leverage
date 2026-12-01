@@ -74,7 +74,7 @@ enum ContractDocument {
     // Milestone 6 (Credentials).
     static let credentials: [String] = [
         "rename_credential", "remove_credential", "refresh_usage", "verify_all_credentials",
-        "reorder_credentials", "report_reading",
+        "reorder_credentials", "report_reading", "set_spend_ceiling",
     ]
 
     static let roundTwo = ["create_task", "report_model"]
@@ -187,7 +187,7 @@ struct ContractExamplesTests {
 
     @Test("every served operation is in the registry and the interface schema")
     func servedOperationsExist() {
-        #expect(ContractDocument.served.count == 113)
+        #expect(ContractDocument.served.count == 114)
         #expect(ContractDocument.handoff.first == "report_limit")
         #expect(ContractDocument.handoff.last == "change_seat")
         #expect(ContractDocument.ruleChecks.first == "claim_next_job")

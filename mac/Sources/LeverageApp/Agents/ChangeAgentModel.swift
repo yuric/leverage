@@ -34,7 +34,14 @@ final class ChangeAgentModel {
     var effort: String
     var credentialID: UUID? {
         didSet {
-            guard offersLogin, credentialID != oldValue, provider(of: credentialID) != provider(of: oldValue) else { return }
+            guard offersLogin, credentialID != oldValue else { return }
+            // A token's seat runs the token's model (ADR 0024 item 7).
+            if let model = allCredentials.first(where: { $0.id == credentialID })?.tokenModel {
+                modelName = model
+                effort = ""
+                return
+            }
+            guard provider(of: credentialID) != provider(of: oldValue) else { return }
             modelName = ""
             effort = ""
         }
@@ -51,20 +58,20 @@ final class ChangeAgentModel {
     @ObservationIgnored private let seat: Seat
     @ObservationIgnored private let holdsTask: Bool
     @ObservationIgnored private let originalStrengthRank: Int
-    @ObservationIgnored private let allLogins: [ConnectAgentModel.LoginChoice]
+    @ObservationIgnored private let allCredentials: [ConnectAgentModel.CredentialChoice]
     @ObservationIgnored private let tables: ProviderTables
     @ObservationIgnored private let onChanged: @MainActor () async -> Void
     @ObservationIgnored private var sent: (request: ChangeSeatRequest, key: IdempotencyKey)?
 
     init(
-        api: any OwnerAPI, seat: Seat, logins: [ConnectAgentModel.LoginChoice], holdsTask: Bool = false,
+        api: any OwnerAPI, seat: Seat, credentials: [ConnectAgentModel.CredentialChoice], holdsTask: Bool = false,
         onChanged: @escaping @MainActor () async -> Void, tables: ProviderTables = .generated
     ) {
         self.api = api
         self.tables = tables
         self.seat = seat
         self.holdsTask = holdsTask
-        self.allLogins = logins
+        self.allCredentials = credentials
         self.onChanged = onChanged
         name = seat.name
         modelName = seat.credentialID == nil ? "" : seat.model ?? ""
@@ -89,8 +96,9 @@ final class ChangeAgentModel {
     var modelChoices: [AgentSettingChoice] {
         guard let modelProvider else { return [] }
         let stored = modelProvider == seat.provider && modelName == seat.model ? seat.model : nil
-        let version = allLogins.first { $0.id == credentialID }?.toolVersion
-        return AgentSettingChoice.models(provider: modelProvider, installed: version, stored: stored)
+        let chosen = allCredentials.first { $0.id == credentialID }
+        if let fixed = chosen?.fixedModelChoices { return fixed }
+        return AgentSettingChoice.models(provider: modelProvider, installed: chosen?.toolVersion, stored: stored)
     }
 
     var effortChoices: [AgentSettingChoice] {
@@ -132,14 +140,19 @@ final class ChangeAgentModel {
         holdsTask && seat.permissions.deliver && !permissions.deliver ? AgentsCopy.deliverOffNote.text : nil
     }
 
-    /// The logins the agent can move to: a login whose harness cannot review
+    /// The credentials the agent can move to: one whose harness cannot review
     /// (Antigravity's, today) is left out for a Reviewer (CL-8, FR-063).
-    var loginChoices: [ConnectAgentModel.LoginChoice] {
-        seat.role == .reviewer ? allLogins.filter { tables.canReview($0.provider) } : allLogins
+    var credentialChoices: [ConnectAgentModel.CredentialChoice] {
+        seat.role == .reviewer ? allCredentials.filter { tables.canReview($0.provider) } : allCredentials
     }
 
     var geminiHiddenForReviewer: Bool {
-        seat.role == .reviewer && allLogins.contains { !tables.canReview($0.provider) }
+        seat.role == .reviewer && allCredentials.contains { !tables.canReview($0.provider) }
+    }
+
+    /// "Login", or "Login or token" once a token is among the choices.
+    var credentialLabel: String {
+        (allCredentials.contains { $0.tokenModel != nil } ? AgentsCopy.loginOrTokenLabel : .loginLabel).text
     }
 
     var offersEffort: Bool { !effortChoices.isEmpty }
@@ -153,7 +166,7 @@ final class ChangeAgentModel {
     var isBusy: Bool { phase == .saving }
 
     private func provider(of login: UUID?) -> Provider {
-        allLogins.first { $0.id == login }?.provider ?? seat.provider
+        allCredentials.first { $0.id == login }?.provider ?? seat.provider
     }
 
     private var chosenProvider: Provider { provider(of: credentialID) }
@@ -173,7 +186,7 @@ final class ChangeAgentModel {
         guard !trimmedName.isEmpty, AgentStrength(rawValue: strengthRank) != nil else { return nil }
         var login: Setting<UUID> = .keep
         if offersLogin, credentialID != seat.credentialID {
-            guard let chosen = credentialID, loginChoices.contains(where: { $0.id == chosen }) else { return nil }
+            guard let chosen = credentialID, credentialChoices.contains(where: { $0.id == chosen }) else { return nil }
             login = .set(chosen)
         }
         let model = offersLogin ? Self.setting(modelName, was: seat.model) : .keep

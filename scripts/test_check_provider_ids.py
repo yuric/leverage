@@ -128,6 +128,15 @@ class ProviderIdsTest(unittest.TestCase):
                                      path, "accepts.logins", *diagnostics)
         self.assert_rejected({path: {"harness": "sample_runner"}}, path, "accepts.logins", "at least one")
 
+    def test_a_harness_that_runs_only_tokens_accepts_no_login(self):
+        # ADR 0024 item 1: opencode accepts no login and one wire family.
+        path = "harnesses/sample_runner.json"
+        tokens_only = FILES[path] | {"accepts": {"logins": [], "api_token_wire_families": ["some_wire"]}}
+        code, output = self.run_fixture({path: tokens_only})
+        self.assertEqual(code, 0, output)
+        self.assert_rejected({path: FILES[path] | {"accepts": {"logins": [], "api_token_wire_families": []}}},
+                             path, "accepts.logins", "at least one")
+
     def test_provider_and_harness_references_use_separate_namespaces(self):
         for filename, content, reference in [
             ("models.json", {"providers": [{"provider": "sample_runner"}]}, "sample_runner"),

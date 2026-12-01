@@ -10,6 +10,12 @@ module Leverage
       # it: Handoff.reevaluate opens the "Account signed out" item beside
       # such a hold (HE-11), and closes nothing.
       #
+      # A token that stops working (FR-065, ADR 0024 item 13) is reported
+      # the same way once its provider carries out work. Its hold keeps the
+      # reason credential_signed_out, but its item is "Token stopped
+      # working" (token_stopped, with Verify and Remove), never "Account
+      # signed out" (Holds.needs_you_item by the credential's kind).
+      #
       # Params: "id" (the credential, from the path) and the SignOutReport
       # body: credential_id, seat_id, task_id, review_id, job_id,
       # observed_at, tool_version.

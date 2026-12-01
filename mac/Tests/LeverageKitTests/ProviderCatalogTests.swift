@@ -36,8 +36,14 @@ struct ProviderCatalogTests {
             #expect(provider.descriptor.api == nil)
             #expect(ProviderCatalog.entry(for: provider.rawValue) != nil)
         }
+        // A token's entry is its harness's tool, opencode, which the helper
+        // finds and the runner starts (ADR 0024 item 5).
+        #expect(ProviderCatalog.tokenEntries.map(\.id) == tokens)
         for provider in Provider.allCases where provider.kind == .apiToken {
-            #expect(ProviderCatalog.entry(for: provider.rawValue) == nil)
+            let entry = try #require(ProviderCatalog.entry(for: provider.rawValue))
+            #expect(entry.toolName == "opencode")
+            #expect(entry.accountFolderVariable.value == nil)
+            #expect(entry.harness == .opencode)
         }
     }
 
@@ -62,7 +68,7 @@ struct ProviderCatalogTests {
         #expect(api.authentication == Evidenced(authentication, .documented))
         let extra = provider == .claudeApi ? ["anthropic-version": "2026-10-21"] : [:]
         #expect(api.requestHeaders == Evidenced(extra, .documented))
-        #expect(ProviderTables.generated.harness(for: provider) == nil)
+        #expect(ProviderTables.generated.harness(for: provider)?.harness == .opencode)
     }
 
     @Test("only documented request allowances may be read from response headers", arguments: [
@@ -222,6 +228,23 @@ struct ProviderCatalogTests {
             + ":/usr/local/bin:/usr/bin:/bin")
     }
 
+    @Test("only opencode's PATH holds ~/.opencode/bin, after the shared ones")
+    func extraSearchFolderIsOpenCodes() throws {
+        let parent = ["PATH": "/somewhere/else", "HOME": "/Users/someone"]
+        let entry = try entry("openrouter")
+        #expect(ProviderCatalog.toolEnvironment(
+            for: entry, from: parent, toolFolder: "/opt/tools/opencode", accountFolder: nil,
+            supportFolder: "/support")["PATH"]
+            == "/opt/tools/opencode:/support/tools/openrouter:/Users/someone/.local/bin"
+            + ":/opt/homebrew/bin:/usr/local/bin:/Users/someone/.opencode/bin:/usr/bin:/bin")
+        for id in ["claude", "codex", "gemini", "grok"] {
+            let path = ProviderCatalog.toolEnvironment(
+                for: try self.entry(id), from: parent, toolFolder: "/opt/tools/\(id)", accountFolder: nil,
+                supportFolder: "/support")["PATH"]
+            #expect(path?.contains(".opencode") == false, "\(id)")
+        }
+    }
+
     @Test("only Grok Build's PATH holds its harness's extra search folder, after the shared ones")
     func extraSearchFolderIsGroksAlone() throws {
         let parent = ["PATH": "/somewhere/else", "HOME": "/Users/someone"]
@@ -237,7 +260,8 @@ struct ProviderCatalogTests {
             #expect(try path(id)?.contains(".grok") == false, "\(id)")
         }
         #expect(Harness.grok.descriptor.tool?.extraSearchFolders.value == [".grok/bin"])
-        for harness in Harness.allCases where harness != .grok {
+        #expect(Harness.opencode.descriptor.tool?.extraSearchFolders.value == [".opencode/bin"])
+        for harness in Harness.allCases where harness != .grok && harness != .opencode {
             #expect(harness.descriptor.tool?.extraSearchFolders.value == [], "\(harness)")
         }
     }

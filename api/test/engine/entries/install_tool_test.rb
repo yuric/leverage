@@ -20,8 +20,11 @@ class InstallToolTest < ActiveSupport::TestCase
     assert_equal({ "provider" => "codex" }, request.params)
   end
 
-  test "an API provider has no tool to install" do
-    assert_raises(T::Invalid) { owner_command("install_tool", { "provider" => "openai_api", "confirmed" => true }) }
+  # ADR 0024 item 1: an API token runs on opencode's command-line tool.
+  test "an API provider's tool is its harness's, opencode; a provider no harness runs has none" do
+    outcome = assert_completed(owner_command("install_tool", { "provider" => "openai_api", "confirmed" => true }))
+    assert_equal({ "provider" => "openai_api" }, HelperRequest.find(outcome.result.fetch("helper_request_id")).params)
+    assert_raises(T::Invalid) { owner_command("install_tool", { "provider" => "made_up", "confirmed" => true }) }
   end
 
   test "an install the owner did not confirm is invalid" do

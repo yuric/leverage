@@ -29,29 +29,38 @@ these steps, a descriptor schema or a kind of harness updates this guide.
   - `cli_tool`: the runner starts the provider's own command-line tool
     and reads its output. Every harness today is one.
   - `leverage_loop`: a loop Leverage runs over a provider's API. It is not
-    built, and whether a token runs on it or on a command-line tool that
-    takes a key is the PRD's open decision "What carries out a task on an
-    API token".
+    built. A token runs on a command-line harness that takes a key,
+    opencode first ([ADR 0024](../../../docs/adr/0024-tokens-through-opencode.md));
+    the loop stays a possible later answer.
 - A **wire family** is a provider API's request and reply format
   (`openai_chat`, `openai_responses`, `anthropic_messages`,
-  `gemini_generate`). No provider records one yet, since nothing sends a
-  model request.
+  `gemini_generate`). Every token provider records the families its chat
+  endpoint speaks (`api.wire_families`), the endpoint's base address
+  (`api.chat_base_url`) and the rules that judge a failed request on it
+  (`api.http_outcomes`). Today each speaks `openai_chat`.
+- A token runs on the one harness whose `accepts.api_token_wire_families`
+  meets its provider's `api.wire_families`; the generator refuses a
+  provider that two harnesses would accept (ADR 0024 item 5).
 - Every run ends in an answer or in one outcome: limit, rate limited,
   signed out or failed. Handoff, the holds and the restart sweep act on
   the outcome, never on the provider or the harness (FR-066).
 
-Today every login runs on exactly one harness, no harness accepts a token,
-and every token provider says `"runs_work": false` (FR-071). Changing that
-is its own pull request, after the open decision is settled.
+Today every login runs on exactly one harness and every token provider
+runs on opencode (`harnesses/opencode.json`, the one harness that accepts
+`openai_chat`). The Claude API, OpenAI API, Gemini API and Grok API say
+`"runs_work": true`; OpenRouter says false until the owner decides how
+the provider rule treats an aggregator (FR-075). Switching a provider on
+is its own pull request (FR-071).
 
 ## Where each fact lives
 
 | Fact | Home |
 | --- | --- |
 | Provider name, kind, group | `api/contract/registry.json` |
-| Display name, carries out work, single login, a token's API (base address, token header, validity request, reader kind, allowed response headers) | `api/contract/providers/<provider>.json` |
-| Runtime, accepted logins and wire families, can review, can act, can run commands, the tool (program, version, account folder variable, status check, sign-in, installer, extra environment, extra search folders) | `api/contract/harnesses/<harness>.json` |
-| Models, efforts, default model, whether the driver passes an effort | `api/contract/models.json` |
+| Display name, carries out work, single login, a token's API (base address, token header, validity request, reader kind, allowed response headers, wire families, chat base address, HTTP outcome rules) | `api/contract/providers/<provider>.json` |
+| Runtime, accepted logins and wire families, can review, can act, can run commands, whether a token's key is hidden from its commands, the tool (program, version, account folder variable, key variable, status check, sign-in, installer, extra environment, extra search folders) | `api/contract/harnesses/<harness>.json` |
+| A login's models, efforts, default model, whether the driver passes an effort; a token provider's priced snapshot (each model's vendor, tools, context window and price) | `api/contract/models.json` |
+| The reply file each HTTP outcome rule names | `mac/Tests/StandIns/replies/<harness>/<provider>/run-*.json` |
 | Usage figures and tested tool versions | `api/contract/readers.json` |
 | Field names, closed values, the base-address host allow-list | `api/contract/meta/providers.schema.json`, `harnesses.schema.json` |
 | Swift copies | `mac/Sources/LeverageKit/Generated/Contract.swift` (`Provider.descriptor`, `Harness.descriptor`) and `ModelCatalog.swift` |
@@ -60,7 +69,7 @@ is its own pull request, after the open decision is settled.
 | A token's verdict | `mac/Sources/LeverageKit/Providers/TokenValidity.swift`, per reader kind; the helper's `Tokens/TokenChecks.swift` turns it into the check's result |
 | A token's usage figures | `mac/Sources/LeverageHelper/Tokens/TokenReaders.swift` |
 | Every provider request on the Mac and its guards | `mac/Sources/LeverageKit/ProviderHTTP.swift` (FR-079); the runner builds it in `mac/Sources/LeverageRunner/RunnerHTTP.swift` |
-| How a failed provider request is judged | `HTTPReplyRecord` and `HTTPOutcomes` in `mac/Sources/LeverageKit/Detection/` (FR-067); no descriptor holds rules yet |
+| How a failed provider request is judged | `HTTPReplyRecord` and `HTTPOutcomes` in `mac/Sources/LeverageKit/Detection/` (FR-067), from the provider's `api.http_outcomes` |
 | A run's usage | `RunUsage` in `mac/Sources/LeverageRunner/RunUsage.swift`, in each `ToolAnswer` |
 
 `scripts/generate_swift_contract.py` writes the Swift copies and the
@@ -72,12 +81,17 @@ stand-ins' copy from the descriptors. Never edit them by hand.
 - `mac/Tests/StandIns/provider_api.py` (token endpoints and headers) and
   `provider_tool.py` (account variables, reply folders).
 - `scripts/check_reply_fixtures.py` (login providers, allowed response
-  headers).
+  headers, and the harness folders the HTTP outcome rules name).
+- `scripts/check_model_catalog.py` (a token snapshot only for a provider
+  that names its wire families) and `scripts/refresh_models.py` (the
+  listing address, token header and allowed hosts).
 - The server, only through `Leverage::Providers`
   (`api/lib/leverage/providers.rb`): a provider's group, kind, whether it
   carries out work, whether it allows a single login, its display name,
-  the harness that accepts it and whether that harness can review or is a
-  command-line tool. No other Ruby under `api/lib/` or `api/app/` names a
+  its wire families, the harness that runs it (by login or by wire
+  family) and whether that harness can review or is a command-line tool.
+  `Leverage::ModelCatalog` (`api/lib/leverage/model_catalog.rb`) reads a
+  token model's price, tools, context window and vendor. No other Ruby under `api/lib/` or `api/app/` names a
   provider; `scripts/check_provider_ids.py` fails when one does.
 - LeverageKit's `ProviderHTTP`, from a token provider's `api`: the
   validity request's address and method, the token header, the fixed
@@ -92,8 +106,10 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   a login whose harness cannot review; Handoff shows a credential that
   runs no work as not used for work yet; Add credential marks a single
   login; the sign-in copy follows the tool's sign-in command.
-  `ProviderCatalog.entries` (each login's tool) is built from the harness
-  descriptors, a token's validity request is its provider's
+  `ProviderCatalog.entries` (each login's tool) and
+  `ProviderCatalog.tokenEntries` (each token provider's harness tool,
+  opencode, which the helper's launcher finds for a token's run) are built
+  from the harness descriptors, a token's validity request is its provider's
   `descriptor.api`, the app's names are the descriptors' display names,
   and `ProviderCatalog.loginUsage`, `UsageReaders` and `AccountFacts` are
   keyed by harness. `scripts/check_provider_ids.py` fails on
@@ -106,14 +122,17 @@ stand-ins' copy from the descriptors. Never edit them by hand.
 - The runner, also through `ProviderTables`: the one harness that runs the
   seat's provider (`RunConfiguration.harness`), whose runtime chooses the
   driver and whose `canReview` decides whether a Reviewer starts and
-  whether General takes reviews. `HarnessTranslations.translation(for:)`
+  whether General takes reviews. `HarnessTranslations.translation(for:provider:)`
   switches over the generated `Harness` enum with no `default`, so the
   run's harness always has its translation. The helper's
   `Launcher.harnessRuntime(for:)` asks `ProviderTables` the same question.
   `Interruption` asks the harness's translation about a failed tool run,
   and `HTTPOutcomes.rules(for:)` about a failed provider request; that
-  lookup answers no rules for every provider until phase 2 adds them to
-  the descriptors.
+  lookup answers the provider's generated `api.httpOutcomes`, and no rules
+  for a login. opencode's translation reads the provider's
+  `api.chatBaseURL` for its inline configuration and judges its `error`
+  and `retry` lines by `HTTPOutcomes.rules(for:)`. A token run's
+  `RunConfiguration` reads its model's price from `ModelCatalog.tokenEntry`.
 
 ## Rules every descriptor follows
 
@@ -132,6 +151,20 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   file may name a loopback host (FR-078). A test reaches a stand-in only
   through the Mac's guarded loopback override, never through a descriptor.
 - A provider that carries out work runs on exactly one harness.
+- A token provider states `api.wire_families`, `api.chat_base_url` and
+  `api.http_outcomes` together or not at all. The chat base address
+  follows the same host rules as `base_url`.
+- Each `http_outcomes` rule names a status and, for a 403, an error code
+  that says the key is invalid; a limit names an error code or an allowed
+  response header and its `window`. A whole-number `error.code` is matched
+  as its decimal text, and every code is at most 64 bytes (FR-067). The
+  rule names its reply file under `mac/Tests/StandIns/replies/`, whose
+  `meta` gives the same provider, outcome, window and basis; the
+  generator refuses a rule its file does not show. A rule is `invented`
+  until a real reply is recorded (ADR 0009).
+- A command-line harness that accepts a token wire family names
+  `tool.key_variable` and records `key_hidden_from_commands` with its
+  evidence (FR-069); no other harness names either.
 
 ## How to cite a source
 
@@ -187,23 +220,56 @@ reply one of today's reader kinds reads (`anthropic_models`,
    change to `meta/providers.schema.json` (`allowed_host` and the
    `base_url` pattern, which the contract test holds equal), reviewed on
    its own.
-5. Run `python3 -I scripts/generate_swift_contract.py` and commit the
+5. If its chat endpoint speaks a wire family a harness accepts, in the
+   same file: `api.wire_families`, `api.chat_base_url` and
+   `api.http_outcomes`, each with its source (see
+   [Rules every descriptor follows](#rules-every-descriptor-follows)), and
+   the reply file of each rule plus one bare 403 under
+   `mac/Tests/StandIns/replies/<harness>/<provider>/run-*.json`. Each is
+   that harness's run reply (for opencode, an `error` line), made up and
+   with no account detail (`scripts/check_reply_fixtures.py`).
+6. `api/contract/models.json`: a token snapshot for it, after the login
+   entries, if it has wire families. Each model has `id`, `vendor`,
+   `supports_tools`, `context_window` and a `price` from the vendor's
+   pricing page: input, output, cache read and cache write in US dollars
+   per million tokens as decimal strings (`cache_write` null where the page
+   states none), and a `long_prompt` tier where the page prices long
+   prompts apart. Leave out a model you cannot price with a source.
+   `scripts/refresh_models.py` (maintainer only) later rewrites the ids
+   and dates from the provider's listing and keeps the prices.
+7. Run `python3 -I scripts/generate_swift_contract.py` and commit the
    regenerated files.
-6. Nothing on the Mac: `ProviderHTTP`, `TokenValidity` (the token
+8. Nothing on the Mac: `ProviderHTTP`, `TokenValidity` (the token
    check's verdict) and `TokenReaders.read` follow the descriptor's `api`
-   and its reader kind, and the app takes its name from the descriptor.
-7. `mac/Tests/StandIns/replies/<provider>/usage-*.json`: its validity
+   and its reader kind, `HTTPOutcomes` its rules, `ProviderTables` its
+   harness, and the app takes its name from the descriptor.
+9. `mac/Tests/StandIns/replies/<provider>/usage-*.json`: its validity
    replies. `provider_api.py` serves the endpoint from the stand-ins' copy.
+
+10. `docs/PRD.md`: its name in the Providers cell of the API token row of
+    [Two kinds](../../../docs/PRD.md#two-kinds), and its row in the API
+    token table of [What each account shows](../../../docs/PRD.md#what-each-account-shows)
+    (display name, `GET` and the validity address, what it reports).
+    `scripts/check_contract_tables.py` fails until both agree with the
+    descriptors. A provider that runs through a command-line harness adds
+    nothing else to the PRD.
+
+`scripts/made_up_provider_check.py` takes steps 1 to 7 and 9 and 10 for a
+made-up provider in a copy of the repository, in CI (FR-076): any step
+this recipe needs and does not name fails it. It is the recipe's test, so
+a change to the steps changes it too.
 
 A new reader kind is code: a value in the schema's `reader` list and its
 branch in `TokenReaders` and, if it decides the check, `TokenValidity`.
 
 ### A new wire family
 
-Not possible yet: no Leverage code sends a model request, so no adapter
-or stand-in exists to add one to. When the open decision is settled, the
-pull request that builds the first adapter adds the value to both
-schemas' wire family lists, its adapter and stand-in, and a recipe here.
+A wire family is a value of both schemas' wire family lists, which the
+generator holds equal. A family is useful once a harness accepts it: a
+command-line harness that speaks it (next recipes) or Leverage's own loop
+with an adapter and a stand-in. That pull request adds the value where
+missing, the harness's `accepts.api_token_wire_families`, the providers'
+`api.wire_families`, and a recipe here.
 
 The pieces a run on a provider's API will use exist already (migration
 step 10), with nothing calling them for a run yet:
@@ -217,14 +283,16 @@ step 10), with nothing calling them for a run yet:
   bounded record of a failed request. It reads `error.code` and
   `error.type` in the shape `openai_chat` and `anthropic_messages` share;
   each family's adapter will extract its own fields.
-- `HTTPOutcomes` (LeverageKit `Detection/`): the evaluator. Its rules are
-  the Swift type `HTTPOutcomeRule`; the descriptor fact `api.http_outcomes`,
-  its schema and each family's reply files (one per outcome and one for a
-  bare 403) are still to add, and until then every reply is `failed`.
+- `HTTPOutcomes` (LeverageKit `Detection/`): the evaluator, over the
+  provider's generated `api.httpOutcomes` (`HTTPOutcomeRule` values).
+  `HTTPOutcomesTests` reads each rule's reply file and the provider's bare
+  403 and holds each to the outcome its `meta` expects.
 - `Interruption` (runner): routes a reply record to `HTTPOutcomes` and
   treats its rate limit as a failure.
 - `RunUsage` (runner): input, output and cache tokens and a stated cost
-  in each answer; spend is not computed from it yet (FR-077).
+  in each answer. `RunPricing` computes a token run's spend from it and the
+  model catalog's prices, request by request (FR-077); `SpendMeter` holds
+  the running total against the per-run ceiling.
 - Not built: the tool version a run with no command-line tool reports
   (FR-081), a `TODO` in `Interruption.report`.
 
@@ -239,7 +307,8 @@ step 10), with nothing calling them for a run yet:
    where only this tool is looked for and which only its `PATH` holds,
    after the folders every tool shares; `[]` when the shared ones are
    enough. Never add a folder there for another harness's tool.
-2. Regenerate; the generated `Harness` enum gains the case.
+2. `api/contract/openapi.json`: the harness in `HelperRequestParams`'s
+   `harness` enum. Regenerate; the generated `Harness` enum gains the case.
 3. Its translation,
    `mac/Sources/LeverageRunner/Harnesses/<Harness>/<Harness>Translation.swift`,
    named after the descriptor's id (`claude_code` is `ClaudeCode`): one
@@ -285,14 +354,64 @@ step 10), with nothing calling them for a run yet:
 7. Documents: the PRD tables above, ARCHITECTURE's Providers' tools, and
    `CHANGELOG.md`.
 
-### An API key through a command-line harness
+### A token through a command-line harness
 
-Not possible yet. It waits on the open decision; its first candidate is
-opencode after a spike (ADR 0022). Once chosen, its pull request adds a
-key-variable fact to the harness schema, the wire family to the harness's
-`accepts.api_token_wire_families`, the standard-input token channel
-(FR-069), and a recipe here. Turning a provider's `runs_work` to true is a
-pull request of its own (FR-071).
+A harness that runs a provider's token on its chat endpoint, as opencode
+does on `openai_chat` ([ADR 0024](../../../docs/adr/0024-tokens-through-opencode.md)).
+
+1. `api/contract/harnesses/<harness>.json`, as for any command-line
+   harness (the recipe above), with `accepts.logins` empty or its logins, and
+   `accepts.api_token_wire_families` the families it runs. No other
+   harness may accept a family a provider it runs speaks: the generator
+   refuses a provider two harnesses would accept.
+2. In the same file, `tool.key_variable`, the one variable of the tool's
+   environment that holds the key, and `key_hidden_from_commands`, whether
+   the commands the tool runs are kept from reading it, each with its
+   evidence (FR-069). `tool.environment` lists only variables without a
+   secret.
+3. `api/contract/openapi.json`: the harness in `HelperRequestParams`'s
+   `harness` enum, which the contract test holds equal to the harness
+   files.
+4. Each provider it runs has `api.wire_families`, `api.chat_base_url` and
+   `api.http_outcomes` with their reply files under
+   `mac/Tests/StandIns/replies/<harness>/<provider>/` (first recipe, step
+   5), and a priced snapshot in `models.json` (step 6).
+5. Regenerate. `ProviderTables.harness(for:)` and
+   `Leverage::Providers.harness_for` then answer the harness for each
+   such provider; `HarnessTool.keyVariable` and
+   `HarnessDescriptor.keyHiddenFromCommands` carry the key facts.
+6. Its translation, its stand-in and its case in the exhaustive
+   `switch`, as for any command-line harness, and its case in
+   `ProviderCatalog.loginUsage`, `UsageReaders.reader` and `AccountFacts`,
+   which read no usage from a tool that runs only tokens. The token
+   reaches the runner once, on its standard input, and only the tool's own
+   environment holds it, in the key variable (FR-069): the translation's
+   `environment(_:tool:)` adds `ToolSettings.keyEnvironment(variable:)` to
+   that run's child environment, and nothing else holds it. The
+   translation is given the provider
+   (`HarnessTranslations.translation(for:provider:)`), builds an
+   `HTTPReplyRecord` from the tool's report of a failed request, and
+   `HTTPOutcomes` decides the outcome from the provider's rules; its
+   `rules` name each rule's reply file and the provider's bare 403. It
+   reads each request's usage in `watch(line:)`, which `RunPricing` prices
+   and the driver stops at the per-run ceiling (FR-077), and it may refuse
+   a tool version (`refusal(toolVersion:)`, from `LEVERAGE_TOOL_VERSION`)
+   and take the prompt on standard input (`promptOnStandardInput`). Its
+   stand-in reads the key variable from the stand-ins' copy
+   (`providers.json` `tools.<tool>.key_variable`) and records only whether
+   it held a made-up token. `DetectorFixtureTests` reads the reply files
+   under `<harness>/<provider>/`.
+7. The helper's start request names the harness and the credential kind
+   (`HelperRequestParams.harness` and `credential_kind`), so it never
+   infers a token run; the launcher refuses a harness that does not run
+   the provider, and hands the request's `run_spend_ceiling` to the runner
+   as `LEVERAGE_RUN_SPEND_CEILING`. A token run whose model has no price
+   in `models.json`, or does not support tools, is refused before any tool
+   starts.
+8. Turning a provider's `runs_work` to true is a pull request of its own,
+   after the stand-in end-to-end cases pass (FR-071): add or adapt a case
+   in `mac/Tests/LeverageEndToEndTests/TokenWorkEndToEndTests.swift` and
+   run `scripts/e2e_tokens.sh`.
 
 ## Checks
 
@@ -301,6 +420,7 @@ Run these from the repository root after any addition:
 ```bash
 python3 -I scripts/generate_swift_contract.py --check
 python3 -I scripts/test_generate_swift_contract.py
+python3 -I scripts/test_made_up_provider_check.py
 docker compose run --rm --no-deps --entrypoint "" -v "$PWD/api:/rails" api bin/contract_test
 python3 scripts/check_registry.py
 python3 -I scripts/check_provider_ids.py
@@ -308,10 +428,12 @@ python3 -I scripts/test_check_provider_ids.py
 python3 scripts/check_contract_tables.py
 python3 scripts/test_check_contract_tables.py
 python3 -I scripts/check_model_catalog.py
+python3 -I scripts/test_check_model_catalog.py
 python3 -I scripts/check_reply_fixtures.py
+python3 -I scripts/test_check_reply_fixtures.py
 python3 -I mac/Tests/StandIns/test_provider_tool.py
 (cd mac && LEVERAGE_ONLY=kit swift test --filter "ProviderDescriptorTests|ProviderTablesTests|ProviderCatalogTests|ProviderHTTPTests|HTTPReplyRecordTests|HTTPOutcomesTests|TokenValidityTests")
-(cd mac && LEVERAGE_ONLY=runner swift test --filter "DetectorFixtureTests|DriverTests|RunConfigurationSplitTests|RunnerConfigurationTests|InterruptionTests|RunUsageTests|RunnerHTTPTests")
+(cd mac && LEVERAGE_ONLY=runner swift test --filter "DetectorFixtureTests|DriverTests|RunConfigurationSplitTests|RunnerConfigurationTests|InterruptionTests|RunUsageTests|RunnerHTTPTests|OpenCodeTranslationTests|ProviderTokenChannelTests")
 ```
 
 Then the whole list under Checks and Build, test, and run in

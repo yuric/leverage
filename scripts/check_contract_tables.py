@@ -151,6 +151,8 @@ CHOICE_PHRASES = (
     (r"\bchange the budget\b", "change_budget"),
     (r"\bresume the project\b", "resume_project"),
     (r"\bsign in again\b", "sign_in_again"),
+    (r"\bverify the token\b", "verify_credential"),
+    (r"\bremove (it|the token)\b", "remove_credential"),
     (r"\bconnect an agent\b", "connect_seat"),
     (r"\bcomplete the contract\b", "complete_contract"),
     (r"\bask a planner to draft it\b", "draft_contract"),
@@ -778,7 +780,7 @@ def compare_credential_kinds(text, providers, registry, harnesses):
             for name in sorted(single_logins - known_logins):
                 messages.append(f"Two kinds: single login exception {q(name)} names no login")
         use_phrase = ("runs the provider's tool without a screen" if login
-                      else "What carries out a task on a token is an open decision")
+                      else "A task on a token is carried out through opencode")
         if use_phrase not in use_cell:
             messages.append(f"unparsable cell: Two kinds, {label}: How the app uses it no longer says {use_phrase!r}")
 
@@ -800,8 +802,11 @@ def compare_credential_kinds(text, providers, registry, harnesses):
             vendor = CREDENTIAL_VENDORS.get(base_name, base_name)
             group = re.sub(r"[^a-z0-9]+", "_", vendor.lower()).strip("_")
             verbatim(messages, where, "provider group", group, "registry.json", entry.get("provider_group"))
-            if use_phrase in use_cell:
-                verbatim(messages, where, "runs work", login, file, provider.get("runs_work"))
+            # Every login carries out work. A token's provider carries out
+            # work as its descriptor says (FR-071), which the cell does not
+            # restate, so only a login's is compared here.
+            if login and use_phrase in use_cell:
+                verbatim(messages, where, "runs work", True, file, provider.get("runs_work"))
             if not login:
                 if harness_name is not None:
                     messages.append(f"unparsable cell: {where}: the API token entry names a harness")

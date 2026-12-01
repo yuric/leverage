@@ -17,7 +17,9 @@ module Leverage
       #                 picks the command by the body; HE-33's 404 is gone);
       #   404           a credential, seat, task or review that is not in
       #                 the workspace;
-      #   422 invalid   a credential that is not an added login, the path
+      #   422 invalid   a credential that is not added or whose provider
+      #                 carries out no work (a token once its provider does,
+      #                 FR-071), the path
       #                 and the body naming two credentials, a seat with no
       #                 credential, or not exactly one of task and review;
       #   lease_expired, task_cancelled, not_holder  as for the seat's own
@@ -89,7 +91,7 @@ module Leverage
             raise Invalid, "The path and the body name the same credential."
           end
           unless Providers.runs_work?(@credential.provider) && @credential.last_verified_at
-            raise Invalid, "Only an added login is reported on."
+            raise Invalid, "Only an added credential that carries out work is reported on."
           end
           raise Invalid, "A seat that connects on its own has no account the app reports on." unless @seat.credential_id
           raise Invalid, "A report names exactly one of a task, a review or a job." unless [ @task, @review ].compact.one?

@@ -299,7 +299,7 @@ struct RosterModelTests {
         let model = makeModel(owner)
         await model.load()
         await model.start(Fixtures.reviewerID)
-        #expect(model.failure(for: Fixtures.reviewerID) == "Codex, Team could not start. Check its login in Credentials.")
+        #expect(model.failure(for: Fixtures.reviewerID) == "Codex, Team could not start. Check its login or token in Credentials.")
         #expect(model.failure(for: Fixtures.builderID) == nil)
     }
 
@@ -717,7 +717,7 @@ struct RosterModelTests {
         #expect(sheet?.name == "Claude, Personal")
         #expect(sheet?.credentialID == Fixtures.loginID)
         #expect(sheet?.enabled == true)
-        #expect(sheet?.loginChoices.map(\.label) == ["Claude, Personal", "Codex, Team"])
+        #expect(sheet?.credentialChoices.map(\.label) == ["Claude, Personal", "Codex, Team"])
         model.cancelChange()
         #expect(model.changing == nil)
         model.beginChange(UUID())
@@ -732,7 +732,7 @@ struct RosterModelTests {
         let model = makeModel(Fixtures.owner(credentials: credentials, board: board))
         await model.load()
         model.beginChange(Fixtures.builderID)
-        #expect(model.changing?.loginChoices.first?.toolVersion == "2.9.0")
+        #expect(model.changing?.credentialChoices.first?.toolVersion == "2.9.0")
         model.changing?.permissions.deliver = false
         #expect(model.changing?.deliverNote == "It gives back the task it is working on.")
     }

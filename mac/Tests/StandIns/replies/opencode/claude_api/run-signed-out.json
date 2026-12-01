@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "provider": "claude_api",
+    "tool": "opencode",
+    "tool_version": "2.4.3",
+    "basis": "invented",
+    "date": "2026-12-01",
+    "kind": "run",
+    "command": [
+      "run",
+      "--standalone",
+      "--format",
+      "json",
+      "--model",
+      "leverage/claude-sonnet-5-5",
+      "--agent",
+      "leverage-build"
+    ],
+    "shows": "opencode's error line for a key the provider refuses (401) from the claude_api chat endpoint, in the shape of the opencode spike, section 3; made up",
+    "expect": "signed_out",
+    "marker": "LVRG-REPLY-435564093e21",
+    "marker_place": "in place of sessionID"
+  },
+  "exit_status": 1,
+  "stdout": "{\"type\":\"error\",\"timestamp\":1764600000000,\"sessionID\":\"LVRG-REPLY-435564093e21\",\"error\":{\"type\":\"provider.auth\",\"message\":\"Provider request failed with HTTP 401\",\"status\":401,\"response\":{\"body\":\"{\\\"error\\\":{\\\"type\\\":\\\"authentication_error\\\",\\\"message\\\":\\\"Stand-in: invalid key.\\\"}}\"}}}\n",
+  "stderr": ""
+}

@@ -26,7 +26,9 @@ module Leverage
       # (limited_since). A limit with a reset time can clear early through
       # report_reading (CR-14). After credential.verified or credential.added,
       # Handoff.reevaluate looks at the open holds with the credential as
-      # verified: and the choice sign_in_again for a sign-in's result. After
+      # verified: and the choice sign_in_again for a sign-in's result, or
+      # verify for a token's Verify, which resolves its token_stopped item
+      # (FR-065). After
       # credential.signed_out it looks for the HE-11 item with signed_out:.
       #
       # A successful add places the credential and queues its first read
@@ -112,7 +114,9 @@ module Leverage
           if all_passed?
             confirm(ctx)
             CredentialOrder.new(ctx.workspace.id).place(credential)
-            added = ctx.emit("credential.added", subject: credential, payload: {})
+            added = ctx.emit("credential.added", subject: credential,
+              payload: { model: credential.model.presence,
+                         run_spend_ceiling: SpendCeiling.payload(credential.run_spend_ceiling) })
             Handoff.reevaluate(ctx, cause: added, verified: credential)
             UsageReads.queue(ctx, [ credential ])
           else
@@ -128,6 +132,7 @@ module Leverage
             clear_limit_with_no_reset_time
             verified = ctx.emit("credential.verified", subject: credential, payload: {})
             choice = { choice: "sign_in_again" } if @request.kind == "open_sign_in"
+            choice = { choice: "verify" } if @request.kind == "verify" && credential.token?
             Handoff.reevaluate(ctx, cause: verified, verified: credential, **choice.to_h)
           elsif found_signed_out?
             credential.update!(state: "signed_out")

@@ -24,6 +24,8 @@ enum AgentsCopy: OwnerFacingCopy {
     // The Connect sheet.
     case connectTitle, modeRunOnLogin, modeOwn, roleLabel, nameLabel, namePlaceholder, nameRequired
     case loginLabel, noLogins, geminiHidden, providerLabel
+    // A token that carries out work, offered with its model (ADR 0024 item 7).
+    case loginOrTokenLabel, tokenChoice
     case modelLabel, effortLabel, clearEffort, promptModelHint, reportedModel, notReported, notOffered, needsNewerTool
     case permissionHeading, mayWork, mayDeliver, mayCreate, mayList, mayNothing, deliverOffNote
     case strengthLabel, strengthStandard, strengthStronger, strengthStrongest
@@ -73,7 +75,7 @@ enum AgentsCopy: OwnerFacingCopy {
         case .stopping: "Stopping…"
         case .remove: "Remove"
         case .copied: "Copied"
-        case .startFailed: "{name} could not start. Check its login in Credentials."
+        case .startFailed: "{name} could not start. Check its login or token in Credentials."
         case .stopFailed: "{name} did not stop. Try again."
         case .stateNotRunning: "Not running."
         case .stateWaitingFor: "Waiting for {account}."
@@ -106,6 +108,8 @@ enum AgentsCopy: OwnerFacingCopy {
         case .namePlaceholder: "Claude, Personal"
         case .nameRequired: "Give it a name."
         case .loginLabel: "Login"
+        case .loginOrTokenLabel: "Login or token"
+        case .tokenChoice: "{account} · {model}"
         case .noLogins: "A Native agent runs on one of your logins. Add a login first, then connect the agent."
         case .geminiHidden: "Gemini logins can't review yet, so they are not listed."
         case .providerLabel: "Which tool is it?"

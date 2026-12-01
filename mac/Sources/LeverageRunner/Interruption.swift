@@ -67,16 +67,26 @@ struct Interruption: Sendable {
     static func runner(run: RunConfiguration, credentialID: UUID?, log: Log) -> Interruption {
         Interruption(
             provider: run.provider, hasCredential: credentialID != nil,
-            signInStatus: signInProbe(for: run.runtime, log: log), log: log)
+            signInStatus: signInProbe(for: run, log: log), log: log)
     }
 
     /// What asks whether the run's credential is still signed in, by the
-    /// harness's runtime (ADR 0022). A command-line tool's is its status
-    /// command, run with the tool's own environment (CL-10), so it reads the
-    /// same account folder as the run.
-    static func signInProbe(for runtime: RuntimeSettings, log: Log) -> @Sendable () async -> SignInAnswer {
-        switch runtime {
+    /// harness's runtime (ADR 0022). A login's command-line tool's is its
+    /// status command, run with the tool's own environment (CL-10), so it
+    /// reads the same account folder as the run. A token has no status
+    /// command: its probe is the provider's validity request, judged by
+    /// `TokenValidity` (ADR 0024 item 13).
+    static func signInProbe(for run: RunConfiguration, log: Log) -> @Sendable () async -> SignInAnswer {
+        switch run.runtime {
         case .cliTool(let tool):
+            if let token = run.providerToken {
+                let provider = run.provider
+                return {
+                    await token.signInAnswer(
+                        provider: provider, timeLimit: Interruption.statusTimeLimit,
+                        environment: ProcessInfo.processInfo.environment, log: log)
+                }
+            }
             return {
                 await SignInStatus.check(
                     tool.entry, toolPath: tool.toolPath, environment: tool.toolEnvironment,
@@ -96,7 +106,7 @@ struct Interruption: Sendable {
         let outcome: RunOutcome
         switch evidence {
         case .process:
-            outcome = HarnessTranslations.translation(for: harness).outcome(of: evidence, at: now)
+            outcome = HarnessTranslations.translation(for: harness, provider: provider).outcome(of: evidence, at: now)
             log?.info("the failed tool run reads as \(outcome.name)")
         case .http(let reply):
             outcome = HTTPOutcomes.outcome(of: reply, rules: httpRules(provider))

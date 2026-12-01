@@ -216,6 +216,10 @@ struct ClientPathsTests {
             _ = try await $0.owner.renameCredential(
                 credentialID: F.credential, RenameCredentialRequest(name: "Renamed login"), key: F.key("rename_credential"))
         },
+        "set_spend_ceiling": ClientCall(path: ["id": F.id(F.credential)]) {
+            _ = try await $0.owner.setSpendCeiling(
+                credentialID: F.credential, ceiling: "5.00", key: F.key("set_spend_ceiling"))
+        },
         "remove_credential": ClientCall(path: ["id": F.id(F.credential)]) {
             _ = try await $0.owner.removeCredential(credentialID: F.credential, key: F.key("remove_credential"))
         },

@@ -1,0 +1,29 @@
+{
+  "meta": {
+    "provider": "claude_api",
+    "tool": "opencode",
+    "tool_version": "2.4.3",
+    "basis": "invented",
+    "date": "2026-12-01",
+    "kind": "run",
+    "command": [
+      "run",
+      "--standalone",
+      "--format",
+      "json",
+      "--model",
+      "leverage/claude-sonnet-5-5",
+      "--agent",
+      "leverage-build"
+    ],
+    "shows": "opencode's error line for a spend limit (402) from the claude_api chat endpoint, in the shape of the opencode spike, section 3; made up",
+    "expect": "limit",
+    "expect_window": "spend",
+    "expect_reset": "none",
+    "marker": "LVRG-REPLY-7c8a0574642c",
+    "marker_place": "in place of sessionID"
+  },
+  "exit_status": 1,
+  "stdout": "{\"type\":\"error\",\"timestamp\":1764600000000,\"sessionID\":\"LVRG-REPLY-7c8a0574642c\",\"error\":{\"type\":\"provider.quota\",\"message\":\"Provider request failed with HTTP 402\",\"status\":402,\"response\":{\"body\":\"{\\\"error\\\":{\\\"type\\\":\\\"billing_error\\\",\\\"message\\\":\\\"Stand-in: billing problem.\\\"}}\"}}}\n",
+  "stderr": ""
+}

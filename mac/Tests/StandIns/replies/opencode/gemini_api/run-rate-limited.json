@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "provider": "gemini_api",
+    "tool": "opencode",
+    "tool_version": "2.4.3",
+    "basis": "invented",
+    "date": "2026-12-01",
+    "kind": "run",
+    "command": [
+      "run",
+      "--standalone",
+      "--format",
+      "json",
+      "--model",
+      "leverage/gemini-4-neon",
+      "--agent",
+      "leverage-build"
+    ],
+    "shows": "opencode's error line for a rate limit (429) from the gemini_api chat endpoint, in the shape of the opencode spike, section 3; made up",
+    "expect": "rate_limited",
+    "marker": "LVRG-REPLY-ffed8c1f42bf",
+    "marker_place": "in place of sessionID"
+  },
+  "exit_status": 1,
+  "stdout": "{\"type\":\"error\",\"timestamp\":1764600000000,\"sessionID\":\"LVRG-REPLY-ffed8c1f42bf\",\"error\":{\"type\":\"provider.rate-limit\",\"message\":\"Provider request failed with HTTP 429\",\"status\":429,\"response\":{\"body\":\"{\\\"error\\\":{\\\"code\\\":\\\"rate_limit_exceeded\\\",\\\"message\\\":\\\"Stand-in: rate limited.\\\"}}\"},\"retryAfterMs\":2000}}\n",
+  "stderr": ""
+}

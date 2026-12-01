@@ -502,6 +502,15 @@ struct TaskLogHandoffTests {
         #expect(sentence(.credentialOrderChanged, subject: unknown, kind: .credential) == "You moved an account in the handoff order.")
     }
 
+    @Test("a changed per-run spend ceiling names the token (FR-077)")
+    func credentialCeilingChanged() {
+        #expect(sentence(.credentialCeilingChanged, subject: personal, kind: .credential, payload: ["run_spend_ceiling": .number(5)],
+                         accounts: [personal: "OpenRouter, Work"])
+            == "You changed the spend limit per run of OpenRouter, Work.")
+        #expect(sentence(.credentialCeilingChanged, subject: UUID(), kind: .credential)
+            == "You changed the spend limit per run of an account.")
+    }
+
     @Test("a sign-out says which account, and whether an agent was on it")
     func signedOut() {
         #expect(sentence(.credentialSignedOut, subject: personal, kind: .credential, payload: ["seat_id": id(builder)])

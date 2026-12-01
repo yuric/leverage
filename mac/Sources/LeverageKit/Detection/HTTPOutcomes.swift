@@ -40,15 +40,13 @@ public struct HTTPOutcomeRule: Equatable, Sendable {
 /// credential's provider. Any reply no admitted rule names is `failed`. A
 /// limit's reset time is never estimated: it is nil.
 public enum HTTPOutcomes {
-    /// The rules of `provider`'s descriptor.
-    ///
-    /// TODO(ADR 0022 phase 2, migration step 12a or 12b): the rules become
-    /// the provider descriptor's `api.http_outcomes`, with their schema in
-    /// `api/contract/meta/providers.schema.json`, generated into
-    /// `ProviderAPI`, and each wire family's reply files under
-    /// `mac/Tests/StandIns/replies/`. Until a run sends a provider request
-    /// no provider has one, so every reply is `failed`.
-    public static func rules(for provider: Provider) -> [HTTPOutcomeRule] { [] }
+    /// The rules of `provider`'s descriptor: its `api.http_outcomes`
+    /// (ADR 0024 items 10 to 13), each naming its reply file under
+    /// `mac/Tests/StandIns/replies/`. None for a login, or for a token
+    /// provider whose chat endpoint is not recorded, so every reply is `failed`.
+    public static func rules(for provider: Provider) -> [HTTPOutcomeRule] {
+        provider.descriptor.api?.httpOutcomes?.value ?? []
+    }
 
     /// The outcome of `reply` under `provider`'s rules.
     public static func outcome(of reply: HTTPReplyRecord, for provider: Provider) -> RunOutcome {

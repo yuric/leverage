@@ -26,27 +26,31 @@ struct DetectorFixtureTests {
         var testDescription: String { "\(harness.rawValue) on \(provider.rawValue)" }
     }
 
-    /// Every harness with every login it accepts (ADR 0022).
+    /// Every harness with every login it accepts, and every token provider
+    /// with the harness its wire families meet (ADR 0022, ADR 0024 item 5).
     static let accepted: [Accepted] = LeverageKit.Harness.allCases.flatMap { harness in
         harness.descriptor.acceptedLogins.map { Accepted(harness: harness, provider: $0) }
+    } + Provider.allCases.filter { $0.kind == .apiToken }.compactMap { provider in
+        ProviderTables.generated.harness(for: provider).map { Accepted(harness: $0.harness, provider: provider) }
     }
 
     /// The translation of the harness that runs `provider`'s credential.
     static func translation(for provider: Provider) throws -> any HarnessTranslation {
         let harness = try #require(ProviderTables.generated.harness(for: provider)?.harness, "\(provider)")
-        return HarnessTranslations.translation(for: harness)
+        return HarnessTranslations.translation(for: harness, provider: provider)
     }
 
-    @Test("every harness is a command-line tool with a translation, and every login runs on one")
+    @Test("every harness is a command-line tool with a translation, and every provider runs on one")
     func everyLoginHasATranslation() {
         for harness in LeverageKit.Harness.allCases {
             #expect(harness.descriptor.runtime == .cliTool, "\(harness)")
         }
-        #expect(Set(Self.accepted.map(\.provider)) == Set(Provider.allCases.filter { $0.kind == .login }))
+        #expect(Set(Self.accepted.map(\.provider)) == Set(Provider.allCases))
         #expect(HarnessTranslations.translation(for: .claudeCode) is ClaudeCodeTranslation)
         #expect(HarnessTranslations.translation(for: .codex) is CodexTranslation)
         #expect(HarnessTranslations.translation(for: .agy) is AgyTranslation)
         #expect(HarnessTranslations.translation(for: .grok) is GrokTranslation)
+        #expect(HarnessTranslations.translation(for: .opencode) is OpenCodeTranslation)
     }
 
     @Test("every reply file gives the outcome its meta expects", arguments: RecordedReply.paths)
@@ -70,20 +74,35 @@ struct DetectorFixtureTests {
         }
     }
 
-    @Test("each harness has a limit, a short rate limit, a sign-out and a failure for each login it accepts",
+    @Test("each login has a limit, a short rate limit, a sign-out and a failure; a token, its rules and a failure",
           arguments: accepted)
     func coverage(_ accepted: Accepted) throws {
         let provider = accepted.provider
         let runs = try RecordedReply.all().filter { $0.provider == provider && $0.meta.kind == "run" }
         let expected = Set(runs.map(\.meta.expect))
-        #expect(expected == ["limit", "rate_limited", "signed_out", "failed"], "\(accepted.testDescription)")
+        guard provider.kind == .apiToken else {
+            #expect(expected == ["limit", "rate_limited", "signed_out", "failed"], "\(accepted.testDescription)")
+            return
+        }
+        // A token's limit is a provider's rule with a window, which not every
+        // provider documents (grok_api has none).
+        var ruled: Set<String> = ["failed"]
+        for rule in HTTPOutcomes.rules(for: provider) {
+            switch rule.outcome {
+            case .limit: ruled.insert("limit")
+            case .rateLimited: ruled.insert("rate_limited")
+            case .signedOut: ruled.insert("signed_out")
+            }
+        }
+        #expect(expected == ruled, "\(accepted.testDescription)")
+        #expect(expected.isSuperset(of: ["rate_limited", "signed_out", "failed"]), "\(accepted.testDescription)")
     }
 
     @Test("a translation's rules name every run reply of each login it accepts, with the file's basis",
           arguments: accepted)
     func rulesNameTheirFiles(_ accepted: Accepted) throws {
         let provider = accepted.provider
-        let detector = HarnessTranslations.translation(for: accepted.harness)
+        let detector = HarnessTranslations.translation(for: accepted.harness, provider: provider)
         let runs = try RecordedReply.all().filter { $0.provider == provider && $0.meta.kind == "run" }
         let byName = Dictionary(uniqueKeysWithValues: runs.map { ($0.fileName, $0) })
         #expect(Set(detector.rules.map(\.replyFile)) == Set(byName.keys), "\(provider)")
@@ -98,7 +117,7 @@ struct DetectorFixtureTests {
     @Test("a translation was tested against the tool versions of its recorded replies", arguments: accepted)
     func testedVersions(_ accepted: Accepted) throws {
         let provider = accepted.provider
-        let detector = HarnessTranslations.translation(for: accepted.harness)
+        let detector = HarnessTranslations.translation(for: accepted.harness, provider: accepted.provider)
         let recorded = try RecordedReply.all().filter {
             $0.provider == provider && $0.meta.kind == "run" && $0.meta.basis == "recorded_no_login"
         }
@@ -117,7 +136,7 @@ struct DetectorFixtureTests {
     @Test("an empty run, and a run that exited 0 with an empty answer, are plain failures", arguments: accepted)
     func emptyRuns(_ accepted: Accepted) throws {
         let provider = accepted.provider
-        let detector = HarnessTranslations.translation(for: accepted.harness)
+        let detector = HarnessTranslations.translation(for: accepted.harness, provider: accepted.provider)
         for status: Int32 in [0, 1, 2] {
             let record = ToolRunRecord(termination: .exited(status), standardOutput: Data(), standardError: Data())
             #expect(detector.outcome(of: .process(record), at: Self.endedAt) == .failed, "\(provider) \(status)")
@@ -130,7 +149,7 @@ struct DetectorFixtureTests {
     @Test("a command-line harness reads only its tool's record: a provider reply's record is a failure to it",
           arguments: accepted)
     func httpEvidenceIsNotRead(_ accepted: Accepted) {
-        let detector = HarnessTranslations.translation(for: accepted.harness)
+        let detector = HarnessTranslations.translation(for: accepted.harness, provider: accepted.provider)
         for status in [401, 402, 403, 429, 500] {
             let reply = HTTPReplyRecord(
                 status: status, headers: [:], allowedHeaders: [], errorCode: "insufficient_quota",
@@ -406,16 +425,33 @@ struct RecordedReply: Sendable {
 
     var fileName: String { (path as NSString).lastPathComponent }
 
-    /// Every run and status reply's path, sorted. Usage replies have their
-    /// own shape and are exercised by the helper's reader fixture tests.
+    /// Every run and status reply's path, sorted: a login's under
+    /// `<provider>/`, and a token's run replies under `<harness>/<provider>/`,
+    /// which show its provider's HTTP outcome rules as the harness's
+    /// translation reads them. Usage replies have their own shape and are
+    /// exercised by the helper's reader fixture tests.
     static let paths: [String] = {
         let root = StandIns.replies
         let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?
             .compactMap { $0 as? URL }
             .filter { $0.pathExtension == "json" && !$0.lastPathComponent.hasPrefix("usage-") } ?? []
         return files.map { String($0.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count + 1)) }
+            .filter { path in providerFolder(of: path) != nil }
             .sorted()
     }()
+
+    /// The provider a reply's folder names: `<provider>/` for a login, or
+    /// `<harness>/<provider>/` for a token run on that harness; nil for any
+    /// other folder.
+    static func providerFolder(of path: String) -> Provider? {
+        let parts = path.split(separator: "/").map(String.init)
+        if parts.count == 2 { return Provider(rawValue: parts[0]) }
+        guard parts.count == 3, let harness = LeverageKit.Harness(rawValue: parts[0]),
+              let provider = Provider(rawValue: parts[1]),
+              ProviderTables.generated.harness(for: provider)?.harness == harness
+        else { return nil }
+        return provider
+    }
 
     static func all() throws -> [RecordedReply] {
         let files = try paths.map(RecordedReply.init(path:))
@@ -429,7 +465,7 @@ struct RecordedReply: Sendable {
         let contents = try decoder.decode(
             Contents.self, from: Data(contentsOf: StandIns.replies.appendingPathComponent(path)))
         guard let provider = Provider(rawValue: contents.meta.provider),
-            path.hasPrefix("\(provider.rawValue)/")
+            Self.providerFolder(of: path) == provider
         else { throw RecordedReplyError("\(path): provider \(contents.meta.provider) is not its folder") }
         self.path = path
         self.provider = provider

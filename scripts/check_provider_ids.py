@@ -75,8 +75,13 @@ def read_registry(registry, problems):
 def check_logins(descriptor, path, logins, problems):
     accepts = descriptor.get("accepts")
     accepted = accepts.get("logins") if isinstance(accepts, dict) else None
-    if not isinstance(accepted, list) or not accepted:
-        problems.append(f"{path}: accepts.logins must list at least one registry login provider")
+    families = accepts.get("api_token_wire_families") if isinstance(accepts, dict) else None
+    # A harness that runs only tokens, as opencode does (ADR 0024 item 1),
+    # accepts no login but at least one wire family.
+    runs_tokens = isinstance(families, list) and bool(families)
+    if not isinstance(accepted, list) or (not accepted and not runs_tokens):
+        problems.append(f"{path}: accepts.logins must list at least one registry login provider, "
+                        "or accepts.api_token_wire_families a wire family")
         return
     seen = {}
     for index, provider in enumerate(accepted):

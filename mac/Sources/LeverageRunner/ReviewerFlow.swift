@@ -4,7 +4,7 @@ import LeverageKit
 /// A reviewer's work on one review: claim it, acknowledge its briefing,
 /// drive the tool once, read-only, in the work folder, and give the
 /// verdict: passed, or failed naming the builder criteria the tool failed,
-/// with the tool's tokens and spend 0 for a login (CL-6, CL-11). A pass that
+/// with the tool's tokens and spend (0 for a login, CL-6, CL-11). A pass that
 /// answers `pending` (a model check at "when the review has passed",
 /// milestone 4) is waited on by its key, with the heartbeat running; once it
 /// is decided, a pass or a failed review alike, the flow ends.
@@ -115,22 +115,34 @@ struct ReviewerFlow: Sendable {
         let prompt = Prompts.reviewer(briefing: response.briefing)
         let answer: ToolAnswer
         let driver = context.driver
+        // What the failed attempts of a token run paid for (FR-077); a
+        // login's pay nothing.
+        let paid = SpentTally()
+        let taskID = response.briefing.contract.criteria.first?.taskID
         switch try await context.interruption.run(for: .review(reviewID), {
-            try await driver.execute(prompt: prompt, in: folder, purpose: .review)
+            let run = try await driver.execute(prompt: prompt, in: folder, purpose: .review)
+            if case .failed = run { paid.add(driver.spent(by: run)) }
+            return run
         }) {
         case .answered(let answered):
             answer = answered
         case .failed(let failure):
             context.state.toolFailed()
             context.log.warning("review \(reviewID.contractString): \(failure)")
+            try await reportUnsent(
+                paid.total, ceilingReached: failure.isSpendCeiling, taskID: taskID, review: reviewID)
             return .end(try await release(reviewID))
         case .accountStopped(let report):
             context.log.warning("review \(reviewID.contractString): the account stopped (\(report.kind.rawValue))")
+            try await reportUnsent(paid.total, ceilingReached: false, taskID: taskID, review: reviewID)
             return .end(.accountStopped(report))
         }
         guard let review = AnswerParser.reviewer(answer.text, expecting: numbered.map(\.number)) else {
             context.state.toolFailed()
             context.log.warning("review \(reviewID.contractString): no verdict for every criterion")
+            try await reportUnsent(
+                paid.total.adding(RunSpent(tokens: answer.usage.tokens, spend: answer.spend)),
+                ceilingReached: false, taskID: taskID, review: reviewID)
             return .end(try await release(reviewID))
         }
         context.state.toolAnswered()
@@ -141,11 +153,28 @@ struct ReviewerFlow: Sendable {
             : "Criterion \(failed.map { String($0.number) }.joined(separator: ", ")) does not hold.")
         let verdict = GiveVerdictRequest(
             verdict: failed.isEmpty ? .passed : .failed, failedCriteria: failed.map(\.criterion.id), notes: notes,
-            tokens: answer.usage.tokens, spend: 0)
+            tokens: answer.usage.tokens, spend: answer.spend)
         if let step = try await check(context.command("give_verdict", {
             try await api.giveVerdict(reviewID: reviewID, verdict, key: $0)
         }), reviewID) { return step }
         return .end(.finished)
+    }
+
+    /// Reports, with `report_cost` on the reviewed task, what a review paid
+    /// for when it sends no verdict, the one report that would have carried
+    /// it (FR-077); with `run_ceiling_reached` after a ceiling stop. Nothing
+    /// is sent when nothing was spent, so a login's review behaves as
+    /// before. A report that is not accepted never stops the review being
+    /// given back, and the log names no token value.
+    private func reportUnsent(_ paid: RunSpent, ceilingReached: Bool, taskID: UUID?, review: UUID) async throws {
+        guard let taskID, paid.spend > 0 || ceilingReached else { return }
+        let api = context.api
+        let cost = ReportCostRequest(tokens: paid.tokens, spend: paid.spend, runCeilingReached: ceilingReached)
+        switch try await context.command("report_cost", { try await api.reportCost(taskID: taskID, cost, key: $0) }) {
+        case .completed: context.log.info("review \(review.contractString): reported the spend of a run with no verdict")
+        case .refused, .failed:
+            context.log.warning("review \(review.contractString): the spend of a run with no verdict was not accepted")
+        }
     }
 
     private func check<Result>(_ sent: Sent<Result>, _ reviewID: UUID) async throws -> Step? {

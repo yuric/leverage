@@ -86,6 +86,7 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case verifyCredential = "verify_credential"
     case signInAgain = "sign_in_again"
     case renameCredential = "rename_credential"
+    case setSpendCeiling = "set_spend_ceiling"
     case removeCredential = "remove_credential"
     case refreshUsage = "refresh_usage"
     case reorderCredentials = "reorder_credentials"
@@ -201,6 +202,7 @@ public enum EventType: String, Codable, CaseIterable, Sendable {
     case credentialVerified = "credential.verified"
     case credentialSignedOut = "credential.signed_out"
     case credentialRenamed = "credential.renamed"
+    case credentialCeilingChanged = "credential.ceiling_changed"
     case credentialRemoved = "credential.removed"
     case credentialOrderChanged = "credential.order_changed"
     case credentialLimitReached = "credential.limit_reached"
@@ -350,6 +352,7 @@ public enum NeedsYouItem: String, Codable, CaseIterable, Sendable {
     case taskBudgetReached = "task_budget_reached"
     case projectBudgetReached = "project_budget_reached"
     case accountSignedOut = "account_signed_out"
+    case tokenStopped = "token_stopped"
     case limitWithNoResetTime = "limit_with_no_reset_time"
     case noReviewerEligible = "no_reviewer_eligible"
     case orchestratorOffline = "orchestrator_offline"
@@ -563,6 +566,8 @@ public enum InboxChoice: String, Codable, CaseIterable, Sendable {
     case changeBudget = "change_budget"
     case resumeProject = "resume_project"
     case signInAgain = "sign_in_again"
+    case verify
+    case remove
     case connectSeat = "connect_seat"
     case completeContract = "complete_contract"
     case draftContract = "draft_contract"
@@ -949,6 +954,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case verifyAllCredentials = "verify_all_credentials"
     case signInAgain = "sign_in_again"
     case renameCredential = "rename_credential"
+    case setSpendCeiling = "set_spend_ceiling"
     case removeCredential = "remove_credential"
     case refreshUsage = "refresh_usage"
     case reorderCredentials = "reorder_credentials"
@@ -1069,6 +1075,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .verifyAllCredentials: return (.post, "/v1/owner/credentials/verify-all", .owner, .owner)
         case .signInAgain: return (.post, "/v1/owner/credentials/{id}/sign-in", .owner, .owner)
         case .renameCredential: return (.post, "/v1/owner/credentials/{id}/rename", .owner, .owner)
+        case .setSpendCeiling: return (.post, "/v1/owner/credentials/{id}/ceiling", .owner, .owner)
         case .removeCredential: return (.post, "/v1/owner/credentials/{id}/remove", .owner, .owner)
         case .refreshUsage: return (.post, "/v1/owner/credentials/refresh", .owner, .owner)
         case .reorderCredentials: return (.post, "/v1/owner/credentials/order", .owner, .owner)
@@ -1254,6 +1261,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
     case claudeCode = "claude_code"
     case codex
     case grok
+    case opencode
 
     /// The harness's descriptor (harnesses/<id>.json).
     public var descriptor: HarnessDescriptor {
@@ -1267,7 +1275,8 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: false,
                 canAct: true,
                 canRunCommands: true,
-                tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced(nil, .help), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd)))
+                tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced(nil, .help), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
+                keyHiddenFromCommands: nil)
         case .claudeCode: return HarnessDescriptor(
                 harness: .claudeCode,
                 displayName: "Claude Code",
@@ -1277,7 +1286,8 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: true,
                 canAct: true,
                 canRunCommands: true,
-                tool: HarnessTool(name: "claude", accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe), signIn: Evidenced(SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!, allowedHosts: ["claude.ai"]), .documented), environment: Evidenced(["USER"], .probe), extraSearchFolders: Evidenced([], .prd)))
+                tool: HarnessTool(name: "claude", accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe), signIn: Evidenced(SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!, allowedHosts: ["claude.ai"]), .documented), environment: Evidenced(["USER"], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
+                keyHiddenFromCommands: nil)
         case .codex: return HarnessDescriptor(
                 harness: .codex,
                 displayName: "Codex",
@@ -1287,7 +1297,8 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: true,
                 canAct: true,
                 canRunCommands: true,
-                tool: HarnessTool(name: "codex", accountFolderVariable: Evidenced("CODEX_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["login", "status"], reading: .signedOutText("Not logged in")), .probe), signIn: Evidenced(SignIn(arguments: ["login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!, allowedHosts: ["chatgpt.com"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd)))
+                tool: HarnessTool(name: "codex", accountFolderVariable: Evidenced("CODEX_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["login", "status"], reading: .signedOutText("Not logged in")), .probe), signIn: Evidenced(SignIn(arguments: ["login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!, allowedHosts: ["chatgpt.com"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
+                keyHiddenFromCommands: nil)
         case .grok: return HarnessDescriptor(
                 harness: .grok,
                 displayName: "Grok Build",
@@ -1297,7 +1308,19 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: true,
                 canAct: true,
                 canRunCommands: true,
-                tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(nil, .unverified), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .unverified)))
+                tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(nil, .unverified), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .unverified), keyVariable: nil),
+                keyHiddenFromCommands: nil)
+        case .opencode: return HarnessDescriptor(
+                harness: .opencode,
+                displayName: "OpenCode",
+                runtime: .cliTool,
+                acceptedLogins: [],
+                acceptedTokenWireFamilies: [.openaiChat],
+                canReview: true,
+                canAct: true,
+                canRunCommands: true,
+                tool: HarnessTool(name: "opencode", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .unverified), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .unverified), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .no, readsFromTerminal: .no), .documented), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://opencode.ai/v2/install")!, allowedHosts: ["opencode.ai", "registry.npmjs.org"]), .unverified), environment: Evidenced(["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_AUTOUPDATE"], .unverified), extraSearchFolders: Evidenced([".opencode/bin"], .unverified), keyVariable: Evidenced("LEVERAGE_OPENCODE_API_KEY", .unverified)),
+                keyHiddenFromCommands: Evidenced(false, .unverified))
         }
     }
 }
@@ -1336,6 +1359,30 @@ public struct ProviderAPI: Equatable, Sendable {
     /// Only these response headers may reach the token's reader.
     public let responseHeaders: Evidenced<[String]>
     public let reader: TokenReaderKind
+    /// The formats the chat endpoint speaks; nil where it is not recorded (ADR 0024 item 5).
+    public let wireFamilies: Evidenced<[WireFamily]>?
+    /// The chat endpoint's base address, on the host allow-list (FR-078); nil with `wireFamilies`.
+    public let chatBaseURL: Evidenced<URL>?
+    /// The rules that judge a failed chat request, first match wins (FR-067); nil with `wireFamilies`.
+    public let httpOutcomes: Evidenced<[HTTPOutcomeRule]>?
+
+    public init(
+        baseURL: Evidenced<URL>, authentication: Evidenced<TokenAuthentication>, validityMethod: Evidenced<String>,
+        validityPath: Evidenced<String>, requestHeaders: Evidenced<[String: String]>,
+        responseHeaders: Evidenced<[String]>, reader: TokenReaderKind, wireFamilies: Evidenced<[WireFamily]>? = nil,
+        chatBaseURL: Evidenced<URL>? = nil, httpOutcomes: Evidenced<[HTTPOutcomeRule]>? = nil
+    ) {
+        self.baseURL = baseURL
+        self.authentication = authentication
+        self.validityMethod = validityMethod
+        self.validityPath = validityPath
+        self.requestHeaders = requestHeaders
+        self.responseHeaders = responseHeaders
+        self.reader = reader
+        self.wireFamilies = wireFamilies
+        self.chatBaseURL = chatBaseURL
+        self.httpOutcomes = httpOutcomes
+    }
 
     /// The validity request's address: the base address, then the path.
     public var validityURL: URL { URL(string: baseURL.value.absoluteString + validityPath.value)! }
@@ -1369,6 +1416,25 @@ public struct HarnessTool: Equatable, Sendable {
     /// Folders relative to the home folder where only this tool is looked
     /// for and which only its `PATH` holds, after the shared ones.
     public let extraSearchFolders: Evidenced<[String]>
+    /// The one variable of the tool's environment that holds a provider
+    /// token (FR-069); nil for a tool that runs no token.
+    public let keyVariable: Evidenced<String>?
+
+    public init(
+        name: String, accountFolderVariable: Evidenced<String?>, version: Evidenced<[String]>,
+        status: Evidenced<StatusCheck>, signIn: Evidenced<SignIn>, installer: Evidenced<Installer?>,
+        environment: Evidenced<[String]>, extraSearchFolders: Evidenced<[String]>, keyVariable: Evidenced<String>? = nil
+    ) {
+        self.name = name
+        self.accountFolderVariable = accountFolderVariable
+        self.version = version
+        self.status = status
+        self.signIn = signIn
+        self.installer = installer
+        self.environment = environment
+        self.extraSearchFolders = extraSearchFolders
+        self.keyVariable = keyVariable
+    }
 }
 
 /// A harness descriptor (api/contract/harnesses/<id>.json, ADR 0022): what
@@ -1389,6 +1455,26 @@ public struct HarnessDescriptor: Equatable, Sendable {
     public let canRunCommands: Bool
     /// Nil for a harness that is not a command-line tool.
     public let tool: HarnessTool?
+    /// For a harness that runs tokens: whether the commands it runs are kept
+    /// from reading the key (FR-069, ADR 0024 item 9); nil for one that runs none.
+    public let keyHiddenFromCommands: Evidenced<Bool>?
+
+    public init(
+        harness: Harness, displayName: String, runtime: HarnessRuntime, acceptedLogins: [Provider],
+        acceptedTokenWireFamilies: [WireFamily], canReview: Bool, canAct: Bool, canRunCommands: Bool,
+        tool: HarnessTool?, keyHiddenFromCommands: Evidenced<Bool>? = nil
+    ) {
+        self.harness = harness
+        self.displayName = displayName
+        self.runtime = runtime
+        self.acceptedLogins = acceptedLogins
+        self.acceptedTokenWireFamilies = acceptedTokenWireFamilies
+        self.canReview = canReview
+        self.canAct = canAct
+        self.canRunCommands = canRunCommands
+        self.tool = tool
+        self.keyHiddenFromCommands = keyHiddenFromCommands
+    }
 }
 
 /// Provider descriptors from api/contract/providers/.
@@ -1423,33 +1509,52 @@ extension Provider {
         case .claudeApi: return ProviderDescriptor(
                 provider: .claudeApi,
                 displayName: "Claude API",
-                runsWork: false,
+                runsWork: true,
                 singleLogin: false,
-                api: ProviderAPI(baseURL: Evidenced(URL(string: "https://api.anthropic.com/v1")!, .documented), authentication: Evidenced(TokenAuthentication(header: "Authorization", scheme: "Bearer"), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/models", .documented), requestHeaders: Evidenced(["anthropic-version": "2026-10-21"], .documented), responseHeaders: Evidenced(["anthropic-ratelimit-requests-remaining"], .documented), reader: .anthropicModels))
+                api: ProviderAPI(baseURL: Evidenced(URL(string: "https://api.anthropic.com/v1")!, .documented), authentication: Evidenced(TokenAuthentication(header: "Authorization", scheme: "Bearer"), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/models", .documented), requestHeaders: Evidenced(["anthropic-version": "2026-10-21"], .documented), responseHeaders: Evidenced(["anthropic-ratelimit-requests-remaining"], .documented), reader: .anthropicModels, wireFamilies: Evidenced([.openaiChat], .documented), chatBaseURL: Evidenced(URL(string: "https://api.anthropic.com/v1")!, .documented), httpOutcomes: Evidenced([
+                    HTTPOutcomeRule(status: 401, errorCodes: [], header: nil, outcome: .signedOut, replyFile: "opencode/claude_api/run-signed-out.json", basis: .invented),
+                    HTTPOutcomeRule(status: 402, errorCodes: ["billing_error"], header: nil, outcome: .limit(.spend), replyFile: "opencode/claude_api/run-limit-spend.json", basis: .invented),
+                    HTTPOutcomeRule(status: 429, errorCodes: [], header: nil, outcome: .rateLimited, replyFile: "opencode/claude_api/run-rate-limited.json", basis: .invented),
+                ], .documented)))
         case .openaiApi: return ProviderDescriptor(
                 provider: .openaiApi,
                 displayName: "OpenAI API",
-                runsWork: false,
+                runsWork: true,
                 singleLogin: false,
-                api: ProviderAPI(baseURL: Evidenced(URL(string: "https://api.openai.com/v1")!, .documented), authentication: Evidenced(TokenAuthentication(header: "Authorization", scheme: "Bearer"), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/models", .documented), requestHeaders: Evidenced([:], .documented), responseHeaders: Evidenced(["x-ratelimit-remaining-requests"], .documented), reader: .openaiModels))
+                api: ProviderAPI(baseURL: Evidenced(URL(string: "https://api.openai.com/v1")!, .documented), authentication: Evidenced(TokenAuthentication(header: "Authorization", scheme: "Bearer"), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/models", .documented), requestHeaders: Evidenced([:], .documented), responseHeaders: Evidenced(["x-ratelimit-remaining-requests"], .documented), reader: .openaiModels, wireFamilies: Evidenced([.openaiChat], .documented), chatBaseURL: Evidenced(URL(string: "https://api.openai.com/v1")!, .documented), httpOutcomes: Evidenced([
+                    HTTPOutcomeRule(status: 401, errorCodes: [], header: nil, outcome: .signedOut, replyFile: "opencode/openai_api/run-signed-out.json", basis: .invented),
+                    HTTPOutcomeRule(status: 429, errorCodes: ["insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "organization_usage_limit_exceeded"], header: nil, outcome: .limit(.spend), replyFile: "opencode/openai_api/run-limit-spend.json", basis: .invented),
+                    HTTPOutcomeRule(status: 429, errorCodes: [], header: nil, outcome: .rateLimited, replyFile: "opencode/openai_api/run-rate-limited.json", basis: .invented),
+                ], .documented)))
         case .geminiApi: return ProviderDescriptor(
                 provider: .geminiApi,
                 displayName: "Gemini API",
-                runsWork: false,
+                runsWork: true,
                 singleLogin: false,
-                api: ProviderAPI(baseURL: Evidenced(URL(string: "https://generativelanguage.googleapis.com/v1beta")!, .documented), authentication: Evidenced(TokenAuthentication(header: "x-goog-api-key", scheme: nil), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/models", .documented), requestHeaders: Evidenced([:], .documented), responseHeaders: Evidenced([], .documented), reader: .geminiModels))
+                api: ProviderAPI(baseURL: Evidenced(URL(string: "https://generativelanguage.googleapis.com/v1beta")!, .documented), authentication: Evidenced(TokenAuthentication(header: "x-goog-api-key", scheme: nil), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/models", .documented), requestHeaders: Evidenced([:], .documented), responseHeaders: Evidenced([], .documented), reader: .geminiModels, wireFamilies: Evidenced([.openaiChat], .documented), chatBaseURL: Evidenced(URL(string: "https://generativelanguage.googleapis.com/v1beta/openai")!, .documented), httpOutcomes: Evidenced([
+                    HTTPOutcomeRule(status: 401, errorCodes: [], header: nil, outcome: .signedOut, replyFile: "opencode/gemini_api/run-signed-out.json", basis: .invented),
+                    HTTPOutcomeRule(status: 402, errorCodes: ["payment_required"], header: nil, outcome: .limit(.spend), replyFile: "opencode/gemini_api/run-limit-spend.json", basis: .invented),
+                    HTTPOutcomeRule(status: 429, errorCodes: [], header: nil, outcome: .rateLimited, replyFile: "opencode/gemini_api/run-rate-limited.json", basis: .invented),
+                ], .documented)))
         case .grokApi: return ProviderDescriptor(
                 provider: .grokApi,
                 displayName: "Grok API",
-                runsWork: false,
+                runsWork: true,
                 singleLogin: false,
-                api: ProviderAPI(baseURL: Evidenced(URL(string: "https://api.x.ai/v1")!, .documented), authentication: Evidenced(TokenAuthentication(header: "Authorization", scheme: "Bearer"), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/api-key", .documented), requestHeaders: Evidenced([:], .documented), responseHeaders: Evidenced([], .documented), reader: .xaiKey))
+                api: ProviderAPI(baseURL: Evidenced(URL(string: "https://api.x.ai/v1")!, .documented), authentication: Evidenced(TokenAuthentication(header: "Authorization", scheme: "Bearer"), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/api-key", .documented), requestHeaders: Evidenced([:], .documented), responseHeaders: Evidenced([], .documented), reader: .xaiKey, wireFamilies: Evidenced([.openaiChat], .documented), chatBaseURL: Evidenced(URL(string: "https://api.x.ai/v1")!, .documented), httpOutcomes: Evidenced([
+                    HTTPOutcomeRule(status: 401, errorCodes: [], header: nil, outcome: .signedOut, replyFile: "opencode/grok_api/run-signed-out.json", basis: .invented),
+                    HTTPOutcomeRule(status: 429, errorCodes: [], header: nil, outcome: .rateLimited, replyFile: "opencode/grok_api/run-rate-limited.json", basis: .invented),
+                ], .documented)))
         case .openrouter: return ProviderDescriptor(
                 provider: .openrouter,
                 displayName: "OpenRouter",
                 runsWork: false,
                 singleLogin: false,
-                api: ProviderAPI(baseURL: Evidenced(URL(string: "https://openrouter.ai/api/v1")!, .documented), authentication: Evidenced(TokenAuthentication(header: "Authorization", scheme: "Bearer"), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/key", .documented), requestHeaders: Evidenced([:], .documented), responseHeaders: Evidenced([], .documented), reader: .openrouterKey))
+                api: ProviderAPI(baseURL: Evidenced(URL(string: "https://openrouter.ai/api/v1")!, .documented), authentication: Evidenced(TokenAuthentication(header: "Authorization", scheme: "Bearer"), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/key", .documented), requestHeaders: Evidenced([:], .documented), responseHeaders: Evidenced([], .documented), reader: .openrouterKey, wireFamilies: Evidenced([.openaiChat], .documented), chatBaseURL: Evidenced(URL(string: "https://openrouter.ai/api/v1")!, .documented), httpOutcomes: Evidenced([
+                    HTTPOutcomeRule(status: 401, errorCodes: [], header: nil, outcome: .signedOut, replyFile: "opencode/openrouter/run-signed-out.json", basis: .invented),
+                    HTTPOutcomeRule(status: 402, errorCodes: ["402"], header: nil, outcome: .limit(.spend), replyFile: "opencode/openrouter/run-limit-spend.json", basis: .invented),
+                    HTTPOutcomeRule(status: 429, errorCodes: [], header: nil, outcome: .rateLimited, replyFile: "opencode/openrouter/run-rate-limited.json", basis: .invented),
+                ], .documented)))
         }
     }
 }

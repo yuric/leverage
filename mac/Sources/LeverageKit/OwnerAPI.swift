@@ -115,6 +115,10 @@ public protocol OwnerAPI: Sendable {
     func signInAgain(credentialID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     /// `install_tool`, after the owner confirmed.
     func installTool(provider: Provider, key: IdempotencyKey) async throws -> PlainOutcome
+    /// `set_spend_ceiling`: an API token's per-run spend ceiling, in US
+    /// dollars as a decimal string. It writes `credential.ceiling_changed`
+    /// (FR-077, ADR 0024 item 17).
+    func setSpendCeiling(credentialID: UUID, ceiling: String, key: IdempotencyKey) async throws -> PlainOutcome
 
     // Rules and their checks (milestone 4).
 

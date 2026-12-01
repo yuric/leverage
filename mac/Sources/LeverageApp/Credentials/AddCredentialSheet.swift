@@ -130,6 +130,24 @@ struct AddCredentialForm: View {
                         .onSubmit { Task { await model.addToken() } }
                 }
             }
+            if model.offersTokenModel {
+                FormField(label: AddTokenCopy.modelLabel.text) {
+                    Picker(AddTokenCopy.modelLabel.text, selection: $model.tokenModel) {
+                        ForEach(model.tokenModels) { choice in
+                            Text(verbatim: choice.label).tag(choice.id)
+                        }
+                    }
+                    .labelsHidden()
+                }
+                FormField(label: AddTokenCopy.ceilingLabel.text, hint: AddTokenCopy.ceilingHint.text) {
+                    TextField(AddTokenCopy.ceilingLabel.text, text: $model.ceiling)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { Task { await model.addToken() } }
+                }
+                if let line = model.ceilingLine {
+                    problem(line)
+                }
+            }
         }
     }
 

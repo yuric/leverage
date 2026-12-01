@@ -12,6 +12,7 @@
   <script type="module" src="./workflow.mjs"></script>
   <script type="module" src="./handoff.mjs"></script>
   <script type="module" src="./beta-download.mjs"></script>
+  <script type="module" src="./beta-request.mjs"></script>
 </head>
 <body id="top">
   <a class="skip-link" href="#main">Skip to content</a>
@@ -318,6 +319,21 @@
           </noscript>
         </div>
       </div>
+    </section>
+    <section id="beta-request" class="beta-request page-width" aria-labelledby="beta-request-title">
+      <div class="section-copy">
+        <h2 id="beta-request-title">Request beta access</h2>
+        <p>Share your email and what you’d like to try with Leverage.</p>
+      </div>
+      <form data-beta-request method="post" hidden>
+        <label for="beta-email">Email</label>
+        <input id="beta-email" name="email" type="email" autocomplete="email" maxlength="254" required>
+        <label for="beta-notes">What would you like to try? <span>(optional)</span></label>
+        <textarea id="beta-notes" name="message" rows="3" maxlength="1500"></textarea>
+        <div hidden><label>Website <input name="website" tabindex="-1" autocomplete="off"></label></div>
+        <button type="submit" class="button button-glass">Request access</button>
+        <p role="status" aria-live="polite" data-beta-request-status></p>
+      </form>
     </section>
   </main>
 

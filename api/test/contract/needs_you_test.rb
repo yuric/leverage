@@ -32,13 +32,36 @@ class NeedsYouTest < Minitest::Test
 
       hold = holds.find { |row| row["reason"] == entry["hold_reason"] }
       refute_nil hold, entry["item"]
-      assert_equal entry["item"], hold["needs_you_item"], entry["item"]
+      sharing = items.select { |other| other["hold_reason"] == entry["hold_reason"] }
+      if sharing.size == 1
+        assert_equal entry["item"], hold["needs_you_item"], entry["item"]
+      else
+        # FR-065: one credential hold opens a different item for each kind of
+        # credential; the registry's row names the login's.
+        assert_equal %w[api_token login], sharing.map { |other| other["credential_kind"] }.sort, entry["item"]
+        login = sharing.find { |other| other["credential_kind"] == "login" }
+        assert_equal login["item"], hold["needs_you_item"], entry["item"]
+      end
     end
     holds.each do |hold|
       next if hold["needs_you_item"].nil?
 
       assert_equal hold["reason"], item(hold["needs_you_item"])["hold_reason"], hold["reason"]
     end
+  end
+
+  # FR-065, ADR 0024 item 13: a token that stops working offers Verify and
+  # Remove, never Sign in again, and stores the credential it names.
+  def test_a_token_that_stopped_working_offers_verify_and_remove
+    entry = item("token_stopped")
+    refute_nil entry, "no item token_stopped"
+    assert_equal %w[task credential_signed_out api_token], entry.values_at("about", "hold_reason", "credential_kind")
+    assert_equal [ %w[verify verify_credential], %w[remove remove_credential] ],
+      entry["choices"].map { |choice| choice.values_at("choice", "operation_id") }
+    assert_equal({ "type" => "object", "additionalProperties" => false,
+                   "properties" => { "credential_id" => { "type" => "string", "format" => "uuid" } },
+                   "required" => [ "credential_id" ] }, entry["facts"])
+    assert_equal "login", item("account_signed_out")["credential_kind"]
   end
 
   def test_choices_are_registered_and_name_an_owner_call

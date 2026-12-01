@@ -27,6 +27,11 @@ and `Docs checks` push runs passed for the same `main` commit before it
 publishes. It publishes only when the site's Git tree differs from the last
 successful deployment or an interrupted deployment needs repair.
 
+The beta request form uses the owner intake described in
+[ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md).
+After deploying the form, verify one synthetic request reaches the owner
+by SMS and email.
+
 The workflow assumes the `AgeOfLeverGitHubDeploy` IAM role through GitHub
 OIDC. Its trust is limited to this repository's immutable `main` subject and
 the `Deploy Age of Lever` workflow. The role can manage files in the
@@ -390,6 +395,7 @@ folder under your home folder, are not refused.
 | Tools Leverage unpacked | `<support folder>/tools/<provider>/` |
 | Where a provider's tool is looked for, and its `PATH` | `<support folder>/tools/<provider>/`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, then for Grok Build alone `~/.grok/bin`; the helper's own `PATH` is searched last but is not passed on. Only `LEVERAGE_TOOL_DIR` when it is set |
 | A task's folder when the task names none | `<support folder>/work/<task id>/` |
+| A run on an API token's own folder (FR-069) | `<support folder>/runs/<run id>/`, mode 0700, holding no secret; the runner removes it when the run ends and the helper empties `runs/` when it starts |
 | Logs | `<support folder>/logs/app.log` (the app: why the server or its services did not start), `logs/helper.log` (the helper) and `logs/seat-<id>.log` (each run); `docker compose -p leverage-app logs api sweep` for the server |
 | The owner's session | The login Keychain, service `leverage`, account `owner-session` |
 | What the API answered | Nowhere on the Mac: the app, the helper, the runner and the MCP server call the API with no URL cache and no cookies |

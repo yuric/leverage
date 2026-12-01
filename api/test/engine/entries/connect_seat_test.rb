@@ -1,5 +1,6 @@
 require "test_helper"
 require_relative "accounts_support"
+require_relative "../token_world"
 
 # connect_seat (PRD L590-L591, L803; milestone 2 plan §2.1, IN-11, IN-29,
 # IN-30, SC-10, SC-11): writes seat.connected. A seat that connects on its
@@ -7,6 +8,7 @@ require_relative "accounts_support"
 # runs gets a verified login and a queued start_seat request.
 class ConnectSeatTest < ActiveSupport::TestCase
   include AccountsSupport
+  include TokenWorld
 
   setup { use_scenario }
 
@@ -62,7 +64,7 @@ class ConnectSeatTest < ActiveSupport::TestCase
     assert_equal [ "seat.connected" ], written.map(&:type)
     start = HelperRequest.find_by!(seat_id: seat.id)
     assert_equal [ "start_seat", "queued", credential.id ], [ start.kind, start.state, start.credential_id ]
-    assert_equal({ "role" => "reviewer", "provider" => "codex", "model" => "gpt-6.2-astra", "effort" => nil }, start.params)
+    assert_equal({ "role" => "reviewer", "provider" => "codex", "credential_kind" => "login", "harness" => "codex", "model" => "gpt-6.2-astra", "effort" => nil }, start.params)
     assert_not_includes start.attributes.to_json, "Made-up reviewer"
   end
 
@@ -108,13 +110,36 @@ class ConnectSeatTest < ActiveSupport::TestCase
     assert_raises(T::NotFound) { owner_command("connect_seat", body(credential_id: credential.id)) }
   end
 
-  test "an API token cannot be given to a seat, even when its add still runs" do
-    [ @scenario.token_credential, @scenario.token_credential(added: false) ].each do |token|
+  test "an API token with no model or no per-run spend ceiling cannot be given to a seat, even when its add still runs" do
+    [ @scenario.token_credential, @scenario.token_credential(added: false),
+      @scenario.token_credential(provider: "claude_api", model: "claude-sonnet-5-5"),
+      @scenario.token_credential(provider: "claude_api", run_spend_ceiling: "2.00") ].each do |token|
       assert_raises(T::Invalid) { owner_command("connect_seat", body(credential_id: token.id)) }
     end
 
     assert_empty Seat.where(workspace_id: @scenario.workspace_id)
     assert_empty HelperRequest.where(workspace_id: @scenario.workspace_id)
+  end
+
+  test "FR-071: an API token with its model and ceiling is given to a seat, which starts on it" do
+    token = @scenario.token_credential(provider: "claude_api", model: "claude-sonnet-5-5",
+      run_spend_ceiling: "2.00")
+    outcome = assert_completed(owner_command("connect_seat", body(credential_id: token.id)))
+
+    seat = Seat.find(outcome.result.fetch("seat_id"))
+    assert_equal [ token.id, "claude_api" ], [ seat.credential_id, seat.provider ]
+    start = HelperRequest.find_by!(seat_id: seat.id, kind: "start_seat")
+    assert_equal [ "api_token", "opencode", "claude-sonnet-5-5" ],
+      start.params.values_at("credential_kind", "harness", "model")
+  end
+
+  test "an API token whose provider carries out no work cannot be given to a seat" do
+    tokens_switched_off
+    token = @scenario.token_credential(provider: "claude_api", model: "claude-sonnet-5-5",
+      run_spend_ceiling: "2.00")
+
+    assert_raises(T::Invalid) { owner_command("connect_seat", body(credential_id: token.id)) }
+    assert_empty Seat.where(workspace_id: @scenario.workspace_id)
   end
 
   test "an unknown login is not found" do
@@ -198,6 +223,6 @@ class ConnectSeatTest < ActiveSupport::TestCase
 
     start = HelperRequest.find_by!(seat_id: outcome.result.fetch("seat_id"), kind: "start_seat")
     assert_equal below.id, start.credential_id
-    assert_equal({ "role" => "builder", "provider" => "codex", "model" => nil, "effort" => nil }, start.params)
+    assert_equal({ "role" => "builder", "provider" => "codex", "credential_kind" => "login", "harness" => "codex", "model" => nil, "effort" => nil }, start.params)
   end
 end

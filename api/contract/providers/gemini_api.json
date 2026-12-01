@@ -2,10 +2,14 @@
   "schema_version": 1,
   "provider": "gemini_api",
   "display_name": "Gemini API",
-  "runs_work": false,
+  "runs_work": true,
   "single_login": false,
   "api": {
     "base_url": "https://generativelanguage.googleapis.com/v1beta",
+    "wire_families": [
+      "openai_chat"
+    ],
+    "chat_base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
     "auth": {
       "header": "x-goog-api-key",
       "scheme": null
@@ -14,7 +18,31 @@
     "validity_path": "/models",
     "request_headers": {},
     "response_headers": [],
-    "reader": "gemini_models"
+    "reader": "gemini_models",
+    "http_outcomes": [
+      {
+        "status": 401,
+        "outcome": "signed_out",
+        "reply": "opencode/gemini_api/run-signed-out.json",
+        "basis": "invented"
+      },
+      {
+        "status": 402,
+        "error_code": [
+          "payment_required"
+        ],
+        "outcome": "limit",
+        "window": "spend",
+        "reply": "opencode/gemini_api/run-limit-spend.json",
+        "basis": "invented"
+      },
+      {
+        "status": 429,
+        "outcome": "rate_limited",
+        "reply": "opencode/gemini_api/run-rate-limited.json",
+        "basis": "invented"
+      }
+    ]
   },
   "sources": {
     "display_name": {
@@ -22,9 +50,9 @@
       "evidence": "PRD"
     },
     "runs_work": {
-      "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/RunnerConfiguration.swift#L106-L113",
+      "source": "https://github.com/yuric/leverage/blob/cbe75b15576578e171cd69ad5b61a35eaeab6714/docs/adr/0024-tokens-through-opencode.md?plain=1#L151-L153",
       "evidence": "PRD",
-      "note": "The runner refuses a token's provider (FR-071)."
+      "note": "A token runs on opencode, the one harness that accepts openai_chat (ADR 0024 items 1 and 5), and api.wire_families and api.chat_base_url name a documented chat endpoint. Switched on in its own pull request after the stand-in end-to-end cases of scripts/e2e_tokens.sh passed (FR-071). No real opencode run on a real token has been recorded."
     },
     "single_login": {
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/docs/PRD.md?plain=1#L918",
@@ -35,6 +63,16 @@
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L207-L208",
       "evidence": "documented",
       "note": "The validity address today is base_url followed by validity_path."
+    },
+    "api.wire_families": {
+      "source": "https://aistudio.google.com/docs/openai",
+      "evidence": "documented",
+      "note": "The OpenAI compatibility layer takes chat completions, with function calling."
+    },
+    "api.chat_base_url": {
+      "source": "https://aistudio.google.com/docs/openai",
+      "evidence": "documented",
+      "note": "The page gives https://generativelanguage.googleapis.com/v1beta/openai/; the schema's base address has no trailing slash."
     },
     "api.auth": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L207-L208",
@@ -60,6 +98,11 @@
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageHelper/Tokens/TokenReaders.swift#L26-L27",
       "evidence": "PRD",
       "note": "A 200 reply with a models list; no figures."
+    },
+    "api.http_outcomes": {
+      "source": "https://aistudio.google.com/docs/api-errors",
+      "evidence": "documented",
+      "note": "A 401 (authentication) is a missing, invalid or expired key; a 402 (payment_required) is a depleted Prepay balance; a 403 (permission_denied) is a key without permission for the resource, so it has no rule; a 429 is a rate limit or a daily quota, which names no window of the contract, so both are rate limited. The page does not say whether the OpenAI compatibility layer returns the same codes. Each rule is invented (ADR 0009) until a reply through the chat endpoint is recorded; the statuses and codes are as this page documents them for the provider's API."
     }
   }
 }

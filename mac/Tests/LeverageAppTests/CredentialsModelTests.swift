@@ -189,6 +189,67 @@ struct CredentialsModelTests {
         #expect(Fixtures.calls(owner, .listCredentials).count == 1)
     }
 
+    @Test("Change spend ceiling sends set_spend_ceiling as a decimal string, under the same key for the same value after a network failure, and reads again (FR-077)")
+    func changeCeiling() async {
+        let tokenID = Fixtures.geminiLoginID
+        let owner = owner([Fixtures.token(tokenID, name: "Work", position: 1)])
+        let answers = Locked(0)
+        owner.script {
+            $0.setSpendCeiling = { _, _, key in
+                let attempt = answers.update { $0 += 1; return $0 }
+                if attempt == 1 { throw URLError(.networkConnectionLost) }
+                return Fixtures.plain(.renameCredential, key: key)
+            }
+        }
+        let model = CredentialsModel(
+            api: owner, noteRead: { _ in }, now: { now }, timing: .quick, calendar: Fixtures.utc,
+            locale: Fixtures.usEnglish, helper: FakeAppRuntime().helper,
+            tables: .madeUp(tokensRunWork: [.claudeApi]))
+        await model.load()
+        #expect(model.rows.first?.actions.contains(.changeCeiling) == true)
+        owner.forgetCalls()
+        #expect(await model.setCeiling(tokenID, to: "0") == "Enter an amount in dollars, more than 0.")
+        #expect(await model.setCeiling(tokenID, to: "two") == "Enter an amount in dollars, more than 0.")
+        #expect(owner.spendCeilingCalls.isEmpty)
+        #expect(await model.setCeiling(tokenID, to: " 7.5 ") != nil)
+        #expect(await model.setCeiling(tokenID, to: "7.50") == nil)
+        let calls = owner.spendCeilingCalls
+        #expect(calls.map(\.ceiling) == ["7.50", "7.50"])
+        #expect(calls.allSatisfy { $0.credentialID == tokenID })
+        #expect(Set(calls.map(\.key)).count == 1)
+        #expect(Fixtures.calls(owner, .listCredentials).count == 1)
+    }
+
+    @Test("Change spend ceiling is refused for a login, and for a token whose provider does not run work")
+    func changeCeilingOnlyForWorkingTokens() async {
+        let owner = owner([
+            Fixtures.credential(Fixtures.loginID, name: "Personal"),
+            // OpenRouter does not run work until the owner decides FR-075.
+            Fixtures.token(Fixtures.geminiLoginID, name: "Work", provider: .openrouter, model: "x-ai/grok-4.7",
+                           position: 2),
+        ])
+        let model = makeModel(owner)
+        await model.load()
+        #expect(await model.setCeiling(Fixtures.loginID, to: "3") != nil)
+        #expect(await model.setCeiling(Fixtures.geminiLoginID, to: "3") != nil)
+        #expect(owner.spendCeilingCalls.isEmpty)
+    }
+
+    @Test("the Credentials screen draws a working token with its model, ceiling and key line, and the ceiling sheet, light and dark")
+    func rendersWorkingToken() async throws {
+        let model = CredentialsModel(
+            api: owner([Fixtures.token(Fixtures.geminiLoginID, name: "Work", position: 1)]), noteRead: { _ in },
+            now: { now }, timing: .quick, calendar: Fixtures.utc, locale: Fixtures.usEnglish,
+            helper: FakeAppRuntime().helper, tables: .madeUp(tokensRunWork: [.claudeApi]))
+        await model.load()
+        let row = try #require(model.rows.first)
+        for scheme in [ColorScheme.light, .dark] {
+            #expect(Fixtures.draws(CredentialsContent(model: model, add: {}).environment(\.colorScheme, scheme)))
+            #expect(Fixtures.draws(
+                SpendCeilingSheet(model: model, row: row).environment(\.colorScheme, scheme), width: 360, height: 200))
+        }
+    }
+
     @Test("Remove waits for confirmation, shows in-use on its row and forgets only after server success")
     func remove() async throws {
         let owner = owner()

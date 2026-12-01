@@ -232,6 +232,13 @@ public enum ProviderCatalog {
                 source: Evidenced("grok usage --json", .help),
                 arguments: Evidenced(nil, .help),
                 details: [Evidenced("Requires the tool's background service", .help)])
+        case .opencode:
+            // opencode runs only tokens, whose usage is read from the
+            // provider's API (`TokenReaders`), never from the tool.
+            return LoginUsageSource(
+                source: Evidenced("None: opencode runs no login", .unverified),
+                arguments: Evidenced(nil, .unverified),
+                details: [])
         }
     }
 
@@ -241,7 +248,22 @@ public enum ProviderCatalog {
     ]
 
     /// Each login provider with its harness's tool, in registry order.
-    public static let entries: [ProviderEntry] = Provider.allCases.compactMap { provider in
+    public static let entries: [ProviderEntry] = Provider.allCases.filter { $0.kind == .login }
+        .compactMap(entry(of:))
+
+    /// Each token provider whose credential runs on a command-line harness,
+    /// with that harness's tool, such as opencode for a token on an
+    /// `openai_chat` endpoint (ADR 0024 item 5), in registry order. The
+    /// helper finds that tool for a token's run and the runner starts it.
+    public static let tokenEntries: [ProviderEntry] = Provider.allCases.filter { $0.kind == .apiToken }
+        .compactMap(entry(of:))
+
+    /// The entry of a login, or of a token on a command-line harness.
+    public static func entry(for id: String) -> ProviderEntry? {
+        entries.first { $0.id == id } ?? tokenEntries.first { $0.id == id }
+    }
+
+    private static func entry(of provider: Provider) -> ProviderEntry? {
         guard let harness = ProviderTables.generated.harness(for: provider), let tool = harness.tool else {
             return nil
         }
@@ -250,10 +272,6 @@ public enum ProviderCatalog {
             toolDisplayName: harness.displayName, toolName: tool.name,
             accountFolderVariable: tool.accountFolderVariable, version: tool.version, status: tool.status,
             signIn: tool.signIn, installer: tool.installer, environment: tool.environment)
-    }
-
-    public static func entry(for id: String) -> ProviderEntry? {
-        entries.first { $0.id == id }
     }
 
     /// Where a provider's tool is looked for, in order (PV-3): only

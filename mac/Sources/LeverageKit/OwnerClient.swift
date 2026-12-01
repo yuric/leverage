@@ -173,6 +173,13 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
             .installTool, path: ["provider": provider.rawValue], body: InstallToolRequest(), key: key)
     }
 
+    public func setSpendCeiling(credentialID: UUID, ceiling: String, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        try await transport.command(
+            .setSpendCeiling, path: ["id": credentialID.contractString],
+            body: SetSpendCeilingRequest(runSpendCeiling: ceiling), key: key)
+    }
+
     public func listInbox(afterSeq: Int?, wait: Int?) async throws -> InboxPage {
         var query: [URLQueryItem] = []
         if let afterSeq { query.append(URLQueryItem(name: "after_seq", value: String(afterSeq))) }

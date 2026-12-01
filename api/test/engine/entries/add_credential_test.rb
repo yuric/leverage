@@ -234,15 +234,55 @@ class AddCredentialTest < ActiveSupport::TestCase
 
   # Milestone 3 plan HE-5: Add credential sets strength rank 1 when the
   # request names none, and keeps the model the request carries.
-  test "login Add refuses unlisted models and nonempty efforts, and token Add takes neither" do
+  # FR-082, ADR 0024 item 7: a token now takes a model from its provider's
+  # catalog snapshot, so a listed one is accepted (below) and only an
+  # unlisted one is refused here.
+  test "login Add refuses unlisted models and nonempty efforts, and token Add refuses an unlisted model and any effort" do
     [ body(model: "made-up-model"), body(model: "claude-opus-5-5", effort: "high"),
-      body(kind: "api_token", provider: "claude_api", masked_label: "••••••••", model: "claude-opus-5-5"),
+      body(kind: "api_token", provider: "claude_api", masked_label: "••••••••", model: "claude-haiku-5-5"),
       body(kind: "api_token", provider: "claude_api", masked_label: "••••••••", effort: "high") ].each do |fields|
       assert_raises(T::Invalid) { owner_command("add_credential", fields) }
     end
 
     assert_empty Credential.where(workspace_id: scenario.workspace_id)
     assert_empty HelperRequest.where(workspace_id: scenario.workspace_id)
+  end
+
+  # FR-077, FR-082, ADR 0024 items 7 and 17.
+  test "a token Add keeps a priced catalog model that takes tools and its per-run spend ceiling" do
+    id = SecureRandom.uuid
+    assert_completed(owner_command("add_credential", body(id: id, kind: "api_token", provider: "openrouter",
+      masked_label: "••••••••", model: "anthropic/claude-sonnet-5.5", run_spend_ceiling: "2.00")))
+
+    credential = Credential.find(id)
+    assert_equal [ "anthropic/claude-sonnet-5.5", BigDecimal("2") ], [ credential.model, credential.run_spend_ceiling ]
+  end
+
+  test "a token Add with neither model nor ceiling still adds it, as the app before phase 2a sends it" do
+    id = SecureRandom.uuid
+    assert_completed(owner_command("add_credential", body(id: id, kind: "api_token", provider: "openrouter",
+      masked_label: "••••••••")))
+
+    assert_equal [ nil, nil ], Credential.find(id).attributes.values_at("model", "run_spend_ceiling")
+  end
+
+  test "a run spend ceiling must be a decimal more than zero, and only a token takes one" do
+    token = { kind: "api_token", provider: "openrouter", masked_label: "••••••••", model: "anthropic/claude-sonnet-5.5" }
+    [ body(**token, run_spend_ceiling: "0"), body(**token, run_spend_ceiling: "0.000000"),
+      body(**token, run_spend_ceiling: "-1"), body(**token, run_spend_ceiling: "two"),
+      body(**token, run_spend_ceiling: 2), body(**token, run_spend_ceiling: "100000000"),
+      body(model: "claude-opus-5-5", run_spend_ceiling: "2.00") ].each do |fields|
+      assert_raises(T::Invalid, fields.inspect) { owner_command("add_credential", fields) }
+    end
+
+    assert_empty Credential.where(workspace_id: scenario.workspace_id)
+  end
+
+  test "a token model the snapshot lists for another provider is refused" do
+    assert_raises(T::Invalid) do
+      owner_command("add_credential", body(kind: "api_token", provider: "openrouter", masked_label: "••••••••",
+        model: "claude-sonnet-5-5", run_spend_ceiling: "2.00"))
+    end
   end
 
   test "a request with no strength rank adds the login with rank 1 and the model it names" do

@@ -51,7 +51,11 @@ final class HelperRig: @unchecked Sendable {
     let api = FakeHelperAPI()
     var settings: HelperSettings
 
-    init(prefix: String = "helper-test", runner: URL? = nil, emptyToolDir: Bool = false) throws {
+    /// `tokenRunner` runs `token_runner.sh`, which records the sizes of its
+    /// standard input, in place of the stand-in runner.
+    init(
+        prefix: String = "helper-test", runner: URL? = nil, emptyToolDir: Bool = false, tokenRunner: Bool = false
+    ) throws {
         folder = try TemporaryFolder(prefix: prefix)
         tools = try StandIns.copy(into: folder.url)
         home = try folder.folder("home")
@@ -60,7 +64,7 @@ final class HelperRig: @unchecked Sendable {
         settings = HelperSettings(
             apiBaseURL: URL(string: "http://127.0.0.1:47199")!,
             supportFolder: support,
-            runnerPath: (runner ?? tools.runner).path,
+            runnerPath: (runner ?? (tokenRunner ? tools.tokenRunner : tools.runner)).path,
             toolDir: toolDir.path,
             environment: [
                 "HOME": home.path, "PATH": "/usr/bin:/bin", "TMPDIR": folder.url.path, "LANG": "en_US.UTF-8",

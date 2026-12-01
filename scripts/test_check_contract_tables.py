@@ -134,8 +134,8 @@ def credentials_contract_cases(contract):
          ["Two kinds", "Claude", "group", "registry.json"]),
         ("the descriptor kind changed", "providers/claude.json", "api", {},
          ["Two kinds", "Claude", "Kind", "providers/claude.json"]),
-        ("an API token now runs work", "providers/claude_api.json", "runs_work", True,
-         ["Two kinds", "Claude API", "runs work", "providers/claude_api.json"]),
+        ("a login no longer runs work", "providers/claude.json", "runs_work", False,
+         ["Two kinds", "Claude", "runs work", "providers/claude.json"]),
         ("a single-login provider allows several logins", "providers/grok.json", "single_login", False,
          ["Two kinds", "Grok", "single login", "providers/grok.json"]),
         ("a harness runs a different runtime", "harnesses/agy.json", "runtime", "leverage_loop",
@@ -594,6 +594,14 @@ def parser_cases(module, prd):
     if offered != ["start_seat"]:
         FAILURES.append("restart operation")
         print(f"FAIL the agent restart item's operations were read as {offered}")
+    offered = module.choice_operations("Verify the token, or remove it. It closes when the token is verified or removed.")
+    if offered != ["remove_credential", "verify_credential"]:
+        FAILURES.append("token choices")
+        print(f"FAIL the token item's choices were read as {offered}")
+    offered = module.choice_operations("Start, or Open Agents. It also closes when the owner removes the agent.")
+    if offered != ["start_seat"]:
+        FAILURES.append("removes is no Remove")
+        print(f"FAIL \"removes the agent\" was read as a choice: {offered}")
     for call in (("POST", "/v1/tasks", "creator"), ("POST", "/v1/seat/model", "any")):
         if call not in calls.values:
             FAILURES.append(f"agent call {call}")

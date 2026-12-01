@@ -9,11 +9,15 @@ module Leverage
   module Candidates
     module_function
 
-    # Rule 1: every added credential that carries out work (Providers,
-    # FR-061: today every login and no API token) whose position is at or
-    # after the seat's own credential's, in position order, its own first.
-    # A seat with no credential (one that connects on its own) has none.
-    # API tokens keep their place in the order but are no candidate (L672).
+    # Rule 1: every added credential that carries out work on a harness
+    # (Providers.runnable, FR-061, FR-071: every login, and a token once its
+    # provider's descriptor says it carries out work) whose position is at
+    # or after the seat's own credential's, in position order, its own
+    # first. A seat with no credential (one that connects on its own) has
+    # none. An API token of a provider that carries out no work keeps its
+    # place in the order but is no candidate (L672), and neither is a token
+    # with no model or no per-run spend ceiling (FR-077, FR-082, ADR 0024
+    # items 7 and 17).
     #
     # With work, keep only the candidates allowed by rule 3.
     def for(seat, work: nil)
@@ -22,9 +26,9 @@ module Leverage
       own = Credential.find_by(id: seat.credential_id, workspace_id: seat.workspace_id)
       return [] unless own
 
-      candidates = Credential.added.where(workspace_id: seat.workspace_id, provider: Providers.working)
+      candidates = Credential.added.where(workspace_id: seat.workspace_id, provider: Providers.runnable)
         .where(position: own.position..)
-        .order(:position, :id).to_a
+        .order(:position, :id).to_a.select(&:runnable_token_settings?)
       work ? candidates.select { |credential| passes_for_work?(seat, credential, work) } : candidates
     end
 
@@ -119,16 +123,37 @@ module Leverage
       self.for(seat).find { |credential| credential.state == "signed_out" && passes_for_work?(seat, credential, work) }
     end
 
-    # HE-5: the model a run of the seat on credential uses. Within the
-    # seat's provider group the seat's own; in another group the
-    # credential's. Empty is nil: the tool's own default.
+    # HE-5, FR-082: the model a run of the seat on credential uses. Within
+    # the seat's provider group the seat's own, when the credential is of
+    # the seat's provider or the model catalog lists the seat's model and
+    # effort for the credential's provider; otherwise the credential's.
+    # Empty is nil: the tool's own default.
     def model_for(seat, credential)
-      (same_group?(seat, credential) ? seat.model : credential.model).presence
+      (keeps_seat_choices?(seat, credential) ? seat.model : credential.model).presence
     end
 
-    # HE-5: the effort, by the same rule as the model.
+    # HE-5, FR-082: the effort, by the same rule as the model.
     def effort_for(seat, credential)
-      (same_group?(seat, credential) ? seat.effort : credential.effort).presence
+      (keeps_seat_choices?(seat, credential) ? seat.effort : credential.effort).presence
+    end
+
+    # FR-082: a handoff within one provider group keeps the seat's model
+    # and effort only when the catalog lists them for the target
+    # credential's provider. Across a login and a token of one vendor the
+    # model names differ, and a token always runs on a model, so an empty
+    # seat model is kept only on the seat's own provider, and never on a
+    # token: a seat connected to a token with no model of its own runs the
+    # token's (ADR 0024 item 7).
+    def keeps_seat_choices?(seat, credential)
+      return false unless same_group?(seat, credential)
+      return true if credential.nil?
+      return true if credential.provider == seat.provider && !(credential.token? && seat.model.blank?)
+
+      model = seat.model.presence
+      return false unless model && ModelCatalog.models(credential.provider).include?(model)
+
+      effort = seat.effort.presence
+      effort.nil? || ModelCatalog.efforts(credential.provider, model).include?(effort)
     end
 
     # Whether credential is of the seat's provider group (L588: "the same
@@ -163,7 +188,10 @@ module Leverage
     # whose strength rank is below the task's minimum is passed over (a
     # credential with no rank has none); for a review, so is one the
     # provider rule refuses (Gating.provider_allowed?, HE-41), and, for a
-    # General seat, one whose harness cannot review (GA-9, FR-063).
+    # General seat, one whose harness cannot review (GA-9, FR-063). For a
+    # task, one whose harness cannot act while the task has an approved
+    # outward action, and one whose harness cannot run commands while the
+    # task has a build criterion still to pass (FR-072).
     def passes_for_work?(seat, credential, work)
       return true unless work
 
@@ -171,11 +199,28 @@ module Leverage
       minimum = task.minimum_strength_rank
       rank = credential.strength_rank
       return false if minimum && rank && rank < minimum && !same_group?(seat, credential)
-      return true unless work.is_a?(Review)
+      return harness_does?(credential, task) unless work.is_a?(Review)
 
       return false if seat.role == "general" && Providers.cannot_review?(credential.provider)
 
       Gating.provider_allowed?(task_id: task.id, provider: credential.provider)
+    end
+
+    # The outward action states in which the action is approved and still
+    # to be carried out by the builder (registry action_states).
+    ACTING_STATES = %w[approved started].freeze
+
+    # FR-072: whether the credential's harness can do what the task needs
+    # of its builder: act for an approved outward action, and run commands
+    # for a build criterion that has not passed.
+    def harness_does?(credential, task)
+      acts = Providers.acts?(credential.provider)
+      runs_commands = Providers.runs_commands?(credential.provider)
+      return true if acts && runs_commands
+      return false if !acts && Action.where(workspace_id: task.workspace_id, task_id: task.id, state: ACTING_STATES).exists?
+
+      runs_commands || !Criterion.where(workspace_id: task.workspace_id, task_id: task.id, kind: "build", removed_at: nil)
+        .where.not(state: "passed").exists?
     end
 
     def task_of(work) = work.is_a?(Review) ? Task.find(work.task_id) : work
@@ -196,6 +241,7 @@ module Leverage
       !Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids.include?(task.id)
     end
 
-    private_class_method :usable?, :passes_for_work?, :task_of, :last_effective_at, :eligible_but_for_accounts?
+    private_class_method :usable?, :passes_for_work?, :keeps_seat_choices?, :harness_does?, :task_of, :last_effective_at,
+      :eligible_but_for_accounts?
   end
 end

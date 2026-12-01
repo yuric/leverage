@@ -20,6 +20,11 @@ class CredentialsCallsTest < ActionDispatch::IntegrationTest
       params: body.merge("id" => @credential_id), refusal: "duplicate_name")
   end
 
+  test "ceiling forwards the path id and the run spend ceiling and renders a completed outcome" do
+    body = { "run_spend_ceiling" => "5.00" }
+    assert_command("/#{@credential_id}/ceiling", "set_spend_ceiling", body: body, params: body.merge("id" => @credential_id))
+  end
+
   test "remove takes no body and renders completed and credential in use outcomes" do
     assert_command("/#{@credential_id}/remove", "remove_credential", params: { "id" => @credential_id }, refusal: "credential_in_use")
   end

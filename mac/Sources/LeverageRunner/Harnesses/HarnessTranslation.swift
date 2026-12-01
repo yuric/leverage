@@ -12,6 +12,25 @@ struct TranslationInput: Sendable {
     /// Where the tool writes its last message, for a tool that does.
     let outputFile: String?
     let timeoutSeconds: Int
+    /// The credential's provider, whose descriptor a harness that runs a
+    /// token reads (its chat base address, ADR 0024 item 3).
+    var provider: Provider? = nil
+    /// The run's own folder, `<support>/runs/<id>`, for a run on an API
+    /// token; nil for a login (ADR 0024 item 4).
+    var runFolder: String? = nil
+}
+
+/// What one line of a tool's standard output says while the tool runs
+/// (FR-077, ADR 0024 items 11 and 15).
+enum OutputLine: Equatable, Sendable {
+    /// Nothing the driver acts on.
+    case nothing
+    /// One request's usage: the driver adds its spend to the run's total.
+    case usage(RunUsage)
+    /// A reply the run must not wait out, such as a provider's rate limit
+    /// the tool would retry for minutes: the driver stops the tool at once
+    /// and the detector judges what it printed.
+    case stopNow
 }
 
 /// One command-line harness's translation (ADR 0022, PRD FR-068): its
@@ -25,22 +44,50 @@ struct TranslationInput: Sendable {
 protocol HarnessTranslation: Detector {
     /// Whether the tool writes its answer to a file whose path it is given.
     var usesOutputFile: Bool { get }
+    /// Whether the prompt goes on the tool's standard input, which is then
+    /// closed, instead of in an argument. The default is false: the prompt
+    /// is an argument and standard input is /dev/null.
+    var promptOnStandardInput: Bool { get }
     func arguments(_ input: TranslationInput) -> [String]
+    /// The tool's whole environment for one run (CL-10). The default is the
+    /// tool's allow-listed environment; a harness that runs a token adds
+    /// the key variable here, and nowhere else (FR-069).
+    func environment(_ input: TranslationInput, tool: ToolSettings) -> [String: String]
+    /// What one line of standard output says. The default is `.nothing`.
+    /// The driver reads each line while the tool runs when the prompt goes
+    /// on standard input, and sums the usage lines of every finished run,
+    /// so that a priced run's spend is the sum of its requests' (FR-077).
+    func watch(line: Data) -> OutputLine
+    /// Why the runner does not drive the tool of this version, or nil when
+    /// it does. `version` is what the helper read from `--version`, nil
+    /// when it gave none. The default refuses nothing.
+    func refusal(toolVersion version: String?) -> String?
     /// The answer, from a run that exited 0 by itself.
     func read(standardOutput: Data, outputFile: Data?) throws -> ToolAnswer
 }
 
+extension HarnessTranslation {
+    var promptOnStandardInput: Bool { false }
+    func environment(_ input: TranslationInput, tool: ToolSettings) -> [String: String] { tool.toolEnvironment }
+    func watch(line: Data) -> OutputLine { .nothing }
+    func refusal(toolVersion version: String?) -> String? { nil }
+}
+
 enum HarnessTranslations {
-    /// The translation of `harness`. The switch names every harness and has
-    /// no `default`, so a harness added to the contract does not compile
-    /// until its translation exists (FR-068). A harness on Leverage's own
-    /// loop would have none; none exists yet.
-    static func translation(for harness: Harness) -> any HarnessTranslation {
+    /// The translation of `harness` for a credential of `provider`. The
+    /// switch names every harness and has no `default`, so a harness added
+    /// to the contract does not compile until its translation exists
+    /// (FR-068). A harness on Leverage's own loop would have none; none
+    /// exists yet. A harness that runs tokens judges a failed request by
+    /// the provider's `http_outcomes` (FR-067), so it is given the
+    /// provider; with nil it has no rules, and every reply is a failure.
+    static func translation(for harness: Harness, provider: Provider? = nil) -> any HarnessTranslation {
         switch harness {
         case .agy: AgyTranslation()
         case .claudeCode: ClaudeCodeTranslation()
         case .codex: CodexTranslation()
         case .grok: GrokTranslation()
+        case .opencode: OpenCodeTranslation(provider: provider)
         }
     }
 

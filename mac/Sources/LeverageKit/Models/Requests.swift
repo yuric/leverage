@@ -222,10 +222,14 @@ public struct AddCredentialRequest: Encodable, Equatable, Sendable {
     public let model: String?
     public let effort: String?
     public let strengthRank: Int?
+    /// An API token's per-run spend ceiling in US dollars, as a decimal
+    /// string; nil for a login, and then not sent (FR-077, ADR 0024 item 17).
+    public let runSpendCeiling: String?
 
     public init(
         credentialID: UUID, kind: CredentialKind = .login, provider: Provider, name: String,
-        maskedLabel: String? = nil, model: String? = nil, effort: String? = nil, strengthRank: Int? = nil
+        maskedLabel: String? = nil, model: String? = nil, effort: String? = nil, strengthRank: Int? = nil,
+        runSpendCeiling: String? = nil
     ) {
         self.credentialID = credentialID
         self.kind = kind
@@ -235,6 +239,7 @@ public struct AddCredentialRequest: Encodable, Equatable, Sendable {
         self.model = model
         self.effort = effort
         self.strengthRank = strengthRank
+        self.runSpendCeiling = runSpendCeiling
     }
 
     enum CodingKeys: String, CodingKey {
@@ -242,6 +247,7 @@ public struct AddCredentialRequest: Encodable, Equatable, Sendable {
         case credentialID = "credential_id"
         case maskedLabel = "masked_label"
         case strengthRank = "strength_rank"
+        case runSpendCeiling = "run_spend_ceiling"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -254,6 +260,7 @@ public struct AddCredentialRequest: Encodable, Equatable, Sendable {
         try container.encode(model, forKey: .model)
         try container.encode(effort, forKey: .effort)
         try container.encode(strengthRank, forKey: .strengthRank)
+        try container.encodeIfPresent(runSpendCeiling, forKey: .runSpendCeiling)
     }
 }
 

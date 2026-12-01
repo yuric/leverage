@@ -59,6 +59,11 @@ module Leverage
       # The providers that carry out work, in registry order.
       def working = names.select { |provider| runs_work?(provider) }
 
+      # The providers whose credentials a seat's run can be placed on: they
+      # carry out work and one harness accepts them (a token's by its wire
+      # family, ADR 0024 item 5).
+      def runnable = working.reject { |provider| harness_for(provider).nil? }
+
       # Whether a workspace holds at most one login of the provider (its
       # tool has one sign-in for the whole Mac).
       def single_login?(provider) = descriptor(provider)&.fetch("single_login") == true
@@ -67,12 +72,28 @@ module Leverage
       # the registry does not list.
       def display_name(provider) = descriptor(provider)&.fetch("display_name")
 
-      # The harness that carries out a credential's work: the one whose
-      # descriptor accepts the provider. nil for a provider none accepts.
+      # The harness that carries out a credential's work: for a login, the
+      # one whose descriptor accepts it; for a token, the one whose accepted
+      # wire families meet the provider's api.wire_families (ADR 0024 item
+      # 5). nil for a provider none accepts, or more than one would.
       def harness_for(provider) = table.harness_of[provider]
+
+      # The request and reply formats a token provider's chat endpoint
+      # speaks (api.wire_families); empty for a login, a token provider whose
+      # endpoint is not recorded, or an unknown provider.
+      def wire_families(provider) = descriptor(provider)&.dig("api", "wire_families") || []
 
       # A harness's can_review fact. Raises KeyError for an unknown harness.
       def can_review?(harness) = table.harnesses.fetch(harness).fetch("can_review") == true
+
+      # A harness's can_act fact: whether it can carry out an approved
+      # outward action (FR-072). Raises KeyError for an unknown harness.
+      def can_act?(harness) = table.harnesses.fetch(harness).fetch("can_act") == true
+
+      # A harness's can_run_commands fact: whether a build on it can run
+      # the commands its criteria are checked with (FR-072). Raises KeyError
+      # for an unknown harness.
+      def can_run_commands?(harness) = table.harnesses.fetch(harness).fetch("can_run_commands") == true
 
       # Whether the harness a credential of the provider runs on cannot
       # review (FR-063: Antigravity's, not a rule about Gemini). False for a
@@ -80,6 +101,20 @@ module Leverage
       def cannot_review?(provider)
         harness = harness_for(provider)
         !harness.nil? && !can_review?(harness)
+      end
+
+      # Whether the provider's harness can carry out an approved outward
+      # action; false for a provider no harness accepts (FR-072).
+      def acts?(provider)
+        harness = harness_for(provider)
+        !harness.nil? && can_act?(harness)
+      end
+
+      # Whether the provider's harness can run commands; false for a
+      # provider no harness accepts (FR-072).
+      def runs_commands?(provider)
+        harness = harness_for(provider)
+        !harness.nil? && can_run_commands?(harness)
       end
 
       # Whether the provider has a tool to install: a command-line harness
@@ -130,11 +165,21 @@ module Leverage
         harnesses = Dir.glob(root.join("harnesses", "*.json")).sort.to_h do |path|
           [ File.basename(path, ".json"), Contract.load("harnesses/#{File.basename(path)}") ]
         end
-        harness_of = harnesses.each_with_object({}) do |(name, harness), map|
-          harness.dig("accepts", "logins").each { |provider| map[provider] ||= name }
-        end
         Table.new(registry: registry, entries: entries.freeze, descriptors: descriptors.freeze, harnesses: harnesses.freeze,
-          harness_of: harness_of.freeze)
+          harness_of: harness_of(descriptors, harnesses).freeze)
+      end
+
+      # Each provider that exactly one harness accepts, by login or by a
+      # shared wire family, with that harness's name.
+      def harness_of(descriptors, harnesses)
+        descriptors.each_with_object({}) do |(provider, descriptor), map|
+          families = descriptor.dig("api", "wire_families") || []
+          accepting = harnesses.select do |_, harness|
+            harness.dig("accepts", "logins").include?(provider) ||
+              harness.dig("accepts", "api_token_wire_families").intersect?(families)
+          end
+          map[provider] = accepting.keys.first if accepting.size == 1
+        end
       end
     end
   end

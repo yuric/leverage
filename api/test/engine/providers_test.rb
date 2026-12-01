@@ -80,16 +80,19 @@ class ProvidersTest < ActiveSupport::TestCase
     assert_not P.installs_tool?("made-up-provider")
   end
 
-  test "the real descriptors: logins carry out work on one harness each, tokens on none" do
+  test "the real descriptors: logins carry out work on one harness each, tokens on opencode (FR-071, FR-075)" do
+    tokens = %w[claude_api openai_api gemini_api grok_api]
     assert_equal %w[claude codex gemini grok], P.names.select { |provider| P.login?(provider) }
-    assert_equal %w[claude codex gemini grok], P.working
+    assert_equal (%w[claude codex gemini grok] + tokens).sort, P.working.sort
     assert_equal({ "claude" => "claude_code", "codex" => "codex", "gemini" => "agy", "grok" => "grok" },
-      P.working.to_h { |provider| [ provider, P.harness_for(provider) ] })
-    %w[claude_api openai_api gemini_api grok_api openrouter].each do |token|
+      (P.working - tokens).to_h { |provider| [ provider, P.harness_for(provider) ] })
+    assert_not P.runs_work?("openrouter"), "FR-075: not until the owner decides the aggregator rule"
+    assert_equal "opencode", P.harness_for("openrouter")
+    tokens.each do |token|
       assert_not P.login?(token), token
-      assert_not P.runs_work?(token), token
-      assert_nil P.harness_for(token), token
-      assert_not P.installs_tool?(token), token
+      assert P.runs_work?(token), token
+      assert_equal "opencode", P.harness_for(token), token
+      assert P.installs_tool?(token), token
     end
     %w[claude codex gemini grok].each { |login| assert P.installs_tool?(login), login }
   end
@@ -139,6 +142,133 @@ class ProvidersTest < ActiveSupport::TestCase
     assert_includes P.working, "madeup_api"
     assert_not P.login?("madeup_api")
     assert_not P.cannot_review?("madeup")
+  end
+
+  # ADR 0024 item 5: a token runs on the one harness whose accepted wire
+  # families meet its provider's api.wire_families. A made-up harness
+  # "madeup_tok" proves the path in place of opencode, which the copy loses.
+  def add_token_harness(root, name: "madeup_tok", families: [ "openai_chat" ], can_review: true)
+    FileUtils.rm_f(root.join("harnesses/opencode.json"))
+    root.join("harnesses/#{name}.json").write(JSON.generate("schema_version" => 1, "harness" => name,
+      "display_name" => "Made-up token CLI", "runtime" => "cli_tool",
+      "accepts" => { "logins" => [], "api_token_wire_families" => families },
+      "can_review" => can_review, "can_act" => true, "can_run_commands" => true,
+      "key_hidden_from_commands" => false, "sources" => {}))
+  end
+
+  def speak(root, provider, families)
+    edit_json(root.join("providers/#{provider}.json")) { |descriptor| descriptor["api"] = { "wire_families" => families } }
+  end
+
+  test "the real descriptors: every token provider speaks openai_chat, which opencode accepts" do
+    %w[claude_api openai_api gemini_api grok_api openrouter].each do |token|
+      assert_equal [ "openai_chat" ], P.wire_families(token), token
+      assert_equal "opencode", P.harness_for(token), token
+    end
+    assert P.can_review?("opencode")
+    assert_empty P.wire_families("claude")
+    assert_empty P.wire_families("made-up-provider")
+  end
+
+  test "made-up descriptors: a token runs on the harness that accepts its provider's wire family" do
+    made_up_contract do |root|
+      add_made_up_providers(root, can_review: true)
+      speak(root, "madeup_api", [ "openai_chat" ])
+      add_token_harness(root)
+    end
+
+    assert_equal "madeup_tok", P.harness_for("madeup_api")
+    %w[claude_api openai_api gemini_api grok_api openrouter].each { |token| assert_equal "madeup_tok", P.harness_for(token), token }
+    assert_equal "madeup_cli", P.harness_for("madeup")
+    assert_equal "claude_code", P.harness_for("claude")
+    assert P.installs_tool?("madeup_api")
+    assert_not P.cannot_review?("madeup_api")
+    assert_not P.runs_work?("madeup_api"), "a harness does not switch a token on (FR-071)"
+  end
+
+  test "made-up descriptors: a token of another wire family, or of none, runs on no harness" do
+    made_up_contract do |root|
+      add_made_up_providers(root, can_review: true)
+      speak(root, "madeup_api", [ "anthropic_messages" ])
+      add_token_harness(root)
+    end
+
+    assert_nil P.harness_for("madeup_api")
+    assert_not P.installs_tool?("madeup_api")
+  end
+
+  test "made-up descriptors: a token that two harnesses would accept runs on neither" do
+    made_up_contract do |root|
+      add_made_up_providers(root, can_review: true)
+      speak(root, "madeup_api", [ "openai_chat" ])
+      add_token_harness(root)
+      add_token_harness(root, name: "madeup_other")
+    end
+
+    assert_nil P.harness_for("madeup_api")
+    assert_nil P.harness_for("openrouter")
+    assert_equal "madeup_cli", P.harness_for("madeup")
+  end
+
+  test "made-up descriptors: a token on a harness that cannot review cannot review" do
+    made_up_contract do |root|
+      add_made_up_providers(root, can_review: true)
+      speak(root, "madeup_api", [ "openai_chat" ])
+      add_token_harness(root, can_review: false)
+    end
+
+    assert P.cannot_review?("madeup_api")
+  end
+
+  test "FR-072: the real harnesses can act and run commands; an unknown harness is an error" do
+    %w[agy claude_code codex grok opencode].each do |harness|
+      assert P.can_act?(harness), harness
+      assert P.can_run_commands?(harness), harness
+    end
+    %w[claude codex gemini grok].each do |login|
+      assert P.acts?(login), login
+      assert P.runs_commands?(login), login
+    end
+    # A token answers through opencode, the harness that accepts its wire
+    # family (ADR 0024 items 1 and 5).
+    assert P.acts?("openrouter"), "opencode runs an OpenRouter token"
+    assert P.runs_commands?("openrouter"), "opencode runs an OpenRouter token"
+    assert_not P.runs_commands?("made-up-provider")
+    assert_raises(KeyError) { P.can_act?("made-up-harness") }
+    assert_raises(KeyError) { P.can_run_commands?("made-up-harness") }
+  end
+
+  test "FR-072 made-up descriptors: a token's harness answers what it can do" do
+    made_up_contract do |root|
+      add_made_up_providers(root, can_review: true)
+      speak(root, "madeup_api", [ "openai_chat" ])
+      add_token_harness(root)
+      edit_json(root.join("harnesses/madeup_tok.json")) do |harness|
+        harness.merge!("can_act" => false, "can_run_commands" => false)
+      end
+    end
+
+    assert_not P.can_act?("madeup_tok")
+    assert_not P.can_run_commands?("madeup_tok")
+    assert_not P.acts?("madeup_api")
+    assert_not P.runs_commands?("madeup_api")
+    assert P.acts?("madeup")
+  end
+
+  test "runnable: the providers that carry out work and that one harness accepts" do
+    assert_equal %w[claude claude_api codex gemini gemini_api grok grok_api openai_api], P.runnable.sort
+
+    made_up_contract do |root|
+      add_made_up_providers(root, can_review: true)
+      edit_json(root.join("providers/madeup_api.json")) { |descriptor| descriptor["runs_work"] = true }
+      edit_json(root.join("providers/openrouter.json")) { |descriptor| descriptor["runs_work"] = true }
+      add_token_harness(root)
+    end
+
+    assert_includes P.working, "madeup_api"
+    assert_not_includes P.runnable, "madeup_api", "no harness accepts its wire family"
+    assert_includes P.runnable, "openrouter"
+    assert_includes P.runnable, "madeup"
   end
 
   test "a changed contract root is read afresh, and the default comes back after it" do

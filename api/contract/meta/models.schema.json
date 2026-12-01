@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "models.json",
-  "description": "The model catalog (contract decisions UX-4 to UX-6b): for each login provider, the models its tool accepts, the efforts each model accepts, the oldest tool version that accepts it where a source states one, the model the tool names as its default, and whether the reference runner's driver passes an effort to the tool. Every fact says how it is known. models_catalog_contract_test.rb and scripts/check_model_catalog.py check it against the registry and the repository.",
+  "description": "The model catalog (contract decisions UX-4 to UX-6b, PRD FR-070, ADR 0024). For each login provider: the models its tool accepts, the efforts each model accepts, the oldest tool version that accepts it where a source states one, the model the tool names as its default, and whether the reference runner's driver passes an effort to the tool. For each token provider whose descriptor names a wire family: a dated snapshot of the models its chat endpoint serves, each with its vendor, whether it supports tools, its context window and its price. Every fact says how it is known. models_catalog_contract_test.rb and scripts/check_model_catalog.py check it against the registry, the provider descriptors and the repository; scripts/refresh_models.py, run by the maintainer only, rewrites a token provider's snapshot.",
   "type": "object",
   "additionalProperties": false,
   "required": ["evidence_levels", "providers"],
@@ -14,60 +14,9 @@
       "items": {"enum": ["probe", "probe (full environment)", "help", "documented"]}
     },
     "providers": {
+      "description": "Login entries first, then token entries.",
       "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["provider", "native_effort", "default_model", "models"],
-        "properties": {
-          "provider": {"description": "A registry credential_providers entry of kind login.", "$ref": "#/$defs/name"},
-          "native_effort": {
-            "description": "Whether the reference runner's driver passes an effort to this provider's tool, and the source that shows how the tool takes one (UX-15).",
-            "allOf": [{"$ref": "#/$defs/fact"}],
-            "properties": {"value": {"type": "boolean"}}
-          },
-          "default_model": {
-            "description": "The model the tool names as its default, one of models[].id; null where nothing evidences one. Add credential stores it as a login's model.",
-            "oneOf": [
-              {"allOf": [{"$ref": "#/$defs/fact"}], "properties": {"value": {"type": "string", "minLength": 1}}},
-              {"type": "null"}
-            ]
-          },
-          "models": {
-            "description": "The models, in drop-down order. Empty when no source could be read: the drop-down then offers only the tool's default.",
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["id", "evidence", "source", "checked_on", "min_tool_version", "efforts"],
-              "properties": {
-                "id": {"description": "The exact name the tool accepts.", "type": "string", "minLength": 1, "maxLength": 200},
-                "evidence": {"$ref": "#/$defs/evidence"},
-                "source": {"$ref": "#/$defs/source"},
-                "checked_on": {"$ref": "#/$defs/date"},
-                "min_tool_version": {"description": "The oldest version of the tool that accepts the model, only when the source states one (UX-6b).", "type": ["string", "null"], "minLength": 1},
-                "efforts": {
-                  "description": "null: not known. Otherwise the efforts the vendor's documentation says the model accepts; an empty list means it takes none. Either way the drop-down offers the tool's default first.",
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "additionalProperties": false,
-                      "required": ["values", "evidence", "source", "checked_on"],
-                      "properties": {
-                        "values": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 200}},
-                        "evidence": {"const": "documented"},
-                        "source": {"$ref": "#/$defs/source"},
-                        "checked_on": {"$ref": "#/$defs/date"}
-                      }
-                    },
-                    {"type": "null"}
-                  ]
-                }
-              }
-            }
-          }
-        }
-      }
+      "items": {"oneOf": [{"$ref": "#/$defs/login_entry"}, {"$ref": "#/$defs/token_entry"}]}
     }
   },
   "$defs": {
@@ -83,6 +32,127 @@
         "value": true,
         "evidence": {"$ref": "#/$defs/evidence"},
         "source": {"$ref": "#/$defs/source"},
+        "checked_on": {"$ref": "#/$defs/date"}
+      }
+    },
+    "login_entry": {
+      "description": "A login provider's models, as its tool accepts them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "native_effort", "default_model", "models"],
+      "properties": {
+        "provider": {"description": "A registry credential_providers entry of kind login.", "$ref": "#/$defs/name"},
+        "native_effort": {
+          "description": "Whether the reference runner's driver passes an effort to this provider's tool, and the source that shows how the tool takes one (UX-15).",
+          "allOf": [{"$ref": "#/$defs/fact"}],
+          "properties": {"value": {"type": "boolean"}}
+        },
+        "default_model": {
+          "description": "The model the tool names as its default, one of models[].id; null where nothing evidences one. Add credential stores it as a login's model.",
+          "oneOf": [
+            {"allOf": [{"$ref": "#/$defs/fact"}], "properties": {"value": {"type": "string", "minLength": 1}}},
+            {"type": "null"}
+          ]
+        },
+        "models": {
+          "description": "The models, in drop-down order. Empty when no source could be read: the drop-down then offers only the tool's default.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "evidence", "source", "checked_on", "min_tool_version", "efforts"],
+            "properties": {
+              "id": {"description": "The exact name the tool accepts.", "type": "string", "minLength": 1, "maxLength": 200},
+              "evidence": {"$ref": "#/$defs/evidence"},
+              "source": {"$ref": "#/$defs/source"},
+              "checked_on": {"$ref": "#/$defs/date"},
+              "min_tool_version": {"description": "The oldest version of the tool that accepts the model, only when the source states one (UX-6b).", "type": ["string", "null"], "minLength": 1},
+              "efforts": {
+                "description": "null: not known. Otherwise the efforts the vendor's documentation says the model accepts; an empty list means it takes none. Either way the drop-down offers the tool's default first.",
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["values", "evidence", "source", "checked_on"],
+                    "properties": {
+                      "values": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 200}},
+                      "evidence": {"const": "documented"},
+                      "source": {"$ref": "#/$defs/source"},
+                      "checked_on": {"$ref": "#/$defs/date"}
+                    }
+                  },
+                  {"type": "null"}
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "token_entry": {
+      "description": "A token provider's dated model snapshot (FR-070, ADR 0024 item 14). Only a provider whose descriptor names api.wire_families has one. scripts/refresh_models.py rewrites a snapshot's ids, checked_on and source from the provider's model listing and keeps the hand-entered prices.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "models"],
+      "properties": {
+        "provider": {"description": "A registry credential_providers entry of kind api_token whose descriptor names api.wire_families.", "$ref": "#/$defs/name"},
+        "models": {
+          "description": "The models a token of the provider may run, in drop-down order. A model that cannot be priced from a source is left out, so a run on it is refused (FR-077).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "evidence", "source", "checked_on", "vendor", "supports_tools", "context_window", "price"],
+            "properties": {
+              "id": {"description": "The exact name the provider's chat endpoint accepts.", "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/+-]*$"},
+              "evidence": {"description": "How id, vendor, supports_tools and context_window are known.", "const": "documented"},
+              "source": {"description": "The vendor's model page or model listing.", "$ref": "#/$defs/page"},
+              "checked_on": {"$ref": "#/$defs/date"},
+              "vendor": {"description": "Who makes the model; an aggregator's models have other vendors (FR-075).", "$ref": "#/$defs/name"},
+              "supports_tools": {"description": "Whether the model takes tool definitions. A model that does not is never a seat's model (FR-070).", "type": "boolean"},
+              "context_window": {"description": "The most tokens one request may hold, as the source states it.", "type": "integer", "minimum": 1},
+              "price": {"$ref": "#/$defs/price"}
+            }
+          }
+        }
+      }
+    },
+    "page": {"type": "string", "pattern": "^https://\\S+$"},
+    "decimal": {"description": "US dollars per million tokens, as a decimal string, so that no price is rounded.", "type": "string", "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$"},
+    "optional_decimal": {
+      "description": "Input tokens written to the prompt cache, at the shortest cache lifetime the page prices; null where the page states no price for a write, and a run then counts written tokens at the input price.",
+      "oneOf": [{"$ref": "#/$defs/decimal"}, {"type": "null"}]
+    },
+    "price": {
+      "description": "A model's price from the vendor's pricing page, in US dollars per million tokens (FR-070, FR-077). input is input not read from a cache; output includes reasoning; cache_read is input read from the prompt cache.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input", "output", "cache_read", "cache_write", "long_prompt", "evidence", "source", "checked_on"],
+      "properties": {
+        "input": {"$ref": "#/$defs/decimal"},
+        "output": {"$ref": "#/$defs/decimal"},
+        "cache_read": {"$ref": "#/$defs/decimal"},
+        "cache_write": {"$ref": "#/$defs/optional_decimal"},
+        "long_prompt": {
+          "description": "The prices of a request whose prompt (input, cache reads and cache writes) has at least from_prompt_tokens tokens; they apply to the whole request. null where the page names no such tier.",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["from_prompt_tokens", "input", "output", "cache_read", "cache_write"],
+              "properties": {
+                "from_prompt_tokens": {"type": "integer", "minimum": 1},
+                "input": {"$ref": "#/$defs/decimal"},
+                "output": {"$ref": "#/$defs/decimal"},
+                "cache_read": {"$ref": "#/$defs/decimal"},
+                "cache_write": {"$ref": "#/$defs/optional_decimal"}
+              }
+            },
+            {"type": "null"}
+          ]
+        },
+        "evidence": {"const": "documented"},
+        "source": {"description": "The vendor's pricing page.", "$ref": "#/$defs/page"},
         "checked_on": {"$ref": "#/$defs/date"}
       }
     }

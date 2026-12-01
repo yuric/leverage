@@ -86,7 +86,7 @@ module Leverage
     # ends in error again while the orchestrator is online (SM-39, L400;
     # PendingTransitions). Returns the InboxItem, or nil when none opened.
     def open_item(ctx, hold, task:, facts: {}, cause_id: nil, actor_kind: "app", actor_id: nil, round: task.round, **as)
-      needs_you = needs_you_item(hold.reason)
+      needs_you = needs_you_item(hold.reason, credential_kind: credential_kind(hold))
       return nil if needs_you.nil? || InboxItem.where(hold_id: hold.id, state: "open").exists?
 
       inbox = InboxItem.create!(workspace_id: task.workspace_id, kind: needs_you.fetch("item"), about_kind: "task",
@@ -218,13 +218,27 @@ module Leverage
         .select { |entry| entry.fetch("lease_clock") == PAUSES }.map { |entry| entry.fetch("reason") }.freeze
     end
 
-    # The needs_you.json item a hold reason opens, or nil.
-    def needs_you_item(reason)
+    # The needs_you.json item a hold reason opens, or nil. An item may name
+    # the credential_kind it opens for: a credential_signed_out hold that
+    # names an API token opens token_stopped, one that names a login the
+    # registry's account_signed_out (FR-065, ADR 0024 item 13).
+    def needs_you_item(reason, credential_kind: nil)
       entry = Contract.registry.fetch("hold_reasons").find { |candidate| candidate.fetch("reason") == reason }
       raise ArgumentError, "unknown hold reason #{reason.inspect}" unless entry
 
       kind = entry.fetch("needs_you_item")
-      kind && Contract.needs_you.fetch("items").find { |item| item.fetch("item") == kind }
+      return nil unless kind
+
+      items = Contract.needs_you.fetch("items")
+      by_kind = credential_kind && items.find do |item|
+        item.fetch("hold_reason") == reason && item["credential_kind"] == credential_kind
+      end
+      by_kind || items.find { |item| item.fetch("item") == kind }
+    end
+
+    # The kind of the credential a hold names, or nil.
+    def credential_kind(hold)
+      hold.credential_id && Credential.where(workspace_id: hold.workspace_id, id: hold.credential_id).pick(:kind)
     end
 
     # The rows whose lease clock a hold on the task stops: the task (the

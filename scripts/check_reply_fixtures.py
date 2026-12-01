@@ -4,7 +4,9 @@ Run: python3 -I scripts/check_reply_fixtures.py [<replies folder>]
      (default: mac/Tests/StandIns/replies)
 
 Run and status replies use the milestone 3 metadata, a marker in the outputs,
-and a process exit status. Usage replies (RD-8) are made-up process outputs,
+and a process exit status. A token's run replies are under the harness that
+runs it, <harness>/<token provider>/run-*.json, where the harness is one a
+provider descriptor's http_outcomes names and the reply's tool (ADR 0024). Usage replies (RD-8) are made-up process outputs,
 settings, by-method Codex messages or HTTP replies with an expected reading.
 HTTP response headers are limited to the ones the reader takes (RD-6).
 
@@ -28,24 +30,28 @@ CONTRACT = os.path.join(os.path.dirname(HERE), "api", "contract")
 
 
 def contract_providers():
-    """The registry's login providers, and each token provider's allowed
-    response headers from its provider descriptor (api/contract/providers/)."""
+    """The registry's login providers, each token provider's allowed
+    response headers from its provider descriptor (api/contract/providers/),
+    and the harness folders the descriptors' http_outcomes name (ADR 0024)."""
     with open(os.path.join(CONTRACT, "registry.json"), encoding="utf-8") as handle:
         registry = json.load(handle)["credential_providers"]
-    logins, headers = set(), {}
+    logins, headers, harnesses = set(), {}, set()
     for entry in registry:
         if entry["kind"] == "login":
             logins.add(entry["provider"])
             continue
         path = os.path.join(CONTRACT, "providers", entry["provider"] + ".json")
         with open(path, encoding="utf-8") as handle:
-            headers[entry["provider"]] = set(json.load(handle)["api"]["response_headers"])
-    return logins, headers
+            api = json.load(handle)["api"]
+        headers[entry["provider"]] = set(api["response_headers"])
+        harnesses.update(rule["reply"].split("/")[0] for rule in api.get("http_outcomes", []))
+    return logins, headers, harnesses
 
 
 # RD-6. These are response headers, distinct from the authentication and
-# version headers sent in a request.
-LOGIN_PROVIDERS, RESPONSE_HEADERS = contract_providers()
+# version headers sent in a request. A token's run replies live under the
+# harness that runs it: <harness>/<token provider>/run-*.json.
+LOGIN_PROVIDERS, RESPONSE_HEADERS, HARNESS_FOLDERS = contract_providers()
 PROVIDERS = LOGIN_PROVIDERS | RESPONSE_HEADERS.keys()
 USAGE_BASES = {"made_from_recorded", "made_from_schema", "made_from_documentation", "made_from_prd"}
 SESSION_METHODS = {"initialize", "account/read", "account/usage/read", "account/rateLimits/read"}
@@ -328,8 +334,9 @@ def usage_payload_problems(reply, provider):
     return ["usage payload has the wrong shape for its provider"]
 
 
-def file_problems(path, provider_folder):
-    """The problems of one file, and its marker (None when it has none)."""
+def file_problems(path, provider_folder, harness=None):
+    """The problems of one file, and its marker (None when it has none).
+    `harness` names the harness folder a token's run reply is under."""
     try:
         with open(path, encoding="utf-8") as handle:
             raw = handle.read()
@@ -363,6 +370,11 @@ def file_problems(path, provider_folder):
         found.add("meta.marker is not of the form LVRG-REPLY-<12 hex digits>")
 
     expect = meta.get("expect")
+    if harness is not None:
+        if kind != "run":
+            found.add("a harness folder holds run replies only")
+        if meta.get("tool") != harness:
+            found.add("a reply under a harness folder names that harness as its tool")
     if usage:
         if not expected_reading(expect):
             found.add("meta.expect must hold a reading with state, figures and resets")
@@ -371,8 +383,9 @@ def file_problems(path, provider_folder):
         if marker and (payload.get("marker", marker) != marker or marker not in json.dumps(payload)):
             found.add("a usage reply must carry its marker outside meta")
     else:
-        if provider_folder not in LOGIN_PROVIDERS:
-            found.add("run and status replies must belong to a login provider")
+        if harness is None and provider_folder not in LOGIN_PROVIDERS:
+            found.add("run and status replies must belong to a login provider, or to a token provider "
+                      "under its harness folder")
         if not isinstance(kind, str) or kind not in KINDS:
             found.add("meta.kind is not a supported reply kind")
         if basis == "made_from_observed" and not meta.get("follows"):
@@ -400,25 +413,39 @@ def problems(root):
     files = []
     if os.path.islink(root) or not os.path.isdir(root):
         return ["reply root must be a folder, not a link"]
-    for provider in sorted(os.listdir(root)):
-        folder = os.path.join(root, provider)
-        if provider not in PROVIDERS:
+    folders = []
+    for entry in sorted(os.listdir(root)):
+        folder = os.path.join(root, entry)
+        if entry in HARNESS_FOLDERS and entry not in PROVIDERS:
+            if os.path.islink(folder) or not os.path.isdir(folder):
+                found.append(f"{entry}: a harness entry must be a folder of token provider folders")
+                continue
+            for provider in sorted(os.listdir(folder)):
+                if provider not in RESPONSE_HEADERS:
+                    found.append(f"{entry}/: a harness folder holds token provider folders only")
+                    continue
+                folders.append((f"{entry}/{provider}", provider, entry))
+            continue
+        if entry not in PROVIDERS:
             found.append("the reply root contains an unrecognized provider entry")
             continue
+        folders.append((entry, entry, None))
+    for label, provider, harness in folders:
+        folder = os.path.join(root, *label.split("/"))
         if os.path.islink(folder) or not os.path.isdir(folder):
-            found.append(f"{provider}: only folders, one per provider, belong here")
+            found.append(f"{label}: only folders, one per provider, belong here")
             continue
         for name in sorted(os.listdir(folder)):
             path = os.path.join(folder, name)
             relative = os.path.relpath(path, root)
             if text_problems(name) or not name.isprintable():
-                found.append(f"{provider}/: a reply filename contains private detail or control characters")
+                found.append(f"{label}/: a reply filename contains private detail or control characters")
                 continue
             if os.path.islink(path) or not name.endswith(".json") or not os.path.isfile(path):
                 found.append(f"{relative}: only .json reply files belong here")
                 continue
             files.append(relative)
-            file_found, marker = file_problems(path, provider)
+            file_found, marker = file_problems(path, provider, harness)
             found.extend(f"{relative}: {problem}" for problem in file_found)
             if marker:
                 markers.setdefault(marker, []).append(relative)

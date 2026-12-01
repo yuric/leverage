@@ -35,10 +35,30 @@ Deliver tasks and Create tasks. A Prompt agent with Create tasks can add
 a task with criteria, and the task log and Activity name the creating
 seat. Credentials lists both kinds of
 credential, with token Add, Refresh, Verify all,
-Rename and Remove. Confirmed local credential cleanup resumes when the
+Rename and Remove. Add token asks for the model the token runs and its
+per-run spend ceiling. A token whose provider runs work shows them on its
+row, where the ceiling can be changed, and is offered by Connect, Change
+and Handoff like a login; the app's call to set the ceiling waits for the
+server's operation. Needs you shows Token stopped working, with Verify
+and Remove. Confirmed local credential cleanup resumes when the
 helper starts. The Handoff tab supports reordering. Codex CLI 0.169.0 is
 the only registered login usage reader. The five API token readers have
-stand-in coverage.
+stand-in coverage. The runner drives opencode 2 for an API token, with
+the prompt on standard input, the key in opencode's environment only,
+spend priced from the model catalog and a per-run spend ceiling, tested
+against a stand-in opencode; no real opencode run has been made. Each
+token provider's descriptor names its OpenAI-compatible chat endpoint and
+the rules that judge its failed requests, and the model catalog holds a
+priced model snapshot for each
+([ADR 0024](docs/adr/0024-tokens-through-opencode.md)). Tokens of the
+Claude API, OpenAI API, Gemini API and Grok API carry out work through
+opencode, which the owner installs (FR-071); OpenRouter's do not until
+the owner decides FR-075. A token's model and per-run spend ceiling are
+set at Add credential, and the ceiling is changed with
+`set_spend_ceiling`. Stand-in end-to-end cases show a token that stops
+working held until Verify, a spend limit handed off, a run stopped at its
+ceiling and held with `budget`, a run held with `budget` at its task's cap, a model with no price never started, and
+a Claude login handing off to a Claude API token.
 
 Add task and Edit contract use the task's title and details. Upgrading
 folds existing task goals into their details. Add task can fill the work
@@ -162,8 +182,15 @@ research, and the following code and checks.
   task from the form to Done and two builders giving a task back),
   `e2e_questions_approvals.sh` (eight stand-in cases, with MCP),
   `e2e_credentials.sh` (three stand-in cases with replay and secret scans),
+  `e2e_tokens.sh` (six stand-in cases of API tokens that carry out work,
+  with replay, recovery times and secret scans),
   `capture_reader_reply.py` (a maintainer-only developer check),
+  `refresh_models.py` (the maintainer rewrites a token provider's model
+  snapshot from its listing; it refuses under CI),
   `restore_drill.sh` (a backup restored into an emptied cluster),
+  `made_up_provider_check.py` (adds a made-up token provider to a copy of the
+  contract by the provider guide's data steps alone, regenerates, builds the
+  runner and runs the conformance suites and a stand-in run of it; FR-076),
   `speed_run.sh`, `secret_scan.py`, `make_env.py` (makes `.env` with
   values of its own), `check_home_paths.py`, `generate_swift_contract.py`,
   `app_compose.py`, `changelog.py` (checks, renders and releases the
@@ -174,8 +201,9 @@ research, and the following code and checks.
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
   migrations-from-zero check, the import check, the home folder check, the
   reply-file check, the capture self-test, app bundle, on Linux the end-to-end runs (`e2e_core_loop.sh`,
-  `e2e_handoff.sh`, `e2e_rule_checks.sh`, `e2e_questions_approvals.sh`, `e2e_credentials.sh`)
-  and the restore drill, and the
+  `e2e_handoff.sh`, `e2e_rule_checks.sh`, `e2e_questions_approvals.sh`, `e2e_credentials.sh`,
+  `e2e_tokens.sh`)
+  and the restore drill, on Linux the made-up provider check, and the
   eval suite's checks (`check_evals.py` and the self-tests of the eval
   scripts), the marketing page and deployment tests, and the subscription
   preview's mock model tests, on every pull request;
@@ -322,6 +350,8 @@ python3 -I scripts/generate_swift_contract.py --check  # Swift copy of the contr
 python3 -I scripts/test_generate_swift_contract.py   # self-test of the generator
 python3 -I scripts/check_model_catalog.py            # model catalog and its use agree
 python3 -I scripts/test_check_model_catalog.py       # self-test of the catalog check
+python3 -I scripts/test_made_up_provider_check.py    # the data-only claim, quick (copy, add a provider, regenerate, check)
+python3 -I scripts/test_refresh_models.py            # self-test of the maintainer's snapshot refresh
 python3 -I scripts/test_app_compose.py               # self-test of the bundle's compose file
 python3 -I scripts/test_secret_scan.py               # self-test of the secret scan
 python3 -I scripts/test_make_env.py                  # the .env generator, and the example's empty secrets
@@ -462,7 +492,9 @@ scripts/e2e_handoff.sh                               # six interrupted runs and 
 scripts/e2e_rule_checks.sh                           # nine runs, one compose project each
 scripts/e2e_questions_approvals.sh                   # eight runs with stand-ins, including MCP
 scripts/e2e_credentials.sh                          # three stand-in Credentials cases
+scripts/e2e_tokens.sh                                # six stand-in cases of tokens that carry out work
 scripts/restore_drill.sh                             # back up, empty the cluster, restore, replay
+python3 -I scripts/made_up_provider_check.py         # a made-up provider by data alone: build the runner lane, run its suites
 scripts/speed_run.sh                                 # 50 seats for 120 s; prints the speed table
 scripts/build_app.sh && scripts/smoke_app.sh         # build dist/Leverage.app, open it, check its server
 ```

@@ -98,6 +98,8 @@ final class Counter: @unchecked Sendable {
 final class ScriptedDriver: ToolDriver, @unchecked Sendable {
     enum Step: Sendable {
         case answer(String, tokens: Int)
+        /// An answer of a run on an API token, with its priced spend.
+        case answerSpending(String, tokens: Int, spend: Decimal)
         case fail(ToolFailure)
         /// A failed run whose outputs a detector reads.
         case failRun(ToolFailure, ToolRunRecord)
@@ -139,6 +141,16 @@ final class ScriptedDriver: ToolDriver, @unchecked Sendable {
         }
     }
 
+    /// What a failed run other than a ceiling stop paid for, as a token
+    /// run's driver meters it; nothing by default, as a login's.
+    private var paidOnFailure = RunSpent.none
+    func payOnFailure(_ spent: RunSpent) { lock.withLock { paidOnFailure = spent } }
+
+    func spent(by run: ToolRun) -> RunSpent {
+        if case .failed(let failure, _) = run, !failure.isSpendCeiling { return lock.withLock { paidOnFailure } }
+        return run.reported
+    }
+
     var runs: [Run] { lock.withLock { recorded } }
     var cancelledRuns: Int { lock.withLock { cancelled } }
 
@@ -151,6 +163,8 @@ final class ScriptedDriver: ToolDriver, @unchecked Sendable {
         switch await respond(request) {
         case .answer(let text, let tokens):
             return .answered(ToolAnswer(text: text, usage: RunUsage(outputTokens: tokens)))
+        case .answerSpending(let text, let tokens, let spend):
+            return .answered(ToolAnswer(text: text, usage: RunUsage(outputTokens: tokens), spend: spend))
         case .fail(let failure):
             return .failed(failure, nil)
         case .failRun(let failure, let record):

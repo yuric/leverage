@@ -15,6 +15,13 @@ module Leverage
       # seats' default (milestone 3 plan HE-5); the model is the one the
       # request carries (the provider's default the app fills in).
       #
+      # A token (FR-077, FR-082, ADR 0024 items 7 and 17) takes no effort; it
+      # may carry a model its provider's catalog snapshot lists with a price
+      # and tool support, and a per-run spend ceiling, a decimal more than
+      # zero. A token without both is added but is no candidate until it has
+      # them, so an app that sends neither still adds one. A login takes no
+      # ceiling.
+      #
       # A provider must match the kind, and only tokens carry the fixed
       # mask. A second login of a provider that allows a single login
       # (Providers.single_login?: Gemini and Grok) and a used credential id
@@ -24,7 +31,7 @@ module Leverage
       # are checked within the provider and kind, including adds still running.
       #
       # Params: "credential_id", "kind", "provider", "name", "masked_label",
-      # "model", "effort", "strength_rank".
+      # "model", "effort", "strength_rank", "run_spend_ceiling".
       class AddCredential < Entry
         SINGLE_LOGIN_INDEX = "index_credentials_one_single_login_per_workspace".freeze
 
@@ -33,6 +40,7 @@ module Leverage
           @id, @kind, @provider, @name = params.values_at("credential_id", "kind", "provider", "name")
           raise Invalid, "The provider does not offer this credential kind" unless provider_matches_kind?
 
+          @ceiling = SpendCeiling.parse(params["run_spend_ceiling"])
           validate_model(*params.values_at("model", "effort").map(&:to_s))
 
           expected_label = @kind == "api_token" ? "••••••••" : nil
@@ -67,7 +75,7 @@ module Leverage
           Credential.create!(id: @id, workspace_id: ctx.workspace.id, kind: @kind, provider: @provider,
             name: @name, masked_label: params["masked_label"], model: params["model"], effort: params["effort"],
             strength_rank: params["strength_rank"] || 1, position: next_position(ctx), state: "signed_out",
-            last_verified_at: nil, single_login: Providers.single_login?(@provider))
+            last_verified_at: nil, single_login: Providers.single_login?(@provider), run_spend_ceiling: @ceiling)
         rescue ActiveRecord::RecordNotUnique => error
           raise unless error.message.include?(SINGLE_LOGIN_INDEX)
 
@@ -80,17 +88,33 @@ module Leverage
 
         def validate_model(model, effort)
           if @kind == "api_token"
-            raise Invalid, "An API token takes no model or effort" unless model.empty? && effort.empty?
+            raise Invalid, "An API token takes no effort" unless effort.empty?
+            validate_token_model(model)
             return
           end
 
+          raise Invalid, "A login has no run spend ceiling" unless @ceiling.nil?
           raise Invalid, "A login uses the tool's default for effort" unless effort.empty?
 
           problem = ModelCatalog.problem(provider: @provider, model: model, effort: effort, native: true)
           raise Invalid, problem if problem
         end
 
-        def provider_matches_kind? = !@kind.nil? && Providers.kind(@provider) == @kind
+        # FR-070, FR-082: a token's model is one the catalog snapshot of its
+        # provider lists with a price and tool support. A token added with
+        # no model is kept, and is no candidate until it has one.
+        def validate_token_model(model)
+          return if model.empty?
+          return if ModelCatalog.supports_tools?(@provider, model) && ModelCatalog.price(@provider, model)
+
+          choices = ModelCatalog.models(@provider).select do |id|
+            ModelCatalog.supports_tools?(@provider, id) && ModelCatalog.price(@provider, id)
+          end
+          raise Invalid, "#{Providers.display_name(@provider)} has no priced model #{model.inspect} that takes tools. " \
+            "Pick #{choices.empty? ? 'none' : choices.join(', ')}."
+        end
+
+        def provider_matches_kind? =!@kind.nil? && Providers.kind(@provider) == @kind
 
         def existing_login?(ctx)
           Credential.exists?(workspace_id: ctx.workspace.id, kind: "login", provider: @provider)

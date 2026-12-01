@@ -24,11 +24,16 @@ public struct ProviderTables: Sendable {
         providers.first { $0.provider == provider }
     }
 
-    /// The one harness that runs the provider's logins; nil when none
-    /// accepts them, as for every API token today (FR-071), or when more
-    /// than one does. The runner, the helper and the app all ask here.
+    /// The one harness that runs the provider's credentials: for a login,
+    /// the harness that accepts it; for a token, the harness whose accepted
+    /// wire families meet the provider's `api.wireFamilies` (ADR 0024 item 5).
+    /// Nil when none does, or when more than one does, so no run starts on a
+    /// guess. The runner, the helper and the app all ask here.
     public func harness(for provider: Provider) -> HarnessDescriptor? {
-        let accepting = harnesses.filter { $0.acceptedLogins.contains(provider) }
+        let families = Set(descriptor(of: provider)?.api?.wireFamilies?.value ?? [])
+        let accepting = harnesses.filter {
+            $0.acceptedLogins.contains(provider) || !families.isDisjoint(with: $0.acceptedTokenWireFamilies)
+        }
         return accepting.count == 1 ? accepting[0] : nil
     }
 
