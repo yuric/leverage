@@ -136,6 +136,15 @@ The run ends when the build is done or the owner stops it.
 
 ### In flight
 
+- Admin page v1. The owner accepted it on 1 December 2026: the requirements
+  are in [the PRD](PRD.md#admin-page) as FR-087 to FR-103, with the design,
+  screen decisions and what ships first in
+  [docs/admin/PRD.md](admin/PRD.md). Codex builds it in its own pull
+  request from `main`; Claude reviews it and approves before it merges. No
+  code has changed yet. Hosted apps stay a proposal in
+  [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) until a Lambda spike and a
+  second eng review.
+
 - The public marketing beta request and owner alerts are tracked in
   [#102](https://github.com/yuric/leverage/pull/102). The marketing deploy
   verifies the published page and a test request verifies owner delivery.
@@ -244,7 +253,7 @@ the PRD's milestone list. How the build is run locally is in
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
 | 7 | Analytics page | Not in this build | | See question 1 |
-| 8 | Directing agents | Not started | | The owner accepted six features on 2026-12-01 and kept every choice recorded under the PRD's Open decisions. Requirements FR-087 to FR-119 and FR-121; design and build order in [docs/directing/PRD.md](directing/PRD.md) |
+| 8 | Directing agents | Not started | | The owner accepted six features on 2026-12-01 and kept every choice recorded under the PRD's Open decisions. Requirements FR-121 to FR-154; design and build order in [docs/directing/PRD.md](directing/PRD.md) |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
 `Not in this build`.

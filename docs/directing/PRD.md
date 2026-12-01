@@ -2,7 +2,7 @@
 
 This page keeps the reasons, the screen design and the build order for the
 requirements under [Directing agents](../PRD.md#directing-agents) in the main
-PRD. Those requirements, FR-087 to FR-119 and FR-121, are what gets built.
+PRD. Those requirements, FR-121 to FR-154, are what gets built.
 
 Status: not started. On 2026-12-01 the owner accepted six features out of
 eleven proposals. The proposals were drawn from Linear and from Grok Build,
@@ -46,7 +46,7 @@ The tokens, type and components are those of the app today
 ([the design mockup](../design/README.md)). New screens use the same cards,
 chips and tones, and keep to the copy rule in the main PRD.
 
-### Agents: the live floor (FR-087 to FR-090)
+### Agents: the live floor (FR-121 to FR-124)
 
 The first line is a summary, for example "3 working · 1 waiting on you ·
 1 idle · Reported spend today $14.62 · 6 done today". Cards follow in a
@@ -62,7 +62,7 @@ two-column grid.
 
 Each card's menu keeps the roster's Change, Remove and permissions.
 
-### Chat (FR-091 to FR-102, FR-121)
+### Chat (FR-125 to FR-136, FR-154)
 
 The Chat tab sits below Needs you. Messages run oldest first, with the newest
 at the foot, above the message field. A line above the field says "Every
@@ -87,7 +87,7 @@ connected agent can read this chat."
 In a task's Comments the same @ list asks for a reply on that task, and the
 reply arrives as a comment.
 
-### Task page and board: delegate and tags (FR-099, FR-100, FR-108 to FR-111)
+### Task page and board: delegate and tags (FR-133, FR-134, FR-142 to FR-145)
 
 Under the title, one row reads "Owner: You", then "Delegate to: Any agent ▾".
 Under it are the tags, for example:
@@ -101,7 +101,7 @@ Under it are the tags, for example:
 Once an agent claims a task with an open Blocked tag, the card reads "Claude
 is unblocking". Add tag asks for the kind, then a task or a statement.
 
-### Needs you: suggested solutions (FR-103 to FR-107)
+### Needs you: suggested solutions (FR-137 to FR-141)
 
 Each item is a card. From top to bottom it shows:
 
@@ -125,13 +125,13 @@ For an access request about a missing key, the solutions might be:
 For a budget item they might be "Raise the cap to $12", recommended because
 the last two reviews cost $5.40, and "Cancel the task".
 
-### Command menu (FR-112 to FR-114)
+### Command menu (FR-146 to FR-148)
 
 The menu is a sheet over the window with one field. It holds the open Needs
 you items first, then the screens. Typing narrows them to tasks, projects,
 agents, labels, views and actions, grouped by kind, each with its shortcut.
 
-### Task board: list, views and labels (FR-115 to FR-119)
+### Task board: list, views and labels (FR-149 to FR-153)
 
 A Board | List control sits in the toolbar. The list has grouped rows and a
 column header. Views sit in the left pane above Projects, each with its count.
@@ -150,8 +150,8 @@ Labels are small pills with a coloured dot.
 ## Done when
 
 - **Floor.**
-  - A test seeds seats in every FR-087 state and finds each card's state and
-    order as FR-087 and FR-089 say.
+  - A test seeds seats in every FR-121 state and finds each card's state and
+    order as FR-121 and FR-123 say.
   - A committed claim shows on the floor within 5 seconds.
   - Reading "Next build task" writes no event and reserves nothing.
 - **Mentions.**
@@ -230,18 +230,18 @@ Labels are small pills with a coloured dot.
    milestone 8 adds to the contract". It includes the read queries of the
    floor, the search and the views, migrations, and golden traces for
    delegation, a mention, a task request, a Blocked tag resolved and a solution pick.
-2. **Floor and menu, read side.** FR-087 to FR-090 without inline solutions
-   or the Replying in chat state, and FR-112 and FR-114 with navigation and
+2. **Floor and menu, read side.** FR-121 to FR-124 without inline solutions
+   or the Replying in chat state, and FR-146 and FR-148 with navigation and
    the actions that exist today.
-3. **Suggested solutions.** FR-103 to FR-107, with the `solutions` field,
+3. **Suggested solutions.** FR-137 to FR-141, with the `solutions` field,
    the capability call for `propose_solutions`, the job, and the runner and
    MCP server supplying solutions. Inline solutions on the floor follow.
-4. **Tags.** FR-108 to FR-111, and the tag menu actions.
-5. **Chat and delegation.** FR-091 to FR-102 and FR-121, with the runner's mention
+4. **Tags.** FR-142 to FR-145, and the tag menu actions.
+5. **Chat and delegation.** FR-125 to FR-136 and FR-154, with the runner's mention
    reply and task proposal, `mention` in the capability call, the join
    instructions, the floor's Replying in chat state, and the delegate menu
    actions.
-6. **Views and labels.** FR-115 to FR-119, and the label menu action.
+6. **Views and labels.** FR-149 to FR-153, and the label menu action.
 
 After step 1, steps 2, 4 and 6 touch separate files and can run in
 parallel. Steps 3 and 5 both change the reference runner, so step 5 follows

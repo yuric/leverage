@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Admin and hosted apps wireframe v2</title>
+<style>
+  body{font:14px/1.45 -apple-system,system-ui,sans-serif;color:#222;background:#fff;margin:24px;}
+  h1{font-size:18px;margin:0 0 4px} h2{font-size:15px;margin:28px 0 8px;border-bottom:1px dashed #999;padding-bottom:4px}
+  .note{color:#666;font-size:12px}
+  .row{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
+  .box{border:1.5px solid #555;border-radius:10px;padding:12px;background:#fff}
+  .muted{color:#777}
+  .btn{display:inline-block;border:1.5px solid #555;border-radius:6px;padding:1px 9px;margin-right:4px;font-size:12px;white-space:nowrap}
+  .btn.primary{background:#ddd}.btn.danger{border-style:dashed}.btn.off{color:#aaa;border-color:#bbb}
+  table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid #bbb;padding:6px 8px;text-align:left;font-size:13px;vertical-align:middle}
+  th{font-weight:600}
+  .avatar{width:24px;height:24px;border-radius:50%;border:1.5px solid #555;display:inline-block;text-align:center;font-size:11px;line-height:22px}
+  .avatar.big{width:64px;height:64px;line-height:62px;font-size:20px;vertical-align:middle}
+  .field{border:1.5px solid #999;border-radius:6px;padding:3px 8px;min-width:180px;display:inline-block}
+  .label{width:100px;display:inline-block;color:#555}
+  .sub{background:#f4f4f4}
+  .sub td{font-size:12px}
+  .tag{border:1px solid #777;border-radius:4px;padding:0 5px;font-size:11px}
+  .bars{display:flex;gap:3px;align-items:flex-end;height:50px;border-bottom:1px solid #999;margin:6px 0}
+  .bars div{width:14px;background:#bbb}
+  .stat{display:inline-block;border:1.5px solid #999;border-radius:8px;padding:6px 10px;margin:0 6px 6px 0;min-width:90px}
+  .stat b{display:block;font-size:17px}
+  .modal{width:360px;box-shadow:4px 4px 0 #ccc}
+  .warn{border-left:3px solid #555;padding-left:8px;margin-top:8px;font-size:12px}
+  .locked td{color:#999}
+</style></head><body>
+<h1>/admin (only you) and hosted apps: wireframe v2</h1>
+<div class="note">accounts.ageoflever.com/admin, admin role only. Every app belongs to one user and is listed under that user. Sample data only.</div>
+
+<!-- 1. USERS LIST. Row actions: Apps (expands that user's apps inline), Edit (profile), Lock, Delete.
+     Ada's row is expanded to show her apps. A locked user is greyed with a Locked tag and an Unlock button. -->
+<h2>1. /admin: Users</h2>
+<div class="box">
+  <b>Users</b> <span class="muted">· 1,284 total · 3 locked</span>
+  <span style="float:right"><span class="field">Search name or email</span> &nbsp; Free live apps per account: <span class="field" style="min-width:28px">1</span> <span class="btn">Save</span></span>
+  <br><br>
+  <table>
+    <tr><th></th><th>Name</th><th>Email</th><th>Role</th><th>Plan</th><th>Apps</th><th>Last sign-in</th><th>Sign-ins</th><th>Actions</th></tr>
+    <tr><td><span class="avatar">SO</span></td><td>Sam Ortiz</td><td>owner@example.com</td><td>Admin ▾</td><td>Pro ▾</td><td>2</td><td>today 09:12</td><td>214</td>
+      <td><span class="btn">Apps ▸</span><span class="btn">Edit</span><span class="btn off">Lock</span><span class="btn off">Delete</span></td></tr>
+    <tr><td><span class="avatar">AL</span></td><td>Ada Lane</td><td>ada@example.com</td><td>User ▾</td><td>No plan ▾</td><td>1</td><td>3 days ago</td><td>7</td>
+      <td><span class="btn primary">Apps ▾</span><span class="btn">Edit</span><span class="btn">Lock</span><span class="btn danger">Delete</span></td></tr>
+    <!-- Expanded sub-table: Ada's apps. Each app name opens the app detail page (section 2). -->
+    <tr class="sub"><td></td><td colspan="8">
+      <table>
+        <tr><th>App</th><th>URL</th><th>Access</th><th>State</th><th>Views (7 days)</th><th>Last visit</th><th>Deployed</th><th></th></tr>
+        <tr><td><u>Pocket to-do</u> <span class="tag">Imaginarium</span></td><td>pocket-todo.apps.ageoflever.com</td><td>Shared</td><td>Asleep</td><td>412</td><td>2 h ago</td><td>Nov 28</td><td><span class="btn">Details</span><span class="btn">Open ↗</span></td></tr>
+      </table>
+    </td></tr>
+    <tr class="locked"><td><span class="avatar">MK</span></td><td>Max Kern</td><td>max@example.com</td><td>User</td><td>No plan</td><td>0</td><td>12 days ago</td><td>3</td>
+      <td><span class="tag">Locked</span> <span class="btn">Apps ▸</span><span class="btn">Edit</span><span class="btn">Unlock</span><span class="btn danger">Delete</span></td></tr>
+  </table>
+  <div class="note">You can't lock or delete yourself (greyed on your row). Plan changes the user's Stripe subscription after a confirm naming the price.</div>
+</div>
+
+<!-- 2. APP DETAIL. Owner is always shown and links back. Analytics kept simple: views, unique visitors, last visit, wakes, errors. -->
+<h2>2. /admin/apps/:id: App detail</h2>
+<div class="box" style="max-width:900px">
+  <b style="font-size:16px">Pocket to-do</b> <span class="tag">Imaginarium · Pocket to-do v3</span> <span class="tag">Shared</span> <span class="tag">Asleep</span>
+  <span style="float:right"><span class="btn primary">Open app ↗</span><span class="btn">Make private</span><span class="btn danger">Take down</span></span><br>
+  <span class="muted">Owner: <u>Ada Lane</u> (ada@example.com)</span><br><br>
+  <span class="stat"><span class="muted">Views, 7 days</span><b>412</b></span>
+  <span class="stat"><span class="muted">Visitors, 7 days</span><b>38</b></span>
+  <span class="stat"><span class="muted">Views, all time</span><b>1,906</b></span>
+  <span class="stat"><span class="muted">Wake-ups, 7 days</span><b>21</b></span>
+  <span class="stat"><span class="muted">Errors (5xx), 7 days</span><b>0</b></span>
+  <div class="muted" style="font-size:12px">Views per day, last 14 days</div>
+  <div class="bars"><div style="height:10%"></div><div style="height:20%"></div><div style="height:15%"></div><div style="height:30%"></div><div style="height:25%"></div><div style="height:60%"></div><div style="height:45%"></div><div style="height:35%"></div><div style="height:50%"></div><div style="height:70%"></div><div style="height:90%"></div><div style="height:65%"></div><div style="height:55%"></div><div style="height:40%"></div></div>
+  <table style="max-width:620px">
+    <tr><td class="muted">URL</td><td>https://pocket-todo.apps.ageoflever.com</td></tr>
+    <tr><td class="muted">Access</td><td>Shared since Nov 29 (public link)</td></tr>
+    <tr><td class="muted">Deployed</td><td>Nov 28 14:02 · from task "Pocket to-do" in Ada's workspace</td></tr>
+    <tr><td class="muted">Image</td><td>sha256:4f9a…c21 · 182 MB · stack: web + Postgres</td></tr>
+    <tr><td class="muted">Database</td><td>pocket_todo_7f3 · 4 MB</td></tr>
+    <tr><td class="muted">Last visit</td><td>2 h ago</td></tr>
+  </table>
+</div>
+
+<!-- 3. PROFILE. Same fields as v1 plus the user's apps and Lock / Delete. -->
+<h2>3. /admin/users/:id: Profile</h2>
+<div class="box" style="max-width:900px">
+  <span class="avatar big">AL</span> &nbsp; <span class="btn">Upload image</span><span class="btn">Use default</span>
+  <span style="float:right"><span class="btn">Lock account</span><span class="btn danger">Delete user</span></span><br><br>
+  <div class="row">
+    <div>
+      <span class="label">First name</span><span class="field">Ada</span><br><br>
+      <span class="label">Last name</span><span class="field">Lane</span><br><br>
+      <span class="label">Email</span><span class="field">ada@example.com</span> <span class="note">verified</span><br><br>
+      <span class="label">Password</span><span class="field">••••••••</span> <span class="btn">Set new password</span><br><br>
+      <span class="label">Role</span><span class="field">User ▾</span><br><br>
+      <span class="label">Plan</span><span class="field">No plan ▾</span><br><br>
+      <span class="label">Signed in</span>7 times · last 3 days ago<br><br>
+      <span class="btn primary">Save</span><span class="btn">Cancel</span>
+    </div>
+    <div style="flex:1;min-width:320px">
+      <b>Apps</b> <span class="muted">· 1 of 1 free</span>
+      <table><tr><th>App</th><th>Access</th><th>Views (7d)</th><th></th></tr>
+        <tr><td><u>Pocket to-do</u></td><td>Shared</td><td>412</td><td><span class="btn">Details</span></td></tr></table>
+    </div>
+  </div>
+  <div class="warn">Setting a password or email signs this user out everywhere. Every admin change is logged with who made it.</div>
+</div>
+
+<!-- 4. CONFIRMATIONS. Lock: a plain are-you-sure. Delete: type the email, shown in the warning so it can be copied. -->
+<h2>4. Confirmations</h2>
+<div class="row">
+  <div class="box modal"><b>Lock Ada Lane's account?</b><br><br>
+    She is signed out everywhere and can't sign in until you unlock it. Her apps stay online but she can't change them.<br><br>
+    <span class="btn">Cancel</span><span class="btn primary">Lock account</span></div>
+  <div class="box modal"><b>Delete Ada Lane?</b><br><br>
+    This deletes the account <b>ada@example.com</b> <span class="btn">Copy</span>, signs her out everywhere and takes down her 1 app. It can't be undone.<br><br>
+    Type the email to confirm:<br><span class="field" style="min-width:300px">ada@example.com</span><br><br>
+    <span class="btn">Cancel</span><span class="btn primary">Delete user</span>
+    <div class="warn">If Stripe still bills her subscription, it is cancelled first.</div></div>
+</div>
+
+<!-- 5. NOT ADMIN: what each user sees in their own Mac app, for their own app only. -->
+<h2>5. Not admin: what a user sees in their own Mac app (task page)</h2>
+<div class="row">
+  <div class="box" style="width:260px"><b>Waiting for you</b><br><span class="muted">Review passed. Deploy a live app?</span><br><br><span class="btn primary">Approve deploy</span><span class="btn">Waive</span><div class="warn">Uses 1 of your 1 free apps.</div></div>
+  <div class="box" style="width:260px"><b>Live app</b><br>pocket-todo.apps.ageoflever.com<br><span class="btn primary">Open</span><span class="btn">Copy</span><br><br>Share: off · <span class="muted">private to you</span><br><span class="note">Sleeps when unused; ~15 s to wake.</span></div>
+  <div class="box" style="width:260px"><b>No free app left</b><br><span class="muted">Remove Pocket to-do to put this one online, or keep it on your Mac.</span></div>
+</div>
+</body></html>
