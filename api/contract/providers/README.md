@@ -57,7 +57,11 @@ is its own pull request, after the open decision is settled.
 | Swift copies | `mac/Sources/LeverageKit/Generated/Contract.swift` (`Provider.descriptor`, `Harness.descriptor`) and `ModelCatalog.swift` |
 | The stand-ins' copy | `mac/Tests/StandIns/providers.json` |
 | A harness's command line, output reading, and limit and sign-out rules | `mac/Sources/LeverageRunner/Harnesses/<Harness>/<Harness>Translation.swift` (one `HarnessTranslation` each; [the folder](../../../mac/Sources/LeverageRunner/Harnesses/README.md)) |
-| A token's verdict and figures | `mac/Sources/LeverageHelper/Tokens/TokenReaders.swift`, `TokenChecks.swift` |
+| A token's verdict | `mac/Sources/LeverageKit/Providers/TokenValidity.swift`, per reader kind; the helper's `Tokens/TokenChecks.swift` turns it into the check's result |
+| A token's usage figures | `mac/Sources/LeverageHelper/Tokens/TokenReaders.swift` |
+| Every provider request on the Mac and its guards | `mac/Sources/LeverageKit/ProviderHTTP.swift` (FR-079); the runner builds it in `mac/Sources/LeverageRunner/RunnerHTTP.swift` |
+| How a failed provider request is judged | `HTTPReplyRecord` and `HTTPOutcomes` in `mac/Sources/LeverageKit/Detection/` (FR-067); no descriptor holds rules yet |
+| A run's usage | `RunUsage` in `mac/Sources/LeverageRunner/RunUsage.swift`, in each `ToolAnswer` |
 
 `scripts/generate_swift_contract.py` writes the Swift copies and the
 stand-ins' copy from the descriptors. Never edit them by hand.
@@ -75,6 +79,11 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   the harness that accepts it and whether that harness can review or is a
   command-line tool. No other Ruby under `api/lib/` or `api/app/` names a
   provider; `api/test/contract/provider_names_test.rb` fails when one does.
+- LeverageKit's `ProviderHTTP`, from a token provider's `api`: the
+  validity request's address and method, the token header, the fixed
+  request headers and the allowed response headers. `HTTPReplyRecord`
+  keeps only those allowed headers, and `TokenValidity` reads the
+  `reader` kind.
 - The Mac app and the helper, through `ProviderTables` in
   `mac/Sources/LeverageKit/ProviderTables.swift`: which harness runs a
   provider, `runsWork`, `singleLogin`, `canReview` and whether the tool
@@ -95,6 +104,10 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   switches over the generated `Harness` enum with no `default`, so the
   run's harness always has its translation. The helper's
   `Launcher.harnessRuntime(for:)` asks `ProviderTables` the same question.
+  `Interruption` asks the harness's translation about a failed tool run,
+  and `HTTPOutcomes.rules(for:)` about a failed provider request; that
+  lookup answers no rules for every provider until phase 2 adds them to
+  the descriptors.
 
 ## Rules every descriptor follows
 
@@ -141,14 +154,14 @@ reply one of today's reader kinds reads (`anthropic_models`,
    its own.
 5. Run `python3 -I scripts/generate_swift_contract.py` and commit the
    regenerated files.
-6. Nothing on the Mac: the helper's token check and `TokenReaders.read`
-   follow the descriptor's `api` and its reader kind, and the app takes
-   its name from the descriptor.
+6. Nothing on the Mac: `ProviderHTTP`, `TokenValidity` (the token
+   check's verdict) and `TokenReaders.read` follow the descriptor's `api`
+   and its reader kind, and the app takes its name from the descriptor.
 7. `mac/Tests/StandIns/replies/<provider>/usage-*.json`: its validity
    replies. `provider_api.py` serves the endpoint from the stand-ins' copy.
 
 A new reader kind is code: a value in the schema's `reader` list and its
-branch in `TokenReaders` and, if it decides the check, `TokenChecks`.
+branch in `TokenReaders` and, if it decides the check, `TokenValidity`.
 
 ### A new wire family
 
@@ -156,6 +169,29 @@ Not possible yet: no Leverage code sends a model request, so no adapter
 or stand-in exists to add one to. When the open decision is settled, the
 pull request that builds the first adapter adds the value to both
 schemas' wire family lists, its adapter and stand-in, and a recipe here.
+
+The pieces a run on a provider's API will use exist already (migration
+step 10), with nothing calling them for a run yet:
+
+- `ProviderHTTP` (LeverageKit): the executor, with every guard of the
+  token checks. It sends only the validity GET; the bounded POST a loop
+  needs comes with the loop.
+- `RunnerHTTP` (runner): the executor built from the runner's own
+  program, so a bundled runner refuses the loopback override.
+- `HTTPReplyRecord` and `RunEvidence` (LeverageKit `Detection/`): the
+  bounded record of a failed request. It reads `error.code` and
+  `error.type` in the shape `openai_chat` and `anthropic_messages` share;
+  each family's adapter will extract its own fields.
+- `HTTPOutcomes` (LeverageKit `Detection/`): the evaluator. Its rules are
+  the Swift type `HTTPOutcomeRule`; the descriptor fact `api.http_outcomes`,
+  its schema and each family's reply files (one per outcome and one for a
+  bare 403) are still to add, and until then every reply is `failed`.
+- `Interruption` (runner): routes a reply record to `HTTPOutcomes` and
+  treats its rate limit as a failure.
+- `RunUsage` (runner): input, output and cache tokens and a stated cost
+  in each answer; spend is not computed from it yet (FR-077).
+- Not built: the tool version a run with no command-line tool reports
+  (FR-081), a `TODO` in `Interruption.report`.
 
 ### A new command-line harness
 
@@ -233,8 +269,8 @@ python3 scripts/test_check_contract_tables.py
 python3 -I scripts/check_model_catalog.py
 python3 -I scripts/check_reply_fixtures.py
 python3 -I mac/Tests/StandIns/test_provider_tool.py
-(cd mac && LEVERAGE_ONLY=kit swift test --filter "ProviderDescriptorTests|ProviderTablesTests|ProviderCatalogTests")
-(cd mac && LEVERAGE_ONLY=runner swift test --filter "DetectorFixtureTests|DriverTests|RunConfigurationSplitTests|RunnerConfigurationTests")
+(cd mac && LEVERAGE_ONLY=kit swift test --filter "ProviderDescriptorTests|ProviderTablesTests|ProviderCatalogTests|ProviderHTTPTests|HTTPReplyRecordTests|HTTPOutcomesTests|TokenValidityTests")
+(cd mac && LEVERAGE_ONLY=runner swift test --filter "DetectorFixtureTests|DriverTests|RunConfigurationSplitTests|RunnerConfigurationTests|InterruptionTests|RunUsageTests|RunnerHTTPTests")
 ```
 
 Then the whole list under Checks and Build, test, and run in
