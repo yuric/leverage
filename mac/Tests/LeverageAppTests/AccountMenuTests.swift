@@ -118,34 +118,44 @@ struct AccountMenuTests {
 @MainActor
 @Suite("Account menu items")
 struct AccountMenuItemsTests {
-    @Test("the menu lists the email, then Subscription (not yet available), Settings ⌘ , and Sign out")
+    @Test("the menu lists the email and the plan with its price, then Subscription (not yet available), Settings ⌘ , and Sign out")
     func items() {
-        let menu = AccountMenuAnchor().makeMenu(title: ShellFixtures.madeUpEmail)
+        let menu = AccountMenuAnchor().makeMenu(title: ShellFixtures.madeUpEmail, planLine: "Plus, $20 a month")
         #expect(menu.items.map(\.title) == [
-            ShellFixtures.madeUpEmail, ShellCopy.subscription.text, ShellCopy.settings.text, "",
+            ShellFixtures.madeUpEmail, "Plus, $20 a month", ShellCopy.subscription.text, ShellCopy.settings.text, "",
             ShellCopy.signOut.text,
         ])
         #expect(menu.items[0].isSectionHeader)
-        #expect(menu.items[3].isSeparatorItem)
-        #expect(!menu.autoenablesItems)
         #expect(!menu.items[1].isEnabled)
         #expect(menu.items[1].action == nil)
-        #expect(menu.items[2].isEnabled)
-        #expect(menu.items[2].keyEquivalent == ",")
-        #expect(menu.items[2].keyEquivalentModifierMask == .command)
-        #expect(menu.items[4].isEnabled)
-        #expect(menu.items[4].keyEquivalent.isEmpty)
+        #expect(menu.items[4].isSeparatorItem)
+        #expect(!menu.autoenablesItems)
+        #expect(!menu.items[2].isEnabled)
+        #expect(menu.items[2].action == nil)
+        #expect(menu.items[3].isEnabled)
+        #expect(menu.items[3].keyEquivalent == ",")
+        #expect(menu.items[3].keyEquivalentModifierMask == .command)
+        #expect(menu.items[5].isEnabled)
+        #expect(menu.items[5].keyEquivalent.isEmpty)
+    }
+
+    @Test("the plan line follows the subscription while the menu is open")
+    func planLineUpdates() {
+        let anchor = AccountMenuAnchor()
+        let menu = anchor.makeMenu(title: ShellFixtures.madeUpEmail, planLine: "No subscription")
+        anchor.updatePlanLine("Pro, $100 a month")
+        #expect(menu.items[1].title == "Pro, $100 a month")
     }
 
     @Test("choosing Settings or Sign out records that choice")
     func choosing() {
         _ = NSApplication.shared
         let anchor = AccountMenuAnchor()
-        let menu = anchor.makeMenu(title: ShellFixtures.madeUpEmail)
+        let menu = anchor.makeMenu(title: ShellFixtures.madeUpEmail, planLine: "No subscription")
         #expect(anchor.choice == nil)
-        menu.performActionForItem(at: 2)
+        menu.performActionForItem(at: 3)
         #expect(anchor.choice == .settings)
-        menu.performActionForItem(at: 4)
+        menu.performActionForItem(at: 5)
         #expect(anchor.choice == .signOut)
     }
 
@@ -168,5 +178,12 @@ struct AccountMenuItemsTests {
     @Test("the row's VoiceOver label names what the menu holds (FR-003)")
     func voiceOverLabel() {
         #expect(ShellCopy.accountMenu.text == "Subscription, settings and sign out")
+    }
+
+    @Test("VoiceOver reads the email and the row's second line (FR-003)")
+    func voiceOverValue() {
+        #expect(AccountMenu.accessibilityValue(email: ShellFixtures.madeUpEmail, line: "Card declined")
+            == "\(ShellFixtures.madeUpEmail), Card declined")
+        #expect(AccountMenu.accessibilityValue(email: nil, line: "No subscription") == "No subscription")
     }
 }

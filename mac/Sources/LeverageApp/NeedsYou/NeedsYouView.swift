@@ -13,7 +13,12 @@ struct NeedsYouView: View {
             NeedsYouModel(
                 api: context.owner, noteRead: { [feed = context.feed] in feed.noteRead(asOfSeq: $0) },
                 openTask: { [navigator = context.navigator] task, editing in navigator.open(task: task, editing: editing) },
-                openAgents: { [navigator = context.navigator] in navigator.show(.agents) })
+                openAgents: { [navigator = context.navigator] in navigator.show(.agents) },
+                // The Subscription item (FR-018). Its buttons open Stripe's
+                // page and the Subscription page, which the subscription
+                // service and the Subscription page bring; until then the
+                // stand-in service never reports a failed payment.
+                localRows: { [subscription = context.subscription] in subscription.needsYouRows })
         }
         NeedsYouContent(model: model, notificationsAreOff: context.inbox.notificationsAreOff)
             .task {
@@ -116,6 +121,9 @@ struct NeedsYouRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let chip = row.chip {
+                Chip(text: chip, tone: .stop)
+            }
             Text(verbatim: row.heading)
                 .font(.system(size: Tokens.FontSize.body, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)

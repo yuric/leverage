@@ -144,6 +144,8 @@ CHOICE_PHRASES = (
 NAVIGATION_PHRASES = (
     (r"\bopen agents\b", "open_agents"),
     (r"\bopen the task\b", "open_task"),
+    (r"\bupdate payment method\b", "update_payment_method"),
+    (r"\bopen subscription\b", "open_subscription"),
 )
 
 # The "A hold blocks" bullet under Holds: each word it lists, as commands.
