@@ -207,7 +207,7 @@ struct HostedSubscriptionClientTests {
         let rows = [
             row("in_http", "http://invoice.stripe.com/i/1", "https://pay.stripe.com/1"),
             row("in_script", "javascript:alert(1)", "https://pay.stripe.com/1"),
-            row("in_user", "https://someone:secret@invoice.stripe.com/i/1", "https://pay.stripe.com/1"),
+            row("in_user", "https://someone@invoice.stripe.com/i/1", "https://pay.stripe.com/1"),
             row("in_kept", "https://invoice.stripe.com/i/kept", "http://pay.stripe.com/kept"),
         ]
         let client = client(host, answers: [
