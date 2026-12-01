@@ -27,15 +27,10 @@ trap 'rm -rf "$tmp"' EXIT
 input=Leverage-signed-candidate.dmg
 draft() { gh release view "$tag" -R "$repo" --json isDraft,tagName,assets; }
 if ! draft >"$tmp/release.json"; then
-  export LEVERAGE_SIGNING_IDENTITY
-  LEVERAGE_SIGNING_IDENTITY=$(gh variable get LEVERAGE_SIGNING_IDENTITY --env leverage-mac-release -R "$repo")
-  scripts/build_mac_release.sh --local-candidate
-  cp "dist/Leverage-$version-macOS-arm64-unnotarized.dmg" "$tmp/$input"
-  expected=$(shasum -a 256 "$tmp/$input" | cut -d' ' -f1)
   options=()
   if [[ $tag == *-beta.* ]]; then options+=(--prerelease --latest=false); fi
   gh release create "$tag" -R "$repo" --verify-tag --draft ${options[@]+"${options[@]}"} \
-    --title "Leverage $tag" --notes "Apple Silicon installer for Leverage $tag." "$tmp/$input"
+    --title "Leverage $tag" --notes "Apple Silicon installer for Leverage $tag."
   draft >"$tmp/release.json"
 fi
 jq -e --arg tag "$tag" '.isDraft and .tagName == $tag' "$tmp/release.json" >/dev/null || {
@@ -48,6 +43,15 @@ if jq -e '[.assets[].name] | sort == ["Leverage-macOS-arm64.dmg","SHA256SUMS","b
   jq -e --arg digest "sha256:$checksum" '.assets[] | select(.name == "Leverage-macOS-arm64.dmg" and .digest == $digest)' "$tmp/release.json" >/dev/null
   echo "The notarized draft for $tag is staged."
   exit 0
+fi
+if jq -e '.assets | length == 0' "$tmp/release.json" >/dev/null; then
+  export LEVERAGE_SIGNING_IDENTITY
+  LEVERAGE_SIGNING_IDENTITY=$(gh variable get LEVERAGE_SIGNING_IDENTITY --env leverage-mac-release -R "$repo")
+  scripts/build_mac_release.sh --local-candidate
+  cp "dist/Leverage-$version-macOS-arm64-unnotarized.dmg" "$tmp/$input"
+  expected=$(shasum -a 256 "$tmp/$input" | cut -d' ' -f1)
+  gh release upload "$tag" -R "$repo" "$tmp/$input"
+  draft >"$tmp/release.json"
 fi
 digest=$(jq -er --arg input "$input" '.assets[] | select(.name == $input) | .digest' "$tmp/release.json")
 [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] && [[ -z ${expected:-} || $digest == "sha256:$expected" ]] || {
