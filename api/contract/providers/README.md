@@ -245,6 +245,19 @@ reply one of today's reader kinds reads (`anthropic_models`,
 9. `mac/Tests/StandIns/replies/<provider>/usage-*.json`: its validity
    replies. `provider_api.py` serves the endpoint from the stand-ins' copy.
 
+10. `docs/PRD.md`: its name in the Providers cell of the API token row of
+    [Two kinds](../../../docs/PRD.md#two-kinds), and its row in the API
+    token table of [What each account shows](../../../docs/PRD.md#what-each-account-shows)
+    (display name, `GET` and the validity address, what it reports).
+    `scripts/check_contract_tables.py` fails until both agree with the
+    descriptors. A provider that runs through a command-line harness adds
+    nothing else to the PRD.
+
+`scripts/made_up_provider_check.py` takes steps 1 to 7 and 9 and 10 for a
+made-up provider in a copy of the repository, in CI (FR-076): any step
+this recipe needs and does not name fails it. It is the recipe's test, so
+a change to the steps changes it too.
+
 A new reader kind is code: a value in the schema's `reader` list and its
 branch in `TokenReaders` and, if it decides the check, `TokenValidity`.
 
@@ -404,6 +417,7 @@ Run these from the repository root after any addition:
 ```bash
 python3 -I scripts/generate_swift_contract.py --check
 python3 -I scripts/test_generate_swift_contract.py
+python3 -I scripts/test_made_up_provider_check.py
 docker compose run --rm --no-deps --entrypoint "" -v "$PWD/api:/rails" api bin/contract_test
 python3 scripts/check_registry.py
 python3 -I scripts/check_provider_ids.py
