@@ -23,7 +23,7 @@ spotlight takes over when the assistant is left
 ([docs/onboarding/PRD.md](docs/onboarding/PRD.md));
 the first tab is named Task board. The app shows questions,
 access requests, outward actions, projects and spending, Activity,
-Decided for you, content deletion and workspace settings. Connect offers
+Decided for you, content deletion, Export Workspace and workspace settings. Connect offers
 five roles and defaults to General, which builds, reviews, drafts contracts
 and handles orchestrator jobs. A seat that connects on its own gets one
 landing prompt and reads its instructions from `GET /v1/join`, then works
@@ -99,7 +99,8 @@ research, and the following code and checks.
   the [production account service](infra/accounts/README.md).
 - `api/contract/`: the contract every part is built against (the fixed
   lists, event payloads, state and step tables, hooks, jobs, roles, timers,
-  Needs you, the interface schema and the golden traces), described in its
+  Needs you, the provider and harness descriptors, the interface schema and
+  the golden traces), described in its
   [README](api/contract/README.md); `api/db/`: the migrations and
   `structure.sql` for every table of the Data model;
 - `mac/`: a Swift package with the library LeverageKit (with one limit
@@ -128,9 +129,10 @@ research, and the following code and checks.
   secrets are empty: `scripts/make_env.py` makes `.env` from it;
 - `scripts/`: besides the checks below, `build_app.sh` (builds
   `dist/Leverage.app`), `build_mac_release.sh` (packages the Apple Silicon
-  installer and checks its access settings), `verify_public_mac_download.sh`
-  (compares the public download with the rehearsed disk image), `smoke_app.sh`,
-  `e2e_core_loop.sh` (the whole loop
+  installer and checks its access settings), `deploy_mac_beta.py` (runs
+  signing, CAIO verification and live beta promotion),
+  `verify_public_mac_download.sh` (compares the public download with
+  the rehearsed disk image), `smoke_app.sh`, `e2e_core_loop.sh` (the whole loop
   with stand-in tools, including the Prompt connection, model report, task
   creation and Deliver cases), `e2e_handoff.sh`
   (six runs interrupted by a limit or a sign-out and one restart case,
@@ -207,11 +209,10 @@ owner has read it.
 
 ## Working rules
 
-- **Adding a provider or harness?** Follow the guide at
-  `api/contract/providers/README.md` once it exists (PRD FR-084). Until
-  the first implementation pull request creates it, the architecture is
-  [ADR 0022](docs/adr/0022-providers-and-harnesses.md) and its
-  [proposal](docs/research/multi-provider-architecture/option-descriptor-registry-two-ports.md).
+- **Adding a provider or harness?** Start at the guide
+  [Adding a provider or a harness](api/contract/providers/README.md)
+  (PRD FR-084): it names every file to change and every check to run. The
+  architecture is [ADR 0022](docs/adr/0022-providers-and-harnesses.md).
 - **Follow the engineering practices.** They are in
   [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#engineering-practices):
   test-driven development first.

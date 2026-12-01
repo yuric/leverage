@@ -1,0 +1,85 @@
+{
+  "generated": "By scripts/generate_swift_contract.py from api/contract/providers/ and api/contract/harnesses/. Do not edit: change the contract and run the script.",
+  "providers": {
+    "claude": {
+      "kind": "login"
+    },
+    "codex": {
+      "kind": "login"
+    },
+    "gemini": {
+      "kind": "login"
+    },
+    "grok": {
+      "kind": "login"
+    },
+    "claude_api": {
+      "kind": "api_token",
+      "endpoint": "/v1/models",
+      "auth_header": "authorization",
+      "auth_scheme": "Bearer",
+      "request_headers": {
+        "anthropic-version": "2026-10-21"
+      },
+      "response_headers": [
+        "anthropic-ratelimit-requests-remaining"
+      ]
+    },
+    "openai_api": {
+      "kind": "api_token",
+      "endpoint": "/v1/models",
+      "auth_header": "authorization",
+      "auth_scheme": "Bearer",
+      "request_headers": {},
+      "response_headers": [
+        "x-ratelimit-remaining-requests"
+      ]
+    },
+    "gemini_api": {
+      "kind": "api_token",
+      "endpoint": "/v1beta/models",
+      "auth_header": "x-goog-api-key",
+      "auth_scheme": null,
+      "request_headers": {},
+      "response_headers": []
+    },
+    "grok_api": {
+      "kind": "api_token",
+      "endpoint": "/v1/api-key",
+      "auth_header": "authorization",
+      "auth_scheme": "Bearer",
+      "request_headers": {},
+      "response_headers": []
+    },
+    "openrouter": {
+      "kind": "api_token",
+      "endpoint": "/api/v1/key",
+      "auth_header": "authorization",
+      "auth_scheme": "Bearer",
+      "request_headers": {},
+      "response_headers": []
+    }
+  },
+  "tools": {
+    "agy": {
+      "harness": "agy",
+      "provider": "gemini",
+      "account_variable": null
+    },
+    "claude": {
+      "harness": "claude_code",
+      "provider": "claude",
+      "account_variable": "CLAUDE_CONFIG_DIR"
+    },
+    "codex": {
+      "harness": "codex",
+      "provider": "codex",
+      "account_variable": "CODEX_HOME"
+    },
+    "grok": {
+      "harness": "grok",
+      "provider": "grok",
+      "account_variable": null
+    }
+  }
+}

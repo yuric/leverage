@@ -17,6 +17,8 @@ is no team, no company support desk, and no on-call rotation.
 - **No support is owed.** Leverage is provided under the
   [MIT License](LICENSE), "as is", without warranty. Help is given when time
   allows, not as an obligation.
+- **Subscribers get the support of their plan.** Everyone else, as the MIT
+  License says, is owed none.
 - **Security reports are the exception.** They have response targets, set out
   in [SECURITY.md](SECURITY.md).
 - **Clear and small gets handled first.** A report that can be reproduced, or

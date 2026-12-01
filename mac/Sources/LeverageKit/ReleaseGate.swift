@@ -11,6 +11,7 @@ public enum ReleaseDecision: Equatable, Sendable {
 @MainActor
 public final class ReleaseGate {
     public static let manifestURL = URL(string: "https://ageoflever.com/.well-known/leverage-releases.json")!
+    public nonisolated static let downloadURL = URL(string: "https://ageoflever.com/download/mac")!
     public static let helpURL = URL(string: "https://ageoflever.com/help.html")!
     private static let lifetime: TimeInterval = 7 * 24 * 3600
 
@@ -23,11 +24,10 @@ public final class ReleaseGate {
             let status: Status
             let tag: String?
 
-            var downloadURL: URL? {
-                guard let tag, tag.utf8.count <= 80,
-                      tag.range(of: #"\Av[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?\z"#,
-                                options: .regularExpression) != nil else { return nil }
-                return URL(string: "https://github.com/yuric/leverage/releases/download/\(tag)/Leverage-macOS-arm64.dmg")
+            var hasReleaseTag: Bool {
+                guard let tag, tag.utf8.count <= 80 else { return false }
+                return tag.range(of: #"\Av[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?\z"#,
+                                 options: .regularExpression) != nil
             }
         }
         let format: Int
@@ -41,8 +41,8 @@ public final class ReleaseGate {
                   Set(builds.map(\.id)).count == builds.count, Set(builds.map(\.sequence)).count == builds.count,
                   Set(builds.compactMap(\.tag)).count == builds.compactMap(\.tag).count,
                   builds.allSatisfy({ UUID(uuidString: $0.id)?.uuidString.lowercased() == $0.id &&
-                      $0.sequence > 0 && !$0.version.isEmpty && ($0.tag == nil || $0.downloadURL != nil) &&
-                      ($0.status != .approved || $0.downloadURL != nil) }) else { throw Failure.invalid }
+                      $0.sequence > 0 && !$0.version.isEmpty && ($0.tag == nil || $0.hasReleaseTag) &&
+                      ($0.status != .approved || $0.hasReleaseTag) }) else { throw Failure.invalid }
             if let latest_approved {
                 guard builds.contains(where: { $0.id == latest_approved && $0.status == .approved &&
                     $0.sequence >= minimum_safe_sequence }) else { throw Failure.invalid }
@@ -52,7 +52,7 @@ public final class ReleaseGate {
         func decision(for id: String) -> ReleaseDecision {
             guard let build = builds.first(where: { $0.id == id }) else { return .unavailable }
             guard build.status != .withdrawn, build.sequence >= minimum_safe_sequence else {
-                return .updateRequired(replacement: builds.first(where: { $0.id == latest_approved })?.downloadURL)
+                return .updateRequired(replacement: latest_approved == nil ? nil : ReleaseGate.downloadURL)
             }
             return .allowed
         }

@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "harnesses/<id>.json",
+  "description": "A harness descriptor (ADR 0022, PRD FR-059): what carries out the work on a credential. Its runtime is cli_tool, a provider's own command-line tool that the runner starts, or leverage_loop, a loop Leverage runs over a provider's API (not built). It names the logins and the token wire families it accepts, what work it can do, and for cli_tool the tool: its program, version arguments, account folder variable, sign-in status check, sign-in command, installer and extra environment. Each fact cites its source under sources. providers_contract_test.rb checks the files against the registry and the provider files; scripts/generate_swift_contract.py refuses an unknown schema_version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "harness", "display_name", "runtime", "accepts", "can_review", "can_act", "can_run_commands", "sources"],
+  "properties": {
+    "schema_version": {"description": "The version of this schema the file follows.", "const": 1},
+    "harness": {"description": "The harness's name; the file is named after it.", "$ref": "#/$defs/name"},
+    "display_name": {"description": "The harness as its vendor names it.", "type": "string", "minLength": 1, "maxLength": 100},
+    "runtime": {"enum": ["cli_tool", "leverage_loop"]},
+    "accepts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["logins", "api_token_wire_families"],
+      "properties": {
+        "logins": {"description": "Registry login providers whose credential this harness runs.", "type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+        "api_token_wire_families": {"description": "The wire families of token providers this harness runs. Empty while no token carries out work.", "type": "array", "uniqueItems": true, "items": {"enum": ["anthropic_messages", "gemini_generate", "openai_chat", "openai_responses"]}}
+      }
+    },
+    "can_review": {"description": "Whether its read-only mode answers a review (FR-063). A harness that cannot is offered no review.", "type": "boolean"},
+    "can_act": {"description": "Whether it can carry out an approved outward action (FR-072).", "type": "boolean"},
+    "can_run_commands": {"description": "Whether it can run commands, as a build that runs checks needs (FR-072).", "type": "boolean"},
+    "tool": {
+      "description": "A cli_tool harness's tool. Absent for leverage_loop.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version_arguments", "account_folder_variable", "status", "sign_in", "installer", "environment"],
+      "properties": {
+        "name": {"description": "The tool's program.", "type": "string", "pattern": "^[a-z][a-z0-9_-]*$"},
+        "version_arguments": {"$ref": "#/$defs/arguments"},
+        "account_folder_variable": {"description": "The variable that selects an account's settings folder; null for a tool with one sign-in for the Mac.", "oneOf": [{"$ref": "#/$defs/variable"}, {"type": "null"}]},
+        "status": {
+          "description": "How the helper tells whether an account is signed in.",
+          "oneOf": [
+            {"type": "object", "additionalProperties": false, "required": ["arguments", "reading", "field"],
+             "properties": {"arguments": {"$ref": "#/$defs/arguments"}, "reading": {"const": "json_field"}, "field": {"type": "string", "minLength": 1}}},
+            {"type": "object", "additionalProperties": false, "required": ["arguments", "reading", "text"],
+             "properties": {"arguments": {"$ref": "#/$defs/arguments"}, "reading": {"const": "signed_out_text"}, "text": {"type": "string", "minLength": 1}}},
+            {"type": "object", "additionalProperties": false, "required": ["arguments", "reading"],
+             "properties": {"arguments": {"type": "null"}, "reading": {"const": "test_prompt"}}}
+          ]
+        },
+        "sign_in": {
+          "description": "The tool's own sign-in command; arguments null where it has none.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["arguments", "opens_browser_itself", "reads_from_terminal"],
+          "properties": {
+            "arguments": {"oneOf": [{"$ref": "#/$defs/arguments"}, {"type": "null"}]},
+            "opens_browser_itself": {"$ref": "#/$defs/knowledge"},
+            "reads_from_terminal": {"$ref": "#/$defs/knowledge"}
+          }
+        },
+        "installer": {
+          "description": "Where the tool is installed from with no terminal; null where no documented source needs none.",
+          "oneOf": [
+            {"type": "object", "additionalProperties": false, "required": ["kind", "shell", "url", "allowed_hosts"],
+             "properties": {"kind": {"const": "script"}, "shell": {"type": "string", "pattern": "^/[A-Za-z0-9/_-]+$"}, "url": {"$ref": "#/$defs/https"}, "allowed_hosts": {"$ref": "#/$defs/hosts"}}},
+            {"type": "object", "additionalProperties": false, "required": ["kind", "program", "url", "allowed_hosts"],
+             "properties": {"kind": {"const": "archive"}, "program": {"type": "string", "minLength": 1}, "url": {"$ref": "#/$defs/https"}, "allowed_hosts": {"$ref": "#/$defs/hosts"}}},
+            {"type": "null"}
+          ]
+        },
+        "environment": {"description": "The variables the tool gets besides the base environment and its account folder variable, each without a secret.", "type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/variable"}}
+      }
+    },
+    "sources": {
+      "description": "One entry per fact: each top-level fact, and each key of accepts and tool, by its dotted path (tool.status). The contract test requires exactly the facts the file states.",
+      "type": "object",
+      "propertyNames": {"pattern": "^[a-z_]+(\\.[a-z_]+)?$"},
+      "additionalProperties": {"$ref": "#/$defs/source"}
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"},
+    "arguments": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "variable": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
+    "knowledge": {"enum": ["yes", "no", "unknown"]},
+    "https": {"type": "string", "pattern": "^https://[a-z0-9.-]+(/\\S*)?$"},
+    "hosts": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9.-]+$"}},
+    "evidence": {
+      "description": "How a fact is known: the kit's Evidence levels (ProviderCatalog.swift). The model catalog admits only the first four.",
+      "enum": ["probe", "probe (full environment)", "help", "documented", "unverified", "schema", "PRD"]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "evidence"],
+      "properties": {
+        "source": {
+          "description": "Where the fact is stated today: a repository path with optional line numbers, a document section, or a vendor page (https://).",
+          "type": "string",
+          "pattern": "^(https://\\S+|[A-Za-z0-9_][A-Za-z0-9_./-]*(:[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*)?(#[a-z0-9-]+)?)$"
+        },
+        "evidence": {"$ref": "#/$defs/evidence"},
+        "note": {"description": "Why the fact has this value, where the source alone does not say.", "type": "string", "minLength": 1}
+      }
+    }
+  }
+}
