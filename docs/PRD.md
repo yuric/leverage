@@ -1085,6 +1085,15 @@ describe the hosted account, offline access and recovery.
 | FR-052 | On an existing local workspace, the owner uses their earlier local password with a verified Leverage account to link it once. Keep the workspace data and record the link in the log with identifiers only. Persist escalating waits for wrong local passwords per presenting hosted account and use a shared wait for additional accounts when the workspace’s retry pool is full. Tell the presenting account when it can try again. Development password sign-in remains available in development builds. |
 | FR-053 | Preserve offline access for up to seven days after verified online validation for the bound account. The Mac and device API budget that time independently and enforce the original wall expiry. A valid lease survives clock rollback, sleep and restart, including a Docker VM reboot, and upgrades from an earlier session use the remaining wall expiry capped at seven days. A forward clock step can spend the allowance early. Expiry persists after a clock correction. A fresh verified grant for the bound account restores access, and the owner can sign in online without signing out first. |
 | FR-054 | Active native sessions renew within a fixed maximum age. Device sign-out ends the named session even when the clocks disagree. |
+| FR-085 | While the owner's session is valid, Export Workspace in the File menu saves a portable, readable copy of the workspace into a new folder the owner chooses on the Mac: a versioned JSON file and a Markdown rendering of it. It holds each project's name, goal and brief, and each task's title, details, work reference, state, criteria with evidence, outward actions, questions and answers, comments, review rounds with their handoff notes and verdicts, and its log as time, event and actor. It holds no Keychain item, session, token, token hash, credential, helper record or event payload, and no content the owner deleted. Before saving, the app says the export is private and how to store it safely. Only the owner's Mac account can open the folder and its files, which read without Leverage or the hosted account service. |
+
+Acceptance for FR-085: a test reads the export as the owner and finds the
+readable projects, task descriptions and results; another caller is
+refused; none of the workspace's passwords, tokens, token hashes or
+credential details is in it, and no deleted project or task. Mac tests
+write the folder and files with owner-only permissions and read the JSON
+back. Same-owner recovery is the backup and restore procedure, whose
+restore test keeps the owner's hosted account and ends earlier sessions.
 
 Lease accounting spends the greatest of zero, the wall-time advance and the
 elapsed-time advance on the same boot. Time while the system is stopped and

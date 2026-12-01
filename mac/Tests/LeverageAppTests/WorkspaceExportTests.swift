@@ -1,0 +1,178 @@
+import Foundation
+import LeverageKit
+import LeverageTestSupport
+import Testing
+
+@testable import LeverageApp
+
+@Suite("Workspace export")
+struct WorkspaceExportTests {
+    static let bearer = "lvo_made-up-export-bearer"
+
+    static let sample = WorkspaceExport(
+        exportedAt: "2026-11-30T14:05:00Z", asOfSeq: 12,
+        projects: [
+            ExportProject(
+                id: "00000000-0000-4000-8000-000000000901", name: "Made-up garden project", goal: "Grow made-up beans.",
+                imaginarium: false, createdAt: "2026-01-01T00:00:00Z",
+                brief: [ExportBriefEntry(kind: "rule", text: "Keep the made-up pages plain.")])
+        ],
+        tasks: [
+            ExportTask(
+                id: "00000000-0000-4000-8000-000000000902", projectID: "00000000-0000-4000-8000-000000000901",
+                title: "Plant made-up beans", details: "Dig a made-up trench.", workReference: "~/work/made-up",
+                state: "in_review", priority: "high", round: 1, imaginariumEntryID: nil,
+                createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z",
+                criteria: [
+                    ExportCriterion(
+                        position: 1, kind: "build", text: "The made-up trench is dug.", state: "passed",
+                        passedAt: "2026-01-02T00:00:00Z",
+                        evidence: [ExportEvidence(kind: "note", value: "Trench measured.", createdAt: "2026-01-02T00:00:00Z")])
+                ],
+                actions: [ExportAction(position: 1, kind: "publish", description: "Post a made-up photo.", state: "contracted")],
+                questions: [
+                    ExportQuestion(
+                        text: "Which made-up bean?", assumption: nil, blocking: true, outcome: "answered",
+                        answer: "Runner beans.", basis: "owner", askedBy: "Made-up builder",
+                        askedAt: "2026-01-01T01:00:00Z", answeredAt: "2026-01-01T02:00:00Z")
+                ],
+                comments: [
+                    ExportComment(
+                        authorKind: "owner", author: "Owner", text: "Mind the made-up frost.",
+                        createdAt: "2026-01-01T03:00:00Z")
+                ],
+                reviews: [
+                    ExportReview(
+                        round: 1, handoffNote: "Trench is ready for the made-up review.", reviewer: "Made-up reviewer",
+                        verdict: "passed", notes: "Looks right.", createdAt: "2026-01-02T01:00:00Z")
+                ],
+                timeline: [ExportEvent(seq: 1, at: "2026-01-01T00:00:00Z", type: "task.created", actorKind: "owner", actor: "Owner")]),
+            ExportTask(
+                id: "00000000-0000-4000-8000-000000000903", projectID: nil, title: "Loose made-up errand",
+                details: "", workReference: nil, state: "ideas", priority: "low", round: 0, imaginariumEntryID: nil,
+                createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", criteria: [], actions: [],
+                questions: [], comments: [], reviews: [], timeline: []),
+        ],
+        deletedProjects: 1, deletedTasks: 2)
+
+    private func scratch() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "export-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func permissions(_ url: URL) throws -> Int {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return (attributes[.posixPermissions] as? Int ?? -1) & 0o777
+    }
+
+    private let date = Date(timeIntervalSince1970: 1_796_047_500)
+    private let utc = TimeZone(identifier: "UTC")!
+
+    @Test("the writer makes a private folder with two private files")
+    func writesPrivateFolder() throws {
+        let parent = try scratch()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let folder = try WorkspaceExportWriter.write(Self.sample, into: parent, at: date, timeZone: utc)
+        #expect(folder.lastPathComponent == "Leverage export 2026-11-30 1405")
+        #expect(try permissions(folder) == 0o700)
+        for name in ["workspace.json", "workspace.md"] {
+            #expect(try permissions(folder.appending(path: name)) == 0o600)
+        }
+        let names = try FileManager.default.contentsOfDirectory(atPath: parent.path)
+        #expect(names == ["Leverage export 2026-11-30 1405"])
+    }
+
+    @Test("workspace.json round-trips, with exactly the contract's keys, and keeps null fields")
+    func jsonRoundTrips() throws {
+        let parent = try scratch()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let folder = try WorkspaceExportWriter.write(Self.sample, into: parent, at: date, timeZone: utc)
+        let data = try Data(contentsOf: folder.appending(path: "workspace.json"))
+        #expect(try JSONDecoder().decode(WorkspaceExport.self, from: data) == Self.sample)
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(Set(object.keys) == Set(WorkspaceExport.contractKeys))
+        #expect(object["exported_at"] as? String == "2026-11-30T14:05:00Z")
+        let tasks = try #require(object["tasks"] as? [[String: Any]])
+        #expect(tasks[1]["project_id"] is NSNull)
+        #expect(tasks[1]["work_reference"] is NSNull)
+        let text = try #require(String(data: data, encoding: .utf8))
+        #expect(text.contains("\"work_reference\" : \"~/work/made-up\""))
+    }
+
+    @Test("a second export in the same minute gets its own folder")
+    func distinctFolders() throws {
+        let parent = try scratch()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let first = try WorkspaceExportWriter.write(Self.sample, into: parent, at: date, timeZone: utc)
+        let second = try WorkspaceExportWriter.write(Self.sample, into: parent, at: date, timeZone: utc)
+        let third = try WorkspaceExportWriter.write(Self.sample, into: parent, at: date, timeZone: utc)
+        #expect(second.lastPathComponent == first.lastPathComponent + " 2")
+        #expect(third.lastPathComponent == first.lastPathComponent + " 3")
+    }
+
+    @Test("a failed write leaves nothing behind")
+    func failureCleansUp() throws {
+        let parent = try scratch()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let missing = parent.appending(path: "not-here")
+        #expect(throws: (any Error).self) {
+            try WorkspaceExportWriter.write(Self.sample, into: missing, at: date, timeZone: utc)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: parent.path).isEmpty)
+    }
+
+    @Test("the Markdown names the work in plain words and carries the privacy paragraph")
+    func markdownContent() {
+        let text = WorkspaceExportMarkdown.render(Self.sample)
+        for expected in [
+            "Made-up garden project", "Grow made-up beans.", "Keep the made-up pages plain.", "Plant made-up beans",
+            "Dig a made-up trench.", "State: In review", "- [x] The made-up trench is dug.", "Trench measured.",
+            "Post a made-up photo.", "Which made-up bean?", "Runner beans.", "Mind the made-up frost.",
+            "Trench is ready for the made-up review.", "Looks right.", "Task created", "Loose made-up errand",
+            "Tasks with no project", ExportCopy.keepPrivate.text, ExportCopy.leftOutProjects.text + ": 1",
+            ExportCopy.leftOutTasks.text + ": 2", "2026-11-30T14:05:00Z",
+        ] {
+            #expect(text.contains(expected), "\(expected)")
+        }
+        #expect(!text.contains("in_review"))
+    }
+
+    @Test("the Markdown has no left-out lines when nothing was left out, and no secrets outside the privacy sentence")
+    func markdownHoldsNoSecrets() {
+        let clean = WorkspaceExport(
+            exportedAt: Self.sample.exportedAt, asOfSeq: 1, projects: Self.sample.projects, tasks: Self.sample.tasks,
+            deletedProjects: 0, deletedTasks: 0)
+        let text = WorkspaceExportMarkdown.render(clean)
+        #expect(!text.contains(ExportCopy.leftOutProjects.text))
+        #expect(!text.contains(ExportCopy.leftOutTasks.text))
+        #expect(!text.contains(Self.bearer))
+        let rest = text.replacingOccurrences(of: ExportCopy.keepPrivate.text, with: "")
+        for word in ["token", "password", "Keychain"] {
+            #expect(!rest.localizedCaseInsensitiveContains(word), "\(word)")
+        }
+    }
+
+    @Test("the job reads the export through the owner API and writes it")
+    func jobWrites() async throws {
+        let parent = try scratch()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let fake = FakeOwnerAPI()
+        fake.script { $0.workspaceExport = { Self.sample } }
+        let when = date
+        let folder = try await WorkspaceExportJob(api: fake, now: { when }).run(into: parent)
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "workspace.json").path))
+        #expect(fake.calls == [FakeCall(.getWorkspaceExport)])
+    }
+
+    @Test("the job passes an owner API error on and writes nothing")
+    func jobFails() async throws {
+        let parent = try scratch()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let fake = FakeOwnerAPI()
+        let error = TransportError(code: .unauthenticated, message: "made up")
+        fake.script { $0.workspaceExport = { throw error } }
+        await #expect(throws: error) { _ = try await WorkspaceExportJob(api: fake).run(into: parent) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: parent.path).isEmpty)
+    }
+}
