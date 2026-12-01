@@ -29,7 +29,7 @@ module Leverage
 
     # Action jobs queued at the same effective time follow their enqueue
     # events. A retried action check names its new job on check.queued.
-    # Other jobs keep the existing queued time and ID order (RD-35).
+    # Other jobs go by queued time (RD-35), then by QUEUE_EVENT_ORDER.
     ACTION_QUEUE_ORDER = <<~SQL.squish.freeze
       CASE WHEN jobs.kind IN ('rule_check', 'approval') AND EXISTS (
         SELECT 1 FROM rule_checks
@@ -43,6 +43,26 @@ module Leverage
         )
       ) END ASC NULLS FIRST
     SQL
+
+    # Jobs one command queued at the same time (each check at a hook, say)
+    # follow their enqueue events, not their random ids, so the same
+    # commands give out the same job: job.queued, or the check.queued that
+    # named the job (a requeued attempt writes no job.queued).
+    # Each branch reads only the job's task's events, by index.
+    QUEUE_EVENT_SEQ = lambda do |task_match|
+      <<~SQL
+        SELECT MIN(events.seq) FROM events
+        WHERE events.workspace_id = jobs.workspace_id AND #{task_match} AND (
+          (events.type = 'job.queued' AND events.subject_id = jobs.id) OR
+          (events.type = 'check.queued' AND events.subject_id = jobs.target_id AND events.payload->>'job_id' = jobs.id::text)
+        )
+      SQL
+    end
+    QUEUE_EVENT_ORDER = <<~SQL.squish.freeze
+      CASE WHEN jobs.task_id IS NULL THEN (#{QUEUE_EVENT_SEQ.call("events.task_id IS NULL")})
+      ELSE (#{QUEUE_EVENT_SEQ.call("events.task_id = jobs.task_id")}) END ASC NULLS LAST
+    SQL
+    private_constant :QUEUE_EVENT_SEQ
 
     module_function
 
@@ -214,7 +234,7 @@ module Leverage
         seat_role: definitions_for(seat.role).map { |job| job.fetch("claimer_role") }.uniq)
       queued.where.not(task_id: built_by(seat)).where.not(task_id: unavailable_tasks(seat.workspace_id))
         .or(queued.where(task_id: nil)).where.not(kind: "question", task_id: ended_tasks(seat.workspace_id))
-        .order(:queued_at, Arel.sql(ACTION_QUEUE_ORDER), :id).find do |job|
+        .order(:queued_at, Arel.sql(ACTION_QUEUE_ORDER), Arel.sql(QUEUE_EVENT_ORDER), :id).find do |job|
           !due?(job, :queue, at) && !own_draft_check?(job, seat)
         end
     end

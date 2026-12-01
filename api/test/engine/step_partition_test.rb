@@ -309,11 +309,18 @@ class StepPartitionTest < ActiveSupport::TestCase
     end
   end
 
-  test "a walk is the same walk for the same seed" do
-    first = Walk.new(seed: SEED, steps: 20).run
-    second = Walk.new(seed: SEED, steps: 20).run
-    strip = ->(walk) { walk.log.map { |step| [ step.action, step.command, step.answer.gsub(/\h{8}-\h{4}-\S+/, "") ] } }
-    assert_equal strip.call(first), strip.call(second)
+  # Seed 200374 queues two checks in one command and claims one: its
+  # second walk diverged when the claim followed the jobs' random ids.
+  DETERMINISM_SEEDS = [ 200_374 ].freeze
+
+  [ [ "SEED", nil ], *DETERMINISM_SEEDS.map { |seed| [ "seed #{seed}", seed ] } ].each do |name, fixed|
+    test "a walk is the same walk for the same seed (#{name})" do
+      seed = fixed || SEED
+      first = Walk.new(seed: seed, steps: 20).run
+      second = Walk.new(seed: seed, steps: 20).run
+      strip = ->(walk) { walk.log.map { |step| [ step.action, step.command, step.answer.gsub(/\h{8}-\h{4}-\S+/, "") ] } }
+      assert_equal strip.call(first), strip.call(second), "SEED=#{seed} reruns this walk"
+    end
   end
 
   test "a walk's diagnostic omits request content" do
