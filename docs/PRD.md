@@ -959,9 +959,9 @@ The Imaginarium is a gallery of ready-made prompts for pictures, websites, small
 
 | ID | Requirement |
 | --- | --- |
-| FR-026 | The catalog is versioned JSON compiled into the Mac app. The app never fetches prompts from the network, and the catalog's version changes whenever an entry is added, removed or reworded. |
-| FR-027 | The catalog lists its categories, each with an id and a name, and its entries. Each entry has an id, a category, a title, a one-sentence description, a time estimate in minutes, one to four fill-ins (a key, a label and a default), a prompt that names each fill-in as `{key}`, two to four Done when checks, and what it needs beyond a coding agent, such as an image tool. |
-| FR-028 | A test loads the catalog and fails if two entries share an id, an entry names a category that does not exist, a prompt names a key with no fill-in or holds any other brace, a fill-in is unused, two fill-ins of an entry share a key, an entry has fewer than one or more than four fill-ins or fewer than two or more than four Done when checks, a text is empty, a time estimate is not positive, or an entry needs something the app does not know. |
+| FR-026 | The local workspace API serves the latest published Imaginarium catalog revision from PostgreSQL to the signed-in owner when they open the gallery. A database operator can publish a higher revision containing added, removed or edited entries without recompiling the Mac app. Published revisions remain available for tasks started from an earlier revision. |
+| FR-027 | The catalog lists its categories, each with an id and a name, and its entries. Each entry has an id, a category, a title, a one-sentence description, its own cover image, a time estimate in minutes, one to four fill-ins (a key, a label and a default), a prompt that names each fill-in as `{key}`, two to four Done when checks, and what it needs beyond a coding agent, such as an image tool. |
+| FR-028 | A test loads the catalog and fails if two entries share an id, an entry names a category that does not exist, a prompt names a key with no fill-in or holds any other brace, a fill-in is unused, two fill-ins of an entry share a key, an entry has fewer than one or more than four fill-ins or fewer than two or more than four Done when checks, a text is empty, a time estimate is not positive, an entry needs something the app does not know, or a cover image is missing or invalid. |
 | FR-029 | The launch catalog has 32 entries, four in each of eight categories: Pictures, Websites, Apps, Games, Automations, Gifts, Learning, and Home and life. Each asks for something that runs or opens on the owner's Mac with no account, no sign-in, no paid or cloud service and no API key, and none names or imitates an existing game, film, brand or artist. |
 
 ### The gallery: functional requirements
@@ -970,8 +970,8 @@ The Imaginarium is a gallery of ready-made prompts for pictures, websites, small
 | --- | --- |
 | FR-030 | The server places every gallery task in the workspace's Imaginarium project. The Try it sheet offers no project choice. The owner can move a task to another project afterward. |
 | FR-031 | An Imaginarium item with a rainbow outline sits below Handoff. It opens Gallery A, with a search field, All and category filters, a tile grid, and Surprise me to open a random prompt. |
-| FR-032 | Each tile shows the category, title, short description, approximate agent time, Try it, and Copy prompt. A picture prompt says "Needs an agent with an image tool". |
-| FR-033 | Try it opens a sheet with the time estimate, title, description, Make it yours fields, Done when checks, and the prompt. The sheet names the Imaginarium project. |
+| FR-032 | Each tile shows its cover image, the category, title, short description, approximate agent time, Try it, and Copy prompt. A picture prompt says "Needs an agent with an image tool". |
+| FR-033 | Try it opens a sheet with the cover image, time estimate, title, description, Make it yours fields, Done when checks, and the prompt. The sheet names the Imaginarium project. |
 | FR-034 | Each Make it yours field starts at its catalog default. The prompt updates as the owner types. |
 | FR-035 | Edit prompt opens the text for editing. Done editing returns to preview. Edited text takes precedence over the fill-ins. Undo my edits returns to the current filled-in prompt. |
 | FR-036 | The Done when list shows the catalog's checks followed by "A second agent reviews the work". |
@@ -1012,6 +1012,7 @@ These tables are part of the shared contract, which is listed in full under Buil
 | `users` | The owner's sign-in | Workspace, sign-in identity |
 | `hosted_adoption_attempts` | Earlier local password retry state per account and for the shared overflow pool | Workspace, optional presenting hosted account ID, overflow flag, failure count and last failure time |
 | `projects` | Projects | Name, goal, budget, spent, paused |
+| `imaginarium_catalogs` | Published gallery revisions | Version and the complete catalog, including entry prompts, descriptions and cover image data |
 | `brief_entries` | Each project's rules, decisions and lessons | Project, kind, text, author |
 | `seats` | Agents | Name, provider, model and effort (picked from the model catalog by the owner, or reported by a seat that connects on its own), role (builder, reviewer, planner, orchestrator or general), permissions (work, deliver, create), strength rank, credential (set for a seat the app runs, empty for a seat that connects on its own), enabled, paused, token hash, last polled, run state, wanted running, stop reason, automatic restart count, restart due time, and when the current app-run seat token was issued |
 | `tasks` | Tasks | Project (empty for "no project"), title, details, state (one of eight), round, holder seat (the seat with the live builder lease or the provisional claim), builder seat (the seat that last claimed the task, kept through In review and Finishing), lease due time, lease time left while paused, minimum strength rank, contract version, budget cap, spent, work reference (free text naming a folder, a repository, a branch or a commit; never fetched by the server), priority, Imaginarium entry id and catalog version |

@@ -879,6 +879,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case listEvents = "list_events"
     case listInbox = "list_inbox"
     case getBoard = "get_board"
+    case getImaginariumCatalog = "get_imaginarium_catalog"
     case getTask = "get_task"
     case listDecisions = "list_decisions"
     case listSeats = "list_seats"
@@ -997,6 +998,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .listEvents: return (.get, "/v1/owner/events", .owner, .owner)
         case .listInbox: return (.get, "/v1/owner/inbox", .owner, .owner)
         case .getBoard: return (.get, "/v1/owner/board", .owner, .owner)
+        case .getImaginariumCatalog: return (.get, "/v1/owner/imaginarium/catalog", .owner, .owner)
         case .getTask: return (.get, "/v1/owner/tasks/{id}", .owner, .owner)
         case .listDecisions: return (.get, "/v1/owner/decisions", .owner, .owner)
         case .listSeats: return (.get, "/v1/owner/seats", .owner, .owner)

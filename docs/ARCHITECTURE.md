@@ -775,8 +775,8 @@ and `USER` for Claude.
   `api/db/migrate/`. It has the tables the Data model names plus
   `sessions`, `helper_requests` and `briefing_acknowledgements` (owner
   sign-in, the helper's requests and briefing acknowledgements),
-  and each but `workspaces` and `backup_runs` has a `workspace_id` with a
-  foreign key (a dump is of the whole database). The Core loop added
+  and each but `workspaces`, `backup_runs` and `imaginarium_catalogs` has a
+  `workspace_id` with a foreign key. A dump is of the whole database. The Core loop added
   `helper_requests.params` and `helper_requests.progress` (the non-secret
   inputs of a request, and per-check progress) and `seats.wanted_running`.
   The Handoff milestone added `backup_runs`, `credentials.limited_since`
@@ -793,8 +793,9 @@ and `USER` for Claude.
   or is cancelled. CI migrates from zero, with `structure.sql` moved
   away so the migrations run, and fails when the result differs from the
   committed file. From the Core loop on, migrations only go forward.
-- **Who writes.** Every change goes through `Leverage::Transitions`; the
-  sweep also writes its own `sweep_runs` rows. Only `Leverage::EventLog`
+- **Who writes.** Workspace changes go through `Leverage::Transitions`. The
+  sweep writes its own `sweep_runs` rows. The database owner installs and
+  publishes catalog revisions following [Deployment](DEPLOY.md#publishing-an-imaginarium-catalog). Only `Leverage::EventLog`
   inserts into `events`, no controller or read writes, and no file under
   `api/lib/leverage/rules/` calls a writing Active Record method; a static
   test holds all three. The schema itself refuses what the PRD forbids:
@@ -803,6 +804,8 @@ and `USER` for Claude.
     sweep log in as `leverage_api`, a member of `leverage_app`, which has
     no right to change either even with a trigger switched off
     ([ADR 0007](adr/0007-sweep-service-and-database-login-role.md)).
+  - `imaginarium_catalogs` is also append-only. Each row stores a complete
+    JSON revision, so a read gets its prompts and image bytes together.
   - A task's state changes only in a transaction that writes an event for
     that task in its workspace: two deferred constraint triggers on
     `tasks` check at commit for an `events` row whose `xact_id` (set by
@@ -817,8 +820,9 @@ and `USER` for Claude.
     `reviews.reviewer_seat_id` counts only reviews with no verdict.
   - The `leverage_app` role (`NOLOGIN`, kept by the `db:grants` task after
     every task that builds or changes the schema) has `SELECT, INSERT` on
-    `events` and `rule_versions`, `SELECT` only on `backup_runs` and on
-    Rails' own `schema_migrations` and `ar_internal_metadata` (which only
+    `events` and `rule_versions`, `SELECT` only on `backup_runs`,
+    `imaginarium_catalogs` and Rails' own `schema_migrations` and
+    `ar_internal_metadata` (which only
     the owner role's migrations write), `SELECT, INSERT, UPDATE, DELETE`
     on every other table, and no `TRUNCATE`.
     Migrations, tests, the backup, the restore and other commands use the

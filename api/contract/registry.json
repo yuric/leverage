@@ -1,6 +1,6 @@
 {
   "event_types": [
-    {"type": "task.created", "group": "Task", "subject_kinds": [null], "schema_versions": [1, 2], "written_as_side_event": false},
+    {"type": "task.created", "group": "Task", "subject_kinds": [null], "schema_versions": [1, 2, 3], "written_as_side_event": false},
     {"type": "task.promoted", "group": "Task", "subject_kinds": [null], "schema_versions": [1], "written_as_side_event": false},
     {"type": "task.contract_changed", "group": "Task", "subject_kinds": [null], "schema_versions": [1], "written_as_side_event": false},
     {"type": "task.changed", "group": "Task", "subject_kinds": [null], "schema_versions": [1], "written_as_side_event": false},
@@ -218,6 +218,7 @@
     {"operation_id": "list_events", "method": "GET", "path": "/v1/owner/events", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "list_inbox", "method": "GET", "path": "/v1/owner/inbox", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "get_board", "method": "GET", "path": "/v1/owner/board", "caller": "owner", "commands": ["read"], "tag": "owner"},
+    {"operation_id": "get_imaginarium_catalog", "method": "GET", "path": "/v1/owner/imaginarium/catalog", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "get_task", "method": "GET", "path": "/v1/owner/tasks/{id}", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "list_decisions", "method": "GET", "path": "/v1/owner/decisions", "caller": "owner", "commands": ["read"], "tag": "owner"},
     {"operation_id": "list_seats", "method": "GET", "path": "/v1/owner/seats", "caller": "owner", "commands": ["read"], "tag": "owner"},

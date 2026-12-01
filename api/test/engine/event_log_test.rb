@@ -40,7 +40,7 @@ class EventLogTest < ActiveSupport::TestCase
     task = Task.create!(workspace_id: @scenario.workspace_id, state: "backlog")
     event = append(task: task, payload: created)
 
-    assert_equal [ @ctx.at, @ctx.at, 2, 0, nil, task.id ],
+    assert_equal [ @ctx.at, @ctx.at, 3, 0, nil, task.id ],
       [ event.at, event.effective_at, event.schema_version, event.round, event.project_id, event.task_id ]
     assert_equal created.stringify_keys, event.reload.payload
   end

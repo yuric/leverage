@@ -6,7 +6,8 @@ require_relative "rows"
 # tables, SELECT alone on the read-only ones (backup_runs, which the owner
 # role's backup writes: milestone 3 plan HB-4; and Rails' own
 # schema_migrations and ar_internal_metadata, which only the owner role's
-# migrations write) and SELECT, INSERT, UPDATE and DELETE on every other
+# migrations write, and imaginarium_catalogs, which the maintainer publishes)
+# and SELECT, INSERT, UPDATE and DELETE on every other
 # table, never TRUNCATE (PRD, Data model; C1, DB-7). It runs after db:prepare,
 # db:schema:load and db:migrate, and test_helper runs it on each parallel
 # worker's database.
@@ -14,7 +15,7 @@ class GrantsTest < ActiveSupport::TestCase
   include DbRows
 
   APPEND_ONLY = %w[events rule_versions].freeze
-  READ_ONLY = %w[backup_runs schema_migrations ar_internal_metadata].freeze
+  READ_ONLY = %w[backup_runs schema_migrations ar_internal_metadata imaginarium_catalogs].freeze
   READ_WRITE = %w[DELETE INSERT SELECT UPDATE].freeze
 
   def grants
@@ -112,6 +113,13 @@ class GrantsTest < ActiveSupport::TestCase
     db.execute("GRANT INSERT, UPDATE, DELETE, TRUNCATE ON backup_runs TO leverage_app")
     run_grants
     assert_equal %w[SELECT], grants["backup_runs"]
+  end
+
+  test "leverage_app may only read imaginarium_catalogs, even after rights granted by hand" do
+    assert_equal %w[SELECT], grants["imaginarium_catalogs"]
+    db.execute("GRANT INSERT, UPDATE, DELETE, TRUNCATE ON imaginarium_catalogs TO leverage_app")
+    run_grants
+    assert_equal %w[SELECT], grants["imaginarium_catalogs"]
   end
 
   # The owner role's migrations are the only writer of Rails' two

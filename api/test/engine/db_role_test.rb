@@ -44,6 +44,14 @@ class DbRoleTest < ActiveSupport::TestCase
     refused { |db| db.execute("DELETE FROM ar_internal_metadata") }
   end
 
+  test "under leverage_api the catalog can be read and every write is refused" do
+    as_api_role { |db| assert_equal 1, db.select_value("SELECT version FROM imaginarium_catalogs ORDER BY version DESC LIMIT 1") }
+    refused { |db| db.execute("INSERT INTO imaginarium_catalogs (version, document) VALUES (2, '{\"version\":2}')") }
+    refused { |db| db.execute("UPDATE imaginarium_catalogs SET document = document WHERE version = 1") }
+    refused { |db| db.execute("DELETE FROM imaginarium_catalogs WHERE version = 1") }
+    refused { |db| db.execute("TRUNCATE imaginarium_catalogs") }
+  end
+
   test "under leverage_api the transition function still writes: an event, a task and a commands row" do
     entry = Class.new(Leverage::Transitions::Entry) do
       def perform(ctx)

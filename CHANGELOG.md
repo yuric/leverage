@@ -10,6 +10,10 @@ once it makes its first release.
 
 ### Added
 
+- All 32 Imaginarium prompts have individual cover images. The gallery
+  reads prompts, descriptions and artwork from the local database, so
+  catalog revisions can be published without rebuilding the Mac app.
+
 - Public Mac builds check release status, offer an approved replacement for withdrawn builds, and verify a restorable backup before upgrading a workspace.
 - Rules now let you keep work from going back to the agent that gave it up
   and let a builder's progress comment keep its task claimed. Two optional

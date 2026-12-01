@@ -2609,6 +2609,45 @@
         }
       }
     },
+    "/v1/owner/imaginarium/catalog": {
+      "get": {
+        "operationId": "get_imaginarium_catalog",
+        "summary": "Reads the latest published Imaginarium catalog.",
+        "tags": [
+          "owner"
+        ],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": [
+          "read"
+        ],
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The published catalog, including cover artwork.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImaginariumCatalog"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/v1/owner/tasks/{id}": {
       "get": {
         "operationId": "get_task",
@@ -11664,7 +11703,7 @@
       "ImaginariumSource": {
         "type": "object",
         "additionalProperties": false,
-        "description": "The entry and catalog version used to create a task from the Imaginarium.",
+        "description": "The entry and catalog version used to create a task from the Imaginarium. The entry must exist in the recorded catalog version.",
         "properties": {
           "entry_id": {
             "type": "string",
@@ -15178,6 +15217,230 @@
             "check_reason": null,
             "waits_for_builder": false,
             "waits_for_stronger_agent": false
+          }
+        ]
+      },
+      "ImaginariumCatalog": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImaginariumCatalogCategory"
+            }
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImaginariumCatalogEntry"
+            }
+          }
+        },
+        "required": [
+          "version",
+          "categories",
+          "entries"
+        ],
+        "examples": [
+          {
+            "version": 1,
+            "categories": [
+              {
+                "id": "pictures",
+                "name": "Pictures"
+              }
+            ],
+            "entries": [
+              {
+                "id": "pet-portrait",
+                "category": "pictures",
+                "title": "Pet portrait",
+                "description": "A watercolor of your pet.",
+                "minutes": 5,
+                "fills": [
+                  {
+                    "key": "style",
+                    "label": "Your style",
+                    "default": "warm watercolor"
+                  }
+                ],
+                "prompt": "Create a pet portrait in {style}.",
+                "done_when": [
+                  "A square image is saved",
+                  "The watercolor style matches"
+                ],
+                "needs": [
+                  "image_tool"
+                ],
+                "image": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAB//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AZn//2Q=="
+              }
+            ]
+          }
+        ]
+      },
+      "ImaginariumCatalogCategory": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "examples": [
+          {
+            "id": "pictures",
+            "name": "Pictures"
+          }
+        ]
+      },
+      "ImaginariumCatalogEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minutes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "fills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImaginariumCatalogFill"
+            },
+            "minItems": 1,
+            "maxItems": 4
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "done_when": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 2,
+            "maxItems": 4
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "image_tool"
+              ]
+            }
+          },
+          "image": {
+            "type": "string",
+            "minLength": 1,
+            "contentEncoding": "base64",
+            "description": "The cover artwork as a base64-encoded JPEG."
+          }
+        },
+        "required": [
+          "id",
+          "category",
+          "title",
+          "description",
+          "minutes",
+          "fills",
+          "prompt",
+          "done_when",
+          "needs",
+          "image"
+        ],
+        "examples": [
+          {
+            "id": "pet-portrait",
+            "category": "pictures",
+            "title": "Pet portrait",
+            "description": "A watercolor of your pet.",
+            "minutes": 5,
+            "fills": [
+              {
+                "key": "style",
+                "label": "Your style",
+                "default": "warm watercolor"
+              }
+            ],
+            "prompt": "Create a pet portrait in {style}.",
+            "done_when": [
+              "A square image is saved",
+              "The watercolor style matches"
+            ],
+            "needs": [
+              "image_tool"
+            ],
+            "image": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAB//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AZn//2Q=="
+          }
+        ]
+      },
+      "ImaginariumCatalogFill": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "default"
+        ],
+        "examples": [
+          {
+            "key": "style",
+            "label": "Your style",
+            "default": "warm watercolor"
           }
         ]
       },

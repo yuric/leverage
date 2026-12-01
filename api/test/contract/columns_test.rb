@@ -49,6 +49,8 @@ class ColumnsTest < Minitest::Test
     # brief, the work reference of its latest task that has one (UI-6), and
     # whether it is the workspace's Imaginarium project (DB-53).
     "Project" => %w[paused_by open_tasks brief latest_work_reference imaginarium],
+    # These two collections live inside the catalog revision's JSON document.
+    "ImaginariumCatalog" => %w[categories entries],
     # True when the question's outcome is overturned.
     "Question" => %w[overturned],
     # A step's length, closed_at (or the read's as_of for the open one)

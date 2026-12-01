@@ -361,6 +361,18 @@ CREATE TABLE public.hosted_adoption_attempts (
 
 
 --
+-- Name: imaginarium_catalogs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.imaginarium_catalogs (
+    version integer NOT NULL,
+    document jsonb NOT NULL,
+    CONSTRAINT imaginarium_catalogs_document_version CHECK (((jsonb_typeof(document) = 'object'::text) AND (NOT ((document -> 'version'::text) IS DISTINCT FROM to_jsonb(version))))),
+    CONSTRAINT imaginarium_catalogs_positive_version CHECK ((version > 0))
+);
+
+
+--
 -- Name: inbox_items; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -908,6 +920,14 @@ ALTER TABLE ONLY public.holds
 
 ALTER TABLE ONLY public.hosted_adoption_attempts
     ADD CONSTRAINT hosted_adoption_attempts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: imaginarium_catalogs imaginarium_catalogs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.imaginarium_catalogs
+    ADD CONSTRAINT imaginarium_catalogs_pkey PRIMARY KEY (version);
 
 
 --
@@ -1818,6 +1838,20 @@ CREATE TRIGGER events_no_truncate BEFORE TRUNCATE ON public.events FOR EACH STAT
 
 
 --
+-- Name: imaginarium_catalogs imaginarium_catalogs_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER imaginarium_catalogs_append_only BEFORE DELETE OR UPDATE ON public.imaginarium_catalogs FOR EACH ROW EXECUTE FUNCTION public.leverage_refuse_change();
+
+
+--
+-- Name: imaginarium_catalogs imaginarium_catalogs_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER imaginarium_catalogs_no_truncate BEFORE TRUNCATE ON public.imaginarium_catalogs FOR EACH STATEMENT EXECUTE FUNCTION public.leverage_refuse_change();
+
+
+--
 -- Name: rule_versions rule_versions_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -2548,6 +2582,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261130000400'),
 ('20261130000300'),
 ('20261130000200'),
 ('20261130000100'),
