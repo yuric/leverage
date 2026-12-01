@@ -53,8 +53,13 @@ The Rules tab groups rules by checker and holds the workspace settings.
 The Settings window, opened from the Leverage menu (⌘ ,) or the account
 menu, sets the appearance: Same as this Mac, Light or Dark. An account
 row at the foot of the side pane shows the signed-in owner's email and
-opens a menu with Settings and Sign out; its Subscription entry is
-disabled, and no subscription service is connected. Every workspace has an
+the subscription's plan, "No subscription" or "Card declined", and
+opens a menu headed by the plan and its price, with Settings and Sign
+out; its Subscription entry is disabled. The subscription's state is
+kept on the Mac, outside the event log, and a failed payment opens a
+Subscription item in Needs you that the app opens itself. No
+subscription service is connected yet: a stand-in reports no
+subscription. Every workspace has an
 Imaginarium project. The Imaginarium tab, below Handoff, loads the published prompt catalog from
 the local API. The first revision has 32 illustrated prompts. The owner can
 copy a prompt, send it to Ready or save it to Ideas in that project

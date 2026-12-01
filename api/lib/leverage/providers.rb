@@ -1,0 +1,141 @@
+module Leverage
+  # The one place the server reads what a provider is (PRD FR-060, FR-061,
+  # FR-063; ADR 0022): its group and kind from the registry's
+  # credential_providers, whether it carries out work, whether it allows a
+  # single login and its display name from its provider descriptor
+  # (contract/providers/<provider>.json), and what its harness can do from
+  # the harness descriptor that accepts it (contract/harnesses/<harness>.json).
+  # No other server code names a provider (test/contract/provider_names_test.rb).
+  #
+  # Every check on a credential's kind asks one of three questions (FR-061):
+  # is it a login (login?), does it carry out work (runs_work?), or how does
+  # its harness run (installs_tool?, cannot_review?). Only the second
+  # changes when a token carries out work.
+  #
+  # The files are read once for each registry Contract has loaded, so a
+  # test that points Contract.root at a made-up copy is answered from it.
+  module Providers
+    # The facts read from one contract root.
+    Table = Data.define(:registry, :entries, :descriptors, :harnesses, :harness_of)
+
+    @mutex = Mutex.new
+    @table = nil
+
+    class << self
+      # Every provider the registry lists, in registry order.
+      def names = table.entries.keys
+
+      def known?(provider) = table.entries.key?(provider)
+
+      # The provider group of a credential_providers value: a login and an
+      # API token of one vendor are one group, OpenRouter is its own. A
+      # provider the registry does not list is its own group.
+      def group(provider)
+        table.entries[provider]&.fetch("provider_group") || provider
+      end
+
+      # The provider group, for a caller to which an unknown provider is an
+      # error (the in-memory gating stand-in).
+      def group!(provider)
+        entry = table.entries[provider]
+        raise ArgumentError, "unknown provider #{provider.inspect}" unless entry
+
+        entry.fetch("provider_group")
+      end
+
+      # The credential kind the registry gives the provider ("login" or
+      # "api_token"); nil for one it does not list.
+      def kind(provider) = table.entries[provider]&.fetch("kind")
+
+      # Is it a login: Sign in again, the handoff order and the
+      # single-login rule ask this, and keep their meaning when tokens run.
+      def login?(provider) = kind(provider) == "login"
+
+      # Does it carry out work: its descriptor's runs_work. Who can take over
+      # the work, a seat's credential and the reports on a running
+      # credential ask this.
+      def runs_work?(provider) = descriptor(provider)&.fetch("runs_work") == true
+
+      # The providers that carry out work, in registry order.
+      def working = names.select { |provider| runs_work?(provider) }
+
+      # Whether a workspace holds at most one login of the provider (its
+      # tool has one sign-in for the whole Mac).
+      def single_login?(provider) = descriptor(provider)&.fetch("single_login") == true
+
+      # The name the owner sees ("Gemini", "Claude API"); nil for a provider
+      # the registry does not list.
+      def display_name(provider) = descriptor(provider)&.fetch("display_name")
+
+      # The harness that carries out a credential's work: the one whose
+      # descriptor accepts the provider. nil for a provider none accepts.
+      def harness_for(provider) = table.harness_of[provider]
+
+      # A harness's can_review fact. Raises KeyError for an unknown harness.
+      def can_review?(harness) = table.harnesses.fetch(harness).fetch("can_review") == true
+
+      # Whether the harness a credential of the provider runs on cannot
+      # review (FR-063: Antigravity's, not a rule about Gemini). False for a
+      # provider no harness accepts, which runs no review anyway.
+      def cannot_review?(provider)
+        harness = harness_for(provider)
+        !harness.nil? && !can_review?(harness)
+      end
+
+      # Whether the provider has a tool to install: a command-line harness
+      # accepts it.
+      def installs_tool?(provider)
+        harness = harness_for(provider)
+        !harness.nil? && table.harnesses.fetch(harness).fetch("runtime") == "cli_tool"
+      end
+
+      # The provider of the account a seat's review would run on, as a
+      # claim asks it (Eligibility, milestone 4 plan RD-50): a seat that
+      # connects on its own reviews on its own provider; a seat the app runs
+      # on its run's credential, or its own provider when that is gone.
+      def seat_review_provider(seat)
+        return seat.provider unless seat.credential_id
+
+        Credential.find_by(id: SeatRuns.run_credential_id(seat), workspace_id: seat.workspace_id)&.provider || seat.provider
+      end
+
+      # The same question as the provider rule asks it (Rules::ProviderRule,
+      # RD-50): the provider of the run's credential whenever the seat names
+      # one, else the seat's own provider.
+      def run_review_provider(seat)
+        credential_id = SeatRuns.run_credential_id(seat)
+        return seat.provider unless credential_id
+
+        Credential.where(workspace_id: seat.workspace_id, id: credential_id).pick(:provider) || seat.provider
+      end
+
+      private
+
+      def descriptor(provider) = table.descriptors[provider]
+
+      def table
+        registry = Contract.registry
+        current = @table
+        return current if current&.registry.equal?(registry)
+
+        @mutex.synchronize do
+          @table = read(registry, Contract.root) unless @table&.registry.equal?(registry)
+          @table
+        end
+      end
+
+      def read(registry, root)
+        entries = registry.fetch("credential_providers").to_h { |entry| [ entry.fetch("provider"), entry ] }
+        descriptors = entries.keys.to_h { |provider| [ provider, Contract.load("providers/#{provider}.json") ] }
+        harnesses = Dir.glob(root.join("harnesses", "*.json")).sort.to_h do |path|
+          [ File.basename(path, ".json"), Contract.load("harnesses/#{File.basename(path)}") ]
+        end
+        harness_of = harnesses.each_with_object({}) do |(name, harness), map|
+          harness.dig("accepts", "logins").each { |provider| map[provider] ||= name }
+        end
+        Table.new(registry: registry, entries: entries.freeze, descriptors: descriptors.freeze, harnesses: harnesses.freeze,
+          harness_of: harness_of.freeze)
+      end
+    end
+  end
+end
