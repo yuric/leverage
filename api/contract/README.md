@@ -162,7 +162,9 @@ one file for each number in the type's `schema_versions`. Every file follows
 - A payload holds ids, numbers and short fixed values only (PRD, Event log,
   [principle 7](../../docs/PRD.md#principles)). Every string property, at
   any depth, is closed: an `enum` or `const` drawn from a registry list,
-  `"format": "uuid"`, or `"format": "date-time"`. There is no free text, so
+  `"format": "uuid"`, or `"format": "date-time"`. The payload tests also
+  allow explicitly listed bounded identifiers, including the validated
+  Imaginarium entry identifier. There is no free text, so
   a reason a model or a person wrote stays on its own row, never in the log.
 - An id is `<name>_id` with `"format": "uuid"`. A credential is named by
   `credential_id` only.
@@ -179,9 +181,8 @@ handles every listed version. Old events are never rewritten. Until the
 first release of Leverage no log holds an event a released build wrote, so
 a version may still change in place; each such change is recorded in
 [decisions.md](decisions.md) (DB-48 is the first, DB-49 the second).
-`task.created` is the one type with two versions: version 2 is the shape
-every task is written in, and version 1 is kept for the logs that hold it
-(DB-56). `EventLog.append` takes no version, and the golden traces hold
+`task.created` is written in version 3. Versions 1 and 2 are kept for the
+logs that hold them (DB-56, FR-041). `EventLog.append` takes no version, and the golden traces hold
 only newest versions (`test/contract/traces_test.rb`).
 
 ## The event record
@@ -972,9 +973,10 @@ The prompt gallery of the PRD's Imaginarium section (FR-030, FR-038,
 FR-039, FR-041). Its decisions are DB-53, DB-55 and DB-56 and the two
 entries under [Imaginarium gallery](decisions.md#imaginarium-gallery).
 
-- The registry gains the list `imaginarium_entries`, the ids of the
-  catalog's prompts. Add task refuses a source whose entry id is not in
-  it.
+- The registry retains `imaginarium_entries` for version 2 events.
+  `get_imaginarium_catalog` reads the latest published revision, including
+  its cover images. Add task checks that the requested revision contains
+  the entry, so a task can use the revision already open on the owner's Mac.
 - `openapi.json`: `AddTaskRequest` gains the optional `imaginarium`, an
   `ImaginariumSource` with the catalog `entry_id` and `catalog_version`,
   and `TaskSummary` gains `imaginarium_entry_id` and
@@ -984,8 +986,8 @@ entries under [Imaginarium gallery](decisions.md#imaginarium-gallery).
   task with criteria is `invalid`.
 - `tasks` gains `imaginarium_entry_id` and `imaginarium_catalog_version`
   (migration `AddImaginariumSourceToTasks`), set together or not at all.
-- `task.created` version 2 is the shape of every task's creation (DB-56):
-  `imaginarium_entry` is the entry id or `null`, and
+- `task.created` version 3 keeps the version 2 fields (DB-56).
+  `imaginarium_entry` is the validated entry identifier or `null`, and
   `added_criterion_ids` lists an idea's criteria or is empty. Version 1,
   with neither field, stays for the logs that hold it. The replay
   rebuilds `tasks.imaginarium_entry_id` and the idea's criteria from it,

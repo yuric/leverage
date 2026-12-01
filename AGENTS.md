@@ -55,11 +55,11 @@ menu, sets the appearance: Same as this Mac, Light or Dark. An account
 row at the foot of the side pane shows the signed-in owner's email and
 opens a menu with Settings and Sign out; its Subscription entry is
 disabled, and no subscription service is connected. Every workspace has an
-Imaginarium project. The Imaginarium tab, below Handoff, offers the 32
-prompts of a catalog compiled into the app; the owner can copy a prompt,
-send it to Ready or save it to Ideas in that project
+Imaginarium project. The Imaginarium tab, below Handoff, loads the published prompt catalog from
+the local API. The first revision has 32 illustrated prompts. The owner can
+copy a prompt, send it to Ready or save it to Ideas in that project
 ([docs/imaginarium/PRD.md](docs/imaginarium/PRD.md)). A gallery task
-records its catalog entry and version (`task.created` version 2) and shows
+records its catalog entry and version (`task.created` version 3) and shows
 an Imaginarium badge on the board.
 
 The task page opens to Comments beside Activity. The owner and agents

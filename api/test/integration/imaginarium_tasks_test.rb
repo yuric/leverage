@@ -33,6 +33,44 @@ class ImaginariumTasksTest < ActionDispatch::IntegrationTest
     assert_empty Leverage::LogAudit.call(@scenario.workspace_id)
   end
 
+  test "a newly published entry can become a task and an open sheet keeps its previous revision" do
+    initial = ImaginariumCatalog.latest.document
+    replacement = initial.fetch("entries").find { |entry| entry["id"] == "pocket-to-do" }.merge(
+      "id" => "paper-planner", "title" => "Paper planner", "description" => "A simple local planner.")
+    revision = initial.merge("version" => 2, "entries" => [ replacement ])
+    ImaginariumCatalog.publish!(revision)
+
+    latest_source = source.merge("title" => replacement.fetch("title"),
+      "imaginarium" => { "entry_id" => replacement.fetch("id"), "catalog_version" => 2 })
+    new_task = Task.find(add(latest_source))
+    old_task = Task.find(add(source))
+
+    assert_equal [ "paper-planner", 2 ], new_task.values_at(:imaginarium_entry_id, :imaginarium_catalog_version)
+    assert_equal [ "pocket-to-do", 1 ], old_task.values_at(:imaginarium_entry_id, :imaginarium_catalog_version)
+    creation = Event.find_by!(task_id: new_task.id, type: "task.created")
+    assert_equal 3, creation.schema_version
+    assert_equal "paper-planner", creation.payload.fetch("imaginarium_entry")
+    refute creation.payload.key?("catalog_version")
+    refute creation.payload.key?("details")
+
+    wrong_revision = latest_source.merge("imaginarium" => source.fetch("imaginarium").merge("catalog_version" => 2))
+    call("add_task", token: @token, key: new_key, body: wrong_revision)
+    assert_response :unprocessable_entity
+    assert_response_matches_contract
+    assert_equal 2, Task.where(workspace_id: @scenario.workspace_id).count
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(@scenario.workspace_id)
+  end
+
+  test "an unpublished catalog version cannot be attached to a task" do
+    request = source.merge("imaginarium" => source.fetch("imaginarium").merge("catalog_version" => 999))
+    call("add_task", token: @token, key: new_key, body: request)
+
+    assert_response :unprocessable_entity
+    assert_response_matches_contract
+    assert_equal 0, Task.where(workspace_id: @scenario.workspace_id).count
+  end
+
   test "sending to Ready uses ordinary Add task followed by Complete contract" do
     task_id = add(source)
     assert_equal "backlog", Task.find(task_id).state

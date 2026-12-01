@@ -111,6 +111,7 @@ class AddTaskTest < ActiveSupport::TestCase
 
   test "an Imaginarium idea keeps its criteria and catalog source without logging their text or version" do
     Leverage::Timers.apply_workspace(@scenario.workspace, "install_imaginarium_project", at: @scenario.database_now)
+    ImaginariumCatalog.publish!(ImaginariumCatalog.latest.document.merge("version" => 2))
     source = { "entry_id" => "pocket-to-do", "catalog_version" => 2 }
     criteria = [ { "text" => "Opens on the Mac.", "kind" => "build" },
       { "text" => "Saves changes.", "kind" => "build" },

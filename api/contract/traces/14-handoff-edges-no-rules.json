@@ -230,7 +230,7 @@
           {
             "ref": "@event:1",
             "type": "task.created",
-            "schema_version": 2,
+            "schema_version": 3,
             "at": "@t:0",
             "effective_at": "@t:0",
             "actor_kind": "owner",
@@ -564,7 +564,7 @@
           {
             "ref": "@event:7",
             "type": "task.created",
-            "schema_version": 2,
+            "schema_version": 3,
             "at": "@t:30",
             "effective_at": "@t:30",
             "actor_kind": "owner",
@@ -898,7 +898,7 @@
           {
             "ref": "@event:13",
             "type": "task.created",
-            "schema_version": 2,
+            "schema_version": 3,
             "at": "@t:50",
             "effective_at": "@t:50",
             "actor_kind": "owner",

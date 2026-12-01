@@ -105,6 +105,11 @@ The run ends when the build is done or the owner stops it.
 
 ### In flight
 
+- The database-backed Imaginarium gallery is on `codex/database-imaginarium-catalog`.
+  It implements the catalog update to FR-026 through FR-029 and adds entry
+  covers to the gallery and Try it sheet.
+  [Pull request](https://github.com/yuric/leverage/pulls?q=is%3Apr+head%3Acodex%2Fdatabase-imaginarium-catalog).
+
 - The public Mac build checks the exact installed release and verifies a pre-upgrade backup before schema migration. The initial manifest has no candidate. The signed installer and site still need a rehearsal against the [release requirements](first-public-release.md).
 
 - Prevent hosted sign-in from locking out the owner, on

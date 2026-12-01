@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "payloads/<type>.v<n>.json",
-  "description": "The rules every event payload schema follows. The instance is the payload schema itself. A payload holds ids, numbers and short fixed values only (PRD, Event log, principle 7): test/contract/payload_schemas_test.rb also requires every string property, at any depth, to be closed by enum, const, format uuid or format date-time.",
+  "description": "The rules every event payload schema follows. The instance is the payload schema itself. A payload holds ids, numbers and short fixed values only (PRD, Event log, principle 7): test/contract/payload_schemas_test.rb also requires every string property, at any depth, to be closed by enum, const, format uuid or format date-time, or be an explicitly listed bounded identifier.",
   "type": "object",
   "additionalProperties": false,
   "required": ["$schema", "title", "type", "additionalProperties", "properties", "required", "examples"],

@@ -252,6 +252,12 @@ module ExpectedSchema
       indexes: [ idx("workspace_id"), idx("rule_id", "version", unique: true), idx("rule_id", "id", unique: true) ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("rule_id", "rules") ]
     },
+    "imaginarium_catalogs" => {
+      columns: { "version" => int, "document" => jsonb },
+      indexes: [],
+      foreign_keys: [],
+      primary_key: "version"
+    },
     "tasks" => {
       columns: OWNED.merge(
         "project_id" => uuid(null: true),
@@ -686,8 +692,8 @@ module ExpectedSchema
   }.freeze
 
   # The tables with no workspace_id: the workspaces themselves, and the
-  # record of the database's backups (milestone 3 plan HB-4).
-  NOT_OWNED = %w[workspaces backup_runs].freeze
+  # backup history and the Imaginarium catalog shared across workspaces.
+  NOT_OWNED = %w[workspaces backup_runs imaginarium_catalogs].freeze
 
   # Rails' own bookkeeping tables, not part of the Data model.
   RAILS_TABLES = %w[schema_migrations ar_internal_metadata].freeze

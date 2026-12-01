@@ -61,7 +61,7 @@ without the owner having to write one.
 - Prompts that owners write and share, a marketplace, ratings or payments.
 - Choosing a project when sending. Imaginarium tasks always go to the
   Imaginarium project.
-- Downloading new prompts from the internet. The catalog ships with the app.
+- Downloading new prompts from the internet. The gallery uses the workspace's local API.
 - Adding an image-generation tool to Leverage. Picture prompts rely on an
   agent that already has one.
 
@@ -100,8 +100,8 @@ reference and product questions.
 
 Part 4 is built, and IM-20 to IM-23 are now FR-026 to FR-029 in
 [docs/PRD.md](../PRD.md#the-prompt-catalog-functional-requirements),
-which is their home. The catalog is JSON compiled into the app rather than
-a separate file in the app bundle.
+which is their home. For the database-backed gallery, see the current
+requirements and the [catalog publishing procedure](../DEPLOY.md#publishing-an-imaginarium-catalog). The table below preserves the original proposal.
 
 | ID | Requirement |
 | --- | --- |

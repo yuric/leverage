@@ -52,6 +52,10 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.events(afterSeq: afterSeq, limit: limit, wait: wait) }
     }
 
+    func imaginariumCatalog() async throws -> ImaginariumCatalog {
+        try await guarded { try await base.imaginariumCatalog() }
+    }
+
     func board() async throws -> Board { try await guarded { try await base.board() } }
 
     func task(id: UUID) async throws -> TaskPage { try await guarded { try await base.task(id: id) } }

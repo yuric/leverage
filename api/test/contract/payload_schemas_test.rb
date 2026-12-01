@@ -18,8 +18,10 @@ module PayloadRules
   # still carry a `pattern` and a `maxLength`. Reviewed and cited: the PRD
   # says the payload carries "the model actually used" next to the
   # credential's id (Credentials, Handoff, What is recorded), and a model
-  # name is not a closed list.
+  # name is not a closed list. FR-041 records an entry identifier from
+  # a published Imaginarium catalog revision.
   OPEN_STRINGS = {
+    [ "task.created", "imaginarium_entry" ] => "PRD FR-041",
     [ "task.claimed", "model" ] => "PRD Credentials, What is recorded",
     [ "review.started", "model" ] => "PRD Credentials, What is recorded",
     [ "job.claimed", "model" ] => "PRD Credentials, What is recorded",
@@ -362,21 +364,28 @@ class PayloadSchemasTest < Minitest::Test
     refute_empty Leverage::Contract.validate_payload("inbox.resolved", 1, { "choice" => "open_agents" })
   end
 
-  # The newest task.created is one shape for every task (README,
-  # Versioning): a task that is not from the gallery names no entry (null)
-  # and no criteria (an empty list), and both fields are required.
-  def test_created_events_have_one_shape_with_the_closed_catalog_vocabulary_or_null
-    schema = schema_for("task.created", 2)
-    entries = schema.dig("properties", "imaginarium_entry", "enum")
+  def test_version_two_task_created_retains_the_original_catalog_vocabulary
+    entries = schema_for("task.created", 2).dig("properties", "imaginarium_entry", "enum")
     assert_equal registry.fetch("lists").fetch("imaginarium_entries") + [ nil ], entries
+    ordinary = { "state" => "backlog", "added_action_ids" => [], "imaginarium_entry" => nil, "added_criterion_ids" => [] }
+    assert_empty Leverage::Contract.validate_payload("task.created", 2, ordinary)
+    assert_empty Leverage::Contract.validate_payload("task.created", 2, ordinary.merge("imaginarium_entry" => "pocket-to-do"))
+    refute_empty Leverage::Contract.validate_payload("task.created", 2, ordinary.merge("imaginarium_entry" => "unlisted-prompt"))
+  end
+
+  def test_current_task_created_accepts_a_catalog_identifier_or_null_and_forbids_content
+    schema = schema_for("task.created", 3)
     assert_equal %w[added_action_ids added_criterion_ids imaginarium_entry state], schema.fetch("required").sort
     ordinary = { "state" => "backlog", "added_action_ids" => [], "imaginarium_entry" => nil, "added_criterion_ids" => [] }
     assert_includes schema.fetch("examples"), ordinary
-    assert_empty Leverage::Contract.validate_payload("task.created", 2, ordinary)
-    refute_empty Leverage::Contract.validate_payload("task.created", 2, ordinary.except("imaginarium_entry"))
-    refute_empty Leverage::Contract.validate_payload("task.created", 2, ordinary.except("added_criterion_ids"))
-    refute_empty Leverage::Contract.validate_payload("task.created", 2, ordinary.merge("imaginarium_entry" => "unlisted-prompt"))
-    refute_empty Leverage::Contract.validate_payload("task.created", 2, ordinary.merge("catalog_version" => 1))
+    assert_empty Leverage::Contract.validate_payload("task.created", 3, ordinary)
+    assert_empty Leverage::Contract.validate_payload("task.created", 3, ordinary.merge("imaginarium_entry" => "new-gallery-project"))
+    refute_empty Leverage::Contract.validate_payload("task.created", 3, ordinary.except("imaginarium_entry"))
+    refute_empty Leverage::Contract.validate_payload("task.created", 3, ordinary.except("added_criterion_ids"))
+    refute_empty Leverage::Contract.validate_payload("task.created", 3, ordinary.merge("imaginarium_entry" => "Build a project"))
+    refute_empty Leverage::Contract.validate_payload("task.created", 3, ordinary.merge("imaginarium_entry" => "someone@example.test"))
+    refute_empty Leverage::Contract.validate_payload("task.created", 3, ordinary.merge("imaginarium_entry" => "a" * 129))
+    refute_empty Leverage::Contract.validate_payload("task.created", 3, ordinary.merge("catalog_version" => 1))
   end
 
   # json_schemer asserts formats, so format uuid and date-time close a string.
@@ -422,10 +431,11 @@ class PayloadSchemasTest < Minitest::Test
     end
   end
 
-  # ARCHITECTURE: payloads hold no personal data; a model name is the one
-  # open string, and it cannot hold an email address.
+  # ARCHITECTURE: payloads hold no personal data, including in model names.
   def test_a_model_name_cannot_hold_an_email_address
     PayloadRules::OPEN_STRINGS.each_key do |type, property|
+      next unless property == "model"
+
       pattern = Regexp.new(schema_for(type, 1).fetch("properties").fetch(property).fetch("pattern"))
       refute_match pattern, "someone@example.test", "#{type}.#{property}"
       assert_match pattern, "claude-model-1", "#{type}.#{property}"
