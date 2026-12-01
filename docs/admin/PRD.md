@@ -1,8 +1,9 @@
 # The admin page
 
-Status: Proposed on 1 December 2026 in an office hours session with the
-maintainer, for eng review. Nothing here is accepted into the
-[main PRD](../PRD.md) yet. The `AD-` IDs refer to this proposal.
+Status: Accepted on 1 December 2026 after office hours, an eng review and a
+design review with the maintainer. The requirements are in the
+[main PRD](../PRD.md#admin-page) as FR-087 to FR-103; AD-1 to AD-17 here map
+to them in order (AD-1 is FR-087, AD-17 is FR-103).
 
 The admin page lets the operator of Leverage see and manage every hosted
 Leverage account, and each account's [hosted apps](../hosted-apps/PRD.md),

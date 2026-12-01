@@ -136,6 +136,15 @@ The run ends when the build is done or the owner stops it.
 
 ### In flight
 
+- Admin page v1. The owner accepted it on 1 December 2026: the requirements
+  are in [the PRD](PRD.md#admin-page) as FR-087 to FR-103, with the design,
+  screen decisions and what ships first in
+  [docs/admin/PRD.md](admin/PRD.md). Codex builds it in its own pull
+  request from `main`; Claude reviews it and approves before it merges. No
+  code has changed yet. Hosted apps stay a proposal in
+  [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) until a Lambda spike and a
+  second eng review.
+
 - The unattended deploy of the latest approved Mac beta on CAIO is open as
   [#58](https://github.com/yuric/leverage/pull/58), not merged.
 
