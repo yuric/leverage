@@ -23,7 +23,7 @@ spotlight takes over when the assistant is left
 ([docs/onboarding/PRD.md](docs/onboarding/PRD.md));
 the first tab is named Task board. The app shows questions,
 access requests, outward actions, projects and spending, Activity,
-Decided for you, content deletion and workspace settings. Connect offers
+Decided for you, content deletion, Export Workspace and workspace settings. Connect offers
 five roles and defaults to General, which builds, reviews, drafts contracts
 and handles orchestrator jobs. A seat that connects on its own gets one
 landing prompt and reads its instructions from `GET /v1/join`, then works

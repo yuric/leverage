@@ -10,6 +10,11 @@ once it makes its first release.
 
 ### Added
 
+- File > Export Workspace… saves your projects, tasks and their results
+  into a new private folder on your Mac, as a readable Markdown file and a
+  versioned JSON file. It holds no passwords, tokens, sign-ins or deleted
+  content, and the app says how to store it safely (FR-085).
+
 - All 32 Imaginarium prompts have individual cover images. The gallery
   reads prompts, descriptions and artwork from the local database, so
   catalog revisions can be published without rebuilding the Mac app.

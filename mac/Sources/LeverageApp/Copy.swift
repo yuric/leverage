@@ -34,5 +34,6 @@ enum CopyCatalogs {
         WorkspaceSettingsCopy.self,
         SetupAssistantCopy.self,
         SetupChecklistCopy.self,
+        ExportCopy.self,
     ]
 }

@@ -97,6 +97,7 @@ module Leverage
         "start_action" => "v1/agent/actions#start",
         "report_action_done" => "v1/agent/actions#done",
         "list_decisions" => "v1/owner/decisions#index",
+        "get_workspace_export" => "v1/owner/exports#show",
         "list_projects" => "v1/owner/projects#index",
         "create_project" => "v1/owner/projects#create",
         "edit_brief" => "v1/owner/projects#brief",
