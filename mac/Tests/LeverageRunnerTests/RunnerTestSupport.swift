@@ -141,6 +141,16 @@ final class ScriptedDriver: ToolDriver, @unchecked Sendable {
         }
     }
 
+    /// What a failed run other than a ceiling stop paid for, as a token
+    /// run's driver meters it; nothing by default, as a login's.
+    private var paidOnFailure = RunSpent.none
+    func payOnFailure(_ spent: RunSpent) { lock.withLock { paidOnFailure = spent } }
+
+    func spent(by run: ToolRun) -> RunSpent {
+        if case .failed(let failure, _) = run, !failure.isSpendCeiling { return lock.withLock { paidOnFailure } }
+        return run.reported
+    }
+
     var runs: [Run] { lock.withLock { recorded } }
     var cancelledRuns: Int { lock.withLock { cancelled } }
 

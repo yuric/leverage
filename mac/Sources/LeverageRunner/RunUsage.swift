@@ -54,6 +54,20 @@ struct RunUsage: Equatable, Sendable {
     }
 }
 
+/// What a tool run paid for: the tokens and the spend it reports (FR-077).
+/// A login's failed run reports none, as before.
+struct RunSpent: Equatable, Sendable {
+    var tokens: Int
+    var spend: Decimal
+
+    static let none = RunSpent(tokens: 0, spend: 0)
+
+    /// This and `other` together.
+    func adding(_ other: RunSpent) -> RunSpent {
+        RunSpent(tokens: HarnessTranslations.sum(tokens, other.tokens), spend: spend + other.spend)
+    }
+}
+
 /// The prices a run on an API token is charged at (FR-077, ADR 0024 items
 /// 14 and 15): its provider's catalog entry for the seat's model. A run on
 /// a model with no catalog price is refused before any tool starts

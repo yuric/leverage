@@ -1056,8 +1056,13 @@ catalog price or does not support tools. The runner sums each request's
 spend while the tool runs and stops the tool once the run's spend reaches
 `LEVERAGE_RUN_SPEND_CEILING`, the `start_seat` request's
 `run_spend_ceiling`; a builder then reports the spend with
-`run_ceiling_reached` and waits on hold. With no ceiling, no run is
-stopped for its spend. A token has no status command: after a failure no
+`run_ceiling_reached` and waits on hold, and a check or a draft reports it
+with `report_cost` on its task, with `run_ceiling_reached`, and sends no
+result. With no ceiling, no run is stopped for its spend. A token run that
+fails part way reports the requests it finished: a builder in
+`report_cost`, a question or an approval in its result, and a check or a
+draft that sends no result in `report_cost` on its task. A token has no
+status command: after a failure no
 reply settles, the runner asks the provider's validity request.
 
 An orchestrator's rule check and a planner's draft run each tool in its

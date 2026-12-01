@@ -319,12 +319,17 @@ public struct StandInScenario: Encodable, Sendable {
     public var opencodeToolSteps: Int?
     public var opencodeStepTokens: OpenCodeTokens?
     public var opencodeStepSeconds: Double?
+    /// opencode: after its tool-call steps, an error line with this status
+    /// and exit 1, instead of the answer.
+    public var opencodeErrorStatus: Int?
 
     public init(
         reviews: [Review] = [], gateFile: String? = nil, builder: Builder = .evidence,
         directives: [Directive] = [], usage: [UsageDirective] = [], opencodeToolSteps: Int? = nil,
-        opencodeStepTokens: OpenCodeTokens? = nil, opencodeStepSeconds: Double? = nil
+        opencodeStepTokens: OpenCodeTokens? = nil, opencodeStepSeconds: Double? = nil,
+        opencodeErrorStatus: Int? = nil
     ) {
+        self.opencodeErrorStatus = opencodeErrorStatus
         self.reviews = reviews
         self.gateFile = gateFile
         self.builder = builder

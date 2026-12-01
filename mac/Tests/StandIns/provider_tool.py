@@ -771,6 +771,8 @@ def opencode(argv):
       "opencode_tool_steps": 1        tool-call steps before the answer
       "opencode_step_tokens": {...}   each tool-call step's tokens
       "opencode_step_seconds": 0      a pause after each tool-call step
+      "opencode_error_status": 500    after the tool-call steps, an error
+                                      line with this status, and exit 1
     """
     if argv == ["--version"]:
         print(VERSIONS["opencode"])
@@ -814,6 +816,12 @@ def opencode(argv):
     for step in range(int(plan.get("opencode_tool_steps", 1))):
         opencode_step(f"msg_{step}", plan.get("opencode_step_tokens") or OPENCODE_STEP_TOKENS, "tool-calls")
         time.sleep(float(plan.get("opencode_step_seconds", 0)))
+    if plan.get("opencode_error_status"):
+        status = int(plan["opencode_error_status"])
+        opencode_line("error", error={"type": "provider.internal", "status": status,
+                                      "message": f"Provider request failed with HTTP {status}",
+                                      "response": {"body": json.dumps({"error": {"code": status}})}})
+        return 1
     text = answer(prompt, os.getcwd())
     opencode_step("msg_final", OPENCODE_FINAL_TOKENS, "stop", text=text)
     return 0

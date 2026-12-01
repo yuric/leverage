@@ -353,7 +353,8 @@ extension FlowContext {
     /// Reports the usage of every finished tool attempt, including the
     /// attempts that the interruption handler can retry for build work. A
     /// run on an API token reports its spend from the model catalog's
-    /// prices; a login's is 0 (FR-077). A run the runner stopped at its
+    /// prices, a failed one the requests it finished; a login's is 0
+    /// (FR-077). A run the runner stopped at its
     /// per-run spend ceiling is reported with `run_ceiling_reached`, and the
     /// flow then waits on hold: the server holds the task with `budget` for
     /// the owner to decide (ADR 0024 item 16).
@@ -365,19 +366,17 @@ extension FlowContext {
                 try Task.checkCancellation()
                 let run = try await driver.execute(prompt: prompt, in: folder, purpose: .build)
                 try Task.checkCancellation()
-                let cost: ReportCostRequest
+                // A token run that failed part way still reports what it paid
+                // for; a login's failed run reports nothing, as before.
+                let spent = driver.spent(by: run)
                 let record: RunEvidence?
+                var ceiling = false
                 switch run {
-                case .answered(let answer):
-                    cost = ReportCostRequest(tokens: answer.usage.tokens, spend: answer.spend)
-                    record = nil
-                case .failed(.spendCeilingReached(let tokens, let spend), _):
-                    cost = ReportCostRequest(tokens: tokens, spend: spend, runCeilingReached: true)
-                    record = nil
-                case .failed(_, let failureRecord):
-                    cost = ReportCostRequest(tokens: 0, spend: 0)
-                    record = failureRecord
+                case .answered: record = nil
+                case .failed(.spendCeilingReached, _): (record, ceiling) = (nil, true)
+                case .failed(_, let failureRecord): record = failureRecord
                 }
+                let cost = ReportCostRequest(tokens: spent.tokens, spend: spent.spend, runCeilingReached: ceiling)
                 switch try await command("report_cost", { try await api.reportCost(taskID: taskID, cost, key: $0) }) {
                 case .completed: return run
                 case .refused(let code): throw CostReportFailure(code: code, toolRecord: record)

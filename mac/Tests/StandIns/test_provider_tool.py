@@ -1268,6 +1268,15 @@ class OpenCode(StandInTestCase):
         self.assertEqual(len(finishes), 4)
         self.assertEqual(finishes[0]["tokens"], tokens)
 
+    def test_an_error_after_the_tool_steps_follows_the_scenario(self):
+        self.write_scenario({"opencode_tool_steps": 2, "opencode_error_status": 500})
+        out = self.run_opencode("Work on criterion 1. End with LEVERAGE-EVIDENCE: <where>.")
+        self.assertEqual(out.returncode, 1)
+        events = self.lines(out)
+        self.assertEqual([e["type"] for e in events].count("step_finish"), 2)
+        self.assertEqual((events[-1]["type"], events[-1]["error"]["status"]), ("error", 500))
+        self.assertFalse(os.path.exists(os.path.join(self.work, "criterion-1.txt")))
+
     def test_a_directive_plays_an_error_line_from_its_reply_file(self):
         self.write_scenario({"directives": [{"tool": "opencode", "account": None, "on_prompt": 1,
                                              "reply": "opencode/openrouter/run-limit-spend.json"}]})

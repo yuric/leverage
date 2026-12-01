@@ -18,21 +18,31 @@ struct DraftJob: Sendable {
         }
         let nonce = JobPrompts.makeNonce()
         let prompt = JobPrompts.draft(material: input.material, nonce: nonce)
-        switch try await JobToolRun.run(prompt, job: claim.jobID, timeLimit: limit, context: context) {
+        let ran = try await JobToolRun.run(prompt, job: claim.jobID, timeLimit: limit, context: context)
+        // With no draft, no result carries what the run paid for, so it goes
+        // in report_cost on the task (FR-077); a login's reports as before.
+        func reportUnsent(_ paid: RunSpent, ceilingReached: Bool = false) async throws {
+            try await JobToolRun.reportUnsent(
+                paid, ceilingReached: ceilingReached, taskID: input.taskID, job: claim.jobID, context: context)
+        }
+        switch ran.result {
         case .answered(let answer):
+            let paid = ran.failedSpent.adding(RunSpent(tokens: answer.usage.tokens, spend: answer.spend))
             guard let contract = DraftParser.parse(answer.text, nonce: nonce, material: input.material) else {
                 context.state.toolFailed()
                 context.log.warning("job \(claim.jobID.contractString): no draft")
+                try await reportUnsent(paid)
                 return .noResult
             }
             context.state.toolAnswered()
-            return .result(JobResultRequest(
-                result: .contractDraft(contract), tokens: answer.usage.tokens, spend: answer.spend))
+            return .result(JobResultRequest(result: .contractDraft(contract), tokens: paid.tokens, spend: paid.spend))
         case .failed(let failure):
             context.state.toolFailed()
             context.log.warning("job \(claim.jobID.contractString): \(failure)")
+            try await reportUnsent(ran.failedSpent, ceilingReached: failure.isSpendCeiling)
             return .noResult
         case .accountStopped(let report):
+            try await reportUnsent(ran.failedSpent)
             return .accountStopped(report)
         }
     }

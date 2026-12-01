@@ -99,9 +99,27 @@ struct ToolRunRequest: Equatable, Sendable {
 /// throws.
 protocol ToolDriver: Sendable {
     func execute(_ request: ToolRunRequest) async throws -> ToolRun
+    /// What `run`, one of this driver's runs, paid for (FR-077): an answer's
+    /// tokens and spend, a run stopped at its ceiling's, and for a run on an
+    /// API token that failed part way, the requests it finished. The default
+    /// reports a failure other than the ceiling as nothing, as a login's is.
+    func spent(by run: ToolRun) -> RunSpent
+}
+
+extension ToolRun {
+    /// What the run itself states it paid for: an answer's tokens and
+    /// spend, or a ceiling stop's; nothing for any other failure.
+    var reported: RunSpent {
+        switch self {
+        case .answered(let answer): RunSpent(tokens: answer.usage.tokens, spend: answer.spend)
+        case .failed(.spendCeilingReached(let tokens, let spend), _): RunSpent(tokens: tokens, spend: spend)
+        case .failed: .none
+        }
+    }
 }
 
 extension ToolDriver {
+    func spent(by run: ToolRun) -> RunSpent { run.reported }
     /// A run with the configuration's limit, and the seat's model unless it
     /// is the answering check (milestone 2's form).
     func execute(prompt: String, in folder: URL, purpose: ToolPurpose) async throws -> ToolRun {
@@ -225,6 +243,21 @@ struct ProcessToolDriver: ToolDriver {
         } catch let failure as ToolFailure {
             return .failed(failure, record)
         }
+    }
+
+    /// A failed run on an API token paid for every request it finished
+    /// before the failure: their tokens and spend, metered from the tool's
+    /// output as a finished run's are (FR-077). A login's failed run, and a
+    /// run that never started, report nothing, as before.
+    func spent(by toolRun: ToolRun) -> RunSpent {
+        guard case .failed(let failure, let evidence) = toolRun, !failure.isSpendCeiling, let pricing = run.pricing,
+              case .process(let record)? = evidence
+        else { return toolRun.reported }
+        var meter = SpendMeter(pricing: pricing, ceiling: nil)
+        for line in record.standardOutput.split(separator: UInt8(ascii: "\n")) {
+            if case .usage(let request) = translation.watch(line: Data(line)) { meter.add(request) }
+        }
+        return RunSpent(tokens: meter.usage.tokens, spend: meter.spend)
     }
 
     /// Runs a tool that reads its prompt from standard input: the prompt is

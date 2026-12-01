@@ -129,7 +129,12 @@ extension JobToolRun {
                 context.log.warning("job \(job): \(reason)")
                 return .noResult
             }
-            switch try await run(framed, job: claim.jobID, timeLimit: limit, context: runContext) {
+            let ran = try await run(framed, job: claim.jobID, timeLimit: limit, context: runContext)
+            // A failed token run's spend goes in the result, fallback
+            // included (FR-077); a login's failed run adds nothing.
+            tokens += ran.failedSpent.tokens
+            spend += ran.failedSpent.spend
+            switch ran.result {
             case .answered(let answer):
                 tokens += answer.usage.tokens
                 spend += answer.spend
@@ -139,11 +144,9 @@ extension JobToolRun {
                 }
                 context.state.toolFailed()
                 context.log.warning("job \(job), run \(attempt): no result marker")
-            case .failed(.spendCeilingReached(let ceilingTokens, let ceilingSpend)):
-                // Counted, and not tried again: another run would spend
-                // past the ceiling (FR-077).
-                tokens += ceilingTokens
-                spend += ceilingSpend
+            case .failed(.spendCeilingReached):
+                // Counted above, and not tried again: another run would
+                // spend past the ceiling (FR-077).
                 context.state.toolFailed()
                 context.log.warning("job \(job), run \(attempt): the run's spend reached its ceiling")
                 break attempts
