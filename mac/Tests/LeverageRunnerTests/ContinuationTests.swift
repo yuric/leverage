@@ -211,7 +211,7 @@ struct ContinuationTests {
             environment["LEVERAGE_CREDENTIAL_ID"] = UUID().contractString
             environment["LEVERAGE_CONTINUE_TASK_ID"] = taskID.contractString
             let configuration = try RunnerConfiguration(environment: environment)
-            _ = try await ProcessToolDriver(tool: configuration.tool)
+            _ = try await RunDrivers.driver(for: configuration.run)
                 .run(prompt: DriverTests.buildPrompt, in: setup.work, purpose: .build)
             let argv = try setup.lastCall().argv
             if let model {

@@ -1,0 +1,38 @@
+class AccountDeletionsController < ApplicationController
+  CONFIRMATION = "delete".freeze
+
+  def new
+    return head :not_acceptable if native_request?
+    @user = current_session&.user
+    redirect_to new_session_path unless @user
+  end
+
+  # A session alone cannot delete the account: the request also carries the
+  # current password and an explicit confirmation. Wrong passwords share the
+  # sign-in failure allowance, so a stolen session cannot guess faster.
+  def create
+    user_session = current_session
+    unless user_session
+      return problem("Sign in to Leverage again.", :unauthorized) if native_request?
+      return redirect_to new_session_path, status: :see_other
+    end
+    password = account_fields(:account_deletion, :password)[:password]
+    unless params.dig(:account_deletion, :confirmation) == CONFIRMATION
+      return problem("Confirm that you want to delete your Leverage account.")
+    end
+
+    deleted = false
+    return unless throttle("sign-in/failures", 10) { deleted = User.delete_with_password(user_session, password) }
+    return problem("Check your password.", :forbidden) unless deleted
+
+    # The log names no account: the deleted address is not kept for auditing.
+    Rails.logger.info("Account deleted on request of its owner")
+    if native_request?
+      head :no_content
+    else
+      reset_session
+      redirect_to new_session_path, notice: "Your Leverage account is deleted. A confirmation is on its way to your email.",
+        status: :see_other
+    end
+  end
+end

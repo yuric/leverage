@@ -23,16 +23,24 @@ class AccountMailRequest < ApplicationRecord
     end
   end
 
-  def deliver
-    # A worker interrupted after email acceptance can deliver a duplicate. The
-    # links share the same one-time account state, so only one can be redeemed.
-    unless user.disabled_at? || (purpose == "verify" && user.verified_at?)
-      AccountMailer.public_send(purpose, user).deliver_now
-    end
-    destroy!
+  # Deliver a queued message once, or schedule a retry with backoff after a
+  # transient transport failure. Account deletion notices share this policy.
+  def self.attempt(record)
+    yield
+    record.destroy!
   rescue Net::SMTPError, IOError, SystemCallError, Timeout::Error, SocketError, OpenSSL::SSL::SSLError,
     Aws::SESV2::Errors::ServiceError, Aws::Errors::MissingCredentialsError, Seahorse::Client::NetworkingError => error
     Rails.logger.warn("Account mail delivery failed (#{error.class.name}); retry scheduled")
-    update!(attempts: attempts + 1, available_at: [2**[attempts, 10].min, 900].min.seconds.from_now)
+    record.update!(attempts: record.attempts + 1, available_at: [2**[record.attempts, 10].min, 900].min.seconds.from_now)
+  end
+
+  def deliver
+    # A worker interrupted after email acceptance can deliver a duplicate. The
+    # links share the same one-time account state, so only one can be redeemed.
+    self.class.attempt(self) do
+      unless user.disabled_at? || (purpose == "verify" && user.verified_at?)
+        AccountMailer.public_send(purpose, user).deliver_now
+      end
+    end
   end
 end

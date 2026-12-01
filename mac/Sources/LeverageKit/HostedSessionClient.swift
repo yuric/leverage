@@ -7,6 +7,8 @@ public enum HostedSessionError: Error, Equatable, Sendable {
     case rejected, grantRejected, onlineRequired, wrongOwner, rateLimited, unavailable, invalidResponse
     case localPasswordRequired, deviceSessionExpired
     case localPasswordRateLimited(retryAfter: Int?)
+    /// Account deletion refused the password entered for it.
+    case passwordRejected
 }
 
 /// The account service assigns the stable ID. Emails may change.
@@ -63,6 +65,17 @@ public struct HostedSessionClient: Sendable {
         _ = try await request("DELETE", token: token, status: 204)
     }
 
+    /// Deletes the signed-in hosted account (FR-086). The account service also
+    /// requires the current password: the bearer alone cannot delete it.
+    public func deleteAccount(_ token: String, password: String) async throws {
+        let body = try JSONEncoder().encode(["account_deletion": ["password": password, "confirmation": "delete"]])
+        _ = try await request("POST", token: token, status: 204, url: deletionEndpoint, body: body)
+    }
+
+    private var deletionEndpoint: URL {
+        accountEndpoint.deletingLastPathComponent().appending(path: "account_deletion")
+    }
+
     /// Each exchange mints a single-use grant. A retry must mint a new one, even when the
     /// workspace response was lost. Only the fixed account origin receives the reusable bearer.
     public func exchange(
@@ -107,6 +120,13 @@ public struct HostedSessionClient: Sendable {
         return workspace.appending(path: String(operation.path.dropFirst()))
     }
 
+    /// The account service's own JSON error text, if the reply is one.
+    private static func problem(in http: HTTPURLResponse, data: Data) -> String? {
+        struct AccountProblem: Decodable { let error: String }
+        guard http.mimeType == "application/json" else { return nil }
+        return try? JSONDecoder().decode(AccountProblem.self, from: data).error
+    }
+
     private static func isBase64URL(_ byte: UInt8) -> Bool {
         (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte) || byte == 45 || byte == 95
     }
@@ -115,7 +135,6 @@ public struct HostedSessionClient: Sendable {
         _ method: String, token: String? = nil, status: Int, url: URL? = nil,
         key: IdempotencyKey? = nil, renewing: String? = nil, body: Data? = nil
     ) async throws -> Data {
-        struct AccountProblem: Decodable { let error: String }
         var request = URLRequest(url: url ?? accountEndpoint, timeoutInterval: HTTPTransport.requestTimeout)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -148,17 +167,20 @@ public struct HostedSessionClient: Sendable {
             // The deployed accounts endpoints use distinct JSON errors. A proxy may
             // also emit a JSON 401, so only the selected endpoint's refusal ends access.
             let rejection: String
-            switch (method, url == nil) {
-            case ("POST", true): rejection = "Check your email and password, and verify your email before signing in."
-            case ("POST", false): rejection = "A valid Leverage credential is required."
+            switch (method, url) {
+            case ("POST", nil): rejection = "Check your email and password, and verify your email before signing in."
+            case ("POST", deletionEndpoint): rejection = "Sign in to Leverage again."
+            case ("POST", _): rejection = "A valid Leverage credential is required."
             default: rejection = "Sign in to Leverage again."
             }
-            guard http.mimeType == "application/json", let problem = try? JSONDecoder().decode(AccountProblem.self, from: data),
-                  problem.error == rejection else {
-                throw HostedSessionError.invalidResponse
-            }
+            guard Self.problem(in: http, data: data) == rejection else { throw HostedSessionError.invalidResponse }
             throw HostedSessionError.rejected
         case 403 where key != nil: throw HostedSessionError.wrongOwner
+        case 403 where url == deletionEndpoint:
+            guard Self.problem(in: http, data: data) == "Check your password." else {
+                throw HostedSessionError.invalidResponse
+            }
+            throw HostedSessionError.passwordRejected
         case 429: throw HostedSessionError.rateLimited
         case 500...599: throw HostedSessionError.unavailable
         default: throw HostedSessionError.invalidResponse

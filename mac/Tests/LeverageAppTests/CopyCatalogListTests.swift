@@ -13,7 +13,7 @@ struct CopyCatalogListTests {
         #expect(names == [
             "ShellCopy", "SignInCopy", "BoardCopy", "AddTaskCopy", "TaskPageCopy", "AgentsCopy",
             "CredentialsCopy", "AddTokenCopy", "NeedsYouCopy", "HandoffCopy", "ImaginariumCopy", "RulesCopy",
-            "AppearanceSettingsCopy", "DecidedCopy",
+            "AppearanceSettingsCopy", "AccountSettingsCopy", "DecidedCopy",
             "ActivityCopy", "ProjectsCopy", "WorkspaceSettingsCopy", "SetupAssistantCopy", "SetupChecklistCopy",
             "SubscriptionCopy", "ExportCopy",
         ])

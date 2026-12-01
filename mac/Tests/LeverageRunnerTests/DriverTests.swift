@@ -65,9 +65,9 @@ struct DriverTests {
         }
 
         func driver(_ test: Case, model: String? = "model-x", effort: String? = "high", timeout: Int = 120) throws
-            -> ProcessToolDriver {
-            try ProcessToolDriver(
-                tool: ToolConfiguration(environment: environment(test, model: model, effort: effort, timeout: timeout)))
+            -> any ToolDriver {
+            try RunDrivers.driver(
+                for: RunConfiguration(environment: environment(test, model: model, effort: effort, timeout: timeout)))
         }
 
         func signIn(_ test: Case) throws {

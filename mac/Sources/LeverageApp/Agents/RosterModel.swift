@@ -198,7 +198,7 @@ final class RosterModel {
                 loginNames = Dictionary(
                     list.credentials.map { ($0.credential.id, $0.credential.name) }, uniquingKeysWith: { first, _ in first })
                 accounts = list.credentials.map(\.credential)
-                loginChoices = list.credentials.filter { $0.credential.kind == .login }
+                loginChoices = list.credentials.filter { ProviderTables.generated.runsWork($0.credential.provider) }
                     .sorted { $0.credential.position < $1.credential.position }.map(ConnectAgentModel.LoginChoice.init)
                 position = min(position, list.asOfSeq)
             } catch let error as TransportError where error.code == .unauthenticated {

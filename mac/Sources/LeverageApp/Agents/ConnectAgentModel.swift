@@ -78,7 +78,7 @@ final class ConnectAgentModel {
     var name = "" {
         didSet { if name != oldValue { nameLine = nil } }
     }
-    var provider: Provider = .claude
+    var provider: Provider
     var strengthRank = AgentStrength.standard.rawValue
     var connection: LandingPromptConnection = .http
     var modelName = "" {
@@ -100,6 +100,7 @@ final class ConnectAgentModel {
     @ObservationIgnored private let copy: @MainActor (String) -> Void
     @ObservationIgnored private let onConnected: @MainActor () -> Void
     @ObservationIgnored private let testedProviders: [Provider]
+    @ObservationIgnored private let tables: ProviderTables
     @ObservationIgnored private var sent: (request: ConnectSeatRequest, key: IdempotencyKey)?
     @ObservationIgnored private let generalTestedProviders: [Provider]
     @ObservationIgnored private var finished = false
@@ -113,9 +114,11 @@ final class ConnectAgentModel {
         api: any OwnerAPI, copy: @escaping @MainActor (String) -> Void, onConnected: @escaping @MainActor () -> Void,
         testedProviders: [Provider] = ContractLists.orchestratorTestedProviders,
         generalTestedProviders: [Provider] = ContractLists.generalTestedProviders,
-        preferredLoginID: UUID? = nil, preferredName: String? = nil
+        preferredLoginID: UUID? = nil, preferredName: String? = nil, tables: ProviderTables = .generated
     ) {
         self.api = api
+        self.tables = tables
+        provider = tables.defaultProvider
         self.preferredLoginID = preferredLoginID
         self.preferredName = preferredName
         self.copy = copy
@@ -135,14 +138,14 @@ final class ConnectAgentModel {
 
     // MARK: the form
 
-    /// The logins the role can run on: a Gemini login is left out for a
-    /// Reviewer, which the runner cannot do yet (CL-8).
+    /// The logins the role can run on: a login whose harness cannot review
+    /// (Antigravity's, today) is left out for a Reviewer (CL-8, FR-063).
     var logins: [LoginChoice] {
-        role == .reviewer ? allLogins.filter { $0.provider != .gemini } : allLogins
+        role == .reviewer ? allLogins.filter { tables.canReview($0.provider) } : allLogins
     }
 
     var geminiHiddenForReviewer: Bool {
-        role == .reviewer && allLogins.contains { $0.provider == .gemini }
+        role == .reviewer && allLogins.contains { !tables.canReview($0.provider) }
     }
 
     /// The provider whose tool the agent will run: the picked login's, or
@@ -220,7 +223,7 @@ final class ConnectAgentModel {
         do {
             let list = try await api.credentials()
             guard !finished, !Task.isCancelled else { return }
-            allLogins = list.credentials.filter { $0.credential.kind == .login }.map(LoginChoice.init)
+            allLogins = list.credentials.filter { tables.runsWork($0.credential.provider) }.map(LoginChoice.init)
             applyPreferredLogin()
             keepALoginPicked()
             if mode == .runOnLogin && !isModelAvailable { modelName = "" }

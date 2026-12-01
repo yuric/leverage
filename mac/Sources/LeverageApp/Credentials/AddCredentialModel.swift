@@ -77,14 +77,14 @@ final class AddCredentialModel {
     @ObservationIgnored private var checkTask: Task<Void, Never>?
     @ObservationIgnored private var installTask: Task<Void, Never>?
 
-    /// Only these have one sign-in for the Mac (CL-20, CL-21).
-    private static let oneForTheMac: Set<Provider> = [.gemini, .grok]
+    @ObservationIgnored private let tables: ProviderTables
 
     init(
         api: any OwnerAPI, credentialID: UUID = UUID(), onAdded: @escaping @MainActor () -> Void,
-        timing: FollowTiming = .normal, helper: any HelperSupervising
+        timing: FollowTiming = .normal, helper: any HelperSupervising, tables: ProviderTables = .generated
     ) {
         self.api = api
+        self.tables = tables
         self.helper = helper
         self.credentialID = credentialID
         self.onAdded = onAdded
@@ -111,9 +111,10 @@ final class AddCredentialModel {
         providers = ProviderNames.logins.map {
             ProviderChoice(
                 provider: $0, name: ProviderNames.name($0), kind: .login,
-                isAdded: Self.oneForTheMac.contains($0) && added.contains($0))
-        } + ProviderCatalog.tokenEntries.map {
-            ProviderChoice(provider: $0.provider, name: $0.displayName, kind: .apiToken, isAdded: false)
+                // A provider whose tool has one sign-in for the Mac takes one login (CL-20, CL-21, FR-064).
+                isAdded: tables.singleLogin($0) && added.contains($0))
+        } + ProviderNames.tokens.map {
+            ProviderChoice(provider: $0, name: ProviderNames.name($0), kind: .apiToken, isAdded: false)
         }
     }
 
@@ -299,7 +300,8 @@ final class AddCredentialModel {
         guard !isToken else { return }
         let waitingForSignIn = request.progress.contains { $0.state == .waitingForSignIn }
         signInNote = waitingForSignIn
-            ? (provider == .gemini ? CredentialsCopy.waitingGemini : CredentialsCopy.waitingSignIn).text : nil
+            ? (tables.hasSignInCommand(provider) ? CredentialsCopy.waitingSignIn : CredentialsCopy.waitingGemini).text
+            : nil
 
         if let waiting = request.progress.last(where: { $0.state == .waitingForInstall }) {
             let tool = ProviderNames.tool(provider)
