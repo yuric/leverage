@@ -43,7 +43,8 @@ struct LeverageApp: App {
                 AppearanceSettingsView(selection: $appearance)
                 if model.canDeleteHostedAccount {
                     AccountSettingsView(makeDeletion: { [model] in
-                        AccountDeletionModel(delete: { try await model.deleteHostedAccount(password: $0) })
+                        AccountDeletionModel(delete: { try await model.deleteHostedAccount(password: $0) },
+                                             export: { await WorkspaceExportFlow.run(api: model.screens?.owner) })
                     })
                 }
             }
