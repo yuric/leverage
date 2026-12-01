@@ -1,6 +1,8 @@
 require "test_helper"
 
 class ScenarioM5Test < ActiveSupport::TestCase
+  include OpenapiAssertions
+
   setup { @scenario = Scenario.new }
 
   test "a project can have a budget and an ordered brief" do
@@ -108,20 +110,49 @@ class ScenarioM5Test < ActiveSupport::TestCase
     approval_check = @scenario.rule_check(final_task, rule: rule, subject: action)
     question = @scenario.question(task)
     check = @scenario.rule_check(task, rule: @scenario.rule)
-    targets = { "contract_draft" => task, "approval" => approval_check, "question" => question, "rule_check" => check }
+    task.update!(budget_cap: 2)
+    hold = @scenario.hold(task, reason: "budget")
+    targets = { "contract_draft" => task, "approval" => approval_check, "question" => question,
+      "rule_check" => check, "propose_solutions" => InboxItem.find_by!(hold_id: hold.id) }
 
     Leverage::Contract.jobs.fetch("jobs").each do |definition|
       kind, role = definition.values_at("kind", "claimer_role")
       target = targets.fetch(kind)
       target_task = kind == "approval" ? final_task : task
-      queued = @scenario.job(kind: kind, task: target_task, target: target)
+      input = kind == "propose_solutions" ? solutions_input(task, target) : {}
+      queued = @scenario.job(kind: kind, task: target_task, target: target, input: input)
       seat = @scenario.seat(role: role)
-      claimed = @scenario.job(kind: kind, task: target_task, target: target, state: "claimed", seat: seat)
+      if (capability = definition["capability"])
+        SeatCapability.create!(workspace_id: task.workspace_id, seat_id: seat.id, capability: capability)
+        @scenario.append("seat.capabilities_declared", subject: seat, actor_kind: "seat", actor_id: seat.id,
+          payload: { capabilities: [ capability ] })
+      end
+      claimed = @scenario.job(kind: kind, task: target_task, target: target, state: "claimed", seat: seat, input: input)
 
       assert_equal [ "queued", role, nil ], [ queued.state, queued.seat_role, queued.claimed_by_seat_id ], kind
       assert_equal [ "claimed", role, seat.id ], [ claimed.state, claimed.seat_role, claimed.claimed_by_seat_id ], kind
       assert_equal [ Leverage::EventLog.kind_of(target), target.id ], [ claimed.target_kind, claimed.target_id ], kind
       assert_equal %w[job.queued job.claimed], Event.where(subject_id: claimed.id).order(:seq).pluck(:type)
+      if kind == "propose_solutions"
+        assert_equal [ kind ], SeatCapability.where(seat_id: seat.id).pluck(:capability)
+        assert_equal [ 2, { "kind" => kind } ], Event.find_by!(subject_id: queued.id, type: "job.queued").values_at(:schema_version, :payload)
+        assert_equal [ target.id, target.revision ], claimed.input.values_at("inbox_item_id", "revision")
+        assert_matches_component("ProposeSolutionsJobInput", claimed.input)
+      end
     end
+  end
+
+  private
+
+  def solutions_input(task, item)
+    criteria = Leverage::JobInputs.live_criteria(task).map { |criterion| criterion.slice("text", "kind", "state") }
+    choices = [
+      { choice: "raise_cap", text: "Raise the cap to 3.", shown_values: { budget_cap: 3 }, recommended: false, reason: nil },
+      { choice: "cancel", text: "Cancel the task.", shown_values: {}, recommended: false, reason: nil }
+    ]
+    assert_equal item.choices, choices.pluck(:choice)
+    { inbox_item_id: item.id, revision: item.revision, task_id: task.id, project_id: task.project_id,
+      material: { kind: item.kind, detail: nil, choices: choices, contract: task.slice("title", "details").merge("criteria" => criteria),
+        role_file: Leverage::RoleFiles.text("orchestrator"), job_rules: [] } }
   end
 end
