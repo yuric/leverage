@@ -1,0 +1,160 @@
+# The admin page
+
+Status: Proposed on 1 December 2026 in an office hours session with the
+maintainer, for eng review. Nothing here is accepted into the
+[main PRD](../PRD.md) yet. The `AD-` IDs refer to this proposal.
+
+The admin page lets the operator of Leverage see and manage every hosted
+Leverage account, and each account's [hosted apps](../hosted-apps/PRD.md),
+from `accounts.ageoflever.com/admin`. It lives in the account service
+(`accounts/`, [ADR 0020](../adr/0020-hosted-leverage-accounts.md),
+[ADR 0021](../adr/0021-host-the-account-service-on-aws.md)) and is open only to
+users with the admin role. It comes before hosted apps, which reads its
+setting for the number of free apps per account.
+
+## Design reference
+
+[`wireframe.html`](wireframe.html) is a rough, self-contained sketch of the
+users list, an app's detail page, the profile page and the two
+confirmations, followed by the Mac card from the hosted apps proposal. The
+names, emails and numbers in it are sample data.
+
+![Wireframe of the admin users list with one user's apps expanded, an app's detail page, the profile page, and the Lock and Delete confirmations](wireframe.png)
+
+## Why
+
+Today nobody can see who has a Leverage account, change an account's plan
+or details for support, or stop an account that misbehaves, except by
+working on the production database. Hosted apps make this urgent: they put
+code built for one account on Leverage's AWS, so the operator needs to see
+whose apps are running and to take one down.
+
+## Out of scope
+
+- Admin actions inside the Mac app. The admin page is a web page on the
+  account service only.
+- Seeing or changing anything inside an owner's workspace. Workspaces stay
+  on owners' Macs.
+- Roles other than user and admin, and per-admin permissions.
+- A profile page for users themselves. The profile is built so that it can
+  be reused for that later.
+- Bulk actions, exports and analytics across all users.
+
+## Requirements
+
+| ID | Requirement |
+| --- | --- |
+| AD-1 | Each hosted account has a role, user or admin. New accounts are users. |
+| AD-2 | An operator command in the account service makes an existing account an admin from an email address given when the command runs. The address is never stored in the repository, a migration or a seed. |
+| AD-3 | `/admin` and every page and action under it answer only to a signed-in, verified, unlocked admin using the browser session. Anyone else gets 403, or the sign-in page when not signed in. A request with the Mac's session (JSON or bearer) gets 406, as the account deletion page does. |
+| AD-4 | The users page shows the number of accounts and of locked accounts, a case-insensitive prefix search by email, first name or last name, 40 accounts per page, newest first, and one row per account: image, name, email, role, plan, number of live apps, last sign-in and number of sign-ins. Each row has Apps, Edit, Lock (or Unlock) and Delete. |
+| AD-5 | Role can be changed from the row, and plan through its own confirmation (AD-11). The plan list is the plans that exist (`starter`, `plus`, `pro` today, read from the billing code) and No plan. |
+| AD-6 | Apps opens, under the row, the account's apps: name, address, Private or Shared, awake or asleep, views in the last 7 days, last visit, date deployed, Details and Open. |
+| AD-7 | An app's page shows its owner (linking to the profile), its Imaginarium entry and version when it has one, views in the last 7 days and all time, visitors in the last 7 days, wake-ups and server errors in the last 7 days, views per day for 14 days, its address, when it was shared, when and from which task it was deployed, its image digest, size and stack, its database's name and size, and its last visit. It offers Open, Make private and Take down. An admin can open any app, private ones included, and every such open is recorded (AD-17). |
+| AD-8 | Edit opens the account's profile: image, first name, last name, email, Set new password, role, plan, sign-in count and last sign-in, and the account's apps. Save applies every change except the plan at once; each field can also be changed on its own. The plan changes only through its own confirmation (AD-11). |
+| AD-9 | Every account has a default image, drawn from its initials, until one is uploaded. Images are PNG or JPEG up to 5 MB, stored with Active Storage in an S3 bucket of the account service's AWS account, and shown only through an admin route. Use default removes an uploaded image and its stored file. |
+| AD-10 | Setting a new password or a new email ends every session of that account, through the same routine password recovery uses, and a sign-in in flight with the old email cannot outlive it. A new email stays verified; a notice goes to the old address, and the account's Stripe Customer email is updated, retried until it succeeds. |
+| AD-11 | Changing the plan is its own action: after a confirmation that names the plan and its price, it is recorded and then changes the account's ongoing Stripe subscription to that plan's price with Stripe's default proration, as the Subscription page does (FR-014). For an account with no ongoing subscription the plan cannot be changed and shows No subscription. No plan cancels at the end of the paid period (FR-015). |
+| AD-12 | Lock asks for confirmation, then sets `disabled_at` on the account, which ends its sessions and refuses its sign-ins, workspace grants and recovery mail, as `disabled_at` does today. Once hosted apps exist, Lock also turns Share off on the account's apps, so a locked account's apps cannot be opened but are not deleted; Unlock leaves them private. Lock leaves billing as it is, and its confirmation says renewal continues and points to No plan. A Mac signed in to the locked account locks its workspace within 15 minutes while online, and on reconnecting, through its existing hosted session check. Locked rows are shown greyed with a Locked tag. |
+| AD-13 | Delete shows the account's email with a Copy button and deletes only when the admin types that email exactly. It deletes the account through the same routine as [FR-086](../PRD.md#hosted-workspace-access), so it is refused, with the same message, while Stripe would still bill the account. Once hosted apps exist it also takes down the account's apps. |
+| AD-14 | An admin cannot lock, delete or remove the admin role from their own account. |
+| AD-15 | Each account's sign-ins are counted, and its last sign-in time is kept, from the release that adds this page on. |
+| AD-16 | The Settings page holds one setting, live apps per account, default 1, the same for every account, free or paid. An admin changes it without a code deploy. |
+| AD-17 | Every change an admin makes, and every admin open of an app, is recorded with the acting admin's and the account's IDs, the field and the time. A password or email is never recorded. Records keep no foreign key, so they outlive the deletion of either account; a setting change has no account. |
+
+## Screen design
+
+Decided in the design review on 1 December 2026.
+
+- **Layout and navigation.** `/admin` uses its own layout, up to 72rem
+  wide, with a top bar: Admin, Users, Settings. Detail pages show a back
+  trail, such as Users › Ada Lane › Pocket to-do. The live apps setting has
+  its own Settings page.
+- **Visual system.** `account.css` moves its colors into CSS variables
+  (`--ink`, `--surface`, `--line`, `--action`, `--focus`, plus new `--warn`
+  and `--ok`); `admin.css` builds the table and dialogs on them. Body text
+  is 16px, counts and dates use tabular digits, and no new font is added.
+  The existing account pages keep their look.
+- **Row actions.** Each users-list row shows four buttons: Apps, Edit, Lock
+  (Unlock on a locked row) and Delete.
+- **Narrow windows.** Below 48rem each users-list row becomes two lines:
+  the name with the email under it, Role and Plan as small text, and the
+  four buttons in a row beneath, each at least 44px tall. Sign-in figures
+  show only on the profile. Above 48rem the full table shows.
+- **Keyboard and screen readers.** Row buttons name the person, such as
+  "Lock Ada Lane". The users table has real column headers. Inline role and
+  plan selects are labelled. Lock and Delete confirm in a native dialog:
+  focus starts on Cancel, Escape closes it, and focus returns to the button
+  that opened it. The typed-email field has a label and its own error text.
+  Status lines are announced. Text contrast is at least 4.5:1, and the
+  visible focus ring stays.
+- **App page.** Under the title, one line of figures: "412 views · 38
+  visitors · 21 wake-ups · 0 errors in 7 days · 1,906 views all time", with
+  tabular digits and an error count above zero in the warning color. The
+  owner, address, Share state and actions come next; the 14-day chart sits
+  below the details. No stat tiles.
+- **States.**
+
+| Where | State | What the admin sees |
+| --- | --- | --- |
+| Users list | Search with no match | "No account matches ‘ad@’." and Clear search |
+| Users list | Paging | Previous and Next, with "41–80 of 1,284" |
+| Users list | Locked account | Grey row, a Locked tag, Unlock instead of Lock |
+| Any edit | Saved | A status line at the top, "Saved Ada Lane’s profile.", until the next page |
+| Any edit | Field error | The reason under the field, such as "Another account uses this email.", with the form kept as typed |
+| Plan | Changing | The button reads "Changing plan…" and is disabled |
+| Plan | Stripe failure | "Stripe didn’t answer, so the plan is unchanged. Try again." |
+| Image | Rejected | "Use a PNG or JPEG up to 5 MB." The old image stays |
+| Delete | Refused while billed | "Ada still has a running subscription. Choose No plan, then delete after the paid period ends." |
+
+## What ships first
+
+Version 1 of the admin page ships before hosted apps: the users list
+without its Apps column, the profile without its apps, roles, Lock, Unlock,
+Delete, the plan change and the live apps setting. AD-6, AD-7, the apps on
+the profile, Lock's Share off and Delete's take-down land with hosted apps,
+which own the app records and offer the account service an admin API
+([HA-19](../hosted-apps/PRD.md#requirements)).
+
+## Done when
+
+1. An operator runs the command with an address and that account opens
+   `/admin`; a user account gets 403 and a signed-out visitor gets the
+   sign-in page (AD-2, AD-3).
+2. The users page lists accounts, and the search finds an account by name
+   and by email (AD-4). With hosted apps, each account's apps open under
+   its row and on their own page (AD-6, AD-7).
+3. An admin changes each profile field, uploads an image and returns to the
+   default, and a password or email change signs the account out on the web
+   and on the Mac (AD-8 to AD-10).
+4. A plan change shows the price first, and Stripe's test mode shows the
+   subscription on the new price; No plan cancels it (AD-11).
+5. A locked account cannot sign in and Unlock restores it; Delete stays
+   disabled until the email is typed exactly (AD-12, AD-13).
+6. An admin cannot lock, delete or demote themselves (AD-14).
+7. The change log names the admin for every change in these checks, and no
+   password appears in it (AD-17).
+
+## Build order
+
+1. The migration: role, first and last name, image, sign-in count, last
+   sign-in, the setting and the change log, with the operator command.
+2. The users page and the profile, with role, names, email, password and
+   image.
+3. Lock, Unlock and Delete with their confirmations.
+4. The plan change through Stripe.
+5. The Apps sub-table and the app page, once hosted apps exist.
+
+## Decisions from eng review
+
+The eng review on 1 December 2026 settled the earlier open questions: a
+plan cannot be started for an account with no subscription (AD-11); plan
+changes prorate as FR-014 does; Delete is refused while Stripe bills
+(AD-13); Lock reaches the Mac through its existing 15-minute check (AD-12);
+an admin's email change stays verified (AD-10); images use Active Storage on
+S3 (AD-9); and `/admin` asks for the password at sign-in only.
+
+## Open questions
+
+1. **Privacy notice.** Admins can open private apps (AD-7); the Privacy page
+   should say so before hosted apps ship.
