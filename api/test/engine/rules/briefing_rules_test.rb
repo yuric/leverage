@@ -12,8 +12,8 @@ module Leverage
 
       def parts(task, seat = scenario.seat) = BriefingRules.call(task_id: task.id, seat_id: seat.id)
 
-      test "all seven shipped rules are in the briefing, in shipped order" do
-        expected = scenario.with_shipped_rules.map(&:id)
+      test "the enabled shipped rules are in the briefing, in shipped order" do
+        expected = scenario.with_shipped_rules.select(&:enabled).map(&:id)
 
         result = parts(scenario.task(state: "working"))
         assert_equal expected, result.map(&:id)

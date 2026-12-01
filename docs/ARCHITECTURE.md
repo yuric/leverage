@@ -696,7 +696,7 @@ and runner against the real API. `scripts/e2e_core_loop.sh` also runs
 Prompt agents against the real API to check joining, removing the seat,
 reporting a model and effort, adding a task and enforcing Deliver.
 `scripts/e2e_handoff.sh` runs the six interrupted cases, and
-`scripts/e2e_rule_checks.sh` runs the eight rule-check cases.
+`scripts/e2e_rule_checks.sh` runs the nine rule-check cases.
 `scripts/e2e_questions_approvals.sh` adds eight runs and starts the built
 MCP server against the real API with `ScriptedMCPClient`.
 `LeverageMCPTests` checks protocol, process, tool and heartbeat behavior.
@@ -1356,3 +1356,4 @@ Recorded so far:
 - [0016. An overturned approval that changes nothing is an event](adr/0016-an-overturned-approval-that-changes-nothing-is-an-event.md)
 - [0019. Direct Mac releases on notarized disk images](adr/0019-mac-release-disk-images.md)
 - [0020. One hosted Leverage account for web and Mac](adr/0020-hosted-leverage-accounts.md)
+- [0021. Host the account service on AWS](adr/0021-host-the-account-service-on-aws.md)

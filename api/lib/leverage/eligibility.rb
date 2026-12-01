@@ -49,13 +49,14 @@ module Leverage
 
     # A claim also needs the seat and the task to be free now. The gating
     # filter includes projects that reached their budget while the rule is on.
-    def momentary?(seat, task, at:, excluded_task_ids: nil)
+    def momentary?(seat, task, at:, excluded_task_ids: nil, check_give_back: true)
       return false unless Permissions.builds?(seat)
       return false if seat.paused || !idle_for_claim?(seat, at: at)
       return false if task.holder_seat_id || on_hold?(task) || PendingTransitions.of(task)
       return false if task.project_id && Project.exists?(id: task.project_id, paused: true)
       excluded_task_ids ||= Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids
       return false if excluded_task_ids.include?(task.id)
+      return false if check_give_back && give_back?(seat, task)
 
       placed_for?(seat, task, at)
     end
@@ -90,7 +91,11 @@ module Leverage
     # plan RD-14), so the override does what L910 says: the task proceeds
     # on the seat's next request.
     def next_task(seat, at: Time.current)
-      return nil unless may_claim?(seat, :task, at: at)
+      task_and_skipped(seat, at: at).first
+    end
+
+    def task_and_skipped(seat, at: Time.current)
+      return [ nil, [] ] unless may_claim?(seat, :task, at: at)
 
       excluded = Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids
       scope = Task.where(workspace_id: seat.workspace_id, state: "ready", holder_seat_id: nil)
@@ -101,9 +106,22 @@ module Leverage
       tasks = scope.order(PRIORITY_ORDER, :created_at, :id).to_a
       overridden = overridden_claim_task_ids(seat, tasks)
       first, rest = tasks.partition { |task| overridden.include?(task.id) }
-      (first + rest).find do |task|
-        claim_standing?(seat, task) && momentary?(seat, task, at: at, excluded_task_ids: excluded)
+      skipped = []
+      rule = Rules::Checkers::GiveBackExclusion.blocking(seat.workspace_id)
+      (first + rest).each do |task|
+        next unless claim_standing?(seat, task) &&
+          momentary?(seat, task, at: at, excluded_task_ids: excluded, check_give_back: false)
+
+        return [ task, skipped ] unless give_back?(seat, task, rule: rule)
+
+        skipped << task
       end
+      [ nil, skipped ]
+    end
+
+    def give_back?(seat, task, review: nil, rule: Rules::Checkers::GiveBackExclusion.blocking(seat.workspace_id))
+      !!rule && Rules::Scope.covers?(rule.version, task) &&
+        Rules::Checkers::GiveBackExclusion.releases(task, review_id: review&.id).key?(seat.id)
     end
 
     # The open review the seat would claim now, or nil: the oldest
@@ -139,11 +157,14 @@ module Leverage
       return [ nil, [] ] if gemini_review?(seat, provider)
 
       skipped = []
+      rule = Rules::Checkers::GiveBackExclusion.blocking(seat.workspace_id)
       open_reviews(seat).each do |review|
         if excluded.include?(review.id) || !Gating.provider_allowed?(task_id: review.task_id, provider: provider)
           skipped << review
         elsif placed_for?(seat, review, at)
-          return [ review, skipped ]
+          return [ review, skipped ] unless rule && give_back?(seat, Task.find(review.task_id), review: review, rule: rule)
+
+          skipped << review
         end
       end
       [ nil, skipped ]
@@ -161,10 +182,13 @@ module Leverage
     # placed for it. A seat that connects on its own reviews on its own
     # provider. The rule's answer is Gating's (provider_allowed?, HE-41),
     # always yes while the rule is off.
-    def may_review?(seat, review, at: Time.current)
+    def may_review?(seat, review, at: Time.current, check_give_back: true)
       return false unless seat && Roles.acts_as?(seat.role, "reviewer") && seat.enabled && !seat.paused && seat.removed_at.nil?
       return false unless Permissions.works?(seat)
       return false if built_by(seat).where(task_id: review.task_id).exists?
+      if check_give_back && (rule = Rules::Checkers::GiveBackExclusion.blocking(seat.workspace_id))
+        return false if give_back?(seat, Task.find(review.task_id), review: review, rule: rule)
+      end
       return Gating.provider_allowed?(task_id: review.task_id, provider: seat.provider) unless seat.credential_id
 
       account = Candidates.first_available(seat, nil, at)

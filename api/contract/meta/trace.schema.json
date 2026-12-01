@@ -32,7 +32,7 @@
         "seats": {"$ref": "#/$defs/rows"},
         "projects": {"$ref": "#/$defs/rows"},
         "rules": {
-          "description": "Every rule of the workspace: the seven shipped rules on or off, and any custom rule, with the fields of its current version.",
+          "description": "The shipped and custom rules present in the workspace for this trace, with the fields of each current version.",
           "$ref": "#/$defs/rows"
         }
       }

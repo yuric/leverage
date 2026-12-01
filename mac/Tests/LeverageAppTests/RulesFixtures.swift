@@ -4,7 +4,7 @@ import Testing
 
 @testable import LeverageApp
 
-/// Made-up rules for the Settings tests. The seven shipped rules are read from
+/// Made-up rules for the Settings tests. The shipped rules are read from
 /// `api/contract/shipped_rules.json`, so the screen is tried on the real
 /// names, moments, checkers and scopes and not on a copy of them.
 enum RulesFixtures {
@@ -40,7 +40,7 @@ enum RulesFixtures {
         UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", number))!
     }
 
-    /// The seven shipped rules, in the file's order, as the server would answer them.
+    /// The shipped rules, in the file's order, as the server would answer them.
     static func shippedRows() throws -> [RuleRow] {
         let data = try Data(contentsOf: repository.appending(path: "api/contract/shipped_rules.json"))
         let root = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])

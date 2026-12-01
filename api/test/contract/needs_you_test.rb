@@ -48,7 +48,10 @@ class NeedsYouTest < Minitest::Test
       entry["choices"].each do |choice|
         assert_includes Leverage::Contract.list("inbox_choices"), choice["choice"], entry["item"]
         if choice["choice"] == "open_agents"
-          assert_equal "agent_restart_failed", entry["item"]
+          assert_includes %w[agent_restart_failed reclaimed_task_waiting], entry["item"]
+          assert_nil choice["operation_id"]
+        elsif choice["choice"] == "open_task"
+          assert_equal "reclaimed_task_waiting", entry["item"]
           assert_nil choice["operation_id"]
         else
           op = operation(choice["operation_id"])

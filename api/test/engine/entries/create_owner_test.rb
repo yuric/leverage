@@ -4,7 +4,7 @@ require "test_helper"
 # 4 plan RD-1, RD-2): the first sign-in. In one transaction it creates the
 # workspace with its default settings, the one owner with a bcrypt digest
 # of the password, a session whose token is returned once and stored only
-# as a digest, and the seven shipped rules, whose rule.created by the owner
+# as a digest, and the shipped rules, whose rule.created by the owner
 # with the command's key are the workspace's first events (L434, SM-33;
 # milestone 2's "no event and no rule", EN-4, is replaced by RD-2). Allowed
 # once: a new key once an owner exists is 404.
@@ -33,9 +33,10 @@ class CreateOwnerTest < ActiveSupport::TestCase
     assert outcome.completed?
     user = User.find_by!(email_address: EMAIL)
     workspace = Workspace.find(user.workspace_id)
-    assert_equal [ counts[0] + 1, counts[1] + 8, counts[2] + 7, counts[3] + 1 ],
+    shipped_count = Leverage::Rules::Shipped.all.size
+    assert_equal [ counts[0] + 1, counts[1] + shipped_count + 1, counts[2] + shipped_count, counts[3] + 1 ],
       [ Workspace.count, Event.count, Rule.count, Project.count ],
-      "one workspace, its seven shipped rules and their seven events (L434, RD-1), and the Imaginarium project with its event (DB-53)"
+      "one workspace, its shipped rules and their events (L434, RD-1), and the Imaginarium project with its event (DB-53)"
     assert_equal 3600, workspace.lease_length_seconds, "the workspace has the default settings"
     assert user.authenticate(PASSWORD), "the password is kept as a digest that authenticates"
     refute_includes user.password_digest, PASSWORD
@@ -102,17 +103,17 @@ class CreateOwnerTest < ActiveSupport::TestCase
     events = Event.where(workspace_id: user.workspace_id).order(:seq).to_a
     rules = Rule.where(workspace_id: user.workspace_id).to_a.index_by(&:id)
     shipped = Leverage::Rules::Shipped.all
-    assert_equal [ "rule.created" ] * 7 + [ "project.created" ], events.map(&:type), "the project comes after the rules (DB-53)"
-    assert_equal (1..8).to_a, events.map(&:seq), "nothing comes before them"
-    rule_events = events.first(7)
+    assert_equal [ "rule.created" ] * shipped.size + [ "project.created" ], events.map(&:type), "the project comes after the rules (DB-53)"
+    assert_equal (1..(shipped.size + 1)).to_a, events.map(&:seq), "nothing comes before them"
+    rule_events = events.first(shipped.size)
     assert_equal shipped.map(&:key), rule_events.map { |event| rules.fetch(event.subject_id).key }
-    rule_events.each do |event|
+    rule_events.zip(shipped).each do |event, default|
       rule = rules.fetch(event.subject_id)
       version = RuleVersion.find_by!(rule_id: rule.id, version: 1)
-      assert_equal({ "rule_version_id" => version.id, "version" => 1, "enabled" => true }, event.payload)
+      assert_equal({ "rule_version_id" => version.id, "version" => 1, "enabled" => default.enabled }, event.payload)
       assert_equal [ "owner", user.id, "setup-1", "rule", nil ],
         [ event.actor_kind, event.actor_id, event.command_id, event.subject_kind, event.task_id ]
-      assert_equal [ true, 1 ], [ rule.enabled, rule.current_version ]
+      assert_equal [ default.enabled, 1 ], [ rule.enabled, rule.current_version ]
       assert_equal [ "shipped", "owner", user.id ], [ version.origin, version.author_kind, version.author_id ]
     end
     assert outcome.completed?

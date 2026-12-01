@@ -31,12 +31,12 @@ module Leverage
 
         def perform(ctx)
           if provisional?
-            @result = { "lease_due_at" => (ctx.at + ctx.workspace.lease_length_seconds).utc.iso8601(6) }
+            length = Rules::Checkers::ClaimLeaseLength.for_seat(@seat, workspace: ctx.workspace, task: @task)
+            @result = { "lease_due_at" => (ctx.at + length).utc.iso8601(6) }
             return
           end
 
           Leases.renew(ctx, @task)
-          @task.update!(resume_pending_since: nil) if @task.resume_pending_since
           @result = { "lease_due_at" => self.class.due_at(ctx, @task).utc.iso8601(6) }
         end
 

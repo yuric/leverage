@@ -44,6 +44,8 @@ module Leverage
         counted = items.any? { |item, _| item.kind == COUNTED }
         count = (ActiveRecord::Base.uncached { SystemHealth.waiting_checks(workspace_id) } if counted)
         offerable = offerable_tasks(workspace_id, items)
+        reclaim_waits = reclaim_expiries(workspace_id, items)
+        now = WorkspaceLock.clock if reclaim_waits.any?
         access = access_details(workspace_id, items)
         stops = action_stop_details(workspace_id, items)
         items.map do |item, seq|
@@ -52,11 +54,23 @@ module Leverage
           shape[:detail] = detail if detail
           if item.kind == COUNTED
             shape[:facts] = item.facts.merge("waiting_checks" => count)
+          elsif (expired_at = reclaim_waits[item.id])
+            minutes = [ item.facts.fetch("waited_minutes"), ReclaimWait.minutes_since(expired_at, now) ].max
+            shape[:facts] = item.facts.merge("waited_minutes" => minutes)
           elsif item.kind == "unconfirmed_action" && !offerable.include?(item.about_id)
             shape[:choices] = item.choices - [ "offer_again" ]
           end
           shape
         end
+      end
+
+      def reclaim_expiries(workspace_id, items)
+        ids = items.filter_map { |item, _seq| item.id if item.kind == ReclaimWait::ITEM }
+        return {} if ids.empty?
+
+        Event.where(workspace_id: workspace_id, type: "inbox.opened", subject_id: ids)
+          .joins("JOIN events AS expiry ON expiry.id = events.cause_id AND expiry.workspace_id = events.workspace_id")
+          .pluck("events.subject_id", "expiry.effective_at").to_h
       end
 
       def access_details(workspace_id, items)

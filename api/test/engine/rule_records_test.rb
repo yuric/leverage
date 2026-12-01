@@ -39,7 +39,7 @@ class RuleRecordsTest < ActiveSupport::TestCase
 
   # --- the shipped set -------------------------------------------------------
 
-  test "install_shipped writes the seven shipped rules at version 1, in shipped order, with rule.created each (L434)" do
+  test "install_shipped writes the defaults at version 1 in shipped order with one rule.created each (L434)" do
     rules = Records.install_shipped(owner_context(key: "key-setup"))
 
     assert_equal Shipped.all.map(&:key), rules.map(&:key)
@@ -53,10 +53,10 @@ class RuleRecordsTest < ActiveSupport::TestCase
       assert_equal [ "owner", scenario.owner.id ], [ version.author_kind, version.author_id ]
     end
     events = rule_events
-    assert_equal [ "rule.created" ] * 7, events.map(&:type)
+    assert_equal [ "rule.created" ] * Shipped.all.size, events.map(&:type)
     assert_equal rules.map(&:id), events.map(&:subject_id), "in shipped order"
     events.zip(rules).each do |event, rule|
-      assert_equal({ "rule_version_id" => versions(rule).sole.id, "version" => 1, "enabled" => true }, event.payload)
+      assert_equal({ "rule_version_id" => versions(rule).sole.id, "version" => 1, "enabled" => rule.enabled }, event.payload)
       assert_equal [ "owner", scenario.owner.id, "key-setup", nil ], [ event.actor_kind, event.actor_id, event.command_id, event.task_id ]
     end
   end
@@ -64,7 +64,8 @@ class RuleRecordsTest < ActiveSupport::TestCase
   test "install_shipped run by the app writes them as the app, with no key and no author" do
     Records.install_shipped(app_context)
 
-    assert_equal [ [ "app", nil, nil ] ] * 7, rule_events.map { |event| [ event.actor_kind, event.actor_id, event.command_id ] }
+    assert_equal [ [ "app", nil, nil ] ] * Shipped.all.size,
+      rule_events.map { |event| [ event.actor_kind, event.actor_id, event.command_id ] }
     assert_equal [ [ "app", nil ] ], RuleVersion.where(workspace_id: scenario.workspace_id).distinct.pluck(:author_kind, :author_id)
   end
 

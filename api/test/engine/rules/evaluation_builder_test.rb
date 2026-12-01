@@ -216,7 +216,7 @@ module Leverage
       end
 
       test "the provider rule plans an applied row with effect refused for a reviewer it refuses, once per reviewer and round (RD-12)" do
-        rule = scenario.with_shipped_rules.find { |row| row.key == "different_provider_review" }
+        rule = scenario.with_shipped_rules(off: [ "give_back_exclusion" ]).find { |row| row.key == "different_provider_review" }
         task = scenario.task(state: "in_review", builder: scenario.seat(credential: scenario.credential(provider: "claude")))
         refused = scenario.seat(role: "reviewer", credential: scenario.credential(provider: "claude"))
         allowed = scenario.seat(role: "reviewer", credential: scenario.credential(provider: "codex"))
@@ -239,7 +239,7 @@ module Leverage
       end
 
       test "with the provider rule off a reviewer is never refused" do
-        scenario.with_shipped_rules(off: [ "different_provider_review" ])
+        scenario.with_shipped_rules(off: %w[different_provider_review give_back_exclusion])
         task = scenario.task(state: "in_review", builder: scenario.seat(credential: scenario.credential(provider: "claude")))
         reviewer = scenario.seat(role: "reviewer", credential: scenario.credential(provider: "claude"))
 

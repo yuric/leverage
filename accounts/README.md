@@ -30,6 +30,7 @@ the deployment's secret store.
 | --- | --- |
 | `DATABASE_URL` | Dedicated PostgreSQL database URL. Use a protected connection and encrypted backups. |
 | `SECRET_KEY_BASE` | Persistent random Rails signing/encryption secret shared by replicas. Rotation invalidates browser cookies and emailed links. |
+| `ACCOUNTS_MAIL_TRANSPORT` | Set to `ses_v2` on ECS to use the mail worker task role and `AWS_REGION`. Defaults to SMTP. |
 | `SMTP_ADDRESS`, `SMTP_PORT` | Submission server with verified STARTTLS. Port defaults to 587. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | SMTP submission credentials. |
 | `ACCOUNTS_MAIL_FROM` | Authorized verification and recovery sender. Defaults to `accounts@ageoflever.com`. |

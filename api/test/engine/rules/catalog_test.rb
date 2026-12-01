@@ -47,7 +47,10 @@ module Leverage
         assert_equal [ "escalate_after_failed_reviews" ], keys(Catalog.at(scenario.workspace_id, "review.failed"))
         assert_equal [ "project_budget_pause" ], keys(Catalog.at(scenario.workspace_id, "cost.reported"))
         assert_equal [ "ask_orchestrator_first" ], keys(Catalog.at(scenario.workspace_id, "question.asked"))
-        assert_equal [ "different_provider_review" ], keys(Catalog.at(scenario.workspace_id, "review.assign"))
+        assert_equal %w[different_provider_review give_back_exclusion], keys(Catalog.at(scenario.workspace_id, "review.assign"))
+        assert_equal [ "comment_renews_claim" ], keys(Catalog.at(scenario.workspace_id, "comment.added"))
+        assert_empty Catalog.at(scenario.workspace_id, "task.reclaim_wait")
+        assert_empty Catalog.at(scenario.workspace_id, "lease.length")
         assert_equal [ "orchestrator_approves_actions" ], keys(Catalog.at(scenario.workspace_id, "action.requested"))
       end
 
@@ -74,7 +77,7 @@ module Leverage
         scenario.with_shipped_rules(off: [ "escalate_after_failed_reviews" ])
         custom = model_gate("task.before_claim")
 
-        expected = Shipped.all.map(&:key) - [ "escalate_after_failed_reviews" ] + [ custom.key ]
+        expected = Shipped.all.select(&:enabled).map(&:key) - [ "escalate_after_failed_reviews" ] + [ custom.key ]
         assert_equal expected, keys(Catalog.enabled(scenario.workspace_id))
       end
     end

@@ -112,11 +112,11 @@ struct RulesModelTests {
         #expect(line.isOn)
     }
 
-    // MARK: the seven rows and their words (RM-1)
+    // MARK: shipped rules and their words (RM-1)
 
     @Test("the seven shipped rules read as the owner's words, one by one")
     func sevenRows() throws {
-        let rows = try Fixtures.shippedRows()
+        let rows = Array(try Fixtures.shippedRows().prefix(7))
         #expect(rows.count == 7)
         let result = lines(rows)
         #expect(result.map(\.name) == [
@@ -144,11 +144,35 @@ struct RulesModelTests {
         #expect(result.allSatisfy { $0.isOn })
     }
 
+    @Test("the four task claim rules are applied by Leverage, with switches and counts")
+    func taskClaimRules() throws {
+        let rows = try Fixtures.shippedRows()
+        #expect(rows.count == 11)
+        let result = Array(lines(rows).dropFirst(7))
+        #expect(result.map(\.name) == [
+            "An agent that gives a task back does not get it again until you act.",
+            "Commenting keeps a task claimed.",
+            "Tell me when a task that was taken back is not picked up.",
+            "Agents lose a task after this long without a sign of life.",
+        ])
+        #expect(result.map(\.isOn) == [true, true, false, false])
+        #expect(result.map(\.checkedBy) == Array(repeating: "Leverage checks this itself", count: 4))
+        #expect(result.map(\.counts) == Array(repeating: "Has not run yet", count: 4))
+        #expect(result.map(\.whenItRuns) == [
+            "Before an agent starts it", "When a comment is added", "When a task is still waiting",
+            "When work is started or continued",
+        ])
+        for line in result {
+            #expect(line.isShipped)
+            #expect(BannedTerms.found(in: line.name + " " + line.whenItRuns).isEmpty)
+        }
+    }
+
     @Test("an app rule shows the sentence made from its parameters, a model rule its instruction")
     func sentenceOrInstruction() throws {
         let rows = try Fixtures.shippedRows()
         let result = lines(rows)
-        try #require(result.count == 7)
+        try #require(result.count == 11)
         #expect(result[0].detail == Fixtures.sentences["acceptance_criteria"])
         #expect(!result[0].detailIsInstruction)
         let instruction = try #require(rows[1].version.instruction)

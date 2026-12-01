@@ -44,7 +44,7 @@ module Leverage
       CLAIM_HOOK = "task.before_claim".freeze
 
       # Returns a Gating::Evaluation.
-      def self.call(request) = new(request).call
+      def self.call(request, only: nil) = new(request).call(only: only)
 
       # The policies at the request's hook, planned on their own: what
       # reenter_action plans once an action's gates have cleared.
@@ -63,9 +63,10 @@ module Leverage
         @pending = false
       end
 
-      def call
+      def call(only: nil)
         hook!
         entries = Catalog.at(@request.workspace_id, @request.hook)
+        entries = entries.select { |entry| entry.rule.key == only } if only
         deferred = []
         unless entries.empty?
           prepare
@@ -82,7 +83,8 @@ module Leverage
           end
         end
         Gating::Evaluation.new(outcome: @pending ? :pending : :completed,
-          frozen_rule_version_ids: entries.map { |entry| entry.version.id }, checks: @checks, jobs: @jobs,
+          frozen_rule_version_ids: entries.reject { |entry| entry.rule.key == Checkers::GiveBackExclusion::KEY }
+            .map { |entry| entry.version.id }, checks: @checks, jobs: @jobs,
           failures: @failures, warnings: @warnings, effects: @effects, holds_to_open: @holds, deferred_rule_ids: deferred)
       end
 
@@ -110,6 +112,11 @@ module Leverage
 
       def plan_rule(entry)
         version = entry.version
+        if version.key == Checkers::GiveBackExclusion::KEY
+          plan_give_back(entry) if covered?(version)
+          return
+        end
+
         row = StoredResults.find(**identity(version))
         unless covered?(version)
           plan(entry, result: "not_applicable") unless row || quiet_policy?(version)
@@ -161,6 +168,17 @@ module Leverage
         @pending ||= blocking?(version)
       end
 
+      def plan_give_back(entry)
+        release_id = Checkers::GiveBackExclusion.release_for(@task, @request)
+        return unless release_id
+
+        hash = Gating::CanonicalJson.digest(@request.inputs.merge("release_event_id" => release_id))
+        answer = Checkers::GiveBackExclusion.answer(release_id)
+        row = StoredResults.find(**identity(entry.version).merge(input_hash: hash))
+        ref = row ? row.id : plan(entry, result: answer.result, reason: answer.reason, input_hash: hash)
+        fail!(entry, ref, answer.reason)
+      end
+
       def plan_app_gate(entry)
         version = entry.version
         answer = AppCheckers.check(version, request: @request, task: @task)
@@ -186,10 +204,10 @@ module Leverage
       end
 
       # Adds a planned row and returns its index.
-      def plan(entry, result:, effect: nil, reason: nil)
+      def plan(entry, result:, effect: nil, reason: nil, input_hash: @input_hash)
         @checks << Gating::PlannedCheck.new(rule_id: entry.rule.id, rule_version_id: entry.version.id,
           hook: @request.hook, round: @request.round, subject_kind: @request.subject_kind, subject_id: @request.subject_id,
-          input_hash: @input_hash, checker: entry.version.checker, result: result, effect: effect, reason: reason)
+          input_hash: input_hash, checker: entry.version.checker, result: result, effect: effect, reason: reason)
         @checks.size - 1
       end
 

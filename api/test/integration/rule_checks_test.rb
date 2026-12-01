@@ -124,7 +124,7 @@ class RuleChecksHttpTest < ActionDispatch::IntegrationTest
   test "RD-37: a planner's draft that names other actions, work reference, rank and cap leaves the task's own" do
     @scenario = Scenario.new
     @scenario.with_shipped_rules
-    assert_equal 7, turn_shipped_rules_off(owner).size
+    assert_equal 9, turn_shipped_rules_off(owner).size
     assert_empty turn_shipped_rules_off(owner), "a second call turns nothing off"
     planner = @scenario.planner(credential: @scenario.credential(provider: "claude"))
     task = @scenario.task(state: "backlog")

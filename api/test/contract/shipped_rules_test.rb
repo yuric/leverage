@@ -1,6 +1,6 @@
 require_relative "contract_helper"
 
-# shipped_rules.json: the seven rules a new workspace is created with (PRD,
+# shipped_rules.json: the rules a new workspace is created with (PRD,
 # Shipped rules), with the version-1 fields the PRD leaves open (plan RC-7).
 class ShippedRulesTest < Minitest::Test
   include ContractTestHelpers
@@ -13,9 +13,8 @@ class ShippedRulesTest < Minitest::Test
     assert_empty meta_errors("shipped_rules", Leverage::Contract.shipped_rules)
   end
 
-  def test_the_seven_rules_have_unique_snake_case_keys
-    # The PRD's Shipped rules table has seven rows.
-    assert_equal 7, rules.size
+  def test_the_eleven_rules_have_unique_snake_case_keys
+    assert_equal 11, rules.size
     keys = rules.map { |entry| entry["key"] }
     assert_empty duplicates(keys)
     keys.each { |key| assert_match SNAKE_CASE, key }
@@ -69,11 +68,18 @@ class ShippedRulesTest < Minitest::Test
       rule("acceptance_criteria")["parameters"]["minimum_count"])
     assert_equal({ "type" => "integer", "minimum" => 1, "default" => 2 },
       rule("escalate_after_failed_reviews")["parameters"]["threshold"])
+    assert_equal({ "type" => "integer", "minimum" => 1, "maximum" => 1440, "default" => 30 },
+      rule("reclaim_wait")["parameters"]["minutes"])
+    assert_equal({ "type" => "integer", "minimum" => 5, "maximum" => 1440, "default" => 15 },
+      rule("claim_lease_length")["parameters"]["app_minutes"])
+    assert_equal({ "type" => "integer", "minimum" => 5, "maximum" => 1440, "default" => 40 },
+      rule("claim_lease_length")["parameters"]["self_connected_minutes"])
   end
 
-  def test_version_one_ships_on_with_workspace_timeouts
+  def test_version_one_ships_with_its_default_switch_and_workspace_timeouts
+    disabled = rules.reject { |entry| entry.fetch("enabled") }.map { |entry| entry.fetch("key") }
+    assert_equal %w[reclaim_wait claim_lease_length], disabled
     rules.each do |entry|
-      assert entry["enabled"], entry["key"]
       assert_equal "shipped", entry["origin"], entry["key"]
       assert_equal 1, entry["version"], entry["key"]
       assert_nil entry["queue_timeout_seconds"], entry["key"]

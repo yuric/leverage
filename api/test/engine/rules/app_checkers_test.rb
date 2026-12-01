@@ -13,9 +13,10 @@ module Leverage
         scenario.current_version(rule)
       end
 
-      test "all five shipped app checkers are built" do
+      test "all nine shipped app checkers are built" do
         functions = Shipped.all.filter_map(&:checker_function)
-        assert_equal %w[escalate_after_failed_reviews minimum_criteria_count pause_project_at_budget
+        assert_equal %w[claim_lease_length comment_renews_claim escalate_after_failed_reviews give_back_exclusion
+                        minimum_criteria_count notify_reclaimed_task_waiting pause_project_at_budget
                         refuse_reviewer_of_building_provider route_question], functions.sort
         assert_equal functions.sort, AppCheckers::BUILT.keys.sort
         functions.each { |function| assert AppCheckers.built?(function), function }
@@ -29,7 +30,7 @@ module Leverage
         refute AppCheckers.runs?(versions.fetch("acceptance_criteria").dup.tap { |version| version.checker_function = "unbuilt" })
       end
 
-      test "all seven shipped rules act (AP-1)" do
+      test "all eleven shipped rules act when enabled (AP-1)" do
         versions = scenario.with_shipped_rules.to_h { |rule| [ rule.key, scenario.current_version(rule) ] }
 
         acting = versions.select { |_, version| AppCheckers.acts?(version) }.keys

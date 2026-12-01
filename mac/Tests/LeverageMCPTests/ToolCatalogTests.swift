@@ -31,6 +31,12 @@ struct ToolCatalogTests {
         #expect(comment.inputSchema["properties"]?["text"]?["maxLength"] == .number(4000))
     }
 
+    @Test func commentToolExplainsWhenItKeepsTheClaim() throws {
+        let comment = try #require(ToolCatalog().tool(named: "add_comment"))
+        #expect(comment.description.contains("When \"Commenting keeps a task claimed\" is on"))
+        #expect(comment.description.contains("the builder's comment renews its claim like a heartbeat"))
+    }
+
     @Test(arguments: SeatRole.allCases)
     func roleLimitsListingAndLookup(role: SeatRole) {
         let catalog = ToolCatalog(role: role)

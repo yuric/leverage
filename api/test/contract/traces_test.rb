@@ -30,7 +30,7 @@ class TracesTest < Minitest::Test
     20-questions-and-access 21-money-projects-escalation
     22-finishing-edges 23-owner-housekeeping 24-reading-ends-a-limit-wait
     25-agent-adds-task
-    26-task-comments 27-agent-restart
+    26-task-comments 27-agent-restart 28-reclaimed-task-wait
   ].freeze
   # The traces whose workspace has no rule at all: in the core loop the
   # workspace is created with none (milestone 2 plan, EN-4, Q-12), and no
@@ -608,7 +608,10 @@ class TracesTest < Minitest::Test
       rules = setup["rules"]
       assert_equal (RULE_FREE + INSTALLED).include?(name), rules.empty?, "#{name}: only the rule-free traces and those that install the rules have no rules"
       unless rules.empty?
-        shipped.each { |key| assert_equal 1, rules.count { |rule| rule["key"] == key && rule["origin"] == "shipped" }, "#{name}: #{key}" }
+        # Older traces keep the shipped set their behavior was written against.
+        lease_rules = %w[give_back_exclusion comment_renews_claim reclaim_wait claim_lease_length]
+        expected = name == "28-reclaimed-task-wait" ? shipped : shipped - lease_rules
+        expected.each { |key| assert_equal 1, rules.count { |rule| rule["key"] == key && rule["origin"] == "shipped" }, "#{name}: #{key}" }
       end
       if INSTALLED.include?(name)
         first = trace["commands"].first
@@ -1190,7 +1193,7 @@ class TracesTest < Minitest::Test
     trace = Leverage::Contract.trace(name)
     commands = trace["commands"]
     events = all_events(trace)
-    assert_equal [ "rule.created" ] * 7, types(commands.first)
+    assert_equal [ "rule.created" ] * Leverage::Contract.shipped_rules.fetch("rules").size, types(commands.first)
     refused = commands.select { |command| command["command"] == "claim_review" && command["expect"]["outcome"] == "refused" }
     assert_equal [ "not_eligible" ] * 2, refused.map { |command| command["expect"]["refusal"]["code"] }
     applied = refused.map { |command| payloads(command["expect"]["events"], "check.finished").first }

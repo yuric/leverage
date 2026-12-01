@@ -1,0 +1,21 @@
+#!/usr/bin/env ruby
+require_relative "../config/boot"
+require "pg"
+
+# Run only in the dedicated bootstrap task. The app tasks receive the app
+# credential and never receive the database administrator credential.
+db = PG.connect
+abort "Expected the Leverage accounts database" unless db.db == "leverage_accounts"
+db.transaction do
+  db.exec("SELECT pg_advisory_xact_lock(20261130)")
+  unless db.exec("SELECT 1 FROM pg_roles WHERE rolname = 'leverage_app'").ntuples.positive?
+    db.exec("CREATE ROLE leverage_app LOGIN NOINHERIT NOCREATEDB NOCREATEROLE")
+  end
+  verifier = db.encrypt_password(ENV.fetch("ACCOUNTS_DB_APP_PASSWORD"), "leverage_app", "scram-sha-256")
+  db.exec("ALTER ROLE leverage_app PASSWORD #{db.escape_literal(verifier)}")
+  db.exec("REVOKE CONNECT ON DATABASE leverage_accounts FROM PUBLIC")
+  db.exec("GRANT CONNECT ON DATABASE leverage_accounts TO leverage_app")
+  db.exec("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+  db.exec("GRANT USAGE, CREATE ON SCHEMA public TO leverage_app")
+end
+puts "Leverage database role and schema grants are ready"

@@ -321,6 +321,7 @@ enum TaskLog {
         case .agentTaskIncomplete: return NeedsYouCopy.agentTaskIncompleteHeading.text + "."
         case .agentTasksAtLimit: return NeedsYouCopy.agentTasksAtLimitHeading.text + "."
         case .agentRestartFailed: return NeedsYouWords.settledHeading(kind: .agentRestartFailed) + "."
+        case .reclaimedTaskWaiting: return NeedsYouCopy.reclaimedTaskWaitingHeading.text + "."
         default: return TaskPageCopy.logInboxOther.text
         }
     }

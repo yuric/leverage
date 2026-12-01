@@ -141,7 +141,10 @@ CHOICE_PHRASES = (
     (r"\bask a planner to draft it\b", "draft_contract"),
     (r"^start(?=,|\.| or\b)", "start_seat"),
 )
-NAVIGATION_PHRASES = ((r"\bopen agents\b", "open_agents"),)
+NAVIGATION_PHRASES = (
+    (r"\bopen agents\b", "open_agents"),
+    (r"\bopen the task\b", "open_task"),
+)
 
 # The "A hold blocks" bullet under Holds: each word it lists, as commands.
 HOLD_BLOCKS_BULLET = "- A hold blocks the seat commands that move work forward: "

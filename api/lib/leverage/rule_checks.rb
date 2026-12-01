@@ -260,15 +260,15 @@ module Leverage
     end
 
     # The event columns a writer was given (actor_kind:, actor_id:,
-    # effective_at:, command_id:), for EventLog.append: a named actor or
+    # effective_at:, command_id:, cause_id:), for EventLog.append: a named actor or
     # key is passed even when nil (a timer's events have none); a nil
     # effective_at means the command's own. Raises ArgumentError for any
     # other keyword.
     def event_fields(as)
-      unknown = as.keys - %i[actor_kind actor_id effective_at command_id]
+      unknown = as.keys - %i[actor_kind actor_id effective_at command_id cause_id]
       raise ArgumentError, "unknown keywords #{unknown.inspect}" unless unknown.empty?
 
-      fields = as.slice(:actor_kind, :command_id)
+      fields = as.slice(:actor_kind, :command_id, :cause_id)
       fields[:actor_id] = as[:actor_id] if as.key?(:actor_kind) || as.key?(:actor_id)
       fields[:effective_at] = as[:effective_at] if as[:effective_at]
       fields

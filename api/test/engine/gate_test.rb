@@ -19,7 +19,8 @@ class GateTest < ActiveSupport::TestCase
   MOVES = { "task.before_ready" => "task.ready", "task.before_claim" => "task.claimed",
             "task.before_submit" => "task.submitted", "task.before_done" => "review.passed" }.freeze
 
-  POLICY_HOOKS = %w[review.assign action.requested review.failed question.asked cost.reported].freeze
+  POLICY_HOOKS = %w[review.assign action.requested review.failed question.asked cost.reported
+                    comment.added task.reclaim_wait lease.length].freeze
 
   setup do
     @scenario = Scenario.new

@@ -1640,6 +1640,17 @@ is not deletable) and DB-56 (the shape of `task.created`).
   Alternative: store the email in the app at sign-in; or mark the read
   provisional until the subscription work settles the row.
 
+## Task claim rules
+
+- **Claim rule event vocabularies (FR-055 through FR-058).** `[shape]`
+  Before the first public release, the version 1 check payloads gain the
+  new hooks, and `check.finished` gains the app policies' effect codes.
+  Version 1 of `inbox.opened` gains `reclaimed_task_waiting`. Existing
+  payloads still validate. The reminder's `cause_id` points to the
+  earlier `task.lease_expired` event. Its prior grant identifies the
+  builder, so the reminder needs no new expiry payload fields and no
+  names or task content in the log.
+
 ## Coverage index
 
 Every gap ID, with the decision that settles it.

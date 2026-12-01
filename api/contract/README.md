@@ -19,7 +19,7 @@ and leaves its meaning to the PRD.
 | `state_machine.json` | Each command: from-state, guard, to-state, caller, hook, events. |
 | `steps.json` | The step kinds and the events that open and close each. |
 | `hooks.json` | The hooks, what a failed gate does, hashed inputs, moment names. |
-| `shipped_rules.json` | The seven shipped rules, their version-1 fields. |
+| `shipped_rules.json` | The eleven shipped rules, their version-1 fields. |
 | `jobs.json` | The job kinds: who claims them, timeouts, their input and result components. |
 | `roles.json` | The five seat roles: may change, may read, the roles each acts as, whether it gets a role file, General work and job instructions, calls (every role may read `GET /v1/join`). |
 | `timers.json` | Each timer: scope, due-time source, events. |

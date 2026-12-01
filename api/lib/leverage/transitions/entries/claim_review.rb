@@ -86,15 +86,10 @@ module Leverage
         # in the review's round.
         def record_skip(ctx, review)
           task = Task.find_by!(id: review.task_id, workspace_id: ctx.workspace.id)
-          return if RuleCheck.exists?(workspace_id: ctx.workspace.id, task_id: task.id, hook: HOOK, round: review.round,
+          already_checked = RuleCheck.exists?(workspace_id: ctx.workspace.id, task_id: task.id, hook: HOOK, round: review.round,
             subject_kind: "seat", subject_id: @seat.id)
-
-          kind, id = ctx.actor
-          request = Gating::Request.new(workspace_id: ctx.workspace.id, task_id: task.id, project_id: task.project_id,
-            hook: HOOK, round: review.round, subject_kind: "seat", subject_id: @seat.id, requester_kind: kind,
-            requester_id: id, command_key: ctx.request.key, inputs: HookInputs.for(hook: HOOK, task: task, params: {}, seat: @seat))
-          evaluation = Gating.evaluate(request)
-          RuleChecks.write(ctx, evaluation, task: task) unless evaluation.checks.empty?
+          only = Rules::Checkers::GiveBackExclusion::KEY if already_checked
+          Gate.check_hook(ctx, task, hook: HOOK, subject_kind: "seat", subject_id: @seat.id, seat: @seat, only: only)
         end
       end
     end

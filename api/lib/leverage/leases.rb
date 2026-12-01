@@ -29,7 +29,7 @@ module Leverage
     # ctx.at, or, with paused: true (a lease granted while a hold that
     # pauses it is open, L163), paused with the whole length left.
     def grant(ctx, subject, paused: false)
-      length = ctx.workspace.lease_length_seconds
+      length = length_for(ctx, subject)
       if paused
         subject.update!(lease_due_at: nil, lease_time_left_while_paused: length.seconds)
       else
@@ -42,6 +42,27 @@ module Leverage
     # does not restart a clock a hold stopped.
     def renew(ctx, subject)
       grant(ctx, subject, paused: paused?(subject))
+      subject.update!(resume_pending_since: nil) if subject.is_a?(Task) && subject.resume_pending_since
+    end
+
+    def length_for(ctx, subject)
+      checker = Rules::Checkers::ClaimLeaseLength
+      entry = Rules::Catalog.at(ctx.workspace.id, checker::HOOK).first
+      return ctx.workspace.lease_length_seconds unless entry
+
+      task, seat_id = if subject.is_a?(Review)
+        [ Task.find(subject.task_id), subject.reviewer_seat_id ]
+      else
+        [ subject, subject.holder_seat_id ]
+      end
+      return ctx.workspace.lease_length_seconds unless seat_id && Rules::Scope.covers?(entry.version, task)
+
+      seat = Seat.find(seat_id)
+      decision = Transitions::Gate.check_hook(ctx, task, hook: checker::HOOK, subject_kind: "seat", subject_id: seat.id,
+        seat: seat, actor_kind: "app", actor_id: nil)
+      return ctx.workspace.lease_length_seconds if decision.effects.empty?
+
+      checker.seconds(entry.version, seat)
     end
 
     # Ends a lease: no due time and no pause.
@@ -131,6 +152,13 @@ module Leverage
         end
       end
       expired
+    end
+
+    # The seat last granted the builder lease before an event on its task.
+    def builder_before(event)
+      grant = Event.where(workspace_id: event.workspace_id, task_id: event.task_id).where("seq < ?", event.seq)
+        .where("type = ? OR payload->>'lease_seat_id' IS NOT NULL", BUILDER_GRANT).order(:seq).last
+      grant && builder_grantee(grant)
     end
 
     def builder_grantee(event)

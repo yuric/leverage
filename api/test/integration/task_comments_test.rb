@@ -44,6 +44,13 @@ class TaskCommentsTest < ActionDispatch::IntegrationTest
     assert_equal "key_reused", response.parsed_body.dig("error", "code")
   end
 
+  test "the owner can read an applied claim renewal on the task page" do
+    @scenario.with_shipped_rules
+    comment(token: @builder_token)
+    check = task_page.fetch("rule_checks").find { |row| row.fetch("hook") == "comment.added" }
+    assert_equal [ "applied", "claim_renewed" ], check.values_at("result", "effect")
+  end
+
   test "the current reviewer may comment and a former builder or expired reviewer may not" do
     task = @scenario.task(state: "in_review")
     reviewer = @scenario.seat(role: "reviewer")

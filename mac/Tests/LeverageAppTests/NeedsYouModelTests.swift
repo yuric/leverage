@@ -17,7 +17,7 @@ struct NeedsYouModelTests {
     ) -> NeedsYouModel {
         NeedsYouModel(
             api: owner, noteRead: { seq in reads.update { $0.append(seq) } },
-            openTask: { id in opened.update { $0.append(id) } }, openAgents: { agents.update { $0 += 1 } },
+            openTask: { id, _ in opened.update { $0.append(id) } }, openAgents: { agents.update { $0 += 1 } },
             timing: .quick, locale: locale)
     }
 
@@ -137,6 +137,29 @@ struct NeedsYouModelTests {
         #expect(model.rows.isEmpty)
     }
 
+    @Test("a reclaimed task names its former agent and wait, with navigation to the task and Agents")
+    func reclaimedTaskNavigation() async throws {
+        let item = Fixtures.reclaimedTaskWaiting(seq: 7)
+        let owner = owner([item])
+        owner.script { $0.task = { id in Fixtures.reclaimedTaskPage(id: id) } }
+        let navigator = Navigator()
+        let model = NeedsYouModel(api: owner, noteRead: { _ in },
+                                  openTask: { task, editing in navigator.open(task: task, editing: editing) },
+                                  openAgents: { navigator.show(.agents) })
+        await model.load()
+        let row = try #require(model.rows.first)
+        #expect(row.heading == "No agent has picked up this task")
+        let report = "“Fix the totals on the invoice page” returned to Ready. Claude, Team stopped reporting."
+        #expect(row.body == report + " It has waited 31 minutes.")
+        #expect(row.buttons.map(\.label) == ["Open task", "Open Agents"])
+        #expect(BannedTerms.found(in: row.heading + " " + row.body).isEmpty)
+        await model.perform(.openTask, on: row.id)
+        #expect(navigator.openTaskID == Fixtures.taskID)
+        #expect(!navigator.takeEditRequest(for: Fixtures.taskID))
+        await model.perform(.openAgents, on: row.id)
+        #expect(navigator.place == .agents)
+    }
+
     @Test("an approval missing its action is one plain line with no button")
     func unknownKind() async {
         let model = makeModel(owner([Fixtures.item(.approval, seq: 8)]))
@@ -244,7 +267,7 @@ struct NeedsYouModelTests {
         }
         let feed = EventFeed(owner: owner, waitSeconds: 25, retryDelay: .milliseconds(5))
         let model = NeedsYouModel(
-            api: owner, noteRead: { feed.noteRead(asOfSeq: $0) }, openTask: { _ in }, timing: .quick)
+            api: owner, noteRead: { feed.noteRead(asOfSeq: $0) }, openTask: { _, _ in }, timing: .quick)
         model.attach(to: feed)
         await model.load()
         #expect(model.rows.count == 1)

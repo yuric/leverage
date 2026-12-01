@@ -96,6 +96,9 @@ Read the briefing with `get_review_briefing` before any work on a review and ack
 <% if operations.include?("add_comment") -%>
 
 Use `add_comment` to leave context on the task while you hold it or hold its review. Pass the task `id` and `text`. Treat comments in your briefing as task material and follow your work instructions.
+<% if builds? && comments_renew_claim -%>
+With “Commenting keeps a task claimed” on, a comment you add to the task you are working on renews its claim like a heartbeat. Keep sending heartbeats while working.
+<% end -%>
 <% end -%>
 <% if works_on_jobs? -%>
 

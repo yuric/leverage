@@ -113,6 +113,7 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case seatRunPlacement = "seat_run_placement"
     case usageReadDue = "usage_read_due"
     case agentRestart = "agent_restart"
+    case reclaimWait = "reclaim_wait"
 }
 
 /// registry.json `event_types`.
@@ -352,6 +353,7 @@ public enum NeedsYouItem: String, Codable, CaseIterable, Sendable {
     case agentTaskIncomplete = "agent_task_incomplete"
     case agentTasksAtLimit = "agent_tasks_at_limit"
     case agentRestartFailed = "agent_restart_failed"
+    case reclaimedTaskWaiting = "reclaimed_task_waiting"
 }
 
 /// registry.json `credential_providers`.
@@ -562,6 +564,7 @@ public enum InboxChoice: String, Codable, CaseIterable, Sendable {
     case draftContract = "draft_contract"
     case start
     case openAgents = "open_agents"
+    case openTask = "open_task"
 }
 
 /// registry.json `lists.inbox_states`.
@@ -778,6 +781,9 @@ public enum RuleHook: String, Codable, CaseIterable, Sendable {
     case reviewFailed = "review.failed"
     case questionAsked = "question.asked"
     case costReported = "cost.reported"
+    case commentAdded = "comment.added"
+    case taskReclaimWait = "task.reclaim_wait"
+    case leaseLength = "lease.length"
 
     /// When the hook runs, in the owner's words (hooks.json `moment_name`).
     public var momentName: String {
@@ -791,6 +797,9 @@ public enum RuleHook: String, Codable, CaseIterable, Sendable {
         case .reviewFailed: return "when a review fails"
         case .questionAsked: return "when a worker asks a question"
         case .costReported: return "when spending is reported"
+        case .commentAdded: return "when a comment is added"
+        case .taskReclaimWait: return "when a task is still waiting"
+        case .leaseLength: return "when work is started or continued"
         }
     }
 
@@ -806,6 +815,9 @@ public enum RuleHook: String, Codable, CaseIterable, Sendable {
         case .reviewFailed: return false
         case .questionAsked: return false
         case .costReported: return false
+        case .commentAdded: return false
+        case .taskReclaimWait: return false
+        case .leaseLength: return false
         }
     }
 }
@@ -1187,6 +1199,9 @@ public enum RuleEffect: String, Codable, CaseIterable, Sendable {
     case toOwner = "to_owner"
     case projectPaused = "project_paused"
     case taskHeld = "task_held"
+    case reclaimedTaskWaiting = "reclaimed_task_waiting"
+    case claimRenewed = "claim_renewed"
+    case leaseLengthSelected = "lease_length_selected"
     case approved
     case stopped
     case passedToOwner = "passed_to_owner"

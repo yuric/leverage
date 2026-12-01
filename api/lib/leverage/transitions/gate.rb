@@ -53,6 +53,19 @@ module Leverage
 
       ACTION_HOOK = "action.requested".freeze
 
+      # Runs a hook for an effect the entry applies itself, or records a
+      # gate refusal for work skipped by claim-next.
+      def check_hook(ctx, task, hook:, subject_kind:, subject_id:, params: {}, seat: nil, only: nil, **event_fields)
+        kind, id = ctx.actor
+        request = Gating::Request.new(workspace_id: task.workspace_id, task_id: task.id, project_id: task.project_id,
+          hook: hook, round: task.round, subject_kind: subject_kind, subject_id: subject_id,
+          requester_kind: kind, requester_id: id, command_key: ctx.request.key,
+          inputs: HookInputs.for(hook: hook, task: task, params: params, seat: seat))
+        evaluation = only ? Rules::EvaluationBuilder.call(request, only: only) : Gating.evaluate(request)
+        RuleChecks.write(ctx, evaluation, task: task, **event_fields) unless evaluation.checks.empty?
+        evaluation
+      end
+
       def request_action(ctx, action)
         task = Task.find(action.task_id)
         inputs = HookInputs.for(hook: ACTION_HOOK, task: task, params: { "action_id" => action.id })

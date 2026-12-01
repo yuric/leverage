@@ -89,11 +89,11 @@
     {
       "hook": "review.assign",
       "prd_moment": "A reviewer asks to claim a review.",
-      "prd_checkers": "App only, policy",
+      "prd_checkers": "App only",
       "prd_failed_gate": "The reviewer is refused.",
       "checkers": ["app"],
-      "rule_kinds": ["policy"],
-      "failed_gate": null,
+      "rule_kinds": ["gate", "policy"],
+      "failed_gate": "refuse",
       "policy_row": "when_it_changes_the_outcome",
       "subject_kind": "seat",
       "prd_hashed_inputs": null,
@@ -149,6 +149,72 @@
       "moment_name": "when spending is reported",
       "custom_allowed": false,
       "also_event_type": true
+    },
+    {
+      "hook": "comment.added",
+      "prd_moment": "A comment was added.",
+      "prd_checkers": "App only, policy",
+      "prd_failed_gate": "Not a gate. It can renew the current task claim.",
+      "checkers": [
+        "app"
+      ],
+      "rule_kinds": [
+        "policy"
+      ],
+      "failed_gate": null,
+      "policy_row": "when_it_changes_the_outcome",
+      "subject_kind": "event",
+      "prd_hashed_inputs": null,
+      "hashed_inputs": [
+        "event_id"
+      ],
+      "moment_name": "when a comment is added",
+      "custom_allowed": false,
+      "also_event_type": true
+    },
+    {
+      "hook": "task.reclaim_wait",
+      "prd_moment": "A task taken back by the app is still waiting in Ready.",
+      "prd_checkers": "App only, policy",
+      "prd_failed_gate": "Not a gate. It can open a Needs you reminder.",
+      "checkers": [
+        "app"
+      ],
+      "rule_kinds": [
+        "policy"
+      ],
+      "failed_gate": null,
+      "policy_row": "when_it_changes_the_outcome",
+      "subject_kind": "event",
+      "prd_hashed_inputs": null,
+      "hashed_inputs": [
+        "expiry_event_id"
+      ],
+      "moment_name": "when a task is still waiting",
+      "custom_allowed": false,
+      "also_event_type": false
+    },
+    {
+      "hook": "lease.length",
+      "prd_moment": "A task or review lease is granted or renewed.",
+      "prd_checkers": "App only, policy",
+      "prd_failed_gate": "Not a gate. It can select the length by how the agent connects.",
+      "checkers": [
+        "app"
+      ],
+      "rule_kinds": [
+        "policy"
+      ],
+      "failed_gate": null,
+      "policy_row": "when_it_changes_the_outcome",
+      "subject_kind": "seat",
+      "prd_hashed_inputs": null,
+      "hashed_inputs": [
+        "seat_id"
+      ],
+      "moment_name": "when work is started or continued",
+      "custom_allowed": false,
+      "also_event_type": false
     }
   ]
 }
