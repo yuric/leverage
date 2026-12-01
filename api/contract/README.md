@@ -1111,7 +1111,10 @@ pull requests build against; no token runs work yet (FR-071).
   snapshot's ids and dates from the provider's listing.
 - `credential.added` version 2 carries the credential's `model` and a
   token's `run_spend_ceiling`; `credential.ceiling_changed` version 1
-  records a new ceiling, written by `set_spend_ceiling`.
+  records a new ceiling. The owner command that writes it,
+  `set_spend_ceiling`, comes with the server's implementation: the server
+  holds every registered command and operation to an implementation and a
+  route, so its registry entries, state-table row and path land together.
   `AddCredentialRequest` takes `run_spend_ceiling`; `report_cost` takes
   `run_ceiling_reached`; `HelperRequestParams` names a start's `harness`
   beside its `credential_kind`.

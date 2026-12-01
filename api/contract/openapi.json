@@ -7196,90 +7196,6 @@
         }
       }
     },
-    "/v1/owner/credentials/{id}/ceiling": {
-      "post": {
-        "operationId": "set_spend_ceiling",
-        "summary": "Sets an API token's per-run spend ceiling.",
-        "description": "Runs `credential.ceiling_changed` for an added API token (FR-077, ADR 0024 item 17). A run of the token that reaches its ceiling stops and holds its task with `budget`. A login has no ceiling, and naming one is 422. An unchanged ceiling completes without an event.",
-        "tags": [
-          "owner"
-        ],
-        "x-leverage-caller": "owner",
-        "x-leverage-command": [
-          "set_spend_ceiling"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/PathId"
-          },
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetSpendCeilingRequest"
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "ownerSession": []
-          }
-        ],
-        "responses": {
-          "423": {
-            "$ref": "#/components/responses/WorkspaceLocked"
-          },
-          "200": {
-            "description": "The command completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CompletedOutcome"
-                }
-              }
-            }
-          },
-          "202": {
-            "description": "The command met a model-checked gate and waits.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PendingOutcome"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "description": "The command was refused; the body names the cause.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RefusedOutcome"
-                }
-              }
-            }
-          },
-          "422": {
-            "$ref": "#/components/responses/Unprocessable"
-          }
-        }
-      }
-    },
     "/v1/owner/credentials/refresh": {
       "post": {
         "operationId": "refresh_usage",
@@ -8594,7 +8510,6 @@
           "sign_in_again",
           "rename_credential",
           "remove_credential",
-          "set_spend_ceiling",
           "refresh_usage",
           "reorder_credentials",
           "install_tool",
@@ -14161,25 +14076,6 @@
           {
             "credential_id": "00000000-0000-4000-8000-000000000155",
             "helper_request_id": "00000000-0000-4000-8000-000000000156"
-          }
-        ]
-      },
-      "SetSpendCeilingRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "run_spend_ceiling": {
-            "type": "string",
-            "pattern": "^(0|[1-9][0-9]{0,7})(\\.[0-9]{1,6})?$",
-            "description": "The token's per-run spend ceiling in US dollars, as a decimal string, more than 0 (FR-077, ADR 0024 item 17)."
-          }
-        },
-        "required": [
-          "run_spend_ceiling"
-        ],
-        "examples": [
-          {
-            "run_spend_ceiling": "2.00"
           }
         ]
       },

@@ -87,7 +87,6 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case signInAgain = "sign_in_again"
     case renameCredential = "rename_credential"
     case removeCredential = "remove_credential"
-    case setSpendCeiling = "set_spend_ceiling"
     case refreshUsage = "refresh_usage"
     case reorderCredentials = "reorder_credentials"
     case installTool = "install_tool"
@@ -955,7 +954,6 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case signInAgain = "sign_in_again"
     case renameCredential = "rename_credential"
     case removeCredential = "remove_credential"
-    case setSpendCeiling = "set_spend_ceiling"
     case refreshUsage = "refresh_usage"
     case reorderCredentials = "reorder_credentials"
     case installTool = "install_tool"
@@ -1076,7 +1074,6 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .signInAgain: return (.post, "/v1/owner/credentials/{id}/sign-in", .owner, .owner)
         case .renameCredential: return (.post, "/v1/owner/credentials/{id}/rename", .owner, .owner)
         case .removeCredential: return (.post, "/v1/owner/credentials/{id}/remove", .owner, .owner)
-        case .setSpendCeiling: return (.post, "/v1/owner/credentials/{id}/ceiling", .owner, .owner)
         case .refreshUsage: return (.post, "/v1/owner/credentials/refresh", .owner, .owner)
         case .reorderCredentials: return (.post, "/v1/owner/credentials/order", .owner, .owner)
         case .installTool: return (.post, "/v1/owner/tools/{provider}/install", .owner, .owner)
