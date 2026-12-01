@@ -3210,7 +3210,7 @@ run is also listed here until the owner has read it.
 
 | Item | What is waiting |
 | --- | --- |
-| What carries out a task on an API token | The architecture is decided ([ADR 0022](adr/0022-providers-and-harnesses.md)). Choose path 2a (a token through a CLI harness such as opencode, about 5 to 7 weeks after a spike), path 2b (a Leverage-owned check-and-review loop, about 6 to 9 weeks), or 2a then 2b. Also read ADR 0022 itself, which an agent wrote from the accepted proposal. |
+| [ADR 0024](adr/0024-tokens-through-opencode.md) | The owner chose path 2a on 2026-12-01 and delegated its decisions. Read the ADR: the per-credential harness, the token on standard input, the inline opencode configuration, the key that build commands can read, the per-run spend ceiling and its budget hold. Merging it as `Accepted` is the review |
 | The recovery time ceiling | The owner can set it in Rules > Workspace settings. The setting is empty. Handoff stays not called done until the owner sets it. The six scripted cases used a verification bar of 900 seconds. |
 | Pull requests 3 to 7 | Merged on the owner's instruction before the run started; their AI-assistance boxes are unticked |
 | Pull requests 8, 9 and 10 | Merged in the delegated run after an adversarial review; their AI-assistance boxes are unticked. Pull request 9 lists the choices made for the owner in the PRD |
