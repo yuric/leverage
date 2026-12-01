@@ -259,15 +259,18 @@ public enum ProviderCatalog {
     /// Where a provider's tool is looked for, in order (PV-3): only
     /// `toolDir` when it is set (the stand-ins in tests); otherwise where
     /// Leverage installs an archive, then the folders the vendors' installers
-    /// and package managers use.
+    /// and package managers use, then its own harness's extra search folders
+    /// under `home` (harnesses/<id>.json `tool.extra_search_folders`), which
+    /// no other tool's search or `PATH` holds.
     public static func searchFolders(
         for id: String, home: String, supportFolder: String, toolDir: String?
     ) -> [String] {
         if let toolDir, !toolDir.isEmpty { return [toolDir] }
+        let extras = Provider(rawValue: id)
+            .flatMap { ProviderTables.generated.harness(for: $0)?.tool?.extraSearchFolders.value } ?? []
         return [
             "\(supportFolder)/tools/\(id)", "\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin",
-            "\(home)/.grok/bin",
-        ]
+        ] + extras.map { "\(home)/\($0)" }
     }
 
     /// The whole environment of a provider's tool (CL-10): `PATH` is the

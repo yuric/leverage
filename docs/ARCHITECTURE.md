@@ -1050,6 +1050,14 @@ skips permissions or sandboxing.
 An installer is downloaded only over HTTPS from a host its catalog entry
 lists.
 
+A tool is looked for in `<support folder>/tools/<provider>/`,
+`~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, then in its own
+harness's `tool.extra_search_folders`, which are relative to the home
+folder (only Grok Build's `~/.grok/bin`), and last on the helper's
+`PATH`. Its `PATH` is its own folder, those folders without the helper's
+`PATH`, and `/usr/bin:/bin`, so no tool sees another harness's extra
+folders. With `LEVERAGE_TOOL_DIR` set, that folder is the only one.
+
 How a limit and a sign-out are recognised in each tool's failed run is
 [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md). Every
 limit reply the detectors are written to is made, not observed; which

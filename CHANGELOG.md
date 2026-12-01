@@ -288,6 +288,10 @@ once it makes its first release.
 
 ### Changed
 
+- Only Grok Build's search folders and `PATH` hold `~/.grok/bin` now.
+  Claude Code, Codex and Antigravity are no longer looked for there and
+  no longer see it on their `PATH`.
+
 - An agent that adds a task no longer takes that task's checks at "before
   a task is ready", whatever its role, also after the owner completes the
   task's contract. With one agent able to check, a task that agent adds
