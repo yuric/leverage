@@ -328,15 +328,19 @@ module Leverage
     # in params the role, the credential's provider, the model and effort
     # of HE-5 (Candidates.model_for, effort_for: the seat's within its
     # provider group, the credential's in another; empty is null, the
-    # tool's own default), and task_id or review_id, the work to continue.
-    # Never a name or a token. Returns the HelperRequest, or nil when the
-    # placement has no credential.
+    # tool's own default), the credential's kind and the harness that runs
+    # its provider (ADR 0024 item 6), a token's per-run spend ceiling as a
+    # decimal string (FR-077), and task_id or review_id, the work to
+    # continue. Never a name or a token. Returns the HelperRequest, or nil
+    # when the placement has no credential.
     def start(ctx, seat, placement)
       credential = placement.credential
       return nil unless credential
 
-      params = { "role" => seat.role, "provider" => credential.provider,
+      params = { "role" => seat.role, "provider" => credential.provider, "credential_kind" => credential.kind,
+                 "harness" => Providers.harness_for(credential.provider),
                  "model" => Candidates.model_for(seat, credential), "effort" => Candidates.effort_for(seat, credential) }
+      params["run_spend_ceiling"] = credential.run_spend_ceiling.to_s("F") if credential.token? && credential.run_spend_ceiling
       case placement.work
       when Task then params["task_id"] = placement.work.id
       when Review then params["review_id"] = placement.work.id

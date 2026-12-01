@@ -228,6 +228,14 @@ class ConstraintsTest < ActiveSupport::TestCase
     assert_rejected { sql("UPDATE credentials SET masked_label = $1 WHERE id = $2", "•••••••", id) }
   end
 
+  test "FR-077: only a token has a run spend ceiling, and it is more than zero" do
+    assert_accepted { credential(kind: "api_token", provider: "openrouter", run_spend_ceiling: "2.00") }
+    assert_accepted { credential(kind: "api_token", provider: "openrouter", run_spend_ceiling: nil) }
+    assert_rejected { credential(kind: "api_token", provider: "openrouter", run_spend_ceiling: "0") }
+    assert_rejected { credential(kind: "api_token", provider: "openrouter", run_spend_ceiling: "-1") }
+    assert_rejected { credential(provider: "codex", run_spend_ceiling: "2.00") }
+  end
+
   test "FR-064: at most one login per workspace of a single-login provider; others and tokens are not limited" do
     credential(provider: "gemini")
     credential(provider: "grok")

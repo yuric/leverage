@@ -86,6 +86,7 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case verifyCredential = "verify_credential"
     case signInAgain = "sign_in_again"
     case renameCredential = "rename_credential"
+    case setSpendCeiling = "set_spend_ceiling"
     case removeCredential = "remove_credential"
     case refreshUsage = "refresh_usage"
     case reorderCredentials = "reorder_credentials"
@@ -201,6 +202,7 @@ public enum EventType: String, Codable, CaseIterable, Sendable {
     case credentialVerified = "credential.verified"
     case credentialSignedOut = "credential.signed_out"
     case credentialRenamed = "credential.renamed"
+    case credentialCeilingChanged = "credential.ceiling_changed"
     case credentialRemoved = "credential.removed"
     case credentialOrderChanged = "credential.order_changed"
     case credentialLimitReached = "credential.limit_reached"
@@ -952,6 +954,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case verifyAllCredentials = "verify_all_credentials"
     case signInAgain = "sign_in_again"
     case renameCredential = "rename_credential"
+    case setSpendCeiling = "set_spend_ceiling"
     case removeCredential = "remove_credential"
     case refreshUsage = "refresh_usage"
     case reorderCredentials = "reorder_credentials"
@@ -1072,6 +1075,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .verifyAllCredentials: return (.post, "/v1/owner/credentials/verify-all", .owner, .owner)
         case .signInAgain: return (.post, "/v1/owner/credentials/{id}/sign-in", .owner, .owner)
         case .renameCredential: return (.post, "/v1/owner/credentials/{id}/rename", .owner, .owner)
+        case .setSpendCeiling: return (.post, "/v1/owner/credentials/{id}/ceiling", .owner, .owner)
         case .removeCredential: return (.post, "/v1/owner/credentials/{id}/remove", .owner, .owner)
         case .refreshUsage: return (.post, "/v1/owner/credentials/refresh", .owner, .owner)
         case .reorderCredentials: return (.post, "/v1/owner/credentials/order", .owner, .owner)

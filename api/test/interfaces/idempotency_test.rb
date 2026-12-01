@@ -135,6 +135,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     "change_workspace_settings" => :change_workspace_settings,
     # Milestone 6 (CT-1).
     "rename_credential" => :rename_credential,
+    "set_spend_ceiling" => :set_spend_ceiling,
     "remove_credential" => :remove_credential,
     "reorder_credentials" => :reorder_credentials,
     "refresh_usage" => :refresh_usage,
@@ -570,6 +571,10 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
 
   def rename_credential
     owner_call(ids: { "id" => @scenario.credential.id }, body: { "name" => "Renamed account" })
+  end
+
+  def set_spend_ceiling
+    owner_call(ids: { "id" => @scenario.token_credential.id }, body: { "run_spend_ceiling" => "4.00" })
   end
 
   def remove_credential

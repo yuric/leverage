@@ -166,6 +166,41 @@ class CostsTest < ActiveSupport::TestCase
     assert_equal [ "project_paused" ], Leverage::Holds.open_holds(@task).map(&:reason)
   end
 
+  # FR-077, ADR 0024 item 16.
+  test "a report that the run reached its per-run spend ceiling holds the task with budget, whatever its cap" do
+    @task.update!(budget_cap: nil)
+
+    events = events_written do
+      assert_completed(seat_command(@builder, "report_cost", cost_params.merge("run_ceiling_reached" => true)))
+    end
+
+    assert_equal %w[cost.reported hold.opened inbox.opened], types(events)
+    cost, opened, item = events
+    assert_equal [ cost.id, { "reason" => "budget", "rule_id" => nil, "credential_id" => nil, "rule_check_id" => nil } ],
+      [ opened.cause_id, opened.payload ]
+    assert_equal({ "kind" => "task_budget_reached" }, item.payload)
+    assert_equal [ "budget" ], Leverage::Holds.open_holds(@task).map(&:reason)
+  end
+
+  test "a report without the ceiling flag, or with it false, holds nothing under the cap" do
+    @task.update!(budget_cap: nil)
+
+    events = events_written do
+      assert_completed(seat_command(@builder, "report_cost", cost_params))
+      assert_completed(seat_command(@builder, "report_cost", cost_params.merge("run_ceiling_reached" => false)))
+    end
+
+    assert_equal %w[cost.reported cost.reported], types(events)
+    assert_empty Leverage::Holds.open_holds(@task)
+  end
+
+  test "a second ceiling report keeps the one budget hold" do
+    @task.update!(budget_cap: nil)
+    2.times { assert_completed(seat_command(@builder, "report_cost", cost_params.merge("run_ceiling_reached" => true))) }
+
+    assert_equal 1, Hold.where(task_id: @task.id, reason: "budget", closed_at: nil).count
+  end
+
   test "an existing budget hold is kept when the holder reports again" do
     policy("task_held")
     scenario.hold(@task, reason: "budget")

@@ -180,6 +180,7 @@ module Leverage
         when "report_request_result" then entry.usage_or_removed?
         when "report_reading" then !entry.capacity_restored
         when "rename_credential" then ctx.events.none? { |event| event.type == "credential.renamed" }
+        when "set_spend_ceiling" then ctx.events.none? { |event| event.type == "credential.ceiling_changed" }
         when "reorder_credentials" then ctx.events.none? { |event| event.type == "credential.order_changed" }
         else false
         end

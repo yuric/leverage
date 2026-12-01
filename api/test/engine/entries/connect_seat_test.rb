@@ -62,7 +62,7 @@ class ConnectSeatTest < ActiveSupport::TestCase
     assert_equal [ "seat.connected" ], written.map(&:type)
     start = HelperRequest.find_by!(seat_id: seat.id)
     assert_equal [ "start_seat", "queued", credential.id ], [ start.kind, start.state, start.credential_id ]
-    assert_equal({ "role" => "reviewer", "provider" => "codex", "model" => "gpt-6.2-astra", "effort" => nil }, start.params)
+    assert_equal({ "role" => "reviewer", "provider" => "codex", "credential_kind" => "login", "harness" => "codex", "model" => "gpt-6.2-astra", "effort" => nil }, start.params)
     assert_not_includes start.attributes.to_json, "Made-up reviewer"
   end
 
@@ -198,6 +198,6 @@ class ConnectSeatTest < ActiveSupport::TestCase
 
     start = HelperRequest.find_by!(seat_id: outcome.result.fetch("seat_id"), kind: "start_seat")
     assert_equal below.id, start.credential_id
-    assert_equal({ "role" => "builder", "provider" => "codex", "model" => nil, "effort" => nil }, start.params)
+    assert_equal({ "role" => "builder", "provider" => "codex", "credential_kind" => "login", "harness" => "codex", "model" => nil, "effort" => nil }, start.params)
   end
 end

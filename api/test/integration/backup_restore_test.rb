@@ -193,7 +193,8 @@ class BackupRestoreTest < CommittingTestCase
   end
 
   # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
-  NEWEST_MIGRATION = "20261201010000".freeze
+  NEWEST_MIGRATION = "20261201020000".freeze
+  SINGLE_LOGIN_MIGRATION = "20261201010000".freeze
   IMAGINARIUM_CATALOG_MIGRATION = "20261130000400".freeze
   ADOPTION_LIMIT_MIGRATION = "20261130000300".freeze
   LEASE_BUDGET_MIGRATION = "20261130000200".freeze
@@ -205,6 +206,7 @@ class BackupRestoreTest < CommittingTestCase
   STEP_REPAIR_MIGRATION = "20261125190000".freeze
   IMAGINARIUM_SOURCE_MIGRATION = "20261125000100".freeze
   BEFORE_NEWEST_MIGRATION = <<~SQL.freeze
+    ALTER TABLE credentials DROP CONSTRAINT credentials_run_spend_ceiling_is_a_tokens, DROP COLUMN run_spend_ceiling;
     DROP INDEX index_credentials_one_single_login_per_workspace;
     ALTER TABLE credentials DROP COLUMN single_login;
     CREATE UNIQUE INDEX index_credentials_one_gemini_login_per_workspace ON credentials (workspace_id)
@@ -222,8 +224,8 @@ class BackupRestoreTest < CommittingTestCase
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
     DELETE FROM schema_migrations WHERE version IN
-      ('#{NEWEST_MIGRATION}', '#{IMAGINARIUM_CATALOG_MIGRATION}', '#{ADOPTION_LIMIT_MIGRATION}', '#{LEASE_BUDGET_MIGRATION}',
-       '#{ADOPTION_ATTEMPTS_MIGRATION}', '#{HOSTED_LEASE_MIGRATION}',
+      ('#{NEWEST_MIGRATION}', '#{SINGLE_LOGIN_MIGRATION}', '#{IMAGINARIUM_CATALOG_MIGRATION}', '#{ADOPTION_LIMIT_MIGRATION}',
+       '#{LEASE_BUDGET_MIGRATION}', '#{ADOPTION_ATTEMPTS_MIGRATION}', '#{HOSTED_LEASE_MIGRATION}',
        '#{HOSTED_BINDING_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}',
        '#{STEP_REPAIR_MIGRATION}', '#{IMAGINARIUM_SOURCE_MIGRATION}');
   SQL
@@ -299,6 +301,8 @@ class BackupRestoreTest < CommittingTestCase
       refute_empty Credential.all
       assert_equal Credential.all.map { |row| Leverage::Providers.single_login?(row.provider) }, Credential.all.map(&:single_login),
         "FR-064: the restore sets single_login from the descriptors"
+      assert_includes migration_versions, SINGLE_LOGIN_MIGRATION
+      assert_includes ActiveRecord::Base.lease_connection.columns("credentials").map(&:name), "run_spend_ceiling"
       assert_includes migration_versions, IMAGINARIUM_CATALOG_MIGRATION
       assert_includes migration_versions, ADOPTION_LIMIT_MIGRATION
       assert_includes migration_versions, LEASE_BUDGET_MIGRATION

@@ -215,6 +215,54 @@ class ProvidersTest < ActiveSupport::TestCase
     assert P.cannot_review?("madeup_api")
   end
 
+  test "FR-072: the real harnesses can act and run commands; an unknown harness is an error" do
+    %w[agy claude_code codex grok].each do |harness|
+      assert P.can_act?(harness), harness
+      assert P.can_run_commands?(harness), harness
+    end
+    %w[claude codex gemini grok].each do |login|
+      assert P.acts?(login), login
+      assert P.runs_commands?(login), login
+    end
+    assert_not P.acts?("openrouter"), "no harness accepts a token yet"
+    assert_not P.runs_commands?("made-up-provider")
+    assert_raises(KeyError) { P.can_act?("made-up-harness") }
+    assert_raises(KeyError) { P.can_run_commands?("made-up-harness") }
+  end
+
+  test "FR-072 made-up descriptors: a token's harness answers what it can do" do
+    made_up_contract do |root|
+      add_made_up_providers(root, can_review: true)
+      speak(root, "madeup_api", [ "openai_chat" ])
+      add_token_harness(root)
+      edit_json(root.join("harnesses/madeup_tok.json")) do |harness|
+        harness.merge!("can_act" => false, "can_run_commands" => false)
+      end
+    end
+
+    assert_not P.can_act?("madeup_tok")
+    assert_not P.can_run_commands?("madeup_tok")
+    assert_not P.acts?("madeup_api")
+    assert_not P.runs_commands?("madeup_api")
+    assert P.acts?("madeup")
+  end
+
+  test "runnable: the providers that carry out work and that one harness accepts" do
+    assert_equal %w[claude codex gemini grok], P.runnable
+
+    made_up_contract do |root|
+      add_made_up_providers(root, can_review: true)
+      edit_json(root.join("providers/madeup_api.json")) { |descriptor| descriptor["runs_work"] = true }
+      edit_json(root.join("providers/openrouter.json")) { |descriptor| descriptor["runs_work"] = true }
+      add_token_harness(root)
+    end
+
+    assert_includes P.working, "madeup_api"
+    assert_not_includes P.runnable, "madeup_api", "no harness accepts its wire family"
+    assert_includes P.runnable, "openrouter"
+    assert_includes P.runnable, "madeup"
+  end
+
   test "a changed contract root is read afresh, and the default comes back after it" do
     made_up_contract { |root| add_made_up_providers(root, can_review: true) }
     assert P.known?("madeup")

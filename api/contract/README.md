@@ -1110,14 +1110,13 @@ pull requests build against; no token runs work yet (FR-071).
   `scripts/refresh_models.py`, run by the maintainer only, rewrites a
   snapshot's ids and dates from the provider's listing.
 - `credential.added` version 2 carries the credential's `model` and a
-  token's `run_spend_ceiling`. The owner command that changes a ceiling,
-  `set_spend_ceiling`, and its event `credential.ceiling_changed` come with
-  the server's implementation: the contract tests hold every registered
-  command to a transitions entry and a route, and every event type to a
-  state-table row that writes it, so they land together.
+  token's `run_spend_ceiling`. The owner command `set_spend_ceiling`
+  (`POST /v1/owner/credentials/{id}/ceiling`, `SetSpendCeilingRequest`)
+  changes an added token's ceiling and writes `credential.ceiling_changed`
+  version 1, whose payload holds the new `run_spend_ceiling`.
   `AddCredentialRequest` takes `run_spend_ceiling`; `report_cost` takes
   `run_ceiling_reached`; `HelperRequestParams` names a start's `harness`
-  beside its `credential_kind`.
+  beside its `credential_kind`, and a token start's `run_spend_ceiling`.
 - `needs_you.json` defines `token_stopped`, opened by a
   `credential_signed_out` hold on a token, with Verify and Remove. An item
   may name the `credential_kind` it opens for; `account_signed_out` is the

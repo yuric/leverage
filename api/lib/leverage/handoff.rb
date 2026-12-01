@@ -25,10 +25,16 @@ module Leverage
     RESET_BOUNDS = {
       "five_hour" => 6 * 3600, "weekly" => 8 * 86_400, "per_model" => 8 * 86_400, "spend" => 32 * 86_400
     }.freeze
+    # The limit window of a spend or credit refusal, which has no reset
+    # time (ADR 0024 item 12).
+    SPEND = "spend".freeze
 
     # The Needs you item a sign-out opens or that its verification resolves
     # (needs_you.json).
     ACCOUNT_SIGNED_OUT = "account_signed_out".freeze
+    # A token's item in its place (FR-065), which Verify or Remove resolves.
+    TOKEN_STOPPED = "token_stopped".freeze
+    SIGNED_OUT_ITEMS = [ ACCOUNT_SIGNED_OUT, TOKEN_STOPPED ].freeze
     LIMIT_WITH_NO_RESET = "limit_with_no_reset_time".freeze
     HANDOFF_ORDER_CHANGES = %w[reorder_credentials remove_credential].freeze
 
@@ -40,8 +46,11 @@ module Leverage
     # first report's time while that limit lasts. limited_until is the reset
     # time when it is after observed_at (HE-32) and no further off than the window can last
     # (RESET_BOUNDS), never earlier than a later reset already stored
-    # (HE-22); a limit with no reset time has none. A sign-out: state
-    # signed_out. The seat's run is recorded as ended (HD-10).
+    # (HE-22); a limit with no reset time has none. A spend limit (window
+    # spend, ADR 0024 item 12) never has one, even over a stored reset: the
+    # credential stays limited until a Verify passes (HE-2) or a reading
+    # shows room in the spend window. A sign-out: state signed_out. The
+    # seat's run is recorded as ended (HD-10).
     #
     # kind        - "limit" or "signed_out".
     # task:, review:, job: - the work the run was doing: the task, the
@@ -55,10 +64,11 @@ module Leverage
       on = task || work_task(review || job)
       payload = { seat_id: seat.id, review_id: review&.id, job_id: job&.id }
       if kind == "limit"
-        reset = reset_at if plausible_reset?(window, reset_at, observed_at)
+        reset = reset_at if window != SPEND && plausible_reset?(window, reset_at, observed_at)
         stored = credential.limited_until
         since = credential.limited?(ctx.at) ? credential.limited_since : ctx.at
-        credential.update!(limited_since: since, limited_until: reset && stored && stored > reset ? stored : reset)
+        until_at = reset && stored && stored > reset ? stored : reset
+        credential.update!(limited_since: since, limited_until: (until_at unless window == SPEND))
         first = ctx.emit("credential.limit_reached", task: on, subject: credential,
           payload: payload.merge(window: window, reset_at: reset&.utc&.iso8601(6)))
       else
@@ -257,21 +267,23 @@ module Leverage
       if to
         go_on(ctx, open, task, seat, to, cause: cause&.id, choice: choice, **ctx_actor(ctx))
       elsif verified
-        InboxItem.where(hold_id: open.id, state: "open", kind: ACCOUNT_SIGNED_OUT, credential_id: verified.id)
+        InboxItem.where(hold_id: open.id, state: "open", kind: SIGNED_OUT_ITEMS, credential_id: verified.id)
           .order(:opened_at).each { |item| resolve(ctx, item, task, choice) }
         open_blocker_item(ctx, open, task, seat, cause)
       elsif HANDOFF_ORDER_CHANGES.include?(ctx.request.command)
-        look_at_order_items(ctx, open, task, seat, cause)
+        look_at_order_items(ctx, open, task, seat, cause, choice)
       end
     end
 
-    def look_at_order_items(ctx, open, task, seat, cause)
+    # A Remove resolves the items of the credential it removed, with its
+    # choice where the item offers it (token_stopped's remove, FR-065).
+    def look_at_order_items(ctx, open, task, seat, cause, choice = nil)
       due = Candidates.due_at(seat, task, ctx.at)
       items = InboxItem.where(hold_id: open.id, state: "open").order(:opened_at, :id)
       items.each do |item|
         credential = Credential.find_by(id: item.credential_id, workspace_id: task.workspace_id)
         still_eligible = credential && Candidates.kept_for?(seat, credential, task)
-        resolve(ctx, item, task, nil) unless still_eligible && !(due && item.kind == LIMIT_WITH_NO_RESET)
+        resolve(ctx, item, task, (choice unless credential)) unless still_eligible && !(due && item.kind == LIMIT_WITH_NO_RESET)
       end
       open_blocker_item(ctx, open, task, seat, cause, at: ctx.at) unless due
     end
@@ -333,7 +345,7 @@ module Leverage
     # Opens, beside an open hold, the Needs you item the registry gives
     # reason, naming credential, with inbox.opened caused by cause.
     def open_item(ctx, open, task, reason, credential, cause)
-      needs_you = Holds.needs_you_item(reason)
+      needs_you = Holds.needs_you_item(reason, credential_kind: credential.kind)
       item = InboxItem.create!(workspace_id: task.workspace_id, kind: needs_you.fetch("item"), about_kind: "task",
         about_id: task.id, hold_id: open.id, credential_id: credential.id, facts: { credential_id: credential.id },
         opened_at: ctx.at, choices: needs_you.fetch("choices").map { |entry| entry.fetch("choice") })

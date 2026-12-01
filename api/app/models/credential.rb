@@ -19,6 +19,14 @@ class Credential < ApplicationRecord
     others.pluck(:name).any? { |saved| trim_name(saved) == name }
   end
 
+  def token? = kind == "api_token"
+
+  # Whether a token has what a run on it needs (FR-077, FR-082, ADR 0024
+  # items 7 and 17): a model and a per-run spend ceiling. A login always has.
+  def runnable_token_settings?
+    !token? || (model.present? && !run_spend_ceiling.nil?)
+  end
+
   # Whether a limit holds at time at (milestone 3 plan HE-3, §2.1 rule 2):
   # one was reported (limited_since) and it has no reset time, or its reset
   # time is later than at. Nothing is written when the reset time passes.

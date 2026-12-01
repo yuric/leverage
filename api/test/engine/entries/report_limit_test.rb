@@ -201,7 +201,7 @@ class ReportLimitTest < ActiveSupport::TestCase
     observed = from_now(0)
     {
       "five_hour" => [ 5.hours, 30.days ], "weekly" => [ 7.days, 60.days ], "per_model" => [ 7.days, 60.days ],
-      "spend" => [ 31.days, 400.days ], nil => [ 31.days, 400.days ]
+      nil => [ 31.days, 400.days ]
     }.each do |window, (inside, beyond)|
       shared = scenario.credential(provider: "claude")
       seat = scenario.seat(role: "builder", credential: shared)
@@ -217,6 +217,22 @@ class ReportLimitTest < ActiveSupport::TestCase
       assert_completed(report_limit(kept, other, task: near, window: window, reset_at: observed + inside, observed_at: observed))
       assert_in_delta (observed + inside).to_f, kept.reload.limited_until.to_f, 0.000_001, "#{window.inspect}: within"
     end
+  end
+
+  # ADR 0024 item 12: a spend limit never has a reset time, even one within
+  # the window's bound; a passed Verify clears it (HE-2). The spend case of
+  # the test above moved here when that changed.
+  test "a spend limit is stored with no reset time, whatever the report names" do
+    observed = from_now(0)
+    shared = scenario.credential(provider: "claude")
+    seat = scenario.seat(role: "builder", credential: shared)
+    task = scenario.task(state: "working", builder: seat)
+
+    assert_completed(report_limit(shared, seat, task: task, window: "spend", reset_at: observed + 1.day, observed_at: observed))
+
+    assert_nil shared.reload.limited_until
+    assert shared.limited_since
+    assert_nil Event.where(task_id: task.id, type: "credential.limit_reached").sole.payload["reset_at"]
   end
 
   test "a reviewer's limit with a candidate below switches the review, with its model (trace 14, HE-5, HE-41)" do

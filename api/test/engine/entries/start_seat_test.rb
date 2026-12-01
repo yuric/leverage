@@ -19,7 +19,7 @@ class StartSeatTest < ActiveSupport::TestCase
     request = HelperRequest.find(@outcome.result.fetch("helper_request_id"))
     assert_equal [ "start_seat", "queued", seat.id, seat.credential_id ],
       [ request.kind, request.state, request.seat_id, request.credential_id ]
-    assert_equal({ "role" => "builder", "provider" => "claude", "model" => "made-up-model", "effort" => nil }, request.params)
+    assert_equal({ "role" => "builder", "provider" => "claude", "credential_kind" => "login", "harness" => "claude_code", "model" => "made-up-model", "effort" => nil }, request.params)
     assert_nil seat.token_hash, "the token waits for the helper's pickup"
   end
 
