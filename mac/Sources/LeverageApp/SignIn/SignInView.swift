@@ -88,7 +88,14 @@ struct SignInView: View {
         )
         .shadow(color: .black.opacity(0.2), radius: 24, y: 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { focus = model.mode == .localPassword ? .localPassword : .email }
+        .onAppear {
+            focus = model.mode == .localPassword ? .localPassword : .email
+            #if LEVERAGE_PUBLIC_RELEASE
+            if model.mode == .hosted {
+                Live.appLog(environment: ProcessInfo.processInfo.environment).info("Hosted sign-in screen appeared")
+            }
+            #endif
+        }
         .onChange(of: model.mode) { _, mode in focus = mode == .localPassword ? .localPassword : .email }
     }
 

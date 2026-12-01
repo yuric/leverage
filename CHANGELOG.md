@@ -18,6 +18,8 @@ once it makes its first release.
   this Mac and out of the task log. Until the subscription service is
   connected, the app shows "No subscription".
 
+- The Mac download uses one permanent URL across the website, GitHub README and app. Beta releases are verified on CAIO before promotion.
+
 - All 32 Imaginarium prompts have individual cover images. The gallery
   reads prompts, descriptions and artwork from the local database, so
   catalog revisions can be published without rebuilding the Mac app.

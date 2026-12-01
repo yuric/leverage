@@ -72,11 +72,11 @@ struct RenderSmokeTests {
         #expect(drawsSomething(render(StartupView(model: model))))
     }
 
-    @Test("the sign-in screen draws for both modes, light and dark, and with an error showing")
+    @Test("the sign-in screen draws for hosted and local modes, light and dark, and with an error showing")
     func signInScreens() async {
-        for mode in [SignInModel.Mode.create, .signIn] {
+        for mode in [SignInModel.Mode.create, .signIn, .hosted, .localPassword] {
             let model = SignInModel(mode: mode, api: FakeOwnerAPI(), onSignedIn: { _ in })
-            #expect(drawsSomething(render(SignInView(model: model), height: 420)), "\(mode)")
+            #expect(drawsSomething(render(SignInView(model: model), height: 480)), "\(mode)")
             #expect(drawsSomething(render(SignInView(model: model).environment(\.colorScheme, .dark), height: 420)))
         }
         let failing = SignInModel(mode: .signIn, api: FakeOwnerAPI(), onSignedIn: { _ in })
