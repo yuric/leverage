@@ -67,6 +67,12 @@ public struct HelperClient: HelperAPI {
             .reportReading, path: ["id": credentialID.contractString], body: reading, key: key)
     }
 
+    public func reportHostedProgress(requestID: UUID, _ progress: HostedRequestProgress, key: IdempotencyKey)
+        async throws -> PlainOutcome {
+        try await transport.command(
+            .reportRequestProgress, path: ["id": requestID.contractString], body: progress, key: key)
+    }
+
     public func recordWorkSnapshot(taskID: UUID, _ body: RecordWorkSnapshotRequest, key: IdempotencyKey)
         async throws -> PlainOutcome {
         try await transport.command(.recordWorkSnapshot, path: ["id": taskID.contractString], body: body, key: key)

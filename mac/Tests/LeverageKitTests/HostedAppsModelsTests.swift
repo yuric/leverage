@@ -68,6 +68,17 @@ struct HostedAppsModelsTests {
         try roundTrip("RecordDeployReceiptRequest", RecordDeployReceiptRequest.self)
         try roundTrip("ReportDeployFailedRequest", ReportDeployFailedRequest.self)
         try roundTrip("DeployReceipt", DeployReceipt.self)
+        try roundTrip("HostedRequestProgress", HostedRequestProgress.self)
+    }
+
+    @Test("a remove_app request's params carry its scope and, for a waived deploy, the grant")
+    func removeParams() throws {
+        let json = #"{"scope": "deploy", "grant_id": "grant_abcdefghijklmnopqrstuvwxyz"}"#
+        let params = try LeverageJSON.decoder().decode(HelperRequestParams.self, from: Data(json.utf8))
+        #expect(params.scope == .deploy && params.grantID == "grant_abcdefghijklmnopqrstuvwxyz")
+        let whole = try LeverageJSON.decoder().decode(
+            HelperRequestParams.self, from: Data(#"{"scope": "app", "grant_id": null}"#.utf8))
+        #expect(whole.scope == .app && whole.grantID == nil)
     }
 
     @Test("a receipt goes back byte for byte as the hosting service wrote its fields")

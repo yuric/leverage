@@ -53,7 +53,9 @@ final class HelperRuntime: Sendable {
             settings: settings, timings: hostedTimings, log: log)
     }
 
-    /// Does one request; nil when the helper is stopping.
+    /// Does one request; nil when the helper is stopping, or when the
+    /// request answers through its own commands (snapshot_work,
+    /// build_image and deploy_app), whose result the server refuses.
     func handle(_ request: HelperRequest) async -> HelperRequestResult? {
         guard !Task.isCancelled else { return nil }
         if request.kind != .stopSeat, let credentialID = request.credentialID,
@@ -72,7 +74,9 @@ final class HelperRuntime: Sendable {
         case .openSignIn: result = await checks.signInAgain(request)
         case .readUsage: result = await usageRead.run(request)
         case .snapshotWork, .buildImage, .deployApp, .setShare, .removeApp:
-            result = await hostedApps.handle(request)
+            // The first three answer through their own commands: no result.
+            guard let answered = await hostedApps.handle(request) else { return nil }
+            result = answered
         }
         if Task.isCancelled {
             // Nothing is reported for it, so nothing it saved may stay.

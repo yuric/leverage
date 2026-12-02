@@ -42,6 +42,8 @@ public final class FakeHelperAPI: HelperAPI, @unchecked Sendable {
             -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.recordDeployReceipt) }
         public var reportDeployFailed: @Sendable (UUID, ReportDeployFailedRequest, IdempotencyKey) async throws
             -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.reportDeployFailed) }
+        public var reportHostedProgress: @Sendable (UUID, HostedRequestProgress, IdempotencyKey) async throws
+            -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.reportRequestProgress) }
 
         public init() {}
     }
@@ -145,5 +147,11 @@ public final class FakeHelperAPI: HelperAPI, @unchecked Sendable {
 
     public func reportDeployFailed(actionID: UUID, _ body: ReportDeployFailedRequest, key: IdempotencyKey) async throws -> PlainOutcome {
         try await record(.reportDeployFailed, Self.id(actionID), key: key, body: body).reportDeployFailed(actionID, body, key)
+    }
+
+    public func reportHostedProgress(requestID: UUID, _ progress: HostedRequestProgress, key: IdempotencyKey)
+        async throws -> PlainOutcome {
+        try await record(.reportRequestProgress, Self.id(requestID), key: key, body: progress)
+            .reportHostedProgress(requestID, progress, key)
     }
 }

@@ -36,13 +36,22 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
     /// A build_image or deploy_app request's Imaginarium catalog entry, or
     /// nil for a task not from the gallery (FR-174, FR-177, HA-26).
     public let catalogEntry: HostedCatalogEntry?
+    /// A remove_app request with scope deploy: the push grant of the waived
+    /// deploy's last Start action (FR-180).
+    public let grantID: String?
+    /// A remove_app request's reach (FR-180, FR-187).
+    public let scope: RemoveAppScope?
+    /// A snapshot_work request's local work folder (FR-172). Provisional:
+    /// the contract has not named this field yet; nil until it does.
+    public let workReference: String?
 
     public init(
         provider: Provider? = nil, credentialKind: CredentialKind? = nil, role: SeatRole? = nil,
         model: String? = nil, effort: String? = nil, taskID: UUID? = nil, reviewID: UUID? = nil,
         harness: Harness? = nil, runSpendCeiling: String? = nil, actionID: UUID? = nil,
         snapshotHash: String? = nil, imageDigest: String? = nil, workspaceID: UUID? = nil, shared: Bool? = nil,
-        catalogEntry: HostedCatalogEntry? = nil
+        catalogEntry: HostedCatalogEntry? = nil, grantID: String? = nil, scope: RemoveAppScope? = nil,
+        workReference: String? = nil
     ) {
         self.provider = provider
         self.credentialKind = credentialKind
@@ -59,6 +68,9 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
         self.workspaceID = workspaceID
         self.shared = shared
         self.catalogEntry = catalogEntry
+        self.grantID = grantID
+        self.scope = scope
+        self.workReference = workReference
     }
 
     enum CodingKeys: String, CodingKey {
@@ -68,6 +80,9 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
         case imageDigest = "image_digest"
         case workspaceID = "workspace_id"
         case catalogEntry = "catalog_entry"
+        case grantID = "grant_id"
+        case scope
+        case workReference = "work_reference"
         case taskID = "task_id"
         case reviewID = "review_id"
         case credentialKind = "credential_kind"

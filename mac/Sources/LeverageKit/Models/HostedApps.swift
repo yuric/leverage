@@ -45,11 +45,18 @@ public struct RecordWorkSnapshotRequest: Codable, Equatable, Sendable {
 /// `ReportSnapshotFailedRequest` (FR-172, FR-173). The helper never reports
 /// `no_helper_running`; the server's timer does.
 public struct ReportSnapshotFailedRequest: Codable, Equatable, Sendable {
+    public let helperRequestID: UUID
     public let cause: SnapshotFailureCause
 
-    public init(cause: SnapshotFailureCause) {
+    public init(helperRequestID: UUID, cause: SnapshotFailureCause) {
         precondition(cause != .noHelperRunning, "only the server's timer reports no_helper_running")
+        self.helperRequestID = helperRequestID
         self.cause = cause
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case cause
+        case helperRequestID = "helper_request_id"
     }
 }
 
@@ -74,11 +81,18 @@ public struct RecordImageDigestRequest: Codable, Equatable, Sendable {
 
 /// `ReportBuildUnavailableRequest` (FR-175).
 public struct ReportBuildUnavailableRequest: Codable, Equatable, Sendable {
+    public let helperRequestID: UUID
     public let cause: BuildUnavailableCause
 
-    public init(cause: BuildUnavailableCause) {
+    public init(helperRequestID: UUID, cause: BuildUnavailableCause) {
         precondition(cause != .noHelperRunning, "only the server's timer reports no_helper_running")
+        self.helperRequestID = helperRequestID
         self.cause = cause
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case cause
+        case helperRequestID = "helper_request_id"
     }
 }
 
@@ -102,9 +116,18 @@ public struct StartDeployRequest: Codable, Equatable, Sendable {
 /// `StopDeployRequest`: the helper stops Deploy a live app before Start
 /// action (FR-180).
 public struct StopDeployRequest: Codable, Equatable, Sendable {
+    public let helperRequestID: UUID
     public let cause: DeployStopCause
 
-    public init(cause: DeployStopCause) { self.cause = cause }
+    public init(helperRequestID: UUID, cause: DeployStopCause) {
+        self.helperRequestID = helperRequestID
+        self.cause = cause
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case cause
+        case helperRequestID = "helper_request_id"
+    }
 }
 
 /// `DeployReceipt` (FR-178). Every field is kept as the hosting service
@@ -148,6 +171,29 @@ public struct DeployReceipt: Codable, Equatable, Sendable {
     }
 }
 
+/// `HostedRequestProgress`: the step a snapshot_work, build_image or
+/// deploy_app request is on, sent at least every 30 seconds while the
+/// helper works on it (FR-173, FR-175, FR-180).
+public struct HostedRequestProgress: Codable, Equatable, Sendable {
+    public enum Step: String, Codable, Sendable {
+        case snapshot, build, upload
+        case startDatabase = "start_database"
+        case healthCheck = "health_check"
+    }
+
+    public let step: Step
+
+    public init(step: Step) { self.step = step }
+}
+
+/// `HelperRequestParams.scope` of a remove_app request (FR-180, FR-187).
+public enum RemoveAppScope: String, Codable, Sendable {
+    /// Only what the deploy of the request's grant made: a waived deploy.
+    case deploy
+    /// The whole app, its database and its images: Remove app.
+    case app
+}
+
 /// `RecordDeployReceiptRequest` (FR-178).
 public struct RecordDeployReceiptRequest: Codable, Equatable, Sendable {
     public let receipt: DeployReceipt
@@ -157,10 +203,17 @@ public struct RecordDeployReceiptRequest: Codable, Equatable, Sendable {
 
 /// `ReportDeployFailedRequest`: a failure after Start action (FR-180).
 public struct ReportDeployFailedRequest: Codable, Equatable, Sendable {
+    public let helperRequestID: UUID
     public let cause: DeployFailureCause
 
-    public init(cause: DeployFailureCause) {
+    public init(helperRequestID: UUID, cause: DeployFailureCause) {
         precondition(cause != .noHelperRunning, "only the server's timer reports no_helper_running")
+        self.helperRequestID = helperRequestID
         self.cause = cause
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case cause
+        case helperRequestID = "helper_request_id"
     }
 }

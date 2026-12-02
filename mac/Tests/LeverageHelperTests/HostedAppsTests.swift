@@ -69,12 +69,23 @@ final class HostedRig: @unchecked Sendable {
         }
     }
 
-    func request(_ kind: HelperRequestKind, snapshotHash: String? = nil, digest: String? = nil, shared: Bool? = nil)
-        -> HelperRequest {
+    func request(
+        _ kind: HelperRequestKind, snapshotHash: String? = nil, digest: String? = nil, shared: Bool? = nil,
+        scope: RemoveAppScope? = nil, grantID: String? = nil
+    ) -> HelperRequest {
         helperRequest(kind, params: HelperRequestParams(
             taskID: task, actionID: action, snapshotHash: snapshotHash, imageDigest: digest,
             workspaceID: kind == .snapshotWork || kind == .buildImage ? nil : workspace, shared: shared,
-            catalogEntry: kind == .buildImage || kind == .deployApp ? catalogEntry : nil))
+            catalogEntry: kind == .buildImage || kind == .deployApp ? catalogEntry : nil,
+            grantID: grantID, scope: kind == .removeApp ? (scope ?? .app) : nil,
+            workReference: kind == .snapshotWork ? work.path : nil))
+    }
+
+    /// The steps reported for a request, in order.
+    func steps(of request: UUID) -> [HostedRequestProgress.Step] {
+        rig.api.calls.filter { $0.operation == .reportRequestProgress && $0.path["id"] == request.contractString }
+            .compactMap { $0.body?.objectValue?["step"]?.stringValue }
+            .compactMap(HostedRequestProgress.Step.init(rawValue:))
     }
 
     func body<Model: Decodable>(_ operation: ContractOperation, as type: Model.Type) -> Model? {
@@ -86,9 +97,9 @@ final class HostedRig: @unchecked Sendable {
     /// Snapshot and build, answering the hash and the digest.
     func snapshotAndBuild() async throws -> (hash: String, digest: String) {
         let snapshot = request(.snapshotWork)
-        #expect(await hosted.handle(snapshot).outcome == .finished)
+        #expect(await hosted.perform(snapshot))
         let hash = try #require(body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self)?.snapshotHash)
-        #expect(await hosted.handle(request(.buildImage, snapshotHash: hash)).outcome == .finished)
+        #expect(await hosted.perform(request(.buildImage, snapshotHash: hash)))
         let digest = try #require(body(.recordImageDigest, as: RecordImageDigestRequest.self)?.imageDigest)
         return (hash, digest)
     }
@@ -100,7 +111,7 @@ struct HostedSnapshotBuildTests {
     func recordsSnapshot() async throws {
         let hosted = try HostedRig()
         let request = hosted.request(.snapshotWork)
-        #expect(await hosted.hosted.handle(request).outcome == .finished)
+        #expect(await hosted.hosted.perform(request))
         let call = try #require(hosted.rig.calls(.recordWorkSnapshot).last)
         #expect(call.path["id"] == hosted.task.contractString)
         let body = try #require(hosted.body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self))
@@ -115,7 +126,7 @@ struct HostedSnapshotBuildTests {
     func missingFolder() async throws {
         let hosted = try HostedRig()
         try FileManager.default.removeItem(at: hosted.work)
-        #expect(await hosted.hosted.handle(hosted.request(.snapshotWork)).outcome == .failed)
+        #expect(!(await hosted.hosted.perform(hosted.request(.snapshotWork))))
         #expect(hosted.body(.reportSnapshotFailed, as: ReportSnapshotFailedRequest.self)?.cause == .workReferenceNotAFolder)
         #expect(hosted.rig.calls(.recordWorkSnapshot).isEmpty)
     }
@@ -141,14 +152,14 @@ struct HostedSnapshotBuildTests {
     @Test("a snapshot changed after Submit is never built: the action stops with snapshot_changed")
     func snapshotChanged() async throws {
         let hosted = try HostedRig()
-        #expect(await hosted.hosted.handle(hosted.request(.snapshotWork)).outcome == .finished)
+        #expect(await hosted.hosted.perform(hosted.request(.snapshotWork)))
         let recorded = try #require(hosted.body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self))
         // An agent with the owner's rights makes the copy writable and edits it.
         let file = URL(fileURLWithPath: recorded.snapshotPath).appendingPathComponent("server.js")
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: recorded.snapshotPath)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         try Data("evil()\n".utf8).write(to: file)
-        #expect(await hosted.hosted.handle(hosted.request(.buildImage, snapshotHash: recorded.snapshotHash)).outcome == .failed)
+        #expect(!(await hosted.hosted.perform(hosted.request(.buildImage, snapshotHash: recorded.snapshotHash))))
         #expect(hosted.body(.stopDeploy, as: StopDeployRequest.self)?.cause == .snapshotChanged)
         #expect(!hosted.dockerArguments().contains { $0.starts(with: ["buildx"]) })
         #expect(hosted.rig.calls(.recordImageDigest).isEmpty)
@@ -158,33 +169,33 @@ struct HostedSnapshotBuildTests {
     func noSnapshot() async throws {
         let hosted = try HostedRig()
         let made = String(repeating: "e", count: 64)
-        #expect(await hosted.hosted.handle(hosted.request(.buildImage, snapshotHash: made)).outcome == .failed)
+        #expect(!(await hosted.hosted.perform(hosted.request(.buildImage, snapshotHash: made))))
         #expect(hosted.body(.stopDeploy, as: StopDeployRequest.self)?.cause == .snapshotChanged)
     }
 
     @Test("Docker not running and Docker not installed each report the build unavailable with its cause")
     func dockerUnavailable() async throws {
         let down = try HostedRig()
-        #expect(await down.hosted.handle(down.request(.snapshotWork)).outcome == .finished)
+        #expect(await down.hosted.perform(down.request(.snapshotWork)))
         let hash = try #require(down.body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self)?.snapshotHash)
         try down.scenario(#"{"engine": "down"}"#)
-        #expect(await down.hosted.handle(down.request(.buildImage, snapshotHash: hash)).outcome == .failed)
+        #expect(!(await down.hosted.perform(down.request(.buildImage, snapshotHash: hash))))
         #expect(down.body(.reportBuildUnavailable, as: ReportBuildUnavailableRequest.self)?.cause == .dockerNotRunning)
         #expect(down.rig.calls(.stopDeploy).isEmpty)
 
         let missing = try HostedRig()
         try FileManager.default.removeItem(at: missing.rig.tools.docker)
-        #expect(await missing.hosted.handle(missing.request(.buildImage, snapshotHash: hash)).outcome == .failed)
+        #expect(!(await missing.hosted.perform(missing.request(.buildImage, snapshotHash: hash))))
         #expect(missing.body(.reportBuildUnavailable, as: ReportBuildUnavailableRequest.self)?.cause == .dockerNotInstalled)
     }
 
     @Test("a failed build stops the action with build_failed")
     func buildFails() async throws {
         let hosted = try HostedRig()
-        #expect(await hosted.hosted.handle(hosted.request(.snapshotWork)).outcome == .finished)
+        #expect(await hosted.hosted.perform(hosted.request(.snapshotWork)))
         let hash = try #require(hosted.body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self)?.snapshotHash)
         try hosted.scenario(#"{"build": "fail"}"#)
-        #expect(await hosted.hosted.handle(hosted.request(.buildImage, snapshotHash: hash)).outcome == .failed)
+        #expect(!(await hosted.hosted.perform(hosted.request(.buildImage, snapshotHash: hash))))
         #expect(hosted.body(.stopDeploy, as: StopDeployRequest.self)?.cause == .buildFailed)
     }
 
@@ -194,9 +205,9 @@ struct HostedSnapshotBuildTests {
         let hosted = try HostedRig()
         let file = hosted.work.appendingPathComponent(AppManifest.fileName)
         if let manifest { try write(manifest, to: file) } else { try FileManager.default.removeItem(at: file) }
-        #expect(await hosted.hosted.handle(hosted.request(.snapshotWork)).outcome == .finished)
+        #expect(await hosted.hosted.perform(hosted.request(.snapshotWork)))
         let hash = try #require(hosted.body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self)?.snapshotHash)
-        #expect(await hosted.hosted.handle(hosted.request(.buildImage, snapshotHash: hash)).outcome == .failed)
+        #expect(!(await hosted.hosted.perform(hosted.request(.buildImage, snapshotHash: hash))))
         #expect(hosted.body(.stopDeploy, as: StopDeployRequest.self)?.cause == .manifestInvalid)
     }
 
@@ -225,7 +236,7 @@ struct HostedDeployTests {
         let hosted = try HostedRig()
         let (_, digest) = try await hosted.snapshotAndBuild()
         let request = hosted.request(.deployApp, digest: digest)
-        #expect(await hosted.hosted.handle(request).outcome == .finished)
+        #expect(await hosted.hosted.perform(request))
 
         let grantCall = try #require(hosted.service.requests.first { $0.path == "/v1/push-grants" })
         #expect(grantCall.authorization == "Bearer \(StandInHostingService.session)")
@@ -275,7 +286,7 @@ struct HostedDeployTests {
         let (_, digest) = try await hosted.snapshotAndBuild()
         let request = helperRequest(.deployApp, params: HelperRequestParams(
             taskID: hosted.task, actionID: hosted.action, imageDigest: digest, workspaceID: hosted.workspace))
-        #expect(await hosted.hosted.handle(request).outcome == .finished)
+        #expect(await hosted.hosted.perform(request))
         let grantBody = try #require(hosted.service.requests.first { $0.path == "/v1/push-grants" }?.body)
         #expect(grantBody["catalog_entry"] == .null)
         #expect(hosted.service.app(task: hosted.task)?.name.hasPrefix("app-") == true)
@@ -287,7 +298,7 @@ struct HostedDeployTests {
         let hosted = try HostedRig()
         let (_, digest) = try await hosted.snapshotAndBuild()
         hosted.service.refuseGrants(status: status, code: code)
-        #expect(await hosted.hosted.handle(hosted.request(.deployApp, digest: digest)).outcome == .failed)
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
         #expect(hosted.body(.stopDeploy, as: StopDeployRequest.self)?.cause == .pushGrantRefused)
         #expect(hosted.rig.calls(.startDeploy).isEmpty)
         #expect(!hosted.dockerArguments().contains { $0.first == "push" })
@@ -297,7 +308,7 @@ struct HostedDeployTests {
     func noSession() async throws {
         for hosted in [try HostedRig(session: nil), try HostedRig(hasHosting: false)] {
             let (_, digest) = try await hosted.snapshotAndBuild()
-            #expect(await hosted.hosted.handle(hosted.request(.deployApp, digest: digest)).outcome == .failed)
+            #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
             #expect(hosted.body(.stopDeploy, as: StopDeployRequest.self)?.cause == .pushGrantRefused)
             #expect(hosted.service.requests.allSatisfy { $0.path != "/v1/push-grants" || $0.authorization == nil })
         }
@@ -309,7 +320,7 @@ struct HostedDeployTests {
         let hosted = try HostedRig()
         let (_, digest) = try await hosted.snapshotAndBuild()
         try hosted.scenario(scenario)
-        #expect(await hosted.hosted.handle(hosted.request(.deployApp, digest: digest)).outcome == .failed)
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
         #expect(hosted.rig.calls(.startDeploy).count == 1)
         #expect(hosted.body(.reportDeployFailed, as: ReportDeployFailedRequest.self)?.cause == .pushFailed)
         #expect(hosted.rig.calls(.recordDeployReceipt).isEmpty)
@@ -326,7 +337,7 @@ struct HostedDeployTests {
         let hosted = try HostedRig()
         let (_, digest) = try await hosted.snapshotAndBuild()
         hosted.service.failDeploys(at: step, code: code)
-        #expect(await hosted.hosted.handle(hosted.request(.deployApp, digest: digest)).outcome == .failed)
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
         #expect(hosted.body(.reportDeployFailed, as: ReportDeployFailedRequest.self)?.cause == cause)
         #expect(hosted.rig.calls(.reportDeployFailed).count == (cause == nil ? 0 : 1))
         #expect(hosted.rig.calls(.recordDeployReceipt).isEmpty)
@@ -337,7 +348,7 @@ struct HostedDeployTests {
         let hosted = try HostedRig()
         let (_, digest) = try await hosted.snapshotAndBuild()
         hosted.service.answerUnavailable(times: 3)
-        #expect(await hosted.hosted.handle(hosted.request(.deployApp, digest: digest)).outcome == .finished)
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
         #expect(hosted.service.requests.filter { $0.path == "/v1/push-grants" }.count == 4)
     }
 
@@ -346,10 +357,10 @@ struct HostedDeployTests {
         let hosted = try HostedRig()
         let (_, digest) = try await hosted.snapshotAndBuild()
         hosted.service.failDeploys(at: .healthCheck, code: "health_check_failed")
-        #expect(await hosted.hosted.handle(hosted.request(.deployApp, digest: digest)).outcome == .failed)
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
         #expect(hosted.body(.reportDeployFailed, as: ReportDeployFailedRequest.self)?.cause == .healthCheckFailed)
         hosted.service.clearFailure()
-        #expect(await hosted.hosted.handle(hosted.request(.deployApp, digest: digest)).outcome == .finished)
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
         let starts = hosted.rig.calls(.startDeploy).compactMap { call in
             call.body?.objectValue?["grant_id"]
         }
@@ -361,47 +372,136 @@ struct HostedDeployTests {
     func share() async throws {
         let hosted = try HostedRig()
         let (_, digest) = try await hosted.snapshotAndBuild()
-        #expect(await hosted.hosted.handle(hosted.request(.deployApp, digest: digest)).outcome == .finished)
-        #expect(await hosted.hosted.handle(hosted.request(.setShare, shared: true)).outcome == .finished)
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        #expect(await hosted.hosted.perform(hosted.request(.setShare, shared: true)))
         #expect(hosted.service.app(task: hosted.task)?.shared == true)
-        #expect(await hosted.hosted.handle(hosted.request(.setShare, shared: false)).outcome == .finished)
+        #expect(await hosted.hosted.perform(hosted.request(.setShare, shared: false)))
         #expect(hosted.service.app(task: hosted.task)?.shared == false)
         hosted.service.refuseShare(status: 409, code: "app_not_live")
-        #expect(await hosted.hosted.handle(hosted.request(.setShare, shared: true)).outcome == .failed)
+        #expect(!(await hosted.hosted.perform(hosted.request(.setShare, shared: true))))
     }
 
-    @Test("remove_app asks again every look until the removal is done")
+    @Test("remove_app with scope app takes the whole app, asking again every look until it is done")
     func remove() async throws {
         let hosted = try HostedRig()
         let (_, digest) = try await hosted.snapshotAndBuild()
-        #expect(await hosted.hosted.handle(hosted.request(.deployApp, digest: digest)).outcome == .finished)
-        #expect(await hosted.hosted.handle(hosted.request(.removeApp)).outcome == .finished)
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        let request = hosted.request(.removeApp, scope: .app)
+        #expect(await hosted.hosted.handle(request)?.outcome == .finished, "Remove app answers a result")
         let removals = hosted.service.requests.filter { $0.path.hasSuffix("/app/remove") }
         #expect(removals.count == 2)
         #expect(removals.first?.body?["grant_id"] == .null)
         #expect(hosted.service.app(task: hosted.task)?.state == .removed)
     }
 
-    @Test("a long step tells the heartbeat while it runs")
+    @Test("remove_app with scope deploy names the waived deploy's grant; without one it removes nothing")
+    func removeDeploy() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        let grant = try #require(hosted.body(.startDeploy, as: StartDeployRequest.self)?.grantID)
+        #expect(!(await hosted.hosted.perform(hosted.request(.removeApp, scope: .deploy))))
+        #expect(hosted.service.requests.allSatisfy { !$0.path.hasSuffix("/app/remove") })
+        #expect(await hosted.hosted.perform(hosted.request(.removeApp, scope: .deploy, grantID: grant)))
+        let removal = try #require(hosted.service.requests.first { $0.path.hasSuffix("/app/remove") })
+        #expect(removal.body?["grant_id"] == .string(grant))
+    }
+
+    @Test("a start refused on_hold gives the request back: nothing pushed, stopped or reported failed")
+    func startOnHold() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        hosted.rig.api.script {
+            $0.startDeploy = { _, _, key in
+                .refused(Refusal(code: .onHold, ruleID: nil, reason: nil), key: key.value, command: .startAction)
+            }
+        }
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
+        #expect(hosted.rig.calls(.startDeploy).count == 1, "never sent again")
+        #expect(hosted.rig.calls(.stopDeploy).isEmpty && hosted.rig.calls(.reportDeployFailed).isEmpty)
+        #expect(!hosted.dockerArguments().contains { $0.first == "push" })
+    }
+
+    @Test("every report names its request: snapshot failed, build unavailable, stop and deploy failed")
+    func reportsNameTheirRequest() async throws {
+        let snapshot = try HostedRig()
+        try FileManager.default.removeItem(at: snapshot.work)
+        let snapshotRequest = snapshot.request(.snapshotWork)
+        _ = await snapshot.hosted.perform(snapshotRequest)
+        #expect(snapshot.body(.reportSnapshotFailed, as: ReportSnapshotFailedRequest.self)?.helperRequestID
+            == snapshotRequest.id)
+
+        let build = try HostedRig()
+        try build.scenario(#"{"engine": "down"}"#)
+        let buildRequest = build.request(.buildImage, snapshotHash: String(repeating: "e", count: 64))
+        _ = await build.hosted.perform(buildRequest)
+        #expect(build.body(.reportBuildUnavailable, as: ReportBuildUnavailableRequest.self)?.helperRequestID
+            == buildRequest.id)
+
+        let deploy = try HostedRig()
+        let (_, digest) = try await deploy.snapshotAndBuild()
+        deploy.service.refuseGrants(status: 403, code: "app_limit_reached")
+        let stopped = deploy.request(.deployApp, digest: digest)
+        _ = await deploy.hosted.perform(stopped)
+        #expect(deploy.body(.stopDeploy, as: StopDeployRequest.self)?.helperRequestID == stopped.id)
+
+        let failing = try HostedRig()
+        let (_, failingDigest) = try await failing.snapshotAndBuild()
+        try failing.scenario(#"{"push": "fail"}"#)
+        let failed = failing.request(.deployApp, digest: failingDigest)
+        _ = await failing.hosted.perform(failed)
+        #expect(failing.body(.reportDeployFailed, as: ReportDeployFailedRequest.self)?.helperRequestID == failed.id)
+    }
+
+    @Test("snapshot, build and deploy report their steps and no result; Share and Remove app answer a result")
+    func progressNotResults() async throws {
+        let hosted = try HostedRig()
+        let snapshot = hosted.request(.snapshotWork)
+        #expect(await hosted.hosted.handle(snapshot) == nil)
+        #expect(hosted.steps(of: snapshot.id).first == .snapshot)
+        let hash = try #require(hosted.body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self)?.snapshotHash)
+        let build = hosted.request(.buildImage, snapshotHash: hash)
+        #expect(await hosted.hosted.handle(build) == nil)
+        #expect(Set(hosted.steps(of: build.id)) == [.build])
+        let digest = try #require(hosted.body(.recordImageDigest, as: RecordImageDigestRequest.self)?.imageDigest)
+        let deploy = hosted.request(.deployApp, digest: digest)
+        #expect(await hosted.hosted.handle(deploy) == nil)
+        var order: [HostedRequestProgress.Step] = []
+        for step in hosted.steps(of: deploy.id) where order.last != step { order.append(step) }
+        #expect(order == [.upload, .startDatabase, .healthCheck])
+        #expect(await hosted.hosted.handle(hosted.request(.setShare, shared: true))?.outcome == .finished)
+    }
+
+    @Test("a snapshot request that names no work folder fails as not a folder")
+    func noWorkReference() async throws {
+        let hosted = try HostedRig()
+        let request = helperRequest(.snapshotWork, params: HelperRequestParams(taskID: hosted.task, actionID: hosted.action))
+        #expect(!(await hosted.hosted.perform(request)))
+        #expect(hosted.body(.reportSnapshotFailed, as: ReportSnapshotFailedRequest.self)?.cause == .workReferenceNotAFolder)
+    }
+
+    @Test("a long step reports its step every heartbeat while it runs")
     func heartbeat() async throws {
         let hosted = try HostedRig()
-        let beats = BeatCount()
-        let apps = HostedApps(
-            api: hosted.rig.api, hosting: hosted.service.client(), settings: hosted.rig.settings, timings: fastHosted,
-            log: quietLog, heartbeat: { _ in beats.add() })
-        // The step lasts until two beats came, or the patience runs out.
-        let beaten = try await apps.withHeartbeat(hosted.request(.buildImage)) {
-            await eventually { beats.value >= 2 }
+        let request = hosted.request(.buildImage)
+        // The step lasts until three reports came (one at once, two beats),
+        // or the patience runs out.
+        let beaten = try await hosted.hosted.withHeartbeat(request, .build) {
+            await eventually { hosted.steps(of: request.id).count >= 3 }
         }
         #expect(beaten)
+        #expect(Set(hosted.steps(of: request.id)) == [.build])
     }
-}
 
-final class BeatCount: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-    func add() { lock.withLock { count += 1 } }
-    var value: Int { lock.withLock { count } }
+    @Test("each hosting service deploy step maps to the card's step")
+    func stepMapping() {
+        let table: [(HostedDeploy.Step?, HostedRequestProgress.Step)] = [
+            (nil, .upload), (.image, .upload), (.database, .startDatabase), (.function, .startDatabase),
+            (.migrate, .healthCheck), (.healthCheck, .healthCheck), (.switch, .healthCheck),
+            (.cleanup, .healthCheck), (.receipt, .healthCheck),
+        ]
+        for (step, expected) in table { #expect(HostedApps.progressStep(of: step) == expected) }
+    }
 }
 
 @Suite("Hosted apps end to end through the helper")
@@ -426,8 +526,9 @@ struct HostedEndToEndTests {
         #expect(done)
         await runtime.shutdown()
         _ = await loop.value
-        let results = hosted.rig.calls(.reportRequestResult).compactMap { $0.body?.objectValue?["result"]?.objectValue?["outcome"] }
-        #expect(results == [.string("finished"), .string("finished"), .string("finished")])
+        // The three answer through their own commands, never a result.
+        #expect(hosted.rig.calls(.reportRequestResult).isEmpty)
+        #expect(!hosted.rig.calls(.reportRequestProgress).isEmpty)
         let commands = hosted.rig.api.calls.map(\.operation).filter {
             [.recordWorkSnapshot, .recordImageDigest, .startDeploy, .recordDeployReceipt].contains($0)
         }

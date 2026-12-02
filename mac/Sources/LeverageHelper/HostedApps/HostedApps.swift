@@ -40,31 +40,33 @@ struct NoHostedSession: HostedSessionSource {
 
 /// The helper's part of Hosted apps (FR-173 to FR-180, FR-187): the
 /// requests `snapshot_work`, `build_image`, `deploy_app`, `set_share` and
-/// `remove_app`. Each reports through its own commands and then answers the
-/// request's result; a refused or lost command is logged and the request
-/// fails, and the server's 120-second timer takes it from there.
+/// `remove_app`. The first three are answered by their own commands, each
+/// naming the request, with the step reported at least every 30 seconds
+/// while the helper works; the server refuses a result for them, so none
+/// is sent. A refused or lost command is logged, and the server's
+/// 120-second timer takes it from there. Share and Remove app answer a
+/// result as the other requests do.
 struct HostedApps: Sendable {
-    /// Told while a long step runs, every `heartbeatEvery`; the contract
-    /// has no channel for it yet, so the runtime passes a no-op.
-    typealias Heartbeat = @Sendable (HelperRequest) async -> Void
-
     let api: any HelperAPI
     let hosting: (any HostingAPI)?
     let settings: HelperSettings
     let timings: HostedTimings
     let log: Log
-    let heartbeat: Heartbeat
 
     init(
         api: any HelperAPI, hosting: (any HostingAPI)?, settings: HelperSettings,
-        timings: HostedTimings = .standard, log: Log, heartbeat: @escaping Heartbeat = { _ in }
+        timings: HostedTimings = .standard, log: Log
     ) {
         self.api = api
         self.hosting = hosting
         self.settings = settings
         self.timings = timings
         self.log = log
-        self.heartbeat = heartbeat
+    }
+
+    /// Whether the request is answered by its own commands, not a result.
+    static func answersItself(_ kind: HelperRequestKind) -> Bool {
+        [.snapshotWork, .buildImage, .deployApp].contains(kind)
     }
 
     var snapshots: WorkSnapshot { WorkSnapshot(supportFolder: settings.supportFolder) }
@@ -73,26 +75,34 @@ struct HostedApps: Sendable {
         DockerTool(program: DockerTool.locate(settings: settings), home: settings.home, timings: timings)
     }
 
-    func handle(_ request: HelperRequest) async -> HelperRequestResult {
-        let finished: Bool
-        switch request.kind {
-        case .snapshotWork: finished = await snapshot(request)
-        case .buildImage: finished = await build(request)
-        case .deployApp: finished = await deploy(request)
-        case .setShare: finished = await setShare(request)
-        case .removeApp: finished = await removeApp(request)
-        default: finished = false
-        }
+    /// Does the request; nil for the three that answer themselves.
+    func handle(_ request: HelperRequest) async -> HelperRequestResult? {
+        let finished = await perform(request)
+        if Self.answersItself(request.kind) { return nil }
         return HelperRequestResult(outcome: finished ? .finished : .failed, checks: [], toolVersion: nil)
+    }
+
+    /// Does the request; true when it reached its end (the snapshot, the
+    /// digest or the receipt recorded; Share set; the app removed).
+    func perform(_ request: HelperRequest) async -> Bool {
+        switch request.kind {
+        case .snapshotWork: return await snapshot(request)
+        case .buildImage: return await build(request)
+        case .deployApp: return await deploy(request)
+        case .setShare: return await setShare(request)
+        case .removeApp: return await removeApp(request)
+        default: return false
+        }
     }
 
     // MARK: - snapshot_work (FR-172, FR-173)
 
-    /// The work folder of a task. The helper request names no work
-    /// reference, so this is the per-task work folder the runner makes for
-    /// a task with none, as every Imaginarium task has (FR-172).
-    func workFolder(taskID: UUID) -> URL {
-        settings.workRoot.appendingPathComponent(taskID.contractString, isDirectory: true)
+    /// The task's local work folder, as the request names it (FR-172); nil
+    /// when it names none or not an absolute path.
+    static func workFolder(_ request: HelperRequest) -> URL? {
+        guard let reference = request.params.workReference?.trimmingCharacters(in: .whitespacesAndNewlines),
+              reference.hasPrefix("/") else { return nil }
+        return URL(fileURLWithPath: reference, isDirectory: true)
     }
 
     func snapshot(_ request: HelperRequest) async -> Bool {
@@ -102,14 +112,16 @@ struct HostedApps: Sendable {
         }
         let taken: (hash: String, path: URL)
         do {
-            taken = try await withHeartbeat(request) {
-                try snapshots.take(work: workFolder(taskID: taskID), taskID: taskID)
+            taken = try await withHeartbeat(request, .snapshot) {
+                guard let work = Self.workFolder(request) else { throw WorkSnapshot.Failure.notAFolder }
+                return try snapshots.take(work: work, taskID: taskID)
             }
         } catch let failure as WorkSnapshot.Failure {
             let cause: SnapshotFailureCause = failure == .notAFolder ? .workReferenceNotAFolder : .copyFailed
             log.warning("the work snapshot of task \(taskID.contractString) failed: \(cause.rawValue)")
             await send("report_snapshot_failed") { key in
-                try await api.reportSnapshotFailed(taskID: taskID, ReportSnapshotFailedRequest(cause: cause), key: key)
+                try await api.reportSnapshotFailed(
+                    taskID: taskID, ReportSnapshotFailedRequest(helperRequestID: request.id, cause: cause), key: key)
             }
             return false
         } catch {
@@ -141,12 +153,14 @@ struct HostedApps: Sendable {
             log.warning("build request \(request.id.contractString) lacks its action, task or snapshot hash")
             return false
         }
+        await progress(request, .build)
         let docker = docker
         if let cause = await docker.unavailable() {
             log.warning("the image of task \(taskID.contractString) cannot be built: \(cause.rawValue)")
             await send("report_build_unavailable") { key in
                 try await api.reportBuildUnavailable(
-                    actionID: actionID, ReportBuildUnavailableRequest(cause: cause), key: key)
+                    actionID: actionID, ReportBuildUnavailableRequest(helperRequestID: request.id, cause: cause),
+                    key: key)
             }
             return false
         }
@@ -158,26 +172,26 @@ struct HostedApps: Sendable {
             // A missing snapshot is a changed one; a snapshot without a
             // good manifest is the manifest's fault.
             let cause: DeployStopCause = WorkSnapshot.isFolder(snapshot) ? .manifestInvalid : .snapshotChanged
-            return await stop(actionID, cause)
+            return await stop(request, actionID, cause)
         }
         // The re-hash that binds the image to the reviewed bytes (FR-174).
-        let current = try? await withHeartbeat(request) { try WorkSnapshot.hash(snapshot) }
+        let current = try? await withHeartbeat(request, .build) { try WorkSnapshot.hash(snapshot) }
         guard current == recorded else {
             log.warning("the snapshot of task \(taskID.contractString) changed since Submit; nothing is built")
-            return await stop(actionID, .snapshotChanged)
+            return await stop(request, actionID, .snapshotChanged)
         }
         let digest: String
         do {
             let scratch = settings.supportFolder.appendingPathComponent("hosted", isDirectory: true)
                 .appendingPathComponent("build-\(request.id.contractString)", isDirectory: true)
-            digest = try await withHeartbeat(request) {
+            digest = try await withHeartbeat(request, .build) {
                 try await docker.build(
                     snapshot: snapshot, dockerfile: AppManifest.dockerfile(for: manifest), taskID: taskID,
                     scratch: scratch)
             }
         } catch {
             log.warning("the image of task \(taskID.contractString) did not build")
-            return await stop(actionID, .buildFailed)
+            return await stop(request, actionID, .buildFailed)
         }
         keep(manifest, at: builtManifest(taskID: taskID, digest: digest))
         log.info("image of task \(taskID.contractString) built")
@@ -207,12 +221,13 @@ struct HostedApps: Sendable {
             return false
         }
         // Before Start action every failure stops the action (FR-180).
+        await progress(request, .upload)
         guard let data = FileManager.default.contents(atPath: builtManifest(taskID: taskID, digest: digest).path),
               let manifest = try? JSONDecoder().decode(HostedManifest.self, from: data) else {
             log.warning("no manifest was kept for the approved image of task \(taskID.contractString)")
-            return await stop(actionID, .manifestInvalid)
+            return await stop(request, actionID, .manifestInvalid)
         }
-        guard let hosting else { return await stop(actionID, .pushGrantRefused) }
+        guard let hosting else { return await stop(request, actionID, .pushGrantRefused) }
         let grant: PushGrant
         do {
             grant = try await callHosting {
@@ -222,53 +237,59 @@ struct HostedApps: Sendable {
             }
         } catch {
             log.warning("no push grant for task \(taskID.contractString): \(Self.describe(error))")
-            return await stop(actionID, .pushGrantRefused)
+            return await stop(request, actionID, .pushGrantRefused)
         }
-        guard grant.imageDigest == digest else { return await stop(actionID, .pushGrantRefused) }
+        guard grant.imageDigest == digest else { return await stop(request, actionID, .pushGrantRefused) }
 
         let started = await send("start_deploy") { key in
             try await api.startDeploy(
                 actionID: actionID, StartDeployRequest(helperRequestID: request.id, grantID: grant.grantID), key: key)
         }
+        // A start refused (on_hold among others) gives the request back;
+        // the server queues another deploy_app once the hold closes.
         guard started else { return false }
 
         // After Start action every failure is Report deploy failed (FR-180).
         do {
-            let pushed = try await withHeartbeat(request) {
+            let pushed = try await withHeartbeat(request, .upload) {
                 try await docker.push(taskID: taskID, digest: digest, grant: grant)
             }
             guard pushed == digest else {
                 log.warning("the registry reported another digest for task \(taskID.contractString)")
-                return await failed(actionID, .pushFailed)
+                return await failed(request, actionID, .pushFailed)
             }
         } catch {
             log.warning("the image of task \(taskID.contractString) was not pushed")
-            return await failed(actionID, .pushFailed)
+            return await failed(request, actionID, .pushFailed)
         }
 
         var deploy: HostedDeploy
         do {
             deploy = try await callHosting { try await hosting.startDeploy(grantID: grant.grantID, imageDigest: digest) }
         } catch HostingError.refused(_, let code) {
-            return await deployRefused(actionID, code: code)
+            return await deployRefused(request, actionID, code: code)
         } catch {
-            return await failed(actionID, .hostingUnreachable)
+            return await failed(request, actionID, .hostingUnreachable)
         }
         let deadline = ContinuousClock.now + timings.followAtMost
-        var lastHeartbeat = ContinuousClock.now
+        var reported = Self.progressStep(of: deploy.step)
+        await progress(request, reported)
+        var lastReport = ContinuousClock.now
         while deploy.state == .queued || deploy.state == .running {
             guard ContinuousClock.now < deadline, !Task.isCancelled else {
-                return Task.isCancelled ? false : await failed(actionID, .hostingUnreachable)
+                return Task.isCancelled ? false : await failed(request, actionID, .hostingUnreachable)
             }
             try? await Task.sleep(for: timings.lookEvery)
-            if ContinuousClock.now - lastHeartbeat >= timings.heartbeatEvery {
-                await heartbeat(request)
-                lastHeartbeat = ContinuousClock.now
+            let step = Self.progressStep(of: deploy.step)
+            if step != reported || ContinuousClock.now - lastReport >= timings.heartbeatEvery {
+                await progress(request, step)
+                reported = step
+                lastReport = ContinuousClock.now
             }
             do {
                 deploy = try await callHosting { [deploy] in try await hosting.readDeploy(deploy.deployID) }
             } catch HostingError.refused(_, let code) {
-                return await deployRefused(actionID, code: code)
+                return await deployRefused(request, actionID, code: code)
             } catch {
                 continue
             }
@@ -277,9 +298,9 @@ struct HostedApps: Sendable {
             let code = deploy.failure?.code ?? "internal"
             log.warning("the deploy of task \(taskID.contractString) failed: \(code)")
             guard let cause = HostedDeploy.failureCause(forCode: code) else { return false }
-            return await failed(actionID, cause)
+            return await failed(request, actionID, cause)
         }
-        guard let receipt = deploy.receipt else { return await failed(actionID, .receiptInvalid) }
+        guard let receipt = deploy.receipt else { return await failed(request, actionID, .receiptInvalid) }
         log.info("task \(taskID.contractString) is live")
         // The receipt goes to the server as the hosting service wrote it;
         // the server checks it (FR-178).
@@ -288,25 +309,37 @@ struct HostedApps: Sendable {
         }
     }
 
-    /// A deploy call the hosting service refused for good.
-    private func deployRefused(_ actionID: UUID, code: String) async -> Bool {
-        switch code {
-        case "grant_superseded": return false
-        case "image_not_found", "digest_mismatch": return await failed(actionID, .pushFailed)
-        default: return await failed(actionID, .hostingUnreachable)
+    /// The Live app card's step of a hosting service deploy step
+    /// (hosting-api.md's table).
+    static func progressStep(of step: HostedDeploy.Step?) -> HostedRequestProgress.Step {
+        switch step {
+        case nil, .image: return .upload
+        case .database, .function: return .startDatabase
+        case .migrate, .healthCheck, .switch, .cleanup, .receipt: return .healthCheck
         }
     }
 
-    private func stop(_ actionID: UUID, _ cause: DeployStopCause) async -> Bool {
+    /// A deploy call the hosting service refused for good.
+    private func deployRefused(_ request: HelperRequest, _ actionID: UUID, code: String) async -> Bool {
+        switch code {
+        case "grant_superseded": return false
+        case "image_not_found", "digest_mismatch": return await failed(request, actionID, .pushFailed)
+        default: return await failed(request, actionID, .hostingUnreachable)
+        }
+    }
+
+    private func stop(_ request: HelperRequest, _ actionID: UUID, _ cause: DeployStopCause) async -> Bool {
         await send("stop_deploy") { key in
-            try await api.stopDeploy(actionID: actionID, StopDeployRequest(cause: cause), key: key)
+            try await api.stopDeploy(
+                actionID: actionID, StopDeployRequest(helperRequestID: request.id, cause: cause), key: key)
         }
         return false
     }
 
-    private func failed(_ actionID: UUID, _ cause: DeployFailureCause) async -> Bool {
+    private func failed(_ request: HelperRequest, _ actionID: UUID, _ cause: DeployFailureCause) async -> Bool {
         await send("report_deploy_failed") { key in
-            try await api.reportDeployFailed(actionID: actionID, ReportDeployFailedRequest(cause: cause), key: key)
+            try await api.reportDeployFailed(
+                actionID: actionID, ReportDeployFailedRequest(helperRequestID: request.id, cause: cause), key: key)
         }
         return false
     }
@@ -329,14 +362,20 @@ struct HostedApps: Sendable {
     }
 
     /// The grant whose deploy alone a removal takes down, for the waive of
-    /// a started deploy (FR-180); nil takes the whole app (FR-187). The
-    /// request does not name one yet, so every removal is the whole app's.
-    static func removalGrant(of request: HelperRequest) -> String? { nil }
+    /// a started deploy (scope deploy, FR-180); nil takes the whole app
+    /// (scope app, FR-187).
+    static func removalGrant(of request: HelperRequest) -> String? {
+        request.params.scope == .deploy ? request.params.grantID : nil
+    }
 
     func removeApp(_ request: HelperRequest) async -> Bool {
         let params = request.params
         guard let hosting, let actionID = params.actionID, let taskID = params.taskID,
               let workspaceID = params.workspaceID else { return false }
+        if request.params.scope == .deploy, request.params.grantID == nil {
+            log.warning("remove request \(request.id.contractString) has scope deploy but names no grant")
+            return false
+        }
         let grantID = Self.removalGrant(of: request)
         let deadline = ContinuousClock.now + timings.followAtMost
         while !Task.isCancelled, ContinuousClock.now < deadline {
@@ -350,7 +389,6 @@ struct HostedApps: Sendable {
                 log.warning("the app of task \(taskID.contractString) was not removed: \(Self.describe(error))")
                 return false
             } catch {}
-            await heartbeat(request)
             try? await Task.sleep(for: timings.lookEvery)
         }
         return false
@@ -402,15 +440,29 @@ struct HostedApps: Sendable {
         return false
     }
 
-    /// Runs `work`, telling `heartbeat` every `heartbeatEvery` while it runs.
+    /// Reports the step a hosted request is on, under a key of its own; a
+    /// failed report is logged and the work goes on.
+    func progress(_ request: HelperRequest, _ step: HostedRequestProgress.Step) async {
+        guard !Task.isCancelled else { return }
+        do {
+            _ = try await api.reportHostedProgress(
+                requestID: request.id, HostedRequestProgress(step: step), key: IdempotencyKey())
+        } catch {
+            log.warning("could not report the \(step.rawValue) step of request \(request.id.contractString)")
+        }
+    }
+
+    /// Runs `work`, reporting `step` now and every `heartbeatEvery` while
+    /// it runs, so the server's 120 seconds measure silence, not the work.
     func withHeartbeat<Value: Sendable>(
-        _ request: HelperRequest, _ work: @Sendable () async throws -> Value
+        _ request: HelperRequest, _ step: HostedRequestProgress.Step, _ work: @Sendable () async throws -> Value
     ) async throws -> Value {
-        let beat = Task { [heartbeat, timings] in
+        await progress(request, step)
+        let beat = Task { [self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: timings.heartbeatEvery)
                 if Task.isCancelled { break }
-                await heartbeat(request)
+                await progress(request, step)
             }
         }
         defer { beat.cancel() }

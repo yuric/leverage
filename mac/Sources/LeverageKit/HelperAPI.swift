@@ -32,6 +32,10 @@ public protocol HelperAPI: Sendable {
     func reportReading(credentialID: UUID, _ reading: CredentialReading, key: IdempotencyKey) async throws
         -> PlainOutcome
 
+    /// `report_request_progress` for a snapshot_work, build_image or
+    /// deploy_app request: its step (FR-173, FR-175, FR-180).
+    func reportHostedProgress(requestID: UUID, _ progress: HostedRequestProgress, key: IdempotencyKey)
+        async throws -> PlainOutcome
     /// `record_work_snapshot` (FR-173).
     func recordWorkSnapshot(taskID: UUID, _ body: RecordWorkSnapshotRequest, key: IdempotencyKey) async throws
         -> PlainOutcome

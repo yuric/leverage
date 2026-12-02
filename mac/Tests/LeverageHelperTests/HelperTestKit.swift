@@ -135,6 +135,9 @@ extension FakeHelperAPI {
             $0.reportRunStopped = { _, _, key in .completed(.object([:]), key: key.value, command: .reportRunStopped) }
             $0.reportLimit = { _, _, key in .completed(.object([:]), key: key.value, command: .reportLimit) }
             $0.reportSignedOut = { _, _, key in .completed(.object([:]), key: key.value, command: .reportSignedOut) }
+            $0.reportHostedProgress = { _, _, key in
+                .completed(.object([:]), key: key.value, command: .reportRequestProgress)
+            }
             $0.recordWorkSnapshot = { _, _, key in
                 .completed(.object([:]), key: key.value, command: .recordWorkSnapshot)
             }

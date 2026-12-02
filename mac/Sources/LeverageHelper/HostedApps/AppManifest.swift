@@ -49,9 +49,38 @@ enum AppManifest {
         }
     }
 
+    /// The images the generated Dockerfiles start from, each pinned to a
+    /// version and the digest of its multi-platform index; the build picks
+    /// `linux/arm64` from it. Declared under AR-004 in docs/ARCHITECTURE.md
+    /// ("Technology choices", Generated app images).
+    enum Pinned {
+        /// Node.js 22.20.0 on Debian, slim (MIT for Node.js).
+        static let node =
+            "public.ecr.aws/docker/library/node:22.20.0-slim@sha256:b21fe589dfbe5cc39365d0544b9be3f1f33f55f3c86c87a76ff65a02f8f5848e"
+        /// The AWS Lambda Web Adapter 0.9.1 (Apache-2.0), the Lambda
+        /// extension that turns the function's events into HTTP requests.
+        static let lambdaWebAdapter =
+            "public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1@sha256:46d6625e68cbbdd2efab4a20245977664513f13ffef47915b000d431adcea0b4"
+    }
+
+    /// The path the Lambda Web Adapter passes the hosting service's events
+    /// to (hosting-api.md, "Events the hosting service sends an app").
+    static let eventsPath = "/events"
+
     /// The generated Dockerfile for a manifest. The image is a single
-    /// `linux/arm64` image: a static site's files under `/site/`; a web app
-    /// behind the Lambda Web Adapter on the manifest's port.
+    /// `linux/arm64` image (the build's platform).
+    ///
+    /// A static site's image is its files under `/site/`, from scratch.
+    ///
+    /// A web app's image runs Leverage's events front (`eventsFront`) on
+    /// the manifest's port, behind the Lambda Web Adapter. The front answers
+    /// `POST /events` itself: `{"leverage": "warm"}` with 200 and nothing
+    /// else, so the database is never touched; `{"leverage": "migrate"}` by
+    /// running the app's `npm run migrate`, 200 when it exits 0, else 500.
+    /// Every other request goes to the app, which `npm start` runs with
+    /// `PORT` set to the next port. The front never connects to the
+    /// database; the app's own code connects when a request first needs it,
+    /// as the stack's prompt tells the agent (FR-171, HA-2).
     static func dockerfile(for manifest: HostedManifest) -> String {
         switch manifest.stack {
         case .staticSite:
@@ -62,17 +91,55 @@ enum AppManifest {
                 """
         case .webApp:
             let port = manifest.port ?? 8080
+            let health = manifest.healthCheckPath ?? "/"
             return """
-                FROM public.ecr.aws/docker/library/node:22-slim
-                COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1 /lambda-adapter /opt/extensions/lambda-adapter
-                ENV PORT=\(port) AWS_LWA_PORT=\(port) NODE_ENV=production
+                FROM \(Pinned.lambdaWebAdapter) AS adapter
+                FROM \(Pinned.node)
+                COPY --from=adapter /lambda-adapter /opt/extensions/lambda-adapter
+                ENV PORT=\(port) AWS_LWA_PORT=\(port) AWS_LWA_READINESS_CHECK_PATH=\(health) \\
+                    AWS_LWA_PASS_THROUGH_PATH=\(eventsPath) NODE_ENV=production
                 WORKDIR /app
                 COPY . .
                 RUN if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi
+                COPY <<'LEVERAGE_EVENTS_FRONT' /leverage/events.mjs
+                \(eventsFront)
+                LEVERAGE_EVENTS_FRONT
                 EXPOSE \(port)
-                CMD ["npm", "start"]
+                CMD ["node", "/leverage/events.mjs"]
 
                 """
         }
     }
+
+    /// Leverage's events front for a web app, Node.js standard library only.
+    static let eventsFront = """
+        import http from "node:http";
+        import { spawn } from "node:child_process";
+        const port = Number(process.env.PORT || 8080);
+        const appPort = port + 1;
+        const app = spawn("npm", ["start"], { stdio: "inherit", env: { ...process.env, PORT: String(appPort) } });
+        app.on("exit", (code) => process.exit(code ?? 1));
+        function migrate(res) {
+          const run = spawn("npm", ["run", "migrate", "--if-present"], { stdio: "inherit", env: process.env });
+          run.on("exit", (code) => { res.writeHead(code === 0 ? 200 : 500); res.end(); });
+        }
+        http.createServer((req, res) => {
+          if (req.method === "POST" && req.url === "\(eventsPath)") {
+            let body = "";
+            req.on("data", (chunk) => { body += chunk; if (body.length > 65536) req.destroy(); });
+            req.on("end", () => {
+              let event;
+              try { event = JSON.parse(body).leverage; } catch { event = null; }
+              if (event === "warm") { res.writeHead(200); res.end(); return; }
+              if (event === "migrate") { migrate(res); return; }
+              res.writeHead(400); res.end();
+            });
+            return;
+          }
+          const forward = http.request({ host: "127.0.0.1", port: appPort, method: req.method, path: req.url,
+            headers: req.headers }, (answer) => { res.writeHead(answer.statusCode, answer.headers); answer.pipe(res); });
+          forward.on("error", () => { res.writeHead(502); res.end(); });
+          req.pipe(forward);
+        }).listen(port, "0.0.0.0");
+        """
 }
