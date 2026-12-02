@@ -54,50 +54,117 @@ struct BoardContent: View {
         return setup.facts.doneTask?.id
     }
 
-    private var visibleIDs: [UUID] { model.visibleTaskIDs(matching: navigator.boardFilter) }
+    private var listGroups: [BoardListGroup] {
+        BoardListGroup.make(cards: model.matchingCards(navigator.boardFilter), grouping: navigator.boardGrouping,
+                            sorting: navigator.boardSorting, projects: projects)
+    }
+
+    private var visibleIDs: [UUID] {
+        if navigator.boardLayout == .list { return listGroups.flatMap(\.rows).map(\.id.task) }
+        return model.visibleTaskIDs(matching: navigator.boardFilter)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                if let line = notice {
-                    Text(line.text)
-                        .font(.system(size: Tokens.FontSize.body, weight: .medium))
-                        .foregroundStyle(Tokens.Tone.stop.foreground)
-                }
-                projectPicker
-                agentPicker
-                Spacer(minLength: 0)
-                Toggle(BoardCopy.showCancelled.text, isOn: $model.showCancelled)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: Tokens.FontSize.small))
-            }
+            controls
+            if navigator.boardLayout == .list { listControls }
             if model.state == .loading {
                 Text(BoardCopy.loading.text)
                     .font(.system(size: Tokens.FontSize.body))
                     .foregroundStyle(Tokens.Palette.text2)
             }
-            ScrollViewReader { reader in
-                ScrollView([.horizontal, .vertical]) {
-                    BoardLanes(lanes: model.lanes(matching: navigator.boardFilter),
-                               open: open, selected: navigator.selectedBoardTaskID)
-                        .padding(.bottom, 8)
-                }
-                .spotlightAnchor(.boardLanes)
-                .task(id: litCardID) {
-                    // The spotlight lights the finished task's card: bring it into view.
-                    guard let id = litCardID else { return }
-                    reader.scrollTo(id, anchor: .center)
-                }
-                .onChange(of: navigator.selectedBoardTaskID) { _, id in
-                    if let id { reader.scrollTo(id) }
-                }
+            scrollingCards
+        }
+        .onChange(of: listGroups.flatMap(\.rows).map(\.id), initial: true) { _, ids in
+            guard navigator.boardLayout == .list else { return }
+            if let selected = navigator.selectedListRowID, ids.contains(selected) { return }
+            if let task = navigator.selectedBoardTaskID {
+                navigator.selectListRow(ids.first { $0.task == task })
             }
         }
         .onChange(of: visibleIDs, initial: true) { _, ids in
             if let selected = navigator.selectedBoardTaskID, !ids.contains(selected) {
-                navigator.selectedBoardTaskID = nil
+                navigator.selectListRow(nil)
             }
         }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 12) {
+            if let line = notice {
+                Text(line.text)
+                    .font(.system(size: Tokens.FontSize.body, weight: .medium))
+                    .foregroundStyle(Tokens.Tone.stop.foreground)
+            }
+            projectPicker
+            agentPicker
+            Spacer(minLength: 0)
+            layoutPicker
+            Toggle(BoardCopy.showCancelled.text, isOn: $model.showCancelled)
+                .toggleStyle(.checkbox)
+                .font(.system(size: Tokens.FontSize.small))
+        }
+    }
+
+    private var scrollingCards: some View {
+        ScrollViewReader { reader in
+            ScrollView([.horizontal, .vertical]) { cards }
+                .spotlightAnchor(.boardLanes)
+                .task(id: litCardID) {
+                    guard let id = litCardID else { return }
+                    if navigator.boardLayout == .list {
+                        if let row = listGroups.flatMap(\.rows).first(where: { $0.id.task == id }) {
+                            reader.scrollTo(row.id, anchor: .center)
+                        }
+                    } else {
+                        reader.scrollTo(id, anchor: .center)
+                    }
+                }
+                .onChange(of: navigator.selectedBoardTaskID) { _, id in
+                    if let id, navigator.boardLayout == .board { reader.scrollTo(id) }
+                }
+                .onChange(of: navigator.selectedListRowID) { _, id in
+                    if let id, navigator.boardLayout == .list { reader.scrollTo(id) }
+                }
+        }
+    }
+
+    @ViewBuilder private var cards: some View {
+        if navigator.boardLayout == .list {
+            BoardListRows(groups: listGroups, projects: projects, asOf: model.asOf,
+                          selected: navigator.selectedListRowID, select: navigator.selectListRow, open: open)
+        } else {
+            BoardLanes(lanes: model.lanes(matching: navigator.boardFilter),
+                       open: open, selected: navigator.selectedBoardTaskID)
+                .padding(.bottom, 8)
+        }
+    }
+
+    private var layoutPicker: some View {
+        Picker(BoardListCopy.layout.text, selection: $navigator.boardLayout) {
+            ForEach(ViewLayout.allCases, id: \.self) { layout in
+                Text(BoardListCopy.layout(layout)).tag(layout)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 120)
+    }
+
+    private var listControls: some View {
+        HStack {
+            Picker(BoardListCopy.grouping.text, selection: $navigator.boardGrouping) {
+                ForEach(ViewGrouping.allCases, id: \.self) { grouping in
+                    Text(BoardListCopy.grouping(grouping)).tag(grouping)
+                }
+            }
+            Picker(BoardListCopy.sorting.text, selection: $navigator.boardSorting) {
+                ForEach(ViewSorting.allCases, id: \.self) { sorting in
+                    Text(BoardListCopy.sorting(sorting)).tag(sorting)
+                }
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var projectPicker: some View {
@@ -119,10 +186,10 @@ struct BoardContent: View {
     private var agentPicker: some View {
         Picker(BoardCopy.agentFilter.text, selection: $navigator.boardFilter.agentID) {
             Text(BoardCopy.allAgents.text).tag(nil as UUID?)
-            ForEach(model.builders, id: \.id) { builder in
-                Text(verbatim: builder.name).tag(Optional(builder.id))
+            ForEach(model.agents, id: \.id) { agent in
+                Text(verbatim: agent.name).tag(Optional(agent.id))
             }
-            if let selected = navigator.boardFilter.agentID, !model.builders.contains(where: { $0.id == selected }) {
+            if let selected = navigator.boardFilter.agentID, !model.agents.contains(where: { $0.id == selected }) {
                 Text(BoardCopy.selectedAgent.text).tag(Optional(selected))
             }
         }

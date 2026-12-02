@@ -30,16 +30,23 @@ struct TaskCard: View {
             open(card.id)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Text(verbatim: card.title)
-                    .font(.system(size: Tokens.FontSize.body, weight: .semibold))
-                    .foregroundStyle(Tokens.Palette.text)
-                    .multilineTextAlignment(.leading)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    PriorityBars(priority: card.priority)
+                    Text(verbatim: card.title)
+                        .font(.system(size: Tokens.FontSize.body, weight: .semibold))
+                        .foregroundStyle(Tokens.Palette.text)
+                        .multilineTextAlignment(.leading)
+                }
                 Text(verbatim: card.statusLine)
                     .font(.system(size: Tokens.FontSize.small))
                     .foregroundStyle(Tokens.Palette.text2)
                     .multilineTextAlignment(.leading)
                 ForEach(Array(card.blockers.enumerated()), id: \.offset) { _, text in
                     Text(verbatim: text).foregroundStyle(Tokens.Tone.stop.foreground)
+                }
+                if let agent = card.agentName, card.state == .inReview {
+                    Text(BoardListCopy.agentName.filled(["name": agent]))
+                        .font(.callout).foregroundStyle(Tokens.Palette.text2)
                 }
                 if let line = card.delegateLine {
                     Text(verbatim: line).font(.callout).foregroundStyle(Tokens.Palette.text2)

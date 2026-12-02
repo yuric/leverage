@@ -16,6 +16,15 @@ final class Navigator {
     private(set) var place: Place = .board
     /// Shared by the pane, the Board and the Add task sheet.
     var boardFilter = BoardFilter()
+    var boardLayout: ViewLayout = .board
+    var boardGrouping: ViewGrouping = .none
+    var boardSorting: ViewSorting = .priority
+    var selectedListRowID: BoardListGroup.Row.ID?
+
+    func selectListRow(_ id: BoardListGroup.Row.ID?) {
+        selectedListRowID = id
+        selectedBoardTaskID = id?.task
+    }
     /// The task whose page is open in the content area (MA-9); nil shows the
     /// screen of `place`.
     var openTaskID: UUID? { taskPresentation?.taskID }
@@ -63,7 +72,7 @@ final class Navigator {
     /// Opens the Board scoped to this project, or to All projects for nil.
     func selectProject(_ id: UUID?) {
         boardFilter.projectID = id
-        selectedBoardTaskID = nil
+        selectListRow(nil)
         show(.board)
     }
 
@@ -240,8 +249,18 @@ final class ScreenContext {
         guard navigator.place == .board else { return nil }
         if let id = navigator.openTaskID { return id }
         guard let id = navigator.selectedBoardTaskID,
-              board.visibleTaskIDs(matching: navigator.boardFilter).contains(id) else { return nil }
+              boardTaskIDs.contains(id) else { return nil }
         return id
+    }
+
+    var boardListGroups: [BoardListGroup] {
+        BoardListGroup.make(cards: board.matchingCards(navigator.boardFilter), grouping: navigator.boardGrouping,
+                            sorting: navigator.boardSorting, projects: paneProjects)
+    }
+
+    private var boardTaskIDs: [UUID] {
+        if navigator.boardLayout == .list { return boardListGroups.flatMap(\.rows).map(\.id.task) }
+        return board.visibleTaskIDs(matching: navigator.boardFilter)
     }
 
     /// The Needs you tab's count: the server's open items and the app's own.

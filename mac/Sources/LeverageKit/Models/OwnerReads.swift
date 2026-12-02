@@ -61,17 +61,19 @@ public struct BoardTask: Codable, Equatable, Sendable {
     public let waitsForStrongerAgent: Bool
     /// Whether an independent seat can review this waiting task, when supplied by the board.
     public let reviewerSeatExists: Bool?
+    public let lastChangedAt: Date?
 
     public init(
         task: TaskSummary, blocked: Bool = false, holdReasons: [HoldReason] = [],
         waitingForCredentialID: UUID? = nil, waitingUntil: Date? = nil, inboxItem: InboxItem? = nil,
         checking: Bool = false, checkReason: String? = nil,
         waitsForBuilder: Bool = false, waitsForStrongerAgent: Bool = false, reviewerSeatExists: Bool? = nil,
-        delegation: TaskDelegation? = nil, labels: [WorkspaceLabel] = [], agentID: UUID? = nil
+        delegation: TaskDelegation? = nil, labels: [WorkspaceLabel] = [], agentID: UUID? = nil, lastChangedAt: Date? = nil
     ) {
         self.task = task
         self.storedLabels = labels
         self.storedAgentID = agentID
+        self.lastChangedAt = lastChangedAt
         self.blocked = blocked
         self.holdReasons = holdReasons
         self.waitingForCredentialID = waitingForCredentialID
@@ -89,6 +91,7 @@ public struct BoardTask: Codable, Equatable, Sendable {
         case tags, delegation
         case storedLabels = "labels"
         case storedAgentID = "agent_id"
+        case lastChangedAt = "last_changed_at"
         case task, blocked, checking
         case holdReasons = "hold_reasons"
         case waitingForCredentialID = "waiting_for_credential_id"
@@ -108,14 +111,18 @@ public struct Board: Codable, Equatable, Sendable {
     /// Whether any reviewer seat exists (SC-11).
     public let reviewerSeatExists: Bool
 
-    public init(tasks: [BoardTask], asOfSeq: Int, reviewerSeatExists: Bool) {
+    public let asOf: Date?
+
+    public init(tasks: [BoardTask], asOfSeq: Int, reviewerSeatExists: Bool, asOf: Date? = nil) {
         self.tasks = tasks
+        self.asOf = asOf
         self.asOfSeq = asOfSeq
         self.reviewerSeatExists = reviewerSeatExists
     }
 
     enum CodingKeys: String, CodingKey {
         case tasks
+        case asOf = "as_of"
         case asOfSeq = "as_of_seq"
         case reviewerSeatExists = "reviewer_seat_exists"
     }

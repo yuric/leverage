@@ -38,6 +38,14 @@ struct BoardListPresentationTests {
         #expect(PriorityBars.activeCount(.high) == 3)
     }
 
+    @Test func anOlderBoardFallsBackToTheStateChangeWhenLastChangeIsAbsent() {
+        let at = now.addingTimeInterval(-600)
+        let task = TaskSummary(id: UUID(), title: "Older row", state: .ready, stateChangedAt: at)
+        let card = BoardCard(task: BoardTask(task: task), seatNames: [:], reviewerSeatExists: true)
+        #expect(card.lastChangedAt == at)
+        #expect(card.timeInState(asOf: now) == "10 minutes")
+    }
+
     private func card(_ title: String, labels: [WorkspaceLabel] = [], priority: Priority = .normal,
                       stateAge: Double = 0, changeAge: Double = 0, spent: Decimal = 0) -> BoardCard {
         let task = TaskSummary(id: UUID(), title: title, state: .working, spent: spent, priority: priority,

@@ -95,6 +95,18 @@ extension ScreenContext {
         }
         switch navigator.place {
         case .board where navigator.openTaskID == nil:
+            if navigator.boardLayout == .list {
+                let ids = boardListGroups.flatMap(\.rows).map(\.id)
+                if movement == 0 {
+                    guard let id = navigator.selectedListRowID, ids.contains(id) else { return false }
+                    navigator.open(task: id.task)
+                } else {
+                    guard !ids.isEmpty else { return false }
+                    navigator.selectListRow(KeyboardSelection.moving(from: navigator.selectedListRowID,
+                                                                     by: movement, among: ids))
+                }
+                return true
+            }
             let ids = board.visibleTaskIDs(matching: navigator.boardFilter)
             if movement == 0 {
                 guard let id = navigator.selectedBoardTaskID, ids.contains(id) else { return false }
