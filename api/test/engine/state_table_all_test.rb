@@ -1,6 +1,7 @@
 require "test_helper"
 require_relative "state_table_test"
 require_relative "state_table_tags_test"
+require_relative "state_table_chat_test"
 require_relative "state_table_timers_test"
 require_relative "state_table_sign_in_test"
 require_relative "state_table_accounts_test"
@@ -26,7 +27,7 @@ require_relative "state_table_hosted_apps_test"
 # invalid_state pair for its commands; this file proves that together they
 # leave nothing out:
 #
-# - the sixteen groups are the whole Table of 131, each command in exactly one;
+# - the seventeen groups are the whole Table of 145, each command in exactly one;
 # - the state-table test classes cover the Table, each command in exactly one;
 # - the commands the served operations run (Http::RouteTable, the
 #   registry's commands of each operation) are exactly the Table's
@@ -37,10 +38,11 @@ class StateTableAllTest < ActiveSupport::TestCase
   T = Leverage::Transitions
 
   TABLE_GROUPS = %i[TASK_LOOP TIMERS SIGN_IN ACCOUNTS HANDOFF OWNER_CONTROLS RULES CHECKS JOBS FINISHING
-                    QUESTIONS PROJECTS WORKSPACE CREDENTIALS HOSTED_APPS TAGS].freeze
+                    QUESTIONS PROJECTS WORKSPACE CREDENTIALS HOSTED_APPS TAGS CHAT].freeze
 
   CLASSES = {
     StateTableTagsTest => StateTableTagsTest::COMMANDS,
+    StateTableChatTest => StateTableChatTest::COMMANDS,
     StateTableTest => T::Table::TASK_LOOP,
     StateTableTimersTest => StateTableTimersTest::COMMANDS + StateTableTimersTest::NEW_COMMANDS +
       StateTableTimersTest::QUESTION_TIMERS + StateTableTimersTest::RESTART_TIMERS + StateTableTimersTest::RECLAIM_TIMERS,
@@ -67,12 +69,12 @@ class StateTableAllTest < ActiveSupport::TestCase
   # operation runs them.
   def app_only = T::Table::COMMANDS.select { |command| StateTableCases.rows(command).all? { |row| row.fetch("who") == %w[app] } }
 
-  test "the sixteen groups are the whole Table of 131, each command in exactly one" do
-    assert_equal 131, T::Table::COMMANDS.size
+  test "the seventeen groups are the whole Table of 145, each command in exactly one" do
+    assert_equal 145, T::Table::COMMANDS.size
     commands = TABLE_GROUPS.flat_map { |group| T::Table.const_get(group) }
     assert_equal commands.uniq, commands, "a command is in two groups"
     assert_equal T::Table::COMMANDS.sort, commands.sort
-    assert_equal 131, commands.size
+    assert_equal 145, commands.size
   end
 
   test "the state-table test classes cover the Table, each command in exactly one" do
