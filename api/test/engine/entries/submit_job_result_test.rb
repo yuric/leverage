@@ -87,7 +87,7 @@ class SubmitJobResultTest < ActiveSupport::TestCase
     assert_equal [ check.id, { result: "failed", reason: FAILED.fetch("reason"), tokens: 400, spend: 0.5 } ],
       [ finished_check.id, keywords ]
     cost = order[2][1].first
-    assert_equal [ "job", job.id, task.id, @project.id, "seat", @orchestrator.id, key, { "tokens" => 400, "spend" => 0.5 } ],
+    assert_equal [ "job", job.id, task.id, @project.id, "seat", @orchestrator.id, key, { "tokens" => 400, "spend" => 0.5, "run_ceiling_reached" => false } ],
       [ cost.subject_kind, cost.subject_id, cost.task_id, cost.project_id, cost.actor_kind, cost.actor_id, cost.command_id,
         cost.payload ]
     _name, (_ctx, reentered, trigger), = order[3]

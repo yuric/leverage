@@ -61,7 +61,7 @@ class FailReviewTest < ActiveSupport::TestCase
                    "lease_seat_id" => @builder.id, "wait_cause" => nil }, failed.payload)
     assert_equal [ "review", @review.id ], [ failed.subject_kind, failed.subject_id ]
     assert_equal [ "criterion", @layout.id ], [ reopened.subject_kind, reopened.subject_id ]
-    assert_equal [ "review", @review.id, { "tokens" => 1200, "spend" => 0.42 } ],
+    assert_equal [ "review", @review.id, { "tokens" => 1200, "spend" => 0.42, "run_ceiling_reached" => false } ],
       [ cost.subject_kind, cost.subject_id, cost.payload ]
     assert(written.all? { |event| event.round.zero? && event.actor_id == @reviewer.id }, "EN-28: the failed round")
     assert_equal :missing, B.acknowledgement(@task, seat: @builder)
