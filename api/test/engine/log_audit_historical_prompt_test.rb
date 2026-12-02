@@ -20,9 +20,9 @@ class LogAuditHistoricalPromptTest < ActiveSupport::TestCase
     @after = scenario.workspace.reload.last_seq
   end
 
-  def submit_note(note)
+  def submit_note(note, key: new_key)
     acknowledge(@seat, @task)
-    seat_command(@seat, "submit", submit_body(@task, note: note))
+    seat_command(@seat, "submit", submit_body(@task, note: note), key: key)
   end
 
   # A fourth changed input in one round: the row is held at the re-run
@@ -54,7 +54,7 @@ class LogAuditHistoricalPromptTest < ActiveSupport::TestCase
   def audit(after = @after) = Leverage::LogAudit.call(scenario.workspace_id, after_seq: after)
 
   test "a New prompt that cancelled a submit held at the re-run limit passes the audit" do
-    hold_at_rerun_limit
+    with_pre_solutions_log { hold_at_rerun_limit }
     receipt, events = old_new_prompt(@seat)
 
     assert_equal %w[check.finished hold.closed inbox.resolved task.released], events.map(&:type)
@@ -84,14 +84,22 @@ class LogAuditHistoricalPromptTest < ActiveSupport::TestCase
   end
 
   test "the held row met again under a later submit does not hide the New prompt that withdrew it" do
-    held = hold_at_rerun_limit
+    held = with_pre_solutions_log { hold_at_rerun_limit }
     receipt, = old_new_prompt(@seat)
     first = PendingTransition.find_by!(workspace_id: scenario.workspace_id, task_id: @task.id, state: "cancelled")
 
     assert_completed(seat_command(@seat, "claim"))
-    assert_equal :pending, submit_note("Made-up note 3.").outcome
+    key = new_key
+    assert_equal :pending, submit_note("Made-up note 3.", key: key).outcome
     again = open_holds(@task.reload).sole
     assert_equal [ "rerun_limit", held.rule_check_id ], [ again.reason, again.rule_check_id ]
+    item = InboxItem.find_by!(workspace_id: scenario.workspace_id, hold_id: again.id)
+    opened = Event.find_by!(workspace_id: scenario.workspace_id, type: "inbox.opened", subject_id: item.id)
+    job = Job.find_by!(workspace_id: scenario.workspace_id, target_id: item.id, kind: "propose_solutions")
+    assert_equal [ @task.id, item.revision, "queued" ], job.values_at(:task_id, :item_revision, :state)
+    queued = Event.find_by!(workspace_id: scenario.workspace_id, type: "job.queued", subject_id: job.id)
+    assert_equal key, opened.command_id
+    assert_equal [ opened.id, key ], queued.values_at(:cause_id, :command_id)
     refute_equal first.id, RuleCheck.find(held.rule_check_id).pending_transition_id, "the row names the later submit now"
 
     assert_empty audit

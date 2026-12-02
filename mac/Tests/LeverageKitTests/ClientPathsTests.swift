@@ -30,6 +30,10 @@ private enum Fixture {
     static func id(_ uuid: UUID) -> String { uuid.uuidString.lowercased() }
     static func key(_ operation: String) -> IdempotencyKey { IdempotencyKey("key-\(operation)")! }
 
+    static func binding(_ choice: InboxChoice) -> SolutionBinding {
+        SolutionBinding(itemID: request, revision: 2, choice: choice, shownValues: [:])
+    }
+
     static let signIn = SignInRequest(emailAddress: "owner@example.invalid", password: "made-up-password")
 }
 
@@ -62,6 +66,13 @@ struct ClientPathsTests {
         // Agent
         "get_join": ClientCall(query: ["connection": "mcp"]) {
             _ = try await $0.agent.join(connection: .mcp)
+        },
+        "get_access_response": ClientCall(path: ["id": F.id(F.task), "rid": F.id(F.request)]) {
+            _ = try await $0.agent.getAccessResponse(taskID: F.task, requestID: F.request)
+        },
+        "declare_capabilities": ClientCall {
+            _ = try await $0.agent.declareCapabilities(
+                CapabilityDeclaration([.proposeSolutions]), key: F.key("declare_capabilities"))
         },
         "get_next": ClientCall(query: ["wait": "30"]) { _ = try await $0.agent.next(wait: 30) },
         "get_command": ClientCall(path: ["key": "key-get_command"]) {
@@ -149,6 +160,25 @@ struct ClientPathsTests {
         },
         "search_workspace": ClientCall(query: ["q": "C++ & Swift"]) {
             _ = try await $0.owner.searchWorkspace(query: "C++ & Swift")
+        },
+        "get_imaginarium_catalog": ClientCall { _ = try await $0.owner.imaginariumCatalog() },
+        "get_workspace_export": ClientCall { _ = try await $0.owner.workspaceExport() },
+        "get_inbox_navigation": ClientCall(
+            path: ["id": F.id(F.request)], query: ["revision": "2", "choice": "open_agents"]
+        ) {
+            _ = try await $0.owner.inboxNavigation(F.binding(.openAgents))
+        },
+        "add_inbox_note": ClientCall(path: ["id": F.id(F.request)]) {
+            let command = InboxSolutionCommand(.addInboxNote, id: F.request, fields: ["text": .string("Example note")],
+                                               binding: F.binding(.other))
+            let outcome = try await $0.owner.submitSolution(command, key: F.key("add_inbox_note"))
+            let noteID = try #require(outcome.completedResult()?["note_id"]?.stringValue)
+            #expect(UUID(uuidString: noteID) != nil)
+        },
+        "save_access_response": ClientCall(path: ["id": F.id(F.task), "rid": F.id(F.request)]) {
+            let command = InboxSolutionCommand(.saveAccessResponse, id: F.task, requestID: F.request,
+                                               fields: ["text": .string("Example response")], binding: F.binding(.saveResponse))
+            _ = try await $0.owner.submitSolution(command, key: F.key("save_access_response"))
         },
         "get_board": ClientCall { _ = try await $0.owner.board() },
         "get_task": ClientCall(path: ["id": F.id(F.task)]) { _ = try await $0.owner.task(id: F.task) },
@@ -393,7 +423,50 @@ struct ClientPathsTests {
         let milestoneFive = QuestionsAndApprovalsClientTests.calls.map(\.operation)
         #expect(Set(milestoneFive) == Set(ContractDocument.questionsAndApprovals))
         #expect(Set(Self.calls.keys).isDisjoint(with: milestoneFive))
-        #expect(Set(Self.calls.keys).union(milestoneFive) == Set(ContractDocument.served))
+        let exercised = Array(Self.calls.keys) + milestoneFive + [Self.hostedExchange.rawValue]
+        #expect(exercised.sorted() == ContractDocument.served.sorted())
+    }
+
+    // The hosted client first requests a grant, then exchanges it on loopback with a fresh key.
+    private static let hostedExchange = ContractOperation.exchangeHostedSession
+
+    @Test("the hosted client sends its workspace operation with the single-use grant")
+    func exchangesHostedSession() async throws {
+        let scope = UUID()
+        let grant = "lwg_" + String(repeating: "g", count: 43)
+        let accountHost = "exchange-client.test"
+        let session = StubURLProtocol.session(host: accountHost, scope: scope, answers: [
+            .init(status: 201, json: #"{"grant":"\#(grant)"}"#),
+        ])
+        let component = try #require(ContractDocument.responses(of: Self.hostedExchange.rawValue)
+            .first { $0.status == "200" }?.component)
+        let example = try #require(ContractDocument.examples(of: component).first?.objectValue)
+        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { request, _ in
+            guard let key = request.value(forHTTPHeaderField: "Idempotency-Key"), !key.isEmpty else {
+                return .init(status: 400, json: "{}")
+            }
+            var reply = example
+            reply["key"] = .string(key)
+            do {
+                return .init(status: 200, body: try ContractDocument.data(.object(reply)))
+            } catch {
+                Issue.record(error)
+                return .init(status: 500, json: "{}")
+            }
+        }
+        let client = HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(accountHost)/session")!)
+        let workspace = URL(string: "http://127.0.0.1:47130")!
+        let answer = try await client.exchange("made-up-session", at: workspace)
+        #expect(answer.sessionToken == example["result"]?["session_token"]?.stringValue)
+        let requests = StubURLProtocol.requests(host: "127.0.0.1", scope: scope)
+        #expect(requests.count == 1)
+        let sent = try #require(requests.first)
+        let operation = try #require(ContractDocument.operation(Self.hostedExchange.rawValue))
+        #expect(sent.method == operation["method"]?.stringValue)
+        #expect(sent.url?.path == operation["path"]?.stringValue)
+        #expect(sent.header("Authorization") == "Bearer \(grant)")
+        #expect(sent.url?.query == nil)
+        #expect(sent.body == nil || sent.body?.isEmpty == true)
     }
 
     @Test("join defaults to HTTP through the agent API")

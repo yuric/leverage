@@ -1,10 +1,9 @@
-# Recreate historical logs that predate recommendation jobs. The New prompt
-# tests run the older command's writers to reconstruct its recorded events.
+# Reconstruct the events of a command recorded before recommendation jobs.
 module PreSolutionsLog
-  def run
+  def with_pre_solutions_log
     original = Leverage::SolutionJobs.method(:on_item)
     Leverage::SolutionJobs.define_singleton_method(:on_item) { |*_arguments| }
-    super
+    yield
   ensure
     Leverage::SolutionJobs.define_singleton_method(:on_item, original)
   end

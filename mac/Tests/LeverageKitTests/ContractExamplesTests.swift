@@ -27,7 +27,7 @@ enum ContractDocument {
         }
     }
 
-    static let served = coreLoop + handoff + ruleChecks + questionsAndApprovals + credentials + roundTwo + subscription + directing
+    static let served = coreLoop + handoff + ruleChecks + questionsAndApprovals + credentials + roundTwo + ownerWorkspace + directing
 
     // Milestone 2 (Core loop).
     static let coreLoop: [String] = [
@@ -78,8 +78,13 @@ enum ContractDocument {
     ]
 
     static let roundTwo = ["create_task", "report_model"]
-    static let subscription = ["get_owner_identity"]
-    static let directing = ["get_agent_floor", "search_workspace"]
+    static let ownerWorkspace = [
+        "get_owner_identity", "exchange_hosted_session", "get_imaginarium_catalog", "get_workspace_export",
+    ]
+    static let directing = [
+        "get_agent_floor", "search_workspace", "get_access_response", "save_access_response",
+        "declare_capabilities", "add_inbox_note", "get_inbox_navigation",
+    ]
 
     /// The registry entry of one operation.
     static func operation(_ id: String) -> JSONValue? {
@@ -112,13 +117,13 @@ enum ContractDocument {
     }
 
     /// Each response status of an operation and the component it answers.
-    static func responses(of id: String) -> [(status: String, component: String)] {
-        guard let responses = openAPIOperation(id)?["responses"]?.objectValue else { return [] }
-        return responses.keys.sorted().compactMap { status in
+    static func responses(of id: String) throws -> [(status: String, component: String)] {
+        let responses = try #require(openAPIOperation(id)?["responses"]?.objectValue, "\(id) has no responses")
+        return try responses.keys.sorted().map { status in
             let response = responses[status]!
             let ref = response["$ref"]?.stringValue
                 ?? response["content"]?["application/json"]?["schema"]?["$ref"]?.stringValue
-            guard let ref, let name = component(of: ref) else { return nil }
+            let name = try #require(ref.flatMap(component(of:)), "missing response schema for \(id) \(status)")
             return (status, name)
         }
     }
@@ -141,6 +146,11 @@ struct ContractExamplesTests {
     /// The Swift model of every component a served operation answers.
     static let models: [String: @Sendable (Data) throws -> Void] = [
         "AccessRequestedCompleted": decodes(CommandOutcome<AccessRequested>.self),
+        "AccessRequest": decodes(AccessRequest.self),
+        "InboxNavigation": decodes(InboxNavigation.self),
+        "InboxNoteAddedCompleted": decodes(PlainOutcome.self),
+        "ImaginariumCatalog": decodes(ImaginariumCatalog.self),
+        "WorkspaceExport": decodes(WorkspaceExport.self),
         "NextItem": decodes(NextItem.self),
         "CommandOutcome": decodes(PlainOutcome.self),
         "CompletedOutcome": decodes(PlainOutcome.self),
@@ -212,7 +222,7 @@ struct ContractExamplesTests {
 
     @Test("every served operation is in the registry and the interface schema")
     func servedOperationsExist() {
-        #expect(ContractDocument.served.count == 116)
+        #expect(ContractDocument.served.count == 124)
         #expect(ContractDocument.handoff.first == "report_limit")
         #expect(ContractDocument.handoff.last == "change_seat")
         #expect(ContractDocument.ruleChecks.first == "claim_next_job")
@@ -239,7 +249,7 @@ struct ContractExamplesTests {
     func everyResponseExampleDecodes() throws {
         var decoded = 0
         for id in ContractDocument.served {
-            let responses = ContractDocument.responses(of: id)
+            let responses = try ContractDocument.responses(of: id)
             #expect(!responses.isEmpty, "\(id) has no responses")
             for (status, component) in responses {
                 let decode = try #require(
@@ -256,7 +266,7 @@ struct ContractExamplesTests {
                 }
             }
         }
-        #expect(decoded > 110)
+        #expect(decoded == 865)
     }
 
     @Test("every reader's contract example decodes and keeps its required fields")
