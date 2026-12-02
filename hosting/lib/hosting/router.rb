@@ -25,13 +25,37 @@ module Hosting
       return page(403, "Not available", "This address cannot be reached this way.") unless from_cloudfront?(request)
       host = request_host(request)
       entry = host && lookup(host)
-      return answer_alone(request, host, entry) || serve(request, host, entry)
+      edge_cache_control(answer_alone(request, host, entry) || serve(request, host, entry), entry)
     rescue StandardError => e
       @deps.log.call({ "event" => "router_error", "error" => e.class.name })
       page(502, "Something went wrong", "The app could not be reached. Try again in a moment.")
     end
 
+    # Directives that let a shared cache, CloudFront's, keep an answer.
+    SHARED_CACHE_DIRECTIVES = %w[public s-maxage proxy-revalidate].freeze
+
     private
+
+    # CloudFront keeps what an origin's Cache-Control lets it keep, and its
+    # cache key holds no cookie, so no router answer may be kept there
+    # (gate 1; ADR 0030, Routing and the gate). An app that is not shared
+    # is never cached; a shared app's own caching is marked private, which
+    # CloudFront never stores and the browser still honours. Shared static
+    # sites are cached by CloudFront from the sites bucket instead.
+    def edge_cache_control(response, entry)
+      given = response.headers["cache-control"].to_s
+      shared = entry && entry["shared"] == true && entry["account_state"] == "active"
+      response.headers["cache-control"] =
+        if !shared || given.empty? || given.downcase.include?("no-store")
+          "no-store"
+        else
+          kept = given.split(",").map(&:strip).reject do |part|
+            part.empty? || SHARED_CACHE_DIRECTIVES.include?(part.downcase.split("=", 2).first) || part.casecmp?("private")
+          end
+          (["private"] + kept).join(", ")
+        end
+      response
+    end
 
     # CloudFront adds the secret header; a request without it did not come
     # through the distribution (ADR 0030, Routing and the gate).

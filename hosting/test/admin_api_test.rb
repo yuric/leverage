@@ -117,6 +117,67 @@ class AdminApiTest < Minitest::Test
     assert_equal [200, true, false], [status, body["app"]["shared"], body["app"]["admin_private"]]
   end
 
+  # M6: Make private also holds the account. While the hold is set, Share
+  # is refused for every app of the account, a new one included, so taking
+  # the app down and deploying it again does not get around it; Allow share
+  # clears it.
+  def test_make_private_holds_the_account_until_allow_share
+    @w.accounts.limits[World::ACCOUNT] = 3
+    first = @w.deploy!
+    other_task = "00000000-0000-4000-8000-000000000402"
+    other_action = "00000000-0000-4000-8000-000000000401"
+    second = @w.deploy!(task: other_task, action: other_action)
+    share = lambda do |task, action, on|
+      @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{task}/app/share", { "action_id" => action, "shared" => on })
+    end
+    assert_equal 200, @w.admin_call("POST", "/admin/v1/apps/#{first["app"]["app_id"]}/make-private", {}).first
+
+    assert_equal ["admin_private", 409], refusal(share.call(other_task, other_action, true)), "another app of the account"
+    assert_equal true, @w.call("GET", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{other_task}/app").last["app"]["admin_private"]
+    assert_equal true, @w.admin_call("GET", "/admin/v1/apps/#{second["app"]["app_id"]}").last["admin_private"]
+
+    # Taken down and deployed again as a new app: still held.
+    assert_includes [200, 202], @w.admin_call("POST", "/admin/v1/apps/#{first["app"]["app_id"]}/take-down", {}).first
+    @w.run_teardown_worker
+    third_task = "00000000-0000-4000-8000-000000000502"
+    third_action = "00000000-0000-4000-8000-000000000501"
+    third = @w.deploy!(task: third_task, action: third_action)
+    assert_equal true, third["app"]["admin_private"], "a new app of a held account starts held"
+    assert_equal ["admin_private", 409], refusal(share.call(third_task, third_action, true))
+    refute @w.store.name(third["app"]["name"])["shared"]
+
+    # Allow share on any app of the account clears the hold.
+    assert_equal 200, @w.admin_call("POST", "/admin/v1/apps/#{third["app"]["app_id"]}/allow-share", {}).first
+    assert_equal 200, share.call(third_task, third_action, true).first
+    assert_equal 200, share.call(other_task, other_action, true).first
+  end
+
+  # M6: Share and Make private are conditional writes, so a Make private
+  # that lands while Share runs always wins, before or after Share's own
+  # write of the app.
+  def test_a_make_private_that_lands_while_share_runs_wins
+    %i[update_app update_name].each do |write|
+      @w = World.new
+      deploy = @w.deploy!
+      app_id = deploy["app"]["app_id"]
+      world = @w
+      original = @w.store.method(write)
+      raced = false
+      @w.store.define_singleton_method(write) do |*args, **options|
+        unless raced
+          raced = true
+          world.admin_call("POST", "/admin/v1/apps/#{app_id}/make-private", {})
+        end
+        original.call(*args, **options)
+      end
+      status, body = @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share",
+                             { "action_id" => World::ACTION, "shared" => true })
+      assert_equal [409, "admin_private"], [status, body.dig("error", "code")], write.to_s
+      refute @w.store.name(deploy["app"]["name"])["shared"], write.to_s
+      refute @w.store.app(app_id)["shared"], write.to_s
+    end
+  end
+
   def test_take_down_removes_everything_and_is_idempotent
     deploy = @w.deploy!
     app_id = deploy["app"]["app_id"]

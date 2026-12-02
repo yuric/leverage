@@ -85,11 +85,12 @@ module Hosting
 
     def list_apps(account_id)
       account = @store.account(account_id)
+      held = account["admin_hold"] == true
       apps = @store.apps_for_account(account_id).reject { |app| app["state"] == "removed" }.map do |app|
         figures = app["figures"] || {}
         {
           "app_id" => app["app_id"], "name" => app["name"], "address" => @deps.config.address(app["name"]),
-          "state" => app["state"], "shared" => app["shared"] == true, "admin_private" => app["admin_private"] == true,
+          "state" => app["state"], "shared" => app["shared"] == true, "admin_private" => admin_private?(app, held),
           "awake" => awake?(figures),
           "views_7d" => figures["views_7d"].to_i, "last_visit_at" => figures["last_visit_at"],
           "deployed_at" => app["deployed_at"]
@@ -112,7 +113,8 @@ module Hosting
       Http.json(200, {
                   "app_id" => app_id, "account_id" => app["account_id"], "name" => app["name"],
                   "address" => @deps.config.address(app["name"]), "state" => app["state"], "stack" => app["stack"],
-                  "shared" => app["shared"] == true, "shared_at" => app["shared_at"], "admin_private" => app["admin_private"] == true,
+                  "shared" => app["shared"] == true, "shared_at" => app["shared_at"],
+                  "admin_private" => admin_private?(app, @store.admin_hold?(app["account_id"])),
                   "catalog_entry" => app["catalog_entry"],
                   "workspace_id" => app["workspace_id"], "task_id" => app["task_id"], "deployed_at" => app["deployed_at"],
                   "image_digest" => app["live_digest"], "image_size_bytes" => app["image_size_bytes"],
@@ -138,22 +140,34 @@ module Hosting
     end
 
     # Share off and a new gate generation, which ends every cookie (HA-15).
-    # The admin's flag stays until an admin clears it: while it is set the
-    # owner's Share is refused 409 admin_private (AD-7).
+    # The admin's flag is set on the name entry and the app, which the
+    # owner's Share checks in its own conditional writes, so a Make private
+    # that lands while Share runs wins; and the account is held, so no app
+    # of it, a new one included, may be shared until an admin allows it
+    # (409 admin_private, AD-7).
     def make_private(app_id)
       app = app!(app_id)
-      entry = @store.update_name(app["name"], set: { "shared" => false }, add: { "gate_generation" => 1 })
+      entry = @store.update_name(app["name"], set: { "shared" => false, "admin_private" => true }, add: { "gate_generation" => 1 })
       @store.update_app(app_id, set: { "shared" => false, "shared_at" => nil, "admin_private" => true })
+      @store.set_admin_hold(app["account_id"], true)
       Http.json(200, { "app_id" => app_id, "shared" => false, "admin_private" => true,
                        "gate_generation" => entry["gate_generation"] })
     end
 
-    # Clears an admin's Make private, so the owner may share the app again.
-    # Share itself stays off until the owner turns it on.
+    # Clears an admin's Make private of the app and the account's hold, so
+    # the owner may share again. Share itself stays off until the owner
+    # turns it on.
     def allow_share(app_id)
-      app!(app_id)
+      app = app!(app_id)
       @store.update_app(app_id, set: { "admin_private" => false })
+      @store.update_name(app["name"], set: { "admin_private" => false })
+      @store.set_admin_hold(app["account_id"], false)
       Http.json(200, { "app_id" => app_id, "admin_private" => false })
+    end
+
+    # The app's own flag or its account's hold.
+    def admin_private?(app, held)
+      app["admin_private"] == true || held
     end
 
     def take_down(app_id)

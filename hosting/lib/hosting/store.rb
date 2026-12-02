@@ -12,8 +12,12 @@ module Hosting
     KEYS = { names: %w[name], records: %w[pk sk], figures: %w[app_id day] }.freeze
     PLACE_HOLDING = %w[reserved live].freeze
 
-    def initialize(kv)
+    # edge: the key value store CloudFront's viewer function reads
+    # (EdgeSites), or nil where a function never writes a name entry.
+    def initialize(kv, edge: nil, log: ->(_line) {})
       @kv = kv
+      @edge = edge
+      @log = log
     end
 
     attr_reader :kv
@@ -50,6 +54,16 @@ module Hosting
                  condition: { below: { "state_version" => version }, not_in: { "state" => %w[tearing_down torn_down] } })
     rescue ConditionFailed
       account(account_id)
+    end
+
+    # An admin's Make private holds the whole account until Allow share
+    # (AD-7): while it is set, no app of the account may be shared.
+    def set_admin_hold(account_id, held)
+      @kv.update(:records, account_key(account_id), set: { "account_id" => account_id, "admin_hold" => held })
+    end
+
+    def admin_hold?(account_id)
+      account(account_id)["admin_hold"] == true
     end
 
     def mark_account(account_id, state)
@@ -105,12 +119,20 @@ module Hosting
       @kv.get(:names, { "name" => name })
     end
 
+    # Every write of an entry syncs the edge from it (EdgeSites).
     def update_name(name, set: {}, add: {}, condition: nil)
-      @kv.update(:names, { "name" => name }, set: set, add: add, condition: condition)
+      entry = @kv.update(:names, { "name" => name }, set: set, add: add, condition: condition)
+      EdgeSites.sync(@edge, entry, reread: -> { @kv.get(:names, { "name" => name }) }, log: @log)
+      entry
     end
 
     def names_for_account(account_id)
       @kv.query(:names, index: "by-account", key: { "account_id" => account_id })
+    end
+
+    # The hourly mend of the edge from the whole name table.
+    def reconcile_edge
+      @edge && EdgeSites.reconcile(@edge, @kv.scan(:names))
     end
 
     # --- Grants and deploys ------------------------------------------------

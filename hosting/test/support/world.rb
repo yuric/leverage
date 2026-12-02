@@ -16,9 +16,16 @@ class World
   WORKER_ROLE = "arn:aws:iam::111111111111:role/leverage-accounts-production-worker".freeze
   ROUTER_SECRET = "made-up-router-secret".freeze
   WEB_APP = { "stack" => "web_app", "port" => 8080, "health_check_path" => "/health", "database" => true }.freeze
+  # The account service's hosting token key, made once per run. A bearer
+  # that starts "made-up-" names a session: the world sends it as an lht2
+  # token signed with this key, whose sub is that name, minted at the
+  # world's time (hosting-api.md, "Mac calls"). Any other bearer goes as is.
+  TOKEN_KEY = OpenSSL::PKey::EC.generate("prime256v1")
+  TOKEN_KEY_ID = "test-1".freeze
+  SESSION_LABEL = /\Amade-up-/
 
   attr_reader :deps, :journal, :kv, :store, :accounts, :registry, :functions, :database, :signer, :sites, :logs,
-              :metrics, :lines
+              :metrics, :lines, :edge
   attr_accessor :time
 
   def initialize
@@ -26,7 +33,8 @@ class World
     @journal = []
     @lines = []
     @kv = Fakes::KV.new
-    @store = Hosting::Store.new(@kv)
+    @edge = Fakes::Edge.new(@journal)
+    @store = Hosting::Store.new(@kv, edge: @edge, log: ->(line) { @lines << line })
     @accounts = Fakes::Accounts.new
     @accounts.sessions[TOKEN] = { "account_id" => ACCOUNT, "verified" => true, "locked" => false }
     @accounts.sessions[OTHER_TOKEN] = { "account_id" => OTHER_ACCOUNT, "verified" => true, "locked" => false }
@@ -46,7 +54,8 @@ class World
         app_subnet_ids: %w[subnet-aaaa subnet-bbbb], app_security_group_id: "sg-apps",
         cluster_endpoint: "cluster.example.internal",
         receipt_keys: [{ "key_id" => "hosting-p256-1", "key_arn" => "arn:aws:kms:us-east-1:123456789012:key/current", "status" => "current" }],
-        accounts_web_role_arn: WEB_ROLE, accounts_worker_role_arn: WORKER_ROLE
+        accounts_web_role_arn: WEB_ROLE, accounts_worker_role_arn: WORKER_ROLE,
+        hosting_token_keys: [World.token_key_entry]
       ),
       store: @store, accounts: @accounts, registry: @registry, functions: @functions, database: @database,
       signer: @signer, sites: @sites, logs: @logs, metrics: @metrics,
@@ -57,6 +66,22 @@ class World
     @functions.handlers["leverage-hosting-site-unpack"] = lambda do |payload, _qualifier, _timeout|
       JSON.generate(Hosting::SiteUnpacker.new(@deps).run(payload))
     end
+  end
+
+  def self.token_key_entry(key = TOKEN_KEY, key_id = TOKEN_KEY_ID)
+    { "key_id" => key_id, "public_key" => [key.public_to_der].pack("m0") }
+  end
+
+  # A hosting token as the account service mints it.
+  def self.mint(sub, now:, key: TOKEN_KEY, key_id: TOKEN_KEY_ID, claims: {})
+    payload = Base64.urlsafe_encode64(JSON.generate({ "aud" => "leverage-hosting", "kid" => key_id, "sid" => 1, "sub" => sub,
+                                                      "exp" => now.to_i + 900 }.merge(claims)), padding: false)
+    signed = "lht2.#{payload}"
+    "#{signed}.#{Base64.urlsafe_encode64(key.sign("SHA256", signed), padding: false)}"
+  end
+
+  def bearer(token)
+    token.is_a?(String) && SESSION_LABEL.match?(token) ? World.mint(token, now: @time) : token
   end
 
   # The tests make many calls from one address in one frozen minute, so
@@ -78,7 +103,7 @@ class World
     raw = body.is_a?(String) ? body : (body && JSON.generate(body))
     path, query = path.split("?", 2)
     all = headers.transform_keys(&:downcase)
-    all["authorization"] = "Bearer #{token}" if token
+    all["authorization"] = "Bearer #{bearer(token)}" if token
     Hosting::Http::Request.new(method: method, path: path, raw_query: query.to_s, query: Hosting::Http.decode_query(query.to_s),
                                headers: all, cookies: cookies, body: raw.to_s, source_ip: source_ip, caller_arn: caller_arn)
   end

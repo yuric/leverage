@@ -183,6 +183,36 @@ class DeployerTest < Minitest::Test
     end
   end
 
+  # M5: the control API's role can write the records, so before it acts
+  # the deploy worker checks the deploy against its grant and the app: the
+  # digest, the action, the task, the workspace, the account, the grant's
+  # one deploy and its expiry. A mismatch fails the deploy before any step.
+  def test_a_deploy_that_does_not_match_its_grant_is_refused_before_any_step
+    {
+      "digest" => ->(deploy, _grant) { @w.store.update_deploy(deploy, set: { "image_digest" => World::OTHER_DIGEST }) },
+      "grant's deploy" => ->(_deploy, grant) { @w.store.update_grant(grant, set: { "deploy_id" => "deploy_#{"a" * 26}" }) },
+      "account" => ->(deploy, _grant) { @w.store.update_deploy(deploy, set: { "account_id" => World::OTHER_ACCOUNT }) },
+      "action" => ->(_deploy, grant) { @w.store.update_grant(grant, set: { "action_id" => "00000000-0000-4000-8000-000000000999" }) },
+      "task" => ->(_deploy, grant) { @w.store.update_grant(grant, set: { "task_id" => "00000000-0000-4000-8000-000000000998" }) },
+      "workspace" => ->(_deploy, grant) { @w.store.update_grant(grant, set: { "workspace_id" => "00000000-0000-4000-8000-000000000997" }) },
+      "started after expiry" => ->(deploy, _grant) { @w.store.update_deploy(deploy, set: { "started_at" => "2026-12-01T10:15:01.000Z" }) },
+      "no grant" => ->(deploy, _grant) { @w.store.update_deploy(deploy, set: { "grant_id" => "grant_#{"b" * 26}" }) }
+    }.each do |what, tamper|
+      @w = World.new
+      status, grant = @w.grant
+      assert_equal 201, status
+      @w.registry.push(grant["app"]["app_id"], World::DIGEST)
+      _, started = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+      tamper.call(started["deploy_id"], grant["grant_id"])
+      @w.journal.clear
+      deploy = Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+      assert_equal ["failed", "internal"], [deploy["state"], deploy.dig("failure", "code")], what
+      assert_empty @w.journal, "#{what}: nothing was done"
+      assert(@w.lines.any? { |line| line["event"] == "deploy_binding_mismatch" }, what)
+      assert_empty @w.signer.signed
+    end
+  end
+
   def test_a_static_site_unpacks_its_files_and_has_no_function_or_database
     manifest = { "stack" => "static_site" }
     _, grant = @w.grant(manifest: manifest)

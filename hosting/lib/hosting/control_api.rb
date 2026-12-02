@@ -2,9 +2,10 @@ module Hosting
   # The control API the Mac helper calls with a hosting token the account
   # service minted from the owner's hosted session (hosting-api.md, "Mac
   # calls"; FR-177, FR-187, HA-8, HA-18, HA-23). Its function URL is public,
-  # so each address is limited, a bearer the account service called
-  # invalid is remembered for a minute, and the public keys are read from
-  # KMS once per execution environment.
+  # so each address is limited, a token's signature is checked before the
+  # account service is asked, a signed token the account service called
+  # invalid is remembered for a minute, and the receipt public keys are
+  # read from KMS once per execution environment.
   class ControlApi
     GRANT_SECONDS = 15 * 60
     NAME_ATTEMPTS = 8
@@ -16,6 +17,7 @@ module Hosting
       @limiter = limiter
       @invalid = invalid
       @public_keys = {}
+      @token_keys = HostingToken.public_keys(deps.config.hosting_token_keys || [])
     end
 
     def call(request)
@@ -54,14 +56,16 @@ module Hosting
 
     # --- Authentication ----------------------------------------------------
 
-    # The hosting token: asked of the account service on every call, never
-    # stored (hosting-api.md, "Mac calls"). A token the account service
-    # called invalid is refused for the next minute without asking again.
-    # Reads stay open to a locked account's own token, so the helper can see
-    # a deploy end; changes are refused.
+    # The hosting token: its signature, audience and expiry checked here
+    # with the account service's public keys first, so a forged or random
+    # bearer costs no call; then its session asked of the account service
+    # on every call, never stored (hosting-api.md, "Mac calls"). A signed
+    # token the account service called invalid is refused for the next
+    # minute without asking again. Reads stay open to a locked account's own
+    # token, so the helper can see a deploy end; changes are refused.
     def account_for!(request, read: false)
       token = BEARER.match(request.header("authorization").to_s)&.[](1)
-      raise Error.new(401, "session_invalid") unless token
+      raise Error.new(401, "session_invalid") unless token && HostingToken.verify(token, keys: @token_keys, now: @deps.now)
       raise Error.new(401, "session_invalid") if @invalid.include?(token, @deps.now)
       session = @deps.accounts.check_session(token)
       unless session
@@ -119,7 +123,7 @@ module Hosting
       app = @store.update_app(app["app_id"], set: { "latest_grant_id" => grant["grant_id"] })
 
       Http.json(201, grant.slice("grant_id", "image_digest", "workspace_id", "task_id", "action_id").merge(
-        "new_app" => new_app, "app" => Views.app(app, @deps.config),
+        "new_app" => new_app, "app" => view(app),
         "registry" => credentials[:registry], "repository" => credentials[:repository],
         "credentials" => { "username" => credentials[:username], "password" => credentials[:password] },
         "issued_at" => grant["issued_at"], "expires_at" => grant["expires_at"]
@@ -224,7 +228,7 @@ module Hosting
       when ["GET", nil]
         account_id = account_for_read!(request)
         app = @store.app_for_task(account_id, workspace_id, task_id) or raise Error.new(404, "not_found")
-        Http.json(200, { "app" => Views.app(app, @deps.config) })
+        Http.json(200, { "app" => view(app) })
       when ["PUT", "/share"]
         fields = Http.body!(request, %w[action_id shared])
         account_id = account_for!(request)
@@ -249,16 +253,33 @@ module Hosting
       app
     end
 
+    # An admin's Make private holds until an admin clears it (AD-7): the
+    # app's flag, or its account's hold, which covers every app of the
+    # account, a new one included. Share on writes the app, then the name
+    # entry, each only while no admin flag is on it, so a Make private that
+    # lands in between still wins. Share off writes the name entry first,
+    # which is what the router and the edge read.
     def set_share(app, shared)
       raise Error.new(409, "app_not_live") unless app["state"] == "live"
-      # An admin's Make private holds until an admin clears it (AD-7).
-      raise Error.new(409, "admin_private") if shared && app["admin_private"] == true
+      raise Error.new(409, "admin_private") if shared && (app["admin_private"] == true || @store.admin_hold?(app["account_id"]))
       unless app["shared"] == shared
-        @store.update_name(app["name"], set: { "shared" => shared })
-        app = @store.update_app(app["app_id"], set: { "shared" => shared,
-                                                      "shared_at" => shared ? Time3339.format(@deps.now) : nil })
+        if shared
+          unflagged = { not_in: { "admin_private" => [true] } }
+          app = @store.update_app(app["app_id"], set: { "shared" => true, "shared_at" => Time3339.format(@deps.now) },
+                                                 condition: unflagged)
+          @store.update_name(app["name"], set: { "shared" => true }, condition: unflagged)
+        else
+          @store.update_name(app["name"], set: { "shared" => false })
+          app = @store.update_app(app["app_id"], set: { "shared" => false, "shared_at" => nil })
+        end
       end
-      Http.json(200, { "app" => Views.app(app, @deps.config) })
+      Http.json(200, { "app" => view(app) })
+    rescue ConditionFailed
+      raise Error.new(409, "admin_private")
+    end
+
+    def view(app)
+      Views.app(app, @deps.config, held: @store.admin_hold?(app["account_id"]))
     end
 
     def remove(app, grant_id)
@@ -277,7 +298,7 @@ module Hosting
     def removal_response(app, scope, done)
       Http.json(done ? 200 : 202, {
                   "removal" => { "state" => done ? "done" : "running", "scope" => scope },
-                  "app" => Views.app(app, @deps.config)
+                  "app" => view(app)
                 })
     end
 
@@ -296,12 +317,14 @@ module Hosting
   module Views
     module_function
 
-    def app(app, config)
+    # held: the account's admin hold, which Share treats as the app's own
+    # admin_private.
+    def app(app, config, held: false)
       {
         "app_id" => app["app_id"], "name" => app["name"], "address" => config.address(app["name"]),
         "workspace_id" => app["workspace_id"], "task_id" => app["task_id"], "action_id" => app["action_id"],
         "stack" => app["stack"], "state" => app["state"], "shared" => app["shared"] == true,
-        "admin_private" => app["admin_private"] == true, "database_full" => app["database_full"] == true,
+        "admin_private" => app["admin_private"] == true || held, "database_full" => app["database_full"] == true,
         "live_image_digest" => app["live_digest"], "deployed_at" => app["deployed_at"]
       }
     end
@@ -312,7 +335,7 @@ module Hosting
         "state" => deploy["state"], "step" => deploy["step"], "step_started_at" => deploy["step_started_at"],
         "started_at" => deploy["started_at"], "finished_at" => deploy["finished_at"],
         "failure" => deploy["failure"], "receipt" => deploy["receipt"],
-        "app" => app(store.app(deploy["app_id"]), config)
+        "app" => store.app(deploy["app_id"]).then { |record| app(record, config, held: store.admin_hold?(record["account_id"])) }
       }
     end
   end

@@ -4,7 +4,7 @@ module Hosting
   Config = Struct.new(
     :apps_domain, :abuse_address, :accounts_url, :deploy_function_name, :teardown_function_name, :unpack_function_name,
     :app_role_arn, :app_subnet_ids, :app_security_group_id, :cluster_endpoint,
-    :receipt_keys, :accounts_web_role_arn, :accounts_worker_role_arn,
+    :receipt_keys, :accounts_web_role_arn, :accounts_worker_role_arn, :hosting_token_keys,
     keyword_init: true
   ) do
     def self.from_env(env = ENV)
@@ -21,7 +21,10 @@ module Hosting
         cluster_endpoint: env["CLUSTER_ENDPOINT"],
         receipt_keys: env["RECEIPT_KEYS"] ? JSON.parse(env["RECEIPT_KEYS"]) : [],
         accounts_web_role_arn: env["ACCOUNTS_WEB_ROLE_ARN"],
-        accounts_worker_role_arn: env["ACCOUNTS_WORKER_ROLE_ARN"]
+        accounts_worker_role_arn: env["ACCOUNTS_WORKER_ROLE_ARN"],
+        # The account service's hosting token public keys, at most two
+        # (hosting-api.md, "Mac calls"). None refuses every token.
+        hosting_token_keys: env["HOSTING_TOKEN_KEYS"] ? JSON.parse(env["HOSTING_TOKEN_KEYS"]) : []
       )
     end
 

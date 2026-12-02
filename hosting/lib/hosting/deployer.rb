@@ -34,8 +34,9 @@ module Hosting
       @deploy = @store.deploy(deploy_id) or return nil
       return @deploy if %w[succeeded failed].include?(@deploy["state"])
       @grant = @store.grant(@deploy["grant_id"])
-      @manifest = @grant["manifest"]
       @step = nil
+      bound!
+      @manifest = @grant["manifest"]
       steps.each do |step|
         fence!
         @step = step
@@ -73,6 +74,29 @@ module Hosting
 
     def digest
       @deploy["image_digest"]
+    end
+
+    # The control API's role may write the records (ADR 0030, Hosting
+    # service), so the worker checks, before any step, that the deploy is
+    # the one its grant made: the grant names this deploy, the same app,
+    # account and digest, and the app's own action, task and workspace, and
+    # the deploy started before the grant expired. It cannot tell a grant
+    # the role wrote whole from one the control API issued.
+    def bound!
+      app = @grant && @store.app(@deploy["app_id"])
+      ok = app &&
+           @grant["deploy_id"] == @deploy["deploy_id"] &&
+           @grant.values_at("app_id", "account_id", "image_digest") == @deploy.values_at("app_id", "account_id", "image_digest") &&
+           @grant.values_at("account_id", "action_id", "task_id", "workspace_id") ==
+           app.values_at("account_id", "action_id", "task_id", "workspace_id") &&
+           @grant.dig("manifest", "stack") == app["stack"] &&
+           Time.iso8601(@deploy["started_at"]) <= Time.iso8601(@grant["expires_at"])
+      return if ok
+      @deps.log.call({ "event" => "deploy_binding_mismatch", "deploy_id" => @deploy["deploy_id"] })
+      raise DeployFailure.new("internal", "the deploy does not match its grant")
+    rescue ArgumentError, TypeError
+      @deps.log.call({ "event" => "deploy_binding_mismatch", "deploy_id" => @deploy["deploy_id"] })
+      raise DeployFailure.new("internal", "the deploy does not match its grant")
     end
 
     # HA-23, HA-24, and a newer grant: each stops the deploy at its next step.

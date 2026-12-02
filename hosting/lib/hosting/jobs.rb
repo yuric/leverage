@@ -103,9 +103,28 @@ module Hosting
         end
         @store.update_app(app_id, set: set)
       end
+      reconcile_edge
+    end
+
+    # Budget's stop (gate 1): an SNS message from the month's budget at all
+    # of it spent sets the reserved concurrency of the router and the
+    # control API to 0, so no visit and no Mac call runs until the owner
+    # restores it (infra/hosted-apps/README.md, Budget stop).
+    def budget_stop(function_names)
+      function_names.each { |name| @deps.functions.reserve_concurrency(name, 0) }
+      @deps.log.call({ "event" => "budget_stop", "functions" => function_names })
+      function_names
     end
 
     private
+
+    # The edge's copy of the name table, mended hourly (EdgeSites).
+    def reconcile_edge
+      changes = @store.reconcile_edge
+      @deps.log.call({ "event" => "edge_reconciled" }.merge(changes)) if changes
+    rescue StandardError => e
+      @deps.log.call({ "event" => "edge_reconcile_failed", "error" => e.class.name })
+    end
 
     # Over 1 GB a login may not connect, its sessions end and its database
     # is read-only; under it again, it may (HA-12).

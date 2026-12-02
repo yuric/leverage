@@ -123,6 +123,33 @@ class RouterTest < Minitest::Test
     assert_equal 302, @w.visit("GET", @host, "/", headers: PAGE).status
   end
 
+  # H1: CloudFront caches what an origin lets it keep, and its cache key
+  # holds no cookie, so no answer the router gives may be kept there. A
+  # private app's answer is never cached anywhere; a shared app's own
+  # caching is kept for the browser alone.
+  def test_no_router_answer_may_be_kept_by_cloudfront
+    cacheable = lambda do |value|
+      @w.functions.handlers["app-#{@app["app_id"]}"] = lambda do |_event, _qualifier, _timeout|
+        JSON.generate({ "statusCode" => 200, "headers" => { "content-type" => "text/plain", "cache-control" => value }, "body" => "hi" })
+      end
+    end
+    cacheable.call("public, max-age=3600, s-maxage=86400")
+    cookie = pair(sign_in("owner"))
+    assert_equal "no-store", @w.visit("GET", @host, "/", headers: PAGE, cookies: [cookie]).headers["cache-control"]
+    assert_equal "no-store", @w.visit("GET", @host, "/", headers: PAGE).headers["cache-control"], "the gate's redirect"
+
+    share(true)
+    @w.time += 61
+    assert_equal "private, max-age=3600", @w.visit("GET", @host, "/", headers: PAGE).headers["cache-control"]
+    cacheable.call("no-store")
+    assert_equal "no-store", @w.visit("GET", @host, "/", headers: PAGE).headers["cache-control"]
+    cacheable.call("Public,Max-Age=60, proxy-revalidate,must-revalidate")
+    assert_equal "private, Max-Age=60, must-revalidate", @w.visit("GET", @host, "/", headers: PAGE).headers["cache-control"]
+    @w.functions.handlers["app-#{@app["app_id"]}"] = ->(*) { JSON.generate({ "statusCode" => 200, "body" => "hi" }) }
+    assert_equal "no-store", @w.visit("GET", @host, "/", headers: PAGE).headers["cache-control"], "no header of the app's own"
+    assert_equal "no-store", @w.visit("GET", "nothing-here-0000.apps.example", headers: PAGE).headers["cache-control"]
+  end
+
   # Make private and Lock raise the generation, so an owner's own cookie
   # stops working (HA-23, FR-098).
   def test_lock_and_make_private_end_existing_cookies_within_a_minute

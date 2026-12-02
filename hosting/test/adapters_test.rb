@@ -1,5 +1,6 @@
 require_relative "test_helper"
 require_relative "../lib/hosting/aws/dynamo"
+require_relative "../lib/hosting/aws/edge"
 require_relative "../lib/hosting/aws/functions"
 require_relative "../lib/hosting/aws/registry"
 require_relative "../lib/hosting/aws/sts_identity"
@@ -65,6 +66,26 @@ class AdaptersTest < Minitest::Test
     s3 = Aws::S3::Client.new(stub_responses: true, region: "us-east-1")
     s3.stub_responses(:head_object, { content_length: 7 })
     assert_equal 7, Hosting::AwsAdapters::Sites.new(client: s3, bucket: "b").size("k")
+  end
+
+  # Gate 1: the edge's key value store. Each write names the store's ETag
+  # and is tried again when another write took it first; a name that is not
+  # there counts as withdrawn; the list reads every page.
+  def test_the_edge_store_writes_with_the_etag_and_lists_every_page
+    arn = "arn:aws:cloudfront::123456789012:key-value-store/made-up"
+    client = Aws::CloudFrontKeyValueStore::Client.new(stub_responses: true, region: "us-east-1")
+    store = { kvs_arn: arn, item_count: 1, total_size_in_bytes: 9, created: Time.utc(2026, 12, 1) }
+    client.stub_responses(:describe_key_value_store, [store.merge(etag: "e1"), store.merge(etag: "e2")])
+    client.stub_responses(:put_key, ["ConflictException", { etag: "e3", item_count: 1, total_size_in_bytes: 9 }])
+    client.stub_responses(:delete_key, "ResourceNotFoundException")
+    client.stub_responses(:list_keys, [{ items: [{ key: "a", value: "sites/a/" }], next_token: "t" },
+                                       { items: [{ key: "b", value: "sites/b/" }] }])
+    edge = Hosting::AwsAdapters::Edge.new(client: client, arn: arn)
+    edge.put("a", "sites/a/")
+    puts_sent = client.api_requests.select { |r| r[:operation_name] == :put_key }.map { |r| r[:params][:if_match] }
+    assert_equal %w[e1 e2], puts_sent
+    assert_nil edge.delete("gone")
+    assert_equal({ "a" => "sites/a/", "b" => "sites/b/" }, edge.list)
   end
 
   # Only a fresh datapoint says anything about the cluster; otherwise the

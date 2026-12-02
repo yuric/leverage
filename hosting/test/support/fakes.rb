@@ -84,10 +84,13 @@ module Fakes
       @checks = []
     end
 
+    # A signed token names its session by its sub (World.mint); the check
+    # records that name.
     def check_session(token)
-      @checks << token
+      name = JSON.parse(Base64.urlsafe_decode64(token.split(".")[1]))["sub"]
+      @checks << name
       raise Hosting::Error.new(502, "account_service_unavailable") if down
-      Fakes.copy(sessions[token])
+      Fakes.copy(sessions[name])
     end
 
     def live_apps_limit(account_id)
@@ -306,5 +309,48 @@ module Fakes
 
   class Metrics
     attr_accessor :database_state
+  end
+
+  # The CloudFront key value store the viewer function reads: name =>
+  # the site's prefix, for a shared static app alone (lib/hosting/edge_sites.rb).
+  class Edge
+    attr_reader :entries
+    attr_accessor :down
+
+    def initialize(journal)
+      @journal = journal
+      @entries = {}
+      @down = false
+    end
+
+    def put(name, prefix)
+      raise "made-up key value store failure" if down
+      @journal << [:edge_put, name, prefix]
+      @entries[name] = prefix
+    end
+
+    def delete(name)
+      raise "made-up key value store failure" if down
+      @journal << [:edge_delete, name]
+      @entries.delete(name)
+    end
+
+    def list
+      raise "made-up key value store failure" if down
+      @entries.dup
+    end
+  end
+
+  # The Lambda concurrency settings the budget's stop changes.
+  class Concurrency
+    attr_reader :reserved
+
+    def initialize
+      @reserved = {}
+    end
+
+    def reserve_concurrency(name, count)
+      @reserved[name] = count
+    end
   end
 end

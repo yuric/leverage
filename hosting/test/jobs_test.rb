@@ -16,6 +16,17 @@ class JobsTest < Minitest::Test
     assert_equal [["app-#{deploy["app"]["app_id"]}", { "leverage" => "warm" }, "1"]], @w.functions.async
   end
 
+  # Gate 1 (H1): the budget's stop at all of the month spent sets the
+  # router's and the control API's reserved concurrency to 0.
+  def test_the_budget_stop_sets_the_public_functions_to_no_concurrency
+    concurrency = Fakes::Concurrency.new
+    @w.deps.functions = concurrency
+    names = %w[leverage-hosting-router leverage-hosting-control]
+    assert_equal names, @jobs.budget_stop(names)
+    assert_equal({ "leverage-hosting-router" => 0, "leverage-hosting-control" => 0 }, concurrency.reserved)
+    assert_equal({ "event" => "budget_stop", "functions" => names }, @w.lines.last)
+  end
+
   def test_salts_cover_this_week_and_the_next_and_expire
     @jobs.rotate_salt
     this_week = @w.store.salt("2026-W49")

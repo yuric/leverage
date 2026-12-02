@@ -185,15 +185,16 @@ class ControlApiTest < Minitest::Test
     assert_equal 1, @w.signer.public_key_reads
   end
 
-  # Gate 2: a bearer the account service called invalid is refused for a
-  # minute without asking it again; a valid one is asked every time.
+  # Gate 2: a signed token the account service called invalid (its session
+  # ended) is refused for a minute without asking it again; a valid one is
+  # asked every time.
   def test_an_invalid_bearer_is_remembered_for_a_minute
-    bad = "lht1.made-up-unknown-hosting-token.cccccccccccc"
-    3.times { assert_equal ["session_invalid", 401], refusal(@w.grant(token: bad)) }
-    assert_equal [bad], @w.accounts.checks
+    ended = World.mint("made-up-ended-session", now: @w.time)
+    3.times { assert_equal ["session_invalid", 401], refusal(@w.grant(token: ended)) }
+    assert_equal ["made-up-ended-session"], @w.accounts.checks
     @w.time += 61
-    assert_equal ["session_invalid", 401], refusal(@w.grant(token: bad))
-    assert_equal [bad, bad], @w.accounts.checks
+    assert_equal ["session_invalid", 401], refusal(@w.grant(token: ended))
+    assert_equal ["made-up-ended-session"] * 2, @w.accounts.checks
 
     @w.accounts.checks.clear
     2.times { @w.call("GET", app_path) }
@@ -201,21 +202,55 @@ class ControlApiTest < Minitest::Test
 
     # An account service that cannot answer is never taken for a refusal.
     @w.accounts.down = true
-    other = "lht1.made-up-other-hosting-token.dddddddddddd"
+    other = "made-up-other-session"
     assert_equal ["account_service_unavailable", 502], refusal(@w.grant(token: other))
     @w.accounts.down = false
     @w.accounts.sessions[other] = { "account_id" => World::OTHER_ACCOUNT, "verified" => true, "locked" => false }
     assert_equal 201, @w.grant(token: other).first
   end
 
-  # Gate 3: the bearer is the account service's hosting token, whose
-  # characters include the dot.
-  def test_a_hosting_token_is_accepted_as_the_bearer
-    token = "lht1.#{"a" * 120}.#{"b" * 43}"
-    @w.accounts.sessions[token] = { "account_id" => World::ACCOUNT, "verified" => true, "locked" => false }
-    assert_equal 201, @w.grant(token: token).first
-    assert_equal ["session_invalid", 401], refusal(@w.grant(token: "lht1.#{"a" * 600}"))
-    assert_equal ["session_invalid", 401], refusal(@w.grant(token: "lht1 with spaces in it"))
+  # Gate 3 and M4: the bearer is the account service's hosting token. Its
+  # signature, audience and expiry are checked with the account service's
+  # public key before any account service call, so a forged or random
+  # bearer costs nothing.
+  def test_a_bearer_that_is_not_a_signed_hosting_token_costs_no_account_service_call
+    now = @w.time
+    forger = OpenSSL::PKey::EC.generate("prime256v1")
+    signed = World.mint(World::TOKEN, now: now)
+    payload, signature = signed.delete_prefix("lht2.").split(".")
+    claims = JSON.parse(Base64.urlsafe_decode64(payload))
+    swapped = Base64.urlsafe_encode64(JSON.generate(claims.merge("sub" => World::OTHER_TOKEN)), padding: false)
+    refused = {
+      "random" => "random-#{"x" * 40}",
+      "the old HMAC token" => "lht1.#{"a" * 120}.#{"b" * 43}",
+      "a key it does not hold" => World.mint(World::TOKEN, now: now, key: forger, key_id: "test-9"),
+      "its key ID, another key" => World.mint(World::TOKEN, now: now, key: forger),
+      "an altered payload" => "lht2.#{swapped}.#{signature}",
+      "another audience" => World.mint(World::TOKEN, now: now, claims: { "aud" => "leverage-accounts" }),
+      "expired" => World.mint(World::TOKEN, now: now - 901),
+      "too long a life" => World.mint(World::TOKEN, now: now, claims: { "exp" => now.to_i + 3600 }),
+      "a session that is not a number" => World.mint(World::TOKEN, now: now, claims: { "sid" => "1" }),
+      "spaces" => "lht2 with spaces in it",
+      "too long" => "lht2.#{"a" * 600}.#{"b" * 90}"
+    }
+    refused.each { |why, token| assert_equal ["session_invalid", 401], refusal(@w.grant(token: token)), why }
+    assert_empty @w.accounts.checks, "no refused bearer reached the account service"
+    assert_equal 201, @w.grant(token: signed).first
+    assert_equal [World::TOKEN], @w.accounts.checks
+  end
+
+  # M4: two public keys are accepted, so the account service's key can be
+  # rotated without a gap; a third is a bad setting.
+  def test_two_public_keys_are_accepted_for_a_rotation
+    next_key = OpenSSL::PKey::EC.generate("prime256v1")
+    @w.deps.config.hosting_token_keys = [World.token_key_entry, World.token_key_entry(next_key, "test-2")]
+    control = Hosting::ControlApi.new(@w.deps)
+    [World.mint(World::TOKEN, now: @w.time), World.mint(World::TOKEN, now: @w.time, key: next_key, key_id: "test-2")].each do |token|
+      assert_equal 404, control.call(@w.request("GET", app_path, token: token)).status, "authenticated: the task has no app"
+    end
+    assert_equal [World::TOKEN, World::TOKEN], @w.accounts.checks
+    @w.deps.config.hosting_token_keys = Array.new(3) { |i| World.token_key_entry(next_key, "test-#{i}") }
+    assert_raises(ArgumentError) { Hosting::ControlApi.new(@w.deps) }
   end
 
   # Gate 2: each address gets 60 calls a minute in one execution

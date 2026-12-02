@@ -2,6 +2,10 @@ source "https://rubygems.org"
 
 # The AWS SDK's service gems, used only behind the adapters in
 # lib/hosting/aws/. Unit tests use in-memory fakes and never call AWS.
+# The CloudFront key value store the viewer function reads, which says
+# which shared static sites CloudFront serves from the sites bucket (gate
+# 1). Its API is signed with SigV4a, which aws-sigv4 signs without aws-crt.
+gem "aws-sdk-cloudfrontkeyvaluestore", "1.54.0"
 gem "aws-sdk-cloudwatch", "1.163.0"
 gem "aws-sdk-cloudwatchlogs", "1.179.0"
 gem "aws-sdk-dynamodb", "1.187.0"
