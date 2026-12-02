@@ -1,0 +1,43 @@
+<% lock = action == "lock" %>
+<% title = lock ? "Lock #{user.display_name}’s account?" : "Delete #{user.display_name}?" %>
+<% heading = inside_dialog ? :h2 : :h1 %>
+<%= content_tag heading, title, id: "#{action}-title-#{user.id}" %>
+<% if lock %>
+  <p>Lock signs this account out everywhere and prevents sign-in until you unlock it.</p>
+  <p>Subscription renewal continues. To stop renewal, choose No plan in <%= link_to "Plan", admin_user_path(user, anchor: "plan") %>.</p>
+<% else %>
+  <p>Deleting this account signs it out everywhere. The deletion is permanent.</p>
+  <div class="copy-email">
+    <input type="text" value="<%= user.email_address %>" readonly data-email aria-label="Account email">
+    <button class="button" type="button" data-copy-email hidden>Copy</button>
+    <span role="status" data-copy-status></span>
+  </div>
+  <% unless inside_dialog %>
+    <noscript><p class="field-help">Select the email address to copy it.</p></noscript>
+  <% end %>
+<% end %>
+<%= form_with url: (lock ? lock_admin_user_path(user) : admin_user_path(user)), method: (lock ? :patch : :delete),
+  data: (lock ? {} : { confirm_email: user.email_address }), class: "confirmation-form" do |form| %>
+  <%= hidden_field_tag :return_to, return_to, id: nil if return_to.present? %>
+  <% if lock %>
+    <%= hidden_field_tag :confirmed, "1", id: nil %>
+  <% else %>
+    <% email_id = "typed-email-#{user.id}" %>
+    <% error_id = "typed-email-error-#{user.id}" %>
+    <% server_error = @errors&.[](:typed_email) unless inside_dialog %>
+    <%= form.label :typed_email, "Type the email to confirm", for: email_id %>
+    <%= form.text_field :typed_email, id: email_id, value: (@values&.[](:typed_email) unless inside_dialog), required: true,
+      inputmode: "email", autocomplete: "off", autocapitalize: "off", spellcheck: false,
+      aria: { describedby: error_id, invalid: (true if server_error.present?) } %>
+    <p id="<%= error_id %>" class="field-error" role="status" data-email-error <% unless server_error.present? %>hidden<% end %>><%= server_error || "The email must match exactly." %></p>
+  <% end %>
+  <div class="form-actions">
+    <% if inside_dialog %>
+      <button class="button" type="button" data-dialog-cancel autofocus>Cancel</button>
+    <% else %>
+      <%= link_to "Cancel", return_to == "list" ? admin_users_path : admin_user_path(user), class: "button" %>
+    <% end %>
+    <%= form.button(lock ? "Lock account" : "Delete account", class: lock ? "button-primary" : "button-destructive",
+      disabled: inside_dialog && !lock, data: { confirm_submit: true }) %>
+  </div>
+<% end %>

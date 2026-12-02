@@ -25,5 +25,23 @@ Rails.application.routes.draw do
   post "/subscription/cancel", to: "subscriptions#cancel"
   get "/subscription/return", to: "subscription_returns#show", as: :subscription_return
   post "/stripe/webhook", to: "stripe_webhooks#create"
+  namespace :admin do
+    root "users#index"
+    resources :users, only: %i[index show edit update destroy] do
+      member do
+        get :change_plan, action: :review_plan
+        patch :change_plan
+        get :lock, action: :confirm_lock
+        patch :lock
+        patch :unlock
+        get :confirm_delete
+        get :image
+        put :image, action: :upload_image
+        delete :image, action: :remove_image
+      end
+    end
+    resource :settings, only: %i[show update]
+    match "(*path)", to: "base#not_found", via: :all
+  end
   get "/up", to: "rails/health#show"
 end

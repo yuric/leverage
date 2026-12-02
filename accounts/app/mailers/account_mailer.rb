@@ -14,7 +14,12 @@ class AccountMailer < ActionMailer::Base
   end
 
   # The account no longer exists, so this message carries only its address.
-  def deleted(email_address)
+  def deleted(email_address, by_admin: false)
+    @by_admin = by_admin
     mail(to: email_address, subject: "Your Leverage account is deleted")
+  end
+
+  def email_changed(old_address)
+    mail(to: old_address, subject: "Your Leverage account email has changed")
   end
 end

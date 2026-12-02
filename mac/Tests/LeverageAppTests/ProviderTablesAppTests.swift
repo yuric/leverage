@@ -66,7 +66,7 @@ struct ProviderTablesAppTests {
         let model = connect(tables, logins: [claude, token])
         await model.load()
         #expect(model.credentials.map(\.id) == [Fixtures.loginID, id])
-        #expect(await connectedIDs(.generated, logins: [claude, token]) == [Fixtures.loginID])
+        #expect(await connectedIDs(.tokensOff, logins: [claude, token]) == [Fixtures.loginID])
         let row = CredentialRow(token, now: Date())
         #expect(!row.canSignInAgain)
         #expect(!row.actions.contains(.signInAgain))
@@ -259,10 +259,11 @@ extension ProviderTables {
         }, harnesses: generated.harnesses)
     }
 
-    /// The generated tables with the token `providers` carrying out work, on
-    /// a made-up harness that accepts their wire family and, like opencode,
-    /// does not hide the key from the commands it runs (ADR 0024 items 5 and
-    /// 9). Every token provider ships saying it does not (FR-071).
+    /// The generated tables with only the token `providers` carrying out
+    /// work, on a made-up harness that accepts their wire family and, like
+    /// opencode, does not hide the key from the commands it runs (ADR 0024
+    /// items 5 and 9). Every other token provider is off, as before the
+    /// switch-on (FR-071).
     static func madeUp(tokensRunWork providers: [Provider], canReview: Bool = true) -> ProviderTables {
         let generated = ProviderTables.generated
         let families = Set(providers.flatMap { generated.descriptor(of: $0)?.api?.wireFamilies?.value ?? [] })
@@ -275,9 +276,10 @@ extension ProviderTables {
         // and the test's canReview is the one read.
         let others = generated.harnesses.filter { Set($0.acceptedTokenWireFamilies).isDisjoint(with: families) }
         return ProviderTables(providers: generated.providers.map { descriptor in
-            guard providers.contains(descriptor.provider) else { return descriptor }
+            let on = providers.contains(descriptor.provider)
+            guard on || descriptor.provider.kind == .apiToken else { return descriptor }
             return ProviderDescriptor(
-                provider: descriptor.provider, displayName: descriptor.displayName, runsWork: true,
+                provider: descriptor.provider, displayName: descriptor.displayName, runsWork: on,
                 singleLogin: descriptor.singleLogin, api: descriptor.api)
         }, harnesses: others + [harness])
     }

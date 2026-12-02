@@ -1,0 +1,46 @@
+module Admin
+  module UsersHelper
+    def admin_role_options(user)
+      return [["Admin", "admin"]] if user.id == current_admin.id
+
+      [["User", "user"], ["Admin", "admin"]]
+    end
+
+    def admin_plan_control(user)
+      subscription = user.subscriptions.find { |record| record.livemode == Billing.livemode? }
+      return ["No subscription", []] unless subscription&.ongoing?
+      return ["Unknown plan", []] unless Billing::PLANS.include?(subscription.plan)
+
+      name = subscription.plan.capitalize
+      return ["#{name}, ending", []] if subscription.ending?
+      return [name, []] unless Billing.configured?
+
+      plans = (Billing::PLANS - [subscription.plan]).map { |plan| [plan.capitalize, plan] }
+      [name, plans + [["No plan", "none"]]]
+    end
+
+    def admin_sign_in_time(time)
+      return "Never" unless time
+
+      tag.time(time.utc.strftime("%b %-d, %Y, %H:%M UTC"), datetime: time.iso8601)
+    end
+
+    def admin_page_range(page, matched_count, page_count)
+      return if page_count.zero?
+
+      first = (page - 1) * Admin::UsersController::PAGE_SIZE + 1
+      "#{number_with_delimiter(first)}–#{number_with_delimiter(first + page_count - 1)} of #{number_with_delimiter(matched_count)}"
+    end
+
+    def admin_field_error(field, id = "error-#{field}")
+      message = @errors&.[](field)
+      tag.p(message, id: id, class: "field-error", role: "status") if message.present?
+    end
+
+    def admin_field_validity(field, id = "error-#{field}")
+      return {} if @errors&.[](field).blank?
+
+      { invalid: true, describedby: id }
+    end
+  end
+end

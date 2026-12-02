@@ -1,4 +1,7 @@
 Rails.application.configure do
+  # The worker and release tasks can boot before receiving any S3 configuration.
+  config.active_storage.service = ENV["ACCOUNTS_PROFILE_IMAGES_BUCKET"].present? ? :profile_images : :unconfigured
+  config.active_job.queue_adapter = :inline
   config.enable_reloading = false
   config.eager_load = true
   config.consider_all_requests_local = false

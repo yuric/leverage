@@ -1845,7 +1845,7 @@ extension Provider {
         case .openrouter: return ProviderDescriptor(
                 provider: .openrouter,
                 displayName: "OpenRouter",
-                runsWork: false,
+                runsWork: true,
                 singleLogin: false,
                 api: ProviderAPI(baseURL: Evidenced(URL(string: "https://openrouter.ai/api/v1")!, .documented), authentication: Evidenced(TokenAuthentication(header: "Authorization", scheme: "Bearer"), .documented), validityMethod: Evidenced("GET", .prd), validityPath: Evidenced("/key", .documented), requestHeaders: Evidenced([:], .documented), responseHeaders: Evidenced([], .documented), reader: .openrouterKey, wireFamilies: Evidenced([.openaiChat], .documented), chatBaseURL: Evidenced(URL(string: "https://openrouter.ai/api/v1")!, .documented), httpOutcomes: Evidenced([
                     HTTPOutcomeRule(status: 401, errorCodes: [], header: nil, outcome: .signedOut, replyFile: "opencode/openrouter/run-signed-out.json", basis: .invented),

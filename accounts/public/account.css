@@ -1,14 +1,29 @@
-:root { color-scheme: light; font-family: system-ui, sans-serif; color: #172843; background: #f5f6fa; }
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  --ink: #172843;
+  --surface: #f5f6fa;
+  --paper: #fff;
+  --line: #cdd4de;
+  --input-line: #6d7b91;
+  --action: #15385b;
+  --link: #164b79;
+  --focus: #9c6006;
+  --warn: #a62b2b;
+  --ok: #236347;
+  color: var(--ink);
+  background: var(--surface);
+}
 body { margin: 0; line-height: 1.5; }
-header { padding: 1.25rem clamp(1.1rem, 6vw, 5rem); border-bottom: 1px solid #cdd4de; }
-header a { color: #172843; font-weight: 750; text-decoration: none; }
+header { padding: 1.25rem clamp(1.1rem, 6vw, 5rem); border-bottom: 1px solid var(--line); }
+header a { color: var(--ink); font-weight: 750; text-decoration: none; }
 main { box-sizing: border-box; max-width: 31rem; margin: clamp(2rem, 8vh, 5rem) auto; padding: 0 1.25rem; }
 h1 { font-family: Georgia, serif; font-size: clamp(2rem, 6vw, 3rem); line-height: 1.08; }
 form { display: grid; gap: .55rem; margin-block: 1.5rem; }
 label { font-weight: 650; }
 input, button { font: inherit; box-sizing: border-box; border-radius: .4rem; padding: .7rem .85rem; }
-input { border: 1px solid #6d7b91; background: white; margin-bottom: .4rem; min-width: 0; }
-button, input[type=submit] { background: #15385b; color: white; border: 0; font-weight: 650; cursor: pointer; }
-a { color: #164b79; }
-:focus-visible { outline: 3px solid #9c6006; outline-offset: 3px; }
+input { border: 1px solid var(--input-line); background: var(--paper); margin-bottom: .4rem; min-width: 0; }
+button, input[type=submit] { background: var(--action); color: var(--paper); border: 0; font-weight: 650; cursor: pointer; }
+a { color: var(--link); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 nav { display: flex; flex-wrap: wrap; gap: .6rem 1.15rem; }

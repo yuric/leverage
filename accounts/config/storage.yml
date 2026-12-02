@@ -1,0 +1,15 @@
+local:
+  service: Disk
+  root: <%= Rails.root.join("storage") %>
+
+test:
+  service: Disk
+  root: <%= Rails.root.join("tmp/storage") %>
+
+profile_images:
+  service: ProfileImages
+  region: <%= ENV.fetch("AWS_REGION", "us-east-1").inspect %>
+  bucket: <%= ENV["ACCOUNTS_PROFILE_IMAGES_BUCKET"].inspect %>
+
+unconfigured:
+  service: Unconfigured

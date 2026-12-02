@@ -47,10 +47,9 @@ these steps, a descriptor schema or a kind of harness updates this guide.
 
 Today every login runs on exactly one harness and every token provider
 runs on opencode (`harnesses/opencode.json`, the one harness that accepts
-`openai_chat`). The Claude API, OpenAI API, Gemini API and Grok API say
-`"runs_work": true`; OpenRouter says false until the owner decides how
-the provider rule treats an aggregator (FR-075). Switching a provider on
-is its own pull request (FR-071).
+`openai_chat`). Every token provider says `"runs_work": true`. OpenRouter,
+an aggregator, counts as its own provider (FR-075). Switching a provider
+on is its own pull request (FR-071).
 
 ## Where each fact lives
 

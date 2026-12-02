@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_000002) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_01_000009) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -18,6 +18,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_000002) do
     t.string "email_address", limit: 254, null: false
     t.datetime "available_at", null: false
     t.integer "attempts", default: 0, null: false
+    t.boolean "by_admin", default: false, null: false
     t.index ["available_at"], name: "index_account_deletion_notices_on_available_at"
   end
 
@@ -32,6 +33,41 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_000002) do
     t.check_constraint "purpose::text = ANY (ARRAY['verify'::character varying::text, 'recover'::character varying::text])", name: "valid_mail_purpose"
   end
 
+  create_table "active_storage_attachments", force: :cascade do |t|
+    t.string "name", null: false
+    t.string "record_type", null: false
+    t.uuid "record_id", null: false
+    t.bigint "blob_id", null: false
+    t.datetime "created_at", null: false
+    t.index ["blob_id"], name: "index_active_storage_attachments_on_blob_id"
+    t.index ["record_type", "record_id", "name", "blob_id"], name: "index_active_storage_attachments_uniqueness", unique: true
+  end
+
+  create_table "active_storage_blobs", force: :cascade do |t|
+    t.string "key", null: false
+    t.string "filename", null: false
+    t.string "content_type"
+    t.text "metadata"
+    t.string "service_name", null: false
+    t.bigint "byte_size", null: false
+    t.string "checksum"
+    t.datetime "created_at", null: false
+    t.index ["key"], name: "index_active_storage_blobs_on_key", unique: true
+  end
+
+  create_table "active_storage_variant_records", force: :cascade do |t|
+    t.bigint "blob_id", null: false
+    t.string "variation_digest", null: false
+    t.index ["blob_id", "variation_digest"], name: "index_active_storage_variant_records_uniqueness", unique: true
+  end
+
+  create_table "admin_changes", force: :cascade do |t|
+    t.uuid "actor_id", null: false
+    t.uuid "target_id"
+    t.string "field", null: false
+    t.datetime "created_at", null: false
+  end
+
   create_table "checkout_attempts", force: :cascade do |t|
     t.uuid "user_id", null: false
     t.boolean "livemode", null: false
@@ -44,14 +80,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_000002) do
     t.index ["stripe_session_id"], name: "index_checkout_attempts_on_stripe_session_id", unique: true
     t.index ["user_id", "livemode"], name: "index_checkout_attempts_one_open", unique: true, where: "((status)::text = 'open'::text)"
     t.index ["user_id"], name: "index_checkout_attempts_on_user_id"
-    t.check_constraint "plan::text = ANY (ARRAY['starter'::character varying, 'plus'::character varying, 'pro'::character varying]::text[])", name: "valid_checkout_plan"
-    t.check_constraint "status::text = ANY (ARRAY['open'::character varying, 'complete'::character varying, 'expired'::character varying]::text[])", name: "valid_checkout_status"
+    t.check_constraint "plan::text = ANY (ARRAY['starter'::character varying::text, 'plus'::character varying::text, 'pro'::character varying::text])", name: "valid_checkout_plan"
+    t.check_constraint "status::text = ANY (ARRAY['open'::character varying::text, 'complete'::character varying::text, 'expired'::character varying::text])", name: "valid_checkout_status"
+  end
+
+  create_table "email_change_notices", force: :cascade do |t|
+    t.string "email_address", limit: 254, null: false
+    t.datetime "available_at", null: false
+    t.integer "attempts", default: 0, null: false
+    t.index ["available_at"], name: "index_email_change_notices_on_available_at"
   end
 
   create_table "request_limits", id: :string, force: :cascade do |t|
     t.integer "attempts", null: false
     t.datetime "expires_at", null: false
     t.index ["expires_at"], name: "index_request_limits_on_expires_at"
+  end
+
+  create_table "settings", id: :string, force: :cascade do |t|
+    t.integer "value", null: false
+    t.check_constraint "value > 0", name: "positive_setting"
   end
 
   create_table "stripe_customers", force: :cascade do |t|
@@ -96,7 +144,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_000002) do
     t.datetime "updated_at", null: false
     t.index ["stripe_subscription_id"], name: "index_subscriptions_on_stripe_subscription_id", unique: true
     t.index ["user_id", "livemode"], name: "index_subscriptions_on_user_id_and_livemode", unique: true
-    t.check_constraint "plan IS NULL OR (plan::text = ANY (ARRAY['starter'::character varying, 'plus'::character varying, 'pro'::character varying]::text[]))", name: "valid_subscription_plan"
+    t.check_constraint "plan IS NULL OR (plan::text = ANY (ARRAY['starter'::character varying::text, 'plus'::character varying::text, 'pro'::character varying::text]))", name: "valid_subscription_plan"
   end
 
   create_table "user_sessions", force: :cascade do |t|
@@ -118,7 +166,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_000002) do
     t.datetime "disabled_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "role", default: "user", null: false
+    t.string "first_name"
+    t.string "last_name"
+    t.bigint "sign_in_count", default: 0, null: false
+    t.datetime "last_sign_in_at"
+    t.boolean "stripe_email_pending", default: false, null: false
+    t.bigint "email_revision", default: 0, null: false
+    t.index "lower((first_name)::text) text_pattern_ops", name: "index_users_on_first_name_prefix"
+    t.index "lower((last_name)::text) text_pattern_ops", name: "index_users_on_last_name_prefix"
     t.index ["email_address"], name: "index_users_on_email_address", unique: true
+    t.index ["email_address"], name: "index_users_on_email_prefix", opclass: :text_pattern_ops
+    t.check_constraint "role::text = ANY (ARRAY['user'::character varying, 'admin'::character varying]::text[])", name: "valid_account_role"
   end
 
   create_table "workspace_grants", force: :cascade do |t|
@@ -131,6 +190,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_000002) do
   end
 
   add_foreign_key "account_mail_requests", "users", on_delete: :cascade
+  add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
+  add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
   add_foreign_key "checkout_attempts", "users"
   add_foreign_key "stripe_customers", "users"
   add_foreign_key "subscriptions", "users"
