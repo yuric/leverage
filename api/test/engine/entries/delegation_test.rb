@@ -134,6 +134,72 @@ class DelegationTest < ActiveSupport::TestCase
     end
   end
 
+  test "a change of role or lower rank clears incompatible delegation" do
+    [
+      [ { "role" => "reviewer" }, 1 ],
+      [ { "strength_rank" => 1 }, 2 ]
+    ].each do |change, minimum|
+      delegate = own_seat(strength_rank: 2)
+      task = scenario.task
+      assert_completed owner_command("edit_contract", contract_body.merge("id" => task.id, "minimum_strength_rank" => minimum))
+      set_delegate(task, delegate)
+
+      written = events_written { assert_completed owner_command("change_seat", change.merge("id" => delegate.id)) }
+      changed, cleared = written.select { |event| %w[seat.changed task.delegation_cleared].include?(event.type) }
+      assert_equal [ task.id, changed.id, { "delegate_seat_id" => delegate.id, "reason" => "cannot_build" } ],
+        [ cleared.task_id, cleared.cause_id, cleared.payload ]
+      assert_nil task.reload.delegate_seat_id
+    end
+  end
+
+  test "a delegate giving back a Finishing task clears delegation but preserves the builder as history" do
+    assert_completed owner_command("cancel", { "id" => @task.id })
+    @task = scenario.task(state: "ready", actions: [ { kind: "send", description: "Send the made-up notice." } ])
+    set_delegate(@task, @builder)
+    assert_completed seat_command(@builder, "claim")
+    reviewer, review, = submit_for_review
+    assert_completed seat_command(reviewer, "pass_review", pass_body(review))
+    action = Action.find_by!(task_id: @task.id)
+    assert_completed owner_command("approve_action", { "id" => action.id })
+    assert_equal [ "finishing", @builder.id ], @task.reload.values_at(:state, :holder_seat_id)
+
+    assert_give_back_clears_delegate
+    assert_equal [ "finishing", @builder.id, nil ], @task.reload.values_at(:state, :builder_seat_id, :holder_seat_id)
+  end
+
+  test "giving back the provisional claim cancels the pending check and clears delegation" do
+    online_orchestrator
+    model_rule(hook: "task.before_claim")
+    set_delegate(@task, @builder)
+    key = new_key
+    assert_equal :pending, seat_command(@builder, "claim", key: key).outcome
+    assert_equal [ "ready", @builder.id, nil ], @task.reload.values_at(:state, :holder_seat_id, :lease_due_at)
+
+    assert_give_back_clears_delegate
+    assert_equal [ "ready", nil, nil ], @task.reload.values_at(:state, :holder_seat_id, :lease_due_at)
+    assert_refused "invalid_state", seat_command(@builder, "claim", key: key)
+  end
+
+  test "chat cannot replace a delegate during a pending or provisional claim" do
+    online_orchestrator
+    model_rule(hook: "task.before_claim")
+    set_delegate(@task, @builder)
+    assert_equal :pending, seat_command(@builder, "claim").outcome
+    pending = Leverage::PendingTransitions.of(@task.reload)
+    assert_equal [ "claim", @builder.id ], [ pending.command, @task.holder_seat_id ]
+    assert_empty events_written { assert_refused "invalid_state", chat_delegate(@other) }
+    assert_equal @builder.id, @task.reload.delegate_seat_id
+    assert_empty ChatMessage.where(workspace_id: scenario.workspace_id)
+  end
+
+  test "chat refuses a seat with no standing without posting the message or mention" do
+    reviewer = own_seat(role: "reviewer")
+    assert_empty events_written { assert_refused "not_eligible", chat_delegate(reviewer) }
+    assert_nil @task.reload.delegate_seat_id
+    assert_empty ChatMessage.where(workspace_id: scenario.workspace_id)
+    assert_empty Mention.where(workspace_id: scenario.workspace_id)
+  end
+
   test "raising a task's minimum through Complete or Edit contract clears the delegate" do
     %w[complete_contract edit_contract].each do |command|
       task = scenario.task
@@ -177,6 +243,23 @@ class DelegationTest < ActiveSupport::TestCase
   end
 
   private
+
+  def assert_give_back_clears_delegate
+    written = events_written do
+      assert_completed seat_command(@builder, "release", { "id" => @task.id, "reason" => "stopping" })
+    end
+    released = written.find { |event| event.type == "task.released" }
+    cleared = written.find { |event| event.type == "task.delegation_cleared" }
+    assert_equal [ released.id, { "delegate_seat_id" => @builder.id, "reason" => "gave_back" } ],
+      [ cleared.cause_id, cleared.payload ]
+    assert_nil @task.reload.delegate_seat_id
+  end
+
+  def chat_delegate(seat)
+    owner_command("post_chat_message", {
+      "text" => "Please take this task.", "task_id" => @task.id, "mentioned_seat_ids" => [ seat.id ], "delegate" => true
+    })
+  end
 
   def submit_for_review
     acknowledge(@builder, @task)

@@ -153,6 +153,32 @@ class SolutionJobsTest < ActiveSupport::TestCase
     assert_equal [ 1, nil ], item.reload.values_at(:revision, :recommended_choice)
   end
 
+  test "an option that loses standing no longer advertises its recommendation" do
+    builder = own_seat
+    task = scenario.finishing_task(builder: builder, actions: [ { state: "approved", description: "Sample action." } ])
+    action = Action.find_by!(task_id: task.id)
+    options = { action_ids: [ action.id ], approved_by_kind: "owner", approved_by_id: scenario.owner.id, builder_announced_start: false }
+    hold = scenario.hold(task, reason: "action_unconfirmed", facts: options)
+    item = InboxItem.find_by!(hold_id: hold.id)
+    job = Job.find_by!(target_id: item.id, kind: "propose_solutions")
+    declare("propose_solutions")
+    assert_completed claim_job(@seat)
+    assert_completed submit_result(@seat, job, { "recommended_choice" => "offer_again", "reason" => "The builder is available." })
+    shown = Leverage::InboxSolutions.new(scenario.workspace_id, [ item.reload ]).fields(item)
+    assert_equal "offer_again", shown.fetch(:recommended_choice)
+    assert shown.fetch(:solutions).find { |option| option.fetch(:choice) == "offer_again" }.fetch(:recommended)
+
+    assert_completed owner_command("change_seat", { "id" => builder.id, "enabled" => false })
+    refreshed = Leverage::InboxSolutions.new(scenario.workspace_id, [ item.reload ]).fields(item)
+    assert_operator refreshed.fetch(:revision), :>, shown.fetch(:revision)
+    assert_equal [ nil, nil, nil ], refreshed.values_at(:recommended_choice, :recommendation_reason, :suggested_value)
+    refute_includes refreshed.fetch(:solutions).pluck(:choice), "offer_again"
+    binding = { "item_id" => item.id, "revision" => shown.fetch(:revision), "choice" => "offer_again", "shown_values" => {} }
+    assert_empty events_written {
+      assert_refused("invalid_state", owner_command("offer_task_again", { "id" => task.id, "binding" => binding }))
+    }
+  end
+
   test "a check recommendation supplies its own reason and contract without another task's content" do
     rule = model_rule
     reason = "The test environment stopped before it could build."

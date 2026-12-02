@@ -74,6 +74,42 @@ class InboxSolutionBindingTest < ActiveSupport::TestCase
     assert_equal 15, @task.reload.budget_cap
   end
 
+  test "a recommended increase with no prefilled amount cannot clear or lower the current cap" do
+    @task.update!(budget_cap: 10, spent: 20)
+    @item.update!(recommended_choice: "raise_cap", recommendation_reason: "Allow more work.")
+    shown = Leverage::InboxSolutions.options(@item).find { |option| option.fetch(:choice) == "raise_cap" }
+    assert shown.fetch(:recommended)
+    assert_empty shown.fetch(:shown_values)
+    assert_empty events_written {
+      [ nil, 9, 10 ].each do |amount|
+        assert_refused("invalid_state", owner_command("change_task_cap",
+          { "id" => @task.id, "budget_cap" => amount, "binding" => binding("raise_cap") }))
+      end
+    }
+    assert_equal 10, @task.reload.budget_cap
+    assert_completed owner_command("change_task_cap",
+      { "id" => @task.id, "budget_cap" => 15, "binding" => binding("raise_cap") })
+    assert_equal 15, @task.reload.budget_cap
+  end
+
+  test "a pick cannot add a value absent from the shown option" do
+    task = scenario.finishing_task(actions: [ { state: "stopped", description: "First." } ])
+    action = Action.find_by!(task_id: task.id)
+    hold = scenario.hold(task, reason: "action_stopped", facts: { action_id: action.id, any_action_started: false, rule_check_id: nil })
+    item = InboxItem.find_by!(hold_id: hold.id)
+    criterion_id = Criterion.where(task_id: task.id, kind: "build").sole.id
+    ids = { "criterion_ids" => [ criterion_id ] }
+
+    shown = Leverage::InboxSolutions.options(item).find { |option| option.fetch(:choice) == "return_for_rework" }
+    assert_empty shown.fetch(:shown_values)
+    assert_empty events_written {
+      assert_refused("invalid_state", owner_command("return_for_rework",
+        { "id" => task.id, "binding" => binding("return_for_rework", item, shown: ids), **ids }))
+    }
+    assert_completed owner_command("return_for_rework",
+      { "id" => task.id, "binding" => binding("return_for_rework", item), **ids })
+  end
+
   test "a previously displayed cap recommendation cannot clear the limit or reuse a value overtaken by spend" do
     @task.update!(budget_cap: 10, spent: 20)
     [ nil, 15 ].each do |amount|
@@ -103,6 +139,10 @@ class InboxSolutionBindingTest < ActiveSupport::TestCase
     assert_equal({ screen: "agents" }, Leverage::InboxSolutions.navigation(workspace, navigation.id, 1, "open_agents"))
     assert_nil Leverage::InboxSolutions.navigation(workspace, navigation.id, 1, "open_task")
     assert_nil Leverage::InboxSolutions.navigation(workspace, navigation.id, 2, "open_agents")
+    assert_equal({ screen: "task", task_id: @task.id }, Leverage::InboxSolutions.navigation(workspace, @item.id, 1, "open_task"))
+    assert_nil Leverage::InboxSolutions.navigation(workspace, @item.id, 2, "open_task")
+    assert_completed owner_command("cancel", { "id" => @task.id })
+    assert_nil Leverage::InboxSolutions.navigation(workspace, @item.id, 1, "open_task")
   end
 
   test "a non-task Other note belongs only to its bound item and is stored outside the event" do

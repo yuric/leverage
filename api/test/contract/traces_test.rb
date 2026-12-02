@@ -1063,7 +1063,7 @@ class TracesTest < Minitest::Test
     end
   end
 
-  def test_trace_29_claims_the_delegate_and_clears_it_only_on_give_back
+  def test_trace_37_claims_the_delegate_and_clears_it_only_on_give_back
     events = all_events(Leverage::Contract.trace("37-delegated-claim"))
     delegated, claimed, released, cleared = events.select do |event|
       %w[task.delegated task.claimed task.released task.delegation_cleared].include?(event["type"])

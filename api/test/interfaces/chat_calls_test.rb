@@ -70,6 +70,18 @@ class ChatCallsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "setting a delegate from another workspace returns not found and changes nothing" do
+    task = @scenario.task(state: "ready")
+    foreign = Scenario.new.seat
+    assert_no_difference("Event.count") do
+      call("set_delegate", token: @scenario.owner_token, key: new_key, ids: { "id" => task.id },
+        body: { "delegate_seat_id" => foreign.id })
+      assert_response :not_found
+      assert_response_matches_contract
+    end
+    assert_nil task.reload.delegate_seat_id
+  end
+
   test "invalid chat cursors and missing or invalid attempt query parameters are malformed" do
     %w[get_chat get_owner_chat].zip([ @token, @scenario.owner_token ]).each do |op, token|
       call(op, token: token, query: { "before" => "wrong" })
