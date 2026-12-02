@@ -184,7 +184,8 @@
         "refusal": null,
         "events": [
           {"ref": "@event:10", "type": "task.submitted", "schema_version": 1, "at": "@t:310", "effective_at": "@t:310", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:t1_submit_310", "payload": {"work_reference_changed": true}},
-          {"ref": "@event:11", "type": "inbox.opened", "schema_version": 2, "at": "@t:310", "effective_at": "@t:310", "actor_kind": "app", "actor_id": null, "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:t1_no_reviewer", "cause_id": "@event:10", "command_id": "$key:t1_submit_310", "payload": {"kind": "no_reviewer_eligible"}}
+          {"ref": "@event:11", "type": "inbox.opened", "schema_version": 2, "at": "@t:310", "effective_at": "@t:310", "actor_kind": "app", "actor_id": null, "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:t1_no_reviewer", "cause_id": "@event:10", "command_id": "$key:t1_submit_310", "payload": {"kind": "no_reviewer_eligible"}},
+          {"ref": "@event:12", "type": "job.queued", "schema_version": 2, "at": "@t:310", "effective_at": "@t:310", "actor_kind": "app", "actor_id": null, "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "job", "subject_id": "$job:solution_t1_no_reviewer", "cause_id": "@event:11", "command_id": "$key:t1_submit_310", "payload": {"kind": "propose_solutions"}}
         ],
         "steps_opened": [
           {"task_id": "$task:1", "kind": "wait_review", "step_class": "waiting", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:10"}
@@ -206,8 +207,9 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:12", "type": "seat.connected", "schema_version": 1, "at": "@t:400", "effective_at": "@t:400", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": null, "round": null, "subject_kind": "seat", "subject_id": "$seat:codex_reviewer", "cause_id": null, "command_id": "$key:connect_codex_reviewer", "payload": {}},
-          {"ref": "@event:13", "type": "inbox.resolved", "schema_version": 2, "at": "@t:400", "effective_at": "@t:400", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:t1_no_reviewer", "cause_id": null, "command_id": "$key:connect_codex_reviewer", "payload": {"choice": "connect_seat"}}
+          {"ref": "@event:13", "type": "seat.connected", "schema_version": 1, "at": "@t:400", "effective_at": "@t:400", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": null, "round": null, "subject_kind": "seat", "subject_id": "$seat:codex_reviewer", "cause_id": null, "command_id": "$key:connect_codex_reviewer", "payload": {}},
+          {"ref": "@event:14", "type": "inbox.resolved", "schema_version": 2, "at": "@t:400", "effective_at": "@t:400", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:t1_no_reviewer", "cause_id": null, "command_id": "$key:connect_codex_reviewer", "payload": {"choice": "connect_seat"}},
+          {"ref": "@event:15", "type": "job.withdrawn", "schema_version": 1, "at": "@t:400", "effective_at": "@t:400", "actor_kind": "app", "actor_id": null, "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "job", "subject_id": "$job:solution_t1_no_reviewer", "cause_id": "@event:14", "command_id": "$key:connect_codex_reviewer", "payload": {}}
         ],
         "steps_opened": [],
         "steps_closed": []
@@ -225,13 +227,13 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:14", "type": "review.started", "schema_version": 1, "at": "@t:410", "effective_at": "@t:410", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:t1_review_claim_410", "payload": {"credential_id": "$credential:codex_r", "model": "gpt-6.2-astra"}}
+          {"ref": "@event:16", "type": "review.started", "schema_version": 1, "at": "@t:410", "effective_at": "@t:410", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:t1_review_claim_410", "payload": {"credential_id": "$credential:codex_r", "model": "gpt-6.2-astra"}}
         ],
         "steps_opened": [
-          {"task_id": "$task:1", "kind": "review", "step_class": "working", "round": 0, "subject_kind": "criterion", "subject_id": "$criterion:t1_review", "seat_id": "$seat:codex_reviewer", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:14"}
+          {"task_id": "$task:1", "kind": "review", "step_class": "working", "round": 0, "subject_kind": "criterion", "subject_id": "$criterion:t1_review", "seat_id": "$seat:codex_reviewer", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:16"}
         ],
         "steps_closed": [
-          {"task_id": "$task:1", "kind": "wait_review", "closing_event_id": "@event:14"}
+          {"task_id": "$task:1", "kind": "wait_review", "closing_event_id": "@event:16"}
         ]
       }
     },
@@ -247,7 +249,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:15", "type": "task.briefing_acknowledged", "schema_version": 1, "at": "@t:420", "effective_at": "@t:420", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:t1_review_ack_420", "payload": {}}
+          {"ref": "@event:17", "type": "task.briefing_acknowledged", "schema_version": 1, "at": "@t:420", "effective_at": "@t:420", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:t1_review_ack_420", "payload": {}}
         ],
         "steps_opened": [],
         "steps_closed": []
@@ -265,15 +267,15 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:16", "type": "review.failed", "schema_version": 1, "at": "@t:600", "effective_at": "@t:600", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:t1_verdict_600", "payload": {"failed_criterion_ids": ["$criterion:t1_build"], "failed_rule_check_id": null, "lease_seat_id": "$seat:builder", "wait_cause": null}},
-          {"ref": "@event:17", "type": "criterion.reopened", "schema_version": 1, "at": "@t:600", "effective_at": "@t:600", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "criterion", "subject_id": "$criterion:t1_build", "cause_id": null, "command_id": "$key:t1_verdict_600", "payload": {}},
-          {"ref": "@event:18", "type": "cost.reported", "schema_version": 1, "at": "@t:600", "effective_at": "@t:600", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:t1_verdict_600", "payload": {"tokens": 1200, "spend": 0.42}}
+          {"ref": "@event:18", "type": "review.failed", "schema_version": 1, "at": "@t:600", "effective_at": "@t:600", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:t1_verdict_600", "payload": {"failed_criterion_ids": ["$criterion:t1_build"], "failed_rule_check_id": null, "lease_seat_id": "$seat:builder", "wait_cause": null}},
+          {"ref": "@event:19", "type": "criterion.reopened", "schema_version": 1, "at": "@t:600", "effective_at": "@t:600", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "criterion", "subject_id": "$criterion:t1_build", "cause_id": null, "command_id": "$key:t1_verdict_600", "payload": {}},
+          {"ref": "@event:20", "type": "cost.reported", "schema_version": 1, "at": "@t:600", "effective_at": "@t:600", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:t1_verdict_600", "payload": {"tokens": 1200, "spend": 0.42}}
         ],
         "steps_opened": [
-          {"task_id": "$task:1", "kind": "wait_builder", "step_class": "waiting", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r0", "seat_id": "$seat:builder", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:16"}
+          {"task_id": "$task:1", "kind": "wait_builder", "step_class": "waiting", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r0", "seat_id": "$seat:builder", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:18"}
         ],
         "steps_closed": [
-          {"task_id": "$task:1", "kind": "review", "closing_event_id": "@event:16"}
+          {"task_id": "$task:1", "kind": "review", "closing_event_id": "@event:18"}
         ]
       }
     },
@@ -289,13 +291,13 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:19", "type": "task.briefing_acknowledged", "schema_version": 1, "at": "@t:700", "effective_at": "@t:700", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_ack_700", "payload": {}}
+          {"ref": "@event:21", "type": "task.briefing_acknowledged", "schema_version": 1, "at": "@t:700", "effective_at": "@t:700", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_ack_700", "payload": {}}
         ],
         "steps_opened": [
-          {"task_id": "$task:1", "kind": "rework", "step_class": "working", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r0", "seat_id": "$seat:builder", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:19"}
+          {"task_id": "$task:1", "kind": "rework", "step_class": "working", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r0", "seat_id": "$seat:builder", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:21"}
         ],
         "steps_closed": [
-          {"task_id": "$task:1", "kind": "wait_builder", "closing_event_id": "@event:19"}
+          {"task_id": "$task:1", "kind": "wait_builder", "closing_event_id": "@event:21"}
         ]
       }
     },
@@ -311,8 +313,8 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:20", "type": "criterion.passed", "schema_version": 1, "at": "@t:800", "effective_at": "@t:800", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "criterion", "subject_id": "$criterion:t1_build", "cause_id": null, "command_id": "$key:t1_pass_build_800", "payload": {}},
-          {"ref": "@event:21", "type": "evidence.attached", "schema_version": 1, "at": "@t:800", "effective_at": "@t:800", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "evidence", "subject_id": "$evidence:t1_build_800", "cause_id": null, "command_id": "$key:t1_pass_build_800", "payload": {"criterion_id": "$criterion:t1_build", "kind": "link"}}
+          {"ref": "@event:22", "type": "criterion.passed", "schema_version": 1, "at": "@t:800", "effective_at": "@t:800", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "criterion", "subject_id": "$criterion:t1_build", "cause_id": null, "command_id": "$key:t1_pass_build_800", "payload": {}},
+          {"ref": "@event:23", "type": "evidence.attached", "schema_version": 1, "at": "@t:800", "effective_at": "@t:800", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "evidence", "subject_id": "$evidence:t1_build_800", "cause_id": null, "command_id": "$key:t1_pass_build_800", "payload": {"criterion_id": "$criterion:t1_build", "kind": "link"}}
         ],
         "steps_opened": [],
         "steps_closed": []
@@ -330,13 +332,13 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:22", "type": "task.submitted", "schema_version": 1, "at": "@t:810", "effective_at": "@t:810", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r1", "cause_id": null, "command_id": "$key:t1_submit_810", "payload": {"work_reference_changed": false}}
+          {"ref": "@event:24", "type": "task.submitted", "schema_version": 1, "at": "@t:810", "effective_at": "@t:810", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r1", "cause_id": null, "command_id": "$key:t1_submit_810", "payload": {"work_reference_changed": false}}
         ],
         "steps_opened": [
-          {"task_id": "$task:1", "kind": "wait_review", "step_class": "waiting", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r1", "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:22"}
+          {"task_id": "$task:1", "kind": "wait_review", "step_class": "waiting", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r1", "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:24"}
         ],
         "steps_closed": [
-          {"task_id": "$task:1", "kind": "rework", "closing_event_id": "@event:22"}
+          {"task_id": "$task:1", "kind": "rework", "closing_event_id": "@event:24"}
         ]
       }
     },
@@ -352,13 +354,13 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:23", "type": "review.started", "schema_version": 1, "at": "@t:820", "effective_at": "@t:820", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r1", "cause_id": null, "command_id": "$key:t1_review_claim_820", "payload": {"credential_id": "$credential:codex_r", "model": "gpt-6.2-astra"}}
+          {"ref": "@event:25", "type": "review.started", "schema_version": 1, "at": "@t:820", "effective_at": "@t:820", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r1", "cause_id": null, "command_id": "$key:t1_review_claim_820", "payload": {"credential_id": "$credential:codex_r", "model": "gpt-6.2-astra"}}
         ],
         "steps_opened": [
-          {"task_id": "$task:1", "kind": "review", "step_class": "working", "round": 1, "subject_kind": "criterion", "subject_id": "$criterion:t1_review", "seat_id": "$seat:codex_reviewer", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:23"}
+          {"task_id": "$task:1", "kind": "review", "step_class": "working", "round": 1, "subject_kind": "criterion", "subject_id": "$criterion:t1_review", "seat_id": "$seat:codex_reviewer", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:25"}
         ],
         "steps_closed": [
-          {"task_id": "$task:1", "kind": "wait_review", "closing_event_id": "@event:23"}
+          {"task_id": "$task:1", "kind": "wait_review", "closing_event_id": "@event:25"}
         ]
       }
     },
@@ -374,7 +376,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:24", "type": "task.briefing_acknowledged", "schema_version": 1, "at": "@t:830", "effective_at": "@t:830", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r1", "cause_id": null, "command_id": "$key:t1_review_ack_830", "payload": {}}
+          {"ref": "@event:26", "type": "task.briefing_acknowledged", "schema_version": 1, "at": "@t:830", "effective_at": "@t:830", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r1", "cause_id": null, "command_id": "$key:t1_review_ack_830", "payload": {}}
         ],
         "steps_opened": [],
         "steps_closed": []
@@ -392,13 +394,13 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:25", "type": "review.passed", "schema_version": 1, "at": "@t:1000", "effective_at": "@t:1000", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r1", "cause_id": null, "command_id": "$key:t1_verdict_1000", "payload": {}},
-          {"ref": "@event:26", "type": "task.done", "schema_version": 1, "at": "@t:1000", "effective_at": "@t:1000", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_verdict_1000", "payload": {}},
-          {"ref": "@event:27", "type": "cost.reported", "schema_version": 1, "at": "@t:1000", "effective_at": "@t:1000", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r1", "cause_id": null, "command_id": "$key:t1_verdict_1000", "payload": {"tokens": 1200, "spend": 0.42}}
+          {"ref": "@event:27", "type": "review.passed", "schema_version": 1, "at": "@t:1000", "effective_at": "@t:1000", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r1", "cause_id": null, "command_id": "$key:t1_verdict_1000", "payload": {}},
+          {"ref": "@event:28", "type": "task.done", "schema_version": 1, "at": "@t:1000", "effective_at": "@t:1000", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_verdict_1000", "payload": {}},
+          {"ref": "@event:29", "type": "cost.reported", "schema_version": 1, "at": "@t:1000", "effective_at": "@t:1000", "actor_kind": "seat", "actor_id": "$seat:codex_reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "review", "subject_id": "$review:t1_r1", "cause_id": null, "command_id": "$key:t1_verdict_1000", "payload": {"tokens": 1200, "spend": 0.42}}
         ],
         "steps_opened": [],
         "steps_closed": [
-          {"task_id": "$task:1", "kind": "review", "closing_event_id": "@event:26"}
+          {"task_id": "$task:1", "kind": "review", "closing_event_id": "@event:28"}
         ]
       }
     }

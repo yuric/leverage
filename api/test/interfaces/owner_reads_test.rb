@@ -143,7 +143,7 @@ class OwnerReadsTest < CommittingTestCase
     assert_equal "open", item["state"]
     assert_equal [ "task", task.id, hold.id ], item.values_at("about_kind", "about_id", "hold_id")
     assert_equal({ "round" => 3 }, item["facts"])
-    assert_equal %w[allow_another_round edit_contract cancel], item["choices"]
+    assert_equal %w[allow_another_round edit_contract cancel other], item["choices"]
     assert_equal Event.where(type: "inbox.opened", subject_id: item["id"]).pick(:seq), item["opened_seq"]
     assert_nil item["resolved_at"]
     assert_equal false, body["tasks"].find { |candidate| candidate.dig("task", "id") == quiet.id }["blocked"]
@@ -578,7 +578,7 @@ class OwnerReadsTest < CommittingTestCase
     assert_equal "rounds_exceeded", body["holds"].sole["reason"]
     assert_nil body["holds"].sole["closed_at"]
     assert_equal [ "past_round_limit" ], body["inbox_items"].map { |item| item["kind"] }
-    assert_equal %w[hold.opened inbox.opened], body["events"].last(2).map { |event| event["type"] }
+    assert_equal %w[hold.opened inbox.opened job.queued], body["events"].last(3).map { |event| event["type"] }
 
     ActiveRecord::Base.transaction { Leverage::Holds.close(scenario.context, hold: hold, task: task, choice: "cancel") }
     body = assert_read("/v1/owner/tasks/#{task.id}")

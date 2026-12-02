@@ -813,7 +813,10 @@ class TracesTest < Minitest::Test
           when "app"
             assert_equal [ "app", nil, nil ], event.values_at("actor_kind", "actor_id", "command_id"), "#{where}: the server's own events carry no actor id and no key"
           when /\A\$helper:/
-            assert_equal [ "app", command["caller"], command["key"] ], event.values_at("actor_kind", "actor_id", "command_id"), "#{where}: a helper report's events (plan IF-37)"
+            cause = command["expect"]["events"].find { |row| row["ref"] == event["cause_id"] }
+            recommendation = %w[job.queued job.withdrawn].include?(event["type"]) && %w[inbox.opened inbox.revised inbox.resolved].include?(cause&.fetch("type"))
+            expected_id = recommendation ? nil : command["caller"]
+            assert_equal [ "app", expected_id, command["key"] ], event.values_at("actor_kind", "actor_id", "command_id"), "#{where}: a helper report's events (plan IF-37, FR-139)"
           else
             # Events that complete a pending transition carry its requester
             # as actor, whoever's command writes them (milestone 4 plan
@@ -1275,12 +1278,12 @@ class TracesTest < Minitest::Test
   def test_trace_12_holds_on_a_sign_out_until_a_login_is_verified_with_he_17s_recovery_time
     name = "12-signed-out-hold-verify-no-rules"
     held = events_of(name, "report_signed_out").first
-    assert_equal %w[credential.signed_out hold.opened inbox.opened], held.map { |event| event["type"] }
+    assert_equal %w[credential.signed_out hold.opened inbox.opened job.queued], held.map { |event| event["type"] }
     assert_equal [ "credential_signed_out", held.first["subject_id"] ], held[1]["payload"].values_at("reason", "credential_id"), "HE-12: the reported login"
     assert_empty events_of(name, "sign_in_again").flatten, "Sign in again writes no event"
     result = events_of(name, "report_request_result").first
-    assert_equal %w[credential.verified hold.closed credential.switched inbox.resolved], result.map { |event| event["type"] }
-    assert_equal "sign_in_again", result.last["payload"]["choice"], "HE-29"
+    assert_equal %w[credential.verified hold.closed credential.switched inbox.resolved job.withdrawn], result.map { |event| event["type"] }
+    assert_equal "sign_in_again", payloads(result, "inbox.resolved").fetch(0).fetch("choice"), "HE-29"
     assert_equal [ [ 600, 300 ] ], recovery_times(name), "milestone 3 plan HT-1, HE-17"
   end
 
@@ -1288,7 +1291,7 @@ class TracesTest < Minitest::Test
     name = "13-limit-next-signed-out-no-rules"
     trace = Leverage::Contract.trace(name)
     held = events_of(name, "report_limit").first
-    assert_equal %w[credential.limit_reached hold.opened inbox.opened], held.map { |event| event["type"] }
+    assert_equal %w[credential.limit_reached hold.opened inbox.opened job.queued], held.map { |event| event["type"] }
     signed_out = trace["setup"]["credentials"].find { |row| row["state"] == "signed_out" }
     assert_equal [ "credential_signed_out", signed_out["id"] ], held[1]["payload"].values_at("reason", "credential_id"), "HE-12: the next login"
     assert_equal "account_signed_out", held[2]["payload"]["kind"]
@@ -1313,10 +1316,10 @@ class TracesTest < Minitest::Test
     assert cleared, "a passed Verify closes it (HE-2)"
     assert_nil cleared["expect"]["events"].last["payload"]["choice"]
 
-    beside = commands.find { |command| types.call(command) == %w[credential.signed_out inbox.opened] }
+    beside = commands.find { |command| types.call(command) == %w[credential.signed_out inbox.opened job.queued] }
     assert beside, "HE-11: the item opens beside the credential_limit hold"
     assert_nil beside["expect"]["events"].first["payload"]["seat_id"]
-    assert commands.any? { |command| types.call(command) == %w[credential.verified inbox.resolved] }, "HE-11: resolved while the hold waits"
+    assert commands.any? { |command| types.call(command) == %w[credential.verified inbox.resolved job.withdrawn] }, "HE-11: resolved while the hold waits"
 
     expiry = commands.find { |command| command["command"] == "builder_lease_expiry" }
     assert_equal %w[task.lease_expired hold.closed], types.call(expiry)
@@ -1368,7 +1371,7 @@ class TracesTest < Minitest::Test
     edits = trace["commands"].select { |command| command["command"] == "edit_contract" }.map { |command| command["expect"]["events"].map { |event| event["type"] } }
     assert_includes edits, %w[task.contract_changed], "an edit in Backlog"
     assert_includes edits, %w[task.contract_changed task.returned], "an edit in Working"
-    assert_includes edits, %w[task.contract_changed task.returned hold.closed inbox.resolved], "an edit answers Past the round limit"
+    assert_includes edits, %w[task.contract_changed task.returned hold.closed inbox.resolved job.withdrawn], "an edit answers Past the round limit"
     events = all_events(trace)
     assert events.any? { |event| event["type"] == "inbox.resolved" && event["payload"]["choice"] == "edit_contract" }
     released = events.find { |event| event["type"] == "task.released" && event["payload"]["reason"] == "seat_disabled" }
@@ -1435,11 +1438,12 @@ class TracesTest < Minitest::Test
     versions = payloads(events, "check.queued").select { |payload| payload["hook"] == "task.before_submit" && payload["blocking"] }.map { |payload| payload["rule_version_id"] }.uniq
     assert_equal 2, versions.size, "L911: the checks before the save keep the first wording"
     held = commands.find { |command| command["expect"]["outcome"] == "pending" && types(command).include?("hold.opened") }
-    assert_equal [ "rerun_limit", false ], [ payloads(held["expect"]["events"], "hold.opened").first["reason"], types(held).include?("job.queued") ], "RD-45"
+    assert_equal [ "rerun_limit", [ "propose_solutions" ] ],
+      [ payloads(held["expect"]["events"], "hold.opened").first["reason"], payloads(held["expect"]["events"], "job.queued").map { |p| p["kind"] } ], "RD-45"
     hashes = payloads(events, "check.queued").select { |payload| payload["blocking"] }.map { |payload| payload["input_hash"] }
     assert_equal 4, hashes.uniq.size, "one hash in round 0 and three distinct ones in round 1 before the limit"
     release = commands.find { |command| command["command"] == "override_check" && command["expect"]["events"].any? { |event| event["command_id"] == held["key"] } }
-    assert_equal %w[check.overridden hold.closed inbox.resolved task.submitted], types(release), "RD-45: the override completes it in place"
+    assert_equal %w[check.overridden hold.closed inbox.resolved job.withdrawn task.submitted], types(release), "RD-45: the override completes it in place"
     warn = commands.find { |command| command["command"] == "submit" && payloads(command["expect"]["events"], "check.queued").any? { |payload| !payload["blocking"] } }
     assert_equal %w[check.queued job.queued task.submitted], types(warn), "RC-16: a warn check lets the submit through"
     assert payloads(events, "check.finished").any? { |payload| payload["result"] == "failed" && payload["rule_version_id"].end_with?("_3") }
@@ -1493,9 +1497,11 @@ class TracesTest < Minitest::Test
     assert_includes refused.map { |command| command["caller"] }, second["id"], "L912: a provider reached by handoff"
     item = events.find { |event| event["type"] == "inbox.opened" && event["payload"]["kind"] == "no_reviewer_eligible" }
     timer = commands.find { |command| command["command"] == "reviewer_eligibility" }
-    assert_equal [ item["subject_id"] ], timer["expect"]["events"].map { |event| event["subject_id"] }, "RD-51: resolved by the timer"
+    recommendation = events.find { |event| event["type"] == "job.queued" && event["cause_id"] == item["ref"] }
+    assert_equal [ [ "inbox.resolved", item["subject_id"] ], [ "job.withdrawn", recommendation.fetch("subject_id") ] ],
+      timer["expect"]["events"].map { |event| event.values_at("type", "subject_id") }, "RD-51: resolved by the timer"
     released = commands.find { |command| command["command"] == "report_limit" && command["body"]["review_id"] }
-    assert_equal %w[credential.limit_reached review.released inbox.opened], types(released), "L913"
+    assert_equal %w[credential.limit_reached review.released inbox.opened job.queued], types(released), "L913"
     assert commands.any? { |command| command["command"] == "check_run_timeout" && types(command) == %w[job.timed_out job.requeued check.queued] }
     assert commands.any? { |command| command["command"] == "rerun_check" }
     offline = commands.select { |command| command["command"] == "orchestrator_offline" }
@@ -1603,17 +1609,17 @@ class TracesTest < Minitest::Test
     mark = events_of(name, "mark_action_done")
     assert_equal %w[action.marked_done hold.closed inbox.resolved], mark.first.map { |event| event["type"] }
     assert_nil payloads(mark.first, "hold.closed").first["lease_seat_id"]
-    assert_equal %w[action.marked_done hold.closed task.done inbox.resolved], mark.last.map { |event| event["type"] }
+    assert_equal %w[action.marked_done hold.closed task.done inbox.resolved job.withdrawn], mark.last.map { |event| event["type"] }
     waivers = events_of(name, "waive_action")
     assert_equal [ nil, nil ], payloads(waivers.first(2).flatten, "action.waived").map { |payload| payload["lease_seat_id"] }
-    assert_equal %w[action.waived task.done hold.closed inbox.resolved], waivers.last.map { |event| event["type"] }
+    assert_equal %w[action.waived task.done hold.closed inbox.resolved job.withdrawn], waivers.last.map { |event| event["type"] }
     assert_empty waivers.fetch(2)
     stop = events_of(name, "stop_action").last
-    assert_equal %w[action.stopped hold.closed inbox.resolved hold.opened inbox.opened], stop.map { |event| event["type"] }
+    assert_equal %w[action.stopped hold.closed inbox.resolved job.withdrawn hold.opened inbox.opened job.queued], stop.map { |event| event["type"] }
     assert_equal [ "stop" ], payloads(stop, "inbox.resolved").map { |payload| payload["choice"] }
     rework = events_of(name, "return_for_rework").first
     assert_equal "$seat:builder", payloads(rework, "task.returned_for_rework").first["lease_seat_id"]
-    assert_equal [ %w[action.stopped hold.opened inbox.opened], %w[action.overturn_recorded], [] ].sort,
+    assert_equal [ %w[action.stopped hold.opened inbox.opened job.queued], %w[action.overturn_recorded], [] ].sort,
       events_of(name, "overturn_approval").map { |group| group.map { |event| event["type"] } }.sort
     assert_equal [ %w[inbox.opened], %w[inbox.resolved] ],
       events_of(name, "orchestrator_offline").map { |group| group.map { |event| event["type"] } }

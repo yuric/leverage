@@ -630,6 +630,25 @@
             "payload": {
               "kind": "account_signed_out"
             }
+          },
+          {
+            "ref": "@event:13",
+            "type": "job.queued",
+            "schema_version": 2,
+            "at": "@t:600",
+            "effective_at": "@t:600",
+            "actor_kind": "app",
+            "actor_id": null,
+            "project_id": null,
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "job",
+            "subject_id": "$job:solution_t1_signed_out",
+            "cause_id": "@event:12",
+            "command_id": "$key:helper_signed_out_600",
+            "payload": {
+              "kind": "propose_solutions"
+            }
           }
         ],
         "steps_opened": [
@@ -707,7 +726,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:13",
+            "ref": "@event:14",
             "type": "credential.verified",
             "schema_version": 1,
             "at": "@t:800",
@@ -724,7 +743,7 @@
             "payload": {}
           },
           {
-            "ref": "@event:14",
+            "ref": "@event:15",
             "type": "hold.closed",
             "schema_version": 1,
             "at": "@t:800",
@@ -736,7 +755,7 @@
             "round": 0,
             "subject_kind": "hold",
             "subject_id": "$hold:t1_signed_out",
-            "cause_id": "@event:13",
+            "cause_id": "@event:14",
             "command_id": "$key:helper_sign_in_result",
             "payload": {
               "reason": "credential_signed_out",
@@ -747,7 +766,7 @@
             }
           },
           {
-            "ref": "@event:15",
+            "ref": "@event:16",
             "type": "credential.switched",
             "schema_version": 1,
             "at": "@t:800",
@@ -759,7 +778,7 @@
             "round": 0,
             "subject_kind": "credential",
             "subject_id": "$credential:claude_b",
-            "cause_id": "@event:14",
+            "cause_id": "@event:15",
             "command_id": "$key:helper_sign_in_result",
             "payload": {
               "from_credential_id": "$credential:claude_a",
@@ -770,7 +789,7 @@
             }
           },
           {
-            "ref": "@event:16",
+            "ref": "@event:17",
             "type": "inbox.resolved",
             "schema_version": 2,
             "at": "@t:800",
@@ -787,6 +806,23 @@
             "payload": {
               "choice": "sign_in_again"
             }
+          },
+          {
+            "ref": "@event:18",
+            "type": "job.withdrawn",
+            "schema_version": 1,
+            "at": "@t:800",
+            "effective_at": "@t:800",
+            "actor_kind": "app",
+            "actor_id": null,
+            "project_id": null,
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "job",
+            "subject_id": "$job:solution_t1_signed_out",
+            "cause_id": "@event:17",
+            "command_id": "$key:helper_sign_in_result",
+            "payload": {}
           }
         ],
         "steps_opened": [
@@ -800,14 +836,14 @@
             "seat_id": "$seat:builder",
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:14"
+            "opening_event_id": "@event:15"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:1",
             "kind": "wait_owner",
-            "closing_event_id": "@event:14"
+            "closing_event_id": "@event:15"
           }
         ]
       }
@@ -833,7 +869,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:17",
+            "ref": "@event:19",
             "type": "criterion.passed",
             "schema_version": 1,
             "at": "@t:900",
@@ -850,7 +886,7 @@
             "payload": {}
           },
           {
-            "ref": "@event:18",
+            "ref": "@event:20",
             "type": "evidence.attached",
             "schema_version": 1,
             "at": "@t:900",
@@ -881,14 +917,14 @@
             "seat_id": "$seat:builder",
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:17"
+            "opening_event_id": "@event:19"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:1",
             "kind": "build",
-            "closing_event_id": "@event:17"
+            "closing_event_id": "@event:19"
           }
         ]
       }
@@ -911,7 +947,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:19",
+            "ref": "@event:21",
             "type": "task.submitted",
             "schema_version": 1,
             "at": "@t:910",
@@ -941,14 +977,14 @@
             "seat_id": null,
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:19"
+            "opening_event_id": "@event:21"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:1",
             "kind": "finish",
-            "closing_event_id": "@event:19"
+            "closing_event_id": "@event:21"
           }
         ]
       }
@@ -966,7 +1002,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:20",
+            "ref": "@event:22",
             "type": "review.started",
             "schema_version": 1,
             "at": "@t:920",
@@ -997,14 +1033,14 @@
             "seat_id": "$seat:reviewer",
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:20"
+            "opening_event_id": "@event:22"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:1",
             "kind": "wait_review",
-            "closing_event_id": "@event:20"
+            "closing_event_id": "@event:22"
           }
         ],
         "result_fields": {
@@ -1030,7 +1066,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:21",
+            "ref": "@event:23",
             "type": "task.briefing_acknowledged",
             "schema_version": 1,
             "at": "@t:930",
@@ -1072,7 +1108,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:22",
+            "ref": "@event:24",
             "type": "review.passed",
             "schema_version": 1,
             "at": "@t:1100",
@@ -1089,7 +1125,7 @@
             "payload": {}
           },
           {
-            "ref": "@event:23",
+            "ref": "@event:25",
             "type": "task.done",
             "schema_version": 1,
             "at": "@t:1100",
@@ -1106,7 +1142,7 @@
             "payload": {}
           },
           {
-            "ref": "@event:24",
+            "ref": "@event:26",
             "type": "cost.reported",
             "schema_version": 1,
             "at": "@t:1100",
@@ -1131,7 +1167,7 @@
           {
             "task_id": "$task:1",
             "kind": "review",
-            "closing_event_id": "@event:23"
+            "closing_event_id": "@event:25"
           }
         ]
       }

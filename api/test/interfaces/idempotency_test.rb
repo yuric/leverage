@@ -37,7 +37,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   TABLES = [
     Event, Command, Task, Criterion, Evidence, Review, TaskStep, Hold, BriefingAcknowledgement, Seat, Credential,
     HelperRequest, Helper, Session, User, Workspace, InboxItem, Rule, RuleVersion, RuleCheck, RuleCheckAttempt, Job,
-    PendingTransition, Action, Question, AccessRequest, AccessResponse, Comment, Project, BriefEntry, CredentialReading
+    PendingTransition, Action, Question, AccessRequest, AccessResponse, InboxNote, SeatCapability, Comment, Project, BriefEntry, CredentialReading
   ].freeze
 
   # One call: who sends it and with what. Each case below returns one.
@@ -110,6 +110,8 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     "ask_question" => :ask_question,
     "request_access" => :request_access,
     "save_access_response" => :save_access_response,
+    "add_inbox_note" => :add_inbox_note,
+    "declare_capabilities" => :declare_capabilities,
     "report_cost" => :report_cost,
     "start_action" => :start_action,
     "report_action_done" => :report_action_done,
@@ -879,6 +881,19 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   end
 
   def offer_task_again = owner_call(ids: { "id" => unconfirmed_task.id })
+
+  def declare_capabilities
+    Call.new(token: token(builder_seat), body: { "capabilities" => [ "mention" ] })
+  end
+
+  def add_inbox_note
+    item = InboxItem.create!(workspace_id: @scenario.workspace_id, about_kind: "seat", about_id: builder_seat.id,
+      kind: "agent_restart_failed", choices: %w[start open_agents other], facts: {}, opened_at: @scenario.database_now)
+    text = "The owner will check this agent."
+    owner_call(ids: { "id" => item.id }, body: { "text" => text, "binding" => {
+      "item_id" => item.id, "revision" => 1, "choice" => "other", "shown_values" => { "text" => text }
+    } })
+  end
 
   def save_access_response
     task = working_task

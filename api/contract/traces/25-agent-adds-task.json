@@ -622,6 +622,25 @@
             "payload": {
               "kind": "agent_task_incomplete"
             }
+          },
+          {
+            "ref": "@event:17",
+            "type": "job.queued",
+            "schema_version": 2,
+            "at": "@t:60",
+            "effective_at": "@t:60",
+            "actor_kind": "app",
+            "actor_id": null,
+            "project_id": null,
+            "task_id": "$task:2",
+            "round": 0,
+            "subject_kind": "job",
+            "subject_id": "$job:solution_t2_agent_task",
+            "cause_id": "@event:16",
+            "command_id": "$key:agent_add_2",
+            "payload": {
+              "kind": "propose_solutions"
+            }
           }
         ],
         "steps_opened": [
@@ -657,7 +676,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:17",
+            "ref": "@event:18",
             "type": "task.cancelled",
             "schema_version": 1,
             "at": "@t:120",
@@ -674,7 +693,7 @@
             "payload": {}
           },
           {
-            "ref": "@event:18",
+            "ref": "@event:19",
             "type": "hold.closed",
             "schema_version": 1,
             "at": "@t:120",
@@ -697,7 +716,7 @@
             }
           },
           {
-            "ref": "@event:19",
+            "ref": "@event:20",
             "type": "inbox.resolved",
             "schema_version": 2,
             "at": "@t:120",
@@ -714,6 +733,23 @@
             "payload": {
               "choice": "cancel"
             }
+          },
+          {
+            "ref": "@event:21",
+            "type": "job.withdrawn",
+            "schema_version": 1,
+            "at": "@t:120",
+            "effective_at": "@t:120",
+            "actor_kind": "app",
+            "actor_id": null,
+            "project_id": null,
+            "task_id": "$task:2",
+            "round": 0,
+            "subject_kind": "job",
+            "subject_id": "$job:solution_t2_agent_task",
+            "cause_id": "@event:20",
+            "command_id": "$key:t2_cancel",
+            "payload": {}
           }
         ],
         "steps_opened": [],
@@ -721,7 +757,7 @@
           {
             "task_id": "$task:2",
             "kind": "wait_contract",
-            "closing_event_id": "@event:17"
+            "closing_event_id": "@event:18"
           }
         ]
       }

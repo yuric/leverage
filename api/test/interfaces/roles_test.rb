@@ -40,7 +40,7 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
   # job the seat holds.
   JOB_CALLS = %w[claim_next_job submit_job_result].freeze
   JOB_ROLES = %w[orchestrator planner].freeze
-  ROLE_INDEPENDENT = %w[get_join get_next get_command create_task report_model].freeze
+  ROLE_INDEPENDENT = %w[get_join get_next get_command create_task report_model declare_capabilities].freeze
   READS = { "get_task_briefing" => :task, "get_review_briefing" => :review }.freeze
 
   # Ranked no lower than forbidden in L548's order.

@@ -269,7 +269,7 @@ class QuestionsApprovalsHttpTest < ActionDispatch::IntegrationTest
     finish_job(claim_job("question"), { "outcome" => "passed_on", "answer" => nil, "basis" => nil })
 
     item = inbox.sole
-    assert_equal [ "question_passed_on", task_id, [ "answer" ] ], item.values_at("kind", "about_id", "choices")
+    assert_equal [ "question_passed_on", task_id, %w[answer other] ], item.values_at("kind", "about_id", "choices")
     assert_equal question_id, item.dig("facts", "question_id")
     hold = task_page(task_id).fetch("holds").sole
     assert_equal [ "owner_question", nil ], hold.values_at("reason", "closed_at")
@@ -443,7 +443,8 @@ class QuestionsApprovalsHttpTest < ActionDispatch::IntegrationTest
       page.fetch("task").values_at("state", "builder_seat_id", "holder_seat_id", "lease_due_at")
     assert_equal [ "action_unconfirmed", nil ], page.fetch("holds").sole.values_at("reason", "closed_at")
     expired = page.fetch("events").select { |event| event.fetch("seq") > before }
-    assert_equal %w[task.lease_expired hold.opened inbox.opened], expired.pluck("type")
+    assert_equal %w[task.lease_expired hold.opened inbox.opened job.queued], expired.pluck("type")
+    assert_equal "propose_solutions", expired.last.dig("payload", "kind")
     assert_nil expired.first.fetch("command_id")
     item = inbox.sole
     assert_equal [ "unconfirmed_action", task_id ], item.values_at("kind", "about_id")
