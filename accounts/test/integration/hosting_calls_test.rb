@@ -16,12 +16,19 @@ class HostingCallsTest < ActionDispatch::IntegrationTest
     UserSession.issue(user, "native")
   end
 
+  # What the hosting service sends the session check: a hosting token the
+  # Mac bought with its native session (gate 3).
+  def hosting_token(session_token = native_token)
+    session_token = native_token(session_token) if session_token.is_a?(User)
+    HostingToken.mint(UserSession.find_by!(token_digest: Digest::SHA256.hexdigest(session_token))).token
+  end
+
   def error_code
     response.parsed_body.dig("error", "code")
   end
 
   test "every route refuses a call without a valid identity" do
-    post "/hosting/v1/sessions/check", params: JSON.generate({ session: native_token }), headers: { "Content-Type" => "application/json" }
+    post "/hosting/v1/sessions/check", params: JSON.generate({ session: hosting_token }), headers: { "Content-Type" => "application/json" }
     assert_response :unauthorized
     assert_equal "unauthenticated", error_code
     assert_equal "no-store", response.headers["Cache-Control"]
@@ -34,14 +41,15 @@ class HostingCallsTest < ActionDispatch::IntegrationTest
 
   test "STS unreachable answers unavailable" do
     @sts.failure = true
-    hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token })
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: hosting_token })
     assert_response :service_unavailable
     assert_equal "unavailable", error_code
   end
 
-  test "the session check names a live native session's account without extending it" do
-    token = native_token
-    session_row = UserSession.find_by!(token_digest: Digest::SHA256.hexdigest(token))
+  test "the session check names a live hosting token's account without extending its session" do
+    session_token = native_token
+    token = hosting_token(session_token)
+    session_row = UserSession.find_by!(token_digest: Digest::SHA256.hexdigest(session_token))
     expires_at = session_row.expires_at
     hosting_call("POST", "/hosting/v1/sessions/check", { session: token })
     assert_response :ok
@@ -51,29 +59,41 @@ class HostingCallsTest < ActionDispatch::IntegrationTest
     assert_equal "no-store", response.headers["Cache-Control"]
   end
 
-  test "the session check refuses tokens that are not live native sessions" do
+  # Gate 3: only a hosting token passes; the native session's own token,
+  # the hosting service never sees, is refused like any other.
+  test "the session check refuses anything but a live hosting token" do
+    session_token = native_token
     browser = UserSession.issue(@owner, "browser")
-    ["x" * 43, browser, 42].each do |token|
-      hosting_call("POST", "/hosting/v1/sessions/check", { session: token })
+    token = hosting_token(session_token)
+    payload, mac = token.delete_prefix("lht1.").split(".")
+    claims = JSON.parse(Base64.urlsafe_decode64(payload))
+    other_audience = Base64.urlsafe_encode64(JSON.generate(claims.merge("aud" => "leverage-accounts")), padding: false)
+    ["x" * 43, browser, 42, session_token, "lht1.#{other_audience}.#{mac}", "#{token}x", token.sub(/.\z/) { |c| c == "A" ? "B" : "A" }]
+      .each do |candidate|
+        hosting_call("POST", "/hosting/v1/sessions/check", { session: candidate })
+        assert_response :not_found
+        assert_equal "session_invalid", error_code
+      end
+    travel HostingToken::LIFETIME + 1.second do
+      hosting_call("POST", "/hosting/v1/sessions/check", { session: token }, time: Time.current)
       assert_response :not_found
-      assert_equal "session_invalid", error_code
     end
-    expired = native_token
-    travel UserSession::LIFETIME + 1.minute do
-      hosting_call("POST", "/hosting/v1/sessions/check", { session: expired }, time: Time.current)
-      assert_response :not_found
-    end
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: token })
+    assert_response :ok
+    UserSession.find_by!(token_digest: Digest::SHA256.hexdigest(session_token)).destroy!
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: token })
+    assert_response :not_found, "signing out ends the session's hosting tokens at once"
   end
 
   test "the session check reports an unverified account" do
     unverified = User.create!(email_address: "new@example.test", password: PASSWORD)
-    hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token(unverified) })
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: hosting_token(unverified) })
     assert_response :ok
     assert_equal false, response.parsed_body["verified"]
   end
 
   test "request bodies are strict JSON objects of the documented fields" do
-    hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token, extra: true })
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: hosting_token, extra: true })
     assert_response :bad_request
     assert_equal "invalid_request", error_code
     hosting_call("POST", "/hosting/v1/sessions/check", {})
@@ -90,7 +110,7 @@ class HostingCallsTest < ActionDispatch::IntegrationTest
   end
 
   test "the session check answers only the hosting role" do
-    hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token }, role: "leverage-hosting-router")
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: hosting_token }, role: "leverage-hosting-router")
     assert_response :unauthorized
   end
 
@@ -125,29 +145,29 @@ class HostingCallsTest < ActionDispatch::IntegrationTest
   test "refused identities are limited per address before STS is asked" do
     @sts.status = 403
     HostingCallsController::MAX_REFUSALS.times do
-      hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token })
+      hosting_call("POST", "/hosting/v1/sessions/check", { session: hosting_token })
       assert_response :unauthorized
     end
     asked = @sts.calls.size
     @sts.status = 200
-    hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token })
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: hosting_token })
     assert_response :too_many_requests
     assert_equal "rate_limited", error_code
     assert_equal RequestLimit::WINDOW.to_i.to_s, response.headers["Retry-After"]
     assert_equal asked, @sts.calls.size
 
     # Another address is not held back, and the window ends the limit.
-    hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token }, headers: { "REMOTE_ADDR" => "192.0.2.7" })
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: hosting_token }, headers: { "REMOTE_ADDR" => "192.0.2.7" })
     assert_response :ok
     travel RequestLimit::WINDOW + 1.second do
-      hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token })
+      hosting_call("POST", "/hosting/v1/sessions/check", { session: hosting_token })
       assert_response :ok
     end
   end
 
   test "accepted calls are not limited" do
     (HostingCallsController::MAX_REFUSALS + 5).times do
-      hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token })
+      hosting_call("POST", "/hosting/v1/sessions/check", { session: hosting_token })
       assert_response :ok
     end
   end

@@ -20,8 +20,10 @@ final class PipedHostedSession: HostedSessionSource, @unchecked Sendable {
 }
 
 extension HostedApps {
-    /// The control API the build names (`HostedEndpoints`), with the hosted
-    /// session `session` gives; nil when no control host is configured.
+    /// The control API the build names (`HostedEndpoints`); nil when no
+    /// control host is configured. The client sends the hosted session
+    /// `session` gives only to the account service, to mint a short-lived
+    /// hosting token; the hosting service sees that token alone (FR-188).
     static func hosting(settings: HelperSettings, session: any HostedSessionSource) -> (any HostingAPI)? {
         guard let url = HostedEndpoints.hostingURL(environment: settings.environment) else { return nil }
         return HostingClient(baseURL: url, session: { session.current() })

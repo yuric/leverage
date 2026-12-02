@@ -28,7 +28,10 @@ Rails.application.routes.draw do
   # Hosted apps (FR-182, FR-183; docs/hosted-apps/hosting-api.md).
   get "/hosting/gate", to: "hosting_gates#show", as: :hosting_gate
   post "/hosting/gate", to: "hosting_gates#create"
-  post "/hosting/v1/sessions/check", to: "hosting_calls#check_session"
+  # The Mac's native session buys a hosting token; the session check accepts
+  # only such a token (HostingToken).
+  post "/hosting_tokens", to: "hosting_tokens#create"
+  post "/hosting/v1/sessions/check", to: "hosting_session_checks#check_session"
   get "/hosting/v1/accounts/:account_id/live-apps-limit", to: "hosting_calls#live_apps_limit", constraints: { account_id: /[^\/]+/ }
   post "/hosting/v1/gate-codes/redeem", to: "hosting_calls#redeem_gate_code"
   namespace :admin do
