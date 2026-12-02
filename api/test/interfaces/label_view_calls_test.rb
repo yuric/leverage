@@ -161,14 +161,37 @@ class LabelViewCallsTest < CommittingTestCase
     ids = Array.new(201) { SecureRandom.uuid }
     body = { "name" => "é" * 200, "position" => 0, "filters" => { "project_ids" => ids.first(200) },
       "layout" => "list", "grouping" => "none", "sorting" => "priority" }
-    owner("save_view", body: body)
+    keys = %w[project_ids agent_ids delegate_seat_ids label_ids]
+    keys.each do |key|
+      owner("save_view", body: body.merge("filters" => { key => ids.first(200) }))
+    end
+    states = %w[ideas backlog ready working in_review finishing done cancelled]
+    priorities = %w[low normal high]
+    trimmed = owner("save_view", body: body.merge("name" => "  Trimmed  ",
+      "filters" => { "states" => states, "priorities" => priorities })).dig("result", "view_id")
+    assert_equal "Trimmed", owner("get_view_tasks", id: trimmed).dig("view", "view", "name")
 
     assert_no_difference [ "SavedView.count", "Event.count", "Command.count" ] do
       owner("save_view", body: body.merge("name" => "é" * 201), status: :unprocessable_entity, check_request: false)
-      %w[project_ids agent_ids delegate_seat_ids label_ids].each do |key|
-        owner("save_view", body: body.merge("filters" => { key => ids }), status: :unprocessable_entity, check_request: false)
+      owner("save_view", body: body.merge("name" => "  "), status: :unprocessable_entity, check_request: false)
+      keys.each do |key|
+        [ ids, [ ids.first, ids.first ] ].each do |over_limit|
+          owner("save_view", body: body.merge("filters" => { key => over_limit }),
+            status: :unprocessable_entity, check_request: false)
+        end
+      end
+      { "states" => states, "priorities" => priorities }.each do |key, values|
+        owner("save_view", body: body.merge("filters" => { key => values + [ values.first ] }),
+          status: :unprocessable_entity, check_request: false)
       end
     end
+
+    older = SavedView.create!(workspace_id: scenario.workspace_id, name: "é" * 201, filters: { "project_ids" => ids },
+      position: 9, layout: "list", grouping: "none", sorting: "priority")
+    page = owner("get_view_tasks", id: older.id)
+    assert_equal [ older.name, older.filters ], page.dig("view", "view").values_at("name", "filters")
+    exported = owner("get_workspace_export").fetch("views").find { |entry| entry.fetch("id") == older.id }
+    assert_equal [ older.name, older.filters ], exported.values_at("name", "filters")
   end
 
   test "view ordering keeps the requested save positions and reads are owner-only" do

@@ -11,6 +11,22 @@ struct SavedViewsFlowTests {
         .init(id: UUID(), name: name, position: position, filters: filters, layout: .list, grouping: .label, sorting: .spend)
     }
 
+    @Test func editingLegacyViewFiltersRequiresTheApprovedWriteBounds() throws {
+        let ids = (0..<201).map { _ in UUID() }
+        let old = view(String(repeating: "é", count: 201), filters: ViewFilters(projectIDs: ids))
+        var draft = ViewEditorDraft(view: old)
+        #expect(draft.request?.name == nil)
+        draft.name = " " + String(repeating: "é", count: 200) + " "
+        #expect(draft.request?.name == nil)
+        draft.filters.projectIDs.removeLast()
+        let request = try #require(draft.request)
+        #expect(request.name == String(repeating: "é", count: 200))
+        #expect(request.filters.projectIDs.count == 200)
+        #expect(request.id == old.id)
+        draft.name = old.name
+        #expect(draft.request?.name == nil)
+    }
+
     @Test func openingUsesTheServerTasksAndTheSameDistinctCountWithoutWriting() async throws {
         let owner = FakeOwnerAPI()
         let view = view("Blocked", filters: ViewFilters(hasOpenBlockedTag: true))
