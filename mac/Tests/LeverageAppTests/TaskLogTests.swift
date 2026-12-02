@@ -812,6 +812,11 @@ extension TaskLogTests {
         }
         #expect(sentence(event(.inboxResolved, actorKind: .owner, payload: ["choice": .string("try_again")]))
             == "You tried it again.")
+        #expect(sentence(event(.appShareSet, actorKind: .owner, payload: ["shared": .bool(true)]))
+            == "You turned Share on, so anyone with the link can open the app.")
+        #expect(sentence(event(.appShareSet, actorKind: .owner, payload: ["shared": .bool(false)]))
+            == "You turned Share off, so only you can open the app.")
+        #expect(sentence(event(.appRemoved, actorKind: .owner)) == "You removed the app, its database and its images.")
     }
 
     @Test("Deploy a live app and its states have names on the task page, the board and Decided for you")

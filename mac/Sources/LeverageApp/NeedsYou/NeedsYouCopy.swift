@@ -31,7 +31,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
     case publish, pay, send, delete, deploy, publishing, paying, sending, deleting, deploying
     // Hosted apps: the three items and the approval of Deploy a live app (FR-173 to FR-180).
     case snapshotFailedHeading, buildUnavailableHeading, deployFailedHeading
-    case hostedCannotGoOn, snapshotFailedBody, buildUnavailableBody, deployFailedBody
+    case hostedCannotGoOn, snapshotFailedBody, buildUnavailableBody, buildUnavailableNoHelperBody, deployFailedBody
     case tryAgain, waiveDeploy, approveDeploy, deployApprovalBody
     case stoppedHeading, stoppedBody, ruleStoppedAction, ownerStoppedAction, agentStoppedAction
     case startedWarning, waive, returnForRework, criteriaToReopen
@@ -155,6 +155,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
         case .snapshotFailedBody:
             "Try again, or waive Deploy a live app and the review goes on with the work folder."
         case .buildUnavailableBody: "It is built as soon as Docker is open."
+        case .buildUnavailableNoHelperBody: "It is built as soon as Leverage is open."
         case .deployFailedBody:
             "Try again puts the same approved build online. Waive takes down only what this deploy made."
         case .tryAgain: "Try again"

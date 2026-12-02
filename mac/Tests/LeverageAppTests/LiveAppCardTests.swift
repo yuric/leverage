@@ -58,6 +58,37 @@ struct LiveAppCardTests {
         }
     }
 
+    private func withEvents(_ page: TaskPage, _ more: [EventRecord]) -> TaskPage {
+        Fixtures.page(
+            page.actions.first, state: page.task.state, holds: page.holds, items: page.inboxItems,
+            events: Array(page.events.dropFirst()) + more, started: page.anyActionStarted)
+    }
+
+    @Test("after Remove app the card shows no app left, even with no hosted read, and offers nothing")
+    func removedByEvent() {
+        let removed = withEvents(Fixtures.done, [Fixtures.event(.appRemoved, seq: 12, at: 300, actorKind: .owner)])
+        #expect(card(removed)?.state == .noAppLeft(.removed))
+        #expect(card(removed)?.buttons == [])
+        // A hosted read that still says live does not bring Share or Remove app back.
+        #expect(card(removed, app: Fixtures.app())?.state == .noAppLeft(.removed))
+        #expect(card(removed, app: Fixtures.app())?.buttons == [])
+    }
+
+    @Test("with no hosted read the latest Share set gives the Share state; a hosted read wins when there is one")
+    func shareByEvent() {
+        func shareSet(_ shared: Bool, seq: Int) -> EventRecord {
+            Fixtures.event(.appShareSet, seq: seq, at: Double(seq), actorKind: .owner, payload: ["shared": .bool(shared)])
+        }
+        let on = withEvents(Fixtures.done, [shareSet(false, seq: 12), shareSet(true, seq: 13)])
+        #expect(card(on)?.state == .live(LiveAppDetails(address: nil, shared: true, databaseFull: false)))
+        #expect(card(on)?.buttons == [.shareOff, .removeApp])
+        #expect(card(on)?.headline == "Online. Anyone with the link can open it.")
+        let off = withEvents(Fixtures.done, [shareSet(true, seq: 12), shareSet(false, seq: 13)])
+        #expect(card(off)?.buttons == [.shareOn, .removeApp])
+        #expect(card(on, app: Fixtures.app(shared: false))?.state == .live(LiveAppDetails(
+            address: URL(string: Fixtures.address), shared: false, databaseFull: false)))
+    }
+
     @Test("a hold the server's timer opened with no cause still shows its state")
     func causeMissing() {
         let page = Fixtures.page(Fixtures.action(.started), holds: [Fixtures.hold(.deployFailed)], started: true)

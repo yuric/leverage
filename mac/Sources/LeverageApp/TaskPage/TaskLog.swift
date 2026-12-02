@@ -457,6 +457,10 @@ enum TaskLog {
             return TaskPageCopy.logActionReportedDone.filled(agent)
         case .actionBuildRequested: return TaskPageCopy.logBuildRequested.text
         case .actionImageRecorded: return TaskPageCopy.logImageRecorded.text
+        // Set app share and Remove app (FR-187): the owner's choice; the helper carries it out.
+        case .appShareSet:
+            return (event.payload["shared"]?.boolValue == true ? TaskPageCopy.logShareOn : .logShareOff).text
+        case .appRemoved: return TaskPageCopy.logAppRemoved.text
         case .taskSnapshotRecorded: return TaskPageCopy.logSnapshotRecorded.text
         case .actionMarkedDone: return TaskPageCopy.logActionMarkedDone.text
         case .actionWaived: return TaskPageCopy.logActionWaived.text

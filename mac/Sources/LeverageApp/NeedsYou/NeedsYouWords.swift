@@ -561,8 +561,10 @@ enum NeedsYouWords {
             reason = LiveAppWords.snapshotFailure(cause.flatMap(SnapshotFailureCause.init(rawValue:)))
             then = .snapshotFailedBody
         case .buildUnavailable:
-            reason = LiveAppWords.buildUnavailable(cause.flatMap(BuildUnavailableCause.init(rawValue:)))
-            then = .buildUnavailableBody
+            let unavailable = cause.flatMap(BuildUnavailableCause.init(rawValue:))
+            reason = LiveAppWords.buildUnavailable(unavailable)
+            // The server's timer: the Mac app was closed or its helper stopped (FR-175).
+            then = unavailable == .noHelperRunning ? .buildUnavailableNoHelperBody : .buildUnavailableBody
         default:
             let failure = cause.flatMap(DeployFailureCause.init(rawValue:))
             reason = LiveAppWords.failure(step: LiveAppCard.step(for: failure), cause: failure)

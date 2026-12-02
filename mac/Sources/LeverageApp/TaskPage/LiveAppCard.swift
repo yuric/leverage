@@ -136,9 +136,17 @@ struct LiveAppCard: Equatable, Sendable {
             let reason: LiveAppStopReason = stop?.actorKind == .owner ? .byOwner : .unknown
             let built = last(.actionImageRecorded) != nil
             return .failedBeforeStart(step: built ? .upload : .build, reason: reason)
-        case .done:
-            return liveOrGone(app, otherwise: .live(LiveAppDetails(address: nil, shared: nil, databaseFull: false)))
-        case .waived, .revoked:
+        case .done, .waived, .revoked:
+            // Remove app was chosen: Set app share and Remove app are refused
+            // from then on, whatever a hosted read still says (FR-187).
+            if last(.appRemoved) != nil { return .noAppLeft(.removed) }
+            if action.state == .done {
+                // Without a hosted read, the owner's last Share choice says
+                // whether the app is shared.
+                let shared = last(.appShareSet)?.payload["shared"]?.boolValue
+                return liveOrGone(
+                    app, otherwise: .live(LiveAppDetails(address: nil, shared: shared, databaseFull: false)))
+            }
             // Waiving a later deploy leaves an earlier version live (FR-180).
             return liveOrGone(app, otherwise: .noAppLeft(.waived))
         }

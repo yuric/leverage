@@ -64,6 +64,14 @@ struct HostedAppsNeedsYouTests {
         #expect(row.buttons.map(\.label) == ["Try again", "Waive"])
     }
 
+    @Test("the server's timer names no helper running: what to open, and that Leverage stopped")
+    func noHelperRunning() async throws {
+        let build = NeedsYouWords.body(for: item(.buildUnavailable, cause: "no_helper_running"), names: NeedsYouNames())
+        #expect(build == "A task can't go on yet. Open Leverage on this Mac to build this app. It is built as soon as Leverage is open.")
+        let deploy = NeedsYouWords.body(for: item(.deployFailed, cause: "no_helper_running"), names: NeedsYouNames())
+        #expect(deploy == "A task can't go on yet. Couldn't upload it to Leverage: Leverage stopped on this Mac before it finished. Try again puts the same approved build online. Waive takes down only what this deploy made.")
+    }
+
     @Test("each cause of the three items reads as a plain sentence with no code in it")
     func everyCause() async {
         let causes: [(NeedsYouItem, [String])] = [
