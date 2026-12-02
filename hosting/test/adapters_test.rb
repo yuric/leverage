@@ -3,6 +3,7 @@ require_relative "../lib/hosting/aws/dynamo"
 require_relative "../lib/hosting/aws/functions"
 require_relative "../lib/hosting/aws/registry"
 require_relative "../lib/hosting/aws/sts_identity"
+require_relative "../lib/hosting/aws/services"
 
 # The thin adapters, against the SDK's stubbed clients: no request leaves
 # the process.
@@ -53,6 +54,44 @@ class AdaptersTest < Minitest::Test
     code = client.api_requests.find { |r| r[:operation_name] == :update_function_code }[:params]
     assert_equal "repo@sha256:#{"a" * 64}", code[:image_uri]
     refute client.api_requests.any? { |r| %i[create_function_url_config add_permission].include?(r[:operation_name]) }
+  end
+
+  def test_a_missing_static_object_is_nil_whether_s3_says_not_found_or_forbidden
+    %w[NotFound Forbidden].each do |code|
+      s3 = Aws::S3::Client.new(stub_responses: true, region: "us-east-1")
+      s3.stub_responses(:head_object, code)
+      assert_nil Hosting::AwsAdapters::Sites.new(client: s3, bucket: "b").size("k"), code
+    end
+    s3 = Aws::S3::Client.new(stub_responses: true, region: "us-east-1")
+    s3.stub_responses(:head_object, { content_length: 7 })
+    assert_equal 7, Hosting::AwsAdapters::Sites.new(client: s3, bucket: "b").size("k")
+  end
+
+  # Only a fresh datapoint says anything about the cluster; otherwise the
+  # guard does nothing (HA-12).
+  def test_the_database_state_is_awake_asleep_or_unknown
+    now = Time.utc(2026, 12, 1, 10, 0, 0)
+    state = lambda do |points|
+      cw = Aws::CloudWatch::Client.new(stub_responses: true, region: "us-east-1")
+      cw.stub_responses(:get_metric_statistics, { datapoints: points })
+      Hosting::AwsAdapters::Metrics.new(client: cw, cluster_id: "c", clock: -> { now }).database_state
+    end
+    assert_equal :unknown, state.call([])
+    assert_equal :unknown, state.call([{ timestamp: now - 600, maximum: 2.0 }])
+    assert_equal :awake, state.call([{ timestamp: now - 60, maximum: 0.5 }])
+    assert_equal :asleep, state.call([{ timestamp: now - 60, maximum: 0.0 }])
+    assert_equal :awake, state.call([{ timestamp: now - 300, maximum: 0.0 }, { timestamp: now - 60, maximum: 1.0 }])
+    assert_equal :asleep, state.call([{ timestamp: now - 300, maximum: 1.0 }, { timestamp: now - 60, maximum: 0.0 }])
+    assert_equal :unknown, state.call([{ timestamp: now - 60, maximum: nil }])
+  end
+
+  def test_repositories_are_created_with_immutable_tags
+    ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
+    registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
+                                                  push_role_arn: "arn", ecr_for_credentials: nil)
+    registry.ensure_repository("aaaaaaaaaaaa")
+    create = ecr.api_requests.find { |r| r[:operation_name] == :create_repository }
+    assert_equal "IMMUTABLE", create[:params][:image_tag_mutability]
   end
 
   def test_push_credentials_are_a_session_scoped_to_one_repository

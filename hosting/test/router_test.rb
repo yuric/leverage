@@ -215,7 +215,42 @@ class RouterTest < Minitest::Test
     assert_equal 405, @w.visit("POST", host, "/").status
   end
 
+  # Dot segments are never served, and never reach the store (HA-13).
+  def test_static_paths_with_a_dot_segment_are_not_found_without_asking_the_store
+    host = static_site_host("index.html" => "x")
+    asked = []
+    sites = @w.sites
+    sites.define_singleton_method(:size) { |key| asked << key; nil }
+    %w[/.git/config /.env /a/.DS_Store /.well-known/x /%2eenv /a/%2e%2e/b].each do |path|
+      assert_equal 404, @w.visit("GET", host, path).status, path
+    end
+    assert_empty asked
+  end
+
+  # Only %XX is decoded: a plus stays a plus; a bad escape or UTF-8 is 404.
+  def test_static_paths_decode_percent_escapes_only
+    host = static_site_host("a+b.html" => "plus", "a b.html" => "space", "café.html" => "accent")
+    assert_equal "accent", @w.visit("GET", host, "/caf%C3%A9.html").body
+    assert_equal "accent", @w.visit("GET", host, "/café.html").body
+    assert_equal "plus", @w.visit("GET", host, "/a+b.html").body
+    assert_equal "plus", @w.visit("GET", host, "/a%2Bb.html").body
+    assert_equal "space", @w.visit("GET", host, "/a%20b.html").body
+    assert_equal 404, @w.visit("GET", host, "/a%zz.html").status
+    assert_equal 404, @w.visit("GET", host, "/a%2.html").status
+    assert_equal 404, @w.visit("GET", host, "/%ff.html").status
+  end
+
   private
+
+  def static_site_host(files)
+    @w = World.new
+    _, grant = @w.grant(manifest: { "stack" => "static_site" })
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: files)
+    _, deploy = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+    Hosting::Deployer.new(@w.deps).run(deploy["deploy_id"])
+    @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share", { "action_id" => World::ACTION, "shared" => true })
+    "#{grant["app"]["name"]}.apps.example"
+  end
 
   def sign_in(role, account_id: World::ACCOUNT)
     @w.accounts.codes["code-#{role}"] = { "account_id" => account_id, "host" => @host, "role" => role }

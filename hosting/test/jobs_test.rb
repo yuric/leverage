@@ -27,10 +27,13 @@ class JobsTest < Minitest::Test
   end
 
   def test_the_database_guard_runs_only_while_the_cluster_is_awake
-    @w.metrics.database_capacity = 0.0
+    @w.metrics.database_state = :asleep
     assert_equal 0, @jobs.database_guard
     assert_empty @w.database.statements
-    @w.metrics.database_capacity = 0.5
+    @w.metrics.database_state = :unknown
+    assert_equal 0, @jobs.database_guard, "an unreadable cluster is never taken for an awake one"
+    assert_empty @w.database.statements
+    @w.metrics.database_state = :awake
     @jobs.database_guard
     assert_match(/pg_terminate_backend.*usename LIKE 'app\\_%'.*interval '60 seconds'/, @w.database.statements.sole)
   end
@@ -44,7 +47,7 @@ class JobsTest < Minitest::Test
     ]
     @w.logs.rows["count_distinct"] = [{ "app" => app_id, "visitors" => "3", "last_visit" => "2026-12-01 09:30:00.000" }]
 
-    @w.metrics.database_capacity = 0.0
+    @w.metrics.database_state = :unknown
     @w.database.statements.clear
     @jobs.figures
     app = @w.store.app(app_id)
@@ -53,7 +56,7 @@ class JobsTest < Minitest::Test
     assert_equal 150_000_000, app["image_size_bytes"]
     assert_empty @w.database.statements, "a paused cluster is never woken for a size"
 
-    @w.metrics.database_capacity = 1.0
+    @w.metrics.database_state = :awake
     @w.database.sizes["app_#{app_id}"] = 1024**3 + 1
     @jobs.figures
     assert @w.store.app(app_id)["database_full"]

@@ -141,10 +141,11 @@ module Hosting
 
     def static(request, entry)
       return Http::Response.new(status: 405, headers: { "allow" => "GET, HEAD" }, body: "") unless %w[GET HEAD].include?(request.method)
-      path = URI.decode_www_form_component(request.path.to_s)
+      path = percent_decode(request.path.to_s)
       path += "index.html" if path.end_with?("/")
       parts = path.delete_prefix("/").split("/", -1)
-      return page(404, "Not found", "There is nothing at this address.") if parts.any? { |part| part.empty? || part == "." || part == ".." }
+      # Dot segments (.git, .env, .DS_Store, .., .) are never served.
+      return page(404, "Not found", "There is nothing at this address.") if parts.any? { |part| part.empty? || part.start_with?(".") }
       key = entry["target"] + parts.join("/")
       size = @deps.sites.size(key) or return page(404, "Not found", "There is nothing at this address.")
       if size > MAX_STATIC_BODY
@@ -155,6 +156,15 @@ module Hosting
                          body: request.method == "HEAD" ? "" : object[:body])
     rescue ArgumentError
       page(404, "Not found", "There is nothing at this address.")
+    end
+
+    # Only %XX is decoded (a plus stays a plus). A bad escape or bytes that
+    # are not UTF-8 raise ArgumentError, which static answers as 404.
+    def percent_decode(path)
+      raise ArgumentError, "bad escape" if path.match?(/%(?!\h\h)/)
+      decoded = path.b.gsub(/%(\h\h)/) { Regexp.last_match(1).hex.chr }.force_encoding(Encoding::UTF_8)
+      raise ArgumentError, "bad encoding" unless decoded.valid_encoding?
+      decoded
     end
 
     def page_visit?(request)

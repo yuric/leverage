@@ -221,7 +221,7 @@ module Hosting
       prefix = "sites/#{app_id}/#{@deploy["deploy_id"]}/"
       count = 0
       @deps.registry.site_files(app_id, digest) do |path, bytes|
-        next if path.split("/").any? { |part| part.empty? || part == "." || part == ".." }
+        next if path.split("/").any? { |part| part.empty? || part.start_with?(".") }
         @deps.sites.put(prefix + path, bytes, CONTENT_TYPES.fetch(File.extname(path).delete_prefix(".").downcase, "application/octet-stream"))
         count += 1
       end

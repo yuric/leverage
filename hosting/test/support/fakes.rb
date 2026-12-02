@@ -299,6 +299,6 @@ module Fakes
   end
 
   class Metrics
-    attr_accessor :database_capacity
+    attr_accessor :database_state
   end
 end

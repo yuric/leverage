@@ -33,6 +33,17 @@ class AdminApiTest < Minitest::Test
     end
   end
 
+  # A malformed ID is a 400 whatever it holds, a slash or nothing included.
+  def test_a_malformed_account_id_is_always_invalid_request
+    ["", "a/b", "%2F", "x/y/z"].each do |bad|
+      [["GET", "apps", nil], ["PUT", "state", { "state" => "disabled", "version" => 1 }], ["POST", "teardown", {}]].each do |method, tail, body|
+        role = method == "GET" ? nil : World::WORKER_ROLE
+        args = role ? { role: role } : {}
+        assert_equal ["invalid_request", 400], refusal(@w.admin_call(method, "/admin/v1/accounts/#{bad}/#{tail}", body, **args)), "#{method} #{bad}"
+      end
+    end
+  end
+
   def test_listing_reading_and_finding_apps
     deploy = @w.deploy!
     app = deploy["app"]

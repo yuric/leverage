@@ -96,8 +96,7 @@ module Hosting
     end
 
     def awake?
-      capacity = @deps.metrics.database_capacity
-      !capacity.nil? && capacity.positive?
+      @deps.metrics.database_state == :awake
     end
   end
 end

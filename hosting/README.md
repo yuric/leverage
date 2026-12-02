@@ -42,3 +42,7 @@ of this folder with its gems installed for that platform
 arm64 Linux build of the runtime's Ruby). Building and uploading the zip
 is part of the operator's provisioning in
 [infra/hosted-apps](../infra/hosted-apps/README.md); no step here calls AWS.
+
+The test image (`Dockerfile`) runs Ruby 3.4, the version of the Lambda
+`ruby3.4` runtime, pinned by digest; the tests run in it only, never on the
+host's Ruby.

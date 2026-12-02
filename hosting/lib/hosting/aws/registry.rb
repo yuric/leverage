@@ -42,7 +42,7 @@ module Hosting
 
       def ensure_repository(app_id)
         @client.create_repository(repository_name: self.class.repository_name(app_id),
-                                  image_tag_mutability: "MUTABLE", image_scanning_configuration: { scan_on_push: false },
+                                  image_tag_mutability: "IMMUTABLE", image_scanning_configuration: { scan_on_push: false },
                                   encryption_configuration: { encryption_type: "AES256" })
       rescue ::Aws::ECR::Errors::RepositoryAlreadyExistsException
         nil

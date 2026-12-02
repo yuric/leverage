@@ -52,7 +52,8 @@ module Hosting
 
       def size(key)
         @client.head_object(bucket: @bucket, key: key).content_length
-      rescue ::Aws::S3::Errors::NotFound, ::Aws::S3::Errors::NoSuchKey
+      # Without ListBucket, S3 answers 403 for a key that is not there.
+      rescue ::Aws::S3::Errors::NotFound, ::Aws::S3::Errors::NoSuchKey, ::Aws::S3::Errors::Forbidden
         nil
       end
 
@@ -101,15 +102,19 @@ module Hosting
       end
     end
 
-    # CloudWatch: whether the shared cluster is awake.
+    # CloudWatch: whether the shared cluster is awake, asleep, or not known.
     class Metrics
+      FRESH_SECONDS = 180
       def initialize(client:, cluster_id:, clock: -> { Time.now })
         @client = client
         @cluster_id = cluster_id
         @clock = clock
       end
 
-      def database_capacity
+      # :awake or :asleep from a datapoint under 3 minutes old; :unknown when
+      # there is none or the newest is older, which callers treat as "leave
+      # the cluster alone".
+      def database_state
         now = @clock.call
         result = @client.get_metric_statistics(
           namespace: "AWS/RDS", metric_name: "ServerlessDatabaseCapacity",
@@ -117,7 +122,8 @@ module Hosting
           start_time: now - 300, end_time: now, period: 60, statistics: ["Maximum"]
         )
         latest = result.datapoints.max_by(&:timestamp)
-        latest&.maximum
+        return :unknown unless latest&.maximum && now - latest.timestamp <= FRESH_SECONDS
+        latest.maximum.positive? ? :awake : :asleep
       end
     end
 

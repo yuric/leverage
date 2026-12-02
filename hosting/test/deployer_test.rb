@@ -194,6 +194,16 @@ class DeployerTest < Minitest::Test
     assert_equal %w[live static] + [prefix], @w.store.name(grant["app"]["name"]).values_at("state", "kind", "target")
   end
 
+  # A dot file or folder in the image is never uploaded (HA-13).
+  def test_a_static_site_skips_dot_files_and_folders
+    _, grant = @w.grant(manifest: { "stack" => "static_site" })
+    app_id = grant["app"]["app_id"]
+    @w.registry.push(app_id, World::DIGEST, files: { "index.html" => "x", ".env" => "s", ".git/HEAD" => "r", "a/.DS_Store" => "d" })
+    _, deploy = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+    Hosting::Deployer.new(@w.deps).run(deploy["deploy_id"])
+    assert_equal ["sites/#{app_id}/#{deploy["deploy_id"]}/index.html"], @w.sites.objects.keys
+  end
+
   def test_a_static_image_without_site_files_is_invalid
     _, grant = @w.grant(manifest: { "stack" => "static_site" })
     @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: {})

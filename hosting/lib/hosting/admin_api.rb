@@ -39,7 +39,7 @@ module Hosting
     def route(request, role)
       method, path = request.method, request.path
       case path
-      when %r{\A/admin/v1/accounts/([^/]+)/apps\z}
+      when %r{\A/admin/v1/accounts/(.*)/apps\z}
         allow!(role, WEB, method, "GET")
         list_apps(Check.account_id(Regexp.last_match(1)))
       when %r{\A/admin/v1/apps/([^/]+)\z}
@@ -56,10 +56,10 @@ module Hosting
         allow!(role, WEB, method, "POST")
         Http.body!(request, [])
         take_down(Regexp.last_match(1))
-      when %r{\A/admin/v1/accounts/([^/]+)/state\z}
+      when %r{\A/admin/v1/accounts/(.*)/state\z}
         allow!(role, WORKER, method, "PUT")
         set_state(Check.account_id(Regexp.last_match(1)), Http.body!(request, %w[state version]))
-      when %r{\A/admin/v1/accounts/([^/]+)/teardown\z}
+      when %r{\A/admin/v1/accounts/(.*)/teardown\z}
         allow!(role, WORKER, method, "POST")
         Http.body!(request, [])
         teardown(Check.account_id(Regexp.last_match(1)))
