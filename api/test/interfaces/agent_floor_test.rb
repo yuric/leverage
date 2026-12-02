@@ -155,11 +155,11 @@ class AgentFloorTest < CommittingTestCase
     project = scenario.project
     task = scenario.task(state: "working", builder: agent, project: project)
     older = scenario.task(state: "done")
-    scenario.append("cost.reported", task: older, payload: { tokens: 1, spend: 9 })
+    scenario.append("cost.reported", task: older, payload: { tokens: 1, spend: 9, run_ceiling_reached: false })
     midnight = scenario.database_now
     item = project_item(project, at: midnight)
-    scenario.append("cost.reported", task: task, payload: { tokens: 2, spend: 2.25 })
-    scenario.append("cost.reported", payload: { tokens: 3, spend: 1.75 })
+    scenario.append("cost.reported", task: task, payload: { tokens: 2, spend: 2.25, run_ceiling_reached: false })
+    scenario.append("cost.reported", payload: { tokens: 3, spend: 1.75, run_ceiling_reached: false })
     scenario.task(state: "done")
     data = floor(since: midnight)
     card = data["cards"].find { |c| c.dig("seat", "id") == agent.id }
@@ -183,11 +183,32 @@ class AgentFloorTest < CommittingTestCase
     scenario.job(kind: "contract_draft", task: scenario.task(project: project), seat: planner, state: "claimed")
 
     cards = floor.fetch("cards").index_by { |card| card.dig("seat", "id") }
-    assert_equal [ "waiting_on_you", earlier.id, 1 ], cards.fetch(builder.id).values_at("state", "oldest_item", "more_items")
-      .then { |state, oldest, more| [ state, oldest.fetch("id"), more ] }
+    builder_card = cards.fetch(builder.id)
+    assert_equal [ "waiting_on_you", earlier.id, 1 ],
+      [ builder_card.fetch("state"), builder_card.dig("oldest_item", "id"), builder_card.fetch("more_items") ]
     assert_equal [ "doing_a_job", nil, 0, nil ], cards.fetch(orchestrator.id).values_at("state", "oldest_item", "more_items", "wait_reason")
     assert_equal "propose_solutions", cards.fetch(orchestrator.id).dig("work", "job_kind")
     assert_equal [ "doing_a_job", nil, 0 ], cards.fetch(planner.id).values_at("state", "oldest_item", "more_items")
+  end
+
+  test "a reviewer does not count the item it is recommending a solution for" do
+    seat = connected(role: "orchestrator")
+    project = scenario.project
+    task = scenario.task(state: "in_review", project: project)
+    assert command(seat, "declare_capabilities", "capabilities" => [ "propose_solutions" ]).completed?
+    item = InboxItem.create!(workspace_id: scenario.workspace_id, kind: "task_budget_reached",
+      about_kind: "task", about_id: task.id, opened_at: scenario.database_now, choices: %w[raise_cap cancel], facts: {})
+    scenario.append("inbox.opened", task: task, subject: item, payload: { kind: item.kind })
+    claimed = command(seat, "claim_job")
+    assert claimed.completed?
+    assert_equal item.id, Job.find(claimed.result.fetch("job_id")).target_id
+    assert command(scenario.owner, "change_seat", "id" => seat.id, "role" => "reviewer").completed?
+    assert command(seat, "claim_review").completed?
+
+    unrelated = project_item(project)
+    card = floor.fetch("cards").find { |row| row.dig("seat", "id") == seat.id }
+    assert_equal [ "waiting_on_you", "review", task.id ], work_on(card)
+    assert_equal [ unrelated.id, 0 ], [ card.dig("oldest_item", "id"), card.fetch("more_items") ]
   end
 
   def claim_rows
@@ -395,7 +416,7 @@ class AgentFloorTest < CommittingTestCase
     assert_equal "withdrawn", job.reload.state
   end
 
-  test "after a Planner becomes a Builder a provisional claim precedes its held draft and both tasks count for waiting" do
+  test "after a Planner becomes a Builder a provisional claim precedes its held draft without counting their project items" do
     planner = connected(role: "planner")
     connected(role: "orchestrator")
     draft_project = scenario.project
@@ -412,22 +433,17 @@ class AgentFloorTest < CommittingTestCase
 
     card = -> { floor["cards"].find { |row| row.dig("seat", "id") == planner.id } }
     assert_equal [ "starting_a_task", "provisional", reserved.id ], work_on(card.call)
-    older = project_item(build_project)
-    middle_seat = connected
-    middle_task = scenario.task(state: "working", builder: middle_seat)
-    scenario.hold(middle_task, reason: "owner_hold", item: false)
-    newer = project_item(draft_project)
-    waiting = floor["cards"].select { |row| row["state"] == "waiting_on_you" }
-    assert_equal [ planner.id, middle_seat.id ], waiting.map { |row| row.dig("seat", "id") }
-    assert_equal [ "waiting_on_you", "provisional", reserved.id ], work_on(waiting.first)
-    assert_equal older.id, waiting.first.dig("oldest_item", "id")
-
-    older.update!(state: "resolved", resolved_at: scenario.database_now, resolved_by_kind: "owner", resolved_by_id: scenario.owner.id)
-    scenario.append("inbox.resolved", subject: older, project_id: build_project.id, payload: { choice: "resume_project" })
-    waiting = floor["cards"].select { |row| row["state"] == "waiting_on_you" }
-    assert_equal [ middle_seat.id, planner.id ], waiting.map { |row| row.dig("seat", "id") }
-    assert_equal [ "waiting_on_you", "job", draft.id ], work_on(waiting.last)
-    assert_equal newer.id, waiting.last.dig("oldest_item", "id")
+    project_item(build_project)
+    waiting_seat = connected
+    waiting_task = scenario.task(state: "working", builder: waiting_seat)
+    scenario.hold(waiting_task, reason: "owner_hold", item: false)
+    project_item(draft_project)
+    cards = floor.fetch("cards")
+    waiting = cards.select { |row| row.fetch("state") == "waiting_on_you" }
+    assert_equal [ waiting_seat.id ], waiting.map { |row| row.dig("seat", "id") }
+    reserved_card = cards.find { |row| row.dig("seat", "id") == planner.id }
+    assert_equal [ "starting_a_task", "provisional", reserved.id ], work_on(reserved_card)
+    assert_equal [ nil, 0 ], reserved_card.values_at("oldest_item", "more_items")
   end
 
   def work_on(card) = [ card["state"], card.dig("work", "kind"), card.dig("work", "task", "id") ]
