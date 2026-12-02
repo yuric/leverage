@@ -100,7 +100,7 @@ module Leverage
       criterion.passed task.submitted review.started review.released review.lease_expired review.failed review.passed
       task.released task.lease_expired task.done task.cancelled hold.opened hold.closed task.reassigned
       task.returned_for_rework action.approved action.stopped action.waived action.marked_done action.reported_done
-      action.lease_granted check.queued check.finished job.claimed job.timed_out job.withdrawn
+      action.lease_granted check.queued check.finished job.claimed job.timed_out job.withdrawn action.build_requested
     ].freeze
 
     # Which seat a working step names (L278): the builder's steps name the
@@ -123,8 +123,11 @@ module Leverage
     ACTION_STATES = {
       "action.requested" => "requested", "action.approved" => "approved", "action.started" => "started",
       "action.stopped" => "stopped", "action.waived" => "waived", "action.reported_done" => "done",
-      "action.marked_done" => "done", "action.withdrawn" => "contracted", "action.revoked" => "revoked"
+      "action.marked_done" => "done", "action.withdrawn" => "contracted", "action.revoked" => "revoked",
+      "action.build_requested" => "awaiting_build"
     }.freeze
+    # Deploy a live app's step (steps.json, FR-174, FR-177).
+    DEPLOY = "deploy".freeze
 
     module_function
 
@@ -188,7 +191,7 @@ module Leverage
         failed(event, payload, [ round, event.round + 1 ].max)
       when "task.returned_for_rework"
         owner_rework(event, payload, [ round, event.round + 1 ].max)
-      when "action.approved", "action.waived", "action.marked_done", "action.reported_done"
+      when "action.approved", "action.waived", "action.marked_done", "action.reported_done", "action.build_requested"
         next_action_step(work, event, round)
       when "hold.closed", "action.lease_granted"
         action_lease(work, payload, round)
@@ -326,9 +329,16 @@ module Leverage
     # Use the event sequence rather than the current action rows. Requests
     # arrive in contract order. A request can have several consecutive
     # checks, and stays on the same step between those checks.
+    #
+    # Deploy a live app (an action that had action.build_requested) is
+    # never the builder's: its deploy step opens while it is being built
+    # (awaiting_build), even when other actions wait for a decision, and
+    # while it is approved or started and no builder carries out another
+    # approved action (FR-174, FR-177, FR-179).
     def next_action_step(work, event, round)
       states = {}
       queued = Set.new
+      deploys = Set.new
       task_events(event).where(type: ACTION_STATES.keys + [ "check.queued" ]).order(:seq)
         .pluck(:type, :subject_id, :payload).each do |type, id, payload|
           if type == "check.queued"
@@ -338,15 +348,22 @@ module Leverage
               states.delete(id)
               queued.delete(id)
             end
+            deploys.add(id) if type == "action.build_requested"
             states[id] = ACTION_STATES.fetch(type)
           end
         end
 
       waiting = states.find { |id, state| state == "requested" && queued.include?(id) }
       return step(CHECK, subject: [ "action", waiting.first ], round: round) if waiting
-      return work if states.value?("requested") || states.value?("stopped")
 
-      approved = states.find { |_id, state| %w[approved started].include?(state) }
+      building = states.find { |id, state| deploys.include?(id) && state == "awaiting_build" }
+      if states.value?("requested") || states.value?("stopped")
+        return building ? step(DEPLOY, subject: [ "action", building.first ], round: round) : work
+      end
+
+      approved = states.find { |id, state| %w[approved started].include?(state) && !deploys.include?(id) }
+      deploying = building || states.find { |id, state| %w[approved started].include?(state) && deploys.include?(id) }
+      return step(DEPLOY, subject: [ "action", deploying.first ], round: round) if !approved && deploying
       return work unless approved
 
       lease_seat = event.payload["lease_seat_id"]

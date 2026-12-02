@@ -920,7 +920,7 @@ module Leverage
         when "task.submitted" then "in_review"
         when "task.done" then "done"
         when "task.cancelled" then "cancelled"
-        when "action.requested" then current == "in_review" ? "finishing" : current
+        when "action.requested", "action.build_requested" then current == "in_review" ? "finishing" : current
         when "review.failed", "task.returned_for_rework" then payload[LEASE_FIELD] ? "working" : "ready"
         when "task.released", "task.lease_expired" then current == "working" ? "ready" : current
         else current

@@ -9,6 +9,11 @@ module V1
       def waive = control("waive_action")
       def mark_done = control("mark_action_done")
       def overturn = control("overturn_approval")
+      # Hosted apps (FR-175, FR-180, FR-187).
+      def retry_build = control("retry_build")
+      def retry_deploy = control("retry_deploy")
+      def share = control("set_app_share")
+      def remove_app = control("remove_app")
 
       private
 

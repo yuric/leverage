@@ -58,6 +58,8 @@ module Leverage
         def refusals(_ctx)
           causes = [ state_refusal(nil) ]
           causes << Refusal.new(code: "invalid_state") unless UNFINISHED.include?(@request.state) || removed_request?
+          # The hosted calls answer these kinds (the re-review, N15).
+          causes << Refusal.new(code: "invalid_state") if HostedApps::WORK_KINDS.include?(@request.kind)
           causes.compact
         end
 

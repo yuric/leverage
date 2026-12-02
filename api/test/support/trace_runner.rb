@@ -99,6 +99,14 @@ require "time"
 #   error stop in the engine as in the trace. Then the deadline moves to
 #   the database's now so the sweep can reach it.
 #
+# Hosted apps (trace 29; decisions.md, The golden trace): $project:imaginarium
+# is the workspace's Imaginarium project and $workspace:1 the workspace. A
+# setup helper with last_reported_at keeps reporting: before each command
+# its last report is the database's now. The runner installs a test key
+# pair as the hosting service's key HOSTING_KEY_ID and signs each receipt
+# a request sends, after its symbols and times are resolved, as the hosting
+# service would.
+#
 # Steps are compared as they are just after the command that opens them:
 # the criterion back-fill (PRD rule 5) later gives an open build row its
 # criterion, which the trace cannot show (step_closed has no subject; the
@@ -135,6 +143,11 @@ class TraceRunner
   # The hold reasons that pause a lease clock (the registry's lease_clock).
   PAUSING = Leverage::Contract.registry.fetch("hold_reasons")
     .select { |reason| reason.fetch("lease_clock") == "pauses" }.map { |reason| reason.fetch("reason") }.freeze
+
+  IMAGINARIUM_PROJECT = "$project:imaginarium".freeze
+  WORKSPACE = "$workspace:1".freeze
+  HOSTING_KEY_ID = "hosting-test-key".freeze
+  HOSTING_KEY = OpenSSL::PKey::EC.generate("prime256v1")
 
   attr_reader :name, :trace, :scenario, :failures, :setup_seq
 
@@ -177,8 +190,10 @@ class TraceRunner
   # Runs the first limit commands (all by default) and returns self; the
   # disagreements are in failures.
   def run(limit = trace.fetch("commands").size)
-    seed
-    run_commands(trace.fetch("commands").first(limit))
+    Leverage::DeployReceipts.with_keys(HOSTING_KEY_ID => HOSTING_KEY.public_to_pem) do
+      seed
+      run_commands(trace.fetch("commands").first(limit))
+    end
     self
   rescue Unbound => error
     @failures << error.message
@@ -222,13 +237,25 @@ class TraceRunner
       Array(setup[table]).each { |row| bind_symbol(row.fetch("id"), @binder.id(row.fetch("id")), "setup") }
     end
     @scenario = Scenario.new
-    scenario.seed(@binder.bind(setup))
+    bound = @binder.bind(setup)
+    imaginarium = imaginarium_row(bound)
+    scenario.seed(bound.merge("projects" => Array(bound["projects"]) - [ imaginarium ]))
+    scenario.project(**imaginarium.transform_keys(&:to_sym), imaginarium: true) if imaginarium
+    bind_symbol(WORKSPACE, workspace_id, "setup")
+    @reporting_helpers = Array(setup["helpers"]).select { |row| row["last_reported_at"] }.map { |row| @binder.id(row.fetch("id")) }
     added_but_signed_out(setup)
     limited_in_setup(setup)
     Array(setup["seats"]).each do |row|
       @polls[row.fetch("id")] = [ seconds(row["last_polled_at"]) ] if row["last_polled_at"]
     end
     @setup_seq = scenario.workspace.reload.last_seq
+  end
+
+  # The setup's $project:imaginarium, bound: the workspace's Imaginarium
+  # project, seeded last.
+  def imaginarium_row(bound)
+    id = @binder.id(IMAGINARIUM_PROJECT)
+    Array(bound["projects"]).find { |project| project.fetch("id") == id }
   end
 
   # A setup login that is signed out was added before the trace starts and
@@ -265,6 +292,7 @@ class TraceRunner
   def place_polls(command)
     reached = seconds(command.fetch("at"))
     @command_seconds = reached
+    ::Helper.where(id: @reporting_helpers).update_all(last_reported_at: scenario.database_now) if @reporting_helpers&.any?
     noted = command["note"].to_s[POLLED_AT, 1]&.then { |text| Integer(text, 10) }
     caller = command.fetch("caller")
     Seat.where(workspace_id: workspace_id, role: JOB_ROLES, removed_at: nil).find_each do |seat|
@@ -452,6 +480,9 @@ class TraceRunner
     params = resolve(command.fetch("path_params")).merge(resolve(command.fetch("body")))
     if (target = DELETION_TARGETS[command.fetch("operation_id")])
       params[target] = params.delete("id")
+    end
+    if command.fetch("command") == "record_deploy_receipt" && params["receipt"].is_a?(Hash)
+      params["receipt"] = Leverage::DeployReceipts.sign(params["receipt"], HOSTING_KEY)
     end
     subject_class = ACKNOWLEDGEMENTS[command.fetch("command")]
     if subject_class && params.key?("briefing_hash")

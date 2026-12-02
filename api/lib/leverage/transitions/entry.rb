@@ -37,6 +37,10 @@ module Leverage
 
       def refusals(_ctx) = []
 
+      # Called with the refusal the command answers, before it is stored:
+      # rows only, never an event. Most entries change nothing.
+      def refused(_ctx, _refusal); end
+
       def hook = @row&.fetch("hook")
 
       def perform(_ctx)

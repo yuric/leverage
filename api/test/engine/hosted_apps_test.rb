@@ -1,0 +1,415 @@
+require "test_helper"
+require_relative "../support/trace_runner"
+
+# Hosted apps on the server (PRD FR-170 to FR-188; api/contract
+# decisions.md, Hosted apps and its re-review, N11): the timer, the
+# retries, the receipt checks and a held start, from trace 29's workspace
+# stopped after one of its commands.
+class HostedAppsTest < ActiveSupport::TestCase
+  T = Leverage::Transitions
+  H = Leverage::HostedApps
+  TRACE = "29-hosted-app-deploy".freeze
+  HASH = "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e".freeze
+  DIGEST = "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0".freeze
+  # Trace 29's commands, by the count run before each.
+  AFTER = { criterion_passed: 5, submitted: 6, snapshot: 7, review_passed: 10, image: 11, approved: 12, started: 13, done: 14 }.freeze
+
+  def at(point)
+    @runner = TraceRunner.new(TRACE).run(AFTER.fetch(point))
+    assert_empty @runner.failures
+    @workspace_id = @runner.workspace_id
+    @task = Task.find_by!(workspace_id: @workspace_id)
+    @action = Action.find_by!(task_id: @task.id, kind: "deploy")
+    @helper = ::Helper.find_by!(workspace_id: @workspace_id)
+    @helper.update!(last_reported_at: Time.current)
+    @owner = User.find_by!(workspace_id: @workspace_id)
+    @builder = Seat.find_by!(workspace_id: @workspace_id, role: "builder")
+  end
+
+  def apply(command, caller, params = {})
+    kind = { User => "owner", ::Helper => "helper", Seat => "seat" }[caller&.class]
+    T.apply(T::Request.new(command: command, workspace_id: @workspace_id, caller_kind: kind, caller_id: caller&.id,
+      key: ("key-#{SecureRandom.hex(6)}" if caller), request_hash: (SecureRandom.hex(32) if caller), params: params))
+  end
+
+  def refused(outcome) = outcome.refusal&.code
+
+  def request(kind, state: H::UNFINISHED) = HelperRequest.where(workspace_id: @workspace_id, kind: kind, state: state).order(:created_at).last
+
+  def held(reason) = Hold.find_by(task_id: @task.id, reason: reason, closed_at: nil)
+
+  def events_since(seq) = Event.where(workspace_id: @workspace_id).where("seq > ?", seq).order(:seq)
+
+  def last_seq = Event.where(workspace_id: @workspace_id).maximum(:seq)
+
+  def silent(request) = request.update_columns(updated_at: Time.current - (H::SILENCE + 1))
+
+  def timer = apply("hosted_request_timeout", nil, { "limit" => 10 })
+
+  def receipt(grant:, digest: DIGEST, signed_at: Time.current.utc.iso8601(3), **fields)
+    unsigned = { "key_id" => TraceRunner::HOSTING_KEY_ID, "grant_id" => grant, "address" => "https://pocket-to-do-7k2q.apps.example",
+                 "image_digest" => digest, "action_id" => @action.id, "task_id" => @task.id, "workspace_id" => @workspace_id,
+                 "signed_at" => signed_at }.merge(fields)
+    Leverage::DeployReceipts.sign(unsigned, TraceRunner::HOSTING_KEY)
+  end
+
+  def with_hosting_key(&) = Leverage::DeployReceipts.with_keys(TraceRunner::HOSTING_KEY_ID => TraceRunner::HOSTING_KEY.public_to_pem, &)
+
+  def submit = apply("submit", @builder, { "id" => @task.id, "handoff_note" => "Done.", "work_reference" => "~/work/pocket-to-do" })
+
+  # --- the snapshot ---------------------------------------------------------
+
+  test "Submit with no helper running holds the task, and Retry snapshot asks again" do
+    at(:criterion_passed)
+    @helper.update!(last_reported_at: nil)
+    assert submit.completed?
+    hold = held("snapshot_failed")
+    assert hold
+    assert_equal({ "action_id" => @action.id, "cause" => "no_helper_running" }, InboxItem.find_by!(hold_id: hold.id).facts)
+    assert_nil request("snapshot_work")
+    reviewer = Seat.find_by!(workspace_id: @workspace_id, role: "reviewer")
+    assert_nil Leverage::Eligibility.next_review(reviewer), "no review is offered before the snapshot"
+
+    assert apply("retry_snapshot", @owner, { "id" => @task.id }).completed?
+    assert hold.reload.closed_at
+    assert_equal({ "task_id" => @task.id, "action_id" => @action.id, "work_reference" => "~/work/pocket-to-do" },
+      request("snapshot_work").params)
+  end
+
+  test "a work reference that names no local folder holds the task instead of asking for a snapshot (FR-172)" do
+    at(:criterion_passed)
+    outcome = apply("submit", @builder, { "id" => @task.id, "handoff_note" => "Done.", "work_reference" => "https://example.test/repo" })
+    assert outcome.completed?
+    hold = held("snapshot_failed")
+    assert_equal "work_reference_not_a_folder", InboxItem.find_by!(hold_id: hold.id).facts["cause"]
+    assert_nil request("snapshot_work")
+
+    before = last_seq
+    assert apply("retry_snapshot", @owner, { "id" => @task.id }).completed?
+    assert_equal %w[hold.closed inbox.resolved hold.opened inbox.opened], events_since(before).map(&:type)
+    assert_nil request("snapshot_work"), "still no local folder"
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "a local folder is a path, absolute or under the home folder" do
+    assert H.local_folder?("/Users/someone/work/app")
+    assert H.local_folder?("~/work/app")
+    refute H.local_folder?("https://example.test/repo")
+    refute H.local_folder?("git@example.test:repo.git")
+    refute H.local_folder?("work/app")
+    refute H.local_folder?(nil)
+  end
+
+  test "a snapshot is recorded once a round, and only for the request asked" do
+    at(:submitted)
+    asked = request("snapshot_work")
+    snapshot = { "id" => @task.id, "helper_request_id" => SecureRandom.uuid, "snapshot_hash" => HASH, "snapshot_path" => "/tmp/t1" }
+    assert_equal "invalid_state", refused(apply("record_work_snapshot", @helper, snapshot))
+    assert_equal "forbidden", refused(apply("record_work_snapshot", @owner, snapshot.merge("helper_request_id" => asked.id)))
+    assert apply("record_work_snapshot", @helper, snapshot.merge("helper_request_id" => asked.id)).completed?
+    assert_equal [ HASH, "/tmp/t1" ], Review.find_by!(task_id: @task.id).values_at(:snapshot_hash, :snapshot_path)
+    assert_equal "finished", asked.reload.state
+    assert_equal "invalid_state", refused(apply("record_work_snapshot", @helper, snapshot.merge("helper_request_id" => asked.id)))
+    reviewer = Seat.find_by!(workspace_id: @workspace_id, role: "reviewer")
+    assert_equal "/tmp/t1", Leverage::Briefing.response(Review.find_by!(task_id: @task.id), seat: reviewer)["work_reference"]
+  end
+
+  test "the timer holds a silent snapshot, skips a held task, and a late snapshot closes the hold" do
+    at(:submitted)
+    asked = request("snapshot_work")
+    assert apply("report_request_progress", @helper, { "id" => asked.id, "step" => "snapshot" }).completed?
+    assert_equal [ { "step" => "snapshot" } ], asked.reload.progress
+    assert_equal [], timer.result.fetch("timed_out_request_ids"), "progress resets the 120 seconds"
+
+    silent(asked)
+    assert apply("hold", @owner, { "id" => @task.id }).completed?
+    assert_equal [], timer.result.fetch("timed_out_request_ids"), "a held task is skipped"
+    assert apply("resume", @owner, { "id" => @task.id }).completed?
+    silent(asked)
+
+    before = last_seq
+    assert_equal [ asked.id ], timer.result.fetch("timed_out_request_ids")
+    opened = events_since(before).to_a
+    assert_equal %w[hold.opened inbox.opened], opened.map(&:type)
+    assert_equal [ "app", nil, nil ], opened.first.values_at(:actor_kind, :actor_id, :command_id)
+    assert_equal "no_helper_running", InboxItem.find_by!(hold_id: held("snapshot_failed").id).facts["cause"]
+    assert_equal [], timer.result.fetch("timed_out_request_ids"), "once per request and hold"
+
+    snapshot = { "id" => @task.id, "helper_request_id" => asked.id, "snapshot_hash" => HASH, "snapshot_path" => "/tmp/t1" }
+    assert apply("record_work_snapshot", @helper, snapshot).completed?
+    assert_nil held("snapshot_failed")
+  end
+
+  test "the helper's snapshot failure names its request, once, and Waive lets the review go on" do
+    at(:submitted)
+    asked = request("snapshot_work")
+    failure = { "id" => @task.id, "helper_request_id" => SecureRandom.uuid, "cause" => "copy_failed" }
+    assert_equal "invalid_state", refused(apply("report_snapshot_failed", @helper, failure))
+    assert apply("report_snapshot_failed", @helper, failure.merge("helper_request_id" => asked.id)).completed?
+    assert_equal "failed", asked.reload.state
+    assert_equal "invalid_state", refused(apply("report_snapshot_failed", @helper, failure.merge("helper_request_id" => asked.id)))
+
+    assert apply("waive_action", @owner, { "id" => @action.id }).completed?
+    assert_equal [ "waived", "in_review" ], [ @action.reload.state, @task.reload.state ]
+    assert_nil held("snapshot_failed")
+    reviewer = Seat.find_by!(workspace_id: @workspace_id, role: "reviewer")
+    assert_equal Review.find_by!(task_id: @task.id), Leverage::Eligibility.next_review(reviewer)
+  end
+
+  test "report_request_result leaves the hosted requests to their own calls" do
+    at(:submitted)
+    result = { "outcome" => "finished", "checks" => [], "tool_version" => nil, "plan" => nil, "account_email" => nil }
+    assert_equal "invalid_state", refused(apply("report_request_result", @helper, { "id" => request("snapshot_work").id, "result" => result }))
+  end
+
+  # --- the build -----------------------------------------------------------
+
+  test "the build waits for Docker, Retry build supersedes its request, and only the new one records the digest" do
+    at(:review_passed)
+    first = request("build_image")
+    assert_equal [ @task.id, @action.id, HASH, { "id" => "pocket-to-do", "version" => 1, "short_name" => "pocket-to-do" } ],
+      first.params.values_at("task_id", "action_id", "snapshot_hash", "catalog_entry")
+    failure = { "id" => @action.id, "helper_request_id" => first.id, "cause" => "docker_not_running" }
+    assert apply("report_build_unavailable", @helper, failure).completed?
+    assert_includes H::UNFINISHED, first.reload.state, "the build waits for Docker"
+    assert_equal "invalid_state", refused(apply("report_build_unavailable", @helper, failure)), "held already"
+
+    assert apply("retry_build", @owner, { "id" => @action.id }).completed?
+    assert_equal "failed", first.reload.state
+    second = request("build_image")
+    refute_equal first.id, second.id
+    image = { "id" => @action.id, "image_digest" => DIGEST, "snapshot_hash" => HASH }
+    assert_equal "invalid_state", refused(apply("record_image_digest", @helper, image.merge("helper_request_id" => first.id)))
+    assert_equal "invalid_state", refused(apply("record_image_digest", @helper, image.merge("helper_request_id" => second.id, "snapshot_hash" => DIGEST)))
+    assert apply("record_image_digest", @helper, image.merge("helper_request_id" => second.id)).completed?
+    assert_equal [ "requested", DIGEST ], @action.reload.values_at(:state, :image_digest)
+    assert held("owner_approval")
+  end
+
+  test "the timer holds a silent build with no helper running" do
+    at(:review_passed)
+    silent(request("build_image"))
+    assert_equal 1, timer.result.fetch("timed_out_request_ids").size
+    assert_equal "no_helper_running", InboxItem.find_by!(hold_id: held("build_unavailable").id).facts["cause"]
+  end
+
+  # --- the approval and the start ---------------------------------------------
+
+  test "the approval queues the deploy with the approved digest" do
+    at(:approved)
+    asked = request("deploy_app")
+    assert_equal [ @task.id, @action.id, @workspace_id, DIGEST ], asked.params.values_at("task_id", "action_id", "workspace_id", "image_digest")
+    assert_nil @task.reload.holder_seat_id, "no builder lease covers the deploy (FR-179)"
+  end
+
+  test "a held start gives its request back, and the last hold's close asks again" do
+    at(:approved)
+    first = request("deploy_app")
+    assert apply("hold", @owner, { "id" => @task.id }).completed?
+    start = { "id" => @action.id, "helper_request_id" => first.id, "grant_id" => "grant-a" }
+    assert_equal "on_hold", refused(apply("start_action", @helper, start))
+    assert_equal "failed", first.reload.state
+    assert_nil request("deploy_app"), "nothing is asked while the task is held"
+
+    assert apply("resume", @owner, { "id" => @task.id }).completed?
+    second = request("deploy_app")
+    assert second
+    assert_equal "invalid_state", refused(apply("start_action", @helper, start)), "the earlier request is no longer named"
+    assert apply("start_action", @helper, start.merge("helper_request_id" => second.id)).completed?
+    started = Event.where(workspace_id: @workspace_id, type: "action.started").last
+    assert_equal [ "app", @helper.id, { "grant_id" => "grant-a" } ], started.values_at(:actor_kind, :actor_id, :payload)
+    assert_equal "invalid_state", refused(apply("start_action", @helper, start.merge("helper_request_id" => second.id))),
+      "a deploy already started starts again only after Retry deploy"
+  end
+
+  test "the owner cannot mark a deploy done, and a builder cannot start it (FR-179)" do
+    at(:approved)
+    assert_equal "forbidden", refused(apply("mark_action_done", @owner, { "id" => @action.id }))
+    other = Action.create!(workspace_id: @workspace_id, task_id: @task.id, position: 2, kind: "publish", description: "Publish", state: "approved")
+    @task.update!(holder_seat_id: @builder.id)
+    assert_equal "forbidden", refused(apply("start_action", @builder, { "id" => @task.id, "aid" => @action.id }))
+    assert_equal "forbidden", refused(apply("report_action_done", @builder, { "id" => @task.id, "aid" => @action.id }))
+    assert other
+  end
+
+  # --- the receipt -----------------------------------------------------------
+
+  test "an invalid receipt holds the task; after a retry the earlier grant's receipt is stale; the new one finishes" do
+    at(:started)
+    with_hosting_key do
+      before = last_seq
+      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t1", digest: HASH) }).completed?
+      assert_equal %w[hold.opened inbox.opened], events_since(before).map(&:type)
+      assert_equal "receipt_invalid", InboxItem.find_by!(hold_id: held("deploy_failed").id).facts["cause"]
+      assert_equal "started", @action.reload.state
+
+      assert apply("retry_deploy", @owner, { "id" => @action.id }).completed?
+      asked = request("deploy_app")
+      assert apply("start_action", @helper, { "id" => @action.id, "helper_request_id" => asked.id, "grant_id" => "grant-t2" }).completed?
+      before = last_seq
+      assert_equal "invalid_state", refused(apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t1") }))
+      assert_equal [], events_since(before).map(&:type), "a stale receipt opens no hold"
+
+      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t2") }).completed?
+      assert_equal [ "done", "https://pocket-to-do-7k2q.apps.example" ], @action.reload.values_at(:state, :app_address)
+      assert_equal "done", @task.reload.state
+    end
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "the receipt allows five minutes of clock skew and no more" do
+    at(:started)
+    start = Event.where(workspace_id: @workspace_id, type: "action.started").last.effective_at
+    with_hosting_key do
+      late = receipt(grant: "grant-t1", signed_at: (start - 301).utc.iso8601(3))
+      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => late }).completed?
+      assert held("deploy_failed"), "signed more than 5 minutes before the start"
+      assert apply("retry_deploy", @owner, { "id" => @action.id }).completed?
+      asked = request("deploy_app")
+      assert apply("start_action", @helper, { "id" => @action.id, "helper_request_id" => asked.id, "grant_id" => "grant-t3" }).completed?
+      start = Event.where(workspace_id: @workspace_id, type: "action.started").last.effective_at
+      skewed = receipt(grant: "grant-t3", signed_at: (start - 299).utc.iso8601(3))
+      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => skewed }).completed?
+      assert_equal "done", @action.reload.state
+    end
+  end
+
+  test "the timer holds a silent deploy, with hosting unreachable while the helper reports" do
+    at(:started)
+    silent(request("deploy_app"))
+    assert_equal 1, timer.result.fetch("timed_out_request_ids").size
+    assert_equal "hosting_unreachable", InboxItem.find_by!(hold_id: held("deploy_failed").id).facts["cause"]
+  end
+
+  test "waiving a started deploy asks for the teardown of what it created" do
+    at(:started)
+    asked = request("deploy_app")
+    assert apply("report_deploy_failed", @helper, { "id" => @action.id, "helper_request_id" => asked.id, "cause" => "push_failed" }).completed?
+    assert apply("waive_action", @owner, { "id" => @action.id }).completed?
+    assert_equal [ "waived", "done" ], [ @action.reload.state, @task.reload.state ]
+    teardown = request("remove_app")
+    assert_equal [ "deploy", "grant-t1" ], teardown.params.values_at("scope", "grant_id")
+  end
+
+  # --- the live app ----------------------------------------------------------
+
+  test "Share and Remove app write their events and need a live app" do
+    at(:done)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    assert_equal({ "shared" => true }, Event.where(workspace_id: @workspace_id, type: "app.share_set").last.payload)
+    assert_equal [ true, @workspace_id ], request("set_share").params.values_at("shared", "workspace_id")
+    assert_equal [ "live", "https://pocket-to-do-7k2q.apps.example", true ], card.values_at(:step, :address, :shared)
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    assert_equal [ "app", nil, @workspace_id ], request("remove_app").params.values_at("scope", "grant_id", "workspace_id")
+    assert_equal "removed", card[:step]
+    assert_equal "invalid_state", refused(apply("remove_app", @owner, { "id" => @action.id }))
+    assert_equal "invalid_state", refused(apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }))
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  # --- the Live app card (FR-181) ------------------------------------------------
+
+  def card = Leverage::Reads::TaskPage.call(@workspace_id, @task.id).fetch(:live_app)
+
+  test "the card follows the deploy from its snapshot to the owner's approval" do
+    at(:submitted)
+    assert_equal({ action_id: @action.id, workspace_id: @workspace_id, step: "snapshot", helper_step: nil, cause: nil, address: nil,
+                   shared: false }, card)
+    assert apply("report_request_progress", @helper, { "id" => request("snapshot_work").id, "step" => "snapshot" }).completed?
+    assert_equal "snapshot", card[:helper_step]
+  end
+
+  test "the card waits for the owner's approval once the image is recorded" do
+    at(:image)
+    assert_equal [ "waiting_for_approval", nil ], card.values_at(:step, :cause)
+  end
+
+  test "the card names the timer's cause" do
+    at(:review_passed)
+    silent(request("build_image"))
+    timer
+    assert_equal [ "failed", "no_helper_running" ], card.values_at(:step, :cause)
+  end
+
+  test "the card names the helper's stop" do
+    at(:review_passed)
+    stop = { "id" => @action.id, "helper_request_id" => request("build_image").id, "cause" => "snapshot_changed" }
+    assert apply("stop_action", @helper, stop).completed?
+    assert_equal [ "failed", "snapshot_changed" ], card.values_at(:step, :cause)
+  end
+
+  test "a task with no deploy has no card" do
+    at(:criterion_passed)
+    other = Scenario.new
+    task = other.task(state: "ready")
+    assert_nil Leverage::Reads::TaskPage.call(other.workspace_id, task.id).fetch(:live_app)
+  end
+
+  test "Share is refused before a receipt names an app" do
+    at(:started)
+    assert_equal "invalid_state", refused(apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }))
+  end
+
+  # --- the deploy step (N12) -------------------------------------------------
+
+  test "the deploy step opens when the owner waives the builder's last other action" do
+    scenario = Scenario.new
+    task = scenario.finishing_task(builder: scenario.seat, actions: [ { kind: "deploy", state: "approved" }, { state: "stopped" } ])
+    other = Action.find_by!(task_id: task.id, kind: "publish")
+    deploy = Action.find_by!(task_id: task.id, kind: "deploy")
+    @workspace_id = scenario.workspace_id
+    assert apply("waive_action", scenario.owner, { "id" => other.id }).completed?
+    step = TaskStep.find_by!(task_id: task.id, closed_at: nil)
+    assert_equal [ "deploy", "action", deploy.id, nil ], step.values_at(:kind, :subject_kind, :subject_id, :seat_id)
+    assert_equal "finishing", task.reload.state, "the task waits for the deploy's receipt"
+    assert_nil task.holder_seat_id
+  end
+
+  # --- the builder's part (FR-179) ---------------------------------------------
+
+  def builder_with_deploy_left(scenario)
+    builder = scenario.seat
+    task = scenario.finishing_task(builder: builder, actions: [ { kind: "deploy", state: "approved" }, { state: "approved" } ])
+    @workspace_id = scenario.workspace_id
+    assert_equal builder.id, task.holder_seat_id, "the builder holds the task for its own action"
+    [ task, builder, Action.find_by!(task_id: task.id, kind: "publish") ]
+  end
+
+  def assert_builder_part_done(task)
+    task.reload
+    assert_equal [ "finishing", nil, nil ], [ task.state, task.holder_seat_id, task.lease_due_at ]
+    assert_equal "deploy", TaskStep.find_by!(task_id: task.id, closed_at: nil).kind
+    assert_empty Leverage::Replay.diff(task.workspace_id)
+  end
+
+  test "waiving the builder's last other action ends its lease while the deploy is open" do
+    scenario = Scenario.new
+    task, _builder, other = builder_with_deploy_left(scenario)
+    assert apply("waive_action", scenario.owner, { "id" => other.id }).completed?
+    assert_builder_part_done(task)
+  end
+
+  test "reporting the builder's last other action done ends its lease while the deploy is open" do
+    scenario = Scenario.new
+    task, builder, other = builder_with_deploy_left(scenario)
+    lease = Leverage::Briefing.lease_event(task, seat: builder)
+    BriefingAcknowledgement.create!(workspace_id: task.workspace_id, task_id: task.id, seat_id: builder.id, lease_event_id: lease.id,
+      briefing_hash: Leverage::Briefing.hash_for(task, seat: builder), acknowledged_at: scenario.database_now)
+    assert apply("start_action", builder, { "id" => task.id, "aid" => other.id }).completed?
+    assert apply("report_action_done", builder, { "id" => task.id, "aid" => other.id }).completed?
+    assert_builder_part_done(task)
+    assert Leverage::Eligibility.builder_free?(builder.reload), "the builder is free for other work"
+  end
+
+  # --- FR-170 -----------------------------------------------------------------
+
+  test "only a gallery task carries a deploy, and at most one" do
+    at(:criterion_passed)
+    plain = { "title" => "A", "details" => "B", "project_id" => nil, "priority" => "normal", "state" => "backlog",
+              "actions" => [ { "kind" => "deploy", "description" => "Deploy a live app." } ] }
+    assert_raises(T::Invalid) { apply("add_task", @owner, plain) }
+    gallery = plain.merge("imaginarium" => { "entry_id" => "pocket-to-do", "catalog_version" => 1 })
+    assert_raises(T::Invalid) { apply("add_task", @owner, gallery.merge("actions" => plain["actions"] * 2)) }
+  end
+end

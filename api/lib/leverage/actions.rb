@@ -28,11 +28,31 @@ module Leverage
       Action.where(workspace_id: task.workspace_id, task_id: task.id).order(:position)
     end
 
+    # The passing review requests every contracted action but Deploy a
+    # live app, which waits for its image instead (FR-174).
     def request_all(ctx, task)
-      eligible(for_task(task), "action.requested").map do |action|
-        move(ctx, action, "action.requested", task: task)
+      eligible(for_task(task), "action.requested").where.not(kind: HostedApps::DEPLOY).map do |action|
+        move(ctx, action, "action.requested", task: task, command: "pass_review")
         action
       end
+    end
+
+    # Deploy a live app enters awaiting_build at the passing review (FR-174).
+    def build_all(ctx, task)
+      eligible(for_task(task), "action.build_requested").where(kind: HostedApps::DEPLOY).map do |action|
+        move(ctx, action, "action.build_requested", task: task)
+        action
+      end
+    end
+
+    # Record image digest: the digest the approval will bind, then the
+    # request (FR-174).
+    def record_image(ctx, action, image_digest:, snapshot_hash:)
+      task = task_of(action)
+      action.update!(image_digest: image_digest)
+      ctx.emit("action.image_recorded", task: task, subject: action,
+        payload: { image_digest: image_digest, snapshot_hash: snapshot_hash })
+      move(ctx, action, "action.requested", task: task, command: "record_image_digest")
     end
 
     def allows?(action, command)
@@ -48,7 +68,8 @@ module Leverage
       ignored = rule_check ? holds_for(action, "action_stopped") : owner_approval_holds(action)
       lease = Finishing.prepare_lease(ctx, task, except_holds: ignored)
       event = ctx.emit("action.approved", task: task, subject: action, actor_kind: by.first, actor_id: by.last,
-        cause_id: (RuleChecks.last_overridden(rule_check)&.id if rule_check), payload: { lease_seat_id: lease&.id })
+        cause_id: (RuleChecks.last_overridden(rule_check)&.id if rule_check),
+        payload: { lease_seat_id: lease&.id, image_digest: (action.image_digest if HostedApps.deploy?(action)) })
       Finishing.place_lease(ctx, task, lease, cause: event)
       event
     end
@@ -70,8 +91,16 @@ module Leverage
       event
     end
 
-    def start(ctx, action) = move(ctx, action, "action.started")
-    def report_done(ctx, action) = move(ctx, action, "action.reported_done")
+    # The builder's start, or the helper's of a deploy with its push grant,
+    # which the receipt must name (FR-177, FR-178).
+    def start(ctx, action, grant_id: nil)
+      fields = HostedApps.deploy?(action) ? { grant_id: grant_id } : {}
+      move(ctx, action, "action.started", command: "start_action", fields: fields, payload: { grant_id: grant_id })
+    end
+
+    def report_done(ctx, action, command: "report_action_done", fields: {})
+      move(ctx, action, "action.reported_done", command: command, fields: fields)
+    end
     def mark_done(ctx, action) = move(ctx, action, "action.marked_done")
 
     def waive(ctx, action)
@@ -130,7 +159,9 @@ module Leverage
           type: %w[action.started action.reported_done action.marked_done]).exists?
     end
 
-    def first_approved_open(task) = for_task(task).where(state: OPEN).first
+    # The first approved or started action a builder carries out: never
+    # Deploy a live app, which only the helper carries out (FR-179).
+    def first_approved_open(task) = for_task(task).where(state: OPEN).where.not(kind: HostedApps::DEPLOY).first
 
     def stopped_by_check?(action)
       action.state == "stopped" && holds_for(action, "action_stopped").any? { |hold| hold.rule_check_id.present? }

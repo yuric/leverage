@@ -84,7 +84,10 @@ module Leverage
     def response(subject, positional_seat = nil, seat: positional_seat, review: nil)
       task, review = task_and_review(subject, review)
       notes = review ? [] : review_notes(task)
-      { "briefing" => self.for(task, seat: seat, review: review), "work_reference" => task.work_reference,
+      # A reviewer of a task with Deploy a live app reads the work snapshot
+      # (FR-173).
+      reference = review&.snapshot_path || task.work_reference
+      { "briefing" => self.for(task, seat: seat, review: review), "work_reference" => reference,
         "review_notes" => notes }
     end
 

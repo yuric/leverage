@@ -1841,7 +1841,7 @@ contract step (its findings N1 to N15), built with the server's step.
 - **A receipt for an earlier grant (N9).** `[shape]` A receipt whose
   `grant_id` an earlier Start action of the action recorded is refused
   `invalid_state` (`receipt_stale`) and opens no hold. `action.started`
-  version 1 gains an optional `grant_id` in place, set for a deploy, so
+  version 1 gains `grant_id` in place, null but for a deploy, so
   the log carries every grant.
 - **Teardown and the app's controls (N10).** `[shape]` Waiving a started
   deploy queues `remove_app` with `scope` `deploy` and the `grant_id` of
@@ -1856,18 +1856,44 @@ contract step (its findings N1 to N15), built with the server's step.
 - **More openings of the deploy step (N12).** `[shape]` The deploy step
   also opens on `action.waived` and `action.marked_done` of the builder's
   last other approved action.
-- **`image_digest` is optional (N14).** `[shape]` The review found that a
-  required `image_digest` in `action.approved` version 1 would make an
-  `action.approved` stored before it invalid. No release has shipped
-  (v0.1.0-beta.1 is a draft with no stored events), but it cost little, so
-  the field is optional instead: absent or null means an action of another
-  kind. The server always writes it.
+- **`image_digest` stays required (N14).** `[shape]` The review found
+  that a required `image_digest` in `action.approved` version 1 makes an
+  `action.approved` stored before it invalid. Accepted for now: no release
+  has shipped, and the draft v0.1.0-beta.1 has no stored events to break.
+  Optional was preferred if cheap, but the contract's payload rules
+  (README: a field that may be absent is required and null; the payload
+  schema test's all_required) make every field required, so it stays
+  required and null for any other kind. If a release ships before this
+  merges, version 2 of `action.approved` is the way to add it.
 - **The helper's stop and result (N15).** `[shape]` The deploy row of Stop
   action splits on `deploy_start`: before its approval
   (`deploy_not_approved`) or after it and before its start
   (`deploy_not_started`); a started deploy is not stopped. Report request
   result is refused `invalid_state` for `snapshot_work`, `build_image` and
   `deploy_app`, which their own calls finish.
+- **The snapshot's work folder (FR-172, FR-173).** `[shape]` Decided by
+  the orchestrator on 2026-12-01: `snapshot_work` carries `work_reference`,
+  the task's work reference, widened in place. The server queues the
+  request only when the reference names a local folder (an absolute path
+  or one under `~/`); otherwise Submit and Retry snapshot hold with
+  `snapshot_failed`, cause `work_reference_not_a_folder`. The helper
+  still checks that the folder exists.
+- **The builder's part ends (FR-179).** `[shape]` Decided by the
+  orchestrator on 2026-12-01: when the builder's last other approved
+  action is reported done, waived or marked done while a deploy is still
+  open and no action waits for a decision (`builder_part_done`), its lease
+  ends in that command and no seat holds the task. No event of its own:
+  the replay clears the holder at that action event, as it does at
+  `task.done`, so the deploy waits only on the owner, the helper and the
+  hosting service.
+- **The Live app card's read (FR-181).** `[shape]` Decided by the
+  orchestrator on 2026-12-01 for the Mac side: the task page's `live_app`
+  gives the card its step, the step the helper last reported, the cause,
+  the address and whether the app is shared, read only from what the
+  server records (the action's state, its holds and their causes, the
+  helper's progress, the receipt, `app.share_set` and `app.removed`). The
+  helper's Stop action keeps its cause on its `action_stopped` hold's
+  detail. `set_share` and `remove_app` name the workspace.
 - **No unconfirmed deploy (finding 2's nit).** `[shape]` The rows that
   approve a deploy open no `action_unconfirmed`, and
   `builder_seat_unavailable` leaves deploys out.

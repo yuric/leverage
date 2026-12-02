@@ -94,7 +94,7 @@ class DecisionsReadTest < CommittingTestCase
     action = Action.where(task_id: task.id).sole
     approve(task, action, scenario.orchestrator)
     action.update!(state: "started")
-    action_event("action.started", task, action, actor_kind: "seat", actor_id: task.builder_seat_id)
+    action_event("action.started", task, action, actor_kind: "seat", actor_id: task.builder_seat_id, payload: { grant_id: nil })
 
     assert_equal [ true, true ], only_decision.values_at("undoable", "started")
 
@@ -151,7 +151,7 @@ class DecisionsReadTest < CommittingTestCase
   def approve(task, action, seat)
     action.update!(state: "approved", approved_by_kind: "seat", approved_by_id: seat.id)
     action_event("action.approved", task, action, actor_kind: "seat", actor_id: seat.id,
-      payload: { lease_seat_id: nil })
+      payload: { lease_seat_id: nil, image_digest: nil })
   end
 
   def action_command(command, action)

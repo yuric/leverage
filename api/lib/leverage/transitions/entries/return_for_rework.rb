@@ -4,7 +4,10 @@ module Leverage
       # Reopens work before anything has gone out. The rework's events
       # carry the old round, then the task advances one round (DB-15).
       class ReturnForRework < Entry
-        ACTION_HOLDS = %w[action_stopped owner_approval action_unconfirmed].freeze
+        # The holds the rework answers: those of the actions it returns, and
+        # the hosted apps holds of a deploy that never started (FR-173,
+        # FR-175, FR-180; the re-review, N1).
+        ACTION_HOLDS = (%w[action_stopped owner_approval action_unconfirmed] + HostedApps::HOLD_REASONS).freeze
 
         def load(ctx)
           @task = Task.find_by(id: ctx.request.params["id"], workspace_id: ctx.workspace.id) ||
@@ -29,6 +32,7 @@ module Leverage
         def perform(ctx)
           pending = PendingTransitions.of(@task)
           PendingTransitions.cancel(ctx, pending, "invalid_state") if pending
+          HostedApps.withdraw(ctx, @task)
           holds = action_holds
           Leases.end_lease(ctx, @task)
           fresh = @row.fetch("builder_lease") == "fresh"

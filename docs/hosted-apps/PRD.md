@@ -111,6 +111,27 @@ change names its question.
 | HA-26 | Every app has an address on the apps domain whose name Leverage chooses: the catalog entry's short name and four random lowercase letters and digits. A name is never given to another app, even after its app is taken down. (Question 6; decided by Claude for the owner, 2026-12-01, open to override.) |
 | HA-27 | An abuse address is published on the marketing site, in the terms, and on the "Waking up" and gate pages. An admin who reads a report uses Make private or Take down ([AD-7](../admin/PRD.md#requirements)). (Question 5; decided by Claude for the owner, 2026-12-01, open to override.) |
 
+### Settled during the build
+
+Decided by the orchestrator on 2026-12-01 while the server and the Mac
+side were built.
+
+- **The manifest (HA-2).** The manifest is `leverage-app.json` at the
+  root of the work folder.
+- **Web apps are npm apps (HA-2).** A web app is an npm app: the image
+  runs `npm start`, which listens on the port in `PORT`, and runs
+  `npm run migrate` on the hosting service's migrate event when the app
+  defines that script.
+- **The image digest (HA-5, HA-7).** The digest is the
+  `containerimage.digest` that `docker buildx` reports. It is recorded
+  with Record image digest before the approval, and the helper checks it
+  again at push, so that only the approved image goes online.
+- **The hosted session's Keychain item (FR-188).** The item limits access
+  through its trusted-application list, which names the Leverage app and
+  its helper. macOS then asks the owner before another program reads it,
+  rather than refusing outright. A hard block needs signing entitlements
+  (a keychain access group), which is a known limitation of version 1.
+
 ## Live app card states
 
 Decided in the design review on 1 December 2026, for HA-16.
