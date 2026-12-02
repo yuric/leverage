@@ -43,7 +43,6 @@ module Hosting
       def initialize(client:, bucket:)
         @client = client
         @bucket = bucket
-        @presigner = ::Aws::S3::Presigner.new(client: client)
       end
 
       def put(key, bytes, content_type)
@@ -62,10 +61,6 @@ module Hosting
         { body: object.body.read.b, content_type: object.content_type, size: object.content_length }
       rescue ::Aws::S3::Errors::NoSuchKey
         nil
-      end
-
-      def presign(key, seconds)
-        @presigner.presigned_url(:get_object, bucket: @bucket, key: key, expires_in: seconds)
       end
 
       def delete_prefix(prefix)

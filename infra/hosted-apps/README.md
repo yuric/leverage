@@ -20,13 +20,13 @@ Python 3.
 | Stack | Template | Account | Responsibility |
 | --- | --- | --- | --- |
 | `leverage-hosting-organization` | [Organization](organization.yaml) | Management (the shared account) | The apps member account and the service control policies at the root and on it (HA-25). |
-| `leverage-hosting-roles` | [Roles](roles.yaml) | Apps | An IAM administrator creates the app execution role, the router, hosting, deploy and push roles, and one role per schedule. |
+| `leverage-hosting-roles` | [Roles](roles.yaml) | Apps | An IAM administrator creates the app execution role, the router, control (`leverage-hosting`), jobs, deploy, site unpacker and push roles, and one role per schedule. |
 | `leverage-hosting-network` | [Network](network.yaml) | Apps | The VPC, two private subnets with only the local route, the `apps` and `db` security groups and the DNS Firewall. |
 | `leverage-hosting-data` | [Data](data.yaml) | Apps | The names, records and figures tables, the static sites bucket, the router's log group and the router's key. |
-| `leverage-hosting-database` | [Database](database.yaml) | Apps | The shared Aurora PostgreSQL Serverless v2 cluster, its parameter group and its administrator secret. |
+| `leverage-hosting-database` | [Database](database.yaml) | Apps | The shared Aurora PostgreSQL Serverless v2 cluster, at most 2 ACU, its parameter group and its administrator secret. |
 | `leverage-hosting-receipt-key-N` | [Receipt key](receipt-key.yaml) | Apps | One P-256 receipt key per stack, `hosting-p256-N`. |
 | `leverage-hosting-service` | [Service](service.yaml) | Apps | The hosting functions, their function URLs and schedules, CloudFront and the optional DNS alias. |
-| `leverage-hosting-alarms` | [Alarms](alarms.yaml) | Apps | The alarm topic, the key it is encrypted with, and the alarms. |
+| `leverage-hosting-alarms` | [Alarms](alarms.yaml) | Apps | The monthly cost budget, the alarm topic, the key it is encrypted with, and the alarms. |
 
 Stacks in the apps account read each other through exports named
 `LeverageHosting…`. Role, table, bucket, secret and cluster names are
@@ -74,8 +74,11 @@ fixed, so the roles stack can name them before they exist.
 4. Request, through Service Quotas in the apps account, Lambda's
    Concurrent executions in us-east-1 raised to about 2,200: each app
    reserves 2, and 100 must stay unreserved (ADR 0030, Database;
-   question 2 of the PRD). The router and the hosting functions share
-   what is left unreserved.
+   question 2 of the PRD). The router and the control API reserve their
+   own, the service stack's `RouterConcurrency` (50) and
+   `ControlConcurrency` (10); the other hosting functions share what is
+   left unreserved. The service stack cannot be made until the quota
+   leaves room for both reservations and the 100 unreserved.
 5. Buy the apps domain, a domain for apps alone, and make its public
    hosted zone in the apps account. Request a DNS-validated ACM
    certificate for `*.<apps domain>` in us-east-1 and validate it in that
@@ -180,9 +183,39 @@ an empty answer. The firewall fails closed.
   stack. Changing a receipt key stack's key policy or alias, or deleting
   the stack's alias, therefore needs the break-glass role, and a deleted
   receipt key stack keeps its alias as it keeps its key.
-- Only the deploy role may pass the app execution role, and the hosting
-  and deploy roles may pass no other role; CloudFormation's infrastructure
-  role passing the hosting roles to their functions is unaffected.
+- Only the deploy role may pass the app execution role, and the control,
+  jobs, deploy and site unpacker roles may pass no other role;
+  CloudFormation's infrastructure role passing the hosting roles to their
+  functions is unaffected.
+- The control API, the only hosting function with a public URL besides the
+  router, runs as `leverage-hosting` alone: records, push grants, starting
+  deploys and teardowns, and the receipt keys' public halves. The name is
+  kept because the account service checks its calls against it, and the
+  push role and the receipt keys' policies trust it. The admin API and the
+  scheduled jobs run as `leverage-hosting-jobs`, which holds the Data API,
+  the database administrator secret and invoke on app functions.
+- A static site's layers are read by the site unpacker,
+  `leverage-hosting-site-unpack`, whose role can only read the apps'
+  repositories and write under `sites/`; the deploy worker invokes it and
+  never reads a layer. The deploy role keeps `ecr:BatchGetImage` and
+  `ecr:GetDownloadUrlForLayer` for Lambda's `CreateFunction` from an app's
+  image, and no longer writes site files.
+- Large files: a site's file is at most 4 MB and the router serves every
+  file itself, rather than redirecting to the bucket or caching at the
+  edge. Caching would need a second origin with origin access control and
+  a cache policy that must never keep a private app's files, more to get
+  wrong; this way every byte a site sends passes the router's reserved
+  concurrency (`RouterConcurrency`) and its request lines, and the monthly
+  budget alerts on the cost. CloudFront still caches nothing (HA-15).
+- The control API has no CloudFront in front of it, so it has no WAF rate
+  rule: its reserved concurrency (`ControlConcurrency`) and a per-address
+  limit of 60 calls a minute in each execution environment bound it, and
+  it remembers for a minute a bearer the account service called invalid.
+- The database guard runs each minute, the schedule's finest rate, and
+  makes four passes 14 seconds apart in one invocation, ending statements
+  past 30 seconds (the 25-second timeout, which the login can turn off for
+  its session, and a margin). Its first pass also closes any app database
+  over 1 GB, as the hourly figures do.
 - The receipt key policy also requires `ECDSA_SHA_256` for signing.
 - The router may list the sites bucket, so that a read of a file that is
   not there answers 404 rather than 403.
@@ -204,9 +237,12 @@ stop unless the profile is in that account.
 - `check-guardrails.sh` checks the apps VPC for internet gateways, NAT
   gateways, endpoints and any route but the local one, the security
   groups' rules, the DNS Firewall's association, rules and fail-closed
-  setting, the cluster's capacity, Data API, roles and extensions, the
-  receipt keys' spec, state, signing deny, `leverage:key-id` tag and
-  alias, and the app execution role.
+  setting, the cluster's capacity (at most 2 ACU), Data API, roles and
+  extensions, the monthly budget of at most 50 USD, the router's and the
+  control API's reserved concurrency, the control role's lack of database
+  and app rights, the site unpacker role's actions, the receipt keys'
+  spec, state, signing deny, `leverage:key-id` tag and alias, and the app
+  execution role.
 - `check-receipt-signatures.sh` is the monthly receipt check of
   ADR 0030: it counts the successful `kms:Sign` calls on every receipt key
   in CloudTrail's event history over the last 30 days and the `DEPLOY#`
@@ -262,7 +298,13 @@ otherwise the runtime is reconsidered.
 
 The priced model, idle and with 10 apps in use, is
 [answer 10 of the PRD](../../docs/hosted-apps/PRD.md#proposed-answers).
-These stacks add nothing to it.
+These stacks add nothing to it. The ceiling: the cluster is capped at
+2 ACU (`MaxCapacity` of the database stack) until the spike measures real
+use, which bounds a month awake at about 2 × $0.12 × 730 = $175; the alarm
+`leverage-hosting-cluster-awake-3h` fires after 3 hours awake; and the
+budget `leverage-hosting-monthly` emails `AlarmEmail` at 50, 80 and 100
+percent of $50 spent and when the month is forecast to pass it. A budget
+alerts; it stops nothing.
 
 ## Unverified
 
@@ -302,6 +344,18 @@ These stacks add nothing to it.
   `aws:SourceAccount`, which its key policy requires; step 13's test
   alarm shows it. The policy names no `aws:SourceArn`, since whether
   CloudWatch sets it on that call is not known.
+- Whether the administrator can `REVOKE CONNECT, CREATE, TEMPORARY` on an
+  app's database, which the app's login owns, and `GRANT` them back, as a
+  full database's closing and reopening do (spike measurement 4). The
+  closing also sets the connection limit to 0, sets
+  `default_transaction_read_only` on the database and ends the login's
+  sessions; a session could turn read-only off for itself, which is why
+  every session is ended and no new one may connect.
+- Whether Lambda's `CreateFunction` from an app's image still needs the
+  deploy role's own `ecr:BatchGetImage` and `ecr:GetDownloadUrlForLayer`,
+  or only the repository policy Lambda sets; the role keeps both.
+- Whether the AWS Budgets service accepts the budget in a member account
+  through CloudFormation without the management account enabling anything.
 - Whether S3 sets `s3:prefix` when it checks the router's
   `s3:ListBucket` for a missing file; the grant's `IfExists` test holds
   either way.

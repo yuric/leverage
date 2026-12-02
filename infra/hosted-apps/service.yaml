@@ -69,6 +69,21 @@ Parameters:
     Default: 'false'
     AllowedValues: ['false', 'true']
     Description: Points *.<AppsDomain> at the distribution.
+  # The two public functions have reserved concurrency: a cap on what a
+  # flood of requests can run at once, and on the bytes per second a site
+  # can send, since every static file passes the router (gates 1 and 2).
+  RouterConcurrency:
+    Type: Number
+    Default: 50
+    MinValue: 1
+    MaxValue: 200
+    Description: Reserved concurrency of the router, the most visits it serves at once.
+  ControlConcurrency:
+    Type: Number
+    Default: 10
+    MinValue: 1
+    MaxValue: 50
+    Description: Reserved concurrency of the control API. Each environment also limits each address to 60 calls a minute.
 Conditions:
   PublishDNS: !Equals [!Ref Publish, 'true']
   HasNextKey: !Not [!Equals [!Ref NextReceiptKey, 0]]
@@ -92,6 +107,9 @@ Resources:
   DeployLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: /aws/lambda/leverage-hosting-deploy, RetentionInDays: 30}
+  SiteUnpackLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /aws/lambda/leverage-hosting-site-unpack, RetentionInDays: 30}
   TeardownLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: /aws/lambda/leverage-hosting-teardown, RetentionInDays: 30}
@@ -122,6 +140,7 @@ Resources:
       Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
       MemorySize: 512
       Timeout: 35
+      ReservedConcurrentExecutions: !Ref RouterConcurrency
       LoggingConfig:
         LogFormat: Text
         LogGroup: !ImportValue LeverageHostingRouterLogGroup
@@ -162,6 +181,8 @@ Resources:
     Properties:
       FunctionName: leverage-hosting-control
       Description: The control API the Mac helper calls.
+      # The control API's own narrow role (roles stack): no database
+      # secret, no Data API, no invoke on app functions.
       Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting'
       Runtime: !Ref Runtime
       Architectures: [arm64]
@@ -169,11 +190,11 @@ Resources:
       Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
       MemorySize: 512
       Timeout: 29
+      ReservedConcurrentExecutions: !Ref ControlConcurrency
       Environment:
         Variables:
           NAMES_TABLE: !ImportValue LeverageHostingNamesTable
           RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
-          FIGURES_TABLE: !ImportValue LeverageHostingFiguresTable
           ACCOUNTS_URL: !Ref AccountsUrl
           APPS_DOMAIN: !Ref AppsDomain
           PUSH_ROLE_ARN: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-push'
@@ -194,7 +215,9 @@ Resources:
       TargetFunctionArn: !GetAtt Control.Arn
       AuthType: NONE
       InvokeMode: BUFFERED
-  # Public: every call carries the owner's hosted session (hosting-api.md).
+  # Public: every call carries a hosting token the account service minted
+  # (hosting-api.md). No CloudFront is in front of this URL, so the
+  # function's reserved concurrency and its per-address limit bound it.
   ControlUrlPublic:
     Type: AWS::Lambda::Permission
     Properties:
@@ -216,7 +239,7 @@ Resources:
     Properties:
       FunctionName: leverage-hosting-admin
       Description: The admin API the account service calls with its roles.
-      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting'
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-jobs'
       Runtime: !Ref Runtime
       Architectures: [arm64]
       Handler: handlers.Hosting::Handlers.admin
@@ -280,13 +303,13 @@ Resources:
       Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
       MemorySize: 1024
       Timeout: 900
-      EphemeralStorage: {Size: 2048}
       Environment:
         Variables:
           NAMES_TABLE: !ImportValue LeverageHostingNamesTable
           RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
           FIGURES_TABLE: !ImportValue LeverageHostingFiguresTable
           SITES_BUCKET: !ImportValue LeverageHostingSitesBucket
+          UNPACK_FUNCTION_NAME: leverage-hosting-site-unpack
           APPS_DOMAIN: !Ref AppsDomain
           APP_ROLE_ARN: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-app'
           APP_SUBNET_IDS: !Join [',', [!ImportValue LeverageHostingSubnetA, !ImportValue LeverageHostingSubnetB]]
@@ -309,6 +332,28 @@ Resources:
       FunctionName: !Ref Deploy
       Qualifier: $LATEST
       MaximumRetryAttempts: 2
+  # Copies a static site's files out of its image for the deploy worker,
+  # which invokes it and waits; its role may only read the apps'
+  # repositories and write under sites/ (gate 8). A layer streams to /tmp,
+  # at most 512 MB compressed.
+  SiteUnpack:
+    Type: AWS::Lambda::Function
+    DependsOn: SiteUnpackLogs
+    Properties:
+      FunctionName: leverage-hosting-site-unpack
+      Description: Copies a static site's files from its image, within the site's caps.
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-site-unpack'
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: handlers.Hosting::Handlers.site_unpack
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
+      MemorySize: 1024
+      Timeout: 600
+      EphemeralStorage: {Size: 1024}
+      Environment:
+        Variables:
+          SITES_BUCKET: !ImportValue LeverageHostingSitesBucket
+          APPS_ACCOUNT_ID: !Ref 'AWS::AccountId'
   Teardown:
     Type: AWS::Lambda::Function
     DependsOn: TeardownLogs
@@ -343,7 +388,7 @@ Resources:
     Properties:
       FunctionName: leverage-hosting-warm
       Description: Invokes every live app once a week, spread over one hour.
-      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting'
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-jobs'
       Runtime: !Ref Runtime
       Architectures: [arm64]
       Handler: handlers.Hosting::Handlers.warm
@@ -360,7 +405,7 @@ Resources:
     Properties:
       FunctionName: leverage-hosting-figures
       Description: Folds the router's lines into each app's daily figures.
-      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting'
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-jobs'
       Runtime: !Ref Runtime
       Architectures: [arm64]
       Handler: handlers.Hosting::Handlers.figures
@@ -382,7 +427,7 @@ Resources:
     Properties:
       FunctionName: leverage-hosting-database-guard
       Description: While the cluster is awake, ends long statements and closes full databases.
-      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting'
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-jobs'
       Runtime: !Ref Runtime
       Architectures: [arm64]
       Handler: handlers.Hosting::Handlers.database_guard
@@ -403,7 +448,7 @@ Resources:
     Properties:
       FunctionName: leverage-hosting-rotate-salt
       Description: Changes the visitor key's salt each week.
-      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting'
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-jobs'
       Runtime: !Ref Runtime
       Architectures: [arm64]
       Handler: handlers.Hosting::Handlers.rotate_salt

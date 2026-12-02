@@ -1,9 +1,7 @@
 require "aws-sdk-ecr"
 require "aws-sdk-sts"
 require "net/http"
-require "stringio"
-require "rubygems/package"
-require "zlib"
+require "tempfile"
 
 module Hosting
   module AwsAdapters
@@ -15,16 +13,19 @@ module Hosting
         ecr:BatchCheckLayerAvailability ecr:InitiateLayerUpload ecr:UploadLayerPart
         ecr:CompleteLayerUpload ecr:PutImage ecr:BatchGetImage
       ].freeze
-      SITE_ROOT = "site/".freeze
       MAX_LAYER_BYTES = 512 * 1024 * 1024
 
-      def initialize(client:, sts:, account_id:, region:, push_role_arn:, ecr_for_credentials:)
+      # download: callable(url, max_bytes) { |file| } (Registry.download in
+      # production), so the tests hand layers over without a network.
+      def initialize(client:, sts:, account_id:, region:, push_role_arn:, ecr_for_credentials:,
+                     download: ->(url, max_bytes, &block) { self.class.download(url, max_bytes, &block) })
         @client = client
         @sts = sts
         @account_id = account_id
         @region = region
         @push_role_arn = push_role_arn
         @ecr_for_credentials = ecr_for_credentials
+        @download = download
       end
 
       def self.repository_name(app_id)
@@ -84,36 +85,47 @@ module Hosting
         nil
       end
 
-      # Yields each regular file under /site/ in the image's layers, later
-      # layers winning, as [path below /site/, bytes].
-      def site_files(app_id, digest)
+      # Yields each regular file under /site/ in the image's layers, in
+      # layer order (a later one replaces an earlier one of the same path),
+      # as [path below /site/, bytes]. Each layer streams to a temporary
+      # file, at most MAX_LAYER_BYTES, and is read from there with the caps
+      # of LayerReader; no whole layer is ever held in memory. Runs only in
+      # the site unpacker, whose role can read the apps' repositories and
+      # write the sites bucket and nothing else.
+      def site_files(app_id, digest, max_file_bytes:, budget: LayerReader::Budget.new)
         name = self.class.repository_name(app_id)
         image = @client.batch_get_image(repository_name: name, image_ids: [{ image_digest: "sha256:#{digest}" }],
                                         accepted_media_types: ["application/vnd.oci.image.manifest.v1+json",
                                                                "application/vnd.docker.distribution.manifest.v2+json"]).images.first
         raise DeployFailure.new("image_not_found") unless image
         manifest = JSON.parse(image.image_manifest)
-        files = {}
         Array(manifest["layers"]).each do |layer|
+          raise DeployFailure.new("image_invalid", "a layer is over #{MAX_LAYER_BYTES} bytes") if layer["size"].to_i > MAX_LAYER_BYTES
           url = @client.get_download_url_for_layer(repository_name: name, layer_digest: layer["digest"]).download_url
-          read_layer(url, layer["mediaType"].to_s) { |path, bytes| files[path] = bytes }
+          @download.call(url, MAX_LAYER_BYTES) do |file|
+            LayerReader.each_site_file(file, budget: budget, max_file_bytes: max_file_bytes) { |path, bytes| yield path, bytes }
+          end
         end
-        files.each { |path, bytes| yield path, bytes }
       end
 
-      private
-
-      def read_layer(url, media_type)
-        bytes = Net::HTTP.get_response(URI(url)).tap { |r| raise DeployFailure.new("image_invalid") unless r.is_a?(Net::HTTPSuccess) }.body
-        raise DeployFailure.new("image_invalid") if bytes.bytesize > MAX_LAYER_BYTES
-        io = StringIO.new(bytes)
-        io = Zlib::GzipReader.new(io) if media_type.end_with?("gzip") || bytes.start_with?("\x1f\x8b".b)
-        Gem::Package::TarReader.new(io).each do |entry|
-          path = entry.full_name.delete_prefix("./").delete_prefix("/")
-          next unless entry.file? && path.start_with?(SITE_ROOT)
-          relative = path.delete_prefix(SITE_ROOT)
-          next if relative.empty? || File.basename(relative).start_with?(".wh.")
-          yield relative, entry.read.to_s
+      # Streams the layer at url into a temporary file, refusing it once it
+      # passes max_bytes, and yields the file from its start.
+      def self.download(url, max_bytes, http: Net::HTTP)
+        uri = URI(url)
+        Tempfile.create("layer", binmode: true) do |file|
+          http.start(uri.host, uri.port, use_ssl: uri.scheme == "https", open_timeout: 10, read_timeout: 60) do |connection|
+            connection.request_get(uri.request_uri) do |response|
+              raise DeployFailure.new("image_invalid", "the layer could not be read") unless response.is_a?(Net::HTTPSuccess)
+              written = 0
+              response.read_body do |chunk|
+                written += chunk.bytesize
+                raise DeployFailure.new("image_invalid", "a layer is over #{max_bytes} bytes") if written > max_bytes
+                file.write(chunk)
+              end
+            end
+          end
+          file.rewind
+          yield file
         end
       end
     end

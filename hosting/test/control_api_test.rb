@@ -178,6 +178,72 @@ class ControlApiTest < Minitest::Test
     assert_equal @w.signer.key.public_to_der, key["public_key"].unpack1("m0")
   end
 
+  # Gate 2: the public keys are read from KMS once per execution
+  # environment, not on every call.
+  def test_public_keys_are_read_from_kms_once
+    3.times { assert_equal 200, @w.call("GET", "/v1/keys", token: nil).first }
+    assert_equal 1, @w.signer.public_key_reads
+  end
+
+  # Gate 2: a bearer the account service called invalid is refused for a
+  # minute without asking it again; a valid one is asked every time.
+  def test_an_invalid_bearer_is_remembered_for_a_minute
+    bad = "lht1.made-up-unknown-hosting-token.cccccccccccc"
+    3.times { assert_equal ["session_invalid", 401], refusal(@w.grant(token: bad)) }
+    assert_equal [bad], @w.accounts.checks
+    @w.time += 61
+    assert_equal ["session_invalid", 401], refusal(@w.grant(token: bad))
+    assert_equal [bad, bad], @w.accounts.checks
+
+    @w.accounts.checks.clear
+    2.times { @w.call("GET", app_path) }
+    assert_equal [World::TOKEN, World::TOKEN], @w.accounts.checks, "a valid bearer is checked on every call"
+
+    # An account service that cannot answer is never taken for a refusal.
+    @w.accounts.down = true
+    other = "lht1.made-up-other-hosting-token.dddddddddddd"
+    assert_equal ["account_service_unavailable", 502], refusal(@w.grant(token: other))
+    @w.accounts.down = false
+    @w.accounts.sessions[other] = { "account_id" => World::OTHER_ACCOUNT, "verified" => true, "locked" => false }
+    assert_equal 201, @w.grant(token: other).first
+  end
+
+  # Gate 3: the bearer is the account service's hosting token, whose
+  # characters include the dot.
+  def test_a_hosting_token_is_accepted_as_the_bearer
+    token = "lht1.#{"a" * 120}.#{"b" * 43}"
+    @w.accounts.sessions[token] = { "account_id" => World::ACCOUNT, "verified" => true, "locked" => false }
+    assert_equal 201, @w.grant(token: token).first
+    assert_equal ["session_invalid", 401], refusal(@w.grant(token: "lht1.#{"a" * 600}"))
+    assert_equal ["session_invalid", 401], refusal(@w.grant(token: "lht1 with spaces in it"))
+  end
+
+  # Gate 2: each address gets 60 calls a minute in one execution
+  # environment, before any account service call.
+  def test_each_address_is_limited_before_any_account_service_call
+    control = Hosting::ControlApi.new(@w.deps)
+    60.times { assert_equal 200, control.call(@w.request("GET", "/v1/keys", token: nil)).status }
+    response = control.call(@w.request("GET", app_path))
+    assert_equal [429, "rate_limited", "60"], [response.status, JSON.parse(response.body).dig("error", "code"), response.headers["retry-after"]]
+    assert_empty @w.accounts.checks, "a limited call costs no account service call"
+    assert_equal 200, control.call(@w.request("GET", "/v1/keys", token: nil, source_ip: "203.0.113.9")).status, "another address"
+    @w.time += 60
+    assert_equal 200, control.call(@w.request("GET", "/v1/keys", token: nil)).status, "the next minute"
+  end
+
+  def test_the_limiter_keeps_a_bounded_number_of_addresses
+    limiter = Hosting::RateLimiter.new(limit: 1, max_keys: 3)
+    now = Time.utc(2026, 12, 1, 10)
+    %w[a b c d].each { |ip| assert_nil limiter.wait_for(ip, now) }
+    assert_nil limiter.wait_for("a", now), "the oldest address was forgotten"
+    refute_nil limiter.wait_for("d", now)
+    recent = Hosting::RecentSet.new(seconds: 60, max_items: 2)
+    %w[x y z].each { |token| recent.add(token, now) }
+    refute recent.include?("x", now)
+    assert recent.include?("z", now)
+    refute recent.include?("z", now + 60)
+  end
+
   def test_unknown_routes_and_no_store
     response = @w.control.call(@w.request("GET", "/v1/nothing"))
     assert_equal 404, response.status

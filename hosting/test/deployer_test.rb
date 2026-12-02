@@ -69,7 +69,11 @@ class DeployerTest < Minitest::Test
       "ALTER ROLE #{login} CONNECTION LIMIT 5", "CREATE DATABASE #{login} OWNER #{login}",
       "REVOKE ALL ON DATABASE #{login} FROM PUBLIC", "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC",
       "REVOKE CONNECT ON DATABASE template1 FROM PUBLIC", "ALTER ROLE #{login} SET idle_session_timeout = '60s'",
-      "ALTER ROLE #{login} SET statement_timeout = '25s'", "ALTER ROLE #{login} SET temp_file_limit = '256MB'"
+      "ALTER ROLE #{login} SET statement_timeout = '25s'", "ALTER ROLE #{login} SET temp_file_limit = '256MB'",
+      # Gate 4: on the database too, and open while under the cap.
+      "ALTER DATABASE #{login} SET statement_timeout = '25s'", "ALTER DATABASE #{login} SET idle_session_timeout = '60s'",
+      "GRANT CONNECT, CREATE, TEMPORARY ON DATABASE #{login} TO #{login}",
+      "ALTER DATABASE #{login} RESET default_transaction_read_only"
     ]
     hardening.each { |statement| assert_includes sql, statement }
 
@@ -190,8 +194,79 @@ class DeployerTest < Minitest::Test
     assert_equal({ body: "<h1>hi</h1>", content_type: "text/html; charset=utf-8" }, @w.sites.objects[prefix + "index.html"])
     assert_equal "text/css; charset=utf-8", @w.sites.objects[prefix + "css/site.css"][:content_type]
     assert_equal 2, @w.sites.objects.length
-    refute @w.journal.any? { |entry| %i[publish sql invoke].include?(entry.first) }
+    refute @w.journal.any? { |entry| %i[publish sql].include?(entry.first) }
+    # Gate 8: the deploy worker only asks the site unpacker function, and
+    # waits a little longer than that function's 600-second timeout.
+    assert_equal [[:invoke, "leverage-hosting-site-unpack", nil, 610]], @w.journal.select { |entry| entry.first == :invoke }
     assert_equal %w[live static] + [prefix], @w.store.name(grant["app"]["name"]).values_at("state", "kind", "target")
+  end
+
+  # Gate 1: a site's caps, checked before any file is written, so a refused
+  # site leaves nothing in the bucket.
+  def test_a_static_site_over_its_caps_is_refused_and_writes_nothing
+    four_mb = Hosting::SiteUnpacker::MAX_FILE_BYTES
+    assert_equal 4 * 1024 * 1024, four_mb, "the router serves a file in one answer"
+    cases = {
+      "a file over 4 MB" => { "index.html" => "x", "big.bin" => "x" * (four_mb + 1) },
+      "too many files" => (0..Hosting::SiteUnpacker::MAX_FILES).to_h { |n| ["f#{n}.txt", "x"] },
+      "too many bytes" => (0..25).to_h { |n| ["part#{n}.bin", "x" * four_mb] }
+    }
+    cases.each do |label, files|
+      @w = World.new
+      _, grant = @w.grant(manifest: { "stack" => "static_site" })
+      @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: files)
+      deploy = run_deploy(grant, push: false)
+      assert_equal ["failed", "image_invalid"], [deploy["state"], deploy["failure"]["code"]], label
+      assert_empty @w.sites.objects, label
+      assert_equal "reserved", deploy["app"]["state"], label
+    end
+  end
+
+  def test_a_static_site_at_its_caps_is_unpacked
+    four_mb = Hosting::SiteUnpacker::MAX_FILE_BYTES
+    files = (1..24).to_h { |n| ["part#{n}.bin", "x" * four_mb] }.merge("index.html" => "x" * (4 * 1024 * 1024 - 24))
+    assert_equal Hosting::SiteUnpacker::MAX_SITE_BYTES, files.values.sum(&:bytesize) + 24
+    _, grant = @w.grant(manifest: { "stack" => "static_site" })
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: files)
+    assert_equal "succeeded", run_deploy(grant, push: false)["state"]
+    assert_equal 25, @w.sites.objects.length
+  end
+
+  # A later layer's file replaces an earlier one's, and only the files kept
+  # count toward the caps.
+  def test_a_replaced_file_counts_once
+    unpacker = Hosting::SiteUnpacker.new(@w.deps)
+    app_id = @w.grant(manifest: { "stack" => "static_site" }).last["app"]["app_id"]
+    big = "x" * Hosting::SiteUnpacker::MAX_FILE_BYTES
+    layers = Array.new(40) { ["same.bin", big] } + [["index.html", "<h1>hi</h1>"]]
+    @w.registry.define_singleton_method(:site_files) { |*, **, &block| layers.each { |path, bytes| block.call(path, bytes) } }
+    prefix = "sites/#{app_id}/deploy_#{"a" * 26}/"
+    assert_equal({ "files" => 2, "bytes" => big.bytesize + 11 },
+                 unpacker.run({ "app_id" => app_id, "image_digest" => World::DIGEST, "prefix" => prefix }))
+  end
+
+  def test_the_site_unpacker_writes_only_under_the_deploys_own_prefix
+    unpacker = Hosting::SiteUnpacker.new(@w.deps)
+    app_id = @w.grant(manifest: { "stack" => "static_site" }).last["app"]["app_id"]
+    good = "sites/#{app_id}/deploy_#{"a" * 26}/"
+    ["sites/#{app_id}/", "sites/aaaaaaaaaaaa/deploy_#{"a" * 26}/", "#{good}../", "other/#{app_id}/deploy_#{"a" * 26}/"].each do |prefix|
+      assert_raises(ArgumentError, prefix) { unpacker.run({ "app_id" => app_id, "image_digest" => World::DIGEST, "prefix" => prefix }) }
+    end
+    assert_raises(ArgumentError) { unpacker.run({ "app_id" => app_id, "image_digest" => "sha256:#{World::DIGEST}", "prefix" => good }) }
+    assert_equal({ "failure" => { "code" => "image_not_found", "message" => "image not found" } },
+                 unpacker.run({ "app_id" => app_id, "image_digest" => World::DIGEST, "prefix" => good }))
+  end
+
+  def test_an_unpacker_that_fails_fails_the_function_step
+    _, grant = @w.grant(manifest: { "stack" => "static_site" })
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: { "index.html" => "x" })
+    @w.functions.handlers["leverage-hosting-site-unpack"] = ->(*) { raise Fakes::FunctionError, "boom" }
+    assert_equal "function_failed", run_deploy(grant, push: false)["failure"]["code"]
+    @w = World.new
+    _, grant = @w.grant(manifest: { "stack" => "static_site" })
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: { "index.html" => "x" })
+    @w.functions.handlers["leverage-hosting-site-unpack"] = ->(*) { JSON.generate({ "failure" => { "code" => "made_up", "message" => "m" } }) }
+    assert_equal "function_failed", run_deploy(grant, push: false)["failure"]["code"], "only the image codes pass through"
   end
 
   # A dot file or folder in the image is never uploaded (HA-13).

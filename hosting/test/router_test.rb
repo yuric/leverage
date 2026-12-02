@@ -199,17 +199,21 @@ class RouterTest < Minitest::Test
     @w = World.new
     _, grant = @w.grant(manifest: { "stack" => "static_site" })
     app_id = grant["app"]["app_id"]
-    big = "x" * (4 * 1024 * 1024 + 1)
-    @w.registry.push(app_id, World::DIGEST, files: { "index.html" => "<h1>hi</h1>", "big.bin" => big })
+    four_mb = "x" * (4 * 1024 * 1024)
+    @w.registry.push(app_id, World::DIGEST, files: { "index.html" => "<h1>hi</h1>", "four.bin" => four_mb })
     _, deploy = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
     Hosting::Deployer.new(@w.deps).run(deploy["deploy_id"])
     @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share", { "action_id" => World::ACTION, "shared" => true })
     host = "#{grant["app"]["name"]}.apps.example"
     page = @w.visit("GET", host, "/", headers: PAGE)
     assert_equal [200, "<h1>hi</h1>", "text/html; charset=utf-8"], [page.status, page.body, page.headers["content-type"]]
-    redirect = @w.visit("GET", host, "/big.bin")
-    assert_equal 302, redirect.status
-    assert_equal "https://sites.s3.example/sites/#{app_id}/#{deploy["deploy_id"]}/big.bin?expires=60", redirect.headers["location"]
+    # Gate 1: the largest file a site may hold is served by the router
+    # itself; nothing is handed out as a link to the bucket.
+    largest = @w.visit("GET", host, "/four.bin")
+    assert_equal [200, four_mb.bytesize, nil], [largest.status, largest.body.bytesize, largest.headers["location"]]
+    @w.sites.put("sites/#{app_id}/#{deploy["deploy_id"]}/planted.bin", "x" * (4 * 1024 * 1024 + 1), "application/octet-stream")
+    planted = @w.visit("GET", host, "/planted.bin")
+    assert_equal [502, nil], [planted.status, planted.headers["location"]], "a file over the cap is never served or linked"
     assert_equal 404, @w.visit("GET", host, "/missing.html").status
     assert_equal 404, @w.visit("GET", host, "/%2e%2e/secret").status
     assert_equal 405, @w.visit("POST", host, "/").status

@@ -5,6 +5,11 @@ module Hosting
   class Jobs
     SALT_DAYS = 8
     FIGURE_DAYS = 2
+    # The guard's passes in one invocation, the pause between them and the
+    # seconds it may spend, within its function's 55-second timeout.
+    GUARD_PASSES = 4
+    GUARD_PAUSE = 14
+    GUARD_BUDGET = 45
 
     # The ISO week a visitor key's salt belongs to.
     def self.week(time)
@@ -35,10 +40,25 @@ module Hosting
       end
     end
 
-    # Ends app statements over 60 seconds, only while the cluster is awake.
+    # Ends app statements past the timeout, only while the cluster is awake,
+    # in several passes a minute: the schedule's finest rate is one minute,
+    # and the login can turn its statement timeout off for its own session.
+    # The first pass also closes any database over the size cap, so a full
+    # one is closed within a minute rather than at the next hourly figures.
     def database_guard
-      return 0 unless awake?
-      AppDatabase.new(@deps.database).end_long_statements!
+      started = @deps.now
+      ended = 0
+      GUARD_PASSES.times do |pass|
+        if pass.positive?
+          break if @deps.now - started + GUARD_PAUSE > GUARD_BUDGET
+          @deps.sleeper.call(GUARD_PAUSE)
+        end
+        next unless awake?
+        database = AppDatabase.new(@deps.database)
+        close_full_databases(database) if pass.zero?
+        ended += database.end_long_statements!
+      end
+      ended
     end
 
     # The hourly fold of the router's lines into each app's figures, with
@@ -87,12 +107,26 @@ module Hosting
 
     private
 
-    # Over 1 GB a login may not connect; under it again, it may (HA-12).
+    # Over 1 GB a login may not connect, its sessions end and its database
+    # is read-only; under it again, it may (HA-12).
     def database_limit(app, bytes)
       full = bytes > AppDatabase::SIZE_LIMIT
       return {} if full == (app["database_full"] == true)
-      AppDatabase.new(@deps.database).connection_limit!(app["app_id"], full ? 0 : AppDatabase::CONNECTION_LIMIT)
+      database = AppDatabase.new(@deps.database)
+      full ? database.close!(app["app_id"]) : database.open!(app["app_id"])
       { "database_full" => full }
+    end
+
+    # The guard's part of the cap: only closing. Opening again waits for the
+    # hourly figures, which read every app.
+    def close_full_databases(database)
+      database.sizes.each do |app_id, bytes|
+        next unless bytes > AppDatabase::SIZE_LIMIT && Ids::APP_ID.match?(app_id)
+        app = @store.app(app_id)
+        next unless app && app["database_full"] != true && !%w[removing removed].include?(app["state"])
+        database.close!(app_id)
+        @store.update_app(app_id, set: { "database_full" => true })
+      end
     end
 
     def awake?

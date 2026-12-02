@@ -74,15 +74,18 @@ module Fakes
 
   class Accounts
     attr_accessor :sessions, :limits, :codes, :down
+    attr_reader :checks
 
     def initialize
       @sessions = {}
       @limits = Hash.new(1)
       @codes = {}
       @down = false
+      @checks = []
     end
 
     def check_session(token)
+      @checks << token
       raise Hosting::Error.new(502, "account_service_unavailable") if down
       Fakes.copy(sessions[token])
     end
@@ -143,7 +146,10 @@ module Fakes
       @repositories.delete(app_id)
     end
 
-    def site_files(app_id, digest, &block)
+    # The pushed files in order, as the adapter yields a layer's; the real
+    # adapter's caps are LayerReader's, tested on their own.
+    def site_files(app_id, digest, max_file_bytes:, &block)
+      raise Hosting::DeployFailure.new("image_not_found") unless @images[app_id].key?(digest)
       @images[app_id].fetch(digest).fetch(:files).each(&block)
     end
   end
@@ -239,11 +245,12 @@ module Fakes
   end
 
   class Signer
-    attr_reader :key, :signed
+    attr_reader :key, :signed, :public_key_reads
 
     def initialize
       @key = OpenSSL::PKey::EC.generate("prime256v1")
       @signed = []
+      @public_key_reads = 0
     end
 
     def sign(key_arn, bytes)
@@ -252,6 +259,7 @@ module Fakes
     end
 
     def public_key(_key_arn)
+      @public_key_reads += 1
       @key.public_to_der
     end
   end
@@ -274,10 +282,6 @@ module Fakes
 
     def get(key)
       @objects[key]
-    end
-
-    def presign(key, seconds)
-      "https://sites.s3.example/#{key}?expires=#{seconds}"
     end
 
     def delete_prefix(prefix)

@@ -34,8 +34,47 @@ class JobsTest < Minitest::Test
     assert_equal 0, @jobs.database_guard, "an unreadable cluster is never taken for an awake one"
     assert_empty @w.database.statements
     @w.metrics.database_state = :awake
+    started = @w.time
     @jobs.database_guard
-    assert_match(/pg_terminate_backend.*usename LIKE 'app\\_%'.*interval '60 seconds'/, @w.database.statements.sole)
+    sizes, *passes = @w.database.statements
+    assert_match(/pg_database_size/, sizes)
+    assert_equal 4, passes.length, "four passes in the minute"
+    passes.each { |sql| assert_match(/pg_terminate_backend.*usename LIKE 'app\\_%'.*interval '30 seconds'/, sql) }
+    assert_equal 42, @w.time - started, "14 seconds apart, within the function's 55 seconds"
+  end
+
+  # Gate 4: the guard ends statements past the 25-second timeout plus a
+  # margin, which the login may have turned off for its session.
+  def test_the_guard_ends_statements_past_the_timeout_the_login_could_override
+    assert_equal 30, Hosting::AppDatabase::GUARD_SECONDS
+    assert_operator Hosting::AppDatabase::GUARD_SECONDS, :>, Hosting::AppDatabase::STATEMENT_SECONDS
+    assert_operator Hosting::Jobs::GUARD_PAUSE * (Hosting::Jobs::GUARD_PASSES - 1), :<=, Hosting::Jobs::GUARD_BUDGET
+  end
+
+  # Gate 4: a database over the cap is closed by the guard within the
+  # minute: no new connection, read-only, writes revoked, sessions ended.
+  def test_the_guard_closes_a_full_database_at_once
+    deploy = @w.deploy!
+    app_id = deploy["app"]["app_id"]
+    login = "app_#{app_id}"
+    @w.metrics.database_state = :awake
+    @w.database.sizes[login] = 1024**3 + 1
+    @w.database.sizes["app_aaaaaaaaaaaa"] = 1024**3 + 1 # a database with no app record is left alone
+    @w.database.statements.clear
+    @jobs.database_guard
+    closing = [
+      "ALTER ROLE #{login} CONNECTION LIMIT 0",
+      "ALTER DATABASE #{login} SET default_transaction_read_only = on",
+      "REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE #{login} FROM #{login}",
+      "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '#{login}'"
+    ]
+    assert_equal closing, @w.database.statements[1, 4], "in this order: no new session, read-only, then the open ones end"
+    refute @w.database.statements.any? { |sql| sql.include?("app_aaaaaaaaaaaa") && !sql.include?("pg_database_size") }
+    assert @w.store.app(app_id)["database_full"]
+
+    @w.database.statements.clear
+    @jobs.database_guard
+    refute @w.database.statements.any? { |sql| sql.include?("CONNECTION LIMIT") }, "an app already closed is not closed again"
   end
 
   def test_figures_fold_lines_sizes_and_the_database_limit
@@ -59,19 +98,27 @@ class JobsTest < Minitest::Test
     @w.metrics.database_state = :awake
     @w.database.sizes["app_#{app_id}"] = 1024**3 + 1
     @jobs.figures
+    login = "app_#{app_id}"
     assert @w.store.app(app_id)["database_full"]
-    assert_includes @w.database.statements, "ALTER ROLE app_#{app_id} CONNECTION LIMIT 0"
+    assert_includes @w.database.statements, "ALTER ROLE #{login} CONNECTION LIMIT 0"
+    assert_includes @w.database.statements, "ALTER DATABASE #{login} SET default_transaction_read_only = on"
+    assert_includes @w.database.statements, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '#{login}'"
     _, body = @w.call("GET", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app")
     assert body["app"]["database_full"]
 
-    # A deploy of a full app keeps its connection limit at 0.
+    # A deploy of a full app keeps it closed.
     @w.database.statements.clear
     @w.deploy!(digest: World::OTHER_DIGEST)
-    assert_includes @w.database.statements, "ALTER ROLE app_#{app_id} CONNECTION LIMIT 0"
+    assert_includes @w.database.statements, "ALTER ROLE #{login} CONNECTION LIMIT 0"
+    assert_includes @w.database.statements, "REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE #{login} FROM #{login}"
+    refute @w.database.statements.any? { |sql| sql.start_with?("GRANT") }
 
+    @w.database.statements.clear
     @w.database.sizes["app_#{app_id}"] = 1000
     @jobs.figures
     refute @w.store.app(app_id)["database_full"]
-    assert_includes @w.database.statements, "ALTER ROLE app_#{app_id} CONNECTION LIMIT 5"
+    assert_equal ["GRANT CONNECT, CREATE, TEMPORARY ON DATABASE #{login} TO #{login}",
+                  "ALTER DATABASE #{login} RESET default_transaction_read_only",
+                  "ALTER ROLE #{login} CONNECTION LIMIT 5"], @w.database.statements.drop(1)
   end
 end

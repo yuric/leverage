@@ -1,16 +1,26 @@
 module Hosting
-  # The control API the Mac helper calls with the owner's hosted session
-  # (hosting-api.md, "Mac calls"; FR-177, FR-187, HA-8, HA-18, HA-23).
+  # The control API the Mac helper calls with a hosting token the account
+  # service minted from the owner's hosted session (hosting-api.md, "Mac
+  # calls"; FR-177, FR-187, HA-8, HA-18, HA-23). Its function URL is public,
+  # so each address is limited, a bearer the account service called
+  # invalid is remembered for a minute, and the public keys are read from
+  # KMS once per execution environment.
   class ControlApi
     GRANT_SECONDS = 15 * 60
     NAME_ATTEMPTS = 8
+    BEARER = /\ABearer ([A-Za-z0-9_.-]{20,512})\z/
 
-    def initialize(deps)
+    def initialize(deps, limiter: RateLimiter.new, invalid: RecentSet.new)
       @deps = deps
       @store = deps.store
+      @limiter = limiter
+      @invalid = invalid
+      @public_keys = {}
     end
 
     def call(request)
+      wait = @limiter.wait_for(request.source_ip.to_s, @deps.now)
+      raise Error.new(429, "rate_limited", headers: { "retry-after" => wait.to_s }) if wait
       response = route(request)
       response.headers["cache-control"] = "no-store"
       response
@@ -44,15 +54,23 @@ module Hosting
 
     # --- Authentication ----------------------------------------------------
 
-    # The hosted session: asked of the account service on every call, never
-    # stored (hosting-api.md, "Mac calls").
-    def account_for!(request)
-      token = /\ABearer ([A-Za-z0-9_-]{20,200})\z/.match(request.header("authorization").to_s)&.[](1)
+    # The hosting token: asked of the account service on every call, never
+    # stored (hosting-api.md, "Mac calls"). A token the account service
+    # called invalid is refused for the next minute without asking again.
+    # Reads stay open to a locked account's own token, so the helper can see
+    # a deploy end; changes are refused.
+    def account_for!(request, read: false)
+      token = BEARER.match(request.header("authorization").to_s)&.[](1)
       raise Error.new(401, "session_invalid") unless token
+      raise Error.new(401, "session_invalid") if @invalid.include?(token, @deps.now)
       session = @deps.accounts.check_session(token)
-      raise Error.new(401, "session_invalid") unless session
+      unless session
+        @invalid.add(token, @deps.now)
+        raise Error.new(401, "session_invalid")
+      end
       account_id = session["account_id"]
       raise Error.new(403, "account_unverified") unless session["verified"]
+      return account_id if read
       raise Error.new(403, "account_locked") if session["locked"]
       ensure_usable!(@store.account(account_id))
       account_id
@@ -193,14 +211,8 @@ module Hosting
       Http.json(200, Views.deploy(deploy, @store, @deps.config))
     end
 
-    # Reads stay open to a locked account's own session, so the helper can
-    # see a deploy end; changes are refused.
     def account_for_read!(request)
-      account_for!(request)
-    rescue Error => e
-      raise unless %w[account_locked account_deleted].include?(e.code)
-      token = request.header("authorization").to_s.split(" ", 2).last
-      @deps.accounts.check_session(token)["account_id"]
+      account_for!(request, read: true)
     end
 
     # --- A task's app: read, Share, Remove app -----------------------------
@@ -239,6 +251,8 @@ module Hosting
 
     def set_share(app, shared)
       raise Error.new(409, "app_not_live") unless app["state"] == "live"
+      # An admin's Make private holds until an admin clears it (AD-7).
+      raise Error.new(409, "admin_private") if shared && app["admin_private"] == true
       unless app["shared"] == shared
         @store.update_name(app["name"], set: { "shared" => shared })
         app = @store.update_app(app["app_id"], set: { "shared" => shared,
@@ -267,10 +281,13 @@ module Hosting
                 })
     end
 
+    # A key's public half never changes, so each is read from KMS once per
+    # execution environment.
     def keys
       Http.json(200, { "keys" => @deps.config.receipt_keys.map do |key|
+        public_key = (@public_keys[key["key_arn"]] ||= [@deps.signer.public_key(key["key_arn"])].pack("m0"))
         { "key_id" => key["key_id"], "status" => key["status"], "algorithm" => "ECDSA_SHA_256", "curve" => "P-256",
-          "public_key" => [@deps.signer.public_key(key["key_arn"])].pack("m0") }
+          "public_key" => public_key }
       end })
     end
   end
@@ -284,7 +301,7 @@ module Hosting
         "app_id" => app["app_id"], "name" => app["name"], "address" => config.address(app["name"]),
         "workspace_id" => app["workspace_id"], "task_id" => app["task_id"], "action_id" => app["action_id"],
         "stack" => app["stack"], "state" => app["state"], "shared" => app["shared"] == true,
-        "database_full" => app["database_full"] == true,
+        "admin_private" => app["admin_private"] == true, "database_full" => app["database_full"] == true,
         "live_image_digest" => app["live_digest"], "deployed_at" => app["deployed_at"]
       }
     end

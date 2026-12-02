@@ -87,6 +87,36 @@ class AdminApiTest < Minitest::Test
     refute @w.store.app(deploy["app"]["app_id"])["shared"]
   end
 
+  # AD-7: an admin's Make private sticks. The owner's Share is refused
+  # until an admin clears the flag; Share off stays allowed.
+  def test_make_private_holds_until_an_admin_allows_share_again
+    deploy = @w.deploy!
+    app_id = deploy["app"]["app_id"]
+    share = ->(on) { @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share", { "action_id" => World::ACTION, "shared" => on }) }
+    assert_equal 200, share.call(true).first
+
+    status, body = @w.admin_call("POST", "/admin/v1/apps/#{app_id}/make-private", {})
+    assert_equal [200, false, true, 2], [status, body["shared"], body["admin_private"], body["gate_generation"]]
+    refute @w.store.name(deploy["app"]["name"])["shared"]
+
+    assert_equal ["admin_private", 409], refusal(share.call(true))
+    refute @w.store.name(deploy["app"]["name"])["shared"], "the refused Share changed nothing"
+    status, body = share.call(false)
+    assert_equal [200, false, true], [status, body["app"]["shared"], body["app"]["admin_private"]]
+    assert_equal true, @w.admin_call("GET", "/admin/v1/apps/#{app_id}").last["admin_private"]
+    assert_equal true, @w.admin_call("GET", "/admin/v1/accounts/#{World::ACCOUNT}/apps").last["apps"].sole["admin_private"]
+
+    # Only the web role may clear it, with an empty body.
+    assert_equal ["forbidden", 403], refusal(@w.admin_call("POST", "/admin/v1/apps/#{app_id}/allow-share", {}, role: World::WORKER_ROLE))
+    assert_equal ["invalid_request", 400], refusal(@w.admin_call("POST", "/admin/v1/apps/#{app_id}/allow-share", { "x" => 1 }))
+    assert_equal ["not_found", 404], refusal(@w.admin_call("POST", "/admin/v1/apps/aaaaaaaaaaaa/allow-share", {}))
+    status, body = @w.admin_call("POST", "/admin/v1/apps/#{app_id}/allow-share", {})
+    assert_equal [200, { "app_id" => app_id, "admin_private" => false }], [status, body]
+    refute @w.store.name(deploy["app"]["name"])["shared"], "allowing Share does not share the app"
+    status, body = share.call(true)
+    assert_equal [200, true, false], [status, body["app"]["shared"], body["app"]["admin_private"]]
+  end
+
   def test_take_down_removes_everything_and_is_idempotent
     deploy = @w.deploy!
     app_id = deploy["app"]["app_id"]

@@ -41,6 +41,7 @@ class World
       config: Hosting::Config.new(
         apps_domain: "apps.example", abuse_address: "abuse@example.test", accounts_url: "https://accounts.example.test",
         deploy_function_name: "leverage-hosting-deploy", teardown_function_name: "leverage-hosting-teardown",
+        unpack_function_name: "leverage-hosting-site-unpack",
         app_role_arn: "arn:aws:iam::123456789012:role/leverage-hosting-app",
         app_subnet_ids: %w[subnet-aaaa subnet-bbbb], app_security_group_id: "sg-apps",
         cluster_endpoint: "cluster.example.internal",
@@ -52,10 +53,17 @@ class World
       log: ->(line) { @lines << line }, clock: -> { @time }, random: Random.new(7),
       sleeper: ->(seconds) { @time += seconds }
     )
+    # The site unpacker function, run in process on the same fakes.
+    @functions.handlers["leverage-hosting-site-unpack"] = lambda do |payload, _qualifier, _timeout|
+      JSON.generate(Hosting::SiteUnpacker.new(@deps).run(payload))
+    end
   end
 
+  # The tests make many calls from one address in one frozen minute, so
+  # their control API's address limit is high; ControlApiTest checks the
+  # default one.
   def control
-    @control ||= Hosting::ControlApi.new(@deps)
+    @control ||= Hosting::ControlApi.new(@deps, limiter: Hosting::RateLimiter.new(limit: 100_000))
   end
 
   def admin

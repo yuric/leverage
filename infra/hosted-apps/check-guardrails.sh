@@ -73,14 +73,47 @@ check 'DNS firewall: one ALLOW, then BLOCK of every other name last' \
 
 # The cluster.
 cluster=$("${aws_cmd[@]}" rds describe-db-clusters --db-cluster-identifier leverage-hosting-apps --query 'DBClusters[0]')
-check 'cluster: 0 to 4 ACU, pauses after 300 s' \
-  '.ServerlessV2ScalingConfiguration | .MinCapacity == 0 and .MaxCapacity == 4 and .SecondsUntilAutoPause == 300' "$cluster"
+check 'cluster: 0 to at most 2 ACU, pauses after 300 s' \
+  '.ServerlessV2ScalingConfiguration | .MinCapacity == 0 and .MaxCapacity <= 2 and .SecondsUntilAutoPause == 300' "$cluster"
 check 'cluster: Data API on, no IAM roles, encrypted, protected' \
   '.HttpEndpointEnabled == true and ((.AssociatedRoles // []) | length) == 0 and .StorageEncrypted and .DeletionProtection and .BackupRetentionPeriod >= 7' \
   "$cluster"
 check 'cluster: only plpgsql, pgcrypto, citext and uuid-ossp allowed' \
   '[.[] | select(.ParameterName == "rds.allowed_extensions") | .ParameterValue] == ["plpgsql,pgcrypto,citext,uuid-ossp"]' \
   "$("${aws_cmd[@]}" rds describe-db-cluster-parameters --db-cluster-parameter-group-name leverage-hosting-apps --source user --query Parameters)"
+
+# The cost ceiling and the public functions' caps (gates 1 and 2).
+check 'a monthly cost budget of at most 50 USD' \
+  'any(.[]; .BudgetName == "leverage-hosting-monthly" and .TimeUnit == "MONTHLY" and (.BudgetLimit.Amount | tonumber) <= 50)' \
+  "$("${aws_cmd[@]}" budgets describe-budgets --account-id "$APPS_ACCOUNT_ID" --query 'Budgets')"
+for function in leverage-hosting-router leverage-hosting-control; do
+  check "$function: reserved concurrency" '.ReservedConcurrentExecutions >= 1' \
+    "$("${aws_cmd[@]}" lambda get-function-concurrency --function-name "$function")"
+done
+
+# role_documents <role>: every inline policy document of the role, as one array.
+role_documents() {
+  local documents='[]' name document
+  while read -r name; do
+    [[ -n "$name" ]] || continue
+    document=$("${aws_cmd[@]}" iam get-role-policy --role-name "$1" --policy-name "$name" --query PolicyDocument)
+    documents=$(jq -c --argjson d "$document" '. + [$d]' <<<"$documents")
+  done < <("${aws_cmd[@]}" iam list-role-policies --role-name "$1" --query 'PolicyNames[]' --output text | tr '\t' '\n')
+  printf '%s\n' "$documents"
+}
+# The allowed actions and resources of a role's documents, flattened.
+allowed='[.[].Statement[] | select(.Effect == "Allow")
+          | {a: (.Action | if type == "array" then . else [.] end), r: (.Resource | if type == "array" then . else [.] end)}]'
+check 'control role: no Data API, no database secret, no invoke on app functions' \
+  "$allowed | all(.[]; (.a | any(startswith(\"rds-data:\") or . == \"*\") | not)
+     and (.r | any(test(\"db-admin|function:app-\")) | not))" \
+  "$(role_documents leverage-hosting)"
+check 'control role: no managed policies' 'length == 0' \
+  "$("${aws_cmd[@]}" iam list-attached-role-policies --role-name leverage-hosting --query AttachedPolicies)"
+check 'site unpacker role: only ECR reads and site writes' \
+  "$allowed | all(.[]; .a | all(. == \"ecr:BatchGetImage\" or . == \"ecr:GetDownloadUrlForLayer\" or . == \"s3:PutObject\"
+     or . == \"logs:CreateLogStream\" or . == \"logs:PutLogEvents\"))" \
+  "$(role_documents leverage-hosting-site-unpack)"
 
 # Receipt keys: every receipt key stack exports LeverageHostingReceiptKeyNArn.
 receipt_keys=$("${aws_cmd[@]}" cloudformation list-exports --query Exports |
