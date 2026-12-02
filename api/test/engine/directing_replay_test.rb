@@ -16,16 +16,18 @@ class DirectingReplayTest < ActiveSupport::TestCase
       project.fetch(:chat_messages).fetch(chat))
     apply.call("mention.created", mention)
     assert_equal({ "state" => "waiting", "rearm_required" => false }, project.fetch(:mentions).fetch(mention))
-    apply.call("mention.started", mention, { "attempt_id" => first })
+    old_account = SecureRandom.uuid
+    new_account = SecureRandom.uuid
+    apply.call("mention.started", mention, { "attempt_id" => first, "credential_id" => old_account })
     apply.call("mention.attempt_ended", mention, { "attempt_id" => first, "ending" => "timed_out" })
     assert_equal({ "state" => "waiting", "rearm_required" => true }, project.fetch(:mentions).fetch(mention))
     apply.call("mention.rearmed", mention, { "attempt_id" => first })
     assert_equal({ "state" => "waiting", "rearm_required" => false }, project.fetch(:mentions).fetch(mention))
-    apply.call("mention.started", mention, { "attempt_id" => second })
+    apply.call("mention.started", mention, { "attempt_id" => second, "credential_id" => new_account })
     apply.call("mention.replied", mention, { "attempt_id" => second })
     assert_equal({ "state" => "replied", "rearm_required" => false }, project.fetch(:mentions).fetch(mention))
-    assert_equal "timed_out", project.fetch(:mention_attempts).fetch(first).fetch("ending")
-    assert_equal "replied", project.fetch(:mention_attempts).fetch(second).fetch("ending")
+    assert_equal [ "timed_out", old_account ], project.fetch(:mention_attempts).fetch(first).values_at("ending", "credential_id")
+    assert_equal [ "replied", new_account ], project.fetch(:mention_attempts).fetch(second).values_at("ending", "credential_id")
     apply.call("chat.message_deleted", chat)
     assert_empty project.fetch(:chat_messages)
     apply.call("seat.capabilities_declared", seat, { "capabilities" => %w[mention propose_solutions] })
@@ -49,11 +51,12 @@ class DirectingReplayTest < ActiveSupport::TestCase
       Leverage::Replay.project_directing(projection, Event.new(type: type, subject_id: mention, payload: payload))
     }
     apply.call("mention.created", {})
-    apply.call("mention.started", { "attempt_id" => attempt })
+    apply.call("mention.started", { "attempt_id" => attempt, "credential_id" => nil })
     apply.call("mention.attempt_ended", { "attempt_id" => attempt, "ending" => "interrupted" })
     assert_equal({ "state" => "waiting", "rearm_required" => true }, projection.fetch(:mentions).fetch(mention))
     apply.call("mention.withdrawn", {})
     assert_equal({ "state" => "withdrawn", "rearm_required" => false }, projection.fetch(:mentions).fetch(mention))
+    assert_nil projection.fetch(:mention_attempts).fetch(attempt).fetch("credential_id")
   end
 
   test "FR-144: an exclusion lasts exactly while the entire open Blocked tag set and revisions match" do

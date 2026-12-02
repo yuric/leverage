@@ -52,6 +52,22 @@ class DirectingDataTest < ActiveSupport::TestCase
       sql("SELECT ending, tokens, spend FROM mention_attempts WHERE id = $1", attempt_id).rows
   end
 
+  test "a closed mention attempt keeps its captured credential ID after the credential is removed" do
+    at = Time.current
+    account = credential
+    recipient = seat
+    message = insert("chat_messages", workspace_id: workspace, author_kind: "owner", text: "A made-up message", created_at: at)
+    mention = insert("mentions", workspace_id: workspace, author_kind: "owner", owner_chat_message_id: message,
+      source_chat_message_id: message, seat_id: recipient, opened_at: at)
+    values = { workspace_id: workspace, mention_id: mention, opened_at: at, ends_at: at + 10.minutes }
+    recorded = insert("mention_attempts", **values, credential_id: account, ended_at: at + 1.minute, ending: "replied")
+    prompt = insert("mention_attempts", **values.merge(opened_at: at + 2.minutes))
+    sql("DELETE FROM credentials WHERE id = $1", account)
+
+    assert_equal [ [ account ] ], sql("SELECT credential_id FROM mention_attempts WHERE id = $1", recorded).rows
+    assert_equal [ [ nil ] ], sql("SELECT credential_id FROM mention_attempts WHERE id = $1", prompt).rows
+  end
+
   test "FR-138: two requests on one task keep independent holds and response read times" do
     task_id = task
     agent_id = seat

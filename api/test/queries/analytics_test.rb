@@ -367,6 +367,30 @@ class AnalyticsQueryTest < ActiveSupport::TestCase
     assert_empty spend.fetch(:top_tasks)
   end
 
+  test "reply spend follows the credential captured for each attempt even after another account takes over" do
+    old_account = world.scenario.credential(name: "Old mention account")
+    current = world.scenario.credential(name: "Current mention account")
+    replier = world.scenario.seat(role: "builder", credential: current)
+    prompt = world.scenario.seat(role: "builder")
+    original, fresh, without_account = Array.new(3) { SecureRandom.uuid }
+    root = SecureRandom.uuid
+    world.event("mention.started", at: t("2027-03-12T01:00:00Z"), actor: replier, subject: [ "mention", root ],
+      payload: { attempt_id: original, credential_id: old_account.id }, project_id: nil)
+    world.event("mention.started", at: t("2027-03-12T02:00:00Z"), actor: replier, subject: [ "mention", root ],
+      payload: { attempt_id: fresh, credential_id: current.id }, project_id: nil)
+    world.event("mention.started", at: t("2027-03-12T02:01:00Z"), actor: prompt, subject: [ "mention", SecureRandom.uuid ],
+      payload: { attempt_id: without_account, credential_id: nil }, project_id: nil)
+    world.cost(at: t("2027-03-12T03:00:00Z"), actor: replier, subject: [ "mention_attempt", original ], tokens: 30, spend: 0.25, project_id: nil)
+    world.cost(at: t("2027-03-12T03:01:00Z"), actor: replier, subject: [ "mention_attempt", fresh ], tokens: 70, spend: 0.5, project_id: nil)
+    world.cost(at: t("2027-03-12T03:02:00Z"), actor: prompt, subject: [ "mention_attempt", without_account ], tokens: 10, spend: 0, project_id: nil)
+    old_account.destroy!
+
+    spend = read("last_7_days").fetch(:spend)
+    assert_equal [ { work: "replying", tokens: 110, spend: 0.75 } ], spend.fetch(:by_work)
+    by = spend.fetch(:by_credential).to_h { |row| [ row.dig(:credential, :source), row.values_at(:tokens, :spend) ] }
+    assert_equal({ "removed_credential" => [ 30, 0.25 ], "credential" => [ 70, 0.5 ], "self_connected" => [ 10, 0.0 ] }, by)
+  end
+
   test "a job's spend counts on its project and on no task, and a job's interruption is counted apart with no recovery time" do
     login = world.scenario.credential(name: "Orchestrator login")
     orchestrator = world.scenario.orchestrator(credential: login)

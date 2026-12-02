@@ -434,8 +434,16 @@ class PayloadSchemasTest < Minitest::Test
     refute_empty Leverage::Contract.validate_payload("task.released", 2, blocked.merge("tag_revisions" => []))
     refute_empty Leverage::Contract.validate_payload("task.released", 2, blocked.merge("reason" => "stopping"))
     refute_empty Leverage::Contract.validate_payload("task.released", 2, blocked.merge("statement" => "private text"))
-    assert_empty Leverage::Contract.validate_payload("mention.started", 1, { "attempt_id" => tag })
-    refute_empty Leverage::Contract.validate_payload("mention.started", 1, { "attempt_id" => tag, "text" => "private" })
+  end
+
+  def test_mention_start_requires_a_nullable_credential_id_and_no_content
+    id = "00000000-0000-4000-8000-000000000001"
+    start = { "attempt_id" => id, "credential_id" => nil }
+    assert_empty Leverage::Contract.validate_payload("mention.started", 1, start)
+    assert_empty Leverage::Contract.validate_payload("mention.started", 1, start.merge("credential_id" => id))
+    refute_empty Leverage::Contract.validate_payload("mention.started", 1, start.except("credential_id"))
+    refute_empty Leverage::Contract.validate_payload("mention.started", 1, start.merge("credential_id" => "private"))
+    refute_empty Leverage::Contract.validate_payload("mention.started", 1, start.merge("text" => "private"))
   end
 
   def test_the_tag_resolution_event_always_records_a_resolved_state

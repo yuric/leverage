@@ -33,7 +33,7 @@ class DirectingLogAuditTest < ActiveSupport::TestCase
       payload: { attempt_id: opened[:attempt] }, project_id: opened[:project])
     next_attempt = SecureRandom.uuid
     write("mention.started", 630, subject: [ "mention", opened[:mention] ], actor: [ "seat", opened[:seat] ],
-      payload: { attempt_id: next_attempt }, project_id: opened[:project])
+      payload: { attempt_id: next_attempt, credential_id: nil }, project_id: opened[:project])
     key = SecureRandom.uuid
     reply = SecureRandom.uuid
     post = write("chat.message_posted", 640, subject: [ "chat_message", reply ], actor: [ "seat", opened[:seat] ],
@@ -55,14 +55,14 @@ class DirectingLogAuditTest < ActiveSupport::TestCase
     opened = open_mention
     expire(opened)
     premature = write("mention.started", 620, subject: [ "mention", opened[:mention] ], actor: [ "seat", opened[:seat] ],
-      payload: { attempt_id: SecureRandom.uuid }, project_id: opened[:project])
+      payload: { attempt_id: SecureRandom.uuid, credential_id: nil }, project_id: opened[:project])
     assert finding?(audit(after_seq: find(premature).seq - 1), "mention start", "requires Ask again")
 
     write("mention.rearmed", 625, subject: [ "mention", opened[:mention] ], actor: [ "owner", user ],
       payload: { attempt_id: opened[:attempt] }, project_id: opened[:project])
     second = SecureRandom.uuid
     write("mention.started", 630, subject: [ "mention", opened[:mention] ], actor: [ "seat", opened[:seat] ],
-      payload: { attempt_id: second }, project_id: opened[:project])
+      payload: { attempt_id: second, credential_id: nil }, project_id: opened[:project])
     write("mention.attempt_ended", 1230, subject: [ "mention", opened[:mention] ], project_id: opened[:project],
       key: nil, payload: { attempt_id: second, ending: "timed_out" })
     rearm = write("mention.rearmed", 1240, subject: [ "mention", opened[:mention] ], actor: [ "owner", user ],
@@ -74,8 +74,8 @@ class DirectingLogAuditTest < ActiveSupport::TestCase
   end
 
   test "a helper cannot use a mention interruption to name a task or another seat's work" do
-    opened = open_mention
     account = credential
+    opened = open_mention(credential_id: account)
     helper = insert("helpers", workspace_id: workspace, name: "Made-up helper", token_hash: "made-up-hash")
     task_id = task
     write("credential.signed_out", 20, subject: [ "credential", account ], actor: [ "app", helper ],
@@ -88,8 +88,8 @@ class DirectingLogAuditTest < ActiveSupport::TestCase
   end
 
   test "interrupting a current attempt leaves a linked ending and a later interruption leaves no second ending" do
-    opened = open_mention
     account = credential
+    opened = open_mention(credential_id: account)
     helper = insert("helpers", workspace_id: workspace, name: "Made-up helper", token_hash: "made-up-hash")
     actor = [ "app", helper ]
     payload = { seat_id: opened[:seat], review_id: nil, job_id: nil, mention_attempt_id: opened[:attempt] }
@@ -101,6 +101,37 @@ class DirectingLogAuditTest < ActiveSupport::TestCase
     write("credential.signed_out", 30, subject: [ "credential", account ], actor: actor,
       project_id: opened[:project], payload: payload, version: 2)
     assert_empty audit, audit.join("\n")
+  end
+
+  test "a late helper report must name the credential bound to that attempt at start" do
+    old_account = credential
+    new_account = credential
+    opened = open_mention(credential_id: old_account)
+    expire(opened)
+    write("mention.rearmed", 620, subject: [ "mention", opened[:mention] ], actor: [ "owner", user ],
+      payload: { attempt_id: opened[:attempt] }, project_id: opened[:project])
+    fresh = SecureRandom.uuid
+    write("mention.started", 630, subject: [ "mention", opened[:mention] ], actor: [ "seat", opened[:seat] ],
+      payload: { attempt_id: fresh, credential_id: new_account }, project_id: opened[:project])
+    helper = insert("helpers", workspace_id: workspace, name: "Made-up helper", token_hash: "made-up-hash")
+    fields = { actor: [ "app", helper ], project_id: opened[:project], version: 2,
+      payload: { seat_id: opened[:seat], review_id: nil, job_id: nil, mention_attempt_id: opened[:attempt] } }
+    valid = write("credential.signed_out", 640, subject: [ "credential", old_account ], **fields)
+    sql("DELETE FROM credentials WHERE id = $1", old_account)
+    assert_empty audit, audit.join("\n")
+
+    write("credential.signed_out", 650, subject: [ "credential", new_account ], **fields)
+    assert finding?(audit(after_seq: find(valid).seq), "mention interruption", "captured credential")
+  end
+
+  test "a helper cannot report an interruption for a Prompt attempt with no credential" do
+    opened = open_mention
+    expire(opened)
+    helper = insert("helpers", workspace_id: workspace, name: "Made-up helper", token_hash: "made-up-hash")
+    write("credential.signed_out", 620, subject: [ "credential", credential ], actor: [ "app", helper ],
+      project_id: opened[:project], version: 2,
+      payload: { seat_id: opened[:seat], review_id: nil, job_id: nil, mention_attempt_id: opened[:attempt] })
+    assert finding?(audit, "mention interruption", "captured credential")
   end
 
   test "a live mention must end its attempt when withdrawn and may never rearm afterwards" do
@@ -148,7 +179,7 @@ class DirectingLogAuditTest < ActiveSupport::TestCase
     write("mention.rearmed", 625, subject: [ "mention", opened[:mention] ], actor: [ "owner", user ],
       payload: { attempt_id: opened[:attempt] }, project_id: opened[:project])
     write("mention.started", 630, subject: [ "mention", opened[:mention] ], actor: [ "seat", opened[:seat] ],
-      payload: { attempt_id: SecureRandom.uuid }, project_id: opened[:project])
+      payload: { attempt_id: SecureRandom.uuid, credential_id: nil }, project_id: opened[:project])
     assert finding?(audit, "mention start", "declared")
   end
 
@@ -223,7 +254,7 @@ class DirectingLogAuditTest < ActiveSupport::TestCase
       command_id: key, subject_kind: kind, subject_id: id, schema_version: version, payload: payload, **fields)
   end
 
-  def open_mention
+  def open_mention(credential_id: nil)
     target = seat
     source, mention, attempt = Array.new(3) { SecureRandom.uuid }
     project = insert("projects", workspace_id: workspace, name: "Made-up billing project")
@@ -241,7 +272,7 @@ class DirectingLogAuditTest < ActiveSupport::TestCase
                                      owner_chat_message_id: source, owner_comment_id: nil, billing_project_id: project,
                                      routed_as_orchestrator: false })
     write("mention.started", 10, subject: [ "mention", mention ], actor: [ "seat", target ], project_id: project,
-      payload: { attempt_id: attempt })
+      payload: { attempt_id: attempt, credential_id: credential_id })
     { message: source, mention: mention, attempt: attempt, seat: target, project: project, task: task_id }
   end
 
