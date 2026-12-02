@@ -64,6 +64,8 @@ module Leverage
     #
     # action_id: - the outward action the hold is about, when it singles one out.
     #
+    # A block may populate the hold's detail and return the item's facts
+    # before inbox.opened triggers work based on them.
     # Returns the Hold.
     def open(ctx, task:, reason:, cause_id: nil, facts: {}, rule_id: nil, credential_id: nil, actor_kind: "app",
              actor_id: nil, round: task.round, item: true, rule_check_id: nil, action_id: nil)
@@ -75,6 +77,7 @@ module Leverage
         actor_id: actor_id, payload: { reason: reason, rule_id: rule_id, credential_id: credential_id,
                                        rule_check_id: (rule_check_id if NAMES_CHECK.include?(reason)) })
       AgentTasks.contract_incomplete(ctx, task, hold, opened) if reason == "contract_incomplete"
+      facts = yield(hold) if block_given?
       if item
         open_item(ctx, hold, task: task, facts: facts, cause_id: opened.id, actor_kind: actor_kind, actor_id: actor_id,
           round: round)

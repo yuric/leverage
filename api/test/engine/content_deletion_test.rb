@@ -105,7 +105,9 @@ class ContentDeletionTest < ActiveSupport::TestCase
       question.reload.attributes.values_at("text", "assumption", "answer")
     assert_equal [ "Read the draft report.", "Which report should we use?", "Use the draft report." ],
       [ hold.detail, source.text, reply.text ]
-    facts = { question_item => { "question_id" => question.id }, access_item => {},
+    facts = { question_item => { "question_id" => question.id }, access_item => {
+      "access_request_id" => AccessRequest.find_by!(hold_id: hold.id).id, "asking_seat_id" => builder.id
+    },
       group => { "seat_id" => builder.id, "mention_ids" => [ mention.id ] } }
     facts.each { |item, references| assert_equal references, item.reload.facts }
 

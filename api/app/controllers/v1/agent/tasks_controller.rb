@@ -12,6 +12,13 @@ module V1
       def cost = run("report_cost", "report_cost", ids: [ :id ])
       def add_comment = run("add_comment", "add_comment", ids: [ :id ])
 
+      def access_response
+        answer = Leverage::Transitions::ReadAccessResponses.call(current_seat, uuid_param!(:id), uuid_param!(:rid))
+        return render json: answer.to_h, status: :conflict if answer.is_a?(Leverage::Transitions::Refusal)
+
+        render json: answer
+      end
+
       # GET /v1/tasks/{id}/briefing: the briefing the holder reads, the work
       # reference, and the notes of the task's failed reviews (Q-9), which
       # are outside the hash like the work reference; a review a rule

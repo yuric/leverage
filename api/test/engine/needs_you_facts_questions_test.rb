@@ -47,38 +47,45 @@ class NeedsYouFactsQuestionsTest < ActiveSupport::TestCase
     assert_empty task_holds
   end
 
-  test "two access requests open two Needs you items and one grant resolves both" do
-    [ "Read the example folder.", "Read the example index." ].each do |description|
-      assert_completed(seat_command(@builder, "request_access", { "id" => @task.id, "description" => description }))
-    end
-
-    holds = task_holds.where(reason: "access", closed_at: nil)
-    items = open_items("access_request")
-    assert_equal 2, holds.count
-    assert_equal [ "Read the example folder.", "Read the example index." ], holds.order(:opened_at).pluck(:detail)
-    assert_nil @task.reload.lease_due_at
-    assert_equal holds.ids.sort, items.pluck(:hold_id).sort
-    items.each do |item|
-      assert_equal({}, item.facts)
-      assert_equal %w[mark_access_granted cancel], item.choices
+  test "grant settles only the specified request and legacy grants require a single open request" do
+    requests = [ "Read the example folder.", "Read the example index." ].map do |description|
+      outcome = seat_command(@builder, "request_access", { "id" => @task.id, "description" => description })
+      assert_completed outcome
+      request = AccessRequest.find(outcome.result.fetch("access_request_id"))
+      assert_equal [ request.id, request.hold_id, @builder.id ], outcome.result.values_at("access_request_id", "hold_id", "asking_seat_id")
+      item = open_items("access_request").find_by!(hold_id: request.hold_id)
+      assert_equal({ "access_request_id" => request.id, "asking_seat_id" => @builder.id }, item.facts)
+      assert_equal %w[mark_access_granted save_response cancel other], item.choices
       assert_opened(item)
+      request
     end
-    item_ids = items.ids
-    hold_ids = holds.ids
 
+    assert_equal requests.map(&:hold_id).sort, task_holds.where(closed_at: nil).ids.sort
+    assert_equal [ "Read the example folder.", "Read the example index." ], task_holds.order(:opened_at).pluck(:detail)
+    assert_empty events_written { assert_refused("invalid_state", owner_command("grant_access", { "id" => @task.id })) }
+    granted, remaining = requests
     events = events_written do
-      assert_completed(owner_command("grant_access", { "id" => @task.id }))
+      assert_completed owner_command("grant_access", { "id" => @task.id, "access_request_id" => granted.id, "note" => "It is ready." })
     end
+    assert_equal %w[access.response_saved hold.closed inbox.resolved], events.map(&:type)
+    assert_equal granted.id, events.first.subject_id
+    assert_equal [ true, "It is ready." ], AccessResponse.find(events.first.payload.fetch("response_id")).attributes.values_at("settles", "text")
+    assert_equal [ remaining.hold_id ], task_holds.where(closed_at: nil).ids
+    assert_equal [ remaining.hold_id ], open_items("access_request").pluck(:hold_id)
+    assert_nil @task.reload.lease_due_at
+    assert_nil @task.resume_pending_since
+    assert_empty events_written { assert_refused("invalid_state", owner_command("grant_access", { "id" => @task.id, "access_request_id" => granted.id })) }
+    assert_empty events_written { assert_refused("invalid_state", owner_command("save_access_response", { "id" => @task.id, "rid" => granted.id, "text" => "Late." })) }
 
-    assert_empty task_holds.where(id: hold_ids, closed_at: nil)
+    events = events_written { assert_completed owner_command("grant_access", { "id" => @task.id }) }
+    assert_equal %w[hold.closed inbox.resolved], events.map(&:type)
+    assert_equal remaining.hold_id, events.first.subject_id
+    assert_equal({ "choice" => "mark_access_granted" }, events.last.payload)
+    assert_equal [ "owner", scenario.owner.id ], events.last.attributes.values_at("actor_kind", "actor_id")
+    assert_empty open_items("access_request")
     assert @task.reload.lease_due_at
     assert @task.resume_pending_since
-    resolved = InboxItem.where(workspace_id: scenario.workspace_id, id: item_ids, state: "resolved")
-    assert_equal item_ids.sort, resolved.ids.sort
-    assert_equal [ [ "owner", scenario.owner.id ] ], resolved.distinct.pluck(:resolved_by_kind, :resolved_by_id)
-    resolutions = events.select { |event| event.type == "inbox.resolved" }
-    assert_equal item_ids.sort, resolutions.map(&:subject_id).sort
-    assert_equal [ { "choice" => "mark_access_granted" } ] * 2, resolutions.map(&:payload)
+    assert_empty events_written { assert_refused("invalid_state", owner_command("grant_access", { "id" => @task.id })) }
   end
 
   test "granting access leaves other holds in place" do
@@ -128,7 +135,7 @@ class NeedsYouFactsQuestionsTest < ActiveSupport::TestCase
     item = items.sole
     question = Question.where(workspace_id: scenario.workspace_id, task_id: @task.id).sole
     assert_equal [ "passed_on", blocking ], [ question.outcome, question.blocking ]
-    assert_equal [ "answer" ], item.choices
+    assert_equal %w[answer other], item.choices
     assert_opened(item)
     [ item, question ]
   end

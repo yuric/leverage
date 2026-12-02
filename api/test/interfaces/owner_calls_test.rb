@@ -24,6 +24,7 @@ class OwnerCallsTest < ActionDispatch::IntegrationTest
     @task_id = SecureRandom.uuid
     @project_id = SecureRandom.uuid
     @question_id = SecureRandom.uuid
+    @access_id = SecureRandom.uuid
     @action_id = SecureRandom.uuid
     @criterion_id = SecureRandom.uuid
     @seat_id = SecureRandom.uuid
@@ -94,6 +95,8 @@ class OwnerCallsTest < ActionDispatch::IntegrationTest
       { op: "change_task_cap", path: "#{task}/cap", ids: task_ids, body: { "budget_cap" => 12.50 } },
       { op: "return_for_rework", path: "#{task}/rework", ids: task_ids, body: { "criterion_ids" => [ @criterion_id ] } },
       { op: "offer_task_again", path: "#{task}/offer-again", ids: task_ids },
+      { op: "save_access_response", path: "#{task}/access/#{@access_id}/response",
+        ids: task_ids.merge("rid" => @access_id), body: { "text" => "On its way." } },
       { op: "grant_access", path: "#{task}/grant-access", ids: task_ids },
       { op: "delete_task_content", command: "delete_content", path: "#{task}/delete-content",
         ids: { "task_id" => @task_id } },

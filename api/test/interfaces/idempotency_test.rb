@@ -37,7 +37,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   TABLES = [
     Event, Command, Task, Criterion, Evidence, Review, TaskStep, Hold, BriefingAcknowledgement, Seat, Credential,
     HelperRequest, Helper, Session, User, Workspace, InboxItem, Rule, RuleVersion, RuleCheck, RuleCheckAttempt, Job,
-    PendingTransition, Action, Question, Comment, Project, BriefEntry, CredentialReading
+    PendingTransition, Action, Question, AccessRequest, AccessResponse, Comment, Project, BriefEntry, CredentialReading
   ].freeze
 
   # One call: who sends it and with what. Each case below returns one.
@@ -109,6 +109,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     # Milestone 5 (AT-6 and WP13).
     "ask_question" => :ask_question,
     "request_access" => :request_access,
+    "save_access_response" => :save_access_response,
     "report_cost" => :report_cost,
     "start_action" => :start_action,
     "report_action_done" => :report_action_done,
@@ -878,6 +879,12 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   end
 
   def offer_task_again = owner_call(ids: { "id" => unconfirmed_task.id })
+
+  def save_access_response
+    task = working_task
+    result = engine("request_access", builder_seat, { "id" => task.id, "description" => "Open the folder." }).result
+    owner_call(ids: { "id" => task.id, "rid" => result.fetch("access_request_id") }, body: { "text" => "On its way." })
+  end
 
   def grant_access
     task = working_task

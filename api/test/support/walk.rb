@@ -1101,7 +1101,8 @@ class Walk
       criteria = build_criteria(Task.find(about_id))
       [ choice, { "id" => about_id, "criterion_ids" => criteria.select { chance(0.5) }.map(&:id) } ]
     when "override_once" then [ "override_check", { "id" => facts.fetch("rule_check_id"), "reason" => "A made-up reason." } ]
-    when "mark_access_granted" then [ "grant_access", { "id" => about_id } ]
+    when "mark_access_granted" then [ "grant_access", { "id" => about_id, "access_request_id" => facts.fetch("access_request_id") } ]
+    when "save_response" then [ "save_access_response", { "id" => about_id, "rid" => facts.fetch("access_request_id"), "text" => "On its way." } ]
     when "raise_cap" then [ "change_task_cap", { "id" => about_id, "budget_cap" => nil } ]
     when "change_budget" then [ choice, { "id" => about_id, "budget" => nil } ]
     when "resume_project", "cancel" then [ choice, { "id" => about_id } ]

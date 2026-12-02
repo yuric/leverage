@@ -1,17 +1,11 @@
 module Leverage
   module Transitions
     module Entries
-      class GrantAccess < Entry
-        def load(ctx)
-          @task = Task.find_by(id: ctx.request.params["id"], workspace_id: ctx.workspace.id) || raise(NotFound, "No such task")
-        end
-
-        def refusals(_ctx) = [ state_refusal(nil) ].compact
-
+      class GrantAccess < AccessRequestEntry
         def perform(ctx)
-          Holds.open_holds(@task).each do |hold|
-            Holds.close(ctx, hold: hold, task: @task, choice: "mark_access_granted") if hold.reason == "access"
-          end
+          note = ctx.request.params["note"]
+          save_response(ctx, note, settles: true) if note
+          Holds.close(ctx, hold: @hold, task: @task, choice: "mark_access_granted")
         end
       end
     end

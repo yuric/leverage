@@ -54,6 +54,10 @@ module V1
       def grant_access = control("grant_access", "grant_access")
       def add_comment = control("add_task_comment", "add_comment")
 
+      def save_access_response
+        run_command("save_access_response", params: checked_body("save_access_response").merge("id" => uuid_param!(:id), "rid" => uuid_param!(:rid)))
+      end
+
       def delete_content
         body = checked_body("delete_task_content")
         run_command("delete_content", params: body.merge("task_id" => uuid_param!(:id)))

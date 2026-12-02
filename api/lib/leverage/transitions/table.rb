@@ -32,7 +32,7 @@ module Leverage
         request_action grant_action_lease approve_action stop_action start_action report_action_done waive_action
         mark_action_done offer_task_again return_for_rework overturn_approval
       ].freeze
-      QUESTIONS = %w[ask_question request_access answer_question overturn_answer grant_access].freeze
+      QUESTIONS = %w[ask_question request_access answer_question overturn_answer grant_access save_access_response mark_access_response_read].freeze
       PROJECTS = %w[
         report_cost create_project edit_brief pause_project resume_project change_budget change_task_priority
         change_task_project change_task_cap install_imaginarium_project

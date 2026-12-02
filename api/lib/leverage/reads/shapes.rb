@@ -57,10 +57,17 @@ module Leverage
       end
 
       def question(question)
-        { id: question.id, task_id: question.task_id, asking_seat_id: question.asking_seat_id, text: question.text.to_s,
+        row = { id: question.id, task_id: question.task_id, asking_seat_id: question.asking_seat_id, text: question.text.to_s,
           assumption: question.assumption.to_s, blocking: question.blocking, outcome: question.outcome,
           answer: question.answer, basis: question.basis, answered_by_kind: question.answered_by_kind,
           answered_by_id: question.answered_by_id }
+        row[:solutions] = question.solutions if question.solutions
+        row
+      end
+
+      def access_response(row)
+        { id: row.id, access_request_id: row.access_request_id, text: row.text, settles: row.settles,
+          created_at: time(row.created_at), read_at: time(row.read_at) }
       end
 
       def hold(hold)

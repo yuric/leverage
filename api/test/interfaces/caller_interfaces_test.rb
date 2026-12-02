@@ -16,7 +16,7 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
   # the seat roles' (roles.json); public needs no token.
   INTERFACES = {
     "any" => :seat, "builder" => :seat, "holder" => :seat, "reviewer" => :seat, "job_claimer" => :seat, "creator" => :seat,
-    "job_holder" => :seat, "worker" => :seat, "owner" => :owner, "helper" => :helper, "public" => :public
+    "asking_seat" => :seat, "job_holder" => :seat, "worker" => :seat, "owner" => :owner, "helper" => :helper, "public" => :public
   }.freeze
 
   # Sign-in itself: the owner's caller, but it proves who asks with the
@@ -27,7 +27,7 @@ class CallerInterfacesTest < ActionDispatch::IntegrationTest
   # a provider. A call that gets past sign-in may then answer 404.
   IDS = { "id" => "00000000-0000-4000-8000-00000000c0de", "cid" => "00000000-0000-4000-8000-00000000c0df",
           "aid" => "00000000-0000-4000-8000-00000000c0e0", "qid" => "00000000-0000-4000-8000-00000000c0e1",
-          "key" => "made-up-key", "provider" => "claude" }.freeze
+          "rid" => "00000000-0000-4000-8000-00000000c0e2", "key" => "made-up-key", "provider" => "claude" }.freeze
 
   SERVED = HttpCalls.served.map { |op| op.fetch("operation_id") }.freeze
 

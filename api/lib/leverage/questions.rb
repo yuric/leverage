@@ -6,9 +6,9 @@ module Leverage
 
     module_function
 
-    def ask(ctx, task, text:, assumption:, blocking:)
+    def ask(ctx, task, text:, assumption:, blocking:, solutions: nil)
       question = Question.create!(workspace_id: task.workspace_id, task_id: task.id, asking_seat_id: ctx.request.caller_id,
-        text: text, assumption: assumption, blocking: blocking, asked_at: ctx.at)
+        text: text, assumption: assumption, blocking: blocking, solutions: solutions, asked_at: ctx.at)
       ctx.emit("question.asked", task: task, subject: question, payload: { blocking: blocking })
       question
     end
