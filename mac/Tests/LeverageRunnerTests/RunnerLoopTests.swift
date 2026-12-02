@@ -610,6 +610,23 @@ struct RunnerLoopTests {
         #expect(harness.calls(.getCommand).first?.path["key"] == "made-up-key-1")
     }
 
+    // `run()` starts the loop's task before it records it, so a stop in
+    // between has nothing to cancel; the loop must still see the stop
+    // before it asks again.
+    @Test("a loop stopped before it runs asks for nothing", arguments: SeatRole.allCases)
+    func stoppedBeforeRun(role: SeatRole) async throws {
+        // The gap is a few instructions wide, so try it many times.
+        for _ in 0..<200 {
+            let harness = try Harness()
+            let loop = harness.loop(role, driver: ScriptedDriver.agreeable())
+            harness.next([], then: loop)
+            loop.stop()
+
+            #expect(await runToEnd(loop) == 0)
+            #expect(harness.calls(.getNext).isEmpty)
+        }
+    }
+
     @Test("the loop asks with the long poll's wait")
     func longPoll() async throws {
         let harness = try Harness()
