@@ -42,14 +42,16 @@ class DirectingDataTest < ActiveSupport::TestCase
     values = { workspace_id: workspace, mention_id: mention_id, opened_at: now, ends_at: now + 10.minutes }
     attempt_id = insert("mention_attempts", **values)
     assert_rejected(ActiveRecord::RecordNotUnique) { insert("mention_attempts", **values) }
+    assert_equal [ [ false ] ], sql("SELECT run_ceiling_reached FROM mention_attempts WHERE id = $1", attempt_id).rows
+    assert_rejected { sql("UPDATE mention_attempts SET run_ceiling_reached = true WHERE id = $1", attempt_id) }
     assert_rejected { sql("UPDATE mention_attempts SET ending = 'interrupted' WHERE id = $1", attempt_id) }
     sql("UPDATE mention_attempts SET ending = 'interrupted', ended_at = $2 WHERE id = $1", attempt_id, now + 1.minute)
     sql(<<~SQL, attempt_id, now + 11.minutes)
-      UPDATE mention_attempts SET tokens = 20, spend = 0.1, reported_at = $2 WHERE id = $1
+      UPDATE mention_attempts SET tokens = 20, spend = 0.1, reported_at = $2, run_ceiling_reached = true WHERE id = $1
     SQL
     assert_accepted { insert("mention_attempts", **values.merge(opened_at: now + 12.minutes, ends_at: now + 22.minutes)) }
-    assert_equal [ [ "interrupted", 20, BigDecimal("0.1") ] ],
-      sql("SELECT ending, tokens, spend FROM mention_attempts WHERE id = $1", attempt_id).rows
+    assert_equal [ [ "interrupted", 20, BigDecimal("0.1"), true ] ],
+      sql("SELECT ending, tokens, spend, run_ceiling_reached FROM mention_attempts WHERE id = $1", attempt_id).rows
   end
 
   test "a closed mention attempt keeps its captured credential ID after the credential is removed" do

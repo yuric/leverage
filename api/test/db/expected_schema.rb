@@ -736,7 +736,8 @@ module ExpectedSchema
         "ending" => text(null: true),
         "tokens" => bigint(null: true),
         "spend" => money,
-        "reported_at" => time
+        "reported_at" => time,
+        "run_ceiling_reached" => bool("false")
       ),
       indexes: [
         idx("mention_id"),

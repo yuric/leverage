@@ -77,6 +77,8 @@ class MentionFlowTest < ActiveSupport::TestCase
     events = events_written { assert_completed seat_command(@seat, "report_mention_cost", params, key: key) }
     cost = events.find { |event| event.type == "cost.reported" }
     assert_equal [ "mention_attempt", attempt, project.id, nil, nil ], cost.values_at(:subject_kind, :subject_id, :project_id, :task_id, :round)
+    assert_equal false, cost.payload.fetch("run_ceiling_reached")
+    refute MentionAttempt.find(attempt).run_ceiling_reached
     assert_empty events_written { assert_completed seat_command(@seat, "report_mention_cost", params, key: key) }
     assert_refused "invalid_state", seat_command(@seat, "report_mention_cost", params)
     assert project.reload.paused
@@ -145,9 +147,12 @@ class MentionFlowTest < ActiveSupport::TestCase
     assert_empty Hold.where(task_id: task.id)
     assert_empty events_written { assert_completed seat_command(@seat, "report_mention_cost", params, key: key) }
     assert_empty Leverage::Replay.diff(scenario.workspace_id)
-    MentionAttempt.find(attempt).update!(run_ceiling_reached: false)
-    assert Leverage::Replay.diff(scenario.workspace_id).any? { |difference| difference.include?("run_ceiling_reached") }
-    assert Leverage::LogAudit.call(scenario.workspace_id, after_seq: event.seq - 1).any? { |finding| finding.include?("run ceiling") }
+    MentionAttempt.transaction(requires_new: true) do
+      MentionAttempt.find(attempt).update!(run_ceiling_reached: false)
+      assert Leverage::Replay.diff(scenario.workspace_id).any? { |difference| difference.include?("run_ceiling_reached") }
+      assert Leverage::LogAudit.call(scenario.workspace_id, after_seq: event.seq - 1).any? { |finding| finding.include?("run ceiling") }
+      raise ActiveRecord::Rollback
+    end
   end
 
   %w[change_seat remove_seat cancel delete_content delete_chat_message].each do |operation|

@@ -269,7 +269,7 @@ class ReplayTest < ActiveSupport::TestCase
     project = scenario.project
     task = scenario.task(state: "backlog")
     scenario.append("project.paused", project_id: project.id, actor_kind: "owner", actor_id: scenario.owner.id)
-    scenario.append("cost.reported", task: task, project_id: project.id, payload: { tokens: 5, spend: 0.25 })
+    scenario.append("cost.reported", task: task, project_id: project.id, payload: { tokens: 5, spend: 0.25, run_ceiling_reached: false })
     project.update_columns(paused: true, spent: 0.25)
     assert_empty Leverage::Replay.diff(scenario.workspace_id)
 

@@ -23,7 +23,7 @@ class CostsTest < ActiveSupport::TestCase
     cost = events.sole
     assert_equal [ @task.id, @project.id, "seat", @builder.id, nil, nil ],
       cost.values_at(:task_id, :project_id, :actor_kind, :actor_id, :subject_kind, :subject_id)
-    assert_equal({ "tokens" => 50, "spend" => 1 }, cost.payload)
+    assert_equal({ "tokens" => 50, "spend" => 1, "run_ceiling_reached" => false }, cost.payload)
     assert_equal [ 1, 1 ], [ @task.reload.spent, @project.reload.spent ]
   end
 

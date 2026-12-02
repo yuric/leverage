@@ -476,7 +476,7 @@ class PayloadSchemasTest < Minitest::Test
     report = { "tokens" => 7, "spend" => 0.1 }
     assert_empty Leverage::Contract.validate_payload("cost.reported", 1, report)
     refute_empty Leverage::Contract.validate_payload("cost.reported", 1, report.merge("run_ceiling_reached" => true))
-    assert_empty Leverage::Contract.validate_payload("cost.reported", 2, report)
+    refute_empty Leverage::Contract.validate_payload("cost.reported", 2, report)
     [ true, false ].each do |flag|
       assert_empty Leverage::Contract.validate_payload("cost.reported", 2, report.merge("run_ceiling_reached" => flag))
     end
