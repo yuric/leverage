@@ -17,6 +17,8 @@ class LayerReaderTest < Minitest::Test
       entries.each do |name, body|
         if body == :dir
           writer.mkdir(name, 0o755)
+        elsif body == :link
+          writer.add_symlink(name, "/etc/passwd", 0o777)
         else
           writer.add_file_simple(name, 0o644, body.bytesize) { |file| file.write(body) }
         end
@@ -48,9 +50,68 @@ class LayerReaderTest < Minitest::Test
   def test_site_files_come_from_a_plain_or_gzipped_layer
     layer = tar([["site", :dir], ["site/index.html", "<h1>hi</h1>"], ["./site/css/a.css", "body{}"], ["etc/passwd", "root"],
                  ["site/.wh.old.html", ""]])
-    expected = [["index.html", "<h1>hi</h1>"], ["css/a.css", "body{}"]]
+    expected = [[:file, "index.html", "<h1>hi</h1>"], [:file, "css/a.css", "body{}"], [:remove, "old.html"]]
     assert_equal expected, files(layer)
     assert_equal expected, files(gzip(layer))
+  end
+
+  def test_whiteouts_and_replacements_become_events
+    layer = tar([["site/.wh..wh..opq", ""], ["site/img/.wh..wh..opq", ""], ["./.wh.site", ""], [".wh..wh..opq", ""],
+                 [".wh.etc", ""], ["etc/.wh..wh..opq", ""], ["site/dir", :dir], ["site", :dir], ["site/link", :link]])
+    assert_equal [[:clear, ""], [:clear, "img"], [:remove, ""], [:clear, ""], [:dir, "dir"], [:remove, "link"]], files(layer)
+  end
+
+  def merged(*layers)
+    overlay = Hosting::LayerReader::Overlay.new
+    layers.each do |layer|
+      overlay.layer!
+      files(tar(layer)).each { |event| overlay.apply(*event) }
+    end
+    overlay
+  end
+
+  def test_a_file_whited_out_in_an_upper_layer_is_not_published
+    overlay = merged([["site/a.txt", "a"], ["site/b.txt", "b"]], [["site/.wh.a.txt", ""]])
+    assert_equal({ "b.txt" => "b" }, overlay.files)
+    assert_equal [1, 1], [overlay.count, overlay.bytes]
+  end
+
+  def test_a_whiteout_of_a_directory_hides_everything_under_it
+    overlay = merged([["site/d/a.txt", "a"], ["site/d/e/b.txt", "b"], ["site/dd.txt", "c"]], [["site/.wh.d", ""]])
+    assert_equal({ "dd.txt" => "c" }, overlay.files)
+  end
+
+  def test_an_opaque_directory_hides_the_lower_files_but_not_the_same_layers_even_before_its_marker
+    overlay = merged([["site/d/old.txt", "o"], ["site/keep.txt", "k"]],
+                     [["site/d/new.txt", "n"], ["site/d/.wh..wh..opq", ""]])
+    assert_equal({ "keep.txt" => "k", "d/new.txt" => "n" }, overlay.files)
+  end
+
+  def test_a_root_whiteout_of_the_site_hides_the_whole_lower_site
+    assert_equal({}, merged([["site/a.txt", "a"]], [[".wh.site", ""]]).files)
+    assert_equal({ "n.txt" => "n" }, merged([["site/a.txt", "a"]], [["site/n.txt", "n"], [".wh.site", ""]]).files)
+  end
+
+  def test_a_root_or_site_opaque_marker_hides_the_whole_lower_site
+    assert_equal({}, merged([["site/a.txt", "a"]], [[".wh..wh..opq", ""]]).files)
+    assert_equal({}, merged([["site/a.txt", "a"]], [["site/.wh..wh..opq", ""]]).files)
+  end
+
+  def test_a_whiteout_never_hides_a_file_of_its_own_layer
+    overlay = merged([["site/a.txt", "old"]], [["site/a.txt", "new"], ["site/.wh.a.txt", ""]])
+    assert_equal({ "a.txt" => "new" }, overlay.files)
+  end
+
+  def test_an_upper_entry_replaces_what_is_below_its_path
+    assert_equal({ "d" => "now a file" }, merged([["site/d/a.txt", "a"], ["site/d/e/b.txt", "b"]], [["site/d", "now a file"]]).files)
+    assert_equal({}, merged([["site/d/a.txt", "a"]], [["site/d", :link]]).files)
+    assert_equal({ "d/a.txt" => "a" }, merged([["site/d/a.txt", "a"]], [["site/d", :dir]]).files, "a directory keeps what is under it")
+    assert_equal({}, merged([["site/d", "a file"]], [["site/d", :dir]]).files, "a directory hides a lower file at its path")
+  end
+
+  def test_a_replaced_file_counts_once_in_the_totals
+    overlay = merged([["site/a.txt", "12345"]], [["site/a.txt", "123"]])
+    assert_equal [1, 3], [overlay.count, overlay.bytes]
   end
 
   def test_a_gzip_bomb_stops_at_the_decompressed_cap
@@ -112,8 +173,8 @@ class LayerReaderTest < Minitest::Test
     registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",
                                                   push_role_arn: "arn", ecr_for_credentials: nil, download: download)
     found = []
-    registry.site_files("aaaaaaaaaaaa", World::DIGEST, max_file_bytes: FILE_CAP) { |*file| found << file }
-    assert_equal [["index.html", "old"], ["index.html", "new"], ["a.txt", "a"]], found
+    registry.site_files("aaaaaaaaaaaa", World::DIGEST, max_file_bytes: FILE_CAP) { |*event| found << event }
+    assert_equal [[:layer], [:file, "index.html", "old"], [:layer], [:file, "index.html", "new"], [:file, "a.txt", "a"]], found
 
     manifest["layers"].first["size"] = Hosting::AwsAdapters::Registry::MAX_LAYER_BYTES + 1
     ecr.stub_responses(:batch_get_image, { images: [{ image_manifest: JSON.generate(manifest) }] })

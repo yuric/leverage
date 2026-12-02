@@ -146,11 +146,13 @@ module Fakes
       @repositories.delete(app_id)
     end
 
-    # The pushed files in order, as the adapter yields a layer's; the real
-    # adapter's caps are LayerReader's, tested on their own.
-    def site_files(app_id, digest, max_file_bytes:, &block)
+    # The pushed files as one layer's events, as the adapter yields them
+    # (:layer, then :file, path, bytes for each); the real adapter's caps
+    # are LayerReader's, tested on their own.
+    def site_files(app_id, digest, max_file_bytes:)
       raise Hosting::DeployFailure.new("image_not_found") unless @images[app_id].key?(digest)
-      @images[app_id].fetch(digest).fetch(:files).each(&block)
+      yield :layer
+      @images[app_id].fetch(digest).fetch(:files).each { |path, bytes| yield :file, path, bytes }
     end
   end
 

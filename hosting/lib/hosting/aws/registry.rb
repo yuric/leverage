@@ -85,9 +85,9 @@ module Hosting
         nil
       end
 
-      # Yields each regular file under /site/ in the image's layers, in
-      # layer order (a later one replaces an earlier one of the same path),
-      # as [path below /site/, bytes]. Each layer streams to a temporary
+      # Yields :layer before each of the image's layers, in order, then the
+      # layer's events from LayerReader (:file, :remove, :clear, :dir), which
+      # LayerReader::Overlay merges. Each layer streams to a temporary
       # file, at most MAX_LAYER_BYTES, and is read from there with the caps
       # of LayerReader; no whole layer is ever held in memory. Runs only in
       # the site unpacker, whose role can read the apps' repositories and
@@ -102,8 +102,9 @@ module Hosting
         Array(manifest["layers"]).each do |layer|
           raise DeployFailure.new("image_invalid", "a layer is over #{MAX_LAYER_BYTES} bytes") if layer["size"].to_i > MAX_LAYER_BYTES
           url = @client.get_download_url_for_layer(repository_name: name, layer_digest: layer["digest"]).download_url
+          yield :layer
           @download.call(url, MAX_LAYER_BYTES) do |file|
-            LayerReader.each_site_file(file, budget: budget, max_file_bytes: max_file_bytes) { |path, bytes| yield path, bytes }
+            LayerReader.each_site_file(file, budget: budget, max_file_bytes: max_file_bytes) { |*event| yield(*event) }
           end
         end
       end

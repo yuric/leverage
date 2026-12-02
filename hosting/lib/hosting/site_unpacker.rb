@@ -51,20 +51,17 @@ module Hosting
     private
 
     def collect(app_id, digest)
-      files = {}
-      total = 0
-      @deps.registry.site_files(app_id, digest, max_file_bytes: MAX_FILE_BYTES) do |path, bytes|
+      overlay = LayerReader::Overlay.new
+      @deps.registry.site_files(app_id, digest, max_file_bytes: MAX_FILE_BYTES) do |event, path, bytes|
         # Dot files and folders (.git, .env, .DS_Store, ..) are never copied.
-        next if path.split("/").any? { |part| part.empty? || part.start_with?(".") }
-        too_large!("/site/#{path} is over #{MAX_FILE_BYTES} bytes") if bytes.bytesize > MAX_FILE_BYTES
-        total -= files[path].bytesize if files.key?(path)
-        files[path] = bytes
-        total += bytes.bytesize
-        too_large!("the site has more than #{MAX_FILES} files") if files.length > MAX_FILES
-        too_large!("the site is over #{MAX_SITE_BYTES} bytes") if total > MAX_SITE_BYTES
+        next if event == :file && path.split("/").any? { |part| part.empty? || part.start_with?(".") }
+        too_large!("/site/#{path} is over #{MAX_FILE_BYTES} bytes") if event == :file && bytes.bytesize > MAX_FILE_BYTES
+        overlay.apply(event, path, bytes)
+        too_large!("the site has more than #{MAX_FILES} files") if overlay.count > MAX_FILES
+        too_large!("the site is over #{MAX_SITE_BYTES} bytes") if overlay.bytes > MAX_SITE_BYTES
       end
-      raise DeployFailure.new("image_invalid", "the image has no files under /site/") if files.empty?
-      files
+      raise DeployFailure.new("image_invalid", "the image has no files under /site/") if overlay.files.empty?
+      overlay.files
     end
 
     def too_large!(message)
