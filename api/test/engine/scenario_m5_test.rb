@@ -148,10 +148,16 @@ class ScenarioM5Test < ActiveSupport::TestCase
       if kind == "propose_solutions"
         assert_equal [ kind ], SeatCapability.where(seat_id: seat.id).pluck(:capability)
         assert_equal [ 2, { "kind" => kind } ], Event.find_by!(subject_id: queued.id, type: "job.queued").values_at(:schema_version, :payload)
-        assert_equal [ target.id, target.revision ], claimed.input.values_at("inbox_item_id", "revision")
         refute_equal queued.target_id, claimed.target_id
         assert_equal [ 1, 1 ], [ queued.item_revision, claimed.item_revision ]
-        assert_matches_component("ProposeSolutionsJobInput", claimed.input)
+        [ [ queued, targets.fetch(kind) ], [ claimed, target ] ].each do |job, item|
+          input = job.reload.input
+          assert_equal [ item.id, item.revision, item.about_id ], input.values_at("inbox_item_id", "revision", "task_id")
+          assert_equal item.choices - [ "other" ], input.dig("material", "choices").pluck("choice")
+          assert_matches_component("ProposeSolutionsJobInput", input)
+        end
+        returned = Leverage::JobInputs.for(claimed, seat: seat)
+        assert_equal claimed.input, returned
       end
     end
   end

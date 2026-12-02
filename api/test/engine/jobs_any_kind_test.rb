@@ -21,8 +21,7 @@ class JobsAnyKindTest < ActiveSupport::TestCase
           SeatCapability.create!(workspace_id: @task.workspace_id, seat_id: seat.id, capability: capability)
           @scenario.append("seat.capabilities_declared", subject: seat, actor_kind: "seat", actor_id: seat.id,
             payload: { capabilities: [ capability ] })
-          _task, target, _input = solution_job_fixture(at: base + index.seconds)
-          next Job.find_by!(kind: kind, target_id: target.id)
+          next solution_job_fixture(at: base + index.seconds)
         end
         Leverage::Jobs.queue(@scenario.context(at: base + index.seconds),
           kind: kind, task: task, target: target, seat_role: role, input: input)
@@ -45,9 +44,13 @@ class JobsAnyKindTest < ActiveSupport::TestCase
 
   %w[symbol string].each do |keys|
     test "queue and requeue keep the recommendation item revision from a #{keys}-key input" do
-      task, item, input = solution_job_fixture
-      item.update!(revision: 2)
-      input = input.merge(revision: item.revision)
+      original = solution_job_fixture
+      item = InboxItem.find(original.target_id)
+      task = Task.find(original.task_id)
+      opened = Event.find_by!(type: "inbox.opened", subject_id: item.id)
+      Leverage::InboxItems.revise(@scenario.context, item, cause: opened, task: task)
+      assert_equal "withdrawn", original.reload.state
+      input = original.input.deep_symbolize_keys.merge(revision: item.revision)
       input = input.deep_stringify_keys if keys == "string"
 
       job = Leverage::Jobs.queue(@scenario.context, kind: "propose_solutions", task: task,
@@ -137,10 +140,10 @@ class JobsAnyKindTest < ActiveSupport::TestCase
     task.update!(budget_cap: 2)
     hold = Leverage::Holds.open(@scenario.context(at: at), task: task, reason: "budget")
     item = InboxItem.find_by!(workspace_id: task.workspace_id, hold_id: hold.id, state: "open")
-    input = @scenario.solutions_input(task, item)
+    job = Job.find_by!(kind: "propose_solutions", task_id: task.id, target_id: item.id)
     assert_equal %w[raise_cap cancel other], item.choices
-    assert_equal %w[raise_cap cancel], input.dig(:material, :choices).pluck(:choice)
-    assert_matches_component("ProposeSolutionsJobInput", input)
-    [ task, item, input ]
+    assert_equal item.choices - [ "other" ], job.input.dig("material", "choices").pluck("choice")
+    assert_matches_component("ProposeSolutionsJobInput", job.input)
+    job
   end
 end

@@ -43,7 +43,7 @@ module Leverage
 
       detail = [ fields[:tried], stopped ].compact.uniq.join("\n").presence
       { "inbox_item_id" => item.id, "revision" => item.revision, "task_id" => task.id, "project_id" => task.project_id,
-        "material" => { "kind" => item.kind, "detail" => detail, "choices" => choices,
+        "material" => { "kind" => item.kind, "detail" => detail, "choices" => choices.map(&:stringify_keys),
           "contract" => JobInputs.current_contract(task) } }
     end
   end
