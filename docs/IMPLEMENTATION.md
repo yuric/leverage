@@ -266,8 +266,12 @@ As GitHub showed on 2026-12-02:
     contracted and has no errored gate to close.
 - **The beta go-live ([#126](https://github.com/yuric/leverage/issues/126)).**
   As checked on 2026-12-02:
-  - The hosted account service runs in production at `08b496cd` (Admin
-    v1 with #116 to #118), from the stacks `leverage-accounts-production`,
+  - The hosted account service runs in production at `b88c5fb5`
+    (deployed 2026-12-02, image `sha256:e9495db8…`), after `08b496cd`
+    (Admin v1 with #116 to #118). It adds the Analytics, Hosted apps and
+    Directing agents account changes and their two migrations; the Hosted
+    apps parameters are empty, so hosting stays off. It runs from the
+    stacks `leverage-accounts-production`,
     `-production-roles`, `-data`, `-registry` and `-certificate`. The
     roles stack and the IAM template agree
     ([#127](https://github.com/yuric/leverage/pull/127),
