@@ -63,7 +63,8 @@ module Leverage
 
           # A seat can keep its old role's job across Change. Compare the
           # states of all its work before choosing what this card names.
-          held.map { |piece| card(seat, piece, nil) }.min_by do |row|
+          recommendation_items = held.pluck(:recommendation_item_id).compact
+          held.map { |piece| card(seat, piece, nil, recommendation_items: recommendation_items) }.min_by do |row|
             piece = row.fetch(:work)
             [ STATES.index(row[:state]), row[:since].to_s, STATES.index(WORK_STATE.fetch(piece[:kind])), piece[:started_at] ]
           end
@@ -110,7 +111,8 @@ module Leverage
             started_at: Shapes.time(starts[review.id]&.effective_at || review.created_at) }
         end
         jobs.each do |job|
-          (work[job.claimed_by_seat_id] ||= []) << { kind: "job", task_id: job.task_id, job_kind: job.kind, started_at: Shapes.time(job.claimed_at) }
+          (work[job.claimed_by_seat_id] ||= []) << { kind: "job", task_id: job.task_id, job_kind: job.kind,
+            started_at: Shapes.time(job.claimed_at), recommendation_item_id: (job.target_id if job.kind == SolutionJobs::KIND) }
         end
         [ work, expired_ids, Array(withdrawn) ]
       end
@@ -157,11 +159,12 @@ module Leverage
         { id: task.id, title: task.title.to_s, project_id: task.project_id, project_name: @projects[task.project_id] } if task
       end
 
-      def card(seat, work, offer)
+      def card(seat, work, offer, recommendation_items: [])
         task = @tasks[work[:task_id]] if work
-        holds = task ? @holds.fetch(task.id, []) : []
-        items = if task
+        holds = task && work[:kind] != "job" ? @holds.fetch(task.id, []) : []
+        items = if task && %w[task review].include?(work[:kind])
           (@items.fetch([ "task", task.id ], []) + @items.fetch([ "project", task.project_id ], []))
+            .reject { |item| recommendation_items.include?(item[:id]) }
             .sort_by { |item| [ item[:opened_at], item[:opened_seq] ] }
         else
           []
@@ -195,7 +198,7 @@ module Leverage
         end
         account = waiting_account(task, limit) if limit
         { seat: Shapes.seat(seat, present: present, restart_pending: restart), state: state, since: since,
-          work: work&.except(:task_id)&.merge(task: floor_task(task)), next_build_task: floor_task(offer),
+          work: work&.except(:task_id, :recommendation_item_id)&.merge(task: floor_task(task)), next_build_task: floor_task(offer),
           open_mention_attempt_id: attempt&.id, reply_started_at: reply_started_at, waiting_for_credential_id: account&.id,
           credential_name: account&.name, reset_at: (Shapes.time(account.limited_until) if account&.state == "active"),
           wait_reason: blocked&.reason, oldest_item: items.first, more_items: [ items.size - 1, 0 ].max }
