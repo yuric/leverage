@@ -178,8 +178,12 @@ private struct NumberedSolutionSheet: View {
             case .changeBudget, .raiseCap:
                 TextField(NeedsYouCopy.amount.text, text: $model.solutionText)
                     .accessibilityLabel(NeedsYouCopy.amount.text)
-                Text((pick.solution.requiresEnteredIncrease ? NeedsYouCopy.solutionIncreaseHint : .solutionAmountHint).text)
-                    .font(.caption)
+                if model.failure(for: pick.id) == nil {
+                    let raisingCap = pick.solution.choice == .raiseCap
+                    Text((raisingCap ? NeedsYouCopy.solutionIncreaseHint : .solutionAmountHint).text)
+                        .font(.caption)
+                        .foregroundStyle(raisingCap && model.solutionCapInvalid ? Tokens.Tone.stop.foreground : .secondary)
+                }
             case .returnForRework:
                 Text(NeedsYouCopy.criteriaToReopen.text)
                 ForEach(model.solutionCriteria, id: \.id) { criterion in

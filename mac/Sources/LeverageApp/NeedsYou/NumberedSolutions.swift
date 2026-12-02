@@ -19,8 +19,6 @@ struct NumberedPick: Identifiable, Equatable {
 }
 
 extension InboxSolution {
-    var requiresEnteredIncrease: Bool { choice == .raiseCap && recommended }
-
     var attributedReason: String? {
         guard recommended, let reason else { return nil }
         return AgentReasonCopy.attributed(reason, to: NeedsYouCopy.orchestratorSource.text)
@@ -83,6 +81,10 @@ extension NeedsYouModel {
                 solutionEditor = pick
             } else { await submit(pick) }
         case .raiseCap, .changeBudget:
+            if binding.choice == .raiseCap {
+                guard let page = await pageForEditor(pick) else { return }
+                solutionCapFloor = max(page.task.budgetCap ?? 0, page.task.spent)
+            }
             let key = binding.choice == .raiseCap ? "budget_cap" : "budget"
             solutionText = binding.shownValues[key]?.numberValue?.formatted(
                 .number.grouping(.never).precision(.fractionLength(2...6)).locale(locale)) ?? ""
@@ -165,6 +167,7 @@ extension NeedsYouModel {
         solutionEditor = nil
         contractEditor = nil
         solutionText = ""
+        solutionCapFloor = nil
         solutionCriteria = []
         selectedSolutionCriteria = []
         selectableActions = []
@@ -176,12 +179,21 @@ extension NeedsYouModel {
         switch pick.solution.choice {
         case .reply: return !text.isEmpty && text.unicodeScalars.count <= AddCommentRequest.textLimit
         case .overrideOnce: return !text.isEmpty
-        case .raiseCap, .changeBudget:
-            let amount = SpendingAmount.parse(text, locale: locale, fractionDigits: 6)
-            if pick.solution.requiresEnteredIncrease { return amount.map { $0 > 0 } ?? false }
-            return text.isEmpty || amount != nil
+        case .raiseCap: return enteredSolutionCap(text) != nil
+        case .changeBudget: return text.isEmpty || SpendingAmount.parse(text, locale: locale, fractionDigits: 6) != nil
         default: return true
         }
+    }
+
+    var solutionCapInvalid: Bool {
+        let text = solutionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !text.isEmpty && enteredSolutionCap(text) == nil
+    }
+
+    private func enteredSolutionCap(_ text: String) -> Decimal? {
+        guard let floor = solutionCapFloor, let amount = SpendingAmount.parse(text, locale: locale, fractionDigits: 6),
+              amount > floor else { return nil }
+        return amount
     }
 
     func confirmSolution(actionID: UUID? = nil) async {
@@ -256,6 +268,10 @@ extension NeedsYouModel {
         } catch {
             if CommandKey.wasAnswered(error) { solutionKeys[command] = nil }
             if case LeverageClientError.refused(let refusal) = error, refusal.code == .invalidState {
+                if choice == .raiseCap, let reason = refusal.reason {
+                    failures[id] = reason
+                    return
+                }
                 if choice == .other { otherDrafts[id] = nil }
                 if solutionEditor?.id == id { dismissSolution() }
                 await load()
@@ -331,11 +347,12 @@ extension NeedsYouModel {
         case .runAgain: return command(.rerunCheck, item.ruleCheckID)
         case .overrideOnce: return command(.overrideCheck, item.ruleCheckID, ["reason": .string(enteredText)])
         case .turnRuleOff: return command(.disableRule, NeedsYouWords.ruleID(of: item))
-        case .raiseCap, .changeBudget:
-            let cap = binding.choice == .raiseCap
+        case .raiseCap:
+            guard let amount = enteredSolutionCap(enteredText) else { return nil }
+            return command(.changeTaskCap, item.aboutID, ["budget_cap": .number(NSDecimalNumber(decimal: amount).doubleValue)])
+        case .changeBudget:
             let amount = SpendingAmount.parse(enteredText, locale: locale, fractionDigits: 6)
-            return command(cap ? .changeTaskCap : .changeBudget, item.aboutID,
-                           [cap ? "budget_cap" : "budget": amount.map { .number(NSDecimalNumber(decimal: $0).doubleValue) } ?? .null])
+            return command(.changeBudget, item.aboutID, ["budget": amount.map { .number(NSDecimalNumber(decimal: $0).doubleValue) } ?? .null])
         case .returnForRework:
             return command(.returnForRework, task, ["criterion_ids": .array(
                 solutionCriteria.filter { selectedSolutionCriteria.contains($0.id) }.map { .string($0.id.contractString) }

@@ -49,10 +49,10 @@ module Leverage
       def perform(ctx, job, task, seat:, answer:, tokens:, spend:)
         item = SolutionJobs.current_item(job)
         Costs.report(ctx, task: task, subject: job, tokens: tokens, spend: spend)
-        item.update!(recommended_choice: answer.fetch("recommended_choice"), recommendation_reason: answer.fetch("reason"),
-          suggested_value: answer["suggested_value"])
         finished = ctx.events.find { |event| event.type == "job.finished" && event.subject_id == job.id }
-        InboxItems.revise(ctx, item, cause: finished, task: task)
+        InboxItems.revise(ctx, item, cause: finished, task: task, recommendation: {
+          choice: answer.fetch("recommended_choice"), reason: answer.fetch("reason"), value: answer["suggested_value"]
+        })
       end
     end
   end

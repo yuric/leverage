@@ -25,12 +25,7 @@ module Leverage
 
       solutions = InboxSolutions.new(item.workspace_id, [ item ])
       solutions.options(item).any? do |option|
-        next false unless choice == option.fetch(:choice)
-        if choice == "raise_cap" && option.fetch(:recommended)
-          next false unless solutions.valid_cap_increase?(item, request.params["budget_cap"])
-        end
-
-        values_match?(option, binding.fetch("shown_values"), request.params, entry, operation)
+        choice == option.fetch(:choice) && values_match?(option, binding.fetch("shown_values"), request.params, entry, operation)
       end
     end
 

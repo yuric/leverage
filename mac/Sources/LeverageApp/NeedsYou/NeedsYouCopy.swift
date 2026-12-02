@@ -75,7 +75,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
         case .minimumStrengthLabel: "Minimum model strength"
         case .taskSpendingLimit: "Task spending limit in US dollars"
         case .solutionAmountHint: "Use up to six decimal places. Leave it empty for no limit."
-        case .solutionIncreaseHint: "Enter a higher cap, using up to six decimal places."
+        case .solutionIncreaseHint: "Enter a cap above both the current cap and the reported spend, with up to six decimal places."
         case .orchestratorSource: "The orchestrator"
         case .other: "Other"
         case .recommended: "Recommended"

@@ -118,11 +118,6 @@ module Leverage
       amount == amount.round(6) && amount > limit && amount > subject.spent
     end
 
-    def valid_cap_increase?(item, amount)
-      cap = @tasks[item.about_id]&.budget_cap
-      cap && amount.is_a?(Numeric) && BigDecimal(amount.to_s) > cap
-    end
-
     def options(item, recommendation: current_recommendation(item))
       # Older workspaces can retain an open budget item after project erasure.
       return [] if item.content_deleted_at || (item.about_kind == "project" && @projects[item.about_id]&.content_deleted_at)

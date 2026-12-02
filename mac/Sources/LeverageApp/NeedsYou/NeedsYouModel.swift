@@ -117,6 +117,7 @@ final class NeedsYouModel {
     var openingSolution: UUID?
     var solutionEditor: NumberedPick?
     var solutionText = ""
+    var solutionCapFloor: Decimal?
     var solutionCriteria: [Criterion] = []
     var selectedSolutionCriteria = Set<UUID>()
     var selectableActions: [OutwardAction] = []
