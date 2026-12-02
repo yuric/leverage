@@ -23,11 +23,14 @@ module Leverage
 
     def self.navigation(workspace_id, item_id, revision, choice)
       item = InboxItem.find_by(id: item_id, workspace_id: workspace_id) || raise(Transitions::NotFound, "No such item")
-      return unless item.state == "open" && item.revision == revision && options(item).any? { |option| option[:choice] == choice }
+      return unless item.state == "open" && item.revision == revision && !item.content_deleted_at
 
       case choice
-      when "open_agents" then { screen: "agents" }
-      when "open_task" then { screen: "task", task_id: item.about_id } if item.about_kind == "task"
+      when "open_agents"
+        { screen: "agents" } if options(item).any? { |option| option.fetch(:choice) == choice }
+      when "open_task"
+        # FR-141 shows Open task above every task item's numbered choices.
+        { screen: "task", task_id: item.about_id } if item.about_kind == "task"
       end
     end
 
@@ -71,8 +74,9 @@ module Leverage
       checker = @checkers[check.id] if check && !action
       agent_id = request&.asking_seat_id || question&.asking_seat_id || item.facts["seat_id"] || checker ||
         task&.holder_seat_id || task&.builder_seat_id
-      recommendation = current_recommendation(item)
-      attributes = { revision: item.revision, solutions: options(item, recommendation: recommendation), recommended_choice: recommendation,
+      solutions = options(item)
+      recommendation = solutions.find { |option| option.fetch(:recommended) }&.fetch(:choice)
+      attributes = { revision: item.revision, solutions: solutions, recommended_choice: recommendation,
         recommendation_reason: recommendation && item.recommendation_reason, suggested_value: recommendation && item.suggested_value,
         notes: @notes.fetch(item.id, []).map { |note| self.class.note(note) }, tried: tried,
         needed: question&.text || (detail if request), task_title: task&.title, project_name: @projects[task&.project_id]&.name,
@@ -112,6 +116,11 @@ module Leverage
 
       amount = BigDecimal(value.to_s)
       amount == amount.round(6) && amount > limit && amount > subject.spent
+    end
+
+    def valid_cap_increase?(item, amount)
+      cap = @tasks[item.about_id]&.budget_cap
+      cap && amount.is_a?(Numeric) && BigDecimal(amount.to_s) > cap
     end
 
     def options(item, recommendation: current_recommendation(item))
@@ -165,8 +174,11 @@ module Leverage
     end
 
     def current_recommendation(item)
-      return if deploy_approval(item)
-      item.recommended_choice if valid_suggested_limit?(item, item.recommended_choice, item.suggested_value)
+      choice = item.recommended_choice
+      return unless choice && item.about_kind == "task" && !item.content_deleted_at && !deploy_approval(item)
+      return unless available?(item, choice) && valid_suggested_limit?(item, choice, item.suggested_value)
+
+      choice
     end
 
     def lookup(model, ids)

@@ -23,8 +23,14 @@ module Leverage
       end
       return false unless operation && correct_target?(operation, item, request.params)
 
-      InboxSolutions.options(item).any? do |option|
-        choice == option[:choice] && values_match?(option, binding.fetch("shown_values"), request.params, entry, operation)
+      solutions = InboxSolutions.new(item.workspace_id, [ item ])
+      solutions.options(item).any? do |option|
+        next false unless choice == option.fetch(:choice)
+        if choice == "raise_cap" && option.fetch(:recommended)
+          next false unless solutions.valid_cap_increase?(item, request.params["budget_cap"])
+        end
+
+        values_match?(option, binding.fetch("shown_values"), request.params, entry, operation)
       end
     end
 
@@ -49,31 +55,33 @@ module Leverage
     end
 
     def values_match?(option, shown, params, entry, operation)
-      preset = option.fetch(:shown_values)
-      return false unless preset.all? { |key, value| shown.key?(key) && shown[key] == value }
-      # Fixed question/access sentences run exactly the option shown. An
-      # editor may change a suggested cap or fill a value the option lacks.
-      case option.fetch(:choice)
-      when "other"
-        return false unless shown.keys.sort == entry.fetch("values").sort
-      # The option binds the advertised amount. The editor sends the owner's
-      # entered amount separately, even when the original field was empty.
-      when "reply", "dismiss" then return shown == preset && params["id"] == shown["mention_id"]
-      when "raise_cap", "change_budget", "approve", "stop" then return shown == preset
-      when "answer" then return shown == preset && params["answer"] == preset["answer"]
-      when "mark_access_granted" then return shown == preset && params["note"] == preset["text"]
-      when "save_response" then return shown == preset && params["text"] == preset["text"]
-      end
-      (shown.keys - preset.keys).all? do |key|
-        next false unless entry.fetch("values").include?(key)
+      choice = option.fetch(:choice)
+      return other_values_match?(shown, params, entry, operation) if choice == "other"
 
-        actual = case key
+      # An editor can change what it submits. The binding always retains
+      # the displayed snapshot, including the absence of a suggested value.
+      preset = option.fetch(:shown_values)
+      return false unless shown == preset
+
+      case choice
+      when "reply", "dismiss" then params["id"] == preset["mention_id"]
+      when "answer" then params["answer"] == preset["answer"]
+      when "mark_access_granted" then params["note"] == preset["text"]
+      when "save_response" then params["text"] == preset["text"]
+      else true
+      end
+    end
+
+    def other_values_match?(shown, params, entry, operation)
+      return false unless shown.keys.sort == entry.fetch("values").sort
+
+      shown.all? do |key, value|
+        submitted = case key
         when "settles" then operation == "grant_access"
         when "text" then operation == "grant_access" ? params["note"] : params["text"]
-        when "agent", "contract" then params.except("id", "binding")
         else params[key]
         end
-        shown[key] == actual
+        value == submitted
       end
     end
   end
