@@ -28,6 +28,8 @@ Resources:
       KeySpec: ECC_NIST_P256
       KeyUsage: SIGN_VERIFY
       PendingWindowInDays: 30
+      # The organization stack's permission guard keeps every key whose
+      # leverage:key-id matches hosting-p256-*, and keeps that tag on it.
       Tags:
         - {Key: leverage:key-id, Value: !Sub 'hosting-p256-${KeyNumber}'}
         - {Key: leverage:status, Value: !Ref KeyStatus}
@@ -58,12 +60,17 @@ Resources:
             Principal: {AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting'}
             Action: [kms:GetPublicKey, kms:DescribeKey]
             Resource: '*'
+  # The permission guard denies deleting or repointing a receipt alias, so
+  # deleting this stack keeps it, as it keeps the key.
   Alias:
     Type: AWS::KMS::Alias
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       AliasName: !Sub 'alias/leverage-hosting-receipt-${KeyNumber}'
       TargetKeyId: !Ref Key
 Outputs:
+  # The operator checks find every receipt key through these exports.
   KeyArn: {Value: !GetAtt Key.Arn, Export: {Name: !Sub 'LeverageHostingReceiptKey${KeyNumber}Arn'}}
   KeyIdInReceipts: {Value: !Sub 'hosting-p256-${KeyNumber}'}
   Alias: {Value: !Ref Alias}

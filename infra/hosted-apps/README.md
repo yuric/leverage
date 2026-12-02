@@ -24,7 +24,7 @@ Python 3.
 | `leverage-hosting-database` | [Database](database.yaml) | Apps | The shared Aurora PostgreSQL Serverless v2 cluster, its parameter group and its administrator secret. |
 | `leverage-hosting-receipt-key-N` | [Receipt key](receipt-key.yaml) | Apps | One P-256 receipt key per stack, `hosting-p256-N`. |
 | `leverage-hosting-service` | [Service](service.yaml) | Apps | The hosting functions, their function URLs and schedules, CloudFront and the optional DNS alias. |
-| `leverage-hosting-alarms` | [Alarms](alarms.yaml) | Apps | The alarm topic and alarms. |
+| `leverage-hosting-alarms` | [Alarms](alarms.yaml) | Apps | The alarm topic, the key it is encrypted with, and the alarms. |
 
 Stacks in the apps account read each other through exports named
 `LeverageHosting…`. Role, table, bucket, secret and cluster names are
@@ -44,19 +44,24 @@ fixed, so the roles stack can name them before they exist.
 
    Invite the account service's account (138035228493) as a member
    separately; the account service's own stacks do not change.
-2. Deploy the organization stack with `RootId`, `AppsAccountEmail` and
-   the three network parameters left empty. It creates the apps account,
-   whose `OrganizationAccountAccessRole` the management account can
-   assume, and attaches the root guard, the region guard and the
-   permission guard. Record the `AppsAccountId` output; the checks read it
-   as `APPS_ACCOUNT_ID`.
+2. Deploy the organization stack with `RootId`, `AppsAccountEmail`,
+   `AttachRegionGuard=false` and the three network parameters left empty.
+   It creates the apps account, whose `OrganizationAccountAccessRole` the
+   management account can assume, and attaches the root guard and the
+   permission guard. The region guard is made but not attached yet: it
+   would deny the next step's deletions outside us-east-1. Record the
+   `AppsAccountId` output; the checks read it as `APPS_ACCOUNT_ID`.
 3. In the apps account, as an IAM administrator, create two roles by hand:
    the infrastructure role (`InfraRoleName`, default
    `leverage-hosting-infra`), the CloudFormation service role every apps
    account stack is deployed with (`--role-arn`), and the break-glass role
    (`BreakGlassRoleName`, default `leverage-hosting-break-glass`), trusted
    only by the management account's administrators with MFA and otherwise
-   never used. Delete the default VPC in every Region the account has.
+   never used. Delete the default VPC, with its subnets and internet
+   gateway, in every Region the account has. Then update the organization
+   stack with `AttachRegionGuard=true`, which attaches the region guard;
+   its `RegionGuard` output says `attached`. A default VPC found after
+   this can only be deleted outside us-east-1 with the break-glass role.
 4. Request, through Service Quotas in the apps account, Lambda's
    Concurrent executions in us-east-1 raised to about 2,200: each app
    reserves 2, and 100 must stay unreserved (ADR 0030, Database;
@@ -96,7 +101,10 @@ fixed, so the roles stack can name them before they exist.
     `AppsSecurityGroupId` from the network stack's outputs. This attaches
     the placement guard. Run step 7 of [the spike](#the-spike-as-an-operator-checklist)
     against it before the first app.
-13. Deploy the alarms stack and confirm the subscription email.
+13. Deploy the alarms stack and confirm the subscription email. Then set
+    one alarm to `ALARM` with `aws cloudwatch set-alarm-state` and check
+    that its email arrives, which proves CloudWatch can use the topic's
+    key; the next evaluation sets it back.
 14. The database needs no bootstrap task: the hosting service runs its
     whole grant script through the Data API on every deploy, each
     statement safe to repeat (ADR 0030, Database). Confirm only that the
@@ -152,13 +160,21 @@ an empty answer. The firewall fails closed.
   deploy worker must send `VpcConfig` on every `UpdateFunctionConfiguration`
   of an app, since a request without it may carry no VPC keys.
 - The guard on disabling, deleting or changing the policy of a key covers
-  every KMS key in the apps account, which holds no other customer managed
-  key, so a new receipt key is covered without an update. Changing a
-  receipt key stack's key policy therefore needs the break-glass role.
+  every KMS key whose `leverage:key-id` tag matches `hosting-p256-*`, the
+  tag each receipt key stack sets, so a new receipt key is covered without
+  an update and the alarm topic's key is not. The same guard denies
+  removing that tag or setting it to a value outside `hosting-p256-*`, and
+  deleting or repointing an `alias/leverage-hosting-receipt-*` alias;
+  only the infrastructure role may create one, for a new receipt key
+  stack. Changing a receipt key stack's key policy or alias, or deleting
+  the stack's alias, therefore needs the break-glass role, and a deleted
+  receipt key stack keeps its alias as it keeps its key.
 - Only the deploy role may pass the app execution role, and the hosting
   and deploy roles may pass no other role; CloudFormation's infrastructure
   role passing the hosting roles to their functions is unaffected.
 - The receipt key policy also requires `ECDSA_SHA_256` for signing.
+- The router may list the sites bucket, so that a read of a file that is
+  not there answers 404 rather than 403.
 - The router's lines and Lambda's own lines for the router go to
   `/leverage/hosting/router`, so the figures query skips lines that are
   not the router's JSON.
@@ -178,13 +194,17 @@ stop unless the profile is in that account.
   gateways, endpoints and any route but the local one, the security
   groups' rules, the DNS Firewall's association, rules and fail-closed
   setting, the cluster's capacity, Data API, roles and extensions, the
-  receipt keys' spec, state and signing deny, and the app execution role.
+  receipt keys' spec, state, signing deny, `leverage:key-id` tag and
+  alias, and the app execution role.
 - `check-receipt-signatures.sh` is the monthly receipt check of
   ADR 0030: it counts the successful `kms:Sign` calls on every receipt key
   in CloudTrail's event history over the last 30 days and the `DEPLOY#`
   records in `succeeded` state whose `signed_at` falls in the same window,
   and fails when the counts differ. A deploy whose receipt was signed but
   which then failed counts as a difference to explain.
+
+Both find the receipt keys through the receipt key stacks' exports,
+`LeverageHostingReceiptKeyNArn`, not through the aliases.
 
 ## The spike, as an operator checklist
 
@@ -262,6 +282,13 @@ These stacks add nothing to it.
   root guard denies only the API actions.
 - That the parameter group's settings take effect without a reboot.
 - That `aws dynamodb scan --select COUNT` totals the count across pages.
+- Whether CloudWatch's use of the alarm topic's key carries
+  `aws:SourceAccount`, which its key policy requires; step 13's test
+  alarm shows it. The policy names no `aws:SourceArn`, since whether
+  CloudWatch sets it on that call is not known.
+- Whether S3 sets `s3:prefix` when it checks the router's
+  `s3:ListBucket` for a missing file; the grant's `IfExists` test holds
+  either way.
 - Whether function URLs need the `lambda:InvokeFunction` permission with
   `InvokedViaFunctionUrl` besides `lambda:InvokeFunctionUrl`; the service
   stack grants both, which is harmless if only the second is needed.
@@ -272,8 +299,8 @@ These stacks add nothing to it.
   A failed service stack update rolls back on its own.
 - Stateful resources are retained when their stack is deleted: the
   tables, the bucket, the router's log group, the secrets, the cluster and
-  its writer, and the keys. The cluster also has deletion protection, and
-  the tables deletion protection.
+  its writer, and the receipt keys and their aliases. The cluster also has
+  deletion protection, and the tables deletion protection.
 - App functions, `apps/` repositories, app databases and logins, and site
   files belong to no stack: the hosting service makes them. Tear every
   account's apps down through the admin API before removing the service.

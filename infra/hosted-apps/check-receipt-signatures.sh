@@ -15,13 +15,13 @@ since=$(iso -30d '30 days ago')
 until=$(iso -1H '1 hour ago')
 echo "Window: $since to $until"
 
-key_arns=$("${aws_cmd[@]}" kms list-aliases \
-  --query "Aliases[?starts_with(AliasName, 'alias/leverage-hosting-receipt-')].TargetKeyId" --output text | tr '\t' '\n')
-[[ -n "$key_arns" ]] || { echo 'No receipt key alias found.' >&2; exit 1; }
+# Every receipt key stack exports its key's ARN as LeverageHostingReceiptKeyNArn.
+key_arns=$("${aws_cmd[@]}" cloudformation list-exports --query Exports |
+  jq -r '.[] | select(.Name | test("^LeverageHostingReceiptKey[0-9]+Arn$")) | .Value')
+[[ -n "$key_arns" ]] || { echo 'No receipt key export found.' >&2; exit 1; }
 
 signatures=0
-while read -r key_id; do
-  key_arn=$("${aws_cmd[@]}" kms describe-key --key-id "$key_id" --query KeyMetadata.Arn --output text)
+while read -r key_arn; do
   events=$("${aws_cmd[@]}" cloudtrail lookup-events \
     --lookup-attributes "AttributeKey=ResourceName,AttributeValue=$key_arn" \
     --start-time "$since" --end-time "$until" --query 'Events[]')

@@ -87,6 +87,15 @@ Resources:
               - Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub 'arn:${AWS::Partition}:s3:::leverage-hosting-sites-${AWS::AccountId}/*'
+              # With ListBucket, a read of a file that is not there answers
+              # 404 instead of 403. IfExists, so that check holds whether or
+              # not S3 sets s3:prefix on it; a listing naming a prefix must
+              # stay under sites/.
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::leverage-hosting-sites-${AWS::AccountId}'
+                Condition:
+                  StringLikeIfExists: {'s3:prefix': 'sites/*'}
               - Effect: Allow
                 Action: secretsmanager:GetSecretValue
                 Resource: !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:leverage-hosting/router-??????'
@@ -133,7 +142,7 @@ Resources:
                 Action: sts:AssumeRole
                 Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-push'
               - Effect: Allow
-                Action: [ecr:CreateRepository, ecr:DescribeImages, ecr:DescribeRepositories, ecr:PutLifecyclePolicy]
+                Action: [ecr:CreateRepository, ecr:DescribeImages, ecr:DescribeRepositories]
                 Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/apps/*'
               - Effect: Allow
                 Action: lambda:InvokeFunction
@@ -143,7 +152,9 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:app-*'
               - Effect: Allow
                 Action: logs:StartQuery
-                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/leverage/hosting/router'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/leverage/hosting/router'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/leverage/hosting/router:*'
               # Neither action accepts a narrower resource.
               - Effect: Allow
                 Action: [logs:GetQueryResults, cloudwatch:GetMetricData, cloudwatch:GetMetricStatistics]

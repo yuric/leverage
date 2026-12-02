@@ -22,6 +22,14 @@ Parameters:
     Default: leverage-hosting-infra
     AllowedPattern: '[\w+=,.@-]{1,64}'
     Description: The role the apps account's stacks are deployed with, the only one that may make gateways and endpoints.
+  AttachRegionGuard:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Whether the region guard is attached to the apps account. 'false' only
+      on the first deployment, until the default VPC of every Region is
+      deleted (README, Provisioning order).
   AppsVpcId:
     Type: String
     Default: ''
@@ -38,6 +46,7 @@ Parameters:
     Description: The apps security group (network stack output). Empty until the network stack exists.
 Conditions:
   HasNetwork: !Not [!Equals [!Ref AppsVpcId, '']]
+  RegionGuardAttached: !Equals [!Ref AttachRegionGuard, 'true']
 Rules:
   NetworkTogether:
     RuleCondition: !Not [!Equals [!Ref AppsVpcId, '']]
@@ -78,7 +87,7 @@ Resources:
       Name: leverage-apps-region-guard
       Description: The apps account works in us-east-1 only; global services are exempt.
       Type: SERVICE_CONTROL_POLICY
-      TargetIds: [!GetAtt AppsAccount.AccountId]
+      TargetIds: !If [RegionGuardAttached, [!GetAtt AppsAccount.AccountId], !Ref 'AWS::NoValue']
       Content:
         Version: '2012-10-17'
         Statement:
@@ -190,12 +199,50 @@ Resources:
                 'aws:PrincipalArn':
                   - !Sub 'arn:${AWS::Partition}:iam::*:role/leverage-hosting-deploy'
                   - !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'
+          # A receipt key is one whose leverage:key-id tag matches
+          # hosting-p256-*, which every receipt key stack sets, so a new key
+          # is covered without an update and the alarm topic's key is not.
           - Sid: KeepReceiptKeys
             Effect: Deny
             Action: [kms:DisableKey, kms:ScheduleKeyDeletion, kms:PutKeyPolicy]
             Resource: !Sub 'arn:${AWS::Partition}:kms:*:*:key/*'
             Condition:
+              StringLike: {'aws:ResourceTag/leverage:key-id': 'hosting-p256-*'}
               ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: KeepReceiptKeyTagOn
+            Effect: Deny
+            Action: kms:UntagResource
+            Resource: !Sub 'arn:${AWS::Partition}:kms:*:*:key/*'
+            Condition:
+              StringLike: {'aws:ResourceTag/leverage:key-id': 'hosting-p256-*'}
+              'ForAnyValue:StringEquals': {'aws:TagKeys': 'leverage:key-id'}
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: KeepReceiptKeyTagValue
+            Effect: Deny
+            Action: kms:TagResource
+            Resource: !Sub 'arn:${AWS::Partition}:kms:*:*:key/*'
+            Condition:
+              StringLike: {'aws:ResourceTag/leverage:key-id': 'hosting-p256-*'}
+              'ForAnyValue:StringEquals': {'aws:TagKeys': 'leverage:key-id'}
+              StringNotLike: {'aws:RequestTag/leverage:key-id': 'hosting-p256-*'}
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: KeepReceiptAliases
+            Effect: Deny
+            Action: [kms:DeleteAlias, kms:UpdateAlias]
+            Resource: !Sub 'arn:${AWS::Partition}:kms:*:*:alias/leverage-hosting-receipt-*'
+            Condition:
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          # CloudFormation makes each new receipt key stack's alias; an alias
+          # that exists already cannot be created again.
+          - Sid: ReceiptAliasesOnlyByStacks
+            Effect: Deny
+            Action: kms:CreateAlias
+            Resource: !Sub 'arn:${AWS::Partition}:kms:*:*:alias/leverage-hosting-receipt-*'
+            Condition:
+              ArnNotLike:
+                'aws:PrincipalArn':
+                  - !Sub 'arn:${AWS::Partition}:iam::*:role/${InfraRoleName}'
+                  - !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'
   AppsPlacementGuard:
     Type: AWS::Organizations::Policy
     Condition: HasNetwork
@@ -251,4 +298,5 @@ Resources:
               ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
 Outputs:
   AppsAccountId: {Value: !GetAtt AppsAccount.AccountId}
+  RegionGuard: {Value: !If [RegionGuardAttached, attached, 'not attached: delete every default VPC, then update this stack with AttachRegionGuard=true']}
   PlacementGuard: {Value: !If [HasNetwork, !Ref AppsPlacementGuard, 'not yet: deploy the network stack, then update this stack with its IDs']}

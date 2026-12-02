@@ -191,8 +191,9 @@ wait in the database.
    (default `leverage-hosting-admin`) through its URL only. The stack
    outputs both roles' ARNs and the function's ARN.
 3. Update the service stack with `HostingAdminUrl`, `HostingAccountId`,
-   `HostingAppsDomain` and `HostingAbuseAddress`. The stack refuses the
-   URL without the other three. Wait for both services to stabilize.
+   `HostingAppsDomain` and `HostingAbuseAddress`. The URL may keep the
+   trailing `/` the function URL output has. The stack refuses the URL
+   without the other three. Wait for both services to stabilize.
 4. Open an account's profile under `/admin` and check that its Apps panel
    loads. Lock and unlock a test account and check that the worker
    delivers both states: the `hosting_requests` table empties.

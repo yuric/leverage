@@ -82,18 +82,28 @@ check 'cluster: only plpgsql, pgcrypto, citext and uuid-ossp allowed' \
   '[.[] | select(.ParameterName == "rds.allowed_extensions") | .ParameterValue] == ["plpgsql,pgcrypto,citext,uuid-ossp"]' \
   "$("${aws_cmd[@]}" rds describe-db-cluster-parameters --db-cluster-parameter-group-name leverage-hosting-apps --source user --query Parameters)"
 
-# Receipt keys.
+# Receipt keys: every receipt key stack exports LeverageHostingReceiptKeyNArn.
+receipt_keys=$("${aws_cmd[@]}" cloudformation list-exports --query Exports |
+  jq -c '[.[] | select(.Name | test("^LeverageHostingReceiptKey[0-9]+Arn$"))
+          | {number: (.Name | capture("(?<n>[0-9]+)").n), arn: .Value}]')
+check 'at least one receipt key export' 'length >= 1' "$receipt_keys"
 aliases=$("${aws_cmd[@]}" kms list-aliases --query "Aliases[?starts_with(AliasName, 'alias/leverage-hosting-receipt-')]")
-check 'at least one receipt key' 'length >= 1' "$aliases"
-while read -r key_id; do
-  check "receipt key $key_id: P-256, sign and verify, enabled" \
+while read -r number key_arn; do
+  check "receipt key $number: P-256, sign and verify, enabled" \
     '.KeySpec == "ECC_NIST_P256" and .KeyUsage == "SIGN_VERIFY" and .KeyState == "Enabled"' \
-    "$("${aws_cmd[@]}" kms describe-key --key-id "$key_id" --query KeyMetadata)"
-  check "receipt key $key_id: kms:Sign denied to all but the deploy role" \
+    "$("${aws_cmd[@]}" kms describe-key --key-id "$key_arn" --query KeyMetadata)"
+  check "receipt key $number: kms:Sign denied to all but the deploy role" \
     'any(.Statement[]; .Effect == "Deny" and .Action == "kms:Sign"
          and (.Condition.ArnNotEquals["aws:PrincipalArn"] | tostring | endswith(":role/leverage-hosting-deploy")))' \
-    "$("${aws_cmd[@]}" kms get-key-policy --key-id "$key_id" --policy-name default --query Policy --output text)"
-done < <(jq -r '.[].TargetKeyId' <<<"$aliases")
+    "$("${aws_cmd[@]}" kms get-key-policy --key-id "$key_arn" --policy-name default --query Policy --output text)"
+  # The permission guard keeps a receipt key by this tag.
+  check "receipt key $number: tagged leverage:key-id hosting-p256-$number" \
+    "any(.[]; .TagKey == \"leverage:key-id\" and .TagValue == \"hosting-p256-$number\")" \
+    "$("${aws_cmd[@]}" kms list-resource-tags --key-id "$key_arn" --query Tags)"
+  check "receipt key $number: alias/leverage-hosting-receipt-$number names it" \
+    "any(.[]; .AliasName == \"alias/leverage-hosting-receipt-$number\" and .TargetKeyId as \$t | \"$key_arn\" | endswith(\"/\" + \$t))" \
+    "$aliases"
+done < <(jq -r '.[] | "\(.number) \(.arn)"' <<<"$receipt_keys")
 
 # The app execution role.
 check 'app role: no managed policies' 'length == 0' \

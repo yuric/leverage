@@ -44,7 +44,7 @@ Parameters:
   HostingAdminUrl:
     Type: String
     Default: ''
-    AllowedPattern: '(https://[a-z0-9]+\.lambda-url\.us-east-1\.on\.aws)?'
+    AllowedPattern: '(https://[a-z0-9]+\.lambda-url\.us-east-1\.on\.aws/?)?'
     Description: The hosting admin API's function URL (infra/hosted-apps service stack output). Empty leaves hosted apps off.
   HostingAccountId:
     Type: String
