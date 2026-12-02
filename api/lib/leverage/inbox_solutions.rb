@@ -53,6 +53,10 @@ module Leverage
       @action_started = items.filter_map { |i| i.about_id if i.kind == "stopped_action" }.uniq.to_h do |id|
         [ id, Actions.any_started?(@tasks.fetch(id)) ]
       end
+      mention_ids = items.flat_map { |item| Array(item.facts["mention_ids"]) }
+      @mentions = lookup(Mention, mention_ids).select { |_id, mention| !mention.closed_at && !mention.seat_id }
+      @mention_chats = lookup(ChatMessage, @mentions.values.map(&:source_chat_message_id))
+      @mention_comments = lookup(Comment, @mentions.values.map(&:source_comment_id))
       @notes = InboxNote.where(workspace_id: workspace_id, inbox_item_id: items.filter_map { |i| i.id unless i.about_kind == "task" })
         .where.not(text: nil).order(:created_at, :id).group_by(&:inbox_item_id)
     end
@@ -73,6 +77,7 @@ module Leverage
         notes: @notes.fetch(item.id, []).map { |note| self.class.note(note) }, tried: tried,
         needed: question&.text || (detail if request), task_title: task&.title, project_name: @projects[task&.project_id]&.name,
         agent_name: @agents[agent_id]&.name }
+      attributes[:mentions] = mention_entries(item) if item.kind == OwnerMentionGroups::KIND
       if request
         latest = @latest_responses[request.id]
         attributes[:latest_response] = Reads::Shapes.access_response(latest) if latest
@@ -117,6 +122,14 @@ module Leverage
       entries = case item.kind
       when "question_passed_on" then question_options(item, definition)
       when "access_request" then access_options(item, definition)
+      when OwnerMentionGroups::KIND
+        mention_entries(item).flat_map do |entry|
+          choices.filter_map do |choice|
+            next if choice.fetch("choice") == "other"
+
+            option(choice.fetch("choice"), choice.fetch("solution"), "mention_id" => entry.fetch(:mention_id))
+          end
+        end
       else
         choices.filter_map do |entry|
           choice = entry.fetch("choice")
@@ -178,6 +191,20 @@ module Leverage
       entries = choices.map { |s| option(s.fetch("settles") ? "mark_access_granted" : "save_response", s.fetch("text"), s.slice("text", "settles")) }
       cancel = definition.fetch("choices").find { |entry| entry.fetch("choice") == "cancel" }
       entries << option("cancel", cancel.fetch("solution"))
+    end
+
+    def mention_entries(item)
+      item.facts.fetch("mention_ids").filter_map do |id|
+        mention = @mentions[id]
+        next unless mention && mention.author_seat_id == item.about_id
+
+        comment = @mention_comments[mention.source_comment_id]
+        source = comment || @mention_chats[mention.source_chat_message_id]
+        next unless source&.text
+
+        { mention_id: id, source: comment ? "task" : "chat", source_id: source.id, task_id: mention.task_id,
+          text: source.text, opened_at: Reads::Shapes.time(mention.opened_at) }
+      end
     end
 
     def available?(item, choice)

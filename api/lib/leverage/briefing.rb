@@ -280,7 +280,7 @@ module Leverage
       [ subject, review ]
     end
 
-    private_class_method :parts, :parts_hash, :rule_parts, :briefing_rules, :failed_rule_notes, :contract, :criterion_json,
+    private_class_method :parts, :parts_hash, :rule_parts, :briefing_rules, :failed_rule_notes, :criterion_json,
       :task_and_review, :project_for, :action_json
   end
 end

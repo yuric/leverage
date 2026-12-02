@@ -71,13 +71,14 @@ module Leverage
         tags = TaskTags.new(workspace_id, [ task ], inverse: true)
         transition = Board.pending_transitions(workspace_id, [ task.id ])[task.id]
         delegation = TaskDelegations.new(workspace_id, [ task ], at: as_of).shape(task, pending: transition, choices: true)
+        comments, mentions = thread_mentions(task, at: as_of)
         { task: Shapes.task_summary(task), delegation: delegation, tags: tags.owner(task.id), inverse_tags: tags.inverse(task.id),
           blocked_release_seat_ids: TagReleaseExclusion.where(workspace_id: workspace_id, task_id: task.id).order(:seat_id).pluck(:seat_id),
           criteria: criteria.map { |criterion| Shapes.criterion(criterion, evidence.fetch(criterion.id, [])) },
           actions: actions(task, items, events),
           any_action_started: events.any? { |event| ACTION_STARTED.include?(event.type) },
           questions: ::Question.where(task_id: task.id).order(:asked_at, :id).map { |question| Question.shape(question) },
-          comments: Comments.for_task(task),
+          comments: comments, mentions: mentions,
           holds: holds.map { |hold| Shapes.hold(hold) },
           **waiting,
           reviews: reviews.map { |review| Shapes.review(review) },
@@ -91,6 +92,18 @@ module Leverage
           pending: pending(transition),
           draft: draft(task),
           live_app: HostedApps.card(task) }
+      end
+
+      def thread_mentions(task, at:)
+        comments = Comments.for_task(task)
+        rows = Mention.where(workspace_id: task.workspace_id, task_id: task.id, source_comment_id: comments.pluck("id"))
+          .order(:opened_at, :id).to_a
+        by_comment = rows.group_by(&:source_comment_id)
+        comments.each do |comment|
+          mentioned = by_comment[comment.fetch("id")]
+          comment["mention_ids"] = mentioned.map(&:id) if mentioned
+        end
+        [ comments, MentionStatuses.new(task.workspace_id, rows, at: at).rows(rows) ]
       end
 
       def actions(task, items, events)

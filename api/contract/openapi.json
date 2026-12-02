@@ -12860,6 +12860,7 @@
         "properties": {
           "id": {"type": "string", "format": "uuid"},
           "seat_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "seat_name": {"anyOf": [{"type": "string"}, {"type": "null"}]},
           "state": {"type": "string", "enum": ["waiting", "started", "replied", "withdrawn"]},
           "opened_at": {"type": "string", "format": "date-time"},
           "closed_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
@@ -26033,6 +26034,12 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "mention_ids": {
+            "type": "array",
+            "items": {"type": "string", "format": "uuid"},
+            "maxItems": 5,
+            "description": "The mention IDs for this comment, on the owner task page."
+          },
           "id": {
             "type": "string",
             "format": "uuid"

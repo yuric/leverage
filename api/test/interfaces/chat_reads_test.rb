@@ -72,6 +72,7 @@ class ChatReadsTest < CommittingTestCase
     assert_equal task.details, material.dig("material", "contract", "details")
     assert_equal task.work_reference, material.dig("material", "work_reference")
     assert_equal [ comment_id ], material.dig("material", "comments").pluck("id")
+    refute material.dig("material", "comments").sole.key?("mention_ids")
 
     result = reply(mention.id, attempt, @seat, [ { "alias" => "orchestrator" } ])
     routed = result.fetch("outcomes").sole.fetch("mention_id")
@@ -89,6 +90,25 @@ class ChatReadsTest < CommittingTestCase
     assert_matches_component("TaskPage", page)
     assert_equal [ mention.id ], page.fetch("comments").find { |row| row.fetch("id") == comment_id }.fetch("mention_ids")
     assert_equal [ @seat.name, orchestrator.name ], page.fetch("mentions").pluck("seat_name")
+  end
+
+  test "a task created from a mention appears under its reply only on the owner chat" do
+    project = scenario.project(name: "Made-up destination")
+    result = post("Add a task", @seat, new_task_request: { "project_id" => project.id })
+    id = result.fetch("mention_ids").sole
+    attempt = start(id, @seat)
+    created = assert_completed(seat_command(@seat, "add_task", contract_body.slice("title", "details", "criteria")
+      .merge("mention_id" => id))).result.fetch("task_id")
+    reply(id, attempt, @seat, [])
+
+    owner = json(Leverage::Reads::Chat.call(scenario.workspace_id, owner: true))
+    assert_matches_component("OwnerChatPage", owner)
+    assert_nil owner.fetch("messages").first.fetch("requested_task")
+    assert_equal [ created, project.id, project.name ],
+      owner.fetch("messages").last.fetch("requested_task").values_at("id", "project_id", "project_name")
+    agent = json(Leverage::Reads::Chat.call(scenario.workspace_id))
+    assert_matches_component("ChatPage", agent)
+    refute_includes agent.to_json, created
   end
 
   test "Needs you shows two independent actionable entries with bound Reply and Dismiss choices" do
@@ -136,6 +156,9 @@ class ChatReadsTest < CommittingTestCase
     kept = scenario.task
     assert_completed owner_command("add_tag", { "id" => kept.id, "kind" => "warning", "target_task_id" => task.id })
     post("A kept message", @seat, task_id: task.id)
+    comment = post_comment(task, @seat)
+    mention = Mention.find_by!(source_comment_id: comment, seat_id: @seat.id).id
+    reply(mention, start(mention, @seat), @seat, [])
     assert_completed owner_command("remove_seat", { "id" => @seat.id })
     assert_completed owner_command("delete_content", { "task_id" => task.id })
 
@@ -144,9 +167,16 @@ class ChatReadsTest < CommittingTestCase
     assert_equal({ title: "a deleted task", state: "done" }, row.dig(:message, :attached_task))
     tag = Leverage::Reads::TaskPage.call(scenario.workspace_id, kept.id).fetch(:tags).sole
     assert_equal "a deleted task", tag.dig("related_task", "title")
+    deleted_page = Leverage::Reads::TaskPage.call(scenario.workspace_id, task.id)
+    assert_empty deleted_page.fetch(:comments)
+    assert_empty deleted_page.fetch(:mentions)
+    refute_includes deleted_page.to_json, "A made-up reply"
+
     export = Leverage::Reads::WorkspaceExport.call(scenario.workspace_id)
     refute_includes export.fetch(:tasks).pluck(:id), task.id
     refute_includes export.to_json, "Erased task details"
+    refute_includes export.to_json, "A made-up request"
+    refute_includes export.to_json, "A made-up reply"
   end
 
   private

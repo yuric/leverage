@@ -16,7 +16,28 @@ module Leverage
       end
 
       def read(since)
-        enabled, disabled = Seat.where(workspace_id: @workspace_id, removed_at: nil).order(:name, :id).partition(&:enabled)
+        cards, disabled = read_cards
+        cards.sort_by! { |row| [ STATES.index(row[:state]), row[:since].to_s, row[:seat][:name], row[:seat][:id] ] }
+        spend, done = Event.where(workspace_id: @workspace_id, at: since..@at, type: %w[cost.reported task.done]).pick(
+          Arel.sql("SUM((payload->>'spend')::numeric) FILTER (WHERE type = 'cost.reported')"),
+          Arel.sql("COUNT(DISTINCT task_id) FILTER (WHERE type = 'task.done')"))
+
+        { cards: cards, disabled_seats: disabled.map { |seat| { id: seat.id, name: seat.name } },
+          counts: cards.pluck(:state).tally.map { |state, count| { state: state, count: count } },
+          reported_spend: spend.to_f, done: done, as_of: Shapes.time(@at) }
+      end
+
+      def states(seat_ids)
+        cards, = read_cards(preview: false, seat_ids: seat_ids)
+        cards.to_h { |card| [ card.dig(:seat, :id), card.fetch(:state) ] }
+      end
+
+      private
+
+      def read_cards(preview: true, seat_ids: nil)
+        scope = Seat.where(workspace_id: @workspace_id, removed_at: nil)
+        scope = scope.where(id: seat_ids) if seat_ids
+        enabled, disabled = scope.order(:name, :id).partition(&:enabled)
         @seats = enabled.index_by(&:id)
         @credentials = enabled.any?(&:credential_id) ? Credential.where(workspace_id: @workspace_id).order(:position, :id).to_a : []
         @credential_by_id = @credentials.index_by(&:id)
@@ -27,7 +48,12 @@ module Leverage
         @awaiting_login = Task.where(workspace_id: @workspace_id, holder_seat_id: failed, state: %w[working finishing],
           id: SeatRuns.credential_holds(@workspace_id).select(:task_id)).pluck(:holder_seat_id).to_set
         work, expired, withdrawn = held_work(enabled.map(&:id))
-        offers = BuildPreview.new(@workspace_id, @at, enabled, @credentials).call(occupied: work.keys.to_set, expired: expired, withdrawn_checks: withdrawn)
+        offers = if preview
+          BuildPreview.new(@workspace_id, @at, enabled, @credentials).call(occupied: work.keys.to_set, expired: expired, withdrawn_checks: withdrawn)
+        else
+          {}
+        end
+        @attempts = open_attempts
         project_ids = (@tasks.values + offers.values).filter_map(&:project_id).uniq
         @projects = Project.where(workspace_id: @workspace_id, id: project_ids).pluck(:id, :name).to_h
         load_waits
@@ -42,17 +68,16 @@ module Leverage
             [ STATES.index(row[:state]), row[:since].to_s, STATES.index(WORK_STATE.fetch(piece[:kind])), piece[:started_at] ]
           end
         end
-        cards.sort_by! { |row| [ STATES.index(row[:state]), row[:since].to_s, row[:seat][:name], row[:seat][:id] ] }
-        spend, done = Event.where(workspace_id: @workspace_id, at: since..@at, type: %w[cost.reported task.done]).pick(
-          Arel.sql("SUM((payload->>'spend')::numeric) FILTER (WHERE type = 'cost.reported')"),
-          Arel.sql("COUNT(DISTINCT task_id) FILTER (WHERE type = 'task.done')"))
-
-        { cards: cards, disabled_seats: disabled.map { |seat| { id: seat.id, name: seat.name } },
-          counts: cards.pluck(:state).tally.map { |state, count| { state: state, count: count } },
-          reported_spend: spend.to_f, done: done, as_of: Shapes.time(@at) }
+        [ cards, disabled ]
       end
 
-      private
+      def open_attempts
+        MentionAttempt.joins("INNER JOIN mentions ON mentions.id = mention_attempts.mention_id AND mentions.workspace_id = mention_attempts.workspace_id")
+          .where(workspace_id: @workspace_id, ended_at: nil, mentions: { state: "started", seat_id: @seats.keys })
+          .where("mention_attempts.ends_at > ?", @at)
+          .select("DISTINCT ON (mentions.seat_id) mention_attempts.*, mentions.seat_id AS recipient_id")
+          .order("mentions.seat_id, mention_attempts.opened_at, mention_attempts.id").index_by(&:recipient_id)
+      end
 
       def held_work(seat_ids)
         held = Task.where(workspace_id: @workspace_id).where.not(holder_seat_id: nil).to_a
@@ -147,6 +172,8 @@ module Leverage
         restart = SeatRestarts.pending(seat, @at, needs_owner: @restart_items.include?(seat.id)) do
           @credential_by_id.key?(seat.credential_id) && !@awaiting_login.include?(seat.id)
         end
+        attempt = @attempts[seat.id]
+        reply_started_at = Shapes.time(attempt&.opened_at)
         state, since = if blocked || items.any?
           [ "waiting_on_you", [ Shapes.time(blocked&.opened_at), items.first&.fetch(:opened_at) ].compact.min ]
         elsif limit
@@ -161,13 +188,15 @@ module Leverage
           [ "not_connected", Shapes.time(seat.last_polled_at + RolePresence::OFFLINE_AFTER) ]
         elsif work
           [ WORK_STATE.fetch(work[:kind]), work[:started_at] ]
+        elsif attempt
+          [ "replying_in_chat", reply_started_at ]
         else
           [ "idle", nil ]
         end
         account = waiting_account(task, limit) if limit
         { seat: Shapes.seat(seat, present: present, restart_pending: restart), state: state, since: since,
           work: work&.except(:task_id)&.merge(task: floor_task(task)), next_build_task: floor_task(offer),
-          open_mention_attempt_id: nil, reply_started_at: nil, waiting_for_credential_id: account&.id,
+          open_mention_attempt_id: attempt&.id, reply_started_at: reply_started_at, waiting_for_credential_id: account&.id,
           credential_name: account&.name, reset_at: (Shapes.time(account.limited_until) if account&.state == "active"),
           wait_reason: blocked&.reason, oldest_item: items.first, more_items: [ items.size - 1, 0 ].max }
       end
