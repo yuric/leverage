@@ -204,6 +204,20 @@ class LabelViewCallsTest < CommittingTestCase
     assert_empty owner("get_view_tasks", id: view).fetch("tasks")
   end
 
+  test "the board reads General review history once for all Ready tasks" do
+    4.times { scenario.task(state: "ready") }
+    3.times { scenario.seat(role: "general") }
+    reads = []
+    observe = lambda do |*, payload|
+      bound = payload.fetch(:binds, []).any? { |value| value.respond_to?(:value_for_database) && value.value_for_database == "review.started" }
+      reads << payload.fetch(:sql) if bound && payload.fetch(:sql).include?('FROM "events"')
+    end
+    ActiveSupport::Notifications.subscribed(observe, "sql.active_record") do
+      assert_equal 4, owner("get_board").fetch("tasks").size
+    end
+    assert_equal 1, reads.size, reads.join("\n")
+  end
+
   private
 
   def with_database_time(at)
