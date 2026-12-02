@@ -217,7 +217,7 @@ class QuestionsAndApprovalsContractTest < Minitest::Test
       review.passed review.failed question.answered question.overturned inbox.opened check.overridden
       credential.limit_reached credential.signed_out credential.switched project.created project.paused project.resumed
       project.budget_changed rule.changed rule.enabled rule.disabled rule.reverted rule.removed seat.connected
-      seat.removed workspace.settings_changed content.deleted
+      seat.removed workspace.settings_changed content.deleted app.share_set app.removed
     ]
     selected = registry.dig("lists", "important_event_types")
     assert_kind_of Array, selected

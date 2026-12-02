@@ -1795,7 +1795,82 @@ open. Each is open to the owner's override with the acceptance.
 - **The receipt keys (FR-178).** `[open]` The hosting service's current
   and next public keys join the contract once its KMS key exists (step 2
   of the sub-PRD's build order). Until then Record deploy receipt has no
-  key to check against, and every receipt is `receipt_invalid`.
+  key to check against, and every receipt is `receipt_invalid`. The
+  server reads them from its configuration (`LEVERAGE_HOSTING_KEYS`, key
+  ID to public key); the golden traces install a test key pair.
+
+### The re-review of Hosted apps
+
+Decided by the orchestrator on 2026-12-01 from a second review of the
+contract step (its findings N1 to N15), built with the server's step.
+
+- **Rework and edits end the snapshot and the deploy (N1, N2).** `[shape]`
+  Return for rework also closes `deploy_failed` (a deploy that never
+  started can fail through the timer) and `snapshot_failed`. Edit contract
+  from In review closes `snapshot_failed` and finishes the round's
+  `snapshot_work` request as failed.
+- **A heartbeat for the hosted requests (N3).** `[shape]` Report request
+  progress takes `RequestProgress`, one of `HelperCheckProgress` and
+  `HostedRequestProgress` (the step of a `snapshot_work`, `build_image` or
+  `deploy_app` request); the request's kind decides which, and the other
+  is refused `invalid`. The helper sends one at least every 30 seconds while
+  it works, and each resets `hosted_request_timeout`, whose 120 seconds
+  then measure silence, not how long the work takes.
+- **The timer's cause on every item (N4).** `[shape]` The facts of Build
+  not possible and Deploy failed list `no_helper_running`, the cause the
+  timer gives.
+- **One snapshot a round, one request at a time (N5).** `[shape]` Record
+  work snapshot is refused once the round has one. Retry snapshot, Retry
+  build and Retry deploy finish the earlier unfinished request of their
+  kind as failed, superseded, before they queue the next.
+- **Reports name their request (N6).** `[shape]` Report snapshot failed,
+  Report build unavailable, Report deploy failed and the helper's Stop
+  action carry `helper_request_id` and are refused `invalid_state` unless
+  it names an unfinished request of the kind they answer for an open
+  action (the guard family `hosted_request`). A hold of the three hosted
+  apps reasons is unique on a task: a second report is refused, and the
+  database holds it with a partial unique index.
+- **A held start gives its request back (N7).** `[shape]` A helper's Start
+  action refused `on_hold` finishes its `deploy_app` request as failed;
+  the server queues another when the last hold closes.
+  `hosted_request_timeout` skips a task with any open hold.
+- **The start names the current request (N8).** `[shape]` Start action
+  names the action's current unfinished `deploy_app` request, which
+  carries the approved digest. Return for rework, Waive and Cancel finish
+  the task's unfinished hosted requests as failed.
+- **A receipt for an earlier grant (N9).** `[shape]` A receipt whose
+  `grant_id` an earlier Start action of the action recorded is refused
+  `invalid_state` (`receipt_stale`) and opens no hold. `action.started`
+  version 1 gains an optional `grant_id` in place, set for a deploy, so
+  the log carries every grant.
+- **Teardown and the app's controls (N10).** `[shape]` Waiving a started
+  deploy queues `remove_app` with `scope` `deploy` and the `grant_id` of
+  its last start; Remove app queues it with `scope` `app`. Set app share
+  and Remove app write `app.share_set` and `app.removed`, and both are
+  refused while no receipt names an app or after `app.removed` (the guard
+  family `live_app`), so that the refusal rests on the log.
+- **The trace's helper reports (N11).** `[shape]` Trace 29's helper has
+  `last_reported_at`, so the runner keeps it reporting: Submit finds a
+  helper running. Engine tests cover the timer, the retries, an invalid
+  and a stale receipt, and a held start.
+- **More openings of the deploy step (N12).** `[shape]` The deploy step
+  also opens on `action.waived` and `action.marked_done` of the builder's
+  last other approved action.
+- **`image_digest` is optional (N14).** `[shape]` The review found that a
+  required `image_digest` in `action.approved` version 1 would make an
+  `action.approved` stored before it invalid. No release has shipped
+  (v0.1.0-beta.1 is a draft with no stored events), but it cost little, so
+  the field is optional instead: absent or null means an action of another
+  kind. The server always writes it.
+- **The helper's stop and result (N15).** `[shape]` The deploy row of Stop
+  action splits on `deploy_start`: before its approval
+  (`deploy_not_approved`) or after it and before its start
+  (`deploy_not_started`); a started deploy is not stopped. Report request
+  result is refused `invalid_state` for `snapshot_work`, `build_image` and
+  `deploy_app`, which their own calls finish.
+- **No unconfirmed deploy (finding 2's nit).** `[shape]` The rows that
+  approve a deploy open no `action_unconfirmed`, and
+  `builder_seat_unavailable` leaves deploys out.
 
 ## Coverage index
 

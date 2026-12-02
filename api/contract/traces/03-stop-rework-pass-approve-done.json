@@ -520,7 +520,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:47", "type": "action.started", "schema_version": 1, "at": "@t:940", "effective_at": "@t:940", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "action", "subject_id": "$action:t1_publish", "cause_id": null, "command_id": "$key:t1_action_start", "payload": {}}
+          {"ref": "@event:47", "type": "action.started", "schema_version": 1, "at": "@t:940", "effective_at": "@t:940", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "action", "subject_id": "$action:t1_publish", "cause_id": null, "command_id": "$key:t1_action_start", "payload": {"grant_id": null}}
         ],
         "steps_opened": [],
         "steps_closed": []

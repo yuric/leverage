@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "app.share_set v1",
+  "description": "The owner turned Share on or off for the live app of Deploy a live app (the subject); the server queued a set_share helper request, and the hosting service records the change (FR-187).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "shared": {
+      "description": "true for Share on, false for Share off.",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "shared"
+  ],
+  "examples": [
+    {
+      "shared": true
+    },
+    {
+      "shared": false
+    }
+  ]
+}

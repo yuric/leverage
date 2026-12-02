@@ -171,7 +171,7 @@ class HostedAppsContractTest < Minitest::Test
     assert_includes receipt.fetch("description"), "RFC 8785"
     receipt.fetch("examples").each { |example| assert validator("DeployReceipt").valid?(example) }
     %w[ReportSnapshotFailedRequest ReportBuildUnavailableRequest StopDeployRequest ReportDeployFailedRequest].each do |name|
-      assert_equal [ "cause" ], schemas.fetch(name).fetch("required"), name
+      assert_equal %w[helper_request_id cause], schemas.fetch(name).fetch("required"), name
       schemas.fetch(name).fetch("examples").each { |example| assert validator(name).valid?(example), name }
     end
   end
@@ -306,8 +306,10 @@ class HostedAppsContractTest < Minitest::Test
   # retried deploy starts again.
   def test_a_retried_deploy_starts_again_with_a_new_grant
     started = rows_of("start_action").select { |row| row["guard"].include?("deploy_action") }
-    assert_equal [ %w[deploy_action deploy_not_started], %w[deploy_action deploy_retried], %w[deploy_action deploy_in_progress] ].map(&:sort).sort,
-      started.map { |row| row["guard"].sort }.sort
+    expected = [ %w[deploy_action deploy_not_approved], %w[deploy_action deploy_not_started hosted_request_named],
+                 %w[deploy_action deploy_not_started hosted_request_not_named], %w[deploy_action deploy_retried hosted_request_named],
+                 %w[deploy_action deploy_retried hosted_request_not_named], %w[deploy_action deploy_in_progress] ]
+    assert_equal expected.map(&:sort).sort, started.map { |row| row["guard"].sort }.sort
     assert(started.any? { |row| row["guard"].include?("deploy_in_progress") && row["refusal"] == "invalid_state" })
     moves = machine.dig("action_machine", "transitions")
     assert(moves.any? { |move| move["event"] == "action.started" && move["from"] == [ "started" ] && move["commands"] == [ "start_action" ] })
@@ -346,5 +348,96 @@ class HostedAppsContractTest < Minitest::Test
     assert_includes opened, "action.build_requested"
     assert_includes opened, "action.approved"
     assert_includes opened, "action.reported_done"
+  end
+
+  # --- the re-review (decisions.md, The re-review of Hosted apps) --------
+
+  def holds_closed_by(command, from) = rows_of(command).select { |row| row["from"] == from && row["refusal"].nil? }.map { |row| row["holds_closed"] }
+
+  # N1, N2: rework and an edit from In review end the deploy's holds.
+  def test_rework_and_an_edit_close_the_hosted_holds
+    holds_closed_by("return_for_rework", "finishing").each do |closed|
+      assert_includes closed, "deploy_failed"
+      assert_includes closed, "snapshot_failed"
+    end
+    holds_closed_by("edit_contract", "in_review").each { |closed| assert_includes closed, "snapshot_failed" }
+  end
+
+  # N3: a hosted heartbeat on the progress call, by request kind.
+  def test_the_progress_call_takes_a_hosted_step
+    assert validator("RequestProgress").valid?({ "step" => "build" })
+    assert validator("RequestProgress").valid?({ "check" => "signed_in", "state" => "running", "failure" => nil, "install" => nil })
+    refute validator("RequestProgress").valid?({ "step" => "launch" })
+    refute validator("RequestProgress").valid?({ "step" => "build", "check" => "signed_in" })
+  end
+
+  # N4: the timer's cause is in every item's facts.
+  def test_the_timer_cause_is_a_fact_of_each_item
+    %w[snapshot_failed build_unavailable deploy_failed].each do |item|
+      entry = Leverage::Contract.needs_you.fetch("items").find { |candidate| candidate["item"] == item }
+      assert_includes entry.dig("facts", "properties", "cause", "enum"), "no_helper_running", item
+    end
+  end
+
+  # N6: the reports name their request and a hosted hold is never doubled.
+  def test_the_reports_name_their_request
+    { "report_snapshot_failed" => "snapshot_failed", "report_build_unavailable" => "build_unavailable",
+      "report_deploy_failed" => "deploy_failed" }.each do |command, reason|
+      found = rows_of(command).to_h { |row| [ row["guard"].sort, row["refusal"] ] }
+      assert_equal({ [ "hosted_request_named", "not_held_#{reason}" ].sort => nil, [ "hosted_request_not_named" ] => "invalid_state",
+                     [ "hosted_request_named", "held_#{reason}" ].sort => "invalid_state" }, found, command)
+    end
+  end
+
+  # N7, N9: a held start gives its request back; action.started names the grant.
+  def test_the_start_records_its_grant
+    assert_empty Leverage::Contract.validate_payload("action.started", 1, { "grant_id" => "grant-t1" })
+    assert_empty Leverage::Contract.validate_payload("action.started", 1, { "grant_id" => nil })
+    refute_empty Leverage::Contract.validate_payload("action.started", 1, {})
+    assert_includes machine.fetch("commands").find { |entry| entry["command"] == "start_action" }["note"], "finishes the named deploy_app request as failed"
+  end
+
+  # N9: a receipt for an earlier grant is refused and opens no hold.
+  def test_a_stale_receipt_is_refused
+    stale = rows_of("record_deploy_receipt").find { |row| row["guard"] == [ "receipt_stale" ] }
+    assert_equal [ "invalid_state", [] ], stale.values_at("refusal", "holds_opened")
+  end
+
+  # N10: the app's controls write events and rest on the log.
+  def test_the_app_controls_write_events
+    %w[app.share_set app.removed].each do |type|
+      assert_equal [ 1 ], registry.fetch("event_types").find { |entry| entry["type"] == type }.fetch("schema_versions")
+    end
+    { "set_app_share" => "app.share_set", "remove_app" => "app.removed" }.each do |command, event|
+      %w[finishing done].each do |from|
+        live = rows_of(command).find { |row| row["from"] == from && row["guard"] == %w[deploy_action app_live] }
+        assert_equal [ event ], live.fetch("events"), command
+        gone = rows_of(command).find { |row| row["from"] == from && row["guard"] == %w[deploy_action no_live_app] }
+        assert_equal "invalid_state", gone.fetch("refusal"), command
+      end
+    end
+    params = schemas.fetch("HelperRequestParams").fetch("properties")
+    assert_equal [ "deploy", "app", nil ], params.dig("scope", "enum")
+    assert params.key?("grant_id")
+  end
+
+  # N12: the deploy step opens when the builder's last other action settles.
+  def test_the_deploy_step_opens_when_the_other_actions_settle
+    step = Leverage::Contract.steps.fetch("steps").find { |entry| entry["kind"] == "deploy" }
+    opened = step.fetch("opened_by").map { |entry| entry["event"] }
+    assert_includes opened, "action.waived"
+    assert_includes opened, "action.marked_done"
+  end
+
+  # N15 and the nit on finding 2.
+  def test_a_started_deploy_is_not_stopped_and_never_unconfirmed
+    stops = rows_of("stop_action").select { |row| row["guard"].include?("deploy_action") }
+    stops.select { |row| (row["guard"] & %w[deploy_retried deploy_in_progress]).any? }.each do |row|
+      assert_equal "invalid_state", row["refusal"]
+    end
+    assert(stops.any? { |row| row["guard"].include?("deploy_not_started") && row["refusal"].nil? })
+    rows_of("approve_action").select { |row| row["guard"].include?("deploy_action") }.each do |row|
+      refute_includes row["holds_opened"], "action_unconfirmed"
+    end
   end
 end

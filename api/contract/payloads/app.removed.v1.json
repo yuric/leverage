@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "app.removed v1",
+  "description": "The owner chose Remove app for the live app of Deploy a live app (the subject); the server queued a remove_app helper request with scope app, which takes the app, its database and its images down (FR-187). Set app share and Remove app are refused from then on.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "examples": [
+    {}
+  ]
+}

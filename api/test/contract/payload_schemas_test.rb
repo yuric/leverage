@@ -26,7 +26,14 @@ module PayloadRules
     [ "review.started", "model" ] => "PRD Credentials, What is recorded",
     [ "job.claimed", "model" ] => "PRD Credentials, What is recorded",
     [ "credential.switched", "model" ] => "PRD Credentials, What is recorded",
-    [ "credential.added", "model" ] => "PRD FR-082: every token carries a model; ADR 0024 item 7"
+    [ "credential.added", "model" ] => "PRD FR-082: every token carries a model; ADR 0024 item 7",
+    [ "action.started", "grant_id" ] => "PRD FR-177, FR-178: the hosting service's push grant"
+  }.freeze
+
+  # (type, property) of an id that is not a uuid, with the reason: an ID
+  # another service issues.
+  FOREIGN_IDS = {
+    [ "action.started", "grant_id" ] => "PRD FR-177: the hosting service issues the push grant's ID"
   }.freeze
 
   # (type, property) => [vocabulary, relation]. The property's enum, less
@@ -178,10 +185,12 @@ module PayloadRules
     end
   end
 
-  def check_ids_are_uuid(_type, schema, _registry)
+  def check_ids_are_uuid(type, schema, _registry)
     each_property(schema).flat_map do |path, sub|
       name = path.split(".").last
-      if name.end_with?("_id")
+      if FOREIGN_IDS.key?([ type, path ])
+        sub["pattern"] && sub["maxLength"] ? [] : [ "#{path}: a foreign id needs a pattern and a maxLength" ]
+      elsif name.end_with?("_id")
         sub["format"] == "uuid" ? [] : [ "#{path}: an id is format uuid" ]
       elsif name.end_with?("_ids")
         sub["type"] == "array" && sub.dig("items", "format") == "uuid" ? [] : [ "#{path}: ids are an array of uuid" ]
