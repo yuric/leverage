@@ -88,12 +88,15 @@ class TagLifecycleTest < ActiveSupport::TestCase
     seats = [ @builder, second, third ]
     preview = -> { Leverage::BuildPreview.new(scenario.workspace_id, scenario.database_now, seats, [])
       .call(occupied: [], expired: [], withdrawn_checks: []) }
+    page = -> { Leverage::Reads::TaskPage.call(scenario.workspace_id, task.id) }
+    assert_equal [ @builder.id, second.id ].sort, page.call.fetch(:blocked_release_seat_ids)
     assert_equal({ third.id => task }, preview.call)
     assert_equal [ nil, nil, task ], seats.map { |seat| Leverage::Eligibility.next_task(seat) }
     [ [], [ second.id ], seats.map(&:id) ].each do |ids|
       assert_refused "invalid_state", owner_command("offer_blocked_task_again", { "id" => task.id, "seat_ids" => ids })
     end
     assert_completed owner_command("offer_blocked_task_again", { "id" => task.id, "seat_ids" => [ second.id, @builder.id ] })
+    assert_empty page.call.fetch(:blocked_release_seat_ids)
     assert_equal seats.map(&:id).sort, preview.call.keys.sort
     assert_equal [ task, task, task ], seats.map { |seat| Leverage::Eligibility.next_task(seat) }
   end

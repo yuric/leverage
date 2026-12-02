@@ -80,6 +80,28 @@ struct EditContractModelTests {
             == "The task goes back to Backlog. What has passed stays passed if you leave it as it is.")
     }
 
+    @Test("Edit and send writes new tags once under the edit key")
+    func editsTagsOnce() async throws {
+        let api = owner()
+        let model = make(api, state: .backlog)
+        model.draft.tags = [TagDraft(kind: .warning, statement: "Use the sample.")]
+        await model.saveAndSend()
+        #expect(api.calls.map(\.operation) == [.editContract, .completeContract])
+        let first = try api.call(at: 0)
+        #expect(first.body?["tags"]?.arrayValue?.first?["statement"]?.stringValue == "Use the sample.")
+        #expect(try api.call(at: 1).body?["tags"] == nil)
+    }
+
+    @Test("Add task includes its full tag set and the following Complete contract preserves it")
+    func addsTagsOnce() {
+        var draft = ContractDraft()
+        let target = UUID()
+        draft.tags = [TagDraft(kind: .blocked, taskID: target, title: "Source")]
+        #expect(draft.addRequest(projectID: nil).tags == [ContractTag(kind: .blocked, targetTaskID: target)])
+        #expect(draft.ideaRequest(projectID: nil).tags == draft.addRequest(projectID: nil).tags)
+        #expect(draft.completeRequest().tags == nil)
+    }
+
     // MARK: Save
 
     @Test("Save sends Edit contract alone for this task, with every field of the form, and tells the page when it worked")
