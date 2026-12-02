@@ -11,6 +11,7 @@ final class SavedViewsModel {
     @ObservationIgnored private let api: any OwnerAPI
     @ObservationIgnored private var countGeneration = 0
     @ObservationIgnored private var selectionGeneration = 0
+    @ObservationIgnored private var appliedSelectionGeneration = 0
     @ObservationIgnored private var eventRefresh: Task<Void, Never>?
     @ObservationIgnored private var moreEvents = false
     @ObservationIgnored private var saveKeys: [SaveViewRequest: IdempotencyKey] = [:]
@@ -35,6 +36,7 @@ final class SavedViewsModel {
         guard selectionID != id || selected == nil else { return }
         if selectionID != id {
             selectionID = id
+            appliedSelectionGeneration = selectionGeneration
             selected = nil
             selectionFailure = nil
         }
@@ -92,19 +94,27 @@ final class SavedViewsModel {
     }
 
     private func loadSelection() async {
+        guard let id = selectionID else { return }
         selectionGeneration += 1
         let mine = selectionGeneration
-        guard let id = selectionID else { return }
         do {
             let read = try await api.viewTasks(id: id)
-            guard selectionGeneration == mine, selectionID == id, !Task.isCancelled else { return }
+            guard acceptSelectionResponse(id: id, generation: mine) else { return }
             selected = read
             selectionFailure = nil
         } catch {
-            guard selectionGeneration == mine, selectionID == id, !Task.isCancelled else { return }
+            guard acceptSelectionResponse(id: id, generation: mine) else { return }
             if (error as? TransportError)?.code == .notFound { selected = nil }
             selectionFailure = ShellCopy.sentence(for: error)
         }
+    }
+
+    /// A refresh can start while the first read is still loading. Keep a
+    /// completed answer until a newer answer is available for this selection.
+    private func acceptSelectionResponse(id: UUID, generation: Int) -> Bool {
+        guard selectionID == id, generation > appliedSelectionGeneration, !Task.isCancelled else { return false }
+        appliedSelectionGeneration = generation
+        return true
     }
 
     func save(_ request: SaveViewRequest) async -> UUID? {
