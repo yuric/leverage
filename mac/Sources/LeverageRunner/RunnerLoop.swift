@@ -75,6 +75,7 @@ final class RunnerLoop: @unchecked Sendable {
     /// (CL-23), so 4 seconds are left for one call.
     static let giveBackLimit: Duration = StopTimings.runnerGiveBack
 
+    private let providerTables: ProviderTables
     private let role: SeatRole
     private let context: FlowContext
     private let lock = NSLock()
@@ -85,8 +86,9 @@ final class RunnerLoop: @unchecked Sendable {
     init(
         role: SeatRole, api: any AgentAPI, driver: any ToolDriver, workRoot: URL, home: String,
         supportFolder: String, timing: RunnerTiming = .standard, interruption: Interruption? = nil, continuing: WorkToContinue? = nil,
-        log: Log
+        providerTables: ProviderTables = .generated, log: Log
     ) {
+        self.providerTables = providerTables
         self.role = role
         self.continuing = continuing
         context = FlowContext(
@@ -139,8 +141,9 @@ final class RunnerLoop: @unchecked Sendable {
     private func loop() async -> RunnerExit {
         let api = context.api
         if Task.isCancelled || lock.withLock({ stopping }) { return .stopped }
-        let canIsolate = ProviderTables.generated.harness(for: context.interruption.provider)?.canDisableFileAndShellTools == true
-        let capabilities: [SeatCapability] = canIsolate && role.actsAs(.orchestrator) ? [.proposeSolutions] : []
+        let verified = providerTables.harness(for: context.interruption.provider)?.canDisableFileAndShellTools == true
+        let isolatedDriver = verified && role.actsAs(.orchestrator) ? context.driver as? any IsolatedToolDriver : nil
+        let capabilities: [SeatCapability] = isolatedDriver == nil ? [] : [.proposeSolutions]
         do {
             guard case .completed = try await context.command("declare_capabilities", {
                 try await api.declareCapabilities(CapabilityDeclaration(capabilities), key: $0)
@@ -154,7 +157,7 @@ final class RunnerLoop: @unchecked Sendable {
         let builder = BuilderFlow(context: context)
         let reviewer = ReviewerFlow(
             context: context, canRunReview: role != .general || ProviderTables.generated.canReview(context.interruption.provider))
-        let jobs = JobFlow(context: context)
+        let jobs = JobFlow(context: context, isolatedDriver: isolatedDriver)
         if let continuing {
             let settled = await settle {
                 switch continuing {
@@ -254,7 +257,9 @@ final class RunnerLoop: @unchecked Sendable {
             _ = try await context.read("get_command") { try await api.command(key: key) }
             return true
         case .job where role.actsAs(.planner) || role.actsAs(.orchestrator):
-            return try await jobs.claim() != nil
+            // A held job with no usable result may be offered until its timeout.
+            guard let end = try await jobs.claim() else { return false }
+            return end != .ended
         case .task where role.actsAs(.builder):
             guard let end = try await builder.claim() else { return false }
             return end != .released

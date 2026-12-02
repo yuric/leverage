@@ -16,7 +16,7 @@ struct JobPromptsTests {
     /// taken out.
     static func blocks(_ prompt: String, nonce: String) throws -> (blocks: [(String, String)], outside: String) {
         let pattern = try Regex<(Substring, Substring, Substring)>(
-            "<<<LEVERAGE-QUOTE-\(nonce) ([a-z_]+)>>>\\n(.*?)\\n<<<LEVERAGE-END-\(nonce)>>>")
+            "<<<LEVERAGE-QUOTE-\(nonce) ([a-z_][a-z_0-9]*)>>>\\n(.*?)\\n<<<LEVERAGE-END-\(nonce)>>>")
             .dotMatchesNewlines()
         let found = prompt.matches(of: pattern).map { (String($0.output.1), String($0.output.2)) }
         return (found, prompt.replacing(pattern, with: ""))

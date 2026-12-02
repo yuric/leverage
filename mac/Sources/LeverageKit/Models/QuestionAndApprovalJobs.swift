@@ -108,6 +108,11 @@ public struct QuestionJobResult: Codable, Equatable, Sendable {
     public struct Recommendation: Codable, Equatable, Sendable {
         public let index: Int
         public let reason: String
+
+        public init(index: Int, reason: String) {
+            self.index = index
+            self.reason = reason
+        }
     }
 
     public let recommendedSolution: Recommendation?

@@ -106,6 +106,11 @@ protocol ToolDriver: Sendable {
     func spent(by run: ToolRun) -> RunSpent
 }
 
+/// A verified invocation that exposes no file, shell, MCP or seat API tools to the model.
+protocol IsolatedToolDriver: ToolDriver {
+    func executeIsolated(_ request: ToolRunRequest) async throws -> ToolRun
+}
+
 extension ToolRun {
     /// What the run itself states it paid for: an answer's tokens and
     /// spend, or a ceiling stop's; nothing for any other failure.

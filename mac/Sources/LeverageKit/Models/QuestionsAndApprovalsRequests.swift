@@ -49,22 +49,27 @@ public struct ReportCostRequest: Encodable, Equatable, Sendable {
     /// the credential's per-run ceiling (FR-077, ADR 0024 item 16). Sent
     /// only when true: absent means false.
     public let runCeilingReached: Bool
+    /// Binds unusable recommendation output to the live job that incurred the cost.
+    public let jobID: UUID?
 
-    public init(tokens: Int, spend: Decimal, runCeilingReached: Bool = false) {
+    public init(tokens: Int, spend: Decimal, runCeilingReached: Bool = false, jobID: UUID? = nil) {
         self.tokens = tokens
         self.spend = spend
         self.runCeilingReached = runCeilingReached
+        self.jobID = jobID
     }
 
     enum CodingKeys: String, CodingKey {
         case tokens, spend
         case runCeilingReached = "run_ceiling_reached"
+        case jobID = "job_id"
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(tokens, forKey: .tokens)
         try container.encode(spend, forKey: .spend)
+        try container.encodeIfPresent(jobID?.contractString, forKey: .jobID)
         if runCeilingReached { try container.encode(true, forKey: .runCeilingReached) }
     }
 }

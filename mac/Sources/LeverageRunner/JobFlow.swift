@@ -11,6 +11,7 @@ import LeverageKit
 /// job with no result runs into its timeout on the server.
 struct JobFlow: Sendable {
     let context: FlowContext
+    var isolatedDriver: (any IsolatedToolDriver)?
 
     /// Claims the next job and does it. Returns nil when there is no claim
     /// or its input cannot be read.
@@ -34,6 +35,14 @@ struct JobFlow: Sendable {
                 ran = try await whilePolling { try await QuestionJob(context: context).run(claim, input: input) }
             } else if let input = claim.input.approvalInput {
                 ran = try await whilePolling { try await ApprovalJob(context: context).run(claim, input: input) }
+            } else if let input = claim.input.solutionsInput {
+                guard let isolatedDriver else {
+                    context.log.warning("job \(job): this seat cannot run an isolated recommendation")
+                    return nil
+                }
+                ran = try await whilePolling {
+                    try await SolutionsJob(context: context, driver: isolatedDriver).run(claim, input: input)
+                }
             } else {
                 context.log.warning("job \(job): unreadable \(kind.rawValue) input")
                 return nil
@@ -43,6 +52,9 @@ struct JobFlow: Sendable {
         switch ran {
         case .result(let result):
             end = try await submit(claim.jobID, result)
+            if end == .finished, claim.kind == .proposeSolutions {
+                SolutionsJob.forgetCompleted(claim.jobID, support: context.supportFolder)
+            }
         case .noResult:
             end = .ended
         case .accountStopped(let report):

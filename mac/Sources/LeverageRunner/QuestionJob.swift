@@ -6,10 +6,11 @@ struct QuestionJob: Sendable {
     let context: FlowContext
 
     func run(_ claim: JobClaim, input: QuestionJobInput) async throws -> JobRunEnd {
-        try await JobToolRun.runForResult(
+        let count = input.material.question.solutions?.count ?? 0
+        return try await JobToolRun.runForResult(
             claim, context: context, attempts: 2, fallback: .question(QuestionJobResult(outcome: .passedOn)),
             prompt: { JobPrompts.question(material: input.material, nonce: $0) },
-            parse: { AnswerJobParser.parse($0, nonce: $1).map(JobResult.question) })
+            parse: { AnswerJobParser.parse($0, nonce: $1, solutionCount: count).map(JobResult.question) })
     }
 }
 
@@ -26,7 +27,7 @@ extension EvalRun.NoServer {
     }
 
     func requestAccess(taskID: UUID, _ request: RequestAccessRequest, key: IdempotencyKey) async throws
-        -> PlainOutcome {
+        -> CommandOutcome<AccessRequested> {
         throw NotCalled()
     }
 

@@ -261,16 +261,7 @@ public enum JobInput: Equatable, Sendable {
 
 public struct ProposeSolutionsJobInput: Codable, Equatable, Sendable {
     public struct Material: Codable, Equatable, Sendable {
-        public struct Choice: Codable, Equatable, Sendable {
-            public let choice: InboxChoice
-            public let text: String
-            public let shownValues: [String: JSONValue]
-
-            enum CodingKeys: String, CodingKey {
-                case choice, text
-                case shownValues = "shown_values"
-            }
-        }
+        public typealias Choice = InboxSolution
 
         public let kind: NeedsYouItem
         public let detail: String?
@@ -304,6 +295,12 @@ public struct ProposeSolutionsJobResult: Codable, Equatable, Sendable {
     public let recommendedChoice: InboxChoice
     public let reason: String
     public let suggestedValue: [String: JSONValue]?
+
+    public init(recommendedChoice: InboxChoice, reason: String, suggestedValue: [String: JSONValue]? = nil) {
+        self.recommendedChoice = recommendedChoice
+        self.reason = reason
+        self.suggestedValue = suggestedValue
+    }
 
     enum CodingKeys: String, CodingKey {
         case reason
