@@ -56,6 +56,12 @@ final class AppModel {
     @ObservationIgnored private var helperStart: Task<Void, Never>?
     @ObservationIgnored private var releasePause: Task<Void, Never>?
     @ObservationIgnored private var helperStop: Task<Void, Never>?
+    private(set) var availableUpdate: ReleaseUpdate?
+    @ObservationIgnored private let installer = AppUpdateInstaller()
+    @ObservationIgnored private let sourceUpdate: @MainActor () async -> ReleaseUpdate?
+    @ObservationIgnored private var sourceCheckGeneration = 0
+    @ObservationIgnored private var nextSourceCheck: ContinuousClock.Instant?
+    private static let sourceCheckInterval: Duration = .seconds(6 * 3600)
     private(set) var offlineDeadline: Date?
     @ObservationIgnored private var hostedLease: HostedWorkspaceLease?
     @ObservationIgnored private var leaseDeadline: Task<Void, Never>?
@@ -66,6 +72,7 @@ final class AppModel {
     @ObservationIgnored private let hostedCheckInterval: Duration
     @ObservationIgnored private let networkChanges: @Sendable () -> AsyncStream<Bool>
     @ObservationIgnored private var didLaunch = false
+    @ObservationIgnored private var startupInProgress = false
     @ObservationIgnored private var isQuitting = false
 
     /// `makeOwnerAPI` builds the owner's API for an address and a session
@@ -73,13 +80,15 @@ final class AppModel {
     init(
         runtime: any AppRuntime, makeOwnerAPI: @escaping @Sendable (URL, String?) -> any OwnerAPI,
         pollInterval: Duration = .milliseconds(500), hostedCheckInterval: Duration = .seconds(15 * 60),
-        networkChanges: @escaping @Sendable () -> AsyncStream<Bool> = HostedNetworkMonitor.changes
+        networkChanges: @escaping @Sendable () -> AsyncStream<Bool> = HostedNetworkMonitor.changes,
+        sourceUpdate: @escaping @MainActor () async -> ReleaseUpdate? = AppModel.bundledSourceUpdate
     ) {
         self.runtime = runtime
         self.makeOwnerAPI = makeOwnerAPI
         self.pollInterval = pollInterval
         self.hostedCheckInterval = hostedCheckInterval
         self.networkChanges = networkChanges
+        self.sourceUpdate = sourceUpdate
     }
 
     // MARK: launch
@@ -94,7 +103,9 @@ final class AppModel {
     /// Starts the server if it is not running, then finds out whether the
     /// owner has a session, has a sign-in to create, or has one to use.
     func start() async {
-        guard phase != .ready else { return }
+        guard phase != .ready, !startupInProgress else { return }
+        startupInProgress = true
+        defer { startupInProgress = false }
         phase = .starting
         await releasePause?.value
         guard await releaseAllowsWork() else { return }
@@ -115,10 +126,16 @@ final class AppModel {
     /// Check before touching Docker, and before an active workspace is revalidated.
     private func releaseAllowsWork() async -> Bool {
         guard let gate = runtime.releaseGate else { return true }
+        let generation = activeSessionGeneration
+        let previousPhase = phase
         let decision = await gate.check { runtime.hostedAccount?.offlineReleaseDeadline() }
-        guard !Task.isCancelled else { return false }
+        guard !Task.isCancelled, !isQuitting, generation == activeSessionGeneration, phase == previousPhase else {
+            return false
+        }
+        availableUpdate = gate.availableUpdate
         guard decision != .allowed else { return true }
         activeSessionGeneration = nil
+        availableUpdate = nil
         hostedCheck?.cancel()
         hostedRecovery?.cancel()
         leaseDeadline?.cancel()
@@ -140,6 +157,49 @@ final class AppModel {
         releasePause = pause
         await pause.value
         return false
+    }
+
+    private static func bundledSourceUpdate() async -> ReleaseUpdate? {
+        guard ProcessInfo.processInfo.environment["LEVERAGE_UPDATE_CHECK"] != "off",
+              Bundle.main.bundleIdentifier == "local.leverage.app",
+              let info = Bundle.main.infoDictionary,
+              let version = info["CFBundleShortVersionString"] as? String else { return nil }
+        return await ReleaseGate.sourceUpdate(version: version, revision: info["LeverageSourceRevision"] as? Int)
+    }
+
+    @discardableResult
+    func refreshUpdate(forceSourceCheck: Bool = true) async -> ReleaseUpdate? {
+        guard isSignedIn, !isQuitting, let generation = activeSessionGeneration else { return nil }
+        if runtime.releaseGate != nil {
+            guard await releaseAllowsWork() else { return nil }
+        } else {
+            if !forceSourceCheck, let nextSourceCheck, nextSourceCheck > .now { return availableUpdate }
+            sourceCheckGeneration += 1
+            let attempt = sourceCheckGeneration
+            let update = await sourceUpdate()
+            guard !Task.isCancelled, attempt == sourceCheckGeneration,
+                  generation == activeSessionGeneration, !isQuitting else { return nil }
+            nextSourceCheck = .now.advanced(by: Self.sourceCheckInterval)
+            availableUpdate = update
+        }
+        return generation == activeSessionGeneration && !isQuitting ? availableUpdate : nil
+    }
+
+    /// Public releases already refresh while signed in. Source builds check
+    /// when the window becomes active and every six hours it stays active.
+    func watchSourceUpdates() async {
+        guard runtime.releaseGate == nil else { return }
+        while !Task.isCancelled, isSignedIn, !isQuitting {
+            await refreshUpdate(forceSourceCheck: false)
+            guard isSignedIn, !isQuitting else { return }
+            // An explicit refresh can supersede this fetch before setting a deadline.
+            let wake = nextSourceCheck ?? .now.advanced(by: Self.sourceCheckInterval)
+            do { try await Task.sleep(until: wake, clock: .continuous) } catch { return }
+        }
+    }
+
+    func activateUpdate(_ update: ReleaseUpdate) async -> AppUpdateInstaller.Outcome {
+        await installer.activate(update) { [weak self] in await self?.refreshUpdate() }
     }
 
     /// The start-up screens' Check again and Try again.
@@ -512,6 +572,8 @@ final class AppModel {
     private func sessionEnded(generation: UUID) {
         guard phase == .ready, activeSessionGeneration == generation, let url = apiURL else { return }
         activeSessionGeneration = nil
+        availableUpdate = nil
+        nextSourceCheck = nil
         hostedCheck?.cancel()
         hostedCheck = nil
         leaseDeadline?.cancel()
@@ -552,6 +614,7 @@ final class AppModel {
     /// stop, which stops the runs (PK-8). The owner stays signed in.
     func prepareToQuit() async {
         isQuitting = true
+        await installer.prepareToQuit()
         if let lease = hostedLease { _ = try? runtime.hostedAccount?.checkpoint(lease, flush: true) }
         hostedCheck?.cancel()
         hostedRecovery?.cancel()

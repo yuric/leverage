@@ -7,6 +7,17 @@ import Testing
 
 @Suite("ServerSupervisor")
 struct ServerSupervisorTests {
+    @Test("the health check uses the API transport's session settings: nothing cached, no cookies, no stored credentials")
+    func healthCheckSessionKeepsNothing() {
+        let configuration = ServerSupervisor.healthCheckConfiguration()
+        #expect(configuration.urlCache == nil)
+        #expect(configuration.httpCookieStorage == nil)
+        #expect(configuration.httpShouldSetCookies == false)
+        #expect(configuration.urlCredentialStorage == nil)
+        #expect(configuration.requestCachePolicy == .reloadIgnoringLocalCacheData)
+        #expect(configuration.timeoutIntervalForRequest == 5)
+    }
+
     /// A supervisor that searches only the fake's `bin` folder, opens Docker
     /// Desktop with the fake `open`, and checks health through `healthy`.
     private func supervisor(

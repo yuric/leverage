@@ -16,6 +16,17 @@ BUILD = "55fa0eee-0000-4444-a000-e0e0e0e0e0e0"
 DMG = release["DMG"]
 BODY = b"rehearsed bytes"
 DIGEST = hashlib.sha256(BODY).hexdigest()
+APPCAST = release["APPCAST"]
+FEED = b"  signed feed\r\n"
+FEED_SHA = hashlib.sha256(FEED).hexdigest()
+RECEIPT = json.dumps(dict(id=BUILD, tag=TAG, version="0.1.0", source_commit=SHA,
+                          sha256=DIGEST, notarization_id=BUILD)).encode()
+BASE_FILES = {DMG: BODY, "build.json": RECEIPT, "SHA256SUMS": f"{DIGEST}  {DMG}\n".encode()}
+
+
+def asset(name, data, number):
+    return dict(name=name, id=number, label=None, state="uploaded",
+                digest="sha256:" + hashlib.sha256(data).hexdigest(), size=len(data))
 
 
 class MacBetaReleaseTest(unittest.TestCase):
@@ -24,9 +35,40 @@ class MacBetaReleaseTest(unittest.TestCase):
         self.assertEqual((TAG, False), release["choose_tag"]("0.1.0", SHA, refs))
         self.assertEqual(("v0.1.0-beta.3", True), release["choose_tag"]("0.1.0", "c"*40, refs))
 
-    def exercise(self, stop=None, wrong_bytes=False, unfinished_cleanup=False):
+    def exercise(self, stop=None, wrong_bytes=False, unfinished_cleanup=False, *,
+                 stamped=False, existing_feed=False, published=False, empty=False, starter=False,
+                 anonymous=FEED, invalid_revision=False, changed_asset=False, bad_starter=False,
+                 missing_release=False, corrupt_remote=False, wrong_sidecar=False, lost_checkpoint=False):
         events = []
         refs = f"{SHA}\trefs/tags/{TAG}"
+        assets = [asset(name, data, index + 20) for index, (name, data) in enumerate(BASE_FILES.items())]
+        if wrong_sidecar:
+            assets[-1]["digest"] = "sha256:" + "f" * 64
+        if existing_feed:
+            assets.append(asset(APPCAST, FEED, 99))
+        if starter:
+            assets.append(dict(name=APPCAST, id=98, state="starter", digest=None,
+                               size=4 if bad_starter else 0, label=None))
+        api_release = dict(id=13, tag_name=TAG, draft=not published, prerelease=True, assets=assets)
+
+        def view():
+            return dict(databaseId=13, tagName=TAG, isDraft=api_release["draft"], isPrerelease=True,
+                        assets=[dict(item, id=f'RA_{item["id"]}') for item in assets])
+
+        def check_output(args, **kwargs):
+            if args[0] == "curl":
+                self.assertIn("--disable", args)
+                self.assertEqual(f"https://github.com/yuric/leverage/releases/download/{TAG}/{APPCAST}", args[-1])
+                events.append("anonymous-feed")
+                if changed_asset:
+                    assets[-1]["id"] += 1
+                return anonymous
+            if args[:2] == ["gh", "api"] and args[2].endswith("/assets/99"):
+                self.assertIn("Accept: application/octet-stream", args)
+                events.append("read-feed")
+                return FEED.strip() if corrupt_remote else FEED
+            self.fail(args)
+
         def output(*args):
             if args[:2] == ("git", "rev-parse"):
                 return SHA
@@ -35,7 +77,23 @@ class MacBetaReleaseTest(unittest.TestCase):
             if args[:2] == ("git", "ls-remote"):
                 return refs
             if args[:3] == ("gh", "release", "view"):
-                return json.dumps(draft)
+                return json.dumps(view())
+            if args[:2] == ("gh", "api") and args[2].endswith("/releases/13"):
+                return json.dumps(api_release)
+            if "--probe-only" in args:
+                return json.dumps(dict(source_commit=SHA, source_revision=100 if stamped else None))
+            if any(str(a).endswith("source_revision.py") for a in args):
+                return "101" if invalid_revision else "100"
+            if "scripts/sparkle_appcast.py" in args:
+                feed = Path(args[args.index("--feed") + 1])
+                if "--verify-existing" in args:
+                    self.assertEqual(FEED, feed.read_bytes())
+                    events.append("verify-feed")
+                else:
+                    self.assertFalse(feed.exists())
+                    feed.write_bytes(FEED)
+                    events.append("sign-feed")
+                return json.dumps(dict(sha256=FEED_SHA))
             if args[:2] == ("scripts/verify_mac_rehearsal.sh", "stage"):
                 run(*args)
                 return json.dumps(dict(host="Caio", stage="hosted-sign-in", gatekeeper="accepted", notarization="stapled",
@@ -53,15 +111,32 @@ class MacBetaReleaseTest(unittest.TestCase):
             if args[:3] == ("gh", "release", "download"):
                 folder = Path(args[args.index("--dir") + 1])
                 (folder / DMG).write_bytes(b"changed after rehearsal" if wrong_bytes else BODY)
-                (folder / "build.json").write_text(json.dumps(dict(id=BUILD, tag=TAG, version="0.1.0", source_commit=SHA,
-                                                                    sha256=DIGEST, notarization_id=BUILD)))
+                (folder / "build.json").write_bytes(RECEIPT)
                 event = "download"
+            elif args[:2] == ("gh", "api") and "POST" in args:
+                self.assertEqual(f"https://uploads.github.com/repos/yuric/leverage/releases/13/assets?name={APPCAST}", args[2])
+                file = Path(args[args.index("--input") + 1])
+                self.assertIn(f"Content-Length: {file.stat().st_size}", args)
+                self.assertEqual(APPCAST, file.name)
+                self.assertNotIn("--clobber", args)
+                self.assertFalse(any(a["name"] == APPCAST for a in assets))
+                assets.append(asset(APPCAST, file.read_bytes(), 99))
+                event = "upload-feed"
+            elif args[:2] == ("gh", "api") and "DELETE" in args:
+                self.assertTrue(args[2].endswith("/assets/98"))
+                assets.pop()
+                event = "clear-starter"
             elif args[0] == "scripts/stage_mac_installer.sh":
                 event = "finish-staging"
             elif args[:3] == ("gh", "release", "edit"):
+                api_release["draft"] = False
                 event = "publish"
             elif "scripts/mac_release_channel.py" in args:
                 event = args[args.index("scripts/mac_release_channel.py") + 1]
+                if event == "candidate":
+                    self.assertEqual(stamped, "--source-revision" in args)
+                    if stamped:
+                        self.assertEqual("100", args[args.index("--source-revision") + 1])
             elif args[0] == "scripts/verify_mac_rehearsal.sh":
                 event = "CAIO-" + args[1]
             elif args[0] == "scripts/verify_public_mac_download.sh":
@@ -72,14 +147,24 @@ class MacBetaReleaseTest(unittest.TestCase):
             if event == stop:
                 raise ValueError("fixture failure")
 
-        draft = dict(isDraft=True, isPrerelease=True, assets=[dict(name=n) for n in (DMG, "SHA256SUMS", "build.json")])
-        initial = dict(draft)
+        initial = view()
+        if empty:
+            initial["assets"] = []
         if unfinished_cleanup:
-            initial["assets"] = [*draft["assets"], dict(name="Leverage-signed-candidate.dmg")]
+            initial["assets"] = [*initial["assets"], dict(name="Leverage-signed-candidate.dmg")]
         with tempfile.TemporaryDirectory() as tmp, patch.dict(deploy.__globals__, dict(
                 run=run, output=output, require_main=Mock(), verify_entry_points=lambda _: events.append("buttons"), STATE=Path(tmp),
-                subprocess=Mock(run=Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(initial), ""))))):
-            if stop or wrong_bytes:
+                subprocess=Mock(check_output=check_output, run=Mock(return_value=subprocess.CompletedProcess(
+                    [], 1 if missing_release else 0, json.dumps(initial), "release not found" if missing_release else ""))))):
+            if starter and not lost_checkpoint:
+                release["checkpoint"](commit=SHA, tag=TAG, build_id=BUILD, sha256=DIGEST, appcast_sha256=FEED_SHA)
+                private_feed = Path(tmp) / BUILD / APPCAST
+                private_feed.parent.mkdir()
+                private_feed.write_bytes(FEED)
+            expect_failure = (stop or wrong_bytes or anonymous != FEED or invalid_revision or changed_asset
+                              or bad_starter or corrupt_remote or wrong_sidecar or lost_checkpoint
+                              or (stamped and published and not existing_feed) or (existing_feed and not stamped))
+            if expect_failure:
                 with self.assertRaises(ValueError):
                     deploy(SHA)
             else:
@@ -93,6 +178,54 @@ class MacBetaReleaseTest(unittest.TestCase):
     def test_interrupted_draft_cleanup_finishes_before_rehearsal(self):
         events = self.exercise(unfinished_cleanup=True)
         self.assertLess(events.index("finish-staging"), events.index("CAIO-stage"))
+
+    def test_first_legacy_release_stages_without_sparkle_signing(self):
+        for initial in (dict(empty=True), dict(missing_release=True)):
+            events = self.exercise(**initial)
+            self.assertIn("finish-staging", events)
+            self.assertIn("promote", events)
+            self.assertNotIn("sign-feed", events)
+
+    def test_stamped_release_signs_final_bytes_and_checks_anonymous_feed_before_approval(self):
+        events = self.exercise(stamped=True)
+        self.assertLess(events.index("CAIO-stage"), events.index("sign-feed"))
+        self.assertLess(events.index("upload-feed"), events.index("verify-feed"))
+        self.assertLess(events.index("verify-feed"), events.index("publish"))
+        self.assertLess(events.index("anonymous-feed"), events.index("promote"))
+
+    def test_resume_verifies_existing_signed_asset_and_never_replaces_it(self):
+        for published in (False, True):
+            events = self.exercise(stamped=True, existing_feed=True, published=published)
+            self.assertIn("verify-feed", events)
+            self.assertIn("promote", events)
+            self.assertEqual(not published, "publish" in events)
+            self.assertNotIn("upload-feed", events)
+            self.assertNotIn("sign-feed", events)
+
+    def test_missing_public_feed_changed_identity_or_bytes_stops_approval(self):
+        for fault in (dict(anonymous=FEED.strip()), dict(changed_asset=True),
+                      dict(invalid_revision=True), dict(published=True)):
+            events = self.exercise(stamped=True, **fault)
+            self.assertNotIn("promote", events)
+            if fault.get("published"):
+                self.assertNotIn("upload-feed", events)
+
+    def test_only_repair_our_empty_appcast_starter_on_a_finalized_draft(self):
+        events = self.exercise(stamped=True, starter=True)
+        self.assertLess(events.index("clear-starter"), events.index("upload-feed"))
+        for fault in (dict(bad_starter=True), dict(lost_checkpoint=True), dict(wrong_sidecar=True)):
+            events = self.exercise(stamped=True, starter=True, **fault)
+            self.assertNotIn("clear-starter", events)
+            self.assertNotIn("upload-feed", events)
+            self.assertNotIn("promote", events)
+
+    def test_untrusted_existing_feed_or_checksum_stops_before_publication(self):
+        for options in (dict(stamped=True, corrupt_remote=True), dict(stamped=True, wrong_sidecar=True),
+                        dict(stamped=False)):
+            events = self.exercise(existing_feed=True, **options)
+            self.assertNotIn("upload-feed", events)
+            self.assertNotIn("publish", events)
+            self.assertNotIn("promote", events)
 
     def test_resume_pins_commit_and_digest_across_updates_to_main(self):
         select = release["select_revision"]

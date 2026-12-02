@@ -23,24 +23,3 @@ struct ConfigurationTests {
         #expect(configuration.apiBaseURL.absoluteString == "http://127.0.0.1:3000")
     }
 }
-
-@Suite("Health line")
-struct HealthLineTests {
-    @Test("describes a healthy API")
-    func healthy() {
-        let line = healthLine(for: .success(Health(status: "ok", version: "1.2.3")))
-        #expect(line == "API: ok (version 1.2.3)")
-    }
-
-    @Test("describes an API that answered with an error status")
-    func unhealthy() {
-        let line = healthLine(for: .failure(LeverageClientError.unexpectedStatus(500)))
-        #expect(line == "API: unavailable (HTTP 500)")
-    }
-
-    @Test("describes an API that could not be reached")
-    func unreachable() {
-        let line = healthLine(for: .failure(URLError(.cannotConnectToHost)))
-        #expect(line.hasPrefix("API: unreachable ("))
-    }
-}

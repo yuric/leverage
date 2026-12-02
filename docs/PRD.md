@@ -1010,7 +1010,7 @@ The Leverage server runs on the owner's Mac. Stripe needs a secret key and sends
 
 | ID | Requirement |
 | --- | --- |
-| FR-001 | The left pane ends with one row below the system health line, separated from it by a thin line. It shows an initial, the owner's sign-in email, and a second line: the plan's name, "No subscription", or "Card declined" in the stop colour when a payment has failed. It shows no badge, upgrade prompt or offer. |
+| FR-001 | The left pane ends with one row below the system health line, separated from it by a thin line. It shows an initial, the owner's sign-in email, and a second line: the plan's name, "No subscription", or "Card declined" in the stop colour when a payment has failed. The account row has no badge, subscription upgrade prompt or plan offer. When a newer approved Mac release is available, a separate **Update App** button with a subtle shine appears immediately above this row. Reduce Motion keeps the highlight still. Choosing the button starts a confirmed in-place update for an eligible signed installation or opens the verified Mac download for a source build. |
 | FR-002 | Clicking the row opens a menu above it. The menu's header shows the email and the plan with its price. Its items are Subscription, Settings (⌘ ,) and Sign out. While the Subscription or Settings page is open, the row is drawn as selected, as a tab is. |
 | FR-003 | The menu works from the keyboard: Return or Space opens it, the arrow keys move, Return chooses, and Escape closes it and returns focus to the row. VoiceOver reads the row as "Subscription, settings and sign out" with the email and the second line. |
 | FR-004 | Sign out in the menu does what Sign out in the app menu does. The app menu keeps its item. |

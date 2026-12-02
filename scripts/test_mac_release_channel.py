@@ -9,6 +9,8 @@ import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -89,9 +91,9 @@ class ReleaseTest(unittest.TestCase):
         self.store = ChannelFixture()
         channel.run(self.store, "init")
 
-    def change(self, action, key):
+    def change(self, action, key, source_revision=None):
         tag, data = ASSETS[key]
-        channel.run(self.store, action, key=key, tag=tag, sha=digest(data))
+        channel.run(self.store, action, key=key, tag=tag, sha=digest(data), source_revision=source_revision)
 
     def test_init_preserves_catalog_and_candidate_cannot_change_download(self):
         self.assertEqual(1, self.store.record["revision"])
@@ -104,6 +106,36 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(channel.EMPTY, self.store.binary)
         with self.assertRaisesRegex(ValueError, "different tag or checksum"):
             channel.run(self.store, "candidate", ONE, ASSETS[ONE][0], "0" * 64)
+
+    def test_source_revision_is_optional_immutable_candidate_metadata(self):
+        self.change("candidate", ONE, source_revision=17)
+        row = self.store.record["builds"][0]
+        self.assertEqual(17, row["source_revision"])
+        self.change("candidate", ONE, source_revision=17)
+        self.change("candidate", ONE)
+        with self.assertRaisesRegex(ValueError, "source revision"):
+            self.change("candidate", ONE, source_revision=18)
+
+    def test_legacy_candidate_without_source_revision_stays_compatible(self):
+        self.change("candidate", ONE)
+        self.assertNotIn("source_revision", self.store.record["builds"][0])
+        self.change("candidate", ONE, source_revision=17)
+        self.change("promote", ONE)
+        self.assertNotIn("source_revision", self.store.record["builds"][0])
+
+    def test_catalog_rejects_invalid_optional_source_revision(self):
+        self.change("candidate", ONE, source_revision=17)
+        for value in (0, -1, 1.5, True, "17", 2**53):
+            invalid = copy.deepcopy(self.store.record)
+            invalid["builds"][0]["source_revision"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "release record"):
+                channel.validate(invalid)
+
+    def test_candidate_cli_keeps_source_revision_optional(self):
+        result = subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("mac_release_channel.py")),
+                                 "candidate", "--help"], capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("--source-revision SOURCE_REVISION", result.stdout)
 
     def test_promote_and_withdraw_can_roll_back_to_previously_approved_bytes(self):
         for key in (ONE, TWO):

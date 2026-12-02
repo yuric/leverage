@@ -126,6 +126,10 @@ KEYWORDS = (
 GLUED = re.compile(r"[\w'’/-]")  # a keyword runs on into other text
 WORD = re.compile(r"[^\W\d_]{2,}")
 ADR_FILE = re.compile(r"^(\d{4})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$", A)
+# The section of the architecture document that lists every ADR, and a link
+# to one in it.
+ADR_LIST = "Architecture decision records"
+ADR_LINK = re.compile(r"\badr/(\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*\.md)\b", A)
 ADR_PATH = re.compile(r"(?<![\w/.-])docs/adr/\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*\.md(?![\w-])", A)
 ADR_STATUS_LABEL = re.compile(r"\*{0,2}Status\*{0,2}:")
 ADR_STATUS = re.compile(
@@ -726,8 +730,13 @@ def adr_status(text):
     return None
 
 
-def check_adrs(report):
-    """AR-003: ADR file names, numbers, and statuses."""
+def check_adrs(report, architecture=None):
+    """AR-003: ADR file names, numbers, and statuses, and the ADR list.
+
+    When the architecture document has an "Architecture decision records"
+    section, every ADR file must be linked from it: the list is kept by
+    hand, so an ADR added without it would go unseen by its readers.
+    """
     kind = kind_of(ADR_DIR)
     if kind not in ("dir", "missing"):
         reason = not_a_file(kind) if kind == "link" else "is not a folder"
@@ -771,6 +780,15 @@ def check_adrs(report):
         if successor == number or successor not in numbers:
             failures += 1
             report.error(f"AR-003: {name} is superseded by {successor}, which does not exist")
+    listing = section(architecture or "", ADR_LIST, level=2)
+    if listing is not None:
+        listed = set(ADR_LINK.findall(listing))
+        for name in sorted(numbers.values()):
+            if os.path.basename(name) not in listed:
+                failures += 1
+                report.error(
+                    f"AR-003: {name} is not listed under \"{ADR_LIST}\" in {ARCHITECTURE}"
+                )
     if not failures:
         report.ok(f"AR-003: {len(entries)} ADR(s) in {ADR_DIR}/ are well formed")
 
@@ -1405,12 +1423,13 @@ def check_pull_request(args, rules, requirements, files, report):
 
 def run_checks(args, report):
     files = working_files(need_git=bool(args.base))
-    rules = parse_rules(read_input(ARCHITECTURE, report), report)
+    architecture = read_input(ARCHITECTURE, report)
+    rules = parse_rules(architecture, report)
     requirements = requirement_ids(read_input(PRD, report))
 
     check_template(rules, report)
     check_references(rules, requirements, files, report)
-    check_adrs(report)
+    check_adrs(report, architecture)
     check_action_pins(files, report)
 
     if args.base:

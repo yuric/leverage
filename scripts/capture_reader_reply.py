@@ -134,7 +134,7 @@ def parse_json(raw):
 
 
 def mac_version():
-    source = Path(__file__).resolve().parents[1] / "mac/Sources/LeverageKit/HealthLine.swift"
+    source = Path(__file__).resolve().parents[1] / "mac/Sources/LeverageKit/MacVersion.swift"
     match = re.search(r'^public let leverageMacVersion = "([0-9.]+)"$', source.read_text(encoding="utf-8"),
                       re.MULTILINE)
     if not match:
