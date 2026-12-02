@@ -88,8 +88,9 @@ class ReviewerEligibilityTest < ActiveSupport::TestCase
     item = open_item
     assert_equal [ "task", @task.id, nil, nil ], item.attributes.values_at("about_kind", "about_id", "hold_id", "credential_id")
     assert_equal({ "review_id" => @review.id, "rule_id" => @rule.id }, item.facts)
-    assert_equal %w[connect_seat turn_rule_off], item.choices
-    event = written.sole
+    assert_equal %w[connect_seat turn_rule_off other], item.choices
+    assert_equal %w[inbox.opened job.queued], written.map(&:type)
+    event = written.first
     assert_equal [ "inbox.opened", "app", nil, "inbox_item", item.id, @task.id, 0, nil, nil ],
       event.attributes.values_at("type", "actor_kind", "actor_id", "subject_kind", "subject_id", "task_id", "round",
         "cause_id", "command_id")
@@ -146,7 +147,8 @@ class ReviewerEligibilityTest < ActiveSupport::TestCase
     assert_empty reviewer_eligibility_timer, "nothing has reset"
     codex.update!(limited_until: scenario.database_now - 1)
     written = reviewer_eligibility_timer
-    event = written.sole
+    assert_equal %w[inbox.resolved job.withdrawn], written.map(&:type)
+    event = written.first
     assert_equal [ "inbox.resolved", "app", nil, item.id, nil, nil, { "choice" => nil } ],
       event.attributes.values_at("type", "actor_kind", "actor_id", "subject_id", "cause_id", "command_id", "payload")
     assert_equal [ "resolved", "app", nil ], item.reload.attributes.values_at("state", "resolved_by_kind", "resolved_by_id")
@@ -180,7 +182,8 @@ class ReviewerEligibilityTest < ActiveSupport::TestCase
     item = open_item
 
     Leverage::Gating.implementation = ProviderWorld.for(@rule, built_by: { @task.id => %w[claude] })
-    assert_equal [ [ "inbox.resolved", item.id ] ], reviewer_eligibility_timer.map { |event| [ event.type, event.subject_id ] }
+    job = Job.find_by!(kind: "propose_solutions", target_id: item.id)
+    assert_equal [ [ "inbox.resolved", item.id ], [ "job.withdrawn", job.id ] ], reviewer_eligibility_timer.map { |event| [ event.type, event.subject_id ] }
   end
 
   # --- With the rule off --------------------------------------------------------
@@ -208,7 +211,9 @@ class ReviewerEligibilityTest < ActiveSupport::TestCase
     @rule.update!(enabled: false)
     key = new_key
 
-    event = after_owner_command("disable_rule", key: key).sole
+    events = after_owner_command("disable_rule", key: key)
+    assert_equal %w[inbox.resolved job.withdrawn], events.map(&:type)
+    event = events.first
     assert_equal [ "inbox.resolved", "owner", scenario.owner.id, item.id, key, nil, { "choice" => "turn_rule_off" } ],
       event.attributes.values_at("type", "actor_kind", "actor_id", "subject_id", "command_id", "cause_id", "payload")
     assert_equal [ "owner", scenario.owner.id ], item.reload.attributes.values_at("resolved_by_kind", "resolved_by_id")
@@ -216,7 +221,7 @@ class ReviewerEligibilityTest < ActiveSupport::TestCase
     @rule.update!(enabled: true)
     reevaluate
     @rule.update!(removed_at: scenario.database_now)
-    assert_equal [ { "choice" => nil } ], after_owner_command("remove_rule").map(&:payload)
+    assert_equal [ { "choice" => nil }, {} ], after_owner_command("remove_rule").map(&:payload)
   end
 
   # --- What it runs after -------------------------------------------------------
@@ -238,7 +243,9 @@ class ReviewerEligibilityTest < ActiveSupport::TestCase
     assert_empty written
     assert_empty items
 
-    event = reviewer_eligibility_timer.sole
+    events = reviewer_eligibility_timer
+    assert_equal %w[inbox.opened job.queued], events.map(&:type)
+    event = events.first
     assert_equal [ "inbox.opened", @task.id, nil, { "kind" => ITEM } ],
       event.attributes.values_at("type", "task_id", "command_id", "payload")
     assert_equal "in_review", @task.reload.state
@@ -262,8 +269,8 @@ class ReviewerEligibilityTest < ActiveSupport::TestCase
       else
         written = after_owner_command(command)
       end
-      assert_equal [ @task.id, other.id ].sort, written.map(&:task_id).sort, command
-      assert_equal [ "inbox.opened" ], written.map(&:type).uniq, command
+      assert_equal [ @task.id, other.id ].sort, written.map(&:task_id).uniq.sort, command
+      written.group_by(&:task_id).each_value { |pair| assert_equal %w[inbox.opened job.queued], pair.map(&:type), command }
     end
   end
 
@@ -281,7 +288,7 @@ class ReviewerEligibilityTest < ActiveSupport::TestCase
 
     written = events_written { assert seat_command(codex, "release_review", { "id" => @review.id }, key: key).completed? }
     released, opened = written
-    assert_equal %w[review.released inbox.opened], written.map(&:type)
+    assert_equal %w[review.released inbox.opened job.queued], written.map(&:type)
     assert_equal [ "app", nil, released.id, key, released.effective_at ],
       opened.attributes.values_at("actor_kind", "actor_id", "cause_id", "command_id", "effective_at")
   end
@@ -372,7 +379,7 @@ class ReviewerEligibilityTest < ActiveSupport::TestCase
     outcome = nil
     written = events_written { outcome = owner_command("resume", { "id" => @task.id }) }
     assert outcome.refused?, "resume on a task with no hold is refused"
-    assert_equal %w[review.lease_expired inbox.opened job.timed_out job.requeued], written.map(&:type)
+    assert_equal %w[review.lease_expired inbox.opened job.queued job.timed_out job.requeued], written.map(&:type)
     assert_equal written.map(&:effective_at).sort, written.map(&:effective_at), "effective times never go backwards"
     assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: before)
   end
@@ -404,9 +411,9 @@ class ReviewerEligibilityTest < ActiveSupport::TestCase
     written = events_written do
       assert_completed(report_limit(codex, seat, review: @review, reset_at: scenario.database_now + 3600, key: key))
     end
-    assert_equal %w[credential.limit_reached review.released inbox.opened], written.map(&:type)
+    assert_equal %w[credential.limit_reached review.released inbox.opened job.queued], written.map(&:type)
     assert_equal [ "app", scenario.helper.id, written[1].id, key ],
-      written.last.attributes.values_at("actor_kind", "actor_id", "cause_id", "command_id")
+      written[-2].attributes.values_at("actor_kind", "actor_id", "cause_id", "command_id")
   end
 
   test "an item whose review was taken is resolved; a new round's waiting review gets an item of its own" do
@@ -428,7 +435,9 @@ class ReviewerEligibilityTest < ActiveSupport::TestCase
   test "task_ids: limits it to those tasks" do
     reviewer("claude")
     other = scenario.task(state: "in_review", builder: @builder)
-    assert_equal [ other.id ], reevaluate(task_ids: [ other.id ]).map(&:task_id)
+    opened, queued = events = reevaluate(task_ids: [ other.id ])
+    assert_equal [ [ "inbox.opened", other.id ], [ "job.queued", other.id ] ], events.map { |event| [ event.type, event.task_id ] }
+    assert_equal opened.id, queued.cause_id
   end
   test "a General Claude login may review but a General Gemini login may not" do
     builder = @scenario.seat(provider: "codex")

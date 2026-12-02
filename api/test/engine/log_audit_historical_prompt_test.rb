@@ -1,4 +1,5 @@
 require "test_helper"
+require_relative "../support/pre_solutions_log"
 require_relative "entries/gated_flow_support"
 
 # The log audit on a New prompt written before app round 2 (GA-17, UX-2),
@@ -7,6 +8,7 @@ require_relative "entries/gated_flow_support"
 # transition are the engine's own. Only the old command itself is written
 # by hand, as the build before UX-2 wrote it. Every value is made up.
 class LogAuditHistoricalPromptTest < ActiveSupport::TestCase
+  include PreSolutionsLog
   include GatedFlowSupport
 
   setup do

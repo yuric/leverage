@@ -164,11 +164,12 @@ class ReleaseTest < ActiveSupport::TestCase
     end
     assert release.completed?
 
-    assert_equal %w[task.released hold.closed hold.closed inbox.resolved], written.map(&:type)
+    assert_equal %w[task.released hold.closed hold.closed inbox.resolved job.withdrawn], written.map(&:type)
     released, first, second, = written
     assert_equal [ paused.id, signed_out.id ], [ first.subject_id, second.subject_id ]
     assert_equal({ "reason" => "unable_to_continue", "wait_cause" => nil, "tag_revisions" => [] }, released.payload)
-    written.each { |event| assert_equal [ "seat", @builder.id, released.effective_at ], [ event.actor_kind, event.actor_id, event.effective_at ] }
+    written.first(4).each { |event| assert_equal [ "seat", @builder.id, released.effective_at ], [ event.actor_kind, event.actor_id, event.effective_at ] }
+    assert_equal [ "app", nil, written[-2].id, released.effective_at ], written.last.values_at(:actor_kind, :actor_id, :cause_id, :effective_at)
     assert_equal "wait_ready", TaskStep.find_by!(task_id: @task.id, closed_at: nil).kind
   end
 

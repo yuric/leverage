@@ -18,6 +18,6 @@ class ApproveActionTest < ActiveSupport::TestCase
     assert_equal due, task.reload.lease_due_at
     assert_equal [ "owner", @scenario.owner.id ], action.reload.attributes.values_at("approved_by_kind", "approved_by_id")
     assert hold.reload.closed_at
-    assert_equal %w[action.approved hold.closed inbox.resolved], Event.where(command_id: request.key).order(:seq).pluck(:type)
+    assert_equal %w[action.approved hold.closed inbox.resolved job.withdrawn], Event.where(command_id: request.key).order(:seq).pluck(:type)
   end
 end

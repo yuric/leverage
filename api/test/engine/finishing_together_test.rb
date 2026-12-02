@@ -312,7 +312,9 @@ class FinishingTogetherTest < ActiveSupport::TestCase
       assert_equal [ "done", "approved" ], [ first.reload.state, other.reload.state ]
       close = event(task, "hold.closed")
       assert_equal hold.id, close.subject_id
-      assert_equal %w[action.marked_done hold.closed inbox.resolved],
+      expected = %w[action.marked_done hold.closed inbox.resolved]
+      expected << "job.withdrawn" unless availability == "retained" # Changing the seat already revised the item.
+      assert_equal expected,
         Event.where(task_id: task.id, command_id: close.command_id).order(:seq).pluck(:type)
       expected_holder = @builder.id unless availability == "busy"
       fresh_seat = @builder.id if availability == "free"

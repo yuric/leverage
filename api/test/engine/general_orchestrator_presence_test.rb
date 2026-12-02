@@ -65,7 +65,7 @@ class GeneralOrchestratorPresenceTest < ActiveSupport::TestCase
     end
 
     written = Event.where(workspace_id: scenario.workspace_id).where("seq > ?", seq).order(:seq).pluck(:type)
-    assert_equal %w[job.timed_out job.requeued check.queued job.timed_out check.finished hold.opened inbox.opened], written
+    assert_equal %w[job.timed_out job.requeued check.queued job.timed_out check.finished hold.opened inbox.opened job.queued job.timed_out], written
     assert_equal [ "error", "backlog" ], [ check.reload.result, Task.find(task_id).state ]
     hold = Hold.find_by!(task_id: task_id, closed_at: nil)
     assert_equal "check_error", hold.reason

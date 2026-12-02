@@ -176,13 +176,13 @@ class TokenWorkTest < ActiveSupport::TestCase
 
     written = events_written { assert_completed(report_signed_out(token, seat, task: task)) }
 
-    assert_equal %w[credential.signed_out hold.opened inbox.opened], written.map(&:type)
+    assert_equal %w[credential.signed_out hold.opened inbox.opened job.queued], written.map(&:type)
     hold = open_hold(task)
     assert_equal [ "credential_signed_out", token.id ], [ hold.reason, hold.credential_id ]
     item = InboxItem.find_by!(hold_id: hold.id)
-    assert_equal [ "token_stopped", token.id, %w[verify remove], "open" ],
+    assert_equal [ "token_stopped", token.id, %w[verify remove other], "open" ],
       [ item.kind, item.credential_id, item.choices, item.state ]
-    assert_equal({ "kind" => "token_stopped" }, written.last.payload)
+    assert_equal({ "kind" => "token_stopped" }, written[-2].payload)
   end
 
   test "a login that stops working still opens Account signed out" do
@@ -220,8 +220,8 @@ class TokenWorkTest < ActiveSupport::TestCase
 
     written = events_written { assert_completed(owner_command("remove_credential", { "id" => token.id })) }
 
-    assert_equal %w[credential.removed inbox.resolved], written.map(&:type)
-    assert_equal({ "choice" => "remove" }, written.last.payload)
+    assert_equal %w[credential.removed inbox.resolved job.withdrawn], written.map(&:type)
+    assert_equal({ "choice" => "remove" }, written[-2].payload)
     assert_nil Credential.find_by(id: token.id)
     assert_nil hold.reload.closed_at, "the seat's own login resets later, and its due time ends the wait"
     assert_equal login.limited_until, Leverage::Candidates.due_at(seat, task.reload, scenario.database_now)
@@ -235,8 +235,8 @@ class TokenWorkTest < ActiveSupport::TestCase
 
     written = events_written { assert_completed(owner_command("remove_credential", { "id" => token.id })) }
 
-    assert_equal %w[credential.removed hold.closed credential.switched inbox.resolved], written.map(&:type)
-    assert_equal({ "choice" => "remove" }, written.last.payload)
+    assert_equal %w[credential.removed hold.closed credential.switched inbox.resolved job.withdrawn], written.map(&:type)
+    assert_equal({ "choice" => "remove" }, written[-2].payload)
     assert_not_nil hold.reload.closed_at
     assert_equal login.id, task.reload.credential_id
   end

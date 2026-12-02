@@ -16,10 +16,15 @@ class StateTableOwnerControlsTest < ActiveSupport::TestCase
 
   # The conditional events of each row and the entry test that proves each
   # (test/engine/entries/change_seat_test.rb).
-  CONDITIONAL = { "change_seat" => [
-    %w[task.released disables_seat_holding_working_task],
-    %w[task.released turns_deliver_off_holding_working_task]
-  ] }.freeze
+  ITEM_JOBS = [ %w[job.queued qualifying_solution_item_opened], %w[job.withdrawn live_solution_job_for_item] ].freeze
+  CONDITIONAL = {
+    "change_seat" => [ %w[task.released disables_seat_holding_working_task], %w[task.released turns_deliver_off_holding_working_task],
+      %w[task.delegation_cleared delegate_loses_standing], %w[mention.attempt_ended disabling_seat_with_open_attempt],
+      %w[mention.withdrawn disabling_seat_with_mentions], %w[inbox.revised open_inbox_item_changed], *ITEM_JOBS ],
+    "edit_contract" => [ %w[task.tag_added adds_tags], %w[task.tag_changed changes_contract_tags], %w[task.tag_removed removes_contract_tags],
+      %w[inbox.revised open_inbox_item_changed], %w[job.withdrawn live_solution_job_for_item], %w[task.delegation_cleared delegate_below_escalated_rank] ],
+    "pause_seat" => ITEM_JOBS, "resume_seat" => ITEM_JOBS
+  }.freeze
 
   def self.group = Leverage::Transitions::Table::OWNER_CONTROLS
 
@@ -35,7 +40,7 @@ class StateTableOwnerControlsTest < ActiveSupport::TestCase
   test "every conditional event of the group is named here and proven by its entry's test" do
     StateTableCases.for(COMMANDS).each do |kase|
       named = kase.conditional_events.map { |conditional| conditional.values_at("event", "when") }
-      assert_equal CONDITIONAL.fetch(kase.command, []), named, kase.command
+      assert_equal kase.invalid_state? ? [] : CONDITIONAL.fetch(kase.command, []), named, kase.command
     end
   end
 

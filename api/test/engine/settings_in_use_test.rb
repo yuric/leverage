@@ -66,7 +66,7 @@ class SettingsInUseTest < ActiveSupport::TestCase
     assert_equal :pending, changed.outcome
     assert_equal [ "rerun_limit" ], Leverage::Holds.open_holds(task).map(&:reason)
     assert_equal 2, mine(RuleCheck).where(rule_id: rule.id).count
-    assert_equal 1, mine(Job).where(task_id: task.id).count
+    assert_equal %w[propose_solutions rule_check], mine(Job).where(task_id: task.id).order(:kind).pluck(:kind)
   end
 
   private

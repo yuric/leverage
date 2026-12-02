@@ -131,7 +131,7 @@ class GateApplicationTest < ActiveSupport::TestCase
     outcome = with_jobs { command("submit", @builder, submit_params(task)) }
 
     assert_equal :pending, outcome.outcome
-    assert_equal %w[hold.opened inbox.opened], types
+    assert_equal %w[hold.opened inbox.opened job.queued], types
     opened, item = written
     check = mine(RuleCheck).sole
     assert_equal [ "app", nil, @key, nil ], [ opened.actor_kind, opened.actor_id, opened.command_id, opened.cause_id ]
@@ -140,7 +140,7 @@ class GateApplicationTest < ActiveSupport::TestCase
     assert_equal [ "rerun_limit", rule.id, check.id ], hold.values_at(:reason, :rule_id, :rule_check_id)
     assert_equal({ "rule_id" => rule.id, "rule_check_id" => check.id }, mine(InboxItem).sole.facts)
     assert_equal Leverage::PendingTransitions.of(task).id, check.pending_transition_id
-    assert_empty @job_calls
+    assert_equal [ [ :queue, "propose_solutions", item.subject_id ] ], @job_calls.map { |name, call| [ name, call[:kind], call[:target].id ] }
     assert_not RuleCheckAttempt.exists?(rule_check_id: check.id)
   end
 
@@ -155,7 +155,7 @@ class GateApplicationTest < ActiveSupport::TestCase
     outcome = command("claim", @builder)
 
     assert_equal "blocked_by_rule", outcome.refusal.code
-    assert_equal %w[check.finished hold.opened inbox.opened], types
+    assert_equal %w[check.finished hold.opened inbox.opened job.queued], types
     finished, opened = written
     assert_equal [ "app", finished.id ], [ opened.actor_kind, opened.cause_id ]
     assert_equal [ task.id, "claim_gate_failed", mine(RuleCheck).sole.id ], mine(Hold).sole.values_at(:task_id, :reason, :rule_check_id)

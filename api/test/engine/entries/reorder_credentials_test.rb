@@ -36,7 +36,8 @@ class ReorderCredentialsTest < ActiveSupport::TestCase
 
     assert_equal [
       [ "credential.order_changed", own.id ], [ "credential.order_changed", available.id ],
-      [ "hold.closed", hold.id ], [ "credential.switched", available.id ], [ "inbox.resolved", item.id ]
+      [ "hold.closed", hold.id ], [ "credential.switched", available.id ], [ "inbox.resolved", item.id ],
+      [ "job.withdrawn", Job.find_by!(kind: "propose_solutions", target_id: item.id).id ]
     ], typed(written)
     assert_empty eligibility
     first, last, closed, switched, resolved = written

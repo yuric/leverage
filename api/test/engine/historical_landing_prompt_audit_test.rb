@@ -1,6 +1,8 @@
 require "test_helper"
+require_relative "../support/pre_solutions_log"
 
 class HistoricalLandingPromptAuditTest < ActiveSupport::TestCase
+  include PreSolutionsLog
   setup do
     @scenario = Scenario.new
     @seat = @scenario.seat(role: "general")

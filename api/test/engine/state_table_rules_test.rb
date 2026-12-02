@@ -40,10 +40,12 @@ class StateTableRulesTest < ActiveSupport::TestCase
     assert_nil kase.from, "the rule rows read no task state"
     assert_nil kase.to, "the rule rows change no task state"
     assert_nil kase.hook
-    expected = if kase.command == "install_shipped_rules"
-      [ { "event" => "rule.reverted", "when" => "rule_on_superseded_default" } ]
-    else
-      []
+    expected = []
+    expected << { "event" => "rule.reverted", "when" => "rule_on_superseded_default" } if kase.command == "install_shipped_rules"
+    changes_rules = %w[save_rule enable_rule disable_rule revert_rule remove_rule install_shipped_rules].include?(kase.command)
+    expected << { "event" => "job.queued", "when" => "qualifying_solution_item_opened" } if changes_rules
+    if changes_rules || kase.command == "override_check" || kase.guard.include?("rerun_of_claim_check")
+      expected << { "event" => "job.withdrawn", "when" => "live_solution_job_for_item" }
     end
     assert_equal expected, kase.conditional_events
 
@@ -63,7 +65,11 @@ class StateTableRulesTest < ActiveSupport::TestCase
     own = kase.events - STUBBED.keys
     times = kase.command == "install_shipped_rules" ? Leverage::Rules::Shipped.all.size : 1
     assert_equal own * times, written.select { |type| own.include?(type) }, "#{kase.name}: the row's events"
-    allowed = kase.events + kase.row.fetch("side_events").map { |side| side.fetch("event") }
+    allowed = kase.events + kase.row.fetch("side_events").pluck("event")
+    if kase.guard.include?("rerun_of_claim_check")
+      assert_equal 1, written.count("job.withdrawn")
+      allowed << "job.withdrawn"
+    end
     assert_empty written - allowed, "#{kase.name} writes only its row's events and side events"
     (kase.events & STUBBED.keys).each do |event|
       assert_equal 1, calls.fetch(STUBBED.fetch(event)).size, "#{kase.name}: #{event} through #{STUBBED.fetch(event)}"

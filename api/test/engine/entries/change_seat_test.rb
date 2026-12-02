@@ -126,7 +126,7 @@ class ChangeSeatTest < ActiveSupport::TestCase
     outcome, events = change(seat, role: "reviewer")
 
     assert_completed(outcome)
-    assert_equal %w[seat.changed hold.opened inbox.opened], events.map(&:type)
+    assert_equal %w[seat.changed hold.opened inbox.opened job.queued], events.map(&:type)
     assert_equal "action_unconfirmed", Hold.find_by!(task_id: task.id, closed_at: nil).reason
   end
 
@@ -146,7 +146,7 @@ class ChangeSeatTest < ActiveSupport::TestCase
     outcome, events = change(@builder, role: "reviewer")
 
     assert_completed(outcome)
-    assert_equal %w[seat.changed hold.opened inbox.opened], events.map(&:type)
+    assert_equal %w[seat.changed hold.opened inbox.opened job.queued], events.map(&:type)
     assert_equal "action_unconfirmed", Hold.find_by!(task_id: task.id, closed_at: nil).reason
     assert_equal({ "helper_request_id" => nil }, outcome.result)
     assert_empty HelperRequest.where(seat_id: @builder.id)

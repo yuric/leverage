@@ -86,7 +86,7 @@ class StateTableHandoffTest < ActiveSupport::TestCase
     assert_equal expected_cancels, cancelled.map { |call| [ call.arguments[1].id, call.arguments[2] ] }, kase.name
     expected = kase.events.dup
     opens_item = kase.conditional_events.any? { |entry| entry.fetch("event") == "inbox.opened" }
-    expected << "inbox.opened" if kase.command == "report_signed_out" && opens_item && !review
+    expected.concat(%w[inbox.opened job.queued]) if kase.command == "report_signed_out" && opens_item && !review
     assert_equal expected, written.map(&:type), kase.name
     assert_equal kase.to, task.reload.state
     assert_equal @builder.id, task.holder_seat_id if kase.from == "finishing"

@@ -85,7 +85,7 @@ class StateTableTimersTest < ActiveSupport::TestCase
       assert_equal kase.from, task.reload.state
     else
       assert outcome.completed?, "#{kase.name}: #{outcome.refusal&.code}"
-      after_expiry = kase.command == "builder_lease_expiry" && kase.from == "finishing" ? %w[hold.opened inbox.opened] : []
+      after_expiry = kase.command == "builder_lease_expiry" && kase.from == "finishing" ? %w[hold.opened inbox.opened job.queued] : []
       assert_equal kase.events + after_expiry, written
       if after_expiry.any?
         hold = Hold.find_by!(task_id: task.id, reason: "action_unconfirmed", closed_at: nil)
@@ -159,7 +159,20 @@ class StateTableTimersTest < ActiveSupport::TestCase
       assert_equal %w[inbox.opened], written, "no event of its own: the item opens as a side event"
       assert_empty written - side_events(kase)
     else
-      job = due_job(kase.command, kase.guard.include?("second_miss"))
+      job = if kase.guard.include?("timer_bounds_solution")
+        task = scenario.task(state: "working")
+        hold = scenario.hold(task, reason: "budget")
+        recommendation = Job.find_by!(kind: "propose_solutions", target_id: InboxItem.find_by!(hold_id: hold.id).id)
+        run = kase.command == "check_run_timeout"
+        if run
+          seat = scenario.orchestrator
+          Leverage::Jobs.claim(scenario.context, recommendation, seat)
+        end
+        make_job_due(recommendation, run ? :run : :queue)
+        recommendation
+      else
+        due_job(kase.command, kase.guard.include?("second_miss"))
+      end
       before = last_seq
       outcome = nil
       with_writers { outcome = timer(kase.command, "job_id" => job.id) }

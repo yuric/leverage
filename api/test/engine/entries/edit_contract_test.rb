@@ -149,8 +149,9 @@ class EditContractTest < ActiveSupport::TestCase
     outcome, events = edit(task)
 
     assert_completed(outcome)
-    assert_equal %w[task.contract_changed task.returned hold.closed inbox.resolved], events.map(&:type)
-    closed, resolved = events.last(2)
+    assert_equal %w[task.contract_changed task.returned hold.closed inbox.resolved job.withdrawn], events.map(&:type)
+    closed, resolved, withdrawn = events.last(3)
+    assert_equal resolved.id, withdrawn.cause_id
     assert_equal [ "owner", scenario.owner.id, hold.id, nil ],
       [ closed.actor_kind, closed.actor_id, closed.subject_id, closed.cause_id ]
     assert_equal({ "reason" => "rounds_exceeded", "rule_id" => nil, "credential_id" => nil, "lease_seat_id" => nil,

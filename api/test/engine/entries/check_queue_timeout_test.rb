@@ -74,7 +74,7 @@ class CheckQueueTimeoutTest < ActiveSupport::TestCase
     with_writers { timer("check_queue_timeout") }
 
     events = events_after(before)
-    assert_equal %w[job.timed_out check.finished hold.opened inbox.opened], events.map(&:type)
+    assert_equal %w[job.timed_out check.finished hold.opened inbox.opened job.queued], events.map(&:type)
     assert_by_app_at events, due
   end
 

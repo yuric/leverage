@@ -56,14 +56,14 @@ class TableGroupsTest < ActiveSupport::TestCase
   MILESTONE_5 = {
     "FINISHING" => %w[request_action grant_action_lease approve_action stop_action start_action report_action_done
                       waive_action mark_action_done offer_task_again return_for_rework overturn_approval],
-    "QUESTIONS" => %w[ask_question request_access answer_question overturn_answer grant_access],
+    "QUESTIONS" => %w[ask_question request_access answer_question overturn_answer grant_access save_access_response mark_access_response_read],
     "PROJECTS" => %w[report_cost create_project edit_brief pause_project resume_project change_budget
                      change_task_priority change_task_project change_task_cap install_imaginarium_project],
-    "WORKSPACE" => %w[delete_content change_workspace_settings]
+    "WORKSPACE" => %w[add_inbox_note delete_content change_workspace_settings]
   }.freeze
 
   test "the Questions and approvals commands are served in their groups" do
-    assert_equal 109, Table::COMMANDS.size
+    assert_equal 113, Table::COMMANDS.size
     assert_equal registry.fetch("commands").sort, Table::COMMANDS.sort
     assert_equal MILESTONE_5_TIMERS, Table::TIMERS.drop(11).first(2)
     MILESTONE_5.each do |group, commands|
@@ -102,11 +102,11 @@ class TableGroupsTest < ActiveSupport::TestCase
     end
   end
 
-  test "the table names 109 distinct served commands with registry rows" do
+  test "the table names 113 distinct served commands with registry rows" do
     with_rows = Leverage::Contract.state_machine.fetch("groups").flat_map { |group| group.fetch("rows") }
       .map { |row| row.fetch("command") }
 
-    assert_equal 109, Table::COMMANDS.size
+    assert_equal 113, Table::COMMANDS.size
     assert_equal Table::COMMANDS.uniq, Table::COMMANDS
     Table::COMMANDS.each do |command|
       assert_includes registry.fetch("commands"), command
@@ -117,7 +117,7 @@ class TableGroupsTest < ActiveSupport::TestCase
   test "the twenty new commands are each in the group the plan names" do
     assert_equal NEW_COMMANDS.fetch("RULES"), Table::RULES
     assert_equal NEW_COMMANDS.fetch("CHECKS"), Table::CHECKS
-    assert_equal NEW_COMMANDS.fetch("JOBS"), Table::JOBS
+    assert_equal [ "declare_capabilities" ] + NEW_COMMANDS.fetch("JOBS"), Table::JOBS
     assert_equal NEW_TIMERS, Table::TIMERS.drop(5).first(6)
     NEW_COMMANDS.each do |group, commands|
       assert_empty commands - Table.const_get(group), group

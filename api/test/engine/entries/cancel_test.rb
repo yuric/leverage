@@ -64,8 +64,9 @@ class CancelTest < ActiveSupport::TestCase
     end
     assert cancel(task).completed?
 
-    assert_equal %w[task.cancelled hold.closed inbox.resolved], written.map(&:type)
-    closed, resolved = written.last(2)
+    assert_equal %w[task.cancelled hold.closed inbox.resolved job.withdrawn], written.map(&:type)
+    closed, resolved, withdrawal = written.last(3)
+    assert_equal resolved.id, withdrawal.cause_id
     assert_equal [ "owner", @owner.id ], [ closed.actor_kind, closed.actor_id ]
     assert_equal({ "reason" => "rounds_exceeded", "rule_id" => nil, "credential_id" => nil, "lease_seat_id" => nil,
                    "wait_cause" => nil }, closed.payload)

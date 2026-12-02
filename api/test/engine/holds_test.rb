@@ -43,11 +43,11 @@ class HoldsTest < ActiveSupport::TestCase
     item = InboxItem.find_by!(hold_id: hold.id)
 
     assert_equal facts.stringify_keys, item.facts
-    assert_equal %w[waive cancel], item.choices
+    assert_equal %w[waive cancel other], item.choices
 
     hold = H.open(ctx, task: task, reason: "action_stopped",
       facts: facts.merge(rule_check_id: SecureRandom.uuid, any_action_started: false))
-    assert_equal %w[waive return_for_rework cancel override_once], InboxItem.find_by!(hold_id: hold.id).choices
+    assert_equal %w[waive return_for_rework cancel override_once other], InboxItem.find_by!(hold_id: hold.id).choices
   end
 
   test "closing the last hold under a fresh action lease leaves an acknowledgement due without resume" do
@@ -70,7 +70,8 @@ class HoldsTest < ActiveSupport::TestCase
     hold = H.open(ctx, task: task, reason: "rounds_exceeded", facts: {})
 
     assert_equal [ "rounds_exceeded", ctx.at, nil ], [ hold.reason, hold.opened_at, hold.closed_at ]
-    opened, inbox = ctx.events.last(2)
+    opened, inbox, queued = ctx.events.last(3)
+    assert_equal [ "job.queued", inbox.id ], [ queued.type, queued.cause_id ]
     assert_equal [ "hold.opened", hold.id, "app" ], [ opened.type, opened.subject_id, opened.actor_kind ]
     assert_equal [ "inbox.opened", opened.id ], [ inbox.type, inbox.cause_id ]
     item = InboxItem.find(inbox.subject_id)
@@ -168,7 +169,8 @@ class HoldsTest < ActiveSupport::TestCase
     assert_equal later.at + 250, task.lease_due_at
     assert_nil task.lease_time_left_while_paused
     assert_equal later.at, task.resume_pending_since
-    closed, resolved = later.events.last(2)
+    closed, resolved, withdrawn = later.events.last(3)
+    assert_equal [ "job.withdrawn", resolved.id ], [ withdrawn.type, withdrawn.cause_id ]
     assert_equal [ "hold.closed", "inbox.resolved", { "choice" => "allow_another_round" } ],
       [ closed.type, resolved.type, resolved.payload ]
     assert_equal "resolved", InboxItem.find(resolved.subject_id).state
@@ -322,7 +324,8 @@ class HoldsTest < ActiveSupport::TestCase
         payload: { from_credential_id: credential.id, model: nil, seat_id: @builder.id, review_id: nil, job_id: nil })
     end
 
-    closed, switched, resolved = later.events.last(3)
+    closed, switched, resolved, withdrawn = later.events.last(4)
+    assert_equal [ "job.withdrawn", resolved.id ], [ withdrawn.type, withdrawn.cause_id ]
     assert_equal %w[hold.closed credential.switched inbox.resolved], [ closed.type, switched.type, resolved.type ]
     assert_equal between.id, switched.id
     [ closed, resolved ].each do |event|
@@ -345,15 +348,16 @@ class HoldsTest < ActiveSupport::TestCase
 
     assert_equal [ paused.id, signed_out.id ], closed.map(&:id)
     events = release.events.drop(1)
-    assert_equal %w[hold.closed hold.closed inbox.resolved], events.map(&:type)
-    events.each do |event|
+    assert_equal %w[hold.closed hold.closed inbox.resolved job.withdrawn], events.map(&:type)
+    assert_equal [ "app", nil, events[-2].id ], events.last.values_at(:actor_kind, :actor_id, :cause_id)
+    events.first(3).each do |event|
       assert_equal [ "seat", @builder.id, released.effective_at, released.command_id, nil ],
         [ event.actor_kind, event.actor_id, event.effective_at, event.command_id, event.cause_id ]
     end
     assert_equal [ nil, nil ], events.first(2).map { |event| event.payload.fetch("wait_cause") },
       "owner_hold stays open, so no wait_ready opens and no hold.closed carries the cause"
     assert_nil owner_hold.reload.closed_at
-    assert_equal({ "choice" => nil }, events.last.payload)
+    assert_equal({ "choice" => nil }, events[-2].payload)
   end
 
   test "close_seat_bound puts the wait_cause on the last hold.closed when no hold is left, as a timer's events" do
@@ -458,7 +462,7 @@ class HoldsTest < ActiveSupport::TestCase
     calls = with_pending(pending) { H.close(closing, hold: second, task: task.reload, choice: "allow_another_round") }
     assert_equal [ [ :reenter, pending.id, :hold_lifted ] ], calls.map(&:summary)
     assert_nil calls.sole.argument.rule_check_id
-    assert_equal %w[hold.closed inbox.resolved], calls.sole.written_before.last(2),
+    assert_equal %w[hold.closed inbox.resolved job.withdrawn], calls.sole.written_before.last(3),
       "it re-enters after the hold has closed and its item is resolved"
   end
 

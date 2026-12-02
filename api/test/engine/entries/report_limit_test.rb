@@ -99,7 +99,7 @@ class ReportLimitTest < ActiveSupport::TestCase
       limit.payload)
     assert_equal grok_z.id, opened.payload["credential_id"]
     item = InboxItem.find_by!(hold_id: open_hold(task).id)
-    assert_equal [ "limit_with_no_reset_time", grok_z.id, { "credential_id" => grok_z.id }, [] ],
+    assert_equal [ "limit_with_no_reset_time", grok_z.id, { "credential_id" => grok_z.id }, [ "other" ] ],
       [ item.kind, item.credential_id, item.facts, item.choices ]
     assert_equal [ "inbox_item", item.id, opened.id, { "kind" => "limit_with_no_reset_time" } ],
       [ inbox_opened.subject_kind, inbox_opened.subject_id, inbox_opened.cause_id, inbox_opened.payload ]
@@ -162,13 +162,13 @@ class ReportLimitTest < ActiveSupport::TestCase
 
     written = events_written { assert_completed(report_limit(claude_a, builder, task: task, reset_at: from_now(3600))) }
 
-    assert_equal %w[credential.limit_reached hold.opened inbox.opened], written.map(&:type)
+    assert_equal %w[credential.limit_reached hold.opened inbox.opened job.queued], written.map(&:type)
     hold = open_hold(task)
     assert_equal [ "credential_signed_out", codex_b.id ], [ hold.reason, hold.credential_id ]
     assert_equal({ "reason" => "credential_signed_out", "rule_id" => nil, "credential_id" => codex_b.id, "rule_check_id" => nil },
       written[1].payload)
     item = InboxItem.find_by!(hold_id: hold.id)
-    assert_equal [ "account_signed_out", codex_b.id, { "credential_id" => codex_b.id }, [ "sign_in_again" ] ],
+    assert_equal [ "account_signed_out", codex_b.id, { "credential_id" => codex_b.id }, %w[sign_in_again other] ],
       [ item.kind, item.credential_id, item.facts, item.choices ]
     task.reload
     assert_nil task.lease_due_at, "credential_signed_out pauses the lease"

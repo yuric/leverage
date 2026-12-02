@@ -121,7 +121,7 @@ class CostsTest < ActiveSupport::TestCase
     end
     events = events_written { assert_completed(seat_command(@builder, "report_cost", cost_params)) }
 
-    assert_equal %w[cost.reported check.finished hold.opened inbox.opened], types(events)
+    assert_equal %w[cost.reported check.finished hold.opened inbox.opened job.queued], types(events)
     cost, check, hold, item = events
     assert_equal [ [ "event", cost.id, { "event_id" => cost.id }, 1, 1 ] ], request_fields
     assert_equal [ "applied", "task_held", "event", cost.id ],
@@ -144,7 +144,7 @@ class CostsTest < ActiveSupport::TestCase
 
     events = events_written { assert_completed(seat_command(@builder, "report_cost", cost_params)) }
 
-    assert_equal %w[cost.reported check.finished project.paused hold.opened inbox.opened hold.opened inbox.opened], types(events)
+    assert_equal %w[cost.reported check.finished project.paused hold.opened inbox.opened hold.opened inbox.opened job.queued], types(events)
     assert_equal %w[project_paused budget], Leverage::Holds.open_holds(@task).map(&:reason)
     assert_equal [ @task.id, @project.id ].sort, InboxItem.where(state: "open", workspace_id: scenario.workspace_id).pluck(:about_id).sort
 
@@ -174,7 +174,7 @@ class CostsTest < ActiveSupport::TestCase
       assert_completed(seat_command(@builder, "report_cost", cost_params.merge("run_ceiling_reached" => true)))
     end
 
-    assert_equal %w[cost.reported hold.opened inbox.opened], types(events)
+    assert_equal %w[cost.reported hold.opened inbox.opened job.queued], types(events)
     cost, opened, item = events
     assert_equal [ cost.id, { "reason" => "budget", "rule_id" => nil, "credential_id" => nil, "rule_check_id" => nil } ],
       [ opened.cause_id, opened.payload ]
@@ -211,7 +211,7 @@ class CostsTest < ActiveSupport::TestCase
       assert_completed(seat_command(orchestrator, "report_cost", cost_params.merge("run_ceiling_reached" => true)))
     end
 
-    assert_equal %w[cost.reported hold.opened inbox.opened], types(events)
+    assert_equal %w[cost.reported hold.opened inbox.opened job.queued], types(events)
     assert_equal [ "job", job.id, "seat", orchestrator.id ],
       events.first.values_at(:subject_kind, :subject_id, :actor_kind, :actor_id)
     assert_equal [ 0, 1 ], [ @task.reload.spent, @project.reload.spent ]
@@ -228,7 +228,7 @@ class CostsTest < ActiveSupport::TestCase
                                                                "run_ceiling_reached" => true }))
     end
 
-    assert_equal %w[cost.reported hold.opened inbox.opened], types(events)
+    assert_equal %w[cost.reported hold.opened inbox.opened job.queued], types(events)
     assert_equal [ "review", review.id ], events.first.values_at(:subject_kind, :subject_id)
     assert_equal 1, task.reload.spent
   end
@@ -296,9 +296,9 @@ class CostsTest < ActiveSupport::TestCase
     hold = scenario.hold(@task, reason: "budget")
     events = events_written { assert_completed(owner_command("change_task_cap", { "id" => @task.id, "budget_cap" => nil })) }
 
-    assert_equal %w[task.changed hold.closed inbox.resolved], types(events)
+    assert_equal %w[task.changed hold.closed inbox.resolved job.withdrawn], types(events)
     assert_equal events.first.id, events.second.cause_id
-    assert_equal "raise_cap", events.last.payload.fetch("choice")
+    assert_equal "raise_cap", events[-2].payload.fetch("choice")
     assert hold.reload.closed_at
     assert @task.reload.resume_pending_since
 
@@ -306,7 +306,7 @@ class CostsTest < ActiveSupport::TestCase
     hold = scenario.hold(@task, reason: "budget")
     events = events_written { Leverage::Costs.cap_changed(scenario.context, @task) }
 
-    assert_equal %w[hold.closed inbox.resolved], types(events)
+    assert_equal %w[hold.closed inbox.resolved job.withdrawn], types(events)
     assert hold.reload.closed_at
   end
 

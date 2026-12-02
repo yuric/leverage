@@ -37,10 +37,12 @@ module JobTimersSupport
     saved = WRITERS.flat_map { |mod, names| names.map { |name| [ mod, name, mod.respond_to?(name) && mod.method(name) ] } }
     WRITERS.each do |mod, names|
       names.each do |name|
+        production = mod.method(name)
         stand_in = Writers.method(name)
         mod.define_singleton_method(name) do |*arguments, **keywords|
           calls << Call.new(name: "#{mod.name.demodulize}.#{name}", arguments: arguments, keywords: keywords)
-          stand_in.call(*arguments, **keywords)
+          method = name == :queue && keywords[:kind] == "propose_solutions" ? production : stand_in
+          method.call(*arguments, **keywords)
         end
       end
     end

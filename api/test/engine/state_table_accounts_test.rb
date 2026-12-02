@@ -18,15 +18,21 @@ class StateTableAccountsTest < ActiveSupport::TestCase
   include AccountsSupport
 
   # The conditional events of each row and the entry test that proves each.
+  QUEUE = { "job.queued" => "qualifying_solution_item_opened" }.freeze
+  WITHDRAW = { "job.withdrawn" => "live_solution_job_for_item" }.freeze
   CONDITIONAL = {
-    "issue_helper_token" => { "review.released" => "seat_holds_review" },
-    "remove_seat" => { "task.released" => "seat_holds_working_task", "review.released" => "seat_holds_review" },
-    "start_seat" => { "seat.run_restart_reset" => "agent_restart_count_cleared" },
+    "issue_helper_token" => { "review.released" => "seat_holds_review" }.merge(WITHDRAW),
+    "connect_seat" => QUEUE.merge(WITHDRAW),
+    "stop_seat" => WITHDRAW,
+    "remove_seat" => { "task.released" => "seat_holds_working_task", "review.released" => "seat_holds_review",
+      "task.delegation_cleared" => "removed_seat_is_delegate", "mention.attempt_ended" => "has_open_mention_attempt",
+      "mention.withdrawn" => "has_waiting_or_started_mentions", "inbox.revised" => "open_inbox_item_changed" }.merge(QUEUE, WITHDRAW),
+    "start_seat" => { "seat.run_restart_reset" => "agent_restart_count_cleared" }.merge(WITHDRAW),
     "report_run_stopped" => { "review.released" => "seat_holds_review",
-                              "seat.run_restart_exhausted" => "agent_restarts_exhausted" },
+                              "seat.run_restart_exhausted" => "agent_restarts_exhausted" }.merge(QUEUE, WITHDRAW),
     "report_request_result" => { "credential.added" => "add_checks_passed", "credential.verified" => "verify_passed",
                                  "credential.signed_out" => "found_signed_out",
-                                 "seat.run_restart_exhausted" => "agent_restarts_exhausted" }
+                                 "seat.run_restart_exhausted" => "agent_restarts_exhausted" }.merge(QUEUE, WITHDRAW)
   }.freeze
 
   setup { use_scenario }

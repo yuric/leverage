@@ -10,10 +10,13 @@ class NeedsYouFactsQuestionsTest < ActiveSupport::TestCase
     @task = scenario.task(state: "working", builder: @builder)
   end
 
-  test "choices are withheld only while their owner command has no handler" do
-    commands = { "other" => "add_inbox_note", "save_response" => "save_access_response" }
-    missing = commands.reject { |_choice, command| Leverage::Transitions::Table.include?(command) }.keys
-    assert_equal missing.sort, Leverage::InboxItems::NOT_YET_EXECUTABLE_CHOICES.sort
+  test "the temporary choice gate is removed and all Other and access routes have command handlers" do
+    refute Leverage::InboxItems.const_defined?(:NOT_YET_EXECUTABLE_CHOICES, false)
+    refute_respond_to Leverage::InboxItems, :executable_choices
+    assert Leverage::Transitions::Table.include?("add_inbox_note")
+    assert Leverage::Transitions::Table.include?("save_access_response")
+    definition = Leverage::Holds.needs_you_item("access")
+    assert_equal definition.fetch("choices").pluck("choice"), Leverage::Holds.item_choices(definition, {})
   end
 
   test "a blocking question passed on to the owner opens a Needs you item on its hold" do

@@ -78,7 +78,7 @@ class OrchestratorOfflineTest < ActiveSupport::TestCase
     assert_by_app_at events, orchestrator.last_polled_at + 90
     # About the workspace, by its id: InboxItem.about_id is a required uuid
     # in openapi.json, and the Mac's InboxItem cannot read a null one.
-    assert_equal [ "orchestrator_offline", "workspace", scenario.workspace_id, nil, [], "open" ],
+    assert_equal [ "orchestrator_offline", "workspace", scenario.workspace_id, nil, [ "other" ], "open" ],
       [ item.kind, item.about_kind, item.about_id, item.hold_id, item.choices, item.state ]
     assert_equal({ "role" => "orchestrator", "waiting_checks" => 1, "credential_id" => nil }, item.facts)
   end
@@ -330,7 +330,7 @@ class OrchestratorOfflineTest < ActiveSupport::TestCase
     timer("orchestrator_offline")
 
     assert_equal "resolved", item.reload.state
-    assert_equal %w[inbox.resolved check.queued job.queued inbox.opened], events_after(before).map(&:type)
+    assert_equal %w[inbox.resolved check.queued job.queued inbox.opened job.queued], events_after(before).map(&:type)
     assert_nil claimable.reload.result
     assert_equal 3, job_of(claimable).attempt_number
     assert_nil claimable_hold.reload.closed_at
@@ -338,8 +338,9 @@ class OrchestratorOfflineTest < ActiveSupport::TestCase
     assert_equal 2, job_of(barred).attempt_number
     assert_nil barred_hold.reload.closed_at
     owner_item = InboxItem.find_by!(hold_id: barred_hold.id, state: "open")
-    assert_equal [ "check_could_not_run", %w[override_once run_again turn_rule_off], barred.id ],
+    assert_equal [ "check_could_not_run", %w[other override_once run_again turn_rule_off], barred.id ],
       [ owner_item.kind, owner_item.choices.sort, owner_item.facts.fetch("rule_check_id") ]
-    assert_equal "hold.opened", Event.find(events_after(before).last.cause_id).type
+    assert_equal "hold.opened", Event.find(events_after(before)[-2].cause_id).type
+    assert_equal events_after(before)[-2].id, events_after(before).last.cause_id
   end
 end

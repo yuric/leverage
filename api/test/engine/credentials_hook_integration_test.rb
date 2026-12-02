@@ -31,8 +31,9 @@ class CredentialsHookIntegrationTest < ActiveSupport::TestCase
       request = queue_request(kind, credential: credential)
       unrelated_tasks
       events = events_written { report(request) }
-      assert_equal %w[inbox.opened action.lease_granted], events.last(2).map(&:type)
-      assert_equal "no_reviewer_eligible", events[-2].payload["kind"]
+      assert_equal %w[inbox.opened job.queued action.lease_granted], events.last(3).map(&:type)
+      assert_equal "no_reviewer_eligible", events[-3].payload["kind"]
+      assert_equal events[-3].id, events[-2].cause_id
     end
   end
 

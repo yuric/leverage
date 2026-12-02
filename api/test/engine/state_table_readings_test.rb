@@ -12,7 +12,8 @@ class StateTableReadingsTest < ActiveSupport::TestCase
     assert_nil kase.to
     assert_nil kase.hook
     assert_nil kase.refusal
-    assert_empty kase.conditional_events
+    side = kase.command == "report_reading" ? [ { "event" => "job.withdrawn", "when" => "live_solution_job_for_item" } ] : []
+    assert_equal side, kase.conditional_events
 
     credential = scenario.credential
     request = request_for(kase.command, credential)

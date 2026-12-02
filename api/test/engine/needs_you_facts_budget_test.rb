@@ -23,7 +23,7 @@ class NeedsYouFactsBudgetTest < ActiveSupport::TestCase
       item.values_at(:kind, :about_kind, :about_id, :hold_id)
     assert_empty item.facts
     assert_equal %w[raise_cap cancel other], choices_for(item.kind)
-    assert_equal %w[raise_cap cancel], item.choices
+    assert_equal %w[raise_cap cancel other], item.choices
     cause = events.find { |event| event.type == "hold.opened" && event.subject_id == hold.id }
     opened = events.select { |event| event.type == "inbox.opened" }.sole
     assert_equal [ item.id, task.id, "app", nil, cause.id ],
@@ -44,7 +44,7 @@ class NeedsYouFactsBudgetTest < ActiveSupport::TestCase
       item.values_at(:kind, :about_kind, :about_id, :hold_id)
     assert_empty item.facts
     assert_equal %w[change_budget resume_project other], choices_for(item.kind)
-    assert_equal %w[change_budget resume_project], item.choices
+    assert_equal %w[change_budget resume_project other], item.choices
     cause = events.select { |event| event.type == "project.paused" }.sole
     opened = events.select { |event| event.type == "inbox.opened" }.sole
     assert_equal [ item.id, project.id, nil, "app", nil, cause.id ],

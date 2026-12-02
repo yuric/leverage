@@ -305,8 +305,9 @@ class RuleRecordsTest < ActiveSupport::TestCase
     withdrawn = calls.fetch("RuleChecks.withdraw").map { |call| call.arguments[1].id }
     assert_equal [ @running.id, errored.id ].sort, withdrawn.sort
     refute_includes withdrawn, done.id, "a finished check keeps its result"
-    assert_equal [ job_of(@running).id ], calls.fetch("Jobs.withdraw").map { |call| call.arguments[1].id },
-      "the errored check's jobs timed out already"
+    recommendation = Job.find_by!(target_id: InboxItem.find_by!(hold_id: hold.id).id, kind: "propose_solutions")
+    assert_equal [ job_of(@running).id, recommendation.id ], calls.fetch("Jobs.withdraw").map { |call| call.arguments[1].id },
+      "turning off the rule withdraws its running check and the resolved item’s recommendation"
     refute_nil hold.reload.closed_at
     closed = written_by("key-off").select { |event| event.type.start_with?("hold.", "inbox.") }
     assert_equal [ [ "hold.closed", "check_error" ], [ "inbox.resolved", nil ] ], closed.map { |event| [ event.type, event.payload["reason"] ] }
