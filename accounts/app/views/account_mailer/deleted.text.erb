@@ -1,5 +1,9 @@
-<%= @by_admin ? "Your Leverage account was deleted by the Leverage team." : "Your Leverage account is deleted." %> Its email address, password and every signed-in session on the web and on your Macs have been removed.
+<% if @by_admin %>
+Your Leverage account was deleted by the Leverage team. It can't be recovered.
+<% else %>
+Your Leverage account is deleted. Its email address, password and every signed-in session on the web and on your Macs have been removed.
 
 Leverage for Mac keeps its workspace on the Mac where it was created. That workspace stays locked, and a new account with this address cannot open it. Files you exported from it stay readable without Leverage.
 
-You can create a new Leverage account with this address at any time.<% unless @by_admin %> If you did not delete your account, contact Leverage through https://ageoflever.com/privacy.html.<% end %>
+You can create a new Leverage account with this address at any time. If you did not delete your account, contact Leverage through https://ageoflever.com/privacy.html.
+<% end %>

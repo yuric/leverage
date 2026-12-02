@@ -1835,9 +1835,9 @@ skeleton's pull request description, as rule AR-004 asks.
       `accounts:sync_stripe_emails`. An automatic retry in the mail worker
       would give that worker Stripe secrets. Should a future release
       schedule a separate web task for these retries?
-    - **The deletion notice.** For an admin deletion it reads "Your
-      Leverage account was deleted by the Leverage team." The owner
-      reviews that wording.
+    - **The deletion notice.** Decided by the owner on 2026-12-02: an
+      admin deletion's email says only "Your Leverage account was deleted
+      by the Leverage team. It can't be recovered."
     - **`last_admin` on the Mac.** The Mac shows "Leverage couldn't
       confirm the deletion. Check your connection and try again." Should it
       show the reason the account service gives instead?
