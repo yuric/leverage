@@ -239,6 +239,9 @@ As GitHub showed on 2026-12-02:
   The owner can ask again after an attempt ends. A late report charges
   its original project and binds a helper interruption to its original
   account. All five shipping harnesses still lack verified tool isolation.
+  Claude [approved Chat and delegation](https://github.com/yuric/leverage/pull/107#issuecomment-7345844920).
+  C6 is building the board's List layout, workspace labels, saved views
+  and their exports. Its review also covers the outstanding items below.
   C6 must name the agent who resolved a tag and
   attribute and quote the downgrade reason.
   C6 must bind every pick,
@@ -2098,7 +2101,7 @@ skeleton's pull request description, as rule AR-004 asks.
       cancel calls update subscriptions. The operator verifies those
       permissions before rollout.
 
-31. **Directing agents, checkpoints 1 through 5 ([#107](https://github.com/yuric/leverage/pull/107)).**
+31. **Directing agents, checkpoints 1 through 6 ([#107](https://github.com/yuric/leverage/pull/107)).**
     Decided by Claude on 2026-12-01, waiting for the owner's review.
 
     - Q1. Align the Open decisions wording with FR-139. Recommendations
@@ -2236,6 +2239,27 @@ skeleton's pull request description, as rule AR-004 asks.
       blank text or more than 4,000 remaining characters with
       `invalid_state`. Retries compare the original request bytes.
       [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7344420301).
+    - Q27. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Add task, Create task and Set labels accept up to 200 label entries
+      over HTTP. Under the workspace lock, an eleventh label is refused
+      with `invalid_state`. Output is limited to ten labels.
+    - Q28. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      All three seeded views use List with no grouping. Waiting on you
+      matches an open task-scoped Needs you item. Blocked matches an open
+      Blocked tag. Both sort by priority. No change for a day matches
+      nonterminal tasks at 24 hours in state and lists the oldest first.
+    - Q29. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Last change uses the most recent task event's database time, `at`,
+      or the task's creation time when it has no event. The board returns
+      `last_changed_at` and its database `as_of` in one read. Time in
+      state still starts at the last state change.
+    - Q30. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      A disabled or removed recipient in this workspace gives the named
+      entry `invalid_state`. The reply posts and consumes no quota for
+      that entry. Its retry returns the saved outcome. Unknown IDs and
+      IDs from another workspace keep the same whole-reply refusal.
+      A role without the right to name a seat still gets `forbidden`.
+      [Claude's decisions on Q27 through Q30](https://github.com/yuric/leverage/pull/107#issuecomment-7346061351).
 
 ## Waiting for the owner
 

@@ -5,8 +5,8 @@ in this repository. Follows the [AGENTS.md](https://agents.md) convention.
 
 ## Current state
 
-Claude approved the milestone 8 contract, floor and menu, Solutions and Tags. On the
-Directing agents branch, Agents opens a live floor, and Command-K
+Claude approved the milestone 8 contract, floor and menu, Solutions, Tags,
+and Chat and delegation. On the Directing agents branch, Agents opens a live floor, and Command-K
 or Command-F opens the command menu. The floor previews the next build
 task and shows reported spend since midnight on the owner’s Mac.
 Needs you and the floor show numbered solutions. The command menu offers the
