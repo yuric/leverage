@@ -69,7 +69,7 @@ The run ends when the build is done or the owner stops it.
 | **As of** | 2026-12-02 |
 | **On `main`** | Milestones 0 to 6 (see [Milestones](#milestones)) and everything listed under [Merged since the milestones](#merged-since-the-milestones), up to [#112](https://github.com/yuric/leverage/pull/112). |
 | **Local deployment record** | The owner's Mac was verified at `a2c63b6` on 2026-11-24. The event-log audit passed for 1 workspace and 10 events. Earlier verified deployments include `2573be4` and `300db09`. Pull requests 41 and later are on `main` and are not recorded as verified on the owner's Mac. |
-| **Next** | Directing agents (milestone 8), and the open pull requests under [In flight](#in-flight). |
+| **Next** | The Analytics page (milestone 7) and Directing agents (milestone 8), and the open pull requests under [In flight](#in-flight). |
 
 ### Merged since the milestones
 
@@ -212,6 +212,9 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 As GitHub showed on 2026-12-02:
 
+- **The Analytics page (milestone 7).** Its requirements, FR-155 to
+  FR-169, are on `docs/analytics-prd`, not yet in a pull request. No code
+  yet.
 - **Directing agents (milestone 8).** Codex is building it on
   `codex/directing-agents` in draft
   [#107](https://github.com/yuric/leverage/pull/107).
@@ -244,7 +247,7 @@ the PRD's milestone list. How the build is run locally is in
 | 4 | Rule checks | Merged | [#15](https://github.com/yuric/leverage/pull/15) | With the planner and Draft contract, "No reviewer is eligible", the health line's orchestrator half and a job's limit and sign-out reports, which earlier milestones left to it. Built on `feat/rule-checks`; the PRD changes S-1 to S-14 and ADRs 0011 to 0013; the choices made for the owner are question 12. The eval suite was met by all three supported models. Model checks on real tools ran only in the eval and the real checks; no real builder, reviewer or planner has run through it |
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
-| 7 | Analytics page | Not in this build | | See question 1 |
+| 7 | Analytics page | In progress | | The owner put it in this build on 2026-12-01 (question 1). Requirements FR-155 to FR-169; reasons, data sources and build order in [docs/analytics/PRD.md](analytics/PRD.md). No code yet |
 | 8 | Directing agents | In progress | [#107](https://github.com/yuric/leverage/pull/107) (draft) | The owner accepted six features on 2026-12-01 and kept every choice made in writing them down. Requirements FR-121 to FR-154; design and build order in [docs/directing/PRD.md](directing/PRD.md). Codex builds it |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
@@ -1168,8 +1171,10 @@ skeleton's pull request description, as rule AR-004 asks.
 
 ## Questions for the owner
 
-1. **The Analytics page.** The PRD gives it its own PRD, which does not exist.
-   *Chosen meanwhile:* it is left out of this build.
+1. **The Analytics page.** Answered 2026-12-01: the owner put milestone 7 in
+   this build. Its requirements are FR-155 to FR-169 in the PRD, and its
+   own PRD is [docs/analytics/PRD.md](analytics/PRD.md), with the
+   questions raised in writing them decided on 2026-12-01.
 2. **A notarized installer and a move to a real server.** *Chosen meanwhile:*
    neither is part of this build; the backend runs in containers on the owner's
    Mac and the Mac app is built and run there.
@@ -1862,7 +1867,7 @@ run is also listed here until the owner has read it.
 | Signed Mac update rehearsal | On a separate Mac, install a Developer ID release into Applications and update to a newer approved build of the same marketing version. Verify normal quit during download, extraction and the ready dialog. Check that Sparkle finishes cancellation before exit. Verify confirmed replacement and relaunch, helper shutdown and workspace migration. The disposable signing test verifies the two signatures and rejects altered bytes. |
 | [ADR 0027](adr/0027-owner-initiated-mac-updates.md) | Read the implementation of the owner-selected Mac update strategy, including release signing and source ordering. |
 | [Hosted apps proposed answers](hosted-apps/PRD.md#proposed-answers) and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) (Proposed) | Accept or change the fifteen answers and the requirement changes they make, keep or override the rulings marked "Decided by Claude for the owner, 2026-12-01" (a separate apps domain, the abuse address, names Leverage chooses, the 60-second request cap, Lambda functions over Web Functions), confirm or change the bar for a month with 10 apps in use (about $55 to $65 against $50), choose the apps domain's name, and accept or reject the ADR. The maintainer then runs the spike in a sandbox account. |
-| [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision and answers question 30. Stripe test-mode acceptance passed on 2026-12-02. |
+| [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision; question 30 was answered on 2026-12-02. Stripe test-mode acceptance passed on 2026-12-02. |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner can set it in Rules > Workspace settings. The setting is empty. Handoff stays not called done until the owner sets it. The six scripted cases used a verification bar of 900 seconds. |
