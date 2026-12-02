@@ -103,6 +103,9 @@ approves that exact digest it pushes and deploys it through the hosting
 service and records a signed receipt; the task page's Live app card shows
 the app, Share and Remove app. Everything is tested against stand-ins;
 nothing has run on AWS ([docs/hosted-apps/PRD.md](docs/hosted-apps/PRD.md)).
+The twelve gates set before the first Hosted apps deploy are closed, except
+what only the spike can prove
+([docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md#gates-before-the-first-hosted-apps-deploy)).
 Deploys need the hosting origin compiled into public Mac builds and the
 receipt public keys in the API's `LEVERAGE_HOSTING_KEYS`, both set when
 the hosting service is deployed; until then no deploy can succeed, the
@@ -152,7 +155,8 @@ research, and the following code and checks.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
   A verified admin can manage hosted accounts in the browser at `/admin`,
   including profiles, roles, subscriptions and the live apps per account
-  setting ([admin page](docs/admin/PRD.md#what-ships-first)).
+  setting, and open, make private, allow share for and take down apps
+  ([admin page](docs/admin/PRD.md#what-ships-first)).
   It also holds the subscription service (ADR 0023): Stripe Checkout,
   the customer portal, the owner's subscription state with the next
   payment's amount, receipts, plan changes, cancellation and signed Stripe
