@@ -63,6 +63,11 @@ class RoutesTest < ActiveSupport::TestCase
     "create_task" => [ "POST", "/v1/tasks", "v1/agent/tasks#create" ]
   }.freeze
 
+  # Milestone 7's one read (docs/analytics/PRD.md, FR-168).
+  MILESTONE_7 = {
+    "get_analytics" => [ "GET", "/v1/owner/analytics", "v1/owner/analytics#show" ]
+  }.freeze
+
   def operations = Leverage::Contract.registry.fetch("operations").index_by { |operation| operation.fetch("operation_id") }
 
   def drawn
@@ -73,6 +78,7 @@ class RoutesTest < ActiveSupport::TestCase
     refute RouteTable.const_defined?(:PENDING, false)
     assert_equal operations.keys.sort, RouteTable::ROUTES.keys.sort
     expected = MILESTONE_2 + MILESTONE_3 + MILESTONE_4 + MILESTONE_5 + MILESTONE_6 + JOIN_OPERATIONS.keys + ROUND_2_OPERATIONS.keys +
+      MILESTONE_7.keys +
       %w[add_comment add_task_comment] + HOSTED_APPS
     assert_equal (expected + %w[get_owner_identity exchange_hosted_session get_imaginarium_catalog get_workspace_export]).sort, RouteTable::ROUTES.keys.sort
     RouteTable::ROUTES.each_key { |operation_id| assert operations.key?(operation_id), operation_id }
@@ -97,7 +103,7 @@ class RoutesTest < ActiveSupport::TestCase
   end
 
   test "each controller is one of the plans', under v1/agent, v1/owner, v1/helper or the health check" do
-    allowed = %r{\Av1/(agent/(actions|questions|join|next|commands|tasks|criteria|reviews|jobs|seats)|owner/(actions|questions|projects|decisions|exports|settings|setup|sessions|commands|events|board|imaginarium_catalogs|tasks|seats|credentials|tools|helpers|helper_requests|health|inbox|rules|rule_checks)|helper/(next|requests|seats|credentials|tasks|actions)|health)\z}
+    allowed = %r{\Av1/(agent/(actions|questions|join|next|commands|tasks|criteria|reviews|jobs|seats)|owner/(analytics|actions|questions|projects|decisions|exports|settings|setup|sessions|commands|events|board|imaginarium_catalogs|tasks|seats|credentials|tools|helpers|helper_requests|health|inbox|rules|rule_checks)|helper/(next|requests|seats|credentials|tasks|actions)|health)\z}
     RouteTable::ROUTES.each_value { |target| assert_match allowed, target.split("#").first }
   end
 
@@ -117,6 +123,14 @@ class RoutesTest < ActiveSupport::TestCase
 
   test "the Round 2 operations use their registered routes and actions" do
     ROUND_2_OPERATIONS.each do |operation_id, (verb, path, target)|
+      assert_equal target, RouteTable::ROUTES[operation_id]
+      route = drawn.fetch(operation_id)
+      assert_equal [ verb, path ], [ route.verb, route.path.spec.to_s ]
+    end
+  end
+
+  test "the Analytics read is drawn at its registered path, to its own controller" do
+    MILESTONE_7.each do |operation_id, (verb, path, target)|
       assert_equal target, RouteTable::ROUTES[operation_id]
       route = drawn.fetch(operation_id)
       assert_equal [ verb, path ], [ route.verb, route.path.spec.to_s ]

@@ -38,5 +38,6 @@ enum CopyCatalogs {
         SubscriptionCopy.self,
         ExportCopy.self,
         LiveAppCopy.self,
+        AnalyticsCopy.self,
     ]
 }

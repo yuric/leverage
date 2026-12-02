@@ -210,6 +210,8 @@ OPENAPI_ENUMS = [
     ("JobKind", "ClaimJobResult", ["kind"], "What a job asks of the seat that claims it."),
     ("QuotedLabel", "QuotedText", ["label"], "The label of a piece of task text a checker is given (RD-31)."),
     ("RuleEffect", "TaskRuleCheck", ["effect"], "What an applied rule did (RD-28)."),
+    ("AnalyticsPeriod", "AnalyticsMeta", ["period"], "The period the Analytics figures are read over (FR-155)."),
+    ("AnalyticsFigure", "AnalyticsTaskList", ["figure"], "A figure whose tasks the Analytics read lists (FR-169)."),
 ]
 
 SWIFT_KEYWORDS = {

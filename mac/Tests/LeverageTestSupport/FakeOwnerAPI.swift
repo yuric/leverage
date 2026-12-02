@@ -267,6 +267,11 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         public var workspaceSettings: @Sendable () async throws -> WorkspaceSettings = {
             throw FakeAPIError.notScripted(.getWorkspaceSettings)
         }
+        public var analytics: @Sendable (AnalyticsPeriod, String, AnalyticsProjectFilter) async throws -> Analytics = {
+            _, _, _ in throw FakeAPIError.notScripted(.getAnalytics)
+        }
+        public var analyticsTasks: @Sendable (AnalyticsFigure, String?, AnalyticsPeriod, String, AnalyticsProjectFilter)
+            async throws -> AnalyticsTaskList = { _, _, _, _, _ in throw FakeAPIError.notScripted(.getAnalytics) }
 
         public init() {}
     }
@@ -294,9 +299,10 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
 
     private func record(
         _ operation: ContractOperation, _ path: [String: String] = [:], key: IdempotencyKey? = nil,
-        body: (any Encodable)? = nil
+        body: (any Encodable)? = nil, query: [String: String] = [:]
     ) -> Answers {
-        state.record(FakeCall(operation, path: path, key: key, body: body.flatMap { FakeCall.json($0) }))
+        state.record(FakeCall(
+            operation, path: path, key: key, body: body.flatMap { FakeCall.json($0) }, query: query))
     }
 
     private static func id(_ uuid: UUID) -> [String: String] { ["id": uuid.contractString] }
@@ -675,5 +681,30 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
 
     public func workspaceSettings() async throws -> WorkspaceSettings {
         try await record(.getWorkspaceSettings).workspaceSettings()
+    }
+
+    public func analytics(period: AnalyticsPeriod, timeZone: String, project: AnalyticsProjectFilter) async throws
+        -> Analytics {
+        try await record(.getAnalytics, query: Self.analyticsQuery(period, timeZone, project))
+            .analytics(period, timeZone, project)
+    }
+
+    public func analyticsTasks(
+        figure: AnalyticsFigure, value: String?, period: AnalyticsPeriod, timeZone: String,
+        project: AnalyticsProjectFilter
+    ) async throws -> AnalyticsTaskList {
+        var query = Self.analyticsQuery(period, timeZone, project)
+        query["figure"] = figure.rawValue
+        query["value"] = value
+        return try await record(.getAnalytics, query: query).analyticsTasks(figure, value, period, timeZone, project)
+    }
+
+    /// The query the HTTP client would send.
+    private static func analyticsQuery(
+        _ period: AnalyticsPeriod, _ timeZone: String, _ project: AnalyticsProjectFilter
+    ) -> [String: String] {
+        var query = ["period": period.rawValue, "time_zone": timeZone]
+        query["project_id"] = project.queryValue
+        return query
     }
 }

@@ -147,7 +147,9 @@ module Leverage
         "retry_build" => "v1/owner/actions#retry_build",
         "retry_deploy" => "v1/owner/actions#retry_deploy",
         "set_app_share" => "v1/owner/actions#share",
-        "remove_app" => "v1/owner/actions#remove_app"
+        "remove_app" => "v1/owner/actions#remove_app",
+        # Milestone 7, Analytics (FR-155 to FR-169).
+        "get_analytics" => "v1/owner/analytics#show"
       }.freeze
 
       # One served operation as routes.rb draws it: verb is "get" or "post",
