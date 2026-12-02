@@ -66,6 +66,7 @@ public struct ImaginariumSource: Encodable, Equatable, Sendable {
 
 /// `AddTaskRequest`. An Imaginarium idea carries its ready-made criteria.
 public struct AddTaskRequest: Encodable, Equatable, Sendable {
+    public let labelIDs: [UUID]?
     public var tags: [ContractTag]?
     public let title: String
     public let details: String?
@@ -80,7 +81,7 @@ public struct AddTaskRequest: Encodable, Equatable, Sendable {
     public init(
         title: String, details: String? = nil, criteria: [CriterionInput]? = nil,
         actions: [ActionInput]? = nil, projectID: UUID? = nil, priority: Priority? = nil,
-        workReference: String? = nil, state: TaskState? = nil, imaginarium: ImaginariumSource? = nil
+        workReference: String? = nil, state: TaskState? = nil, imaginarium: ImaginariumSource? = nil, labelIDs: [UUID]? = nil
     ) {
         self.title = title
         self.details = details
@@ -91,10 +92,12 @@ public struct AddTaskRequest: Encodable, Equatable, Sendable {
         self.workReference = workReference
         self.state = state
         self.imaginarium = imaginarium
+        self.labelIDs = labelIDs
     }
 
     enum CodingKeys: String, CodingKey {
         case tags, title, details, criteria, actions, priority, state, imaginarium
+        case labelIDs = "label_ids"
         case projectID = "project_id"
         case workReference = "work_reference"
     }
@@ -111,6 +114,7 @@ public struct AddTaskRequest: Encodable, Equatable, Sendable {
         try container.encodeIfPresent(workReference, forKey: .workReference)
         try container.encodeIfPresent(state, forKey: .state)
         try container.encodeIfPresent(imaginarium, forKey: .imaginarium)
+        if let labelIDs { try container.encodeIDs(labelIDs, forKey: .labelIDs) }
     }
 }
 

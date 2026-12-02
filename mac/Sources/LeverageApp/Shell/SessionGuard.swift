@@ -104,6 +104,42 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.clearDelegate(taskID: taskID, key: key) }
     }
 
+    func labels() async throws -> LabelsList {
+        try await guarded { try await base.labels() }
+    }
+
+    func createLabel(_ request: LabelRequest, key: IdempotencyKey) async throws -> CommandOutcome<LabelCreated> {
+        try await guarded { try await base.createLabel(request, key: key) }
+    }
+
+    func changeLabel(id: UUID, _ request: LabelRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.changeLabel(id: id, request, key: key) }
+    }
+
+    func removeLabel(id: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.removeLabel(id: id, key: key) }
+    }
+
+    func setTaskLabels(taskID: UUID, labelIDs: [UUID], key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.setTaskLabels(taskID: taskID, labelIDs: labelIDs, key: key) }
+    }
+
+    func views() async throws -> ViewsList {
+        try await guarded { try await base.views() }
+    }
+
+    func viewTasks(id: UUID) async throws -> ViewTasks {
+        try await guarded { try await base.viewTasks(id: id) }
+    }
+
+    func saveView(_ request: SaveViewRequest, key: IdempotencyKey) async throws -> CommandOutcome<ViewSaved> {
+        try await guarded { try await base.saveView(request, key: key) }
+    }
+
+    func removeView(id: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.removeView(id: id, key: key) }
+    }
+
     func board() async throws -> Board { try await guarded { try await base.board() } }
 
     func task(id: UUID) async throws -> TaskPage { try await guarded { try await base.task(id: id) } }

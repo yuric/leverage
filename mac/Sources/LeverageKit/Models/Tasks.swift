@@ -15,6 +15,7 @@ public struct TaskSummary: Codable, Equatable, Sendable {
     public let holderSeatID: UUID?
     public let builderSeatID: UUID?
     public let delegateSeatID: UUID?
+    public let stateChangedAt: Date?
     public let leaseDueAt: Date?
     /// Seconds of lease left while the clock is paused.
     public let leaseTimeLeftWhilePaused: Int?
@@ -33,7 +34,7 @@ public struct TaskSummary: Codable, Equatable, Sendable {
         leaseDueAt: Date? = nil, leaseTimeLeftWhilePaused: Int? = nil, minimumStrengthRank: Int? = nil,
         contractVersion: Int = 0, budgetCap: Decimal? = nil, spent: Decimal = 0, workReference: String? = nil,
         priority: Priority = .normal, imaginariumEntryID: String? = nil, imaginariumCatalogVersion: Int? = nil,
-        delegateSeatID: UUID? = nil
+        delegateSeatID: UUID? = nil, stateChangedAt: Date? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -44,6 +45,7 @@ public struct TaskSummary: Codable, Equatable, Sendable {
         self.holderSeatID = holderSeatID
         self.builderSeatID = builderSeatID
         self.delegateSeatID = delegateSeatID
+        self.stateChangedAt = stateChangedAt
         self.leaseDueAt = leaseDueAt
         self.leaseTimeLeftWhilePaused = leaseTimeLeftWhilePaused
         self.minimumStrengthRank = minimumStrengthRank
@@ -62,6 +64,7 @@ public struct TaskSummary: Codable, Equatable, Sendable {
         case holderSeatID = "holder_seat_id"
         case builderSeatID = "builder_seat_id"
         case delegateSeatID = "delegate_seat_id"
+        case stateChangedAt = "state_changed_at"
         case leaseDueAt = "lease_due_at"
         case leaseTimeLeftWhilePaused = "lease_time_left_while_paused"
         case minimumStrengthRank = "minimum_strength_rank"

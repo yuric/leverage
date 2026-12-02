@@ -54,6 +54,18 @@ public protocol OwnerAPI: Sendable {
 
     func listInbox(afterSeq: Int?, wait: Int?) async throws -> InboxPage
 
+    // Labels and views.
+
+    func labels() async throws -> LabelsList
+    func createLabel(_ request: LabelRequest, key: IdempotencyKey) async throws -> CommandOutcome<LabelCreated>
+    func changeLabel(id: UUID, _ request: LabelRequest, key: IdempotencyKey) async throws -> PlainOutcome
+    func removeLabel(id: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func setTaskLabels(taskID: UUID, labelIDs: [UUID], key: IdempotencyKey) async throws -> PlainOutcome
+    func views() async throws -> ViewsList
+    func viewTasks(id: UUID) async throws -> ViewTasks
+    func saveView(_ request: SaveViewRequest, key: IdempotencyKey) async throws -> CommandOutcome<ViewSaved>
+    func removeView(id: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+
     // Chat and delegation.
 
     func ownerChat(before: UUID?) async throws -> OwnerChatPage

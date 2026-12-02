@@ -95,6 +95,19 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         public var searchWorkspace: @Sendable (String) async throws -> WorkspaceSearch = { _ in
             throw FakeAPIError.notScripted(.searchWorkspace)
         }
+        public var labels: @Sendable () async throws -> LabelsList = { throw FakeAPIError.notScripted(.listLabels) }
+        public var createLabel: Command<LabelRequest, LabelCreated> = { _, _ in throw FakeAPIError.notScripted(.createLabel) }
+        public var changeLabel: @Sendable (UUID, LabelRequest, IdempotencyKey) async throws -> PlainOutcome = { _, _, _ in
+            throw FakeAPIError.notScripted(.changeLabel)
+        }
+        public var removeLabel: IDCommand = { _, _ in throw FakeAPIError.notScripted(.removeLabel) }
+        public var setTaskLabels: @Sendable (UUID, [UUID], IdempotencyKey) async throws -> PlainOutcome = { _, _, _ in
+            throw FakeAPIError.notScripted(.setTaskLabels)
+        }
+        public var views: @Sendable () async throws -> ViewsList = { throw FakeAPIError.notScripted(.listViews) }
+        public var viewTasks: @Sendable (UUID) async throws -> ViewTasks = { _ in throw FakeAPIError.notScripted(.getViewTasks) }
+        public var saveView: Command<SaveViewRequest, ViewSaved> = { _, _ in throw FakeAPIError.notScripted(.saveView) }
+        public var removeView: IDCommand = { _, _ in throw FakeAPIError.notScripted(.removeView) }
         public var board: @Sendable () async throws -> Board = { throw FakeAPIError.notScripted(.getBoard) }
         public var task: @Sendable (UUID) async throws -> TaskPage = { _ in throw FakeAPIError.notScripted(.getTask) }
         public var addComment: @Sendable (UUID, AddCommentRequest, IdempotencyKey) async throws
@@ -379,6 +392,43 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
 
     public func searchWorkspace(query: String) async throws -> WorkspaceSearch {
         try await record(.searchWorkspace, ["q": query]).searchWorkspace(query)
+    }
+
+    public func labels() async throws -> LabelsList {
+        try await record(.listLabels).labels()
+    }
+
+    public func createLabel(_ request: LabelRequest, key: IdempotencyKey) async throws -> CommandOutcome<LabelCreated> {
+        try await record(.createLabel, key: key, body: request).createLabel(request, key)
+    }
+
+    public func changeLabel(id: UUID, _ request: LabelRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.changeLabel, Self.id(id), key: key, body: request).changeLabel(id, request, key)
+    }
+
+    public func removeLabel(id: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.removeLabel, Self.id(id), key: key).removeLabel(id, key)
+    }
+
+    public func setTaskLabels(taskID: UUID, labelIDs: [UUID], key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.setTaskLabels, Self.id(taskID), key: key,
+                         body: SetTaskLabelsRequest(labelIDs: labelIDs)).setTaskLabels(taskID, labelIDs, key)
+    }
+
+    public func views() async throws -> ViewsList {
+        try await record(.listViews).views()
+    }
+
+    public func viewTasks(id: UUID) async throws -> ViewTasks {
+        try await record(.getViewTasks, Self.id(id)).viewTasks(id)
+    }
+
+    public func saveView(_ request: SaveViewRequest, key: IdempotencyKey) async throws -> CommandOutcome<ViewSaved> {
+        try await record(.saveView, key: key, body: request).saveView(request, key)
+    }
+
+    public func removeView(id: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.removeView, Self.id(id), key: key).removeView(id, key)
     }
 
     public func board() async throws -> Board {

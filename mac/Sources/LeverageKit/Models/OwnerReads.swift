@@ -39,6 +39,10 @@ public struct OwnerSessionIdentity: Codable, Equatable, Sendable, CustomStringCo
 
 /// `BoardTask`: one card of the board.
 public struct BoardTask: Codable, Equatable, Sendable {
+    public var labels: [WorkspaceLabel] { storedLabels ?? [] }
+    public var agentID: UUID? { storedAgentID ?? task.holderSeatID ?? task.builderSeatID ?? task.delegateSeatID }
+    private let storedLabels: [WorkspaceLabel]?
+    private let storedAgentID: UUID?
     public var tags: [OwnerTaskTag]?
     public let delegation: TaskDelegation?
     public let task: TaskSummary
@@ -63,9 +67,11 @@ public struct BoardTask: Codable, Equatable, Sendable {
         waitingForCredentialID: UUID? = nil, waitingUntil: Date? = nil, inboxItem: InboxItem? = nil,
         checking: Bool = false, checkReason: String? = nil,
         waitsForBuilder: Bool = false, waitsForStrongerAgent: Bool = false, reviewerSeatExists: Bool? = nil,
-        delegation: TaskDelegation? = nil
+        delegation: TaskDelegation? = nil, labels: [WorkspaceLabel] = [], agentID: UUID? = nil
     ) {
         self.task = task
+        self.storedLabels = labels
+        self.storedAgentID = agentID
         self.blocked = blocked
         self.holdReasons = holdReasons
         self.waitingForCredentialID = waitingForCredentialID
@@ -81,6 +87,8 @@ public struct BoardTask: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case tags, delegation
+        case storedLabels = "labels"
+        case storedAgentID = "agent_id"
         case task, blocked, checking
         case holdReasons = "hold_reasons"
         case waitingForCredentialID = "waiting_for_credential_id"
@@ -210,6 +218,8 @@ public struct EventsPage: Codable, Equatable, Sendable {
 /// `TaskPage`: `GET /v1/owner/tasks/{id}`, with the task's events and the
 /// names its log needs (IN-35).
 public struct TaskPage: Codable, Equatable, Sendable {
+    public var labels: [WorkspaceLabel] { storedLabels ?? [] }
+    private let storedLabels: [WorkspaceLabel]?
     public var tags: [OwnerTaskTag]?
     public let delegation: TaskDelegation?
     public var blockedReleaseSeatIDs: [UUID]?
@@ -262,9 +272,10 @@ public struct TaskPage: Codable, Equatable, Sendable {
         steps: [TaskStepRow] = [], lifetimeSeconds: Double = 0, asOf: Date = Date(timeIntervalSince1970: 0),
         ruleChecks: [RuleCheckRow] = [], pending: PendingState? = nil, draft: DraftState = .none,
         anyActionStarted: Bool = false, comments: [TaskComment] = [], liveApp: LiveApp? = nil,
-        mentions: [OwnerMentionStatus] = [], delegation: TaskDelegation? = nil
+        mentions: [OwnerMentionStatus] = [], delegation: TaskDelegation? = nil, labels: [WorkspaceLabel] = []
     ) {
         self.task = task
+        self.storedLabels = labels
         self.criteria = criteria
         self.actions = actions
         self.questions = questions
@@ -293,6 +304,7 @@ public struct TaskPage: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case tags, delegation
+        case storedLabels = "labels"
         case blockedReleaseSeatIDs = "blocked_release_seat_ids"
         case inverseTags = "inverse_tags"
         case task, criteria, actions, questions, holds, reviews, events, names, steps, pending, draft
