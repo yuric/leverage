@@ -243,6 +243,7 @@ extension SubscriptionPaymentMethod: Codable {
 public struct SubscriptionSnapshot: Equatable, Sendable {
     public var state: SubscriptionState
     public var paymentMethod: SubscriptionPaymentMethod?
+    public var localNotes: [InboxNote] = []
     public var nextPayment: SubscriptionNextPayment?
 
     public init(
@@ -262,6 +263,7 @@ extension SubscriptionSnapshot: Codable {
     private enum CodingKeys: String, CodingKey {
         case paymentMethod = "payment_method"
         case nextPayment = "next_payment"
+        case localNotes = "local_notes"
     }
 
     /// A payment method or next payment that cannot be read is left out;
@@ -270,6 +272,7 @@ extension SubscriptionSnapshot: Codable {
         state = try SubscriptionState(from: decoder)
         let container = try decoder.container(keyedBy: CodingKeys.self)
         paymentMethod = (try? container.decodeIfPresent(SubscriptionPaymentMethod.self, forKey: .paymentMethod)) ?? nil
+        localNotes = try container.decodeIfPresent([InboxNote].self, forKey: .localNotes) ?? []
         nextPayment = (try? container.decodeIfPresent(SubscriptionNextPayment.self, forKey: .nextPayment)) ?? nil
     }
 
@@ -278,6 +281,7 @@ extension SubscriptionSnapshot: Codable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(paymentMethod, forKey: .paymentMethod)
         try container.encodeIfPresent(nextPayment, forKey: .nextPayment)
+        if !localNotes.isEmpty { try container.encode(localNotes, forKey: .localNotes) }
     }
 }
 

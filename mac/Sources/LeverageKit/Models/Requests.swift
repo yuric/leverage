@@ -114,7 +114,7 @@ public struct AddTaskRequest: Encodable, Equatable, Sendable {
 
 /// `CompleteContractRequest`: every field, the form's values sent again
 /// (IN-20).
-public struct CompleteContractRequest: Encodable, Equatable, Sendable {
+public struct CompleteContractRequest: Codable, Equatable, Sendable {
     public let title: String
     public let details: String?
     public let criteria: [CriterionInput]
@@ -122,6 +122,8 @@ public struct CompleteContractRequest: Encodable, Equatable, Sendable {
     public let minimumStrengthRank: Int?
     public let budgetCap: Decimal?
     public let workReference: String?
+
+    public var binding: SolutionBinding?
 
     public init(
         title: String, details: String?, criteria: [CriterionInput], actions: [ActionInput] = [],
@@ -137,6 +139,7 @@ public struct CompleteContractRequest: Encodable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case binding
         case title, details, criteria, actions
         case minimumStrengthRank = "minimum_strength_rank"
         case budgetCap = "budget_cap"
@@ -145,6 +148,7 @@ public struct CompleteContractRequest: Encodable, Equatable, Sendable {
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(binding, forKey: .binding)
         try container.encode(title, forKey: .title)
         try container.encode(details, forKey: .details)
         try container.encode(criteria, forKey: .criteria)
@@ -169,6 +173,8 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
     public let credentialID: UUID?
     public let permissions: SeatPermissions?
 
+    public var binding: SolutionBinding?
+
     public init(
         name: String, role: SeatRole, provider: Provider? = nil, model: String? = nil, effort: String? = nil,
         strengthRank: Int? = nil, credentialID: UUID? = nil, permissions: SeatPermissions? = nil
@@ -184,6 +190,7 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case binding
         case name, role, provider, model, effort, permissions
         case strengthRank = "strength_rank"
         case credentialID = "credential_id"
@@ -191,6 +198,7 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(binding, forKey: .binding)
         try container.encode(name, forKey: .name)
         try container.encode(role, forKey: .role)
         try container.encode(provider, forKey: .provider)

@@ -104,6 +104,8 @@ struct CommandMenuHost<Content: View>: View {
         }
         guard modifiers.isEmpty, !(window.firstResponder is NSText), !(window.firstResponder is NSTextField),
               context.setup.presentation != .assistant else { return false }
+        if let text = event.charactersIgnoringModifiers, text.count == 1, let number = Int(text),
+           !event.isARepeat, context.pickInboxNumber(number) { return true }
         return context.navigateRows(keyCode: code)
     }
 }

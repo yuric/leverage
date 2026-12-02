@@ -133,6 +133,14 @@ struct SessionGuard: OwnerAPI {
 
     // The Handoff milestone's calls.
 
+    func submitSolution(_ command: InboxSolutionCommand, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.submitSolution(command, key: key) }
+    }
+
+    func inboxNavigation(_ binding: SolutionBinding) async throws -> InboxNavigation {
+        try await guarded { try await base.inboxNavigation(binding) }
+    }
+
     func listInbox(afterSeq: Int?, wait: Int?) async throws -> InboxPage {
         try await guarded { try await base.listInbox(afterSeq: afterSeq, wait: wait) }
     }

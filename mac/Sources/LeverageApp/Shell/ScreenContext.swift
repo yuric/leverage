@@ -152,6 +152,7 @@ final class ScreenContext {
         openTask: { [navigator] task, editing in navigator.open(task: task, editing: editing) },
         openAgents: { [navigator] in navigator.show(.agents) },
         localRows: { [subscription] in subscription.needsYouRows },
+        saveLocalNote: { [subscription] in try subscription.saveNote(for: $0, previousCount: $1, text: $2) },
         openPaymentUpdate: { [weak self] in Task { await self?.updateSubscriptionPaymentMethod() } },
         openSubscription: { [navigator] in navigator.show(.subscription) },
         helper: runtime.helper)

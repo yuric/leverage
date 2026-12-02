@@ -5,6 +5,7 @@ import SwiftUI
 /// way to close itself and to send the owner to Add credential; the shell's
 /// `ScreenContext` is in the environment.
 struct ConnectAgentSheet: View {
+    var binding: SolutionBinding? = nil
     let connected: @MainActor () -> Void
     let finish: @MainActor () -> Void
     let addLogin: @MainActor () -> Void
@@ -16,7 +17,7 @@ struct ConnectAgentSheet: View {
             ConnectAgentModel(
                 api: context.owner, copy: { Pasteboard.copySecret($0) }, onConnected: connected,
                 preferredLoginID: SetupChecklistHelp.preferredLoginID(context.setup),
-                preferredName: SetupChecklistHelp.preferredAgentName(context.setup))
+                preferredName: SetupChecklistHelp.preferredAgentName(context.setup), binding: binding)
         }
         ConnectAgentForm(
             model: model,

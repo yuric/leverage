@@ -70,7 +70,9 @@ struct NeedsYouNames: Sendable {
 
     static func details(for item: InboxItem) -> Set<Detail> {
         var details: Set<Detail> = []
-        if NeedsYouWords.needsTaskPage(item.kind), let id = NeedsYouWords.taskID(of: item) {
+        let mayHaveComment = item.aboutKind == .task && (item.revision ?? 1) > 1
+            && item.kind != .accessRequest && item.kind != .questionPassedOn
+        if NeedsYouWords.needsTaskPage(item.kind) || mayHaveComment, let id = NeedsYouWords.taskID(of: item) {
             details.insert(.page(id))
         }
         switch item.kind {

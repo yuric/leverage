@@ -73,7 +73,21 @@ final class SubscriptionModel {
         return nil
     }
 
-    var needsYouRow: NeedsYouRow? { Self.needsYouRow(for: state, clock: clock) }
+    var needsYouRow: NeedsYouRow? {
+        var row = Self.needsYouRow(for: state, clock: clock)
+        row?.localNotes = snapshot.localNotes
+        return row
+    }
+
+    func saveNote(for payment: SubscriptionPaymentDue, previousCount: Int, text: String) throws {
+        guard payment == paymentDue, previousCount == snapshot.localNotes.count else {
+            throw LeverageClientError.refused(Refusal(code: .invalidState, ruleID: nil, reason: nil))
+        }
+        var updated = snapshot
+        updated.localNotes.append(InboxNote(id: UUID(), inboxItemID: Self.itemID, text: text, createdAt: clock.now()))
+        try store.save(updated)
+        snapshot = updated
+    }
     var needsYouRows: [NeedsYouRow] { needsYouRow.map { [$0] } ?? [] }
 
     /// The plan the owner has now: none once a cancelled subscription has ended.
@@ -102,6 +116,7 @@ final class SubscriptionModel {
                 NeedsYouButton(action: .updatePaymentMethod, label: SubscriptionCopy.updatePaymentMethod.text),
                 NeedsYouButton(action: .openSubscription, label: SubscriptionCopy.openSubscription.text),
             ])
+        row.localPayment = due
         row.chip = SubscriptionCopy.chip.text
         return row
     }
@@ -130,10 +145,15 @@ final class SubscriptionModel {
         let previousSnapshot = snapshot
         let previous = previousSnapshot.state
         let read = answer.state
-        snapshot = answer
-        if answer != previousSnapshot {
+        var updated = answer
+        updated.localNotes = []
+        if case .paymentDue(let due) = read, !Self.newFailure(due, after: previous) {
+            updated.localNotes = previousSnapshot.localNotes
+        }
+        snapshot = updated
+        if updated != previousSnapshot {
             do {
-                try store.save(answer)
+                try store.save(updated)
             } catch {
                 log.warning("the subscription could not be kept on this Mac: \(error.localizedDescription)")
             }

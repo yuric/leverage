@@ -313,6 +313,19 @@ public struct InboxItem: Codable, Equatable, Sendable {
     public let aboutID: UUID
     public let holdID: UUID?
     public let credentialID: UUID?
+    // Omitted by earlier servers. Only an item carrying a revision offers bound picks.
+    public var revision: Int?
+    public var solutions: [InboxSolution]?
+    public var recommendedChoice: InboxChoice?
+    public var recommendationReason: String?
+    public var suggestedValue: [String: JSONValue]?
+    public var notes: [InboxNote]?
+    public var needed: String?
+    public var tried: String?
+    public var taskTitle: String?
+    public var projectName: String?
+    public var agentName: String?
+    public var latestResponse: AccessResponse?
     public let choices: [InboxChoice]
     /// The facts its kind stores (`needs_you.json`).
     public let facts: [String: JSONValue]
@@ -392,7 +405,14 @@ public struct InboxItem: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, choices, facts, detail, state
+        case id, kind, choices, facts, detail, state, revision, solutions, notes, needed, tried
+        case taskTitle = "task_title"
+        case projectName = "project_name"
+        case agentName = "agent_name"
+        case latestResponse = "latest_response"
+        case recommendedChoice = "recommended_choice"
+        case recommendationReason = "recommendation_reason"
+        case suggestedValue = "suggested_value"
         case aboutKind = "about_kind"
         case aboutID = "about_id"
         case holdID = "hold_id"

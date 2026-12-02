@@ -49,6 +49,9 @@ public protocol OwnerAPI: Sendable {
     func helperRequest(id: UUID, wait: Int?, changedAfter: Date?) async throws -> HelperRequestStatus
     /// `list_inbox`: the open Needs you items whose `inbox.opened` is after
     /// `afterSeq`; with `wait`, a long poll that answers when one opens.
+    func submitSolution(_ command: InboxSolutionCommand, key: IdempotencyKey) async throws -> PlainOutcome
+    func inboxNavigation(_ binding: SolutionBinding) async throws -> InboxNavigation
+
     func listInbox(afterSeq: Int?, wait: Int?) async throws -> InboxPage
 
     // Tasks.

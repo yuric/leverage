@@ -11,6 +11,8 @@ struct ContractDraft: Equatable, Sendable {
     /// One criterion on each line.
     var criteriaText = ""
     var actions: [OutwardActionDraft] = []
+    var minimumStrength = ""
+    var spendingLimit = ""
     var priority: Priority = .normal
     var workReference = ""
     /// The words of the independent review. A task that has one keeps its own

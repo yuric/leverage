@@ -69,6 +69,10 @@ struct NeedsYouContent: View {
                 }
             }
         }
+        .needsYouSolutionSheets(model: model)
+        .onChange(of: model.state, initial: true) { _, state in
+            if state == .loaded, navigator?.selectedInboxID == nil { navigator?.selectedInboxID = model.rows.first?.id }
+        }
         .onChange(of: model.rows.map(\.id)) { _, ids in
             if let id = navigator?.openInboxID, !ids.contains(id) { navigator?.closeInboxItem() }
         }
@@ -132,6 +136,7 @@ struct NeedsYouRowView: View {
     let row: NeedsYouRow
     @Bindable var model: NeedsYouModel
     var isSelected = false
+    @Environment(ScreenContext.self) private var context: ScreenContext?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -141,7 +146,20 @@ struct NeedsYouRowView: View {
             Text(verbatim: row.heading)
                 .font(.system(size: Tokens.FontSize.body, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
-            if !row.body.isEmpty {
+            if let item = row.item, item.revision != nil {
+                let needed = item.needed == item.tried ? NeedsYouCopy.needed(for: row.kind) : item.needed
+                if let sentence = needed ?? NeedsYouCopy.needed(for: row.kind) { Text(verbatim: sentence) }
+                if let title = item.taskTitle { Text(verbatim: title) }
+                if let project = item.projectName { Text(verbatim: project) }
+                if let agent = item.agentName { Text(verbatim: agent) }
+                if let tried = item.tried { detail(NeedsYouCopy.tried.text, tried) }
+                if row.taskID != nil {
+                    Button(NeedsYouCopy.openTask.text) { model.openContextTask(row) }
+                        .buttonStyle(.link)
+                        .accessibilityLabel(NeedsYouCopy.openTask.text)
+                }
+            }
+            if !row.body.isEmpty && (row.item?.needed == nil || row.solutions.allSatisfy({ $0.choice == .other })) {
                 Text(verbatim: row.body)
                     .font(.system(size: Tokens.FontSize.body))
                     .foregroundStyle(Tokens.Palette.text2)
@@ -201,7 +219,9 @@ struct NeedsYouRowView: View {
                     Button(NeedsYouCopy.turnOffConfirm.text) { Task { await model.confirmTurnOff() } }
                     Button(NeedsYouCopy.goBack.text) { model.dismissTurnOff() }
                 }
-            } else if !row.buttons.isEmpty {
+            } else if !row.solutions.isEmpty {
+                NeedsYouOptions(row: row, model: model)
+            } else if row.item?.revision == nil, !row.buttons.isEmpty {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { buttons }
                     VStack(alignment: .leading, spacing: 8) { buttons }
@@ -221,6 +241,10 @@ struct NeedsYouRowView: View {
             RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
                 .strokeBorder(isSelected ? Tokens.Palette.primary : Tokens.Palette.line,
                               lineWidth: isSelected ? 2 : 1))
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded {
+            if context?.navigator.place == .needsYou { context?.navigator.selectedInboxID = row.id }
+        })
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }

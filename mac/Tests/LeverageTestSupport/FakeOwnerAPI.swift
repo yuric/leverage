@@ -112,6 +112,12 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         public var helperRequest: @Sendable (UUID, Int?, Date?) async throws -> HelperRequestStatus = { _, _, _ in
             throw FakeAPIError.notScripted(.getHelperRequest)
         }
+        public var submitSolution: @Sendable (InboxSolutionCommand, IdempotencyKey) async throws -> PlainOutcome = {
+            command, _ in throw FakeAPIError.notScripted(command.operation)
+        }
+        public var inboxNavigation: @Sendable (SolutionBinding) async throws -> InboxNavigation = { _ in
+            throw FakeAPIError.notScripted(.getInboxNavigation)
+        }
         public var listInbox: @Sendable (Int?, Int?) async throws -> InboxPage = { _, _ in
             throw FakeAPIError.notScripted(.listInbox)
         }
@@ -361,6 +367,16 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
 
     public func helperRequest(id: UUID, wait: Int?, changedAfter: Date?) async throws -> HelperRequestStatus {
         try await record(.getHelperRequest, Self.id(id)).helperRequest(id, wait, changedAfter)
+    }
+
+    public func submitSolution(_ command: InboxSolutionCommand, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(command.operation, command.path, key: key, body: command).submitSolution(command, key)
+    }
+
+    public func inboxNavigation(_ binding: SolutionBinding) async throws -> InboxNavigation {
+        let call = FakeCall(.getInboxNavigation, path: Self.id(binding.itemID),
+                            query: ["revision": String(binding.revision), "choice": binding.choice.rawValue])
+        return try await state.record(call).inboxNavigation(binding)
     }
 
     public func listInbox(afterSeq: Int?, wait: Int?) async throws -> InboxPage {

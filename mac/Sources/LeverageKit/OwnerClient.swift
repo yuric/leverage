@@ -190,6 +190,17 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
             body: SetSpendCeilingRequest(runSpendCeiling: ceiling), key: key)
     }
 
+    public func submitSolution(_ command: InboxSolutionCommand, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(command.operation, path: command.path, body: command, key: key)
+    }
+
+    public func inboxNavigation(_ binding: SolutionBinding) async throws -> InboxNavigation {
+        try await transport.read(.getInboxNavigation, path: ["id": binding.itemID.contractString], query: [
+            URLQueryItem(name: "revision", value: String(binding.revision)),
+            URLQueryItem(name: "choice", value: binding.choice.rawValue)
+        ])
+    }
+
     public func listInbox(afterSeq: Int?, wait: Int?) async throws -> InboxPage {
         var query: [URLQueryItem] = []
         if let afterSeq { query.append(URLQueryItem(name: "after_seq", value: String(afterSeq))) }

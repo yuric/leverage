@@ -42,16 +42,20 @@ struct EditContractSheet: View {
                 }
                 Button(AddTaskCopy.cancel.text, action: cancel)
                     .keyboardShortcut(.cancelAction)
-                Button(AddTaskCopy.saveChanges.text) {
-                    Task { await model.save() }
+                if model.binding?.choice != .completeContract {
+                    Button(AddTaskCopy.saveChanges.text) {
+                        Task { await model.save() }
+                    }
+                    .disabled(!model.canSave)
                 }
-                .disabled(!model.canSave)
-                Button(AddTaskCopy.saveAndSend.text) {
-                    Task { await model.saveAndSend() }
+                if model.binding?.choice != .editContract {
+                    Button(AddTaskCopy.saveAndSend.text) {
+                        Task { await model.saveAndSend() }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!model.canSave)
                 }
-                .buttonStyle(PrimaryButtonStyle())
-                .keyboardShortcut(.defaultAction)
-                .disabled(!model.canSave)
             }
             .padding(.top, 14)
         }
@@ -78,6 +82,21 @@ struct EditContractFields: View {
             FormField(label: AddTaskCopy.detailsLabel.text) {
                 PlaceholderEditor(
                     text: $model.draft.details, placeholder: AddTaskCopy.detailsPlaceholder.text, minHeight: 48)
+            }
+            if model.hasSuggestedContract {
+                FormField(label: NeedsYouCopy.reviewCriterionLabel.text) {
+                    TextField(NeedsYouCopy.reviewCriterionLabel.text, text: $model.draft.reviewCriterionText)
+                        .accessibilityLabel(NeedsYouCopy.reviewCriterionLabel.text)
+                }
+                ContractActionFields(actions: $model.draft.actions)
+                FormField(label: NeedsYouCopy.minimumStrengthLabel.text) {
+                    TextField(NeedsYouCopy.minimumStrengthLabel.text, text: $model.draft.minimumStrength)
+                        .accessibilityLabel(NeedsYouCopy.minimumStrengthLabel.text)
+                }
+                FormField(label: NeedsYouCopy.taskSpendingLimit.text) {
+                    TextField(NeedsYouCopy.amount.text, text: $model.draft.spendingLimit)
+                        .accessibilityLabel(NeedsYouCopy.taskSpendingLimit.text)
+                }
             }
             WorkReferenceField(reference: $model.draft.workReference, projectID: model.projectID)
         }

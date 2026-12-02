@@ -168,26 +168,7 @@ struct AddTaskFields: View {
                     .labelsHidden()
                     .disabled(!model.canChooseProject)
                 }
-                FormField(
-                    label: AddTaskCopy.actionsLabel.text,
-                    hint: model.hasIncompleteActions ? AddTaskCopy.actionDescriptionHint.text : nil
-                ) {
-                    ForEach($model.actions) { $action in
-                        HStack {
-                            Picker(AddTaskCopy.actionKindLabel.text, selection: $action.kind) {
-                                ForEach(ActionKind.allCases, id: \.self) { kind in
-                                    Text(AddTaskCopy.actionKind(kind).text).tag(kind)
-                                }
-                            }
-                            .labelsHidden()
-                            .fixedSize()
-                            TextField(AddTaskCopy.actionDescription.text, text: $action.description)
-                                .textFieldStyle(.roundedBorder)
-                            Button(AddTaskCopy.removeAction.text) { model.removeAction(id: action.id) }
-                        }
-                    }
-                    Button(AddTaskCopy.addAction.text) { model.addAction() }
-                }
+                ContractActionFields(actions: $model.actions)
                 FormField(label: AddTaskCopy.priorityLabel.text) {
                     Picker(AddTaskCopy.priorityLabel.text, selection: $model.priority) {
                         Text(AddTaskCopy.priorityLow.text).tag(Priority.low)
@@ -201,5 +182,32 @@ struct AddTaskFields: View {
         }
         .onChange(of: projects, initial: true) { _, projects in model.updateProjects(projects) }
         .onAppear { titleFocused = true }
+    }
+}
+
+struct ContractActionFields: View {
+    @Binding var actions: [OutwardActionDraft]
+
+    var body: some View {
+        FormField(
+            label: AddTaskCopy.actionsLabel.text,
+            hint: actions.contains { $0.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ? AddTaskCopy.actionDescriptionHint.text : nil
+        ) {
+            ForEach($actions) { $action in
+                HStack {
+                    Picker(AddTaskCopy.actionKindLabel.text, selection: $action.kind) {
+                        ForEach(ActionKind.allCases, id: \.self) { kind in
+                            Text(AddTaskCopy.actionKind(kind).text).tag(kind)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    TextField(AddTaskCopy.actionDescription.text, text: $action.description)
+                        .textFieldStyle(.roundedBorder)
+                    Button(AddTaskCopy.removeAction.text) { actions.removeAll { $0.id == action.id } }
+                }
+            }
+            Button(AddTaskCopy.addAction.text) { actions.append(OutwardActionDraft()) }
+        }
     }
 }
