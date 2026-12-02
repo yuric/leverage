@@ -241,14 +241,33 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert other
   end
 
+  test "a deploy approval binds the displayed digest and never queues an advisory recommendation" do
+    at(:image)
+    item = InboxItem.find_by!(workspace_id: @workspace_id, kind: "approval", state: "open")
+    refute Job.exists?(workspace_id: @workspace_id, target_id: item.id, kind: "propose_solutions")
+    picks = Leverage::InboxSolutions.options(item)
+    approve = picks.find { |pick| pick[:choice] == "approve" }
+    assert_equal "other", picks.last[:choice]
+    assert_equal({ "image_digest" => DIGEST }, approve[:shown_values])
+    assert_includes approve[:text], DIGEST
+    binding = { "item_id" => item.id, "revision" => item.revision, "choice" => "approve", "shown_values" => { "image_digest" => HASH } }
+    assert_equal "invalid_state", refused(apply("approve_action", @owner, { "id" => @action.id, "binding" => binding }))
+    binding["shown_values"] = approve[:shown_values]
+    assert apply("approve_action", @owner, { "id" => @action.id, "binding" => binding }).completed?
+  end
+
   # --- the receipt -----------------------------------------------------------
 
   test "an invalid receipt holds the task; after a retry the earlier grant's receipt is stale; the new one finishes" do
     at(:started)
+    source = apply("add_task", @owner, { "title" => "Check the hosted example", "tags" => [ { "kind" => "blocked", "target_task_id" => @task.id } ] })
+    assert source.completed?
+    tag = TaskTag.find_by!(task_id: source.result.fetch("task_id"))
     with_hosting_key do
       before = last_seq
       assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t1", digest: HASH) }).completed?
-      assert_equal %w[hold.opened inbox.opened], events_since(before).map(&:type)
+      assert_equal %w[hold.opened inbox.opened job.queued], events_since(before).map(&:type)
+      assert_equal "open", tag.reload.state
       assert_equal "receipt_invalid", InboxItem.find_by!(hold_id: held("deploy_failed").id).facts["cause"]
       assert_equal "started", @action.reload.state
 
@@ -258,10 +277,13 @@ class HostedAppsTest < ActiveSupport::TestCase
       before = last_seq
       assert_equal "invalid_state", refused(apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t1") }))
       assert_equal [], events_since(before).map(&:type), "a stale receipt opens no hold"
+      assert_equal "open", tag.reload.state
 
       assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t2") }).completed?
       assert_equal [ "done", "https://pocket-to-do-7k2q.apps.example" ], @action.reload.values_at(:state, :app_address)
       assert_equal "done", @task.reload.state
+      done = Event.find_by!(workspace_id: @workspace_id, task_id: @task.id, type: "task.done")
+      assert_equal [ "resolved", "named_task_done", done.id ], tag.reload.values_at(:state, :resolution_source, :resolution_event_id)
     end
     assert_empty Leverage::Replay.diff(@workspace_id)
     assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
