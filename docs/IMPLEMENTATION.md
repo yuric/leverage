@@ -229,7 +229,10 @@ As GitHub showed on 2026-12-02:
   contract, the server, the hosting service with its CloudFormation, the
   account service's part and the Mac side are in one pull request from
   `feat/hosted-apps-integrate`. Nothing has run on AWS: the spike and
-  the deploy wait for the owner's AWS sign-in. That branch merges before
+  the deploy wait for the owner's AWS sign-in. Deploys cannot succeed
+  until the hosting service is deployed and its origin is compiled into
+  public Mac builds and its receipt public keys are in the API's
+  `LEVERAGE_HOSTING_KEYS` ([Deployment](DEPLOY.md#hosted-apps)). That branch merges before
   [#107](https://github.com/yuric/leverage/pull/107), which widens the same
   version 1 enums of `hold.opened`, `hold.closed`, `inbox.opened` and
   `inbox.resolved` in place, so #107 merges main and adds its values beside

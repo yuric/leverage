@@ -95,6 +95,22 @@ The workspace API and its database run locally on each Mac. See
 [ADR 0020](adr/0020-hosted-leverage-accounts.md) and the
 [first public release requirements](first-public-release.md).
 
+### Hosted apps
+
+Deploy a live app (FR-170 to FR-188) needs two settings that exist only
+once the [hosting service](../infra/hosted-apps/README.md) is deployed:
+
+- the hosting service's origin (`LEVERAGE_HOSTING_URL`), compiled into
+  public Mac builds, which the helper and the app call;
+- the hosting service's receipt public keys in the API's environment,
+  `LEVERAGE_HOSTING_KEYS`: a JSON object of key ID to PEM public key, on
+  one line in `.env`, which `compose.yaml` passes to the API (FR-178).
+
+Both are set when the hosting service is deployed. Until then no deploy
+can succeed: a build without the origin cannot reach the hosting service,
+and with `LEVERAGE_HOSTING_KEYS` empty, its default, the server accepts no
+deploy receipt and logs a warning naming the variable when it starts.
+
 ## Packaging a Mac release
 
 Use a clean checkout and an Apple Silicon build Mac with Docker Desktop,

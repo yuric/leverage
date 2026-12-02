@@ -45,6 +45,23 @@ module Leverage
       {}
     end
 
+    # Why the configured keys accept no receipt, or nil when they hold one.
+    # The keys are set when the hosting service is deployed
+    # (docs/DEPLOY.md, Hosted apps); until then no deploy can succeed.
+    def configuration_warning(text)
+      return if keys_from(text).any?
+
+      state = text.blank? ? "is empty" : "holds no key ID and PEM public key"
+      "#{ENV_KEYS} #{state}: no deploy receipt is accepted, so no Hosted apps deploy can finish. " \
+        "Set it to the hosting service's receipt public keys (docs/DEPLOY.md, Hosted apps)."
+    end
+
+    # The server's startup check (config/initializers/deploy_receipts.rb).
+    def warn_if_unconfigured(logger, env: ENV)
+      warning = configuration_warning(env.fetch(ENV_KEYS, nil))
+      logger.warn(warning) if warning
+    end
+
     # The receipt's signed bytes, a UTF-8 String.
     def canonical_bytes(receipt) = canonicalize(receipt.to_h.transform_keys(&:to_s).except(SIGNATURE))
 

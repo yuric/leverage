@@ -722,7 +722,10 @@ account service accepts the call only when all of these hold:
 
 Any failure answers `401 unauthenticated`. STS unreachable answers `503
 unavailable`, which the hosting service treats as
-`account_service_unavailable`.
+`account_service_unavailable`. An address whose calls were refused 20
+times within 15 minutes is answered `429 rate_limited`, with
+`Retry-After`, without asking STS, until those 15 minutes end; accepted
+calls are not counted.
 
 ### Check a hosted session
 
@@ -753,7 +756,8 @@ Response `200 OK` (FR-102, AD-16):
 { "account_id": "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18", "live_apps_limit": 1 }
 ```
 
-An unknown account: `404 not_found`.
+An unknown account: `404 not_found`. An `account_id` that is not a
+hosted account ID (a lower-case UUID): `400 invalid_request`.
 
 ### Redeem a gate code
 
@@ -794,7 +798,12 @@ A request to a private app without a valid gate cookie (HA-14):
    who owns the host, and, when the signed-in account owns it or is an
    admin, issues a one-time code and redirects `302` to
    `https://<host>/.leverage/gate?code=<code>&return=<path>`. Otherwise it
-   shows its own refusal.
+   shows its own refusal. A visit remembered for sign-in is kept for 5
+   minutes; a sign-in after that goes to the account page. An admin who
+   does not own the app is first shown a page asking to confirm, and only
+   its `POST` to `/hosting/gate`, with the form's token, records the open
+   (FR-103) and issues the code, so a `GET` from another page records
+   nothing.
 3. The router answers `/.leverage/gate` itself, never the app. It redeems
    the code with the account service, checks that the answer names this
    host and that `account_id` owns the app or `role` is `admin`, and
@@ -835,6 +844,7 @@ app's answer, in its headers and in its `cookies` list.
 | Any other method not answered within 30 seconds | `503` with `Retry-After: 5`, no body |
 | A request body over 4 MB, or an app's answer over 6 MB | `413` or `502` |
 | A static file over 4 MB | `302` to an S3 address signed for 60 seconds |
+| A static path with a segment that starts with `.` (`/.env`, `/.git/config`), or that is not a file of the site | `404`, a plain page |
 
 The "Waking up" and gate pages show the abuse address (HA-27). The
 router's answers to the app's own requests pass through unchanged but for

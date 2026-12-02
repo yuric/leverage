@@ -103,6 +103,10 @@ approves that exact digest it pushes and deploys it through the hosting
 service and records a signed receipt; the task page's Live app card shows
 the app, Share and Remove app. Everything is tested against stand-ins;
 nothing has run on AWS ([docs/hosted-apps/PRD.md](docs/hosted-apps/PRD.md)).
+Deploys need the hosting origin compiled into public Mac builds and the
+receipt public keys in the API's `LEVERAGE_HOSTING_KEYS`, both set when
+the hosting service is deployed; until then no deploy can succeed, and
+the server warns at startup ([Deployment](docs/DEPLOY.md#hosted-apps)).
 
 The task page opens to Comments beside Activity. The owner and agents
 can add task comments, and the owner can answer questions in the thread.

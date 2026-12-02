@@ -36,6 +36,10 @@ x-api-environment: &api-environment
   # gives its connection back between looks (milestone 2 plan EN-21).
   RAILS_MAX_THREADS: ${RAILS_MAX_THREADS:-64}
   DB_POOL: ${DB_POOL:-32}
+  # Hosted apps: the hosting service's receipt public keys, a JSON object of
+  # key ID to PEM (FR-178). Empty until the hosting service is deployed; the
+  # server then accepts no deploy receipt and warns when it starts.
+  LEVERAGE_HOSTING_KEYS: ${LEVERAGE_HOSTING_KEYS:-}
 
 services:
   db:

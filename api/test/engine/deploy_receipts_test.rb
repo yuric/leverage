@@ -54,4 +54,29 @@ class DeployReceiptsTest < ActiveSupport::TestCase
     assert_equal({}, R.keys_from(nil))
     assert_equal({}, R.keys_from(""))
   end
+
+  # Until the hosting service is deployed, LEVERAGE_HOSTING_KEYS is empty:
+  # the server accepts no receipt, and says so when it starts.
+  test "with no keys configured every receipt is refused, with a warning" do
+    key = OpenSSL::PKey::EC.generate("prime256v1")
+    receipt = R.sign(EXAMPLE.merge("key_id" => "hosting-1"), key)
+    [ nil, "", "  ", "{}", "not json", "[]", '{"hosting-1": 1}' ].each do |value|
+      refute R.signature_valid?(receipt, keys: R.keys_from(value)), value.inspect
+      warning = R.configuration_warning(value)
+      assert_match(/LEVERAGE_HOSTING_KEYS/, warning, value.inspect)
+      assert_match(/no deploy receipt is accepted/, warning, value.inspect)
+    end
+    assert_nil R.configuration_warning({ "hosting-1" => key.public_to_pem }.to_json)
+  end
+
+  test "the server warns at startup when the keys are missing" do
+    logged = StringIO.new
+    R.warn_if_unconfigured(Logger.new(logged), env: {})
+    assert_match(/LEVERAGE_HOSTING_KEYS is empty/, logged.string)
+
+    logged = StringIO.new
+    pem = OpenSSL::PKey::EC.generate("prime256v1").public_to_pem
+    R.warn_if_unconfigured(Logger.new(logged), env: { "LEVERAGE_HOSTING_KEYS" => { "hosting-1" => pem }.to_json })
+    assert_equal "", logged.string
+  end
 end
