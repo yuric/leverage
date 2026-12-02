@@ -5,7 +5,8 @@ the build order for the requirements under
 [Analytics](../PRD.md#analytics) in the main PRD. Those requirements,
 FR-155 to FR-169, are what gets built.
 
-Status: in progress, with no code yet. On 2026-12-01 the owner put
+Status: built and merged in
+[#131](https://github.com/yuric/leverage/pull/131) on 2026-12-02. On 2026-12-01 the owner put
 milestone 7, the Analytics page, in this build and asked for it to be
 built. Until then the main PRD said it would come later, with a PRD of its
 own, and [IMPLEMENTATION.md](../IMPLEMENTATION.md) had left it out
