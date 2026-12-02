@@ -36,11 +36,14 @@ module Leverage
         .where.not(text: nil).select("DISTINCT ON (access_request_id) access_responses.*")
         .order(:access_request_id, created_at: :desc, id: :desc).index_by(&:access_request_id)
       @checks = lookup(RuleCheck, items.map { |i| i.facts["rule_check_id"] })
+      @checkers = RuleCheckAttempt.where(workspace_id: workspace_id, rule_check_id: @checks.keys)
+        .select("DISTINCT ON (rule_check_id) rule_check_id, checker_seat_id")
+        .order(:rule_check_id, attempt_number: :desc).to_h { |attempt| [ attempt.rule_check_id, attempt.checker_seat_id ] }
       @actions = lookup(Action, items.flat_map { |i| Array(i.facts["action_id"] || i.facts["action_ids"]) })
       seat_ids = items.flat_map { |i| [ i.facts["seat_id"], i.facts["asking_seat_id"] ] }
       seat_ids.concat(@tasks.values.flat_map { |t| [ t.holder_seat_id, t.builder_seat_id ] })
       seat_ids.concat(@questions.values.map(&:asking_seat_id)).concat(@access.values.map(&:asking_seat_id))
-      @agents = lookup(Seat, seat_ids)
+      @agents = lookup(Seat, seat_ids + @checkers.values)
       @action_started = items.filter_map { |i| i.about_id if i.kind == "stopped_action" }.uniq.to_h do |id|
         [ id, Actions.any_started?(@tasks.fetch(id)) ]
       end
@@ -53,8 +56,11 @@ module Leverage
       question = @questions[item.facts["question_id"]]
       request = @access[item.hold_id]
       action = @actions[item.facts["action_id"] || Array(item.facts["action_ids"]).first]
-      tried = question&.text || @checks[item.facts["rule_check_id"]]&.reason || action&.description || detail
-      agent_id = request&.asking_seat_id || question&.asking_seat_id || item.facts["seat_id"] || task&.holder_seat_id || task&.builder_seat_id
+      check = @checks[item.facts["rule_check_id"]]
+      tried = question&.text || action&.description || check&.reason || detail
+      checker = @checkers[check.id] if check && !action
+      agent_id = request&.asking_seat_id || question&.asking_seat_id || item.facts["seat_id"] || checker ||
+        task&.holder_seat_id || task&.builder_seat_id
       attributes = { revision: item.revision, solutions: options(item), recommended_choice: item.recommended_choice,
         recommendation_reason: item.recommendation_reason, suggested_value: item.suggested_value,
         notes: @notes.fetch(item.id, []).map { |note| self.class.note(note) }, tried: tried,

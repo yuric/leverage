@@ -26,6 +26,29 @@ class InboxTest < CommittingTestCase
     response.parsed_body
   end
 
+  test "a failed check quotes its reason and names the agent who ran its last attempt" do
+    task = scenario.task(state: "working", builder: @builder)
+    checker = scenario.seat(role: "orchestrator", name: "Check agent")
+    reason = "The check could not read the sample."
+    rule = scenario.rule(hook: "task.before_submit")
+    check = scenario.rule_check(task, rule: rule, result: "error", reason: reason, checker: checker, attempts: 2)
+    prior = scenario.seat(role: "orchestrator", name: "Previous agent")
+    RuleCheckAttempt.find_by!(rule_check_id: check.id, attempt_number: 1).update!(checker_seat_id: prior.id)
+    scenario.hold(task, reason: "check_error", facts: { rule_id: rule.id, rule_check_id: check.id })
+    item = read.fetch("items").find { |row| row.fetch("kind") == "check_could_not_run" }
+    assert_equal [ checker.name, reason ], item.values_at("agent_name", "tried")
+  end
+
+  test "a stopped action quotes the action description even if a check supplied a separate reason" do
+    task = scenario.finishing_task(builder: @builder, actions: [ { kind: "send", description: "Send the sample.", state: "requested" } ])
+    action = Action.find_by!(task_id: task.id)
+    rule = scenario.rule(hook: "action.requested")
+    check = scenario.rule_check(task, rule: rule, result: "failed", reason: "The sample needs a review.", subject: action)
+    Leverage::Actions.stop(scenario.context, action, by: [ "app", nil ], rule_check: check)
+    item = read.fetch("items").find { |row| row.fetch("kind") == "stopped_action" }
+    assert_equal [ @builder.name, action.description ], item.values_at("agent_name", "tried")
+  end
+
   # A working task held at the round limit: its "past_round_limit" item opens.
   def held_task(title: "A made-up task")
     task = scenario.task(state: "working", builder: scenario.seat(role: "builder"), title: title)
