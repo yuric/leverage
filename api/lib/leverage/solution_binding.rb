@@ -56,6 +56,9 @@ module Leverage
       case option.fetch(:choice)
       when "other"
         return false unless shown.keys.sort == entry.fetch("values").sort
+      # The option binds the advertised amount. The editor sends the owner's
+      # entered amount separately, even when the original field was empty.
+      when "raise_cap", "change_budget" then return shown == preset
       when "answer" then return shown == preset && params["answer"] == preset["answer"]
       when "mark_access_granted" then return shown == preset && params["note"] == preset["text"]
       when "save_response" then return shown == preset && params["text"] == preset["text"]

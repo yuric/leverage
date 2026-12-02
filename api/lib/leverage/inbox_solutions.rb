@@ -61,8 +61,9 @@ module Leverage
       checker = @checkers[check.id] if check && !action
       agent_id = request&.asking_seat_id || question&.asking_seat_id || item.facts["seat_id"] || checker ||
         task&.holder_seat_id || task&.builder_seat_id
-      attributes = { revision: item.revision, solutions: options(item), recommended_choice: item.recommended_choice,
-        recommendation_reason: item.recommendation_reason, suggested_value: item.suggested_value,
+      recommendation = current_recommendation(item)
+      attributes = { revision: item.revision, solutions: options(item, recommendation: recommendation), recommended_choice: recommendation,
+        recommendation_reason: recommendation && item.recommendation_reason, suggested_value: recommendation && item.suggested_value,
         notes: @notes.fetch(item.id, []).map { |note| self.class.note(note) }, tried: tried,
         needed: question&.text || (detail if request), task_title: task&.title, project_name: @projects[task&.project_id]&.name,
         agent_name: @agents[agent_id]&.name }
@@ -78,7 +79,30 @@ module Leverage
       { id: row.id, inbox_item_id: row.inbox_item_id, text: row.text, created_at: Reads::Shapes.time(row.created_at) }
     end
 
-    def options(item)
+    # A suggestion is optional. An explicit limit must be representable by
+    # the editor and increase the current limit enough to cover actual spend.
+    def valid_suggested_limit?(item, choice, values)
+      case choice
+      when "raise_cap"
+        key = "budget_cap"
+        subject = @tasks[item.about_id]
+      when "change_budget"
+        key = "budget"
+        subject = @projects[item.about_id]
+      else
+        return true
+      end
+      return true unless values&.key?(key)
+
+      value = values.fetch(key)
+      limit = subject && subject[key]
+      return false unless limit && value.is_a?(Numeric)
+
+      amount = BigDecimal(value.to_s)
+      amount == amount.round(6) && amount > limit && amount > subject.spent
+    end
+
+    def options(item, recommendation: current_recommendation(item))
       # Older workspaces can retain an open budget item after project erasure.
       return [] if item.content_deleted_at || (item.about_kind == "project" && @projects[item.about_id]&.content_deleted_at)
 
@@ -92,12 +116,12 @@ module Leverage
           choice = entry.fetch("choice")
           next if choice == "other" || !available?(item, choice)
 
-          values = item.recommended_choice == choice ? item.suggested_value.to_h : {}
+          values = recommendation == choice ? item.suggested_value.to_h : {}
           option(choice, wording(entry, values), values)
         end
       end
       recommended = entries.find do |entry|
-        entry[:choice] == item.recommended_choice &&
+        entry[:choice] == recommendation &&
           (item.kind != "question_passed_on" || entry[:shown_values] == item.suggested_value)
       end
       recommended&.merge!(recommended: true, reason: item.recommendation_reason)
@@ -107,6 +131,10 @@ module Leverage
     end
 
     private
+
+    def current_recommendation(item)
+      item.recommended_choice if valid_suggested_limit?(item, item.recommended_choice, item.suggested_value)
+    end
 
     def lookup(model, ids)
       model.where(workspace_id: @workspace_id, id: ids.compact.uniq).index_by(&:id)

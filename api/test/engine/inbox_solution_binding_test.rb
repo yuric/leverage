@@ -65,13 +65,29 @@ class InboxSolutionBindingTest < ActiveSupport::TestCase
 
   test "a recommended amount is bound to the displayed value while the owner can edit the actual cap" do
     @task.update!(budget_cap: 10, spent: 20)
-    @item.update!(recommended_choice: "raise_cap", suggested_value: { "budget_cap" => 12 }, recommendation_reason: "Allow the next check.")
+    @item.update!(recommended_choice: "raise_cap", suggested_value: { "budget_cap" => 24 }, recommendation_reason: "Allow the next check.")
     params = { "id" => @task.id, "budget_cap" => 15 }
     assert_empty events_written {
       assert_refused("invalid_state", owner_command("change_task_cap", params.merge("binding" => binding("raise_cap", shown: { "budget_cap" => 15 }))))
     }
-    assert_completed(owner_command("change_task_cap", params.merge("binding" => binding("raise_cap", shown: { "budget_cap" => 12 }))))
+    assert_completed(owner_command("change_task_cap", params.merge("binding" => binding("raise_cap", shown: { "budget_cap" => 24 }))))
     assert_equal 15, @task.reload.budget_cap
+  end
+
+  test "a previously displayed cap recommendation cannot clear the limit or reuse a value overtaken by spend" do
+    @task.update!(budget_cap: 10, spent: 20)
+    [ nil, 15 ].each do |amount|
+      shown = { "budget_cap" => amount }
+      @item.update!(recommended_choice: "raise_cap", suggested_value: shown, recommendation_reason: "Allow more work.")
+      assert_empty events_written {
+        assert_refused("invalid_state", owner_command("change_task_cap",
+          shown.merge("id" => @task.id, "binding" => binding("raise_cap", shown: shown))))
+      }
+      assert_equal 10, @task.reload.budget_cap
+    end
+    # The owner may still enter a new limit in the current, unfilled editor.
+    assert_completed(owner_command("change_task_cap", { "id" => @task.id, "budget_cap" => 25, "binding" => binding("raise_cap") }))
+    assert_equal 25, @task.reload.budget_cap
   end
 
   test "a historical open item offers Other last and navigation validates the exact screen and revision" do

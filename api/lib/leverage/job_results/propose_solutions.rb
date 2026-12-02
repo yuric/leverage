@@ -11,12 +11,16 @@ module Leverage
       def acceptable?(ctx, job, answer)
         item = SolutionJobs.current_item(job)
         selected = answer.fetch("recommended_choice")
-        return false unless item && selected != "other" && InboxSolutions.options(item).any? { |option| option.fetch(:choice) == selected }
+        return false unless item && selected != "other"
+
+        solutions = InboxSolutions.new(job.workspace_id, [ item ])
+        return false unless solutions.options(item).any? { |option| option.fetch(:choice) == selected }
 
         choice = InboxSolutions.definition(item.kind).fetch("choices")
           .find { |entry| entry.fetch("choice") == selected }
         values = answer.fetch("suggested_value", {})
         return false unless (values.keys - choice.fetch("values")).empty?
+        return false unless solutions.valid_suggested_limit?(item, selected, values)
 
         if values.key?("criterion_ids")
           ids = values.fetch("criterion_ids")

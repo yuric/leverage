@@ -227,7 +227,12 @@ As GitHub showed on 2026-12-02:
   [#107](https://github.com/yuric/leverage/pull/107). Claude
   [approved the contract](https://github.com/yuric/leverage/pull/107#issuecomment-7331231486).
   Claude [approved the floor and menu](https://github.com/yuric/leverage/pull/107#issuecomment-7333227427).
-  Codex is implementing checkpoint 3, Solutions.
+  Claude [reviewed Solutions](https://github.com/yuric/leverage/pull/107#issuecomment-7337610884)
+  and requested a correction to suggested spending limits. The C3 revision
+  checks the current limit and spend. Remaining review notes cover bindings on
+  every Needs you pick, recommendations retained after an item changes,
+  attribution and the length of the reason, and the waiting state for an
+  unread access response.
 - **Hosted apps** are in this build by the owner's decision of 1 December
   2026. Their [PRD](hosted-apps/PRD.md), with proposed answers to its
   fifteen open questions, and
