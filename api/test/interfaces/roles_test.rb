@@ -31,8 +31,10 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
 
   # The calls about a task the builder holds, and about a review the
   # reviewer holds: what each sends besides the path's id.
-  TASK_CALLS = %w[acknowledge_task_briefing heartbeat_task start_criterion pass_criterion submit_task release_task
-                  ask_question request_access report_cost].freeze
+  BUILDER_CALLS = %w[acknowledge_task_briefing heartbeat_task start_criterion pass_criterion submit_task release_task
+                     ask_question request_access].freeze
+  # Report cost also accepts the reviewer or the agent holding a job on this task.
+  TASK_CALLS = (BUILDER_CALLS + %w[report_cost]).freeze
   ACTION_CALLS = { "start_action" => "approved", "report_action_done" => "started" }.freeze
   REVIEW_CALLS = %w[heartbeat_review release_review acknowledge_review_briefing give_verdict].freeze
   CLAIMS = { "builder" => "claim_next_task", "reviewer" => "claim_next_review" }.freeze
@@ -40,7 +42,7 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
   # job the seat holds.
   JOB_CALLS = %w[claim_next_job submit_job_result].freeze
   JOB_ROLES = %w[orchestrator planner].freeze
-  ROLE_INDEPENDENT = %w[get_join get_next get_command create_task report_model declare_capabilities].freeze
+  ROLE_INDEPENDENT = %w[get_join get_next get_command create_task report_model declare_capabilities report_cost].freeze
   READS = { "get_task_briefing" => :task, "get_review_briefing" => :review }.freeze
 
   # Ranked no lower than forbidden in L548's order.
@@ -57,11 +59,11 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
     SERVED_AGENT.each do |operation_id|
       assert(ROLES.keys.any? { |role| ROLES.fetch(role).include?(operation_id) }, operation_id)
     end
-    covered = TASK_CALLS + ACTION_CALLS.keys + REVIEW_CALLS + CLAIMS.values + READS.keys + JOB_CALLS + ROLE_INDEPENDENT +
+    covered = BUILDER_CALLS + ACTION_CALLS.keys + REVIEW_CALLS + CLAIMS.values + READS.keys + JOB_CALLS + ROLE_INDEPENDENT +
       %w[get_question get_access_response add_comment]
     assert_equal SERVED_AGENT.sort, covered.sort
     ROLES.each { |role, operations| assert_empty ROLE_INDEPENDENT - operations, role }
-    builder_only = TASK_CALLS + ACTION_CALLS.keys + %w[get_question get_access_response]
+    builder_only = BUILDER_CALLS + ACTION_CALLS.keys + %w[get_question get_access_response]
     %w[builder general].each { |role| assert_empty builder_only - ROLES.fetch(role), role }
     (ROLES.keys - %w[builder general]).each do |role|
       assert_empty builder_only & ROLES.fetch(role), role
