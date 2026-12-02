@@ -41,6 +41,19 @@ class JoinTest < ActionDispatch::IntegrationTest
         kinds = text.scan(/^- `([a-z_]+)`: /).flatten.select { |kind| known_kinds.include?(kind) }
         assert_equal NEXT_KINDS.fetch(role), kinds
 
+        assert_includes text, "complete capability list"
+        if %w[general orchestrator].include?(role)
+          assert_includes text, "recommended_solution"
+          assert_includes text, "recommended_choice"
+          assert_includes text, "propose_solutions"
+        end
+        if %w[general builder].include?(role)
+          assert_includes text, "two or three"
+          assert_includes text, "200 characters"
+          assert_includes text, "settles"
+          assert_includes text, "answer_kind"
+          assert_includes text, connection == "http" ? "GET /v1/tasks/{id}/access/{rid}" : "get_access_response"
+        end
         assert_includes text, "Never stop this loop on your own."
         assert_includes text, "If any call answers 401, your token has ended: the owner removed this agent. Stop at once, do not retry, and tell your user."
         assert_includes text, "A paused or disabled seat gets `none`. Keep polling."

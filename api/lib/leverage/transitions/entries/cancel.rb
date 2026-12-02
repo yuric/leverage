@@ -57,7 +57,7 @@ module Leverage
             Jobs.withdraw(ctx, job) if job
           end
           Job.where(workspace_id: @task.workspace_id, task_id: @task.id, state: RuleRecords::LIVE_JOBS)
-            .order(:queued_at, :id).each { |job| Jobs.withdraw(ctx, job) }
+            .where.not(kind: SolutionJobs::KIND).order(:queued_at, :id).each { |job| Jobs.withdraw(ctx, job) }
         end
       end
     end

@@ -1,0 +1,171 @@
+require "test_helper"
+require_relative "entries/jobs_support"
+
+class SolutionJobsTest < ActiveSupport::TestCase
+  include JobsSupport
+  include OpenapiAssertions
+
+  setup do
+    use_scenario
+    @project = scenario.project
+    @task = scenario.task(state: "working", builder: own_seat, project: @project)
+    @task.update!(budget_cap: 3)
+    @seat = own_seat(role: "general")
+  end
+
+  def declare(*capabilities, seat: @seat)
+    assert_completed(seat_command(seat, "declare_capabilities", { "capabilities" => capabilities }))
+  end
+
+  StateTableCases.define(self, %w[declare_capabilities]) do |kase|
+    written = events_written { declare("mention", "propose_solutions") }
+    assert_equal kase.events, types(written)
+    assert_equal [ @seat.id, @seat.id, %w[mention propose_solutions] ],
+      [ written.sole.subject_id, written.sole.actor_id, written.sole.payload.fetch("capabilities") ]
+    repeated = new_key
+    2.times { assert_completed(seat_command(@seat, "declare_capabilities", { "capabilities" => [] }, key: repeated)) }
+    assert_empty SeatCapability.where(seat_id: @seat.id)
+    assert_equal 1, Event.where(command_id: repeated, subject_id: @seat.id).count
+  end
+
+  def open_budget
+    hold = scenario.hold(@task, reason: "budget")
+    @item = InboxItem.find_by!(hold_id: hold.id)
+    @job = Job.find_by!(kind: "propose_solutions", target_id: @item.id)
+  end
+
+  test "opening before any declaration queues once and only a capable eligible seat sees it" do
+    open_budget
+    opened = Event.find_by!(type: "inbox.opened", subject_id: @item.id)
+    queued = Event.find_by!(type: "job.queued", subject_id: @job.id)
+    assert_equal [ opened.id, "app", nil, opened.command_id ], queued.values_at(:cause_id, :actor_kind, :actor_id, :command_id)
+    assert_nil Leverage::Jobs.next_for(@seat)
+    declare("mention", "propose_solutions")
+    assert_equal @job, Leverage::Jobs.next_for(@seat)
+    declare("mention")
+    assert_equal [ "mention" ], SeatCapability.where(seat_id: @seat.id).pluck(:capability)
+    assert_nil Leverage::Jobs.next_for(@seat)
+    builder = own_seat
+    declare("propose_solutions", seat: builder)
+    assert_nil Leverage::Jobs.next_for(builder)
+    local = scenario.seat(role: "orchestrator", credential: scenario.credential)
+    scenario.run(local)
+    declare("propose_solutions", seat: local)
+    assert_nil Leverage::Jobs.next_for(local)
+    assert_empty Leverage::Replay.diff(scenario.workspace_id)
+  end
+
+  test "a newer question and rule check precede an older recommendation" do
+    open_budget
+    declare("propose_solutions")
+    question = scenario.question(@task)
+    queued = scenario.job(kind: "question", task: @task, target: question)
+    assert_equal queued, Leverage::Jobs.next_for(@seat)
+    check = job_of(scenario.rule_check(@task, rule: model_rule))
+    Leverage::Jobs.withdraw(scenario.context, queued)
+    assert_equal check, Leverage::Jobs.next_for(@seat)
+  end
+
+  test "a recommendation revises only the displayed item and charges just its project" do
+    open_budget
+    declare("propose_solutions")
+    claim = claim_job(@seat)
+    assert_completed(claim)
+    input = claim.result.fetch("input")
+    assert_matches_component("ProposeSolutionsJobInput", input)
+    assert_equal @task.id, input.fetch("task_id")
+    assert_equal %w[raise_cap cancel], input.dig("material", "choices").pluck("choice")
+    assert_nil input.dig("material", "role_file")
+    result = { "recommended_choice" => "raise_cap", "reason" => "The test needs more time.", "suggested_value" => { "budget_cap" => 12 } }
+    written = events_written { assert_completed(submit_result(@seat, @job, result, spend: 2)) }
+    assert_equal %w[job.finished cost.reported inbox.revised], types(written)
+    assert_equal [ 2, "raise_cap", result["reason"], result["suggested_value"] ],
+      @item.reload.values_at(:revision, :recommended_choice, :recommendation_reason, :suggested_value)
+    assert_equal [ 3, 0, 2 ], [ @task.reload.budget_cap, @task.spent, @project.reload.spent ]
+    refute_includes written.map(&:payload).to_json, result["reason"]
+  end
+
+  test "a check recommendation supplies its own reason and contract without another task's content" do
+    rule = model_rule
+    reason = "The test environment stopped before it could build."
+    check = scenario.rule_check(@task, rule: rule, result: "error", reason: reason)
+    foreign = scenario.task(state: "working")
+    decoy = "A different task could not find its fixtures."
+    scenario.rule_check(foreign, rule: rule, result: "error", reason: decoy)
+    scenario.hold(@task, reason: "check_error", facts: { rule_id: rule.id, rule_check_id: check.id })
+
+    declare("propose_solutions")
+    claim = claim_job(@seat)
+    assert_completed(claim)
+    material = claim.result.dig("input", "material")
+    assert_equal reason, material.fetch("detail")
+    assert_equal @task.title, material.dig("contract", "title")
+    refute_includes material.to_json, decoy
+  end
+
+  test "unoffered choices and values for another choice cannot change the item" do
+    open_budget
+    declare("propose_solutions")
+    assert_completed(claim_job(@seat))
+    [ { "recommended_choice" => "approve" }, { "recommended_choice" => "cancel", "suggested_value" => { "budget_cap" => 12 } },
+      { "recommended_choice" => "other" } ].each do |bad|
+      assert_refused("invalid_state", submit_result(@seat, @job, bad.merge("reason" => "A sample reason.")))
+    end
+    assert_nil @item.reload.recommended_choice
+    assert_equal 1, @item.revision
+  end
+
+  test "cancel first resolves the item then withdraws its job as the app" do
+    open_budget
+    written = events_written { assert_completed(owner_command("cancel", { "id" => @task.id })) }
+    assert_equal %w[task.cancelled hold.closed inbox.resolved job.withdrawn], types(written)
+    resolution, withdrawal = written.last(2)
+    assert_equal [ @job.id, "app", nil, resolution.id, resolution.command_id ],
+      withdrawal.values_at(:subject_id, :actor_kind, :actor_id, :cause_id, :command_id)
+  end
+
+  %w[queued claimed].each do |state|
+    test "an owner changing the cap withdraws a #{state} job and a late result changes nothing" do
+      open_budget
+      declare("propose_solutions")
+      assert_completed(claim_job(@seat)) if state == "claimed"
+      written = events_written { assert_completed(owner_command("change_task_cap", { "id" => @task.id, "budget_cap" => 20 })) }
+      assert_equal %w[inbox.resolved job.withdrawn], types(written).last(2)
+      assert_equal written[-2].id, written.last.cause_id
+      assert_equal "withdrawn", @job.reload.state
+      if state == "claimed"
+        assert_refused("invalid_state", submit_result(@seat, @job, { "recommended_choice" => "cancel", "reason" => "A reason." }))
+      end
+    end
+
+    test "a #{state} recommendation times out once on the check timer" do
+      open_budget
+      declare("propose_solutions")
+      assert_completed(claim_job(@seat)) if state == "claimed"
+      clock = state == "claimed" ? :claimed_at : :queued_at
+      @job.reload.update_column(clock, scenario.database_now - 1.day)
+      timer = Leverage::Timers.job_timer_for(@job)
+      assert_includes Leverage::Timers.due_jobs(scenario.workspace_id, scenario.database_now, timer, limit: 5), @job
+      assert_completed(Leverage::Sweep.timer(scenario.workspace_id, timer, "job_id" => @job.id))
+      assert_equal "timed_out", @job.reload.state
+      assert_equal 1, Job.where(kind: @job.kind, target_id: @item.id).count
+      assert_equal [ "open", 1, nil ], @item.reload.values_at(:state, :revision, :recommended_choice)
+    end
+  end
+
+  [ true, false ].each do |blocking|
+    test "a passed on question (blocking #{blocking}) recommends just its supplied indexed answer" do
+      question = scenario.question(@task, blocking: blocking)
+      question.update!(solutions: [ { text: "Use amber." }, { text: "Use blue." } ])
+      job = scenario.job(kind: "question", task: @task, target: question, state: "claimed", seat: @seat)
+      input = Leverage::JobInputs.for(job, seat: @seat)
+      assert_equal question.solutions, input.dig("material", "question", "solutions")
+      answer = { "outcome" => "passed_on", "answer" => nil, "basis" => nil, "recommended_solution" => { "index" => 2, "reason" => "Blue fits." } }
+      assert_completed(submit_result(@seat, job, answer))
+      item = InboxItem.find_by!(kind: "question_passed_on", about_id: @task.id)
+      assert_equal [ 1, "answer", { "answer" => "Use blue." }, "Blue fits." ],
+        item.values_at(:revision, :recommended_choice, :suggested_value, :recommendation_reason)
+      refute Job.exists?(kind: "propose_solutions", target_id: item.id)
+    end
+  end
+end

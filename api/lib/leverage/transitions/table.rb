@@ -27,7 +27,7 @@ module Leverage
       OWNER_CONTROLS = %w[promote edit_contract hold resume pause_seat resume_seat change_seat].freeze
       RULES = %w[add_rule save_rule enable_rule disable_rule revert_rule remove_rule install_shipped_rules].freeze
       CHECKS = %w[rerun_check override_check].freeze
-      JOBS = %w[draft_contract claim_job submit_job_result report_job_limit report_job_signed_out].freeze
+      JOBS = %w[declare_capabilities draft_contract claim_job submit_job_result report_job_limit report_job_signed_out].freeze
       FINISHING = %w[
         request_action grant_action_lease approve_action stop_action start_action report_action_done waive_action
         mark_action_done offer_task_again return_for_rework overturn_approval
@@ -37,7 +37,7 @@ module Leverage
         report_cost create_project edit_brief pause_project resume_project change_budget change_task_priority
         change_task_project change_task_cap install_imaginarium_project
       ].freeze
-      WORKSPACE = %w[delete_content change_workspace_settings].freeze
+      WORKSPACE = %w[add_inbox_note delete_content change_workspace_settings].freeze
       CREDENTIALS = %w[
         rename_credential set_spend_ceiling remove_credential reorder_credentials refresh_usage report_reading
       ].freeze

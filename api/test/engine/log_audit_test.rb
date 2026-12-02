@@ -421,8 +421,19 @@ class LogAuditTest < ActiveSupport::TestCase
     signed_out = Event.find_by!(workspace_id: scenario.workspace_id, type: "credential.signed_out")
     written = Event.where(workspace_id: scenario.workspace_id, command_id: signed_out.command_id)
     assert_equal [ reporting.id, held.id ].sort, written.distinct.pluck(:task_id).sort
-    assert written.exists?(task_id: held.id, type: "inbox.opened")
+    opened = written.find_by!(task_id: held.id, type: "inbox.opened")
+    queued = written.find_by!(task_id: held.id, type: "job.queued")
+    assert_equal opened.id, queued.cause_id
     assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: after)
+
+    originals = written.order(:seq).to_a
+    states = { held.id => "working", reporting.id => "working" }
+    { cause_id: signed_out.id, subject_id: SecureRandom.uuid, actor_id: helper.id, task_id: SecureRandom.uuid }.each do |field, value|
+      changed = queued.dup
+      changed.public_send("#{field}=", value)
+      forged = originals.map { |event| event.id == queued.id ? changed : event }
+      assert_match(/touches .* tasks/, Leverage::LogAudit.match("report_signed_out", forged, states).join, field)
+    end
   end
 
   # One command may apply both timers of one task (Timers.apply_task_timers):
@@ -475,7 +486,7 @@ class LogAuditTest < ActiveSupport::TestCase
     T.apply(T::Request.new(command: "heartbeat", workspace_id: scenario.workspace_id, caller_kind: "seat",
       caller_id: builder.id, key: "audit-timers", request_hash: "a" * 64, params: { "id" => task.id }))
     events = Event.where(workspace_id: scenario.workspace_id, command_id: nil).where("seq > ?", after).order(:seq).to_a
-    assert_equal %w[job.timed_out job.requeued check.queued hold.closed credential.switched inbox.resolved], events.map(&:type)
+    assert_equal %w[job.timed_out job.requeued check.queued hold.closed credential.switched inbox.resolved job.withdrawn], events.map(&:type)
     assert_equal 1, events.map { |event| [ event.at, event.effective_at ] }.uniq.size
     switch = events.fetch(4)
     assert_equal events.fetch(3).id, switch.cause_id

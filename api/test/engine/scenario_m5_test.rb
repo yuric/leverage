@@ -119,8 +119,11 @@ class ScenarioM5Test < ActiveSupport::TestCase
       kind, role = definition.values_at("kind", "claimer_role")
       target = targets.fetch(kind)
       target_task = kind == "approval" ? final_task : task
-      input = kind == "propose_solutions" ? solutions_input(task, target) : {}
-      queued = @scenario.job(kind: kind, task: target_task, target: target, input: input)
+      queued = if kind == "propose_solutions"
+        Job.find_by!(kind: kind, target_id: target.id)
+      else
+        @scenario.job(kind: kind, task: target_task, target: target)
+      end
       seat = @scenario.seat(role: role)
       if (capability = definition["capability"])
         SeatCapability.create!(workspace_id: task.workspace_id, seat_id: seat.id, capability: capability)
@@ -132,9 +135,11 @@ class ScenarioM5Test < ActiveSupport::TestCase
         target_task.update!(budget_cap: 2)
         another_hold = @scenario.hold(target_task, reason: "budget")
         target = InboxItem.find_by!(hold_id: another_hold.id)
-        input = solutions_input(target_task, target)
+        claimed = Job.find_by!(kind: kind, target_id: target.id)
+        Leverage::Jobs.claim(@scenario.context, claimed, seat)
+      else
+        claimed = @scenario.job(kind: kind, task: target_task, target: target, state: "claimed", seat: seat)
       end
-      claimed = @scenario.job(kind: kind, task: target_task, target: target, state: "claimed", seat: seat, input: input)
 
       assert_equal [ "queued", role, nil ], [ queued.state, queued.seat_role, queued.claimed_by_seat_id ], kind
       assert_equal [ "claimed", role, seat.id ], [ claimed.state, claimed.seat_role, claimed.claimed_by_seat_id ], kind
@@ -148,14 +153,6 @@ class ScenarioM5Test < ActiveSupport::TestCase
         assert_equal [ 1, 1 ], [ queued.item_revision, claimed.item_revision ]
         assert_matches_component("ProposeSolutionsJobInput", claimed.input)
       end
-    end
-  end
-
-  private
-
-  def solutions_input(task, item)
-    @scenario.solutions_input(task, item).tap do |input|
-      assert_equal item.choices, input.dig(:material, :choices).pluck(:choice)
     end
   end
 end

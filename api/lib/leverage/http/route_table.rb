@@ -70,6 +70,8 @@ module Leverage
         "report_limit" => "v1/helper/credentials#limit_reached",
         "report_signed_out" => "v1/helper/credentials#signed_out",
         "sign_in_again" => "v1/owner/credentials#sign_in",
+        "add_inbox_note" => "v1/owner/inbox#add_note",
+        "get_inbox_navigation" => "v1/owner/inbox#navigation",
         "list_inbox" => "v1/owner/inbox#index",
         "promote_task" => "v1/owner/tasks#promote",
         "edit_contract" => "v1/owner/tasks#contract",
@@ -134,6 +136,7 @@ module Leverage
         "verify_all_credentials" => "v1/owner/credentials#verify_all",
         "report_reading" => "v1/helper/credentials#readings",
         # General role and landing prompt.
+        "declare_capabilities" => "v1/agent/seats#declare_capabilities",
         "report_model" => "v1/agent/seats#report_model",
         "get_join" => "v1/agent/join#show",
         "issue_landing_prompt" => "v1/owner/seats#issue_landing_prompt"

@@ -399,7 +399,21 @@ module Leverage
         event.type == "mention.created" && event.payload["source_comment_id"] == comment.subject_id &&
           Directing.same_post?(comment, event) && (reply || comment.actor_kind == "owner")
       end
-      return effects.size <= 2 && effects.all? { |event| comment_check?(comment, event) } unless reply
+      unless reply
+        revision, *rest = effects
+        if revision&.type == "inbox.revised"
+          return false unless comment_revision?(comment, revision)
+          return true if rest.empty?
+          return false unless rest.one?
+
+          withdrawal = rest.first
+          return withdrawal.type == "job.withdrawn" && withdrawal.actor_kind == "app" && withdrawal.actor_id.nil? &&
+            withdrawal.task_id == comment.task_id && withdrawal.cause_id == revision.id && withdrawal.seq > revision.seq &&
+            Job.exists?(workspace_id: comment.workspace_id, id: withdrawal.subject_id, task_id: comment.task_id, kind: SolutionJobs::KIND,
+              target_id: revision.subject_id, item_revision: revision.payload.fetch("revision") - 1)
+        end
+        return effects.size <= 2 && effects.all? { |event| comment_check?(comment, event) }
+      end
 
       effects.all? do |event|
         next true if event == reply
@@ -411,6 +425,14 @@ module Leverage
           false
         end
       end
+    end
+
+    def comment_revision?(comment, revision)
+      return false unless comment.actor_kind == "owner" && revision.actor_kind == "app" && revision.actor_id.nil? &&
+        revision.task_id == comment.task_id && revision.cause_id == comment.id && revision.subject_id == revision.payload["inbox_item_id"]
+
+      item = InboxItem.find_by(workspace_id: comment.workspace_id, id: revision.subject_id, about_kind: "task", about_id: comment.task_id)
+      item && InboxSolutions.definition(item.kind).fetch("revision_bumped_by").include?("add_comment")
     end
 
     def comment_check?(comment, check)
@@ -900,6 +922,18 @@ module Leverage
     end
 
     def cross_task_side_event?(event, events, states)
+      if event.type == "job.queued" && event.subject_kind == "job" && event.payload["kind"] == SolutionJobs::KIND
+        opener = events.find { |other| other.id == event.cause_id }
+        return false unless opener&.type == "inbox.opened" && opener.subject_kind == "inbox_item" &&
+          event.actor_kind == "app" && event.actor_id.nil? && opener.seq < event.seq &&
+          opener.values_at(:task_id, :workspace_id, :project_id, :round, :command_id, :at, :effective_at) ==
+            event.values_at(:task_id, :workspace_id, :project_id, :round, :command_id, :at, :effective_at)
+
+        return Job.exists?(workspace_id: event.workspace_id, task_id: event.task_id, id: event.subject_id,
+          kind: SolutionJobs::KIND, target_kind: "inbox_item", target_id: opener.subject_id, item_revision: 1) &&
+          InboxItem.exists?(workspace_id: event.workspace_id, about_kind: "task", about_id: event.task_id,
+            id: opener.subject_id, kind: opener.payload["kind"])
+      end
       return Directing.automatic_resolution?(event, events, states) if Directing.automatic_resolution_event?(event)
       return project_pause_hold?(event, events) if event.type == "hold.opened"
 

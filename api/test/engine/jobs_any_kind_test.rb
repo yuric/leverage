@@ -12,6 +12,7 @@ class JobsAnyKindTest < ActiveSupport::TestCase
     definitions = Leverage::Contract.jobs.fetch("jobs")
     definitions.group_by { |job| job.fetch("claimer_role") }.each do |role, kinds|
       seat = @scenario.seat(role: role)
+      base = @scenario.database_now
       jobs = kinds.map.with_index do |definition, index|
         kind = definition.fetch("kind")
         task, target, input = @task, @task, {}
@@ -20,9 +21,10 @@ class JobsAnyKindTest < ActiveSupport::TestCase
           SeatCapability.create!(workspace_id: @task.workspace_id, seat_id: seat.id, capability: capability)
           @scenario.append("seat.capabilities_declared", subject: seat, actor_kind: "seat", actor_id: seat.id,
             payload: { capabilities: [ capability ] })
-          task, target, input = solution_job_fixture
+          _task, target, _input = solution_job_fixture(at: base + index.seconds)
+          next Job.find_by!(kind: kind, target_id: target.id)
         end
-        Leverage::Jobs.queue(@scenario.context(at: @scenario.context.at + index.seconds),
+        Leverage::Jobs.queue(@scenario.context(at: base + index.seconds),
           kind: kind, task: task, target: target, seat_role: role, input: input)
       end
       # Use the last queue time, so all jobs are in the running for the offer.
@@ -130,13 +132,14 @@ class JobsAnyKindTest < ActiveSupport::TestCase
 
   private
 
-  def solution_job_fixture
+  def solution_job_fixture(at: nil)
     task = @scenario.task(state: "working")
     task.update!(budget_cap: 2)
-    hold = @scenario.hold(task, reason: "budget")
+    hold = Leverage::Holds.open(@scenario.context(at: at), task: task, reason: "budget")
     item = InboxItem.find_by!(workspace_id: task.workspace_id, hold_id: hold.id, state: "open")
     input = @scenario.solutions_input(task, item)
-    assert_equal item.choices, input.dig(:material, :choices).pluck(:choice)
+    assert_equal %w[raise_cap cancel other], item.choices
+    assert_equal %w[raise_cap cancel], input.dig(:material, :choices).pluck(:choice)
     assert_matches_component("ProposeSolutionsJobInput", input)
     [ task, item, input ]
   end

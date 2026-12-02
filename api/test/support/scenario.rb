@@ -632,7 +632,7 @@ class Scenario
       definition = Leverage::Holds.needs_you_item("owner_question")
       inbox = InboxItem.create!(workspace_id: workspace_id, kind: definition.fetch("item"), about_kind: "task",
         about_id: task.id, facts: facts, opened_at: ctx.at,
-        choices: Leverage::InboxItems.executable_choices(definition).pluck("choice"))
+        choices: definition.fetch("choices").pluck("choice"))
       ctx.emit("inbox.opened", task: task, subject: inbox, actor_kind: "app", actor_id: nil, payload: { kind: inbox.kind })
     end
   end

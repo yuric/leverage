@@ -102,7 +102,11 @@ module Leverage
 
       queued = claimable(seat, at)
       proposed = additional.select { |item| claimable_proposal?(item, seat, at) }.min_by(&:queued_at)
-      proposed && (queued.nil? || proposed.queued_at < queued.queued_at) ? proposed : queued
+      return proposed unless queued
+      return queued unless proposed
+      return proposed if queued.kind == SolutionJobs::KIND && SolutionJobs::AHEAD.include?(proposed.kind)
+
+      proposed.queued_at < queued.queued_at ? proposed : queued
     end
 
     # Recovery checks eligibility for this attempt independently of queue order.
@@ -120,13 +124,16 @@ module Leverage
         job.state == "claimed" && role_matches?(job, seat) && !due?(job, :run, at)
 
       task = task_of(job)
+      return false if job.kind == SolutionJobs::KIND && !SolutionJobs.current_item(job)
+
       !task&.content_deleted_at && (job.kind != "question" || (task && !%w[done cancelled].include?(task.state)))
     end
 
     # A seat can change role while it holds a job. The old job still occupies
     # the seat until it ends, but only the job's role can receive or finish it.
     def role_matches?(job, seat)
-      Roles.acts_as?(seat.role, job.seat_role) && kinds_for(seat.role).include?(job.kind)
+      Roles.acts_as?(seat.role, job.seat_role) && kinds_for(seat.role).include?(job.kind) &&
+        (job.kind != SolutionJobs::KIND || SolutionJobs.permitted?(seat))
     end
 
     # The job the seat holds now: claimed by it and its run time not over,
@@ -140,11 +147,8 @@ module Leverage
       scope = Job.where(workspace_id: workspace_id, claimed_by_seat_id: seat_ids, state: "claimed")
         .where.not(kind: "question", task_id: ended_tasks(workspace_id))
         .joins("JOIN workspaces ON workspaces.id = jobs.workspace_id",
-          "LEFT JOIN rule_check_attempts ON rule_check_attempts.job_id = jobs.id",
-          "LEFT JOIN rule_checks ON rule_checks.id = rule_check_attempts.rule_check_id",
-          "LEFT JOIN rule_versions ON rule_versions.id = rule_checks.rule_version_id")
-      deadline = "CASE WHEN rule_check_attempts.id IS NULL THEN #{Timers::WORKSPACE_JOB_DUE_SQL.fetch(:run)} " \
-        "ELSE #{Timers::CHECK_DUE_SQL.fetch(:run)} END"
+          Timers::CHECK_JOINS)
+      deadline = Timers::MIXED_JOB_DUE_SQL.fetch(:run)
       scope.where("(#{deadline}) IS NULL OR (#{deadline}) > ?", at).order(:claimed_at, :id)
     end
 
@@ -245,11 +249,15 @@ module Leverage
     def claimable(seat, at)
       queued = Job.where(workspace_id: seat.workspace_id, state: "queued", kind: kinds_for(seat.role),
         seat_role: definitions_for(seat.role).map { |job| job.fetch("claimer_role") }.uniq)
-      queued.where.not(task_id: built_by(seat)).where.not(task_id: unavailable_tasks(seat.workspace_id))
+      queued = queued.where.not(kind: SolutionJobs::KIND) unless SolutionJobs.permitted?(seat)
+      candidates = queued.where.not(task_id: built_by(seat)).where.not(task_id: unavailable_tasks(seat.workspace_id))
         .or(queued.where(task_id: nil)).where.not(kind: "question", task_id: ended_tasks(seat.workspace_id))
-        .order(:queued_at, Arel.sql(ACTION_QUEUE_ORDER), Arel.sql(QUEUE_EVENT_ORDER), :id).find do |job|
-          !due?(job, :queue, at) && !own_draft_check?(job, seat)
-        end
+        .order(:queued_at, Arel.sql(ACTION_QUEUE_ORDER), Arel.sql(QUEUE_EVENT_ORDER), :id)
+      eligible = ->(job) { !due?(job, :queue, at) && !own_draft_check?(job, seat) }
+      first = candidates.find(&eligible)
+      return first unless first&.kind == SolutionJobs::KIND
+
+      candidates.where(kind: SolutionJobs::AHEAD).find(&eligible) || first
     end
 
     def ended_tasks(workspace_id)

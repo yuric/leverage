@@ -6,7 +6,8 @@ module Leverage
       "rule_check" => RuleCheck,
       "contract_draft" => ContractDraft,
       "approval" => Approval,
-      "question" => Question
+      "question" => Question,
+      "propose_solutions" => ProposeSolutions
     }.freeze
 
     module_function
@@ -16,7 +17,7 @@ module Leverage
     def store(input, role, kind:)
       return input unless BY_KIND.key?(kind)
 
-      input = input.to_h
+      input = input.to_h.deep_stringify_keys
       material = input.fetch("material", {})
       role_file = material.fetch("role_file") { RoleFiles.text(role) }
       input.merge("material" => material.merge("role_file" => role_file, "job_rules" => []))
@@ -57,6 +58,11 @@ module Leverage
         result["inputs"] = TaskText.fold_previous_goal(fields)
       end
       result
+    end
+
+    def current_contract(task)
+      { "title" => task.title.to_s, "details" => task.details,
+        "criteria" => live_criteria(task).map { |criterion| { "text" => criterion.text.to_s, "kind" => criterion.kind, "state" => criterion.state } } }
     end
 
     # Rule checks and drafts use the same criteria in contract order.

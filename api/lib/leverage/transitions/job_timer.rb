@@ -70,6 +70,8 @@ module Leverage
       def due_kind = Timers::JOB_TIMERS.fetch(command).fetch(:due)
 
       def miss(ctx, job)
+        return Jobs.time_out(ctx, job, due_kind) if job.kind == SolutionJobs::KIND
+
         second = Timers.second_miss?(job)
         Timers.check_job?(job) ? check_miss(ctx, job, second) : draft_miss(ctx, job, second)
       end

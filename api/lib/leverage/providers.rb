@@ -117,6 +117,11 @@ module Leverage
         !harness.nil? && can_run_commands?(harness)
       end
 
+      def can_isolate_tools?(provider)
+        harness = harness_for(provider)
+        harness && table.harnesses.fetch(harness).fetch("can_disable_file_and_shell_tools")
+      end
+
       # Whether the provider has a tool to install: a command-line harness
       # accepts it.
       def installs_tool?(provider)
