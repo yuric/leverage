@@ -255,7 +255,7 @@
     {"operation_id": "ask_question", "method": "POST", "path": "/v1/tasks/{id}/questions", "caller": "holder", "commands": ["ask_question"], "tag": "agent"},
     {"operation_id": "get_question", "method": "GET", "path": "/v1/tasks/{id}/questions/{qid}", "caller": "holder", "commands": ["read"], "tag": "agent"},
     {"operation_id": "request_access", "method": "POST", "path": "/v1/tasks/{id}/access", "caller": "holder", "commands": ["request_access"], "tag": "agent"},
-    {"operation_id": "report_cost", "method": "POST", "path": "/v1/tasks/{id}/cost", "caller": "holder", "commands": ["report_cost"], "tag": "agent"},
+    {"operation_id": "report_cost", "method": "POST", "path": "/v1/tasks/{id}/cost", "caller": "cost_reporter", "commands": ["report_cost"], "tag": "agent"},
     {"operation_id": "submit_task", "method": "POST", "path": "/v1/tasks/{id}/submit", "caller": "builder", "commands": ["submit"], "tag": "agent"},
     {"operation_id": "start_action", "method": "POST", "path": "/v1/tasks/{id}/actions/{aid}/start", "caller": "builder", "commands": ["start_action"], "tag": "agent"},
     {"operation_id": "report_action_done", "method": "POST", "path": "/v1/tasks/{id}/actions/{aid}/done", "caller": "builder", "commands": ["report_action_done"], "tag": "agent"},
@@ -557,7 +557,7 @@
     "actor_kinds": ["owner", "seat", "app"],
     "caller_kinds": ["seat", "owner", "helper"],
     "operation_callers": [
-      "any", "builder", "holder", "reviewer", "worker", "job_claimer", "job_holder", "creator", "asking_seat", "owner",
+      "any", "builder", "holder", "reviewer", "worker", "job_claimer", "job_holder", "cost_reporter", "creator", "asking_seat", "owner",
       "helper", "public"
     ],
     "operation_tags": ["agent", "owner", "helper", "infrastructure"],

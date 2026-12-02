@@ -940,11 +940,11 @@
       "post": {
         "operationId": "report_cost",
         "summary": "Reports tokens and spend since the last report.",
-        "description": "Runs `cost.reported`.",
+        "description": "The task holder, reviewer or job holder reports usage. An explicit job_id must name that agent’s live claimed job on this task. Runs `cost.reported`.",
         "tags": [
           "agent"
         ],
-        "x-leverage-caller": "holder",
+        "x-leverage-caller": "cost_reporter",
         "x-leverage-command": [
           "report_cost"
         ],

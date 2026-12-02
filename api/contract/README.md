@@ -138,6 +138,7 @@ An operation's `caller`:
 | `holder` | The task's holder (the builder with the lease, or the provisional claimant). |
 | `job_claimer` | A seat whose role claims jobs: the orchestrator claims rule checks, questions, approvals and solution recommendations, the planner claims contract drafts, and a General seat can claim both roles’ work. A recommendation also requires its declared capability. |
 | `job_holder` | The seat that claimed the job, while the owner has not turned it off (UX-13b). |
+| `cost_reporter` | The task holder, its reviewer or the holder of a claimed job on it. An explicit job id requires its live claim on this task (FR-139). |
 | `creator` | An enabled seat whose permissions include Create tasks (UX-11, UX-13c). |
 | `owner` | The owner's signed-in session (`sign_in_owner` itself takes the sign-in identity instead). |
 | `helper` | The helper, with its own token. |

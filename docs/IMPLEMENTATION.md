@@ -1943,6 +1943,12 @@ skeleton's pull request description, as rule AR-004 asks.
       timeout, actual spend reported late is omitted, as for rule checks.
       [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7333686267).
 
+    - Q17. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      All five roles see Report cost over MCP and in their join instructions.
+      The task holder, reviewer or job holder can report usage under the
+      existing server checks. An explicit job id still requires the live
+      claim on that task by that agent.
+
 ## Waiting for the owner
 
 Merged pull requests keep both AI-assistance boxes unticked until the owner

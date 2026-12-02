@@ -6,6 +6,25 @@ import Testing
 struct ToolCallerTests {
     private let catalog = ToolCatalog(role: .builder)
 
+    @Test func orchestratorReportsUnusableRecommendationOutputOnItsClaimedJob() async throws {
+        let cost = try #require(ToolCatalog(role: .orchestrator).tool(named: "report_cost"))
+        let job = UUID().contractString
+        let key = IdempotencyKey()
+        let body: [String: JSONValue] = ["tokens": .number(40), "spend": .number(0.01), "job_id": .string(job)]
+        var arguments = body
+        arguments["id"] = .string(taskID)
+        arguments["idempotency_key"] = .string(key.value)
+        let fake = RecordingTransport([ToolResponse(status: 404, body: .null), completed(), completed()])
+        let caller = ToolCaller(transport: fake.send)
+        for _ in 0..<2 {
+            let reply = await caller.call(cost, arguments: arguments)
+            #expect(!reply.isError && reply.key == key)
+        }
+        let request = ToolRequest(operation: .reportCost, path: ["id": taskID], body: body, key: key)
+        let recorded = await fake.requests
+        #expect(recorded == [ToolRequest(operation: .getCommand, path: ["key": key.value]), request, request])
+    }
+
     @Test func reviewerCommentsOnTheTaskAndKeepsTheReviewHeartbeat() async throws {
         let commentID = UUID().contractString
         let receipt = completed(.object(["comment_id": .string(commentID)]))

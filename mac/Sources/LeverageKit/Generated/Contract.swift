@@ -770,6 +770,7 @@ public enum OperationCaller: String, Codable, CaseIterable, Sendable {
     case worker
     case jobClaimer = "job_claimer"
     case jobHolder = "job_holder"
+    case costReporter = "cost_reporter"
     case creator
     case askingSeat = "asking_seat"
     case owner
@@ -1226,7 +1227,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .askQuestion: return (.post, "/v1/tasks/{id}/questions", .holder, .agent)
         case .getQuestion: return (.get, "/v1/tasks/{id}/questions/{qid}", .holder, .agent)
         case .requestAccess: return (.post, "/v1/tasks/{id}/access", .holder, .agent)
-        case .reportCost: return (.post, "/v1/tasks/{id}/cost", .holder, .agent)
+        case .reportCost: return (.post, "/v1/tasks/{id}/cost", .costReporter, .agent)
         case .submitTask: return (.post, "/v1/tasks/{id}/submit", .builder, .agent)
         case .startAction: return (.post, "/v1/tasks/{id}/actions/{aid}/start", .builder, .agent)
         case .reportActionDone: return (.post, "/v1/tasks/{id}/actions/{aid}/done", .builder, .agent)

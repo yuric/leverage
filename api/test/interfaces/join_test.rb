@@ -42,6 +42,7 @@ class JoinTest < ActionDispatch::IntegrationTest
         assert_equal NEXT_KINDS.fetch(role), kinds
 
         assert_includes text, "complete capability list"
+        assert_includes listed_operations(text, connection), "report_cost", "#{role} #{connection}"
         if %w[general orchestrator].include?(role)
           assert_includes text, "recommended_solution"
           assert_includes text, "recommended_choice"
