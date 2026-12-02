@@ -187,6 +187,28 @@ class HostedAppsContractTest < Minitest::Test
     refute validator("HelperRequestParams").valid?({ "snapshot_hash" => "abc" })
   end
 
+  # The orchestrator's decision of 2026-12-01 (decisions.md, Hosted apps):
+  # build_image and deploy_app name the task and the catalog entry, null
+  # for a task not from the gallery.
+  def test_build_and_deploy_requests_name_the_task_and_the_catalog_entry
+    params = { "task_id" => "00000000-0000-4000-8000-000000000001", "action_id" => "00000000-0000-4000-8000-000000000002",
+               "workspace_id" => "00000000-0000-4000-8000-000000000003", "image_digest" => DIGEST }
+    entry = { "id" => "pocket-to-do", "version" => 1, "short_name" => "pocket-to-do" }
+    assert validator("HelperRequestParams").valid?(params.merge("catalog_entry" => entry))
+    assert validator("HelperRequestParams").valid?(params.merge("catalog_entry" => nil))
+    refute validator("HelperRequestParams").valid?(params.merge("catalog_entry" => entry.merge("short_name" => "-bad")))
+    refute validator("HelperRequestParams").valid?(params.merge("catalog_entry" => entry.merge("version" => 0)))
+    refute validator("HelperRequestParams").valid?(params.merge("catalog_entry" => entry.except("short_name")))
+  end
+
+  # The orchestrator's decision of 2026-12-01: signed_at is the hosting
+  # service's clock, so the check allows 5 minutes of skew.
+  def test_the_receipt_check_allows_five_minutes_of_clock_skew
+    assert_includes schemas.fetch("DeployReceipt").fetch("description"), "no earlier than 5 minutes before that start"
+    guard = Leverage::Contract.state_machine.fetch("guard_families").find { |family| family["family"] == "receipt_check" }
+    assert_includes guard.fetch("guards").first.fetch("means"), "no earlier than 5 minutes before that start"
+  end
+
   # Before the first release version 1 widens in place (README, Versioning;
   # decisions.md, Hosted apps): no version 2 of these four.
   def test_version_one_carries_the_new_names_in_place

@@ -1149,7 +1149,8 @@ gives each choice.
   action machine's moves through `awaiting_build` and a retried start.
 - `openapi.json`: the thirteen calls, their request bodies, `DeployReceipt`
   with its grant, `StartDeployRequest`, and `action_id`, `snapshot_hash`,
-  `image_digest`, `workspace_id` and `shared` in `HelperRequestParams`;
+  `image_digest`, `workspace_id`, `shared` and `catalog_entry` in
+  `HelperRequestParams`, whose `task_id` also names a hosted request's task;
   `RuleScope.action_kinds` leaves `deploy` out.
 - `timers.json`: `hosted_request_timeout`. Golden trace 29 runs the whole
   flow, and every `action.approved` names its `image_digest`, null but for

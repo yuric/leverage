@@ -1762,13 +1762,24 @@ open. Each is open to the owner's override with the acceptance.
   folder is not out of the agents' reach (Risks), so the hash binds.
 - **The grant, the start and the canonical bytes (FR-177, FR-178,
   FR-180).** `[shape]` The helper's Start action carries the push grant's
-  ID, which the server records; the receipt names it and must be signed at
-  or after that start; the signature covers the RFC 8785 (JCS) bytes of
-  the other fields. Retry deploy leaves the action started, and the next
+  ID, which the server records; the receipt names it and must be signed no
+  earlier than 5 minutes before that start, since `signed_at` is the
+  hosting service's clock and the start's time the server's (decided by
+  the orchestrator on 2026-12-01 from the hosting API spec, to allow for
+  clock skew); the signature covers the RFC 8785 (JCS) bytes of the other
+  fields. Retry deploy leaves the action started, and the next
   Start action, `deploy_retried`, writes `action.started` again with the
   new grant; a second start without a retry is refused. Start action is
   blocked by every open hold, for the helper too, and the server queues
   `deploy_app` only while the task has no open hold.
+- **The task and the catalog entry in a request (FR-174, FR-177).**
+  `[shape]` Decided by the orchestrator on 2026-12-01 from the hosting API
+  spec: `HelperRequestParams` carries `task_id` and `catalog_entry` (its
+  `id`, `version` and `short_name`, or null for a task not from the
+  gallery) for `build_image` and `deploy_app`, since the push grant
+  request names the task and the hosting service names the app after the
+  entry (HA-26). Widened in place, as no release has queued these
+  requests yet.
 - **Share, Remove app and the teardown on waive (FR-180, FR-187).**
   `[reading]` Set app share and Remove app are owner commands with no
   event, carried out by the helper through `set_share` and `remove_app`
