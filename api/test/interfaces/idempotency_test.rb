@@ -227,6 +227,67 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "failed teardown retry binds the action and revision and queues a single scoped teardown over HTTP" do
+    task, action = deploy_task("started")
+    prepared = owner_call(ids: { "id" => action.id })
+    engine("waive_action", @scenario.owner, { "id" => action.id }, caller_kind: "owner")
+    teardown = HelperRequest.find_by!(workspace_id: @scenario.workspace_id, kind: "remove_app", state: "queued")
+    engine("report_request_result", @scenario.helper, { "id" => teardown.id, "result" => { "outcome" => "failed", "checks" => [] } }, caller_kind: "helper")
+    item = InboxItem.find_by!(workspace_id: @scenario.workspace_id, about_id: task.id, kind: "app_change_failed")
+    binding = { "item_id" => item.id, "revision" => item.revision, "choice" => "try_again", "shown_values" => {} }
+
+    call("remove_app", token: prepared.token, ids: prepared.ids, key: new_key, body: { "binding" => binding.merge("revision" => item.revision + 1) })
+    assert_response :conflict
+    assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+    call("remove_app", token: prepared.token, ids: { "id" => live_app.id }, key: new_key, body: { "binding" => binding })
+    assert_response :conflict
+    assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+    call("remove_app", token: Scenario.new.owner_token, ids: prepared.ids, key: new_key, body: { "binding" => binding })
+    assert_response :conflict
+    assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+
+    assert_writes_once("remove_app", prepared.with(body: { "binding" => binding }))
+    assert_equal "open", item.reload.state
+    retry_request = HelperRequest.find_by!(workspace_id: @scenario.workspace_id, kind: "remove_app", state: "queued")
+    assert_equal [ "deploy", action.grant_id, @scenario.workspace_id ], retry_request.params.values_at("scope", "grant_id", "workspace_id")
+    call("list_inbox", token: prepared.token)
+    assert_response :ok
+    assert_response_matches_contract
+    shown = response.parsed_body.fetch("items").find { |row| row.fetch("id") == item.id }
+    assert_equal %w[open_task other], shown.fetch("choices")
+    assert_equal %w[open_task other], shown.fetch("solutions").pluck("choice")
+    call("remove_app", token: prepared.token, ids: prepared.ids, key: new_key, body: { "binding" => binding })
+    assert_response :conflict
+    assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+    assert_equal 2, HelperRequest.where(workspace_id: @scenario.workspace_id, kind: "remove_app").count
+  end
+
+  test "live app failure items offer Other on both new and retained reads" do
+    app = live_app
+    prepared = owner_call(ids: { "id" => app.id })
+    call("remove_app", token: prepared.token, ids: prepared.ids, key: new_key)
+    assert_response :ok
+    removal = HelperRequest.find_by!(workspace_id: @scenario.workspace_id, kind: "remove_app", state: "queued")
+    engine("report_request_result", @scenario.helper, { "id" => removal.id, "result" => { "outcome" => "failed", "checks" => [] } }, caller_kind: "helper")
+    item = InboxItem.find_by!(workspace_id: @scenario.workspace_id, kind: "app_change_failed")
+    assert_equal %w[open_task other], item.choices
+
+    item.update!(choices: ["open_task"])
+    call("list_inbox", token: prepared.token)
+    assert_response :ok
+    assert_response_matches_contract
+    shown = response.parsed_body.fetch("items").find { |row| row.fetch("id") == item.id }
+    assert_equal %w[open_task other], shown.fetch("choices")
+    assert_equal %w[open_task other], shown.fetch("solutions").pluck("choice")
+    call("add_task_comment", token: prepared.token, ids: { "id" => app.task_id }, key: new_key, body: {
+      "text" => "Check the live app.",
+      "binding" => { "item_id" => item.id, "revision" => shown.fetch("revision"), "choice" => "other",
+        "shown_values" => { "text" => "Check the live app." } }
+    })
+    assert_response :ok
+    assert_equal "open", item.reload.state
+  end
+
   test "sign_out_owner: the first call ends the session, a repeat answers 401 and writes nothing (IN-9)" do
     token = @scenario.owner_token
     key = new_key("sign-out")

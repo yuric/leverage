@@ -136,6 +136,35 @@ struct NumberedSolutionTests {
         }
     }
 
+    @Test func failedTeardownRetriesTheActionFromTheDisplayedItem() async throws {
+        var item = NeedsYouFixtures.appChangeFailed(seq: 1, change: "remove", tryAgain: true)
+        item.revision = 4
+        item.solutions = [
+            .init(choice: .tryAgain, text: "Retry the teardown."),
+            .init(choice: .openTask, text: "Open the task to review the live app change."),
+            .init(choice: .other, text: "Other")
+        ]
+        let owner = NeedsYouFixtures.owner(open: Locked([item]))
+        owner.script {
+            $0.submitSolution = { _, key in .completed(nil, key: key.value, command: .removeApp) }
+        }
+        let model = NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { _, _ in })
+        await model.load()
+        let row = try #require(model.rows.first)
+        await model.pick(number: 1, on: row)
+
+        let commands = owner.calls.filter { $0.operation.method == .post }
+        try #require(commands.count == 1)
+        let command = commands[0]
+        #expect(command.operation == .removeApp)
+        #expect(command.path["id"] == NeedsYouFixtures.liveAppActionID.contractString)
+        #expect(command.body?["binding"]?["item_id"] == .string(item.id.contractString))
+        #expect(command.body?["binding"]?["revision"] == .number(4))
+        #expect(command.body?["binding"]?["choice"] == .string("try_again"))
+        #expect(command.body?["binding"]?["shown_values"] == .object([:]))
+        #expect(model.rows.contains { $0.id == item.id })
+    }
+
     @Test func subscriptionOtherSurvivesRelaunchOnThisMacWithoutAServiceCall() async throws {
         let service = FakeSubscriptionService()
         let due = SubscriptionModelTests.declined
