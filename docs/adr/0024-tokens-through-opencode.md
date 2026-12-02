@@ -1,12 +1,11 @@
 # 0024. An API token carries out work through opencode
 
-Status: Proposed
+Status: Accepted
 
 This ADR records how an API token carries out work, path 2a of
 [ADR 0022](0022-providers-and-harnesses.md). The owner chose path 2a on
 2026-12-01 and delegated the decisions below to the orchestrator of the
-phase 2a run. They are awaiting the owner's review. Merging with status
-`Accepted` is that review.
+phase 2a run. The owner accepted them on 2026-12-01.
 
 ## Context
 
