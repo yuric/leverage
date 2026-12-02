@@ -53,16 +53,23 @@ module Leverage
     end
 
     # FR-170: only a task from the Imaginarium may carry a deploy, and at
-    # most one. The catalog does not yet say which entries are deployable
-    # (a later step of the build order), so every gallery entry may.
+    # most one, and only while the server has a receipt key (FR-178). The
+    # catalog does not yet say which entries are deployable (a later step
+    # of the build order), so every gallery entry may.
     def check_actions!(actions, imaginarium:)
       deploys = Array(actions).count { |action| action.is_a?(Hash) && action["kind"] == DEPLOY }
       return if deploys.zero?
       raise Transitions::Invalid, "A task has at most one Deploy a live app." if deploys > 1
-      return if imaginarium
+      raise Transitions::Invalid, "Only a task from a deployable Imaginarium entry may deploy a live app." unless imaginarium
+      return if DeployReceipts.usable_key?
 
-      raise Transitions::Invalid, "Only a task from a deployable Imaginarium entry may deploy a live app."
+      raise Transitions::Invalid, NO_RECEIPT_KEY
     end
+
+    # FR-170, FR-178: with no receipt key configured no receipt could be
+    # recorded, so no app could be shown live or removed from its card.
+    NO_RECEIPT_KEY = "Deploy a live app can't be added: this server has no hosting service receipt key " \
+                     "(LEVERAGE_HOSTING_KEYS), so it could not record the app or take it down.".freeze
 
     def helper_running?(workspace_id, at)
       Helper.where(workspace_id: workspace_id, last_reported_at: (at - HELPER_WITHIN)..at).exists?
@@ -235,13 +242,19 @@ module Leverage
     def earlier_grants(action) = starts(action).to_a[0...-1].map { |event| event.payload["grant_id"] }.compact
 
     # FR-178: the receipt check, as the receipt_check guard: receipt_valid,
-    # receipt_stale or receipt_invalid.
+    # receipt_stale, receipt_invalid, or deploy_not_open for a receipt that
+    # names an action that is not a Deploy a live app, or one waived,
+    # revoked or done already: that one is refused and opens no hold.
     def receipt_guard(action, task, receipt, at:)
+      return "deploy_not_open" unless open_for_receipt?(action)
+
       receipt = receipt.to_h.transform_keys(&:to_s)
       return "receipt_stale" if earlier_grants(action).include?(receipt["grant_id"]) && receipt["grant_id"] != action.grant_id
 
       receipt_valid?(action, task, receipt) ? "receipt_valid" : "receipt_invalid"
     end
+
+    def open_for_receipt?(action) = deploy?(action) && !ENDED.include?(action.state)
 
     def receipt_valid?(action, task, receipt)
       last = starts(action).last
@@ -262,6 +275,87 @@ module Leverage
         .maximum(:seq)
       removed = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "app.removed").maximum(:seq)
       receipt.present? && (removed.nil? || removed < receipt)
+    end
+
+    # FR-178, FR-187: a started deploy held with deploy_failed whose
+    # receipt was never accepted may have left an app the hosting service
+    # created; Remove app takes down what that deploy created (scope
+    # deploy, its grant) until a removal since its last start is recorded.
+    def unrecorded_app?(action)
+      return false unless deploy?(action) && action.state == "started" && action.grant_id.present? && !live_app?(action)
+      return false unless Actions.holds_for(action, "deploy_failed").any?
+
+      last = starts(action).last
+      removed = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "app.removed").maximum(:seq)
+      last.present? && (removed.nil? || removed < last.seq)
+    end
+
+    # The guard Set app share and Remove app answer to.
+    def app_guard(action)
+      return "app_live" if live_app?(action)
+
+      unrecorded_app?(action) ? "app_unrecorded" : "no_live_app"
+    end
+
+    # FR-180: a started deploy that ends (Waive, Cancel) asks the helper to
+    # take down only what that deploy created.
+    def tear_down_started(ctx, task, action)
+      queue_removal(ctx, task, action, scope: "deploy", grant_id: action.grant_id) if deploy?(action) && action.state == "started"
+    end
+
+    # --- Set app share and Remove app results (FR-187) -----------------------
+
+    CHANGE_FAILED = "app_change_failed".freeze
+    SHARE_CHANGES = %w[share_on share_off].freeze
+
+    # The change a set_share or remove_app request asks for.
+    def change_of(request)
+      return "remove" if request.kind == REMOVE_APP
+
+      request.params["shared"] == true ? "share_on" : "share_off"
+    end
+
+    # The change the helper is still making for the action, or nil.
+    def pending_change(task, action)
+      request = unfinished(task, [ SET_SHARE, REMOVE_APP ], action: action).order(:requested_at, :id).last
+      request && change_of(request)
+    end
+
+    # The helper's result of a set_share or remove_app request: done writes
+    # app.share_set or app.removed, as the app, and resolves the App change
+    # failed item it answers; failed opens that item, naming the change, in
+    # place of an earlier open one for the action.
+    def record_change(ctx, request, finished:)
+      task = Task.find_by(workspace_id: request.workspace_id, id: request.params["task_id"])
+      action = task && Action.find_by(workspace_id: request.workspace_id, id: request.params["action_id"], task_id: task.id)
+      return unless action
+
+      change = change_of(request)
+      open = change_items(action)
+      if finished
+        event = if change == "remove"
+          ctx.emit("app.removed", task: task, subject: action, payload: {}, **as_caller(ctx))
+        else
+          ctx.emit("app.share_set", task: task, subject: action, payload: { shared: change == "share_on" }, **as_caller(ctx))
+        end
+        open = open.select { |item| change == "remove" || SHARE_CHANGES.include?(item.facts["change"]) }
+        open.each { |item| resolve_change_item(ctx, task, item, event) }
+      else
+        open.each { |item| resolve_change_item(ctx, task, item, nil) }
+        item = InboxItem.create!(workspace_id: task.workspace_id, kind: CHANGE_FAILED, about_kind: "task", about_id: task.id,
+          facts: { "action_id" => action.id, "change" => change }, opened_at: ctx.at, choices: [ "open_task" ])
+        ctx.emit("inbox.opened", task: task, subject: item, payload: { kind: CHANGE_FAILED }, **as_caller(ctx))
+      end
+    end
+
+    def change_items(action)
+      InboxItem.where(workspace_id: action.workspace_id, kind: CHANGE_FAILED, state: "open").where("facts->>'action_id' = ?", action.id)
+        .order(:opened_at, :id).to_a
+    end
+
+    def resolve_change_item(ctx, task, item, cause)
+      item.update!(state: "resolved", resolved_by_kind: ctx.actor.first, resolved_by_id: ctx.actor.last, resolved_at: ctx.at)
+      ctx.emit("inbox.resolved", task: task, subject: item, cause_id: cause&.id, payload: { choice: nil }, **as_caller(ctx))
     end
 
     # --- the timer ----------------------------------------------------------
@@ -320,7 +414,7 @@ module Leverage
         .order(:opened_at, :id).to_a.find { |open| open.action_id == action.id || open.action_id.nil? && open.reason == "snapshot_failed" }
       { action_id: action.id, workspace_id: task.workspace_id, step: card_step(task, action, hold),
         helper_step: helper_step(task, action), cause: hold && cause_of(hold),
-        address: action.app_address, shared: shared?(action) }
+        address: action.app_address, shared: shared?(action), pending: pending_change(task, action) }
     end
 
     def card_step(task, action, hold)

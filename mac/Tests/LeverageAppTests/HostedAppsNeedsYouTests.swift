@@ -126,6 +126,41 @@ struct HostedAppsNeedsYouTests {
         }
     }
 
+    @Test("Live app change failed says which change, and Open task opens the task (FR-187)")
+    func appChangeFailed() async throws {
+        let cases: [(String, String)] = [
+            ("share_on", "Leverage couldn't share the app of “Fix the totals on the invoice page”."),
+            ("share_off", "Leverage couldn't make the app of “Fix the totals on the invoice page” private."),
+            ("remove", "Leverage couldn't remove the app of “Fix the totals on the invoice page”. It is still online."),
+        ]
+        for (change, said) in cases {
+            let item = Fixtures.appChangeFailed(seq: 5, change: change)
+            let owner = Fixtures.owner(open: Locked([item]))
+            let opened = Locked<[UUID]>([])
+            let model = NeedsYouModel(
+                api: owner, noteRead: { _ in }, openTask: { task, editing in
+                    #expect(!editing)
+                    opened.update { $0.append(task) }
+                }, timing: .quick)
+            await model.load()
+            let row = try #require(model.rows.first, "\(change)")
+            #expect(row.heading == "Couldn't change the live app")
+            #expect(row.body == said + " Open the task to try again.")
+            #expect(row.buttons.map(\.label) == ["Open task"])
+            #expect(row.buttons.map(\.action) == [.openTask])
+            #expect(BannedTerms.found(in: row.heading + " " + row.body).isEmpty)
+            await model.perform(.openTask, on: row.id)
+            #expect(opened.value == [Fixtures.taskID])
+            #expect(owner.calls.allSatisfy { $0.operation != .removeApp && $0.operation != .setAppShare })
+        }
+        let unknown = NeedsYouWords.body(
+            for: Fixtures.appChangeFailed(seq: 5, change: "something_new"), names: NeedsYouNames())
+        #expect(unknown == "Open the task to try again.")
+        #expect(NeedsYouWords.isShown(.appChangeFailed))
+        #expect(NeedsYouWords.settledHeading(kind: .appChangeFailed) == "Couldn't change the live app")
+        #expect(AnalyticsCopy.item(.appChangeFailed).text == "Live app changes that failed")
+    }
+
     @Test("the approval of Deploy a live app shows the image digest and offers Approve deploy (FR-176)")
     func deployApproval() async throws {
         let digest = LiveAppFixtures.digest

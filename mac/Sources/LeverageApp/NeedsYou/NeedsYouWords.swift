@@ -155,6 +155,8 @@ enum NeedsYouWords {
         case .tokenStopped: true
         // Hosted apps (FR-173, FR-175, FR-180).
         case .snapshotFailed, .buildUnavailable, .deployFailed: true
+        // A Share or Remove app the helper could not make (FR-187).
+        case .appChangeFailed: true
         }
     }
 
@@ -216,6 +218,7 @@ enum NeedsYouWords {
         case .subscriptionPaymentFailed: return SubscriptionCopy.paymentFailedHeading.text
         case .tokenStopped: return NeedsYouCopy.tokenStoppedHeading.filled(["account": account])
         case .snapshotFailed, .buildUnavailable, .deployFailed: return settledHeading(kind: item.kind)
+        case .appChangeFailed: return NeedsYouCopy.appChangeFailedHeading.text
         case .questionPassedOn:
             let page = names.page(for: item)
             let agent = agentName(question(in: item, page: page)?.askingSeatID, page: page, names: names)
@@ -267,6 +270,8 @@ enum NeedsYouWords {
             return NeedsYouCopy.tokenStoppedBody.filled(["task": task, "account": account, "provider": provider])
         case .snapshotFailed, .buildUnavailable, .deployFailed:
             return hostedBody(for: item, task: task)
+        case .appChangeFailed:
+            return appChangeBody(for: item, task: task)
         case .reclaimedTaskWaiting:
             let seat = item.facts["seat_id"]?.stringValue.flatMap(UUID.init(uuidString:))
             let agent = agentName(seat, page: names.page(for: item), names: names)
@@ -378,6 +383,9 @@ enum NeedsYouWords {
             case .waive where isHosted(kind):
                 guard let id = item.actionID else { return nil }
                 return button(.waive(id), .waiveDeploy)
+            // The task page's Live app card offers the change again (FR-187).
+            case .openTask where kind == .appChangeFailed && taskID(of: item) != nil:
+                return button(.openTask, .openTask)
             default: return nil
             }
         }
@@ -578,6 +586,21 @@ enum NeedsYouWords {
         return [NeedsYouCopy.hostedCannotGoOn.filled(["task": task]), reason, then.text].joined(separator: " ")
     }
 
+    /// Which change the helper could not make, from the item's facts, and
+    /// that the task page offers it again (FR-187).
+    private static func appChangeBody(for item: InboxItem, task: String) -> String {
+        let failed: NeedsYouCopy? = switch item.facts["change"]?.stringValue {
+        case "share_on"?: .appChangeFailedShareOn
+        case "share_off"?: .appChangeFailedShareOff
+        case "remove"?: .appChangeFailedRemove
+        // A change this version does not know: say only what to do.
+        default: nil
+        }
+        let then = NeedsYouCopy.appChangeFailedThen.text
+        guard let failed else { return then }
+        return failed.filled(["task": task]) + " " + then
+    }
+
     /// The heading of a notification sent from an event alone, when the item
     /// itself is gone.
     static func settledHeading(kind: NeedsYouItem?) -> String {
@@ -600,6 +623,7 @@ enum NeedsYouWords {
         case .snapshotFailed: NeedsYouCopy.snapshotFailedHeading.text
         case .buildUnavailable: NeedsYouCopy.buildUnavailableHeading.text
         case .deployFailed: NeedsYouCopy.deployFailedHeading.text
+        case .appChangeFailed: NeedsYouCopy.appChangeFailedHeading.text
         case .questionPassedOn: NeedsYouCopy.kindQuestion.text
         case .approval: NeedsYouCopy.kindApproval.text
         case .stoppedAction: NeedsYouCopy.kindStopped.text

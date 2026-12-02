@@ -388,6 +388,7 @@ public enum NeedsYouItem: String, Codable, CaseIterable, Sendable {
     case snapshotFailed = "snapshot_failed"
     case buildUnavailable = "build_unavailable"
     case deployFailed = "deploy_failed"
+    case appChangeFailed = "app_change_failed"
 }
 
 /// registry.json `credential_providers`.

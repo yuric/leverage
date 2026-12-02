@@ -423,19 +423,29 @@ class HostedAppsContractTest < Minitest::Test
     assert_equal [ "invalid_state", [] ], stale.values_at("refusal", "holds_opened")
   end
 
-  # N10: the app's controls write events and rest on the log.
-  def test_the_app_controls_write_events
+  # N10 and the final review's item 5: the app's controls rest on the log,
+  # which records a change only when the helper reports it made.
+  def test_the_app_controls_write_events_from_the_helpers_result
     %w[app.share_set app.removed].each do |type|
       assert_equal [ 1 ], registry.fetch("event_types").find { |entry| entry["type"] == type }.fetch("schema_versions")
     end
-    { "set_app_share" => "app.share_set", "remove_app" => "app.removed" }.each do |command, event|
+    %w[set_app_share remove_app].each do |command|
       %w[finishing done].each do |from|
         live = rows_of(command).find { |row| row["from"] == from && row["guard"] == %w[deploy_action app_live] }
-        assert_equal [ event ], live.fetch("events"), command
+        assert_equal [ nil, [] ], live.values_at("refusal", "events"), command
         gone = rows_of(command).find { |row| row["from"] == from && row["guard"] == %w[deploy_action no_live_app] }
         assert_equal "invalid_state", gone.fetch("refusal"), command
       end
     end
+    result = rows_of("report_request_result").first.fetch("conditional_events")
+    assert_equal %w[app.share_set app.removed], result.select { |entry| entry["when"] == "app_change_done" }.map { |entry| entry["event"] }
+    item = Leverage::Contract.needs_you.fetch("items").find { |entry| entry["item"] == "app_change_failed" }
+    assert_equal [ nil, %w[share_on share_off remove] ], [ item["hold_reason"], item.dig("facts", "properties", "change", "enum") ]
+    # FR-178: what a deploy whose receipt failed created can be removed.
+    unrecorded = rows_of("remove_app").find { |row| row["from"] == "finishing" && row["guard"] == %w[deploy_action app_unrecorded] }
+    assert_equal [ nil, "finishing" ], unrecorded.values_at("refusal", "to")
+    late = rows_of("record_deploy_receipt").find { |row| row["guard"] == %w[deploy_not_open] }
+    assert_equal [ "invalid_state", [] ], late.values_at("refusal", "holds_opened")
     params = schemas.fetch("HelperRequestParams").fetch("properties")
     assert_equal [ "deploy", "app", nil ], params.dig("scope", "enum")
     assert params.key?("grant_id")
@@ -458,7 +468,7 @@ class HostedAppsContractTest < Minitest::Test
     page = schemas.fetch("TaskPage")
     assert_includes page.fetch("required"), "live_app"
     card = schemas.fetch("LiveApp")
-    assert_equal %w[action_id address cause helper_step shared step workspace_id], card.fetch("required").sort
+    assert_equal %w[action_id address cause helper_step pending shared step workspace_id], card.fetch("required").sort
     card.fetch("examples").each { |example| assert validator("LiveApp").valid?(example) }
   end
 

@@ -109,7 +109,8 @@ once the [hosting service](../infra/hosted-apps/README.md) is deployed:
 Both are set when the hosting service is deployed. Until then no deploy
 can succeed: a build without the origin cannot reach the hosting service,
 and with `LEVERAGE_HOSTING_KEYS` empty, its default, the server accepts no
-deploy receipt and logs a warning naming the variable when it starts.
+deploy receipt, refuses to add Deploy a live app to a task (FR-170), and
+logs a warning naming the variable when it starts.
 
 ## Packaging a Mac release
 

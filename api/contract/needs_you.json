@@ -317,6 +317,18 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}, "cause": {"type": "string", "enum": ["push_failed", "health_check_failed", "hosting_unreachable", "receipt_invalid", "no_helper_running"]}}, "required": ["action_id", "cause"]},
       "closes": "Try again and Waive close it, and so does a valid receipt recorded for the action (FR-178, FR-180)."
+    },
+    {
+      "item": "app_change_failed",
+      "prd_item": "Live app change failed",
+      "about": "task",
+      "hold_reason": null,
+      "prd_choices": "Open the task, whose Live app card offers the change again. It says which change failed: Share on, Share off or Remove app. It closes on its own when that change, or Remove app, is reported done.",
+      "choices": [
+        {"choice": "open_task", "operation_id": null, "when": null}
+      ],
+      "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}, "change": {"type": "string", "enum": ["share_on", "share_off", "remove"], "description": "The change the helper could not make."}}, "required": ["action_id", "change"]},
+      "closes": "When the helper reports a later Share on or Share off for the action done (for a share change), or a later Remove app done (for any change), writing app.share_set or app.removed. A newer failure for the action replaces it (FR-187)."
     }
   ]
 }

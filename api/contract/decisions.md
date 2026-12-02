@@ -1898,6 +1898,37 @@ contract step (its findings N1 to N15), built with the server's step.
   approve a deploy open no `action_unconfirmed`, and
   `builder_seat_unavailable` leaves deploys out.
 
+### The final review of Hosted apps
+
+Decided by Claude, the owner's delegated judge, on 2026-12-02 from the
+final adversarial review of the pull request (its items 3 to 6).
+
+- **No deploy without a receipt key (FR-170, FR-178).** `[shape]` While
+  `LEVERAGE_HOSTING_KEYS` holds no usable public key, the FR-170 check of
+  Add task, Complete contract and Edit contract refuses a `deploy` action
+  with the invalid-request code and a reason that names the setting.
+- **Share and Remove app are recorded from the helper's result
+  (FR-187).** `[shape]` Set app share and Remove app write no event.
+  Report request result writes `app.share_set` or `app.removed`, as the
+  app, when the helper reports a `set_share` or `remove_app` request
+  finished (`app_change_done`). A failed one opens the new hold-less
+  Needs you item `app_change_failed` (Live app change failed), whose facts
+  name the action and the change, and which replaces an earlier open one
+  for the action; a later share change done resolves a share item, and a
+  removal done resolves any. The smallest change: a hold would pause a
+  Done task, and `deploy_failed`'s choices do not apply to a live app.
+  `inbox.opened` v1's enum is widened in place. The card's `live_app`
+  gains `pending`, the change still being made.
+- **Nothing is stranded (FR-178, FR-180).** `[shape]` Remove app on a
+  started deploy held with `deploy_failed` whose receipt was never
+  accepted (`app_unrecorded`) queues `remove_app` with scope `deploy` and
+  the deploy's grant. Cancel of a task whose deploy started queues the
+  same teardown, as Waive does. Return for rework is refused once a deploy
+  has started (`action_started`), so it never ends a started deploy. A
+  receipt for an action that is not an open deploy (`deploy_not_open`:
+  waived, revoked, done, or another kind) is refused `invalid_state` and
+  opens no hold.
+
 ## Coverage index
 
 Every gap ID, with the decision that settles it.

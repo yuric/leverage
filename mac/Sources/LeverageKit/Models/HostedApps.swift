@@ -291,10 +291,21 @@ public struct LiveApp: Codable, Equatable, Sendable {
     /// The app's address from its receipt, or nil before one.
     public let address: String?
     public let shared: Bool
+    /// The change the owner asked for that the helper has not yet reported,
+    /// or nil (FR-187). An older server, which sends none, and a change this
+    /// version does not know both read as nil.
+    public let pending: Pending?
+
+    /// `LiveApp.pending`: a Share on, Share off or Remove app still being made.
+    public enum Pending: String, Codable, Equatable, Sendable, CaseIterable {
+        case shareOn = "share_on"
+        case shareOff = "share_off"
+        case remove
+    }
 
     public init(
         actionID: UUID, workspaceID: UUID, step: Step, helperStep: HostedRequestProgress.Step? = nil,
-        cause: String? = nil, address: String? = nil, shared: Bool = false
+        cause: String? = nil, address: String? = nil, shared: Bool = false, pending: Pending? = nil
     ) {
         self.actionID = actionID
         self.workspaceID = workspaceID
@@ -303,10 +314,11 @@ public struct LiveApp: Codable, Equatable, Sendable {
         self.cause = cause
         self.address = address
         self.shared = shared
+        self.pending = pending
     }
 
     enum CodingKeys: String, CodingKey {
-        case step, cause, address, shared
+        case step, cause, address, shared, pending
         case actionID = "action_id"
         case workspaceID = "workspace_id"
         case helperStep = "helper_step"
@@ -322,6 +334,7 @@ public struct LiveApp: Codable, Equatable, Sendable {
         cause = try container.decodeIfPresent(String.self, forKey: .cause)
         address = try container.decodeIfPresent(String.self, forKey: .address)
         shared = try container.decodeIfPresent(Bool.self, forKey: .shared) ?? false
+        pending = (try container.decodeIfPresent(String.self, forKey: .pending)).flatMap(Pending.init(rawValue:))
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -333,5 +346,6 @@ public struct LiveApp: Codable, Equatable, Sendable {
         try container.encode(cause, forKey: .cause)
         try container.encode(address, forKey: .address)
         try container.encode(shared, forKey: .shared)
+        try container.encode(pending, forKey: .pending)
     }
 }

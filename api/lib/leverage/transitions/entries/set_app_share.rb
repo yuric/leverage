@@ -2,8 +2,9 @@ module Leverage
   module Transitions
     module Entries
       # Set app share (PRD FR-187): the owner's Share on or Share off on a
-      # live app's card. It queues a set_share helper request and writes
-      # app.share_set; the hosting service records the change. Refused
+      # live app's card. It queues a set_share helper request and writes no
+      # event: app.share_set is written when the helper reports the change
+      # made (report_request_result, HostedApps.record_change). Refused
       # invalid_state for an action that is not Deploy a live app, and while
       # no receipt names its app or after app.removed (the re-review, N10).
       #
@@ -17,7 +18,7 @@ module Leverage
 
         def refusals(_ctx)
           guards = if HostedApps.deploy?(@action)
-            [ "deploy_action", HostedApps.live_app?(@action) ? "app_live" : "no_live_app" ]
+            [ "deploy_action", HostedApps.app_guard(@action) ]
           else
             [ "not_deploy_action" ]
           end
@@ -25,9 +26,7 @@ module Leverage
         end
 
         def perform(ctx)
-          shared = @params["shared"] == true
-          HostedApps.queue_share(ctx, @task, @action, shared)
-          ctx.emit("app.share_set", task: @task, subject: @action, payload: { shared: shared })
+          HostedApps.queue_share(ctx, @task, @action, @params["shared"] == true)
           @result = nil
         end
       end

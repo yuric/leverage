@@ -97,6 +97,29 @@ struct HostedAppsModelsTests {
         #expect(live.step == .unknown("teleporting") && live.helperStep == nil && live.cause == "a_new_cause")
     }
 
+    @Test("pending reads each change the contract lists; null, missing or unknown reads nil (FR-187)")
+    func liveAppPending() throws {
+        let listed = try #require(ContractDocument.schema("LiveApp")?["properties"]?["pending"]?["enum"]?.arrayValue)
+            .compactMap(\.stringValue)
+        #expect(Set(listed) == Set(LiveApp.Pending.allCases.map(\.rawValue)))
+        let head = """
+            {"action_id": "00000000-0000-4000-8000-000000000301", "workspace_id": "00000000-0000-4000-8000-000000000303",
+             "step": "live", "helper_step": null, "cause": null, "address": "https://a.apps.example", "shared": true
+            """
+        func read(_ tail: String) throws -> LiveApp {
+            try LeverageJSON.decoder().decode(LiveApp.self, from: Data((head + tail + "}").utf8))
+        }
+        for pending in LiveApp.Pending.allCases {
+            #expect(try read(#", "pending": "\#(pending.rawValue)""#).pending == pending)
+        }
+        #expect(try read(#", "pending": null"#).pending == nil)
+        #expect(try read("").pending == nil)
+        #expect(try read(#", "pending": "repaint""#).pending == nil)
+        let written = try LeverageJSON.encoder().encode(LiveApp(
+            actionID: UUID(), workspaceID: UUID(), step: .live, address: "https://a.apps.example", pending: .shareOff))
+        #expect(try LeverageJSON.decoder().decode(LiveApp.self, from: written).pending == .shareOff)
+    }
+
     @Test("a task page without live_app, or with null, reads no live app")
     func taskPageWithoutLiveApp() throws {
         let example = try #require(ContractDocument.examples(of: "TaskPage").first)

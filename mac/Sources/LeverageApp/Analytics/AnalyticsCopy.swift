@@ -43,7 +43,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
     case itemCheckTooOften, itemCheckCouldNotRun, itemAccess, itemTaskBudget, itemProjectBudget
     case itemSignedOut, itemTokenStopped, itemLimitNoReset, itemNoReviewer, itemOrchestratorOffline
     case itemAgentTaskIncomplete, itemAgentTasksAtLimit, itemAgentRestartFailed, itemReclaimedTask
-    case itemSubscription, itemSnapshotFailed, itemBuildUnavailable, itemDeployFailed
+    case itemSubscription, itemSnapshotFailed, itemBuildUnavailable, itemDeployFailed, itemAppChangeFailed
 
     // Criteria (FR-160).
     case criteria, onCriterion, unattributed, byAgent, agentBuild, reviewCriterion, reworkHeading, reworkTry
@@ -241,6 +241,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .itemSnapshotFailed: "Work snapshots that failed"
         case .itemBuildUnavailable: "Builds not possible"
         case .itemDeployFailed: "Deploys that failed"
+        case .itemAppChangeFailed: "Live app changes that failed"
 
         case .criteria: "Criteria"
         case .onCriterion: "Building on a criterion"
@@ -475,6 +476,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .snapshotFailed: .itemSnapshotFailed
         case .buildUnavailable: .itemBuildUnavailable
         case .deployFailed: .itemDeployFailed
+        case .appChangeFailed: .itemAppChangeFailed
         }
     }
 

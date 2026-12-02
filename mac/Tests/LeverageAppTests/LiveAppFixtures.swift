@@ -78,11 +78,11 @@ enum LiveAppFixtures {
 
     static func liveApp(
         _ step: LiveApp.Step, helperStep: HostedRequestProgress.Step? = nil, cause: String? = nil,
-        address: String? = nil, shared: Bool = false
+        address: String? = nil, shared: Bool = false, pending: LiveApp.Pending? = nil
     ) -> LiveApp {
         LiveApp(
             actionID: actionID, workspaceID: workspaceID, step: step, helperStep: helperStep, cause: cause,
-            address: address, shared: shared)
+            address: address, shared: shared, pending: pending)
     }
 
     static func page(
@@ -152,9 +152,10 @@ enum LiveAppFixtures {
         ], started: true)
     }
 
-    static func deployFailed(_ cause: DeployFailureCause?) -> TaskPage {
+    static func deployFailed(_ cause: DeployFailureCause?, pending: LiveApp.Pending? = nil) -> TaskPage {
         page(
-            liveApp(.failed, cause: cause?.rawValue), action: action(.started), holds: [hold(.deployFailed)],
+            liveApp(.failed, cause: cause?.rawValue, pending: pending), action: action(.started),
+            holds: [hold(.deployFailed)],
             events: [event(.actionStarted, seq: 9, at: 110)], started: true)
     }
 
@@ -166,9 +167,9 @@ enum LiveAppFixtures {
             events: [event(.actionStopped, seq: 9)])
     }
 
-    static func live(address: String? = address, shared: Bool = false) -> TaskPage {
+    static func live(address: String? = address, shared: Bool = false, pending: LiveApp.Pending? = nil) -> TaskPage {
         page(
-            liveApp(.live, address: address, shared: shared), action: action(.done), state: .done,
+            liveApp(.live, address: address, shared: shared, pending: pending), action: action(.done), state: .done,
             events: [event(.actionReportedDone, seq: 10, at: 200)], started: true)
     }
 

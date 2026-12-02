@@ -333,7 +333,7 @@ enum TaskLog {
         case .agentTasksAtLimit: return NeedsYouCopy.agentTasksAtLimitHeading.text + "."
         case .agentRestartFailed: return NeedsYouWords.settledHeading(kind: .agentRestartFailed) + "."
         case .reclaimedTaskWaiting: return NeedsYouCopy.reclaimedTaskWaitingHeading.text + "."
-        case .snapshotFailed, .buildUnavailable, .deployFailed:
+        case .snapshotFailed, .buildUnavailable, .deployFailed, .appChangeFailed:
             return NeedsYouWords.settledHeading(kind: item) + ". " + TaskPageCopy.logInboxOther.text
         default: return TaskPageCopy.logInboxOther.text
         }

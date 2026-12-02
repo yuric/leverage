@@ -303,18 +303,128 @@ class HostedAppsTest < ActiveSupport::TestCase
 
   # --- the live app ----------------------------------------------------------
 
-  test "Share and Remove app write their events and need a live app" do
+  def finish(request, outcome = "finished")
+    apply("report_request_result", @helper, { "id" => request.id, "result" => { "outcome" => outcome, "checks" => [] } })
+  end
+
+  def change_items(state: "open") = InboxItem.where(workspace_id: @workspace_id, about_id: @task.id, kind: "app_change_failed", state: state)
+
+  test "Share and Remove app are recorded only when the helper reports them done (FR-187)" do
     at(:done)
+    before = last_seq
     assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    assert_equal [], events_since(before).map(&:type), "nothing is recorded while the helper works"
+    share = request("set_share")
+    assert_equal [ true, @workspace_id ], share.params.values_at("shared", "workspace_id")
+    assert_equal [ "live", false, "share_on" ], card.values_at(:step, :shared, :pending)
+    assert finish(share).completed?
     assert_equal({ "shared" => true }, Event.where(workspace_id: @workspace_id, type: "app.share_set").last.payload)
-    assert_equal [ true, @workspace_id ], request("set_share").params.values_at("shared", "workspace_id")
-    assert_equal [ "live", "https://pocket-to-do-7k2q.apps.example", true ], card.values_at(:step, :address, :shared)
+    assert_equal [ "live", true, nil ], card.values_at(:step, :shared, :pending)
+
     assert apply("remove_app", @owner, { "id" => @action.id }).completed?
-    assert_equal [ "app", nil, @workspace_id ], request("remove_app").params.values_at("scope", "grant_id", "workspace_id")
-    assert_equal "removed", card[:step]
+    removal = request("remove_app")
+    assert_equal [ "app", nil, @workspace_id ], removal.params.values_at("scope", "grant_id", "workspace_id")
+    assert_equal [ "live", "remove" ], card.values_at(:step, :pending), "the app is live until the helper takes it down"
+    assert finish(removal).completed?
+    assert_equal [ "removed", nil ], card.values_at(:step, :pending)
     assert_equal "invalid_state", refused(apply("remove_app", @owner, { "id" => @action.id }))
     assert_equal "invalid_state", refused(apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }))
+    assert_empty Leverage::Replay.diff(@workspace_id)
     assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "a failed Share or Remove app opens App change failed and leaves the app as it was (FR-187)" do
+    at(:done)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    before = last_seq
+    assert finish(request("set_share"), "failed").completed?
+    assert_equal %w[inbox.opened], events_since(before).map(&:type)
+    assert_equal [ { "action_id" => @action.id, "change" => "share_on" } ], change_items.map(&:facts)
+    assert_equal [ "live", false, nil ], card.values_at(:step, :shared, :pending)
+
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    assert finish(request("remove_app"), "failed").completed?
+    assert_equal [ "remove" ], change_items.map { |item| item.facts["change"] }, "one item names the latest change that failed"
+    assert_equal "live", card[:step], "a failed removal leaves the app live, and Remove app is offered again"
+
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    before = last_seq
+    assert finish(request("remove_app")).completed?
+    assert_equal %w[app.removed inbox.resolved], events_since(before).map(&:type)
+    assert_empty change_items
+    assert_equal "removed", card[:step]
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "Remove app takes down what a deploy created when its receipt failed (FR-178, FR-187)" do
+    at(:started)
+    assert_equal "invalid_state", refused(apply("remove_app", @owner, { "id" => @action.id })), "not while the deploy runs"
+    with_hosting_key do
+      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t1", digest: HASH) }).completed?
+    end
+    assert held("deploy_failed")
+    assert_equal "invalid_state", refused(apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }))
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    teardown = request("remove_app")
+    assert_equal [ "deploy", "grant-t1" ], teardown.params.values_at("scope", "grant_id")
+    assert_equal "remove", card[:pending]
+    assert finish(teardown).completed?
+    assert_equal "invalid_state", refused(apply("remove_app", @owner, { "id" => @action.id })), "nothing is left to remove"
+    assert held("deploy_failed"), "the owner still chooses Try again or Waive"
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  # --- a deploy that ends (FR-178, FR-180) ------------------------------------
+
+  test "a receipt for a waived deploy or for another action is refused and opens no hold" do
+    scenario = Scenario.new
+    task, = builder_with_deploy_left(scenario)
+    @helper = scenario.helper
+    @task = task
+    @action = Action.find_by!(task_id: task.id, kind: "deploy")
+    other = Action.find_by!(task_id: task.id, kind: "publish")
+    assert apply("waive_action", scenario.owner, { "id" => @action.id }).completed?
+    assert_equal "finishing", task.reload.state
+    before = last_seq
+    with_hosting_key do
+      [ @action, other ].each do |action|
+        late = receipt(grant: "grant-t1").merge("action_id" => action.id)
+        assert_equal "invalid_state", refused(apply("record_deploy_receipt", @helper, { "id" => action.id, "receipt" => late }))
+      end
+    end
+    assert_equal [], events_since(before).map(&:type)
+    assert_nil held("deploy_failed")
+  end
+
+  test "a receipt for a deploy already reported done is refused and opens no hold" do
+    at(:done)
+    before = last_seq
+    with_hosting_key do
+      assert_equal "invalid_state", refused(apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t1") }))
+    end
+    assert_equal [], events_since(before).map(&:type)
+  end
+
+  test "cancelling a task whose deploy started takes down what that deploy created" do
+    at(:started)
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    assert_equal [ "revoked", "cancelled" ], [ @action.reload.state, @task.reload.state ]
+    assert_equal [ "deploy", "grant-t1" ], request("remove_app").params.values_at("scope", "grant_id")
+    assert_equal "failed", request("deploy_app", state: "failed").state, "the deploy request is withdrawn"
+  end
+
+  test "rework is refused once the deploy has started, so it strands no app" do
+    at(:started)
+    criteria = Criterion.where(task_id: @task.id, kind: "build").pluck(:id)
+    assert_equal "invalid_state", refused(apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => criteria }))
+    assert_nil request("remove_app")
+  end
+
+  test "cancelling a task whose deploy never started asks for no teardown" do
+    at(:approved)
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    assert_nil request("remove_app")
   end
 
   # --- the Live app card (FR-181) ------------------------------------------------
@@ -324,7 +434,7 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "the card follows the deploy from its snapshot to the owner's approval" do
     at(:submitted)
     assert_equal({ action_id: @action.id, workspace_id: @workspace_id, step: "snapshot", helper_step: nil, cause: nil, address: nil,
-                   shared: false }, card)
+                   shared: false, pending: nil }, card)
     assert apply("report_request_progress", @helper, { "id" => request("snapshot_work").id, "step" => "snapshot" }).completed?
     assert_equal "snapshot", card[:helper_step]
   end
@@ -420,5 +530,24 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_raises(T::Invalid) { apply("add_task", @owner, plain) }
     gallery = plain.merge("imaginarium" => { "entry_id" => "pocket-to-do", "catalog_version" => 1 })
     assert_raises(T::Invalid) { apply("add_task", @owner, gallery.merge("actions" => plain["actions"] * 2)) }
+  end
+
+  test "with no receipt key a deploy is refused on Add task, Complete contract and Edit contract (FR-170, FR-178)" do
+    at(:criterion_passed)
+    deploy = [ { "kind" => "deploy", "description" => "Deploy a live app." } ]
+    gallery = { "title" => "A", "details" => "B", "project_id" => nil, "priority" => "normal", "state" => "backlog", "actions" => deploy,
+                "imaginarium" => { "entry_id" => "pocket-to-do", "catalog_version" => 1 } }
+    contract = { "id" => @task.id, "title" => "A", "details" => "B", "actions" => deploy,
+                 "criteria" => [ { "text" => "It works.", "kind" => "build" }, { "text" => "A review.", "kind" => "review" } ] }
+    [ {}, { "made-up" => "not a key" } ].each do |keys|
+      Leverage::DeployReceipts.with_keys(keys) do
+        [ [ "add_task", gallery ], [ "complete_contract", contract ], [ "edit_contract", contract ] ].each do |command, params|
+          error = assert_raises(T::Invalid, command) { apply(command, @owner, params) }
+          assert_match(/LEVERAGE_HOSTING_KEYS/, error.message)
+        end
+        assert apply("add_task", @owner, gallery.merge("actions" => [])).completed?, "a gallery task without a deploy is still added"
+      end
+    end
+    with_hosting_key { assert apply("add_task", @owner, gallery).completed? }
   end
 end

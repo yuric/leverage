@@ -15,13 +15,16 @@ enum LiveAppGone: Equatable, Sendable {
     case waived, removed, cancelled
 }
 
-/// What the card knows of a live app: its address and Share from the task
-/// page's `live_app` (the receipt and the owner's Share choice), and a full
+/// What the card knows of a live app: its address, Share and the change
+/// still being made from the task page's `live_app` (the receipt, the
+/// helper's reported Share and the owner's unreported choice), and a full
 /// database from the hosting service when the public build can read it.
 struct LiveAppDetails: Equatable, Sendable {
     var address: URL?
     var shared: Bool
     var databaseFull: Bool
+    /// A Share on, Share off or Remove app the helper has not yet reported (FR-187).
+    var pending: LiveApp.Pending? = nil
 }
 
 /// The states of the Live app card (FR-181). Building and deploying is
@@ -44,7 +47,7 @@ enum LiveAppState: Equatable, Sendable {
 
 /// The card's buttons, in the order the card shows them.
 enum LiveAppButton: CaseIterable, Hashable, Sendable {
-    case approveDeploy, waive, tryAgain, returnForRework, open, copyLink, shareOn, shareOff, removeApp
+    case approveDeploy, stop, waive, tryAgain, returnForRework, open, copyLink, shareOn, shareOff, removeApp
 }
 
 /// One line of the checklist.
@@ -77,6 +80,9 @@ struct LiveAppCard: Equatable, Sendable {
     let state: LiveAppState
     /// Whether the stopped action's Needs you item offers Return for rework.
     let offersReturnForRework: Bool
+    /// The change the owner asked for that the helper has not yet reported
+    /// (FR-187): its button is not offered again until the result arrives.
+    let pending: LiveApp.Pending?
 
     /// The card for `page`, or nil when the read has no `live_app`. The
     /// server folds the action, its holds' causes, the receipt and the
@@ -90,7 +96,7 @@ struct LiveAppCard: Equatable, Sendable {
         }
         return LiveAppCard(
             taskID: page.task.id, actionID: live.actionID, state: state(of: live, in: page, app: app),
-            offersReturnForRework: rework)
+            offersReturnForRework: rework, pending: live.pending)
     }
 
     private static func state(of live: LiveApp, in page: TaskPage, app: HostedApp?) -> LiveAppState {
@@ -111,7 +117,8 @@ struct LiveAppCard: Equatable, Sendable {
         case .live:
             let full = app?.state == .live && app?.databaseFull == true
             return .live(LiveAppDetails(
-                address: live.address.flatMap(URL.init(string:)), shared: live.shared, databaseFull: full))
+                address: live.address.flatMap(URL.init(string:)), shared: live.shared, databaseFull: full,
+                pending: live.pending))
         case .failed:
             let holds = Set(page.holds.filter { $0.closedAt == nil }.map(\.reason))
             if holds.contains(.snapshotFailed) {
@@ -194,7 +201,9 @@ struct LiveAppCard: Equatable, Sendable {
         case .working(let step, _, _): LiveAppWords.doing(step)
         case .waitingForApproval: LiveAppCopy.waitingForApproval.text
         case .live(let details):
-            if details.databaseFull {
+            if let pending = details.pending, details.address != nil {
+                LiveAppWords.changing(pending)
+            } else if details.databaseFull {
                 LiveAppCopy.databaseFull.text
             } else if details.address == nil {
                 LiveAppCopy.liveNoDetails.text
@@ -234,17 +243,26 @@ struct LiveAppCard: Equatable, Sendable {
     /// What the QR code holds: the app's address, when it is known.
     var qrText: String? { address?.absoluteString }
 
-    /// The choices FR-181 gives each state.
+    /// The choices FR-181 gives each state. A Share or Remove app still
+    /// being made is not offered again until the helper reports it (FR-187).
     var buttons: [LiveAppButton] {
         switch state {
         case .waitingForReview, .noAppLeft, .unknown: return []
-        case .snapshotFailed, .buildNotPossible, .failedAfterStart: return [.tryAgain, .waive]
+        case .snapshotFailed, .buildNotPossible: return [.tryAgain, .waive]
+        case .failedAfterStart(_, let cause):
+            // A receipt that failed its check may name an app the deploy
+            // made: Remove app takes down what it created (FR-178).
+            guard cause == .receiptInvalid, pending != .remove else { return [.tryAgain, .waive] }
+            return [.tryAgain, .waive, .removeApp]
         case .working(_, _, let started): return started ? [.waive] : []
-        case .waitingForApproval: return [.approveDeploy, .waive]
+        // The deploy holds for the owner's approval, which Waive cannot
+        // answer: Stop does (FR-176, FR-181).
+        case .waitingForApproval: return [.approveDeploy, .stop]
         case .failedBeforeStart: return (offersReturnForRework ? [.returnForRework] : []) + [.waive]
         case .live(let details):
             // Every live app has its receipt's address; with none, nothing is offered.
             guard details.address != nil else { return [] }
+            if details.pending != nil { return [.open, .copyLink] }
             return [.open, .copyLink, details.shared ? .shareOff : .shareOn, .removeApp]
         }
     }
@@ -345,9 +363,19 @@ enum LiveAppWords {
             : LiveAppCopy.hoursMinutes.filled(["h": String(hours), "min": String(minutes)])
     }
 
+    /// The change still being made, as the live app's headline (FR-187).
+    static func changing(_ pending: LiveApp.Pending) -> String {
+        switch pending {
+        case .shareOn: LiveAppCopy.makingShared.text
+        case .shareOff: LiveAppCopy.makingPrivate.text
+        case .remove: LiveAppCopy.removing.text
+        }
+    }
+
     static func label(_ button: LiveAppButton, shared: Bool) -> String {
         switch button {
         case .approveDeploy: LiveAppCopy.approveDeploy.text
+        case .stop: LiveAppCopy.stop.text
         case .waive: LiveAppCopy.waive.text
         case .tryAgain: LiveAppCopy.tryAgain.text
         case .returnForRework: LiveAppCopy.returnForRework.text
@@ -361,6 +389,7 @@ enum LiveAppWords {
     static func accessibilityLabel(_ button: LiveAppButton, shared: Bool) -> String {
         switch button {
         case .approveDeploy: LiveAppCopy.approveDeployHint.text
+        case .stop: LiveAppCopy.stopHint.text
         case .waive: LiveAppCopy.waiveHint.text
         case .tryAgain: LiveAppCopy.tryAgainHint.text
         case .returnForRework: LiveAppCopy.returnForReworkHint.text

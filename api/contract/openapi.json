@@ -9398,7 +9398,7 @@
       "post": {
         "operationId": "set_app_share",
         "summary": "Turns Share on or off for a live app.",
-        "description": "The id is the Deploy a live app. Queues a set_share helper request and writes app.share_set; refused invalid_state while no receipt names an app, or after app.removed (FR-187).",
+        "description": "The id is the Deploy a live app. Queues a set_share helper request and writes no event: app.share_set is written when the helper reports the change made, and a failure opens Live app change failed. Refused invalid_state while no receipt names an app, or after app.removed (FR-187).",
         "tags": [
           "owner"
         ],
@@ -9482,7 +9482,7 @@
       "post": {
         "operationId": "remove_app",
         "summary": "Removes a live app.",
-        "description": "The id is the Deploy a live app. Queues a remove_app helper request with scope app, which takes the app, its database and its images down, and writes app.removed; refused invalid_state while no receipt names an app, or after app.removed (FR-187).",
+        "description": "The id is the Deploy a live app. Queues a remove_app helper request with scope app, which takes the app, its database and its images down, and writes no event: app.removed is written when the helper reports it done, and a failure opens Live app change failed. For a started deploy held with deploy_failed whose receipt was not accepted, the request has scope deploy and the deploy's grant, and takes down what that deploy created (FR-178). Refused invalid_state otherwise while no receipt names an app, or after app.removed (FR-187).",
         "tags": [
           "owner"
         ],
@@ -16190,7 +16190,8 @@
               "reclaimed_task_waiting",
               "snapshot_failed",
               "build_unavailable",
-              "deploy_failed"
+              "deploy_failed",
+              "app_change_failed"
             ]
           },
           "about_kind": {
@@ -23501,7 +23502,8 @@
               "reclaimed_task_waiting",
               "snapshot_failed",
               "build_unavailable",
-              "deploy_failed"
+              "deploy_failed",
+              "app_change_failed"
             ]
           },
           "opened": {
@@ -25607,7 +25609,7 @@
       "LiveApp": {
         "type": "object",
         "additionalProperties": false,
-        "description": "What the Live app card shows for the task's Deploy a live app (FR-181), read from what the server records: the action's state, its open hosted apps or action_stopped hold and its cause, the step its unfinished helper request last reported, the receipt's address, and app.share_set and app.removed since the receipt. Null on a task with no Deploy a live app.",
+        "description": "What the Live app card shows for the task's Deploy a live app (FR-181), read from what the server records: the action's state, its open hosted apps or action_stopped hold and its cause, the step its unfinished helper request last reported, the receipt's address, app.share_set and app.removed since the receipt, and a Share or Remove app still being made. Null on a task with no Deploy a live app.",
         "properties": {
           "action_id": {
             "type": "string",
@@ -25684,6 +25686,19 @@
           "shared": {
             "type": "boolean",
             "description": "Whether the last app.share_set since the receipt turned Share on."
+          },
+          "pending": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "share_on",
+              "share_off",
+              "remove",
+              null
+            ],
+            "description": "The change the owner asked for that the helper has not yet reported (its set_share or remove_app request is unfinished): the card shows it as changing until the result arrives (FR-187). Null otherwise."
           }
         },
         "required": [
@@ -25693,7 +25708,8 @@
           "helper_step",
           "cause",
           "address",
-          "shared"
+          "shared",
+          "pending"
         ],
         "examples": [
           {
@@ -25703,7 +25719,8 @@
             "helper_step": null,
             "cause": null,
             "address": "https://pocket-to-do-7k2q.apps.example",
-            "shared": false
+            "shared": false,
+            "pending": "share_on"
           }
         ]
       },

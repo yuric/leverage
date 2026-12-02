@@ -392,6 +392,8 @@ struct HostedDeployTests {
         #expect(hosted.service.app(task: hosted.task)?.shared == false)
         hosted.service.refuseShare(status: 409, code: "app_not_live")
         #expect(!(await hosted.hosted.perform(hosted.request(.setShare, shared: true))))
+        // A Share the hosting service refused answers failed, which opens Live app change failed (FR-187).
+        #expect(await hosted.hosted.handle(hosted.request(.setShare, shared: true))?.outcome == .failed)
     }
 
     @Test("remove_app with scope app takes the whole app, asking again every look until it is done")

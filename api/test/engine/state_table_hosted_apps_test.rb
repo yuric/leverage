@@ -112,6 +112,8 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
     @action = Action.find_by!(task_id: @task.id, kind: "deploy")
     @request = queue(H::DEPLOY_APP)
     hold("deploy_failed") if @guard.include?("held_deploy_failed")
+    # A late receipt: the deploy was waived before it arrived.
+    @action.update!(state: "waived") if @guard.include?("deploy_not_open")
     return unless @guard.include?("receipt_stale")
 
     @action.update!(grant_id: "made-up-grant-2")
@@ -126,11 +128,20 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
     @task = @scenario.finishing_task(builder: @builder, actions: actions)
     @action = Action.where(task_id: @task.id).order(:position).first
     @action.update!(app_address: "https://made-up.apps.example") if @guard.include?("app_live")
+    unrecorded if @guard.include?("app_unrecorded") && kase.from == "finishing"
     return unless kase.from == "done"
 
     Leverage::Leases.end_lease(@scenario.context, @task) if @task.holder_seat_id
     @task.update!(holder_seat_id: nil)
     @scenario.send(:move, @task, "done", "task.done")
+  end
+
+  # A started deploy whose receipt failed its check: its grant and the
+  # deploy_failed hold (FR-178).
+  def unrecorded
+    @action.update!(grant_id: "made-up-grant") if @action.grant_id.blank?
+    @scenario.append("action.started", task: @task, subject: @action, payload: { grant_id: @action.grant_id }) if H.starts(@action).none?
+    hold("deploy_failed")
   end
 
   def queue(kind)

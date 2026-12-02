@@ -27,10 +27,12 @@ enum LiveAppCopy: OwnerFacingCopy {
     case waitingForReview, waitingForApproval, digestLabel
     case livePrivate, liveShared, liveNoDetails, databaseFull, addressLabel, qrLabel
     case goneRemoved, goneWaived, goneCancelled, unknownStep
+    // A Share or Remove app the helper has not yet reported (FR-187).
+    case makingShared, makingPrivate, removing
 
     // The buttons, and what VoiceOver reads for each.
-    case approveDeploy, waive, tryAgain, returnForRework, open, copy, copyLink, share, removeApp
-    case approveDeployHint, waiveHint, tryAgainHint, returnForReworkHint, openHint, copyHint
+    case approveDeploy, stop, waive, tryAgain, returnForRework, open, copy, copyLink, share, removeApp
+    case approveDeployHint, stopHint, waiveHint, tryAgainHint, returnForReworkHint, openHint, copyHint
     case shareIsOff, shareIsOn, removeAppHint
     case removeQuestion, removeExplanation, keepApp
 
@@ -98,8 +100,12 @@ enum LiveAppCopy: OwnerFacingCopy {
         case .goneWaived: "No app left. Deploy a live app was waived."
         case .goneCancelled: "No app left. The task was cancelled."
         case .unknownStep: "This version of Leverage can't show where this app stands."
+        case .makingShared: "Making it shared…"
+        case .makingPrivate: "Making it private…"
+        case .removing: "Removing the app…"
 
         case .approveDeploy: "Approve deploy"
+        case .stop: "Stop"
         case .waive: "Waive"
         case .tryAgain: "Try again"
         case .returnForRework: "Return for rework"
@@ -109,6 +115,7 @@ enum LiveAppCopy: OwnerFacingCopy {
         case .share: "Share"
         case .removeApp: "Remove app"
         case .approveDeployHint: "Approve deploy of this build"
+        case .stopHint: "Stop Deploy a live app"
         case .waiveHint: "Waive Deploy a live app"
         case .tryAgainHint: "Try that step again"
         case .returnForReworkHint: "Return the task for rework"

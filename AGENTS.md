@@ -105,8 +105,8 @@ the app, Share and Remove app. Everything is tested against stand-ins;
 nothing has run on AWS ([docs/hosted-apps/PRD.md](docs/hosted-apps/PRD.md)).
 Deploys need the hosting origin compiled into public Mac builds and the
 receipt public keys in the API's `LEVERAGE_HOSTING_KEYS`, both set when
-the hosting service is deployed; until then no deploy can succeed, and
-the server warns at startup ([Deployment](docs/DEPLOY.md#hosted-apps)).
+the hosting service is deployed; until then no deploy can succeed, the
+server refuses to add one and warns at startup ([Deployment](docs/DEPLOY.md#hosted-apps)).
 The Rules tab's Analytics section shows throughput, where task time goes,
 waiting, time per criterion, reviews, rule checks, interruptions, spend,
 figures by agent, outward actions and work in progress for a chosen period

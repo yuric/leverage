@@ -73,6 +73,8 @@ final class LiveAppCardModel {
             isConfirmingRemove = true
         case .approveDeploy:
             await run("approve-\(action)") { try await self.api.approveAction(actionID: action, key: $0) }
+        case .stop:
+            await run("stop-\(action)") { try await self.api.stopAction(actionID: action, key: $0) }
         case .waive:
             await run("waive-\(action)") { try await self.api.waiveAction(actionID: action, key: $0) }
         case .returnForRework:

@@ -9,7 +9,9 @@ module Leverage
       # the last open action. One that fails holds the task with
       # deploy_failed (cause receipt_invalid), unless it is held so already.
       # A receipt for a grant an earlier start recorded is refused
-      # invalid_state and opens no hold (the re-review, N9).
+      # invalid_state and opens no hold (the re-review, N9), and so is one
+      # for an action that is not an open Deploy a live app: waived, revoked
+      # or done already, or another kind (deploy_not_open).
       #
       # Params: id (the action), receipt (DeployReceipt).
       class RecordDeployReceipt < Entry
@@ -21,7 +23,7 @@ module Leverage
         end
 
         def refusals(ctx)
-          @guard = HostedApps.deploy?(@action) ? HostedApps.receipt_guard(@action, @task, @receipt, at: ctx.at) : "receipt_invalid"
+          @guard = HostedApps.receipt_guard(@action, @task, @receipt, at: ctx.at)
           guards = [ @guard ]
           guards << (Actions.last_open?(@action) ? "last_open_action" : "not_last_open_action") if @guard == "receipt_valid"
           [ HostedApps.helper_refusal(ctx), state_refusal(@task.state, guards) ].compact

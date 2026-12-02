@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "app.share_set v1",
-  "description": "The owner turned Share on or off for the live app of Deploy a live app (the subject); the server queued a set_share helper request, and the hosting service records the change (FR-187).",
+  "description": "The helper, acting as the app, reported the set_share request for the live app of Deploy a live app (the subject) done: the hosting service made the change the owner asked for with Share on or Share off (FR-187).",
   "type": "object",
   "additionalProperties": false,
   "properties": {

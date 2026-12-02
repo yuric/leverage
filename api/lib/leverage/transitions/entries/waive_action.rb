@@ -41,14 +41,14 @@ module Leverage
           return waive_in_review(ctx) if @task.state == "in_review"
 
           last = Actions.last_open?(@action)
-          started = @action.state == "started"
+          started = @action.state == "started" && HostedApps.deploy?(@action)
           HostedApps.withdraw(ctx, @task, [ HostedApps::BUILD, HostedApps::DEPLOY_APP ], action: @action) if HostedApps.deploy?(@action)
           waived = Actions.waive(ctx, @action)
           Finishing.settle(ctx, @task, by: waived) if last
           answered_holds.each { |hold| Holds.close(ctx, hold: hold, task: @task, choice: "waive") }
           Actions.action_check_error_holds(@action).each { |hold| Holds.close(ctx, hold: hold, task: @task) }
           Finishing.settle(ctx, @task, by: waived) unless last
-          HostedApps.queue_removal(ctx, @task, @action, scope: "deploy", grant_id: @action.grant_id) if started && HostedApps.deploy?(@action)
+          HostedApps.queue_removal(ctx, @task, @action, scope: "deploy", grant_id: @action.grant_id) if started
         end
 
         private

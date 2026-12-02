@@ -12,7 +12,8 @@ module Leverage
   # The hosting service's current and next public keys come from the
   # configuration: LEVERAGE_HOSTING_KEYS, a JSON object of key ID to PEM
   # public key (decisions.md, The receipt keys). With none configured every
-  # receipt fails its signature check. Tests install their own with keys=.
+  # receipt fails its signature check, and the FR-170 check refuses a
+  # deploy (HostedApps.check_actions!). Tests install their own with keys=.
   module DeployReceipts
     SIGNATURE = "signature".freeze
     ENV_KEYS = "LEVERAGE_HOSTING_KEYS".freeze
@@ -43,6 +44,16 @@ module Leverage
       parsed.is_a?(Hash) ? parsed.select { |id, pem| id.is_a?(String) && pem.is_a?(String) } : {}
     rescue JSON::ParserError
       {}
+    end
+
+    # Whether at least one configured key is a public key a receipt can be
+    # checked against (FR-170: without one no deploy is added).
+    def usable_key?(keys = DeployReceipts.keys)
+      keys.values.any? do |pem|
+        OpenSSL::PKey.read(pem).public?
+      rescue OpenSSL::PKey::PKeyError, ArgumentError
+        false
+      end
     end
 
     # Why the configured keys accept no receipt, or nil when they hold one.

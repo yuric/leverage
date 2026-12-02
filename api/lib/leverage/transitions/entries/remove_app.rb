@@ -3,10 +3,15 @@ module Leverage
     module Entries
       # Remove app (PRD FR-187): the owner takes the live app, its database
       # and its images down. It queues a remove_app helper request with
-      # scope app and writes app.removed, after which Set app share and
-      # Remove app are refused. Refused invalid_state for an action that is
-      # not Deploy a live app, and while no receipt names its app or after
-      # app.removed (the re-review, N10).
+      # scope app and writes no event: app.removed is written when the
+      # helper reports the app taken down (report_request_result), after
+      # which Set app share and Remove app are refused. A started deploy
+      # held with deploy_failed whose receipt was never accepted
+      # (app_unrecorded, FR-178) gets a removal of scope deploy instead,
+      # with its grant, so an app the hosting service created is not
+      # stranded. Refused invalid_state for an action that is not Deploy a
+      # live app, and while no receipt names its app or after app.removed
+      # (the re-review, N10).
       #
       # Params: id (the action).
       class RemoveApp < Entry
@@ -18,7 +23,7 @@ module Leverage
 
         def refusals(_ctx)
           guards = if HostedApps.deploy?(@action)
-            [ "deploy_action", HostedApps.live_app?(@action) ? "app_live" : "no_live_app" ]
+            [ "deploy_action", @guard = HostedApps.app_guard(@action) ]
           else
             [ "not_deploy_action" ]
           end
@@ -26,8 +31,11 @@ module Leverage
         end
 
         def perform(ctx)
-          HostedApps.queue_removal(ctx, @task, @action, scope: "app")
-          ctx.emit("app.removed", task: @task, subject: @action, payload: {})
+          if @guard == "app_unrecorded"
+            HostedApps.queue_removal(ctx, @task, @action, scope: "deploy", grant_id: @action.grant_id)
+          else
+            HostedApps.queue_removal(ctx, @task, @action, scope: "app")
+          end
           @result = nil
         end
       end

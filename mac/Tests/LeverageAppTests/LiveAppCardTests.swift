@@ -232,8 +232,10 @@ struct LiveAppCardTests {
             ("build", Fixtures.building, []),
             ("uploading", Fixtures.uploading, []),
             ("deploying", Fixtures.deploying(.startDatabase), [.waive]),
-            ("waiting for approval", Fixtures.waitingForApproval, [.approveDeploy, .waive]),
+            ("waiting for approval", Fixtures.waitingForApproval, [.approveDeploy, .stop]),
             ("failed after start", Fixtures.deployFailed(.pushFailed), [.tryAgain, .waive]),
+            ("failed after start, receipt failed", Fixtures.deployFailed(.receiptInvalid),
+             [.tryAgain, .waive, .removeApp]),
             ("failed before start", Fixtures.stopped(.buildFailed), [.returnForRework, .waive]),
             ("failed before start, no rework", Fixtures.stopped(.buildFailed, rework: false), [.waive]),
             ("live", Fixtures.live(), [.open, .copyLink, .shareOn, .removeApp]),
@@ -253,7 +255,7 @@ struct LiveAppCardTests {
     func buttonWords() {
         let words = LiveAppButton.allCases.map { LiveAppWords.label($0, shared: false) }
         #expect(words == [
-            "Approve deploy", "Waive", "Try again", "Return for rework", "Open", "Copy", "Share", "Share",
+            "Approve deploy", "Stop", "Waive", "Try again", "Return for rework", "Open", "Copy", "Share", "Share",
             "Remove app",
         ])
         #expect(LiveAppWords.label(.copyLink, shared: true) == "Copy link")
@@ -278,6 +280,7 @@ struct LiveAppCardTests {
         owner.script {
             $0.approveAction = ok
             $0.waiveAction = ok
+            $0.stopAction = ok
             $0.retrySnapshot = ok
             $0.retryBuild = ok
             $0.retryDeploy = ok
@@ -306,6 +309,7 @@ struct LiveAppCardTests {
             (Fixtures.deployFailed(.pushFailed), .tryAgain, .retryDeploy, action, nil),
             (Fixtures.deploying(.upload), .waive, .waiveAction, action, nil),
             (Fixtures.waitingForApproval, .approveDeploy, .approveAction, action, nil),
+            (Fixtures.waitingForApproval, .stop, .stopAction, action, nil),
             (Fixtures.stopped(.manifestInvalid), .returnForRework, .returnForRework, task,
              .object(["criterion_ids": .array([])])),
         ]
@@ -351,6 +355,56 @@ struct LiveAppCardTests {
         #expect(LiveAppCopy.removeQuestion.text == "Remove this app?")
         #expect(LiveAppCopy.removeExplanation.text
             == "The app, its database and its images are taken down. This can't be undone.")
+    }
+
+    @Test("waiting for approval offers Stop, never Waive, which its approval hold refuses (FR-181)")
+    func waitingForApprovalStops() async throws {
+        let (model, owner, _, _, _) = await loaded(Fixtures.waitingForApproval)
+        #expect(model.card?.buttons.contains(.waive) == false)
+        await model.perform(.waive)
+        #expect(owner.calls.isEmpty)
+        await model.perform(.stop)
+        let call = try #require(owner.calls.last)
+        #expect(call.operation == .stopAction)
+        #expect(call.path == ["id": Fixtures.actionID.contractString])
+        #expect(model.failure == nil)
+    }
+
+    @Test("a Share or Remove app still being made says so and is not offered again (FR-187)")
+    func pendingChange() {
+        let cases: [(LiveApp.Pending, Bool, String)] = [
+            (.shareOn, false, "Making it shared…"),
+            (.shareOff, true, "Making it private…"),
+            (.remove, false, "Removing the app…"),
+            (.remove, true, "Removing the app…"),
+        ]
+        for (pending, shared, headline) in cases {
+            let made = card(Fixtures.live(shared: shared, pending: pending))
+            #expect(made?.headline == headline, "\(pending)")
+            #expect(made?.buttons == [.open, .copyLink], "\(pending)")
+            #expect(made?.details?.pending == pending)
+        }
+        // With no change pending, the live app reads as before.
+        #expect(card(Fixtures.live(shared: true))?.headline == "Online. Anyone with the link can open it.")
+    }
+
+    @Test("Remove app is offered after a deploy whose receipt failed its check, and no other failure (FR-178)")
+    func removeAfterReceiptFailed() async throws {
+        for cause in DeployFailureCause.allCases where cause != .receiptInvalid {
+            #expect(card(Fixtures.deployFailed(cause))?.buttons == [.tryAgain, .waive], "\(cause)")
+        }
+        #expect(card(Fixtures.deployFailed(nil))?.buttons == [.tryAgain, .waive])
+        // While that Remove app is being made, it is not offered again.
+        #expect(card(Fixtures.deployFailed(.receiptInvalid, pending: .remove))?.buttons == [.tryAgain, .waive])
+
+        let (model, owner, _, _, _) = await loaded(Fixtures.deployFailed(.receiptInvalid))
+        await model.perform(.removeApp)
+        #expect(model.isConfirmingRemove)
+        #expect(owner.calls.isEmpty)
+        await model.confirmRemove()
+        let call = try #require(owner.calls.last)
+        #expect(call.operation == .removeApp)
+        #expect(call.path == ["id": Fixtures.actionID.contractString])
     }
 
     @Test("Open and Copy use live_app's address in every build, and send no command")

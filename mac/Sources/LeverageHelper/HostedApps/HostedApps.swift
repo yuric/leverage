@@ -39,7 +39,9 @@ protocol HostedSessionSource: Sendable {
 /// while the helper works; the server refuses a result for them, so none
 /// is sent. A refused or lost command is logged, and the server's
 /// 120-second timer takes it from there. Share and Remove app answer a
-/// result as the other requests do.
+/// result as the other requests do: the server writes app.share_set or
+/// app.removed only from a finished one, and a failed one opens Live app
+/// change failed (FR-187).
 struct HostedApps: Sendable {
     let api: any HelperAPI
     let hosting: (any HostingAPI)?
@@ -370,9 +372,10 @@ struct HostedApps: Sendable {
         }
     }
 
-    /// The grant whose deploy alone a removal takes down, for the waive of
-    /// a started deploy (scope deploy, FR-180); nil takes the whole app
-    /// (scope app, FR-187).
+    /// The grant whose deploy alone a removal takes down (scope deploy): for
+    /// the waive or cancel of a started deploy (FR-180), or Remove app after
+    /// a deploy whose receipt failed its check (FR-178). Nil takes the whole
+    /// app (scope app, FR-187).
     static func removalGrant(of request: HelperRequest) -> String? {
         request.params.scope == .deploy ? request.params.grantID : nil
     }
