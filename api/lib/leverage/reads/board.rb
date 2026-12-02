@@ -156,7 +156,11 @@ module Leverage
           @ready = tasks.select { |task| task.state == "ready" }
           @in_review = tasks.select { |task| task.state == "in_review" }
           @asked = (@ready + @in_review).to_set(&:id)
-          @builders = seats(workspace_id, "builder") if @ready.any?
+          if @ready.any?
+            @builders = seats(workspace_id, "builder")
+            @review_starts = review_starts(workspace_id)
+            @standing = {}
+          end
           if @in_review.any?
             @reviewers = seats(workspace_id, "reviewer")
             @general_in_workspace = Seat.exists?(workspace_id: workspace_id, role: "general", removed_at: nil)
@@ -217,11 +221,30 @@ module Leverage
         end
 
         def ready(task)
-          seats = @builders.select { |seat| Eligibility.claim_standing?(seat, task) }
+          seats = standing(task)
           cause = @causes[task.id]
           # A General seat's review history can change who counts at the same rank.
           key = [ task.minimum_strength_rank, cause, seats.map(&:id) ]
           @memo.fetch(key) { @memo[key] = account(seats, task, limit: cause == "credential_limit") }
+        end
+
+        # Ready cards can have the same rank and delegate but a different
+        # set of prior reviewers. Reuse the engine's standing test and give
+        # it all relevant review starts from this snapshot.
+        def standing(task)
+          reviewed = @review_starts.fetch(task.id, [])
+          key = [ task.minimum_strength_rank, task.delegate_seat_id, reviewed ]
+          @standing[key] ||= @builders.select do |seat|
+            Eligibility.claim_standing?(seat, task, builders: @builders, reviewed: ->(builder, _) { reviewed.include?(builder.id) })
+          end
+        end
+
+        def review_starts(workspace_id)
+          return {} if @builders.none? { |seat| seat.role == "general" }
+
+          Event.where(workspace_id: workspace_id, task_id: @ready.map(&:id), type: "review.started", actor_kind: "seat",
+            actor_id: @builders.map(&:id)).pluck(:task_id, :actor_id).group_by(&:first)
+            .transform_values { |pairs| pairs.map(&:last).uniq.sort }
         end
 
         def in_review(task)
