@@ -10,6 +10,15 @@ public struct WorkspaceLabel: Codable, Equatable, Identifiable, Sendable {
         self.name = name
         self.colour = colour
     }
+
+    enum CodingKeys: String, CodingKey { case id, name, colour }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeID(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(colour, forKey: .colour)
+    }
 }
 
 public struct LabelsList: Codable, Equatable, Sendable {
