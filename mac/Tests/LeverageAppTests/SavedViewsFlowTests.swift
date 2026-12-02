@@ -39,14 +39,16 @@ struct SavedViewsFlowTests {
         let saved = view("No change for a day", filters: ViewFilters(minimumHoursInState: 24))
         let task = BoardTask(task: TaskScreenFixtures.summary(.working))
         let count = Locked(0)
+        let replies = Locked(0)
         let signal = Locked(false)
         let event = TaskScreenFixtures.event(.taskLabelsChanged, seq: 2, taskID: task.task.id)
         owner.script {
             $0.views = { .init(views: [.init(view: saved, count: count.value)]) }
             $0.viewTasks = { _ in
                 let read = count.value
+                let reply = replies.update { $0 += 1; return $0 }
                 return .init(view: .init(view: saved, count: read), tasks: read == 0 ? [] : [task],
-                             asOf: Date(timeIntervalSince1970: TimeInterval(100 + read)))
+                             asOf: Date(timeIntervalSince1970: TimeInterval(100 + reply)))
             }
             $0.events = { after, _, _ in
                 try await Task.sleep(for: .milliseconds(10))
@@ -56,14 +58,19 @@ struct SavedViewsFlowTests {
         }
         let model = SavedViewsModel(api: owner)
         let feed = EventFeed(owner: owner)
+        await model.select(saved.id)
+        let initial = try #require(model.selected)
+        #expect(initial.view.count == 0)
         let watched = Task { await model.watch(feed: feed) }
         defer { watched.cancel(); feed.stop() }
+        try #require(await ShellFixtures.eventually(timeout: .seconds(3)) {
+            model.selected.map { $0.asOf > initial.asOf && $0.view.count == 0 } == true
+                && model.views.first?.count == 0
+        })
         feed.noteRead(asOfSeq: 1)
-        await model.select(saved.id)
-        #expect(model.selected?.view.count == 0)
+        let committed = ContinuousClock.now
         count.value = 1
         signal.value = true
-        let committed = ContinuousClock.now
         while feed.revision == 0 || model.selected?.view.count != 1 {
             guard ContinuousClock.now - committed < .seconds(5) else { break }
             try await Task.sleep(for: .milliseconds(10))
@@ -73,14 +80,15 @@ struct SavedViewsFlowTests {
         #expect(model.selected?.tasks.count == 1)
         watched.cancel()
         await watched.value
+        let afterEvent = try #require(model.selected)
         let timingOnly = Task { await model.watch(feed: feed, refreshEvery: .milliseconds(80)) }
         defer { timingOnly.cancel() }
-        let previousReads = owner.calls.filter { $0.operation == .getViewTasks }.count
-        try #require(await ShellFixtures.eventually {
-            owner.calls.filter { $0.operation == .getViewTasks }.count > previousReads
+        try #require(await ShellFixtures.eventually(timeout: .seconds(3)) {
+            model.selected.map { $0.asOf > afterEvent.asOf && $0.view.count == 1 } == true
+                && model.views.first?.count == 1
         })
-        count.value = 0
         let threshold = ContinuousClock.now
+        count.value = 0
         while model.selected?.view.count != 0 {
             guard ContinuousClock.now - threshold < .seconds(3) else { break }
             try await Task.sleep(for: .milliseconds(10))
@@ -89,6 +97,50 @@ struct SavedViewsFlowTests {
         #expect(model.selected?.tasks.isEmpty == true)
         #expect(feed.revision == 1)
         #expect(SavedViewsModel.refreshEvery <= .seconds(60))
+    }
+
+    @Test(arguments: [true, false])
+    func aRefreshKeepsACompletedSelectionWhileIgnoringAnOlderLateReply(selectionRepliesFirst: Bool) async throws {
+        let owner = FakeOwnerAPI()
+        let saved = view("Waiting on you")
+        let task = BoardTask(task: TaskScreenFixtures.summary(.working))
+        let requested = Locked(0)
+        let completeSelection = AsyncStream<Void>.makeStream()
+        let completeRefresh = AsyncStream<Void>.makeStream()
+        owner.script {
+            $0.views = { .init(views: [.init(view: saved, count: 1)]) }
+            $0.viewTasks = { id in
+                #expect(id == saved.id)
+                let read = requested.update { $0 += 1; return $0 }
+                let gate = read == 1 ? completeSelection.stream : completeRefresh.stream
+                for await _ in gate {}
+                return .init(view: .init(view: saved, count: read - 1), tasks: read == 1 ? [] : [task],
+                             asOf: Date(timeIntervalSince1970: TimeInterval(read)))
+            }
+        }
+        let model = SavedViewsModel(api: owner)
+        let selection = Task { await model.select(saved.id) }
+        defer { completeSelection.continuation.finish(); selection.cancel() }
+        try #require(await ShellFixtures.eventually(timeout: .seconds(3)) { requested.value == 1 })
+        let refresh = Task { await model.refresh() }
+        defer { completeRefresh.continuation.finish(); refresh.cancel() }
+        try #require(await ShellFixtures.eventually(timeout: .seconds(3)) { requested.value == 2 })
+
+        if selectionRepliesFirst {
+            completeSelection.continuation.finish()
+            await selection.value
+            #expect(model.selected?.view.count == 0)
+            completeRefresh.continuation.finish()
+            await refresh.value
+        } else {
+            completeRefresh.continuation.finish()
+            await refresh.value
+            completeSelection.continuation.finish()
+            await selection.value
+        }
+        #expect(model.selected?.tasks.map(\.task.id) == [task.task.id])
+        #expect(model.selected?.view.count == 1)
+        #expect(model.views.first?.count == 1)
     }
 
     @Test func aSelectionChangeCannotAdoptThePreviousViewsSlowRead() async throws {
@@ -110,9 +162,7 @@ struct SavedViewsFlowTests {
         let model = SavedViewsModel(api: owner)
         let pending = Task { await model.select(older.id) }
         defer { release.value = true; pending.cancel() }
-        let deadline = ContinuousClock.now + .seconds(3)
-        while !started.value && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(started.value)
+        try #require(await ShellFixtures.eventually(timeout: .seconds(3)) { started.value })
         await model.select(newer.id)
         release.value = true
         await pending.value
