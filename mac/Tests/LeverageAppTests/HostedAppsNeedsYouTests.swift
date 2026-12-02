@@ -55,6 +55,15 @@ struct HostedAppsNeedsYouTests {
         #expect(row.buttons.map(\.label) == ["Try again", "Waive"])
     }
 
+    @Test("Build not possible without the containerd image store: names the Docker setting to turn on")
+    func buildUnsupported() async throws {
+        let (model, _) = await loaded([item(.buildUnavailable, cause: "docker_unsupported")])
+        let row = try #require(model.rows.first)
+        #expect(row.heading == "Build not possible")
+        #expect(row.body == "Fix the totals on the invoice page can't go on yet. Docker needs the containerd image store. Turn it on in Docker Desktop's settings. It is built as soon as that setting is on.")
+        #expect(row.buttons.map(\.label) == ["Try again", "Waive"])
+    }
+
     @Test("Deploy failed: the step and the reason, with Try again and Waive")
     func deployFailed() async throws {
         let (model, _) = await loaded([item(.deployFailed, cause: "health_check_failed")])

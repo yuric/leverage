@@ -563,8 +563,13 @@ enum NeedsYouWords {
         case .buildUnavailable:
             let unavailable = cause.flatMap(BuildUnavailableCause.init(rawValue:))
             reason = LiveAppWords.buildUnavailable(unavailable)
+            switch unavailable {
             // The server's timer: the Mac app was closed or its helper stopped (FR-175).
-            then = unavailable == .noHelperRunning ? .buildUnavailableNoHelperBody : .buildUnavailableBody
+            case .noHelperRunning?: then = .buildUnavailableNoHelperBody
+            // Docker answers but keeps images outside its containerd image store.
+            case .dockerUnsupported?: then = .buildUnavailableSettingBody
+            default: then = .buildUnavailableBody
+            }
         default:
             let failure = cause.flatMap(DeployFailureCause.init(rawValue:))
             reason = LiveAppWords.failure(step: LiveAppCard.step(for: failure), cause: failure)

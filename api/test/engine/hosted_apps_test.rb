@@ -186,6 +186,14 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert held("owner_approval")
   end
 
+  test "an engine without the containerd image store holds the build with docker_unsupported" do
+    at(:review_passed)
+    asked = request("build_image")
+    assert apply("report_build_unavailable", @helper, { "id" => @action.id, "helper_request_id" => asked.id, "cause" => "docker_unsupported" }).completed?
+    assert_equal "docker_unsupported", InboxItem.find_by!(hold_id: held("build_unavailable").id).facts["cause"]
+    assert_includes H::UNFINISHED, asked.reload.state, "the build runs once Docker can keep its manifest"
+  end
+
   test "the timer holds a silent build with no helper running" do
     at(:review_passed)
     silent(request("build_image"))

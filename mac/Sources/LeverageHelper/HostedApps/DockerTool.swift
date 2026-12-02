@@ -75,13 +75,13 @@ struct DockerTool: Sendable {
     /// store; else why the build cannot start. Only that store keeps the
     /// manifest buildx made through `--load` and the push, so only there is
     /// the pushed digest the approved one (FR-177). An engine without it is
-    /// reported `docker_not_running`, the contract's nearest cause.
+    /// reported `docker_unsupported`.
     func unavailable() async -> BuildUnavailableCause? {
         guard program != nil else { return .dockerNotInstalled }
         guard let result = try? await run(["info", "--format", "{{json .DriverStatus}}"], limit: timings.dockerCheck),
               result.succeeded else { return .dockerNotRunning }
         guard Self.usesContainerdStore(String(decoding: result.standardOutput, as: UTF8.self)) else {
-            return .dockerNotRunning
+            return .dockerUnsupported
         }
         return nil
     }

@@ -461,6 +461,7 @@ public enum BriefEntryKind: String, Codable, CaseIterable, Sendable {
 public enum BuildUnavailableCause: String, Codable, CaseIterable, Sendable {
     case dockerNotRunning = "docker_not_running"
     case dockerNotInstalled = "docker_not_installed"
+    case dockerUnsupported = "docker_unsupported"
     case noHelperRunning = "no_helper_running"
 }
 

@@ -388,6 +388,17 @@ class HostedAppsContractTest < Minitest::Test
     end
   end
 
+  # An engine without Docker Desktop's containerd image store cannot keep
+  # the manifest the approval binds: the helper reports docker_unsupported,
+  # and the item's facts carry it (FR-175, FR-177).
+  def test_an_engine_without_the_containerd_store_is_its_own_cause
+    assert_includes lists.fetch("build_unavailable_causes"), "docker_unsupported"
+    assert_includes schemas.dig("ReportBuildUnavailableRequest", "properties", "cause", "enum"), "docker_unsupported"
+    entry = Leverage::Contract.needs_you.fetch("items").find { |candidate| candidate["item"] == "build_unavailable" }
+    assert_equal lists.fetch("build_unavailable_causes"), entry.dig("facts", "properties", "cause", "enum")
+    assert validator("ReportBuildUnavailableRequest").valid?({ "helper_request_id" => "00000000-0000-4000-8000-000000000001", "cause" => "docker_unsupported" })
+  end
+
   # N6: the reports name their request and a hosted hold is never doubled.
   def test_the_reports_name_their_request
     { "report_snapshot_failed" => "snapshot_failed", "report_build_unavailable" => "build_unavailable",

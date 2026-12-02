@@ -127,7 +127,7 @@ struct HostedDigestTests {
         let hash = try #require(hosted.body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self)?.snapshotHash)
         try hosted.scenario(#"{"image_store": "classic"}"#)
         #expect(!(await hosted.hosted.perform(hosted.request(.buildImage, snapshotHash: hash))))
-        #expect(hosted.body(.reportBuildUnavailable, as: ReportBuildUnavailableRequest.self)?.cause == .dockerNotRunning)
+        #expect(hosted.body(.reportBuildUnavailable, as: ReportBuildUnavailableRequest.self)?.cause == .dockerUnsupported)
         #expect(!hosted.dockerArguments().contains { $0.first == "buildx" })
         #expect(hosted.rig.calls(.recordImageDigest).isEmpty)
     }

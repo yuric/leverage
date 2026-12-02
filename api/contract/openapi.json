@@ -25588,7 +25588,8 @@
             "type": "string",
             "enum": [
               "docker_not_running",
-              "docker_not_installed"
+              "docker_not_installed",
+              "docker_unsupported"
             ]
           }
         },
@@ -25659,6 +25660,7 @@
               "copy_failed",
               "docker_not_installed",
               "docker_not_running",
+              "docker_unsupported",
               "health_check_failed",
               "hosting_unreachable",
               "manifest_invalid",

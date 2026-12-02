@@ -166,6 +166,7 @@ struct LiveAppCardTests {
         #expect(words == [
             "Open Docker to build this app.",
             "Install Docker Desktop, then open it, to build this app.",
+            "Docker needs the containerd image store. Turn it on in Docker Desktop's settings.",
             "Open Leverage on this Mac to build this app.",
         ])
         #expect(card(Fixtures.buildUnavailable(nil))?.headline == "This app can't be built on this Mac right now.")
