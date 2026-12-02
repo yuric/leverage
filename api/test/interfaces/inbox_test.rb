@@ -220,8 +220,8 @@ class InboxTest < CommittingTestCase
       action_ids: [ action.id ], approved_by_kind: action.approved_by_kind, approved_by_id: action.approved_by_id,
       builder_announced_start: false
     })
-    all = %w[offer_again mark_done waive cancel]
-    unavailable = %w[mark_done waive cancel]
+    all = %w[offer_again mark_done waive cancel other]
+    unavailable = %w[mark_done waive cancel other]
 
     assert_equal all, read.fetch("items").sole.fetch("choices")
 
@@ -248,7 +248,7 @@ class InboxTest < CommittingTestCase
     rows = read.fetch("items")
 
     assert_equal [ nonblocking.id, blocking.id ], rows.map { |item| item.fetch("facts").fetch("question_id") }
-    assert_equal [ [ "answer" ], [ "answer" ] ], rows.map { |item| item.fetch("choices") }
+    assert_equal [ %w[answer other], %w[answer other] ], rows.map { |item| item.fetch("choices") }
     assert_nil rows.first.fetch("hold_id")
     assert_equal Hold.find_by!(task_id: task.id, reason: "owner_question").id, rows.last.fetch("hold_id")
   end

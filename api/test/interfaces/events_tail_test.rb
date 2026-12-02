@@ -18,6 +18,37 @@ class EventsTailTest < CommittingTestCase
     @all = Event.where(workspace_id: scenario.workspace_id).order(:seq).to_a
   end
 
+  test "the owner reads only notes named by this events page after resolution and deletion" do
+    project = scenario.project
+    ActiveRecord::Base.transaction { Leverage::Projects.pause(scenario.context, project, by: :budget) }
+    item = InboxItem.find_by!(workspace_id: scenario.workspace_id, about_id: project.id, state: "open")
+    make_headers = -> { { "Authorization" => "Bearer #{@token}", "Idempotency-Key" => SecureRandom.uuid } }
+    text = "Use the sample project for billing."
+    binding = { item_id: item.id, revision: item.revision, choice: "other", shown_values: { text: text } }
+    post "/v1/owner/inbox/#{item.id}/notes", params: { text: text, binding: binding }, headers: make_headers.call, as: :json
+    assert_response :ok, response.body
+    note_id = response.parsed_body.dig("result", "note_id")
+    event = Event.find_by!(workspace_id: scenario.workspace_id, subject_id: item.id, type: "inbox.note_added")
+    assert_equal({ "note_id" => note_id }, event.payload)
+
+    post "/v1/owner/projects/#{project.id}/resume", headers: make_headers.call
+    assert_response :ok, response.body
+    assert_equal "resolved", item.reload.state
+    tail("after_seq=#{event.seq - 1}&limit=1")
+    assert_response_matches_contract
+    note = response.parsed_body.fetch("notes").sole
+    assert_equal [ note_id, item.id, text ], note.values_at("id", "inbox_item_id", "text")
+    tail("after_seq=#{event.seq}&limit=1")
+    assert_empty response.parsed_body.fetch("notes", [])
+
+    post "/v1/owner/projects/#{project.id}/delete-content", headers: make_headers.call
+    assert_response :ok, response.body
+    tail("after_seq=#{event.seq - 1}&limit=1")
+    assert_response_matches_contract
+    assert_equal note.merge("text" => nil), response.parsed_body.fetch("notes").sole
+    refute_includes response.body, text
+  end
+
   def tail(query = "", token: @token)
     get "/v1/owner/events#{"?#{query}" unless query.empty?}", headers: { "Authorization" => "Bearer #{token}" }.compact
   end

@@ -92,11 +92,13 @@ module Leverage
       # pending transition completes: perform, then check its effects.
       def perform(ctx, entry, requested_at: ctx.at)
         first = ctx.events.length
+        displayed = InboxChoiceChanges.before(ctx, entry.command)
         entry.perform(ctx)
         SeatRestarts.completed_work(ctx, entry.command, first_event: first, requested_at: requested_at)
         ReclaimWait.after_command(ctx, first_event: first)
         ReviewerEligibility.after_command(ctx, entry) unless credential_bookkeeping?(entry, ctx)
         ClaimRefusals.after_command(ctx, entry)
+        InboxChoiceChanges.after(ctx, entry.command, displayed, first_event: first)
       end
 
       # Tests only: answers apply from the stand-in inside the block.
@@ -133,11 +135,15 @@ module Leverage
 
           Timers.apply_due(ctx)
           entry = entry_class.new(request.command)
-          entry.load(ctx)
-          refusal = Precedence.first(refusals(ctx, entry))
-          outcome = refusal ? Outcome.refused(refusal) : gated(ctx, entry, timing)
-          Finishing.after_command(ctx) unless entry.command == "add_comment" || credential_bookkeeping?(entry, ctx)
-          AgentTasks.after_command(ctx, outcome)
+          if SolutionBinding.valid?(ctx)
+            entry.load(ctx)
+            refusal = Precedence.first(refusals(ctx, entry))
+            outcome = refusal ? Outcome.refused(refusal) : gated(ctx, entry, timing)
+            Finishing.after_command(ctx) unless entry.command == "add_comment" || credential_bookkeeping?(entry, ctx)
+            AgentTasks.after_command(ctx, outcome)
+          else
+            outcome = Outcome.refused(Refusal.new(code: "invalid_state"))
+          end
           pending = PendingTransitions.for_request(request)
           outcome = Outcome.new(outcome: :pending) if pending && !outcome.refused?
           unless request.by_app?

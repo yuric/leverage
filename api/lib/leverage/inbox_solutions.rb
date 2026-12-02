@@ -1,0 +1,153 @@
+module Leverage
+  # The same options are used for the owner read, recommendation material
+  # and a pick's validation under the workspace lock (FR-137 to FR-141).
+  class InboxSolutions
+    def self.definition(kind)
+      Contract.needs_you.fetch("items").find { |entry| entry.fetch("item") == kind } ||
+        raise(KeyError, "No Needs you choices for #{kind}")
+    end
+
+    def self.choice_ids(kind)
+      definition(kind).fetch("choices").pluck("choice")
+    end
+
+    def self.options(item)
+      new(item.workspace_id, [ item ]).options(item)
+    end
+
+    def self.navigation(workspace_id, item_id, revision, choice)
+      item = InboxItem.find_by(id: item_id, workspace_id: workspace_id) || raise(Transitions::NotFound, "No such item")
+      return unless item.state == "open" && item.revision == revision && options(item).any? { |option| option[:choice] == choice }
+
+      case choice
+      when "open_agents" then { screen: "agents" }
+      when "open_task" then { screen: "task", task_id: item.about_id } if item.about_kind == "task"
+      end
+    end
+
+    def initialize(workspace_id, items)
+      @workspace_id = workspace_id
+      @tasks = lookup(Task, items.filter_map { |i| i.about_id if i.about_kind == "task" })
+      @projects = lookup(Project, @tasks.values.map(&:project_id) + items.filter_map { |i| i.about_id if i.about_kind == "project" })
+      @questions = lookup(Question, items.map { |i| i.facts["question_id"] })
+      @access = AccessRequest.where(workspace_id: workspace_id, hold_id: items.filter_map { |i| i.hold_id if i.kind == "access_request" })
+        .index_by(&:hold_id)
+      @latest_responses = AccessResponse.where(workspace_id: workspace_id, access_request_id: @access.values.map(&:id))
+        .where.not(text: nil).select("DISTINCT ON (access_request_id) access_responses.*")
+        .order(:access_request_id, created_at: :desc, id: :desc).index_by(&:access_request_id)
+      @checks = lookup(RuleCheck, items.map { |i| i.facts["rule_check_id"] })
+      @actions = lookup(Action, items.flat_map { |i| Array(i.facts["action_id"] || i.facts["action_ids"]) })
+      seat_ids = items.flat_map { |i| [ i.facts["seat_id"], i.facts["asking_seat_id"] ] }
+      seat_ids.concat(@tasks.values.flat_map { |t| [ t.holder_seat_id, t.builder_seat_id ] })
+      seat_ids.concat(@questions.values.map(&:asking_seat_id)).concat(@access.values.map(&:asking_seat_id))
+      @agents = lookup(Seat, seat_ids)
+      @action_started = items.filter_map { |i| i.about_id if i.kind == "stopped_action" }.uniq.to_h do |id|
+        [ id, Actions.any_started?(@tasks.fetch(id)) ]
+      end
+      @notes = InboxNote.where(workspace_id: workspace_id, inbox_item_id: items.filter_map { |i| i.id unless i.about_kind == "task" })
+        .where.not(text: nil).order(:created_at, :id).group_by(&:inbox_item_id)
+    end
+
+    def fields(item, detail: nil)
+      task = @tasks[item.about_id]
+      question = @questions[item.facts["question_id"]]
+      request = @access[item.hold_id]
+      action = @actions[item.facts["action_id"] || Array(item.facts["action_ids"]).first]
+      tried = question&.text || @checks[item.facts["rule_check_id"]]&.reason || action&.description || detail
+      agent_id = request&.asking_seat_id || question&.asking_seat_id || item.facts["seat_id"] || task&.holder_seat_id || task&.builder_seat_id
+      attributes = { revision: item.revision, solutions: options(item), recommended_choice: item.recommended_choice,
+        recommendation_reason: item.recommendation_reason, suggested_value: item.suggested_value,
+        notes: @notes.fetch(item.id, []).map { |note| self.class.note(note) }, tried: tried,
+        needed: question&.text || (detail if request), task_title: task&.title, project_name: @projects[task&.project_id]&.name,
+        agent_name: @agents[agent_id]&.name }
+      if request
+        latest = @latest_responses[request.id]
+        attributes[:latest_response] = Reads::Shapes.access_response(latest) if latest
+        attributes[:facts] = item.facts.merge("access_request_id" => request.id, "asking_seat_id" => request.asking_seat_id)
+      end
+      attributes
+    end
+
+    def self.note(row)
+      { id: row.id, inbox_item_id: row.inbox_item_id, text: row.text, created_at: Reads::Shapes.time(row.created_at) }
+    end
+
+    def options(item)
+      definition = self.class.definition(item.kind)
+      choices = definition.fetch("choices")
+      entries = case item.kind
+      when "question_passed_on" then question_options(item, definition)
+      when "access_request" then access_options(item, definition)
+      else
+        choices.filter_map do |entry|
+          choice = entry.fetch("choice")
+          next if choice == "other" || !available?(item, choice)
+
+          values = item.recommended_choice == choice ? item.suggested_value.to_h : {}
+          option(choice, wording(entry, values), values)
+        end
+      end
+      recommended = entries.find do |entry|
+        entry[:choice] == item.recommended_choice &&
+          (item.kind != "question_passed_on" || entry[:shown_values] == item.suggested_value)
+      end
+      recommended&.merge!(recommended: true, reason: item.recommendation_reason)
+      other = choices.find { |entry| entry.fetch("choice") == "other" }
+      entries << option("other", other.fetch("solution")) if other
+      entries
+    end
+
+    private
+
+    def lookup(model, ids)
+      model.where(workspace_id: @workspace_id, id: ids.compact.uniq).index_by(&:id)
+    end
+
+    def option(choice, text, values = {})
+      { choice: choice, text: text, shown_values: values, recommended: false, reason: nil }
+    end
+
+    def question_options(item, definition)
+      question = @questions[item.facts["question_id"]]
+      return [] unless question && !item.content_deleted_at
+      if question.solutions.present?
+        return question.solutions.map { |s| option("answer", s.fetch("text"), "answer" => s.fetch("text")) }
+      end
+      return [] if question.assumption.blank?
+
+      [ option("answer", definition.fetch("solution_fallback").sub("{assumption}") { question.assumption }, "answer" => question.assumption) ]
+    end
+
+    def access_options(item, definition)
+      choices = @access[item.hold_id]&.solutions || [ { "text" => definition.fetch("solution_fallback"), "settles" => true } ]
+      entries = choices.map { |s| option(s.fetch("settles") ? "mark_access_granted" : "save_response", s.fetch("text"), s.slice("text", "settles")) }
+      cancel = definition.fetch("choices").find { |entry| entry.fetch("choice") == "cancel" }
+      entries << option("cancel", cancel.fetch("solution"))
+    end
+
+    def available?(item, choice)
+      return false unless item.choices.include?(choice)
+      if choice == "offer_again"
+        agent = @agents[@tasks[item.about_id]&.builder_seat_id]
+        return agent && agent.enabled && !agent.removed_at && Roles.roles_acting_as("builder").include?(agent.role)
+      end
+      return !item.facts["any_action_started"] && !@action_started[item.about_id] if choice == "return_for_rework"
+
+      true
+    end
+
+    def wording(entry, values)
+      word = entry.fetch("solution")
+      %w[budget budget_cap].each do |key|
+        next unless word.include?("{#{key}}")
+
+        value = values[key]
+        return word.sub(/ to \{\w+\}/, "") if value.nil?
+
+        amount = BigDecimal(value.to_s).to_s("F").sub(/\.0\z/, "")
+        return word.sub("{#{key}}", "$#{amount}")
+      end
+      word
+    end
+  end
+end

@@ -51,7 +51,7 @@ module Leverage
       definition = Contract.needs_you.fetch("items").find { |item| item.fetch("item") == "agent_task_incomplete" }
       item = InboxItem.create!(workspace_id: task.workspace_id, kind: definition.fetch("item"), about_kind: "task",
         about_id: task.id, hold_id: hold.id, facts: { seat_id: seat_id }, opened_at: ctx.at,
-        choices: InboxItems.executable_choices(definition).pluck("choice"))
+        choices: definition.fetch("choices").pluck("choice"))
       ctx.emit("inbox.opened", task: task, subject: item, cause_id: opened.id, actor_kind: "app", actor_id: nil,
         payload: { kind: item.kind })
     end
@@ -65,7 +65,7 @@ module Leverage
         return if cap_items(ctx).exists?
 
         item = InboxItem.create!(workspace_id: ctx.workspace.id, kind: CAP_ITEM, about_kind: "workspace",
-          about_id: ctx.workspace.id, facts: {}, choices: [], opened_at: ctx.at)
+          about_id: ctx.workspace.id, facts: {}, choices: InboxSolutions.choice_ids(CAP_ITEM), opened_at: ctx.at)
         ctx.emit("inbox.opened", subject: item, actor_kind: "app", actor_id: nil, payload: { kind: item.kind })
       elsif ctx.request.command == "reviewer_eligibility" || ctx.events.any? { |event| %w[task.done task.cancelled].include?(event.type) }
         item = cap_items(ctx).first

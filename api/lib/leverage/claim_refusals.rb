@@ -4,7 +4,6 @@ module Leverage
   module ClaimRefusals
     ITEM = "refused_for_every_agent".freeze
     EXCLUSION = Rules::Checkers::GiveBackExclusion
-    CHOICES = %w[edit_contract turn_rule_off cancel].freeze
     TASK_EVENTS = %w[task.claimed task.ready task.returned task.released task.promoted task.contract_changed
                      task.returned_for_rework question.answered task.submitted check.overridden].freeze
     WORKSPACE_COMMANDS = %w[connect_seat change_seat pause_seat resume_seat remove_seat install_shipped_rules
@@ -45,7 +44,7 @@ module Leverage
       wanted = rule && task.state == "ready" && Rules::Scope.covers?(rule.version, task) && refused?(task, seats, ctx.at, excluded_tasks)
       if wanted && !item
         item = InboxItem.create!(workspace_id: task.workspace_id, kind: ITEM, about_kind: "task", about_id: task.id,
-          facts: { "rule_id" => rule.rule.id, "rule_check_id" => nil }, opened_at: ctx.at, choices: CHOICES)
+          facts: { "rule_id" => rule.rule.id, "rule_check_id" => nil }, opened_at: ctx.at, choices: InboxSolutions.choice_ids(ITEM))
         ctx.emit("inbox.opened", task: task, subject: item, actor_kind: "app", actor_id: nil,
           cause_id: cause&.id, payload: { kind: ITEM })
       elsif !wanted && item

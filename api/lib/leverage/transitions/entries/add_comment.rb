@@ -27,6 +27,10 @@ module Leverage
           comment = Comment.create!(workspace_id: ctx.workspace.id, task_id: @task.id, author_kind: ctx.actor.first,
             author_seat_id: @seat&.id, text: @text, created_at: ctx.at)
           event = ctx.emit("comment.added", task: @task, subject: comment, payload: { task_id: @task.id, author_seat_id: @seat&.id })
+          if (binding = ctx.request.params["binding"])
+            item = InboxItem.find_by!(workspace_id: ctx.workspace.id, id: binding.fetch("item_id"))
+            InboxItems.revise(ctx, item, cause: event, task: @task)
+          end
           renew_claim(ctx, event) if @seat && !@review && Leases.live?(@task, ctx.at)
           @result = { "comment_id" => comment.id }
         end

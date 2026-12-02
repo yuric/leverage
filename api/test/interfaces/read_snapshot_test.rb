@@ -14,12 +14,12 @@ class ReadSnapshotTest < CommittingTestCase
   # one that reads last_seq), commits `change` from a second connection, so
   # every later statement of the read comes after the commit. Returns the
   # read's answer and whether the change ran.
-  def read_with_commit_between(read, &change)
+  def read_with_commit_between(read, after: /FROM "workspaces"/, &change)
     reader = Thread.current
     fired = false
     subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
       sql = payload[:sql]
-      next unless Thread.current == reader && !fired && sql.match?(/FROM "workspaces"/) && !sql.match?(/FOR UPDATE/)
+      next unless Thread.current == reader && !fired && sql.match?(after) && !sql.match?(/FOR UPDATE/)
 
       fired = true
       Thread.new { ActiveRecord::Base.connection_pool.with_connection(&change) }.join
@@ -36,6 +36,23 @@ class ReadSnapshotTest < CommittingTestCase
     scenario.seat(role: "reviewer")
     @task = scenario.task(state: "ready")
     @before = last_seq
+  end
+
+  test "the inbox keeps the shown solution and its item revision from one committed snapshot" do
+    hold = scenario.hold(@task, reason: "budget")
+    item = InboxItem.find_by!(hold_id: hold.id)
+    item.update!(recommended_choice: "raise_cap", suggested_value: { "budget_cap" => 12 },
+      recommendation_reason: "This is enough to finish.")
+    original_title = @task.title
+    page, fired = read_with_commit_between(-> { Reads::Inbox.call(scenario.workspace_id) }, after: /FROM "inbox_items"/) do
+      @task.update!(title: "Changed during the read")
+      item.update!(revision: 2, suggested_value: { "budget_cap" => 18 })
+    end
+    assert fired
+    shown = page.fetch(:items).sole
+    assert_equal [ 1, original_title ], shown.values_at(:revision, :task_title)
+    assert_equal({ "budget_cap" => 12 }, shown.fetch(:solutions).find { |solution| solution[:recommended] }.fetch(:shown_values))
+    assert_equal [ 2, "Changed during the read" ], [ item.reload.revision, @task.reload.title ]
   end
 
   test "the board shows neither the task nor the position committed in the middle of the read" do

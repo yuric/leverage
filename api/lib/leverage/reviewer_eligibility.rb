@@ -157,7 +157,7 @@ module Leverage
       as = as(ctx, cause)
       item = InboxItem.create!(workspace_id: task.workspace_id, kind: ITEM, about_kind: "task", about_id: task.id,
         facts: { "review_id" => review.id, "rule_id" => rule.id }, opened_at: ctx.at,
-        choices: InboxItems.executable_choices(needs_you).pluck("choice"))
+        choices: needs_you.fetch("choices").pluck("choice"))
       ctx.emit("inbox.opened", task: task, subject: item, **as, payload: { kind: ITEM })
     end
 
@@ -182,7 +182,7 @@ module Leverage
     # The item's choice whose operation runs the command, or nil.
     def choice(ctx)
       operations = Contract.registry.fetch("operations").to_h { |op| [ op.fetch("operation_id"), op.fetch("commands") ] }
-      InboxItems.executable_choices(needs_you)
+      needs_you.fetch("choices")
         .find { |entry| operations.fetch(entry.fetch("operation_id"), []).include?(ctx.request.command) }
         &.fetch("choice")
     end

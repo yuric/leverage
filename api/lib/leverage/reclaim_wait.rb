@@ -83,7 +83,7 @@ module Leverage
 
     def choices
       definition = Contract.needs_you.fetch("items").find { |entry| entry.fetch("item") == ITEM }
-      InboxItems.executable_choices(definition).pluck("choice")
+      definition.fetch("choices").pluck("choice")
     end
 
     def open_items(workspace_id)

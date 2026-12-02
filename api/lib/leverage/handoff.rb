@@ -345,7 +345,7 @@ module Leverage
       needs_you = Holds.needs_you_item(reason, credential_kind: credential.kind)
       item = InboxItem.create!(workspace_id: task.workspace_id, kind: needs_you.fetch("item"), about_kind: "task",
         about_id: task.id, hold_id: open.id, credential_id: credential.id, facts: { credential_id: credential.id },
-        opened_at: ctx.at, choices: InboxItems.executable_choices(needs_you).pluck("choice"))
+        opened_at: ctx.at, choices: needs_you.fetch("choices").pluck("choice"))
       actor_kind, actor_id = ctx.actor
       ctx.emit("inbox.opened", task: task, subject: item, cause_id: cause&.id, actor_kind: actor_kind, actor_id: actor_id,
         payload: { kind: item.kind })

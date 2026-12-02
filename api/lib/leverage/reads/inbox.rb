@@ -28,14 +28,23 @@ module Leverage
       module_function
 
       def call(workspace_id, after_seq: 0, wait: 0)
-        items = LongPoll.wait(wait) do
+        LongPoll.wait(wait) do
           yield if block_given?
-          # Uncached: the request's query cache would answer every look
-          # after the first with the first look's rows.
-          page = ActiveRecord::Base.uncached { open_after(workspace_id, after_seq) }
-          page if page.any?
-        end || []
-        { items: shapes(workspace_id, items), next_after_seq: items.last&.last || after_seq }
+          # A revision and the values it binds must come from the same
+          # snapshot. End each look's transaction before waiting again.
+          ActiveRecord::Base.uncached do
+            if ActiveRecord::Base.lease_connection.transaction_open?
+              read_page(workspace_id, after_seq)
+            else
+              Snapshot.call(workspace_id) { read_page(workspace_id, after_seq) }
+            end
+          end
+        end || { items: [], next_after_seq: after_seq }
+      end
+
+      def read_page(workspace_id, after_seq)
+        items = open_after(workspace_id, after_seq)
+        { items: shapes(workspace_id, items), next_after_seq: items.last.last } if items.any?
       end
 
       # The items as the contract has them. Read the offline count and the
@@ -48,6 +57,7 @@ module Leverage
         now = WorkspaceLock.clock if reclaim_waits.any?
         access = access_details(workspace_id, items)
         stops = action_stop_details(workspace_id, items)
+        solutions = InboxSolutions.new(workspace_id, items.map(&:first))
         items.map do |item, seq|
           shape = Shapes.inbox_item(item, seq)
           detail = access[item.hold_id] || stops[item.hold_id]
@@ -60,7 +70,7 @@ module Leverage
           elsif item.kind == "unconfirmed_action" && !offerable.include?(item.about_id)
             shape[:choices] = item.choices - [ "offer_again" ]
           end
-          shape
+          shape.merge(solutions.fields(item, detail: detail))
         end
       end
 

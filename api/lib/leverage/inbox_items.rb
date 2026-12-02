@@ -1,13 +1,14 @@
 module Leverage
   module InboxItems
-    # Published choices whose owner flows are not served yet. Remove each
-    # when its solution handler is available to the existing item writers.
-    NOT_YET_EXECUTABLE_CHOICES = %w[other save_response].freeze
-
     module_function
 
-    def executable_choices(definition)
-      definition.fetch("choices").reject { |choice| NOT_YET_EXECUTABLE_CHOICES.include?(choice.fetch("choice")) }
+    def revise(ctx, item, cause:, task: nil)
+      return unless item.state == "open"
+      return if ctx.events.any? { |e| e.type == "inbox.revised" && e.subject_id == item.id && e.command_id == cause.command_id }
+
+      item.update!(revision: item.revision + 1)
+      ctx.emit("inbox.revised", task: task, project_id: task&.project_id || cause.project_id, subject: item, cause_id: cause.id,
+        actor_kind: "app", actor_id: nil, command_id: cause.command_id, payload: { inbox_item_id: item.id, revision: item.revision })
     end
 
     # Cancel open Needs you items about the task that no hold owns.

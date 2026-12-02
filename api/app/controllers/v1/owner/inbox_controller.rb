@@ -6,6 +6,7 @@ module V1
     # malformed.
     class InboxController < ApplicationController
       include AuthenticatesOwner
+      include RunsCommands
 
       def index
         page = Leverage::Reads::Inbox.call(current_caller.workspace_id, after_seq: integer(:after_seq, 0, 0..),
@@ -13,6 +14,26 @@ module V1
           ActiveRecord::Base.uncached { authenticate!(:owner) } if Leverage::HostedAccount::HOSTED
         end
         render json: page
+      end
+
+      def add_note
+        run_command("add_inbox_note", params: checked_body("add_inbox_note").merge("id" => uuid_param!(:id)))
+      end
+
+      def navigation
+        choice = params[:choice]
+        raise Malformed, "Name an inbox navigation choice" unless %w[open_agents open_task].include?(choice)
+        raise Malformed, "Name the item revision" unless params.key?(:revision)
+
+        workspace_id = current_caller.workspace_id
+        item_id = uuid_param!(:id)
+        revision = integer(:revision, nil, 1..)
+        result = Leverage::Reads::Snapshot.call(workspace_id) do
+          Leverage::InboxSolutions.navigation(workspace_id, item_id, revision, choice)
+        end
+        return render json: result if result
+
+        render json: Leverage::Transitions::Refusal.new(code: "invalid_state").to_h, status: :conflict
       end
 
       private
