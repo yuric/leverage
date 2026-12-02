@@ -597,7 +597,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:54", "type": "action.started", "schema_version": 1, "at": "@t:730", "effective_at": "@t:730", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "action", "subject_id": "$action:t1_publish", "cause_id": null, "command_id": "$key:t1_publish_start", "payload": {}}
+          {"ref": "@event:54", "type": "action.started", "schema_version": 1, "at": "@t:730", "effective_at": "@t:730", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "action", "subject_id": "$action:t1_publish", "cause_id": null, "command_id": "$key:t1_publish_start", "payload": {"grant_id": null}}
         ],
         "steps_opened": [],
         "steps_closed": []
@@ -637,7 +637,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:56", "type": "action.started", "schema_version": 1, "at": "@t:750", "effective_at": "@t:750", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "action", "subject_id": "$action:t1_send", "cause_id": null, "command_id": "$key:t1_send_start", "payload": {}}
+          {"ref": "@event:56", "type": "action.started", "schema_version": 1, "at": "@t:750", "effective_at": "@t:750", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "action", "subject_id": "$action:t1_send", "cause_id": null, "command_id": "$key:t1_send_start", "payload": {"grant_id": null}}
         ],
         "steps_opened": [],
         "steps_closed": []

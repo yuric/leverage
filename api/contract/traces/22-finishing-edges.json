@@ -2280,7 +2280,9 @@
             "subject_id": "$action:t1_2",
             "cause_id": null,
             "command_id": "$key:start_action_29",
-            "payload": {}
+            "payload": {
+              "grant_id": null
+            }
           }
         ],
         "steps_opened": [],
@@ -4393,7 +4395,9 @@
             "subject_id": "$action:t2_3",
             "cause_id": null,
             "command_id": "$key:start_action_55",
-            "payload": {}
+            "payload": {
+              "grant_id": null
+            }
           }
         ],
         "steps_opened": [],
@@ -7737,7 +7741,9 @@
             "subject_id": "$action:t4_1",
             "cause_id": null,
             "command_id": "$key:start_action_97",
-            "payload": {}
+            "payload": {
+              "grant_id": null
+            }
           }
         ],
         "steps_opened": [],

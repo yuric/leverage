@@ -19,7 +19,8 @@
     "helpers": [
       {
         "id": "$helper:mac",
-        "name": "Owner's Mac"
+        "name": "Owner's Mac",
+        "last_reported_at": "@t:0"
       }
     ],
     "credentials": [
@@ -1009,7 +1010,9 @@
             "subject_id": "$action:t1_deploy",
             "cause_id": null,
             "command_id": "$key:t1_start",
-            "payload": {}
+            "payload": {
+              "grant_id": "grant-t1"
+            }
           }
         ],
         "steps_opened": [],

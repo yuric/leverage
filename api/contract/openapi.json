@@ -7566,7 +7566,7 @@
       "post": {
         "operationId": "report_request_progress",
         "summary": "Reports one check's state while a request runs.",
-        "description": "One check of a run_add_checks or verify request, by the check names of HelperCheckResult, while the request runs (milestone 2 plan IN-23). It writes no event; report_request_result reports the outcome.",
+        "description": "One check of a run_add_checks, verify or open_sign_in request, by the check names of HelperCheckResult, while the request runs (milestone 2 plan IN-23), or the step of a snapshot_work, build_image or deploy_app request, sent at least every 30 seconds while the helper works on it, which resets the 120 seconds of hosted_request_timeout (FR-173, FR-175, FR-180). It writes no event; report_request_result reports the outcome of the others, and the hosted calls of these three.",
         "tags": [
           "helper"
         ],
@@ -7587,7 +7587,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/HelperCheckProgress"
+                "$ref": "#/components/schemas/RequestProgress"
               }
             }
           }
@@ -7650,6 +7650,7 @@
       "post": {
         "operationId": "report_request_result",
         "summary": "Reports the result of a request.",
+        "description": "The outcome of a request. A snapshot_work, build_image or deploy_app request is answered by its own hosted calls, and its result here is refused invalid_state (FR-173 to FR-180).",
         "tags": [
           "helper"
         ],
@@ -9258,7 +9259,7 @@
       "post": {
         "operationId": "set_app_share",
         "summary": "Turns Share on or off for a live app.",
-        "description": "The id is the Deploy a live app. Queues a set_share helper request; writes no event (FR-187).",
+        "description": "The id is the Deploy a live app. Queues a set_share helper request and writes app.share_set; refused invalid_state while no receipt names an app, or after app.removed (FR-187).",
         "tags": [
           "owner"
         ],
@@ -9342,7 +9343,7 @@
       "post": {
         "operationId": "remove_app",
         "summary": "Removes a live app.",
-        "description": "The id is the Deploy a live app. Queues a remove_app helper request, which takes the app, its database and its images down; writes no event (FR-187).",
+        "description": "The id is the Deploy a live app. Queues a remove_app helper request with scope app, which takes the app, its database and its images down, and writes app.removed; refused invalid_state while no receipt names an app, or after app.removed (FR-187).",
         "tags": [
           "owner"
         ],
@@ -15517,7 +15518,7 @@
           "progress": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/HelperCheckProgress"
+              "$ref": "#/components/schemas/RequestProgress"
             }
           },
           "updated_at": {
@@ -15793,6 +15794,8 @@
               "task.snapshot_recorded",
               "action.build_requested",
               "action.image_recorded",
+              "app.share_set",
+              "app.removed",
               "check.queued",
               "check.started",
               "check.finished",
@@ -18739,6 +18742,8 @@
               "task.snapshot_recorded",
               "action.build_requested",
               "action.image_recorded",
+              "app.share_set",
+              "app.removed",
               "check.queued",
               "check.started",
               "check.finished",
@@ -20327,6 +20332,27 @@
               "version",
               "short_name"
             ]
+          },
+          "grant_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "A remove_app request with scope deploy: the push grant of the waived deploy's last Start action, which names what that deploy created (FR-180)."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "deploy",
+              "app",
+              null
+            ],
+            "description": "A remove_app request's reach: deploy takes down only what the deploy of grant_id created, when its Deploy a live app is waived (FR-180); app takes the whole app, its database and its images down, for Remove app (FR-187)."
           }
         },
         "examples": [
@@ -21787,6 +21813,11 @@
         "additionalProperties": false,
         "description": "Why the work snapshot could not be taken (FR-172, FR-173). The helper never reports no_helper_running: the server's timer sets it (FR-173, FR-175, FR-180).",
         "properties": {
+          "helper_request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The helper request the report answers; a report that names no unfinished request of the kind it answers, for an open action, is refused invalid_state (FR-173 to FR-180)."
+          },
           "cause": {
             "type": "string",
             "enum": [
@@ -21796,10 +21827,12 @@
           }
         },
         "required": [
+          "helper_request_id",
           "cause"
         ],
         "examples": [
           {
+            "helper_request_id": "00000000-0000-4000-8000-000000000390",
             "cause": "work_reference_not_a_folder"
           }
         ]
@@ -21840,6 +21873,11 @@
         "additionalProperties": false,
         "description": "Why the image build cannot start (FR-175). The helper never reports no_helper_running: the server's timer sets it (FR-173, FR-175, FR-180).",
         "properties": {
+          "helper_request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The helper request the report answers; a report that names no unfinished request of the kind it answers, for an open action, is refused invalid_state (FR-173 to FR-180)."
+          },
           "cause": {
             "type": "string",
             "enum": [
@@ -21849,10 +21887,12 @@
           }
         },
         "required": [
+          "helper_request_id",
           "cause"
         ],
         "examples": [
           {
+            "helper_request_id": "00000000-0000-4000-8000-000000000390",
             "cause": "docker_not_running"
           }
         ]
@@ -21860,8 +21900,13 @@
       "StopDeployRequest": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Why the helper stops Deploy a live app before Start action (FR-180).",
+        "description": "Why the helper stops Deploy a live app before Start action (FR-180), naming the build_image request before the approval and the deploy_app request after it.",
         "properties": {
+          "helper_request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The helper request the report answers; a report that names no unfinished request of the kind it answers, for an open action, is refused invalid_state (FR-173 to FR-180)."
+          },
           "cause": {
             "type": "string",
             "enum": [
@@ -21873,11 +21918,52 @@
           }
         },
         "required": [
+          "helper_request_id",
           "cause"
         ],
         "examples": [
           {
+            "helper_request_id": "00000000-0000-4000-8000-000000000390",
             "cause": "manifest_invalid"
+          }
+        ]
+      },
+      "HostedRequestProgress": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The helper's heartbeat on a snapshot_work, build_image or deploy_app request: the step it is on, sent at least every 30 seconds while it works, which resets the 120 seconds of hosted_request_timeout (FR-173, FR-175, FR-180). The step belongs to the request's kind: snapshot for snapshot_work; build for build_image; upload, start_database and health_check for deploy_app.",
+        "properties": {
+          "step": {
+            "type": "string",
+            "enum": [
+              "snapshot",
+              "build",
+              "upload",
+              "start_database",
+              "health_check"
+            ]
+          }
+        },
+        "required": [
+          "step"
+        ],
+        "examples": [
+          {
+            "step": "build"
+          },
+          {
+            "step": "upload"
+          }
+        ]
+      },
+      "RequestProgress": {
+        "description": "One progress report: a check's state for a run_add_checks, verify or open_sign_in request (HelperCheckProgress), or the step of a snapshot_work, build_image or deploy_app request (HostedRequestProgress). The request's kind decides which; the other is refused 422 invalid.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/HelperCheckProgress"
+          },
+          {
+            "$ref": "#/components/schemas/HostedRequestProgress"
           }
         ]
       },
@@ -21894,7 +21980,8 @@
           "grant_id": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
           },
           "address": {
             "type": "string",
@@ -21986,6 +22073,11 @@
         "additionalProperties": false,
         "description": "Why Deploy a live app failed after Start action (FR-180). The helper never reports no_helper_running: the server's timer sets it (FR-173, FR-175, FR-180).",
         "properties": {
+          "helper_request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The helper request the report answers; a report that names no unfinished request of the kind it answers, for an open action, is refused invalid_state (FR-173 to FR-180)."
+          },
           "cause": {
             "type": "string",
             "enum": [
@@ -21997,10 +22089,12 @@
           }
         },
         "required": [
+          "helper_request_id",
           "cause"
         ],
         "examples": [
           {
+            "helper_request_id": "00000000-0000-4000-8000-000000000390",
             "cause": "push_failed"
           }
         ]
@@ -22017,7 +22111,8 @@
           "grant_id": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
           }
         },
         "required": [
