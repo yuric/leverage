@@ -58,7 +58,9 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
     return build_invalid(kase.from) if kase.invalid_state?
 
     case kase.command
-    when *TASK_COMMANDS, "hosted_request_timeout" then build_snapshot_or_timer(kase)
+    when "hosted_request_timeout"
+      kase.from == "in_review" || @guard.any? { |guard| guard.end_with?("request_timed_out") } ? build_snapshot_or_timer(kase) : build_change_timer(kase)
+    when *TASK_COMMANDS then build_snapshot_or_timer(kase)
     when "record_image_digest", "report_build_unavailable", "retry_build" then build_build(kase)
     when "record_deploy_receipt", "report_deploy_failed", "retry_deploy" then build_deploy(kase)
     else build_controls(kase)
@@ -128,12 +130,48 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
     @task = @scenario.finishing_task(builder: @builder, actions: actions)
     @action = Action.where(task_id: @task.id).order(:position).first
     @action.update!(app_address: "https://made-up.apps.example") if @guard.include?("app_live")
-    unrecorded if @guard.include?("app_unrecorded") && kase.from == "finishing"
-    return unless kase.from == "done"
+    unrecorded if @guard.include?("app_unrecorded") && kase.from != "done"
+    failed_teardown(kase.from) if @guard.include?("teardown_failed")
+    return if kase.from == "finishing"
 
     Leverage::Leases.end_lease(@scenario.context, @task) if @task.holder_seat_id
     @task.update!(holder_seat_id: nil)
-    @scenario.send(:move, @task, "done", "task.done")
+    kase.from == "done" ? @scenario.send(:move, @task, "done", "task.done") : @scenario.send(:move, @task, "cancelled", "task.cancelled")
+  end
+
+  # A deploy waived (or revoked by Cancel) after it started, whose teardown
+  # failed: its Live app change failed item for the removal (gate 10).
+  def failed_teardown(from)
+    @action.update!(grant_id: "made-up-grant", state: from == "cancelled" ? "revoked" : "waived")
+    teardown = queue(H::REMOVE_APP)
+    teardown.update!(params: teardown.params.merge("scope" => "deploy", "grant_id" => "made-up-grant"))
+    @scenario.context.then do |ctx|
+      teardown.update!(state: "failed", finished_at: Time.current, result: { "outcome" => "failed", "checks" => [] })
+      H.record_change(ctx, teardown, finished: false)
+    end
+  end
+
+  # A set_share or remove_app request the helper fell silent on (gate 9):
+  # a live app's Share in Finishing or Done, the teardown Cancel asked for.
+  def build_change_timer(kase)
+    if kase.from == "cancelled"
+      @task = @scenario.task(state: "cancelled")
+      @action = Action.create!(workspace_id: @task.workspace_id, task_id: @task.id, position: 1, kind: "deploy",
+        description: "Deploy a live app.", state: "revoked", grant_id: "made-up-grant")
+      @request = queue(H::REMOVE_APP)
+    else
+      actions = [ { state: "done", kind: "deploy" } ]
+      actions << { state: "approved" } if kase.from == "finishing"
+      @task = @scenario.finishing_task(builder: @builder, actions: actions)
+      @action = Action.find_by!(task_id: @task.id, kind: "deploy")
+      if kase.from == "done"
+        Leverage::Leases.end_lease(@scenario.context, @task) if @task.holder_seat_id
+        @task.update!(holder_seat_id: nil)
+        @scenario.send(:move, @task, "done", "task.done")
+      end
+      @request = queue(H::SET_SHARE)
+    end
+    silence
   end
 
   # A started deploy whose receipt failed its check: its grant and the

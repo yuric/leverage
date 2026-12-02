@@ -4,7 +4,14 @@ require_relative "../config/environment"
 stopping = false
 %w[TERM INT].each { |signal| Signal.trap(signal) { stopping = true } }
 next_cleanup = Time.current
+next_report = Time.current
 until stopping
+  if Time.current >= next_report
+    # The age of the oldest undelivered Lock, Unlock or teardown, for the
+    # alarm in infra/accounts/service.yaml (FR-098, FR-184, FR-185).
+    Rails.application.executor.wrap { HostingRequest.report_backlog }
+    next_report = 1.minute.from_now
+  end
   if Time.current >= next_cleanup
     WorkspaceGrant.where("expires_at <= ?", Time.current).delete_all
     RequestLimit.where("expires_at <= ?", Time.current).delete_all

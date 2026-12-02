@@ -11,7 +11,10 @@ module Leverage
       # with its grant, so an app the hosting service created is not
       # stranded. Refused invalid_state for an action that is not Deploy a
       # live app, and while no receipt names its app or after app.removed
-      # (the re-review, N10).
+      # (the re-review, N10). A deploy waived or cancelled after it started
+      # whose teardown failed (teardown_failed, gate 10) gets that teardown
+      # again, scope deploy with its grant: Try again on its Live app change
+      # failed item; the item resolves when the helper reports it done.
       #
       # Params: id (the action).
       class RemoveApp < Entry
@@ -22,16 +25,13 @@ module Leverage
         end
 
         def refusals(_ctx)
-          guards = if HostedApps.deploy?(@action)
-            [ "deploy_action", @guard = HostedApps.app_guard(@action) ]
-          else
-            [ "not_deploy_action" ]
-          end
+          guards = HostedApps.app_guards(@action)
+          @guard = guards.last
           [ state_refusal(@task.state, guards) ].compact
         end
 
         def perform(ctx)
-          if @guard == "app_unrecorded"
+          if %w[app_unrecorded teardown_failed].include?(@guard)
             HostedApps.queue_removal(ctx, @task, @action, scope: "deploy", grant_id: @action.grant_id)
           else
             HostedApps.queue_removal(ctx, @task, @action, scope: "app")

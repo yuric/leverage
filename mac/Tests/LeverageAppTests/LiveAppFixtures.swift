@@ -78,11 +78,13 @@ enum LiveAppFixtures {
 
     static func liveApp(
         _ step: LiveApp.Step, helperStep: HostedRequestProgress.Step? = nil, cause: String? = nil,
-        address: String? = nil, shared: Bool = false, pending: LiveApp.Pending? = nil
+        address: String? = nil, shared: Bool = false, pending: LiveApp.Pending? = nil,
+        shareOffered: Bool = false, removeOffered: Bool = false
     ) -> LiveApp {
         LiveApp(
             actionID: actionID, workspaceID: workspaceID, step: step, helperStep: helperStep, cause: cause,
-            address: address, shared: shared, pending: pending)
+            address: address, shared: shared, pending: pending, shareOffered: shareOffered,
+            removeOffered: removeOffered)
     }
 
     static func page(
@@ -152,9 +154,13 @@ enum LiveAppFixtures {
         ], started: true)
     }
 
-    static func deployFailed(_ cause: DeployFailureCause?, pending: LiveApp.Pending? = nil) -> TaskPage {
-        page(
-            liveApp(.failed, cause: cause?.rawValue, pending: pending), action: action(.started),
+    /// `removeOffered` is what the server says: true after a receipt that failed its check.
+    static func deployFailed(
+        _ cause: DeployFailureCause?, pending: LiveApp.Pending? = nil, removeOffered: Bool? = nil
+    ) -> TaskPage {
+        let remove = removeOffered ?? (cause == .receiptInvalid && pending == nil)
+        return page(
+            liveApp(.failed, cause: cause?.rawValue, pending: pending, removeOffered: remove), action: action(.started),
             holds: [hold(.deployFailed)],
             events: [event(.actionStarted, seq: 9, at: 110)], started: true)
     }
@@ -167,9 +173,17 @@ enum LiveAppFixtures {
             events: [event(.actionStopped, seq: 9)])
     }
 
-    static func live(address: String? = address, shared: Bool = false, pending: LiveApp.Pending? = nil) -> TaskPage {
+    /// The server offers Share and Remove app on a live app with no change pending,
+    /// unless a test says what the server said.
+    static func live(
+        address: String? = address, shared: Bool = false, pending: LiveApp.Pending? = nil,
+        shareOffered: Bool? = nil, removeOffered: Bool? = nil
+    ) -> TaskPage {
         page(
-            liveApp(.live, address: address, shared: shared, pending: pending), action: action(.done), state: .done,
+            liveApp(
+                .live, address: address, shared: shared, pending: pending,
+                shareOffered: shareOffered ?? (pending == nil), removeOffered: removeOffered ?? (pending == nil)),
+            action: action(.done), state: .done,
             events: [event(.actionReportedDone, seq: 10, at: 200)], started: true)
     }
 
@@ -179,5 +193,14 @@ enum LiveAppFixtures {
 
     static var waived: TaskPage { page(liveApp(.waived), action: action(.waived), state: .done) }
     static var cancelled: TaskPage { page(liveApp(.cancelled), action: action(.revoked), state: .cancelled) }
+
+    /// A teardown after Waive or Cancel that failed: the server offers Remove app.
+    static var waivedTeardownFailed: TaskPage {
+        page(liveApp(.waived, removeOffered: true), action: action(.waived), state: .done)
+    }
+
+    static var cancelledTeardownFailed: TaskPage {
+        page(liveApp(.cancelled, removeOffered: true), action: action(.revoked), state: .cancelled)
+    }
     static var unknown: TaskPage { page(liveApp(.unknown("moving_house")), action: action(.started)) }
 }

@@ -133,6 +133,14 @@ for (const [filename, heading] of [['privacy.html', /Privacy/], ['terms.html', /
   })
 }
 
+test('privacy.html is accurate about Hosted apps', () => {
+  const visible = marketingPage('privacy.html').replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '')
+  assert.doesNotMatch(visible, /workspace files, and AI-provider credentials out of the hosted/)
+  assert.match(visible, /hosting service receives the app’s files/)
+  assert.match(visible, /Leverage admins can open any app, private ones included, and every such open is recorded/)
+  assert.match(visible, /us-east-1/)
+})
+
 const fields = ['title', 'brief', 'check', 'delivery']
 
 function fixture() {

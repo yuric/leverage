@@ -75,7 +75,7 @@ struct LiveAppCardView: View {
             if let details = card.details, let address = details.address {
                 liveRow(card, address: address, shared: details.shared)
             } else {
-                buttons(card, shared: false)
+                buttons(card, shared: card.shared)
             }
             if let failure = model.failure {
                 Text(verbatim: failure.text)

@@ -18,8 +18,12 @@ module Leverage
     DEPLOY_APP = "deploy_app".freeze
     SET_SHARE = "set_share".freeze
     REMOVE_APP = "remove_app".freeze
-    # The requests whose silence the timer measures (timers.json).
+    # The requests the helper answers through its own hosted calls.
     WORK_KINDS = [ SNAPSHOT, BUILD, DEPLOY_APP ].freeze
+    # The owner's changes to an app, answered through report_request_result.
+    CHANGE_KINDS = [ SET_SHARE, REMOVE_APP ].freeze
+    # The requests whose silence the timer measures (timers.json).
+    TIMED_KINDS = (WORK_KINDS + CHANGE_KINDS).freeze
     UNFINISHED = %w[queued picked_up].freeze
     # The hold each request kind opens when it fails or falls silent.
     HOLD_OF = { SNAPSHOT => "snapshot_failed", BUILD => "build_unavailable", DEPLOY_APP => "deploy_failed" }.freeze
@@ -290,11 +294,36 @@ module Leverage
       last.present? && (removed.nil? || removed < last.seq)
     end
 
+    # Gate 10: a deploy waived or cancelled after it started whose
+    # teardown (tear_down_started) failed or fell silent: its Live app
+    # change failed item for a removal is open and no removal is being
+    # made. Remove app asks for the same teardown again.
+    def failed_teardown?(action)
+      return false unless deploy?(action) && %w[waived revoked].include?(action.state) && action.grant_id.present?
+      return false unless change_items(action).any? { |item| item.facts["change"] == "remove" }
+
+      !HelperRequest.where(workspace_id: action.workspace_id, kind: REMOVE_APP, state: UNFINISHED)
+        .where("params->>'action_id' = ?", action.id).exists?
+    end
+
     # The guard Set app share and Remove app answer to.
     def app_guard(action)
       return "app_live" if live_app?(action)
+      return "app_unrecorded" if unrecorded_app?(action)
 
-      unrecorded_app?(action) ? "app_unrecorded" : "no_live_app"
+      failed_teardown?(action) ? "teardown_failed" : "no_live_app"
+    end
+
+    # The guards of Set app share and Remove app for the action.
+    def app_guards(action)
+      deploy?(action) ? [ "deploy_action", app_guard(action) ] : [ "not_deploy_action" ]
+    end
+
+    # Whether the state table accepts command (set_app_share or
+    # remove_app) on the action now: what the card offers (gate 11), from
+    # the guards the commands themselves are refused by.
+    def accepts?(command, task, action)
+      Transitions::Entry.new(command).state_refusal(task.state, app_guards(action)).nil?
     end
 
     # FR-180: a started deploy that ends (Waive, Cancel) asks the helper to
@@ -343,8 +372,26 @@ module Leverage
       else
         open.each { |item| resolve_change_item(ctx, task, item, nil) }
         item = InboxItem.create!(workspace_id: task.workspace_id, kind: CHANGE_FAILED, about_kind: "task", about_id: task.id,
-          facts: { "action_id" => action.id, "change" => change }, opened_at: ctx.at, choices: [ "open_task" ])
+          facts: { "action_id" => action.id, "change" => change }, opened_at: ctx.at, choices: change_choices(request, action))
         ctx.emit("inbox.opened", task: task, subject: item, payload: { kind: CHANGE_FAILED }, **as_caller(ctx))
+      end
+    end
+
+    # A teardown that a Waive or a Cancel queued (scope deploy, the action
+    # no longer open) offers Try again, which is Remove app (gate 10); the
+    # card offers every other change again.
+    def change_choices(request, action)
+      teardown = request.kind == REMOVE_APP && request.params["scope"] == "deploy" && %w[waived revoked].include?(action.state)
+      teardown ? %w[try_again open_task] : %w[open_task]
+    end
+
+    # A set_share or remove_app request the helper fell silent on ends as
+    # failed, as if the helper had reported it so: Live app change failed
+    # opens, as the timer, and the card stops showing it as being made.
+    def time_out_change(ctx, request, due_at)
+      Timers.as_timer(ctx, "hosted_request_timeout", due_at) do |timer_ctx|
+        finish(timer_ctx, request, state: "failed")
+        record_change(timer_ctx, request, finished: false)
       end
     end
 
@@ -370,23 +417,30 @@ module Leverage
 
     # The requests hosted_request_timeout is due on at at, oldest due
     # first, each as [request, task, action, due_at]: unfinished, with no
-    # progress for SILENCE seconds, for an open deploy whose task is in the
-    # state the request waits in and has no open hold.
+    # progress for SILENCE seconds, and either for an open deploy whose
+    # task is in the state the request waits in and has no open hold, or a
+    # set_share or remove_app request, which waits in any state, held or
+    # not (gate 9).
     def due_requests(workspace_id, at, limit:)
-      HelperRequest.where(workspace_id: workspace_id, kind: WORK_KINDS, state: UNFINISHED)
+      HelperRequest.where(workspace_id: workspace_id, kind: TIMED_KINDS, state: UNFINISHED)
         .where(updated_at: ..(at - SILENCE)).order(:updated_at, :id).filter_map do |request|
           task = Task.find_by(workspace_id: workspace_id, id: request.params["task_id"])
           action = task && Action.find_by(workspace_id: workspace_id, id: request.params["action_id"], task_id: task.id)
-          state, action_states = WAITS.fetch(request.kind)
-          next unless action && task.state == state && action_states.include?(action.state) && !Holds.held?(task)
+          next unless action
+          unless CHANGE_KINDS.include?(request.kind)
+            state, action_states = WAITS.fetch(request.kind)
+            next unless task.state == state && action_states.include?(action.state) && !Holds.held?(task)
+          end
 
           [ request, task, action, request.updated_at + SILENCE ]
         end.first(limit)
     end
 
     # Holds the task of a request that fell silent, as the timer, at its
-    # due time.
+    # due time; a Share or Remove app ends in Live app change failed.
     def time_out(ctx, request, task, action, due_at)
+      return time_out_change(ctx, request, due_at) if CHANGE_KINDS.include?(request.kind)
+
       cause = if request.kind == DEPLOY_APP && helper_running?(task.workspace_id, ctx.at)
         "hosting_unreachable"
       else
@@ -412,9 +466,12 @@ module Leverage
 
       hold = Hold.where(workspace_id: task.workspace_id, task_id: task.id, closed_at: nil, reason: HOLD_REASONS + [ "action_stopped" ])
         .order(:opened_at, :id).to_a.find { |open| open.action_id == action.id || open.action_id.nil? && open.reason == "snapshot_failed" }
+      pending = pending_change(task, action)
       { action_id: action.id, workspace_id: task.workspace_id, step: card_step(task, action, hold),
         helper_step: helper_step(task, action), cause: hold && cause_of(hold),
-        address: action.app_address, shared: shared?(action), pending: pending_change(task, action) }
+        address: action.app_address, shared: shared?(action), pending: pending,
+        share_offered: pending.nil? && accepts?("set_app_share", task, action),
+        remove_offered: pending.nil? && accepts?("remove_app", task, action) }
     end
 
     def card_step(task, action, hold)

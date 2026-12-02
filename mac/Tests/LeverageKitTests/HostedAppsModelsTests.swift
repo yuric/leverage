@@ -78,6 +78,29 @@ struct HostedAppsModelsTests {
         let live = try LeverageJSON.decoder().decode(LiveApp.self, from: ContractDocument.data(example))
         #expect(live.step == .live && live.address == "https://pocket-to-do-7k2q.apps.example" && !live.shared)
         #expect(live.workspaceID.contractString == "00000000-0000-4000-8000-000000000303")
+        #expect(live.pending == .shareOn && !live.shareOffered && !live.removeOffered)
+    }
+
+    @Test("share_offered and remove_offered read as the server says, and as false from an older server")
+    func liveAppOffered() throws {
+        let head = """
+            {"action_id": "00000000-0000-4000-8000-000000000301", "workspace_id": "00000000-0000-4000-8000-000000000303",
+             "step": "live", "helper_step": null, "cause": null, "address": "https://a.apps.example", "shared": false,
+             "pending": null
+            """
+        func read(_ tail: String) throws -> LiveApp {
+            try LeverageJSON.decoder().decode(LiveApp.self, from: Data((head + tail + "}").utf8))
+        }
+        for (share, remove) in [(false, false), (true, false), (false, true), (true, true)] {
+            let live = try read(", \"share_offered\": \(share), \"remove_offered\": \(remove)")
+            #expect(live.shareOffered == share && live.removeOffered == remove)
+        }
+        let older = try read("")
+        #expect(!older.shareOffered && !older.removeOffered)
+        let written = try LeverageJSON.encoder().encode(LiveApp(
+            actionID: UUID(), workspaceID: UUID(), step: .live, shareOffered: true, removeOffered: true))
+        let back = try LeverageJSON.decoder().decode(LiveApp.self, from: written)
+        #expect(back.shareOffered && back.removeOffered)
     }
 
     @Test("every step the contract lists reads as its case; an unknown step or helper step does not break the read")
