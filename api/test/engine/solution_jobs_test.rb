@@ -85,6 +85,74 @@ class SolutionJobsTest < ActiveSupport::TestCase
     refute_includes written.map(&:payload).to_json, result["reason"]
   end
 
+  [
+    [ "below the cap", 3, 0, 1 ],
+    [ "equal to the cap", 3, 0, 3 ],
+    [ "above the cap but below spend", 3, 5, 4 ],
+    [ "equal to spend", 3, 5, 5 ],
+    [ "an explicit no limit", 3, 5, nil ],
+    [ "too small to raise the stored amount", 3, 3, 3.0000001 ],
+    [ "a finite cap on an unlimited task", nil, 3, 5 ]
+  ].each do |description, cap, spent, amount|
+    test "a raise cap recommendation refuses #{description} without revising the item" do
+      @task.update!(budget_cap: cap)
+      open_budget
+      declare("propose_solutions")
+      assert_completed(claim_job(@seat))
+      @task.update!(spent: spent)
+      answer = { "recommended_choice" => "raise_cap", "reason" => "Allow more work.", "suggested_value" => { "budget_cap" => amount } }
+
+      assert_empty events_written { assert_refused("invalid_state", submit_result(@seat, @job, answer)) }
+      assert_equal [ 1, nil, nil, nil ], @item.reload.values_at(:revision, :recommended_choice, :recommendation_reason, :suggested_value)
+      assert_equal "claimed", @job.reload.state
+    end
+  end
+
+  test "a cap recommendation can raise both the current cap and actual spend by one supported unit" do
+    open_budget
+    declare("propose_solutions")
+    assert_completed(claim_job(@seat))
+    @task.update!(spent: 5)
+    values = { "budget_cap" => 5.000001 }
+    answer = { "recommended_choice" => "raise_cap", "reason" => "Allow more work.", "suggested_value" => values }
+
+    assert_completed(submit_result(@seat, @job, answer))
+    assert_equal [ 2, "raise_cap", values ], @item.reload.values_at(:revision, :recommended_choice, :suggested_value)
+    option = Leverage::InboxSolutions.options(@item).find { |entry| entry[:choice] == "raise_cap" }
+    assert_equal [ true, "Raise the cap to $5.000001.", values ], option.values_at(:recommended, :text, :shown_values)
+  end
+
+  test "a retained explicit no limit is never displayed as a recommended cap increase" do
+    open_budget
+    @item.update!(recommended_choice: "raise_cap", recommendation_reason: "Allow more work.", suggested_value: { "budget_cap" => nil })
+    fields = Leverage::InboxSolutions.new(scenario.workspace_id, [ @item ]).fields(@item)
+    assert_equal [ nil, nil, nil ], fields.values_at(:recommended_choice, :recommendation_reason, :suggested_value)
+    option = fields.fetch(:solutions).find { |entry| entry[:choice] == "raise_cap" }
+    assert_equal [ false, "Raise the cap.", {}, nil ], option.values_at(:recommended, :text, :shown_values, :reason)
+  end
+
+  test "a project budget recommendation uses that project's current budget and spend" do
+    @project.update!(budget: 5, spent: 4)
+    item = InboxItem.create!(workspace_id: scenario.workspace_id, about_kind: "project", about_id: @project.id,
+      kind: "project_budget_reached", choices: %w[change_budget resume_project], facts: {}, opened_at: scenario.database_now)
+    assert_not Job.exists?(workspace_id: scenario.workspace_id, target_id: item.id)
+    # Exercise the same result validator even though project items do not enqueue a recommendation.
+    job = Job.new(workspace_id: scenario.workspace_id, task_id: @task.id, target_id: item.id)
+    answer = { "recommended_choice" => "change_budget", "reason" => "Allow more work." }
+    handler = Leverage::JobResults::ProposeSolutions
+    answering(Leverage::SolutionJobs, :current_item, ->(_job) { item }) do
+      [ nil, 3, 4, 5 ].each do |amount|
+        refute handler.acceptable?(scenario.context, job, answer.merge("suggested_value" => { "budget" => amount }))
+      end
+      @project.update!(spent: 7)
+      refute handler.acceptable?(scenario.context, job, answer.merge("suggested_value" => { "budget" => 6 }))
+      refute handler.acceptable?(scenario.context, job, answer.merge("suggested_value" => { "budget" => 7 }))
+      assert handler.acceptable?(scenario.context, job, answer.merge("suggested_value" => { "budget" => 7.000001 }))
+      assert handler.acceptable?(scenario.context, job, answer)
+    end
+    assert_equal [ 1, nil ], item.reload.values_at(:revision, :recommended_choice)
+  end
+
   test "a check recommendation supplies its own reason and contract without another task's content" do
     rule = model_rule
     reason = "The test environment stopped before it could build."
