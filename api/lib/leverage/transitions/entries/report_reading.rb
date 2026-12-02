@@ -40,7 +40,7 @@ module Leverage
 
         def waiting_for_capacity(ctx)
           workspace_id = ctx.workspace.id
-          held = ::Hold.where(workspace_id: workspace_id, reason: Handoff::CREDENTIAL_REASONS, closed_at: nil).select(:task_id)
+          held = ::Hold.where(workspace_id: workspace_id, reason: Holds::CREDENTIAL, closed_at: nil).select(:task_id)
           Task.where(workspace_id: workspace_id, id: held).where.not(holder_seat_id: nil).find_each.filter_map do |task|
             seat = Seat.find_by(workspace_id: workspace_id, id: task.holder_seat_id)
             task if Candidates.kept_for?(seat, @credential, task)

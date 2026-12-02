@@ -1841,14 +1841,15 @@ skeleton's pull request description, as rule AR-004 asks.
     - **Retrying a pending Stripe Customer email.** The web task retries it
       on the next admin save, on Retry, or through
       `accounts:sync_stripe_emails`. An automatic retry in the mail worker
-      would give that worker Stripe secrets. Should a future release
-      schedule a separate web task for these retries?
-    - **The deletion notice.** For an admin deletion it reads "Your
-      Leverage account was deleted by the Leverage team." The owner
-      reviews that wording.
-    - **`last_admin` on the Mac.** The Mac shows "Leverage couldn't
-      confirm the deletion. Check your connection and try again." Should it
-      show the reason the account service gives instead?
+      would give that worker Stripe secrets. Decided by the owner on
+      2026-12-02: retries stay manual, so only the web task holds the Stripe
+      key.
+    - **The deletion notice.** Decided by the owner on 2026-12-02: an
+      admin deletion's email says only "Your Leverage account was deleted
+      by the Leverage team. It can't be recovered."
+    - **`last_admin` on the Mac.** Decided by the owner on 2026-12-02:
+      the Mac shows "You are the only admin. Make another account an admin
+      before deleting yours.", as the web does.
     - **The billing runbook's restricted key** now names Subscriptions
       write access alongside Prices read access, because the plan and
       cancel calls update subscriptions. The operator verifies those
@@ -1889,7 +1890,9 @@ skeleton's pull request description, as rule AR-004 asks.
     - Q9. Admin v1 retains question 30. Directing agents uses question
       31 after merging the profile image ADR from main.
     - Q10. All five shipping harnesses lack verified isolation for
-      mentions. An app-run agent can reply in chat once the maintainer
+      mentions. App-run agents take neither mention attempts nor recommendation
+      jobs until the maintainer verifies isolation. An app-run agent can reply
+      in chat once the maintainer
       runs the isolated invocation check and records passing evidence in
       its harness descriptor. Self-connected agents can reply through MCP.
       In C5, test the runner with a capable stand-in and check every
@@ -1902,7 +1905,9 @@ skeleton's pull request description, as rule AR-004 asks.
       item revision, and requeue keeps it. Its fixture uses a qualifying
       item, a declared orchestrator and the complete job input. Queueing
       when an item opens, dispatch and timeout handling are C3.
-    - Q12. Directing agents retains question 31 and uses ADR 0028.
+    - Q12. Directing agents retains question 31. Its mention protocol moved
+      from ADR 0028 to ADR 0029 at C2 because main took 0028 for the
+      hosted account service.
       Main's ADR 0027 records owner-initiated Mac updates. For a later
       ADR-number collision, take the next free number after merging main
       and record it in the report. Ask Claude about a collision in
@@ -1922,8 +1927,8 @@ run is also listed here until the owner has read it.
 | [ADR 0027](adr/0027-owner-initiated-mac-updates.md) | Read the implementation of the owner-selected Mac update strategy, including release signing and source ordering. |
 | [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision and answers question 30. Stripe test-mode acceptance passed on 2026-12-02. |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
-| [ADR 0028](adr/0028-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
-| A real opencode run on a real token | The maintainer's developer check: install opencode 2, add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling, connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
+| [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
+| A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner can set it in Rules > Workspace settings. The setting is empty. Handoff stays not called done until the owner sets it. The six scripted cases used a verification bar of 900 seconds. |
 | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) | Records the owner's decisions; the owner has not read its text. Two points in it are the agent's: the directory names `api/` and `mac/`, and the helper written in Swift |
 | The eval suite of "Every task needs specific details" | The 24 cases and their labels, the instruction's wording, the bar and the list of supported models (RV-2 to RV-5), all chosen by agents. On the case set of 2026-11-20 no supported model missed the bar: Claude Code, Codex and Antigravity each scored 24 of 24 at their default model. On the current case set, run on 2026-11-24, Codex and Antigravity met the bar, each 24 of 24 as Orchestrator and as General, and Claude Code was not run ([Measurements](#measurements)) |

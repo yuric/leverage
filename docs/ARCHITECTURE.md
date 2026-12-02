@@ -766,7 +766,7 @@ owner's Mac.
 - **Errors:** a native caller gets `{"error": "<message>"}`, a browser an
   HTML page (`ApplicationController#problem`).
 - **Runs on:** AWS, from the templates in `infra/accounts/`
-  ([ADR 0021](adr/0021-host-the-account-service-on-aws.md),
+  ([ADR 0028](adr/0028-host-the-account-service-with-a-web-task-role.md),
   [operations](../infra/accounts/README.md)).
 - **Code:** `accounts/`; tests in `accounts/test/`, run by
   `accounts/compose.test.yaml` ([its README](../accounts/README.md)).
@@ -1468,8 +1468,8 @@ Each choice is recorded in the ADR named beside it.
 | Usage readers | Bounded parsers in the helper. Login usage requires a recorded, exact tool version. | [ADR 0018](adr/0018-usage-readers-and-their-tested-versions.md) |
 | Finishing | A shared settlement path for action decisions and one scan for delayed leases | [ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md) |
 | Hosted accounts | A Rails service of its own, with its own PostgreSQL database, for web and Mac sign-in; the Mac keeps a native bearer in the Keychain and the API redeems a single-use workspace grant | [ADR 0020](adr/0020-hosted-leverage-accounts.md) |
-| Account service hosting | ECS Fargate in us-east-1, RDS PostgreSQL, SES for mail, from CloudFormation templates in `infra/accounts/` | [ADR 0021](adr/0021-host-the-account-service-on-aws.md) |
-| Subscriptions | Part of the account service; Stripe Checkout, the customer portal and signed webhooks | Proposed, not yet accepted: [ADR 0023](adr/0023-the-subscription-service.md) |
+| Account service hosting | ECS Fargate in us-east-1, RDS PostgreSQL, SES for mail, a web task role for the profile-image bucket, from CloudFormation templates in `infra/accounts/` | [ADR 0028](adr/0028-host-the-account-service-with-a-web-task-role.md), superseding [ADR 0021](adr/0021-host-the-account-service-on-aws.md) |
+| Subscriptions | Part of the account service; Stripe Checkout, the customer portal and signed webhooks | [ADR 0023](adr/0023-the-subscription-service.md) |
 | API tokens' runs | opencode 2, driven by the runner, for every token provider | [ADR 0024](adr/0024-tokens-through-opencode.md) |
 | Marketing beta requests | The existing AWS-hosted owner intake, with Twilio | [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) |
 | Hosted profile images | Rails Active Storage stores attachments in PostgreSQL and objects in a private S3 bucket. | [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) |
@@ -1536,4 +1536,5 @@ missing from this list):
 - [0025. Route marketing beta requests to owner intake](adr/0025-route-marketing-beta-requests-to-owner-intake.md)
 - [0026. Store profile images on S3 with Active Storage](adr/0026-store-profile-images-on-s3-with-active-storage.md)
 - [0027. Owner-initiated Mac updates](adr/0027-owner-initiated-mac-updates.md)
-- [0028. Bind a mention reply to one attempt](adr/0028-bind-a-mention-reply-to-one-attempt.md)
+- [0028. Host the account service on AWS, with a web task role for images](adr/0028-host-the-account-service-with-a-web-task-role.md)
+- [0029. Bind a mention reply to one attempt](adr/0029-bind-a-mention-reply-to-one-attempt.md)

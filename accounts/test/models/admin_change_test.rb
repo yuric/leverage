@@ -115,8 +115,7 @@ class AdminChangeTest < ActiveSupport::TestCase
     assert AccountDeletionNotice.deliver_next
     message = ActionMailer::Base.deliveries.last
     assert_equal ["original@example.test"], message.to
-    assert_includes message.body.decoded, "Your Leverage account was deleted by the Leverage team."
-    refute_includes message.body.decoded, "If you did not delete"
+    assert_equal "Your Leverage account was deleted by the Leverage team. It can't be recovered.", message.body.decoded.strip
     @actor.destroy!
     assert_equal %w[delete lock unlock], AdminChange.order(:field).pluck(:field)
   end

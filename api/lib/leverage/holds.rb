@@ -36,7 +36,11 @@ module Leverage
     PAUSES = "pauses".freeze
     # The reasons bound to the seat that holds the task: they close when it
     # loses the task (SM-15; state_machine.json, release's holds_closed).
-    SEAT_BOUND = %w[seat_paused credential_limit credential_signed_out].freeze
+    # The two reasons a credential opens: its account reached a limit or is
+    # signed out (Handoff, ADR 0008). The one home of this list: every other
+    # file names Holds::CREDENTIAL or Holds::SEAT_BOUND.
+    CREDENTIAL = %w[credential_limit credential_signed_out].freeze
+    SEAT_BOUND = ([ "seat_paused" ] + CREDENTIAL).freeze
     # The holds a check of a pending transition opens (L392, RD-45). Whoever
     # closes one acts on that check (Let it through once, Run it again, its
     # result, its rule turned off, the transition cancelled) and gates the

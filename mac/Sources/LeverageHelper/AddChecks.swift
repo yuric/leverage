@@ -64,7 +64,7 @@ struct AddChecks: Sendable {
         }
         if request.params.credentialKind == .apiToken {
             guard let tokens, mode != .signInAgain else { return await run.fail(.tokenWorks, .notSignedIn) }
-            return await tokens.run(provider, credentialID: credential, adding: mode == .add, check: &run)
+            return await tokenChecks(tokens, provider: provider, credential: credential, mode: mode, run: &run)
         }
         guard let entry = ProviderCatalog.entry(for: provider.rawValue) else {
             return await run.fail(.toolInstalled, .notInstalled)
@@ -102,22 +102,11 @@ struct AddChecks: Sendable {
         _ entry: ProviderEntry, folder: URL?, mode: Mode, run: inout CheckRun
     ) async -> HelperRequestResult {
         // 1. Installed.
-        await run.report(HelperCheckProgress(check: .toolInstalled, state: .running))
-        var found = await locator.locate(entry)
-        if found == nil {
-            let offer = Self.offer(for: entry)
-            if !mode.waitsForInstall { return await run.fail(.toolInstalled, .notInstalled, install: offer) }
-            await run.report(HelperCheckProgress(check: .toolInstalled, state: .waitingForInstall, install: offer))
-            let locator = self.locator
-            let appeared = await Waiting.until(every: timings.lookEvery, atMost: timings.waitAtMost) {
-                await locator.locate(entry) != nil
-            }
-            found = appeared ? await locator.locate(entry) : nil
-            guard found != nil else { return await run.fail(.toolInstalled, .notInstalled, install: offer) }
+        let tool: LocatedTool
+        switch await installedCheck(entry, mode: mode, run: &run) {
+        case .success(let located): tool = located
+        case .failure(let failed): return failed.result
         }
-        guard let tool = found else { return await run.fail(.toolInstalled, .notInstalled) }
-        run.toolVersion = tool.version
-        await run.pass(.toolInstalled)
 
         // 2. Signed in, to this account's folder or the Mac's one sign-in.
         await run.report(HelperCheckProgress(check: .signedIn, state: .running))
@@ -149,6 +138,61 @@ struct AddChecks: Sendable {
                 workingDirectory: settings.supportFolder, deadline: ContinuousClock.now + timings.commandLimit))
         }
         return run.result(.finished)
+    }
+
+    /// A missing tool fails the check, or, for an Add, waits for the owner
+    /// to install it, from the pop-up or by hand (PV-5).
+    private func installedCheck(
+        _ entry: ProviderEntry, mode: Mode, run: inout CheckRun
+    ) async -> Result<LocatedTool, NotInstalled> {
+        await run.report(HelperCheckProgress(check: .toolInstalled, state: .running))
+        var found = await locator.locate(entry)
+        if found == nil {
+            let offer = Self.offer(for: entry)
+            if !mode.waitsForInstall {
+                return .failure(NotInstalled(result: await run.fail(.toolInstalled, .notInstalled, install: offer)))
+            }
+            await run.report(HelperCheckProgress(check: .toolInstalled, state: .waitingForInstall, install: offer))
+            let locator = self.locator
+            let appeared = await Waiting.until(every: timings.lookEvery, atMost: timings.waitAtMost) {
+                await locator.locate(entry) != nil
+            }
+            found = appeared ? await locator.locate(entry) : nil
+        }
+        guard let tool = found else {
+            return .failure(NotInstalled(result: await run.fail(.toolInstalled, .notInstalled, install: Self.offer(for: entry))))
+        }
+        run.toolVersion = tool.version
+        await run.pass(.toolInstalled)
+        return .success(tool)
+    }
+
+    /// The failed result of a missing tool, as an `Error` for a `Result`.
+    private struct NotInstalled: Error { let result: HelperRequestResult }
+
+    /// A token's checks. A token whose provider carries out work runs on a
+    /// command-line harness, opencode (ADR 0024), so it is first checked for
+    /// that tool, as a login is for its own, with the same offer to install
+    /// it. The pasted token is taken before any wait for an install, since
+    /// it waits in the helper's memory for a short time only.
+    private func tokenChecks(
+        _ tokens: TokenChecks, provider: Provider, credential: UUID, mode: Mode, run: inout CheckRun
+    ) async -> HelperRequestResult {
+        guard ProviderTables.generated.runsWork(provider), let entry = ProviderCatalog.entry(for: provider.rawValue)
+        else {
+            return await tokens.run(provider, credentialID: credential, adding: mode == .add, check: &run)
+        }
+        for check in [HelperCheck.toolInstalled, .tokenWorks] {
+            await run.report(HelperCheckProgress(check: check, state: .waiting))
+        }
+        let adding = mode == .add
+        switch await tokens.token(for: provider, credentialID: credential, adding: adding) {
+        case .failure(let failed):
+            return Task.isCancelled ? run.result(.failed) : await run.fail(.tokenWorks, failed.failure)
+        case .success(let token):
+            if case .failure(let failed) = await installedCheck(entry, mode: mode, run: &run) { return failed.result }
+            return await tokens.verify(token, credentialID: credential, adding: adding, check: &run)
+        }
     }
 
     /// What would be installed and from where, or that Leverage cannot

@@ -58,6 +58,7 @@ final class AccountDeletionModel {
         case HostedSessionError.rateLimited: .rateLimited
         case HostedSessionError.subscriptionRunning: .subscriptionRunning
         case HostedSessionError.billingUnavailable: .billingUnavailable
+        case HostedSessionError.lastAdmin: .lastAdmin
         default: .unconfirmed
         }
     }

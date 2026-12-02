@@ -1175,7 +1175,7 @@ and distinguish a mention attempt from held work. A mention read needs
 an attempt id, and the optional chat cursor pages back from a message.
 The agent tool generator carries query parameters into the MCP schema
 and transport. The roles table defines the material permitted for each
-source of a mention. [ADR 0028](../../docs/adr/0028-bind-a-mention-reply-to-one-attempt.md)
+source of a mention. [ADR 0029](../../docs/adr/0029-bind-a-mention-reply-to-one-attempt.md)
 records the attempt protocol and harness isolation field. The state
 table’s `mention_machine` records the state and rearm flag on each
 mention event, including an interrupted or expired attempt.

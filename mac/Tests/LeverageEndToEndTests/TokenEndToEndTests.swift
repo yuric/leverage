@@ -164,8 +164,12 @@ struct TokenEndToEndTests {
         let check = try await finishedRequest(queued.helperRequestID, owner: owner,
                                               deadline: CredentialsHarness.deadline)
         #expect(check.credentialID == id)
-        let expected = HelperCheckResult(check: .tokenWorks, passed: failure == nil, failure: failure)
-        try #require(check.result?.checks == [expected])
+        // Every token provider carries out work, so opencode is checked first (ADR 0024).
+        let expected = [
+            HelperCheckResult(check: .toolInstalled, passed: true),
+            HelperCheckResult(check: .tokenWorks, passed: failure == nil, failure: failure),
+        ]
+        try #require(check.result?.checks == expected)
         try #require(check.state == (failure == nil ? .finished : .failed))
     }
 

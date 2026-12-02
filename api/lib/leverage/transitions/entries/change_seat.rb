@@ -48,7 +48,6 @@ module Leverage
       #
       # Params: id (the seat), and the ChangeSeatRequest body.
       class ChangeSeat < Entry
-        CREDENTIAL_HOLDS = %w[credential_limit credential_signed_out].freeze
         MODEL_FIELDS = %w[effort model].freeze
 
         def load(ctx)
@@ -205,7 +204,7 @@ module Leverage
         # now that the seat has another login.
         def look_again(ctx, changed)
           tasks = Task.where(workspace_id: @seat.workspace_id, holder_seat_id: @seat.id).order(:created_at)
-            .select { |task| Holds.open_holds(task).any? { |hold| CREDENTIAL_HOLDS.include?(hold.reason) } }
+            .select { |task| Holds.open_holds(task).any? { |hold| Holds::CREDENTIAL.include?(hold.reason) } }
           Handoff.reevaluate(ctx, tasks: tasks, cause: changed) unless tasks.empty?
         end
       end

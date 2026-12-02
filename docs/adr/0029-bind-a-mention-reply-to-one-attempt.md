@@ -1,4 +1,4 @@
-# 0028. Bind a mention reply to one attempt
+# 0029. Bind a mention reply to one attempt
 
 Status: Accepted
 

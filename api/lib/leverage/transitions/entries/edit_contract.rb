@@ -37,10 +37,9 @@ module Leverage
       class EditContract < Entry
         CHOICE = "edit_contract".freeze
 
-        # The holds a task loses with its seat (plan SM-15), closed by
-        # Holds.close_seat_bound; and check_error, which closes only with
-        # the check the edit withdraws (PendingTransitions.cancel).
-        SEAT_BOUND = %w[seat_paused credential_limit credential_signed_out].freeze
+        # check_error closes only with the check the edit withdraws
+        # (PendingTransitions.cancel); the seat-bound holds (plan SM-15,
+        # Holds::SEAT_BOUND) close through Holds.close_seat_bound.
         WITH_A_CHECK = %w[check_error].freeze
 
         def load(ctx)
@@ -87,7 +86,7 @@ module Leverage
         # The open holds this edit answers, oldest first: the row's
         # holds_closed apart from seat-bound holds, check_error and budget.
         def answered_holds
-          reasons = @row.fetch("holds_closed") - SEAT_BOUND - WITH_A_CHECK - [ "budget" ]
+          reasons = @row.fetch("holds_closed") - Holds::SEAT_BOUND - WITH_A_CHECK - [ "budget" ]
           Holds.open_holds(@task).select { |hold| reasons.include?(hold.reason) }
         end
 
