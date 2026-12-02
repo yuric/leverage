@@ -79,7 +79,8 @@ extension CredentialsCopy {
     /// not do.
     static func failureLine(for request: HelperRequest, provider: Provider) -> String {
         guard let failure = request.failedCheck?.failure else { return failedGeneric.text }
-        if provider.kind == .apiToken {
+        // A token's harness, opencode, missing is told as a login's tool is.
+        if provider.kind == .apiToken, failure != .notInstalled {
             return AddTokenCopy.failureLine(for: failure, provider: ProviderNames.name(provider))
         }
         let tool = ProviderNames.tool(provider)

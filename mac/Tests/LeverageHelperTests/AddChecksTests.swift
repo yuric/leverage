@@ -241,33 +241,122 @@ struct AddChecksTests {
 }
 
 extension AddChecksTests {
-    @Test("Add and Verify dispatch a token to its one check and never make a folder or start a provider tool")
+    private func tokenChecks(
+        _ rig: HelperRig, pending: PendingTokens, vault: MemoryTokenVault, timings: HelperTimings = fastTimings
+    ) throws -> (AddChecks, URLSession) {
+        let stub = StubURLProtocol.session(host: "generativelanguage.googleapis.com", answer: .init(status: 200, json: "{}"))
+        let transport = try ProviderHTTP(
+            executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
+            protocolClasses: [StubURLProtocol.self])
+        let checks = AddChecks(
+            api: rig.api, settings: rig.settings, timings: timings, prober: FixedPrompt(answer: false), log: quietLog,
+            tokens: TokenChecks(pending: pending, vault: vault, http: transport, timeout: Patience.scaled(.seconds(30))))
+        return (checks, stub)
+    }
+
+    private static let tokenParams = HelperRequestParams(provider: .geminiApi, credentialKind: .apiToken)
+    private static let opencodeOffer = InstallOffer(
+        installable: true, what: "OpenCode", sourceURL: URL(string: "https://opencode.ai/v2/install"))
+
+    @Test("Add and Verify of a token check opencode is installed, then the token, and never make a folder")
     func tokenAddAndVerify() async throws {
         let rig = try HelperRig()
         let pending = PendingTokens()
         let vault = MemoryTokenVault()
         let credential = UUID()
-        let token = "LVRG-TOKEN-000000000703"
-        await pending.insert(ProviderToken(provider: .geminiApi, value: token), credentialID: credential)
-        let stub = StubURLProtocol.session(host: "generativelanguage.googleapis.com", answer: .init(status: 200, json: "{}"))
+        await pending.insert(ProviderToken(provider: .geminiApi, value: "LVRG-TOKEN-000000000703"), credentialID: credential)
+        let (checks, stub) = try tokenChecks(rig, pending: pending, vault: vault)
         defer { stub.invalidateAndCancel() }
-        let transport = try ProviderHTTP(
-            executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
-            protocolClasses: [StubURLProtocol.self])
-        let checks = AddChecks(
-            api: rig.api, settings: rig.settings, timings: fastTimings, prober: FixedPrompt(answer: false), log: quietLog,
-            tokens: TokenChecks(pending: pending, vault: vault, http: transport, timeout: Patience.scaled(.seconds(30))))
-        let params = HelperRequestParams(provider: .geminiApi, credentialKind: .apiToken)
 
-        let added = await checks.add(helperRequest(.runAddChecks, credential: credential, params: params))
-        let verified = await checks.verify(helperRequest(.verify, credential: credential, params: params))
+        let add = helperRequest(.runAddChecks, credential: credential, params: Self.tokenParams)
+        let added = await checks.add(add)
+        let verified = await checks.verify(helperRequest(.verify, credential: credential, params: Self.tokenParams))
 
-        let passed = [HelperCheckResult(check: .tokenWorks, passed: true)]
+        let passed = [
+            HelperCheckResult(check: .toolInstalled, passed: true), HelperCheckResult(check: .tokenWorks, passed: true),
+        ]
         #expect(added.checks == passed && verified.checks == passed)
         #expect(added.outcome == .finished && verified.outcome == .finished)
+        #expect(added.toolVersion?.isEmpty == false)
+        #expect(rig.progress(of: add.id).first?.check == .toolInstalled)
         #expect(rig.folders.existing(for: credential) == nil)
-        #expect(try rig.tools.calls().isEmpty)
+        // opencode is only asked its version: no run and no key.
+        let calls = try rig.tools.calls()
+        #expect(!calls.isEmpty && calls.allSatisfy { $0.tool == "opencode" && $0.argv == ["--version"] })
         #expect(StubURLProtocol.requests(host: "generativelanguage.googleapis.com").count == 2)
+    }
+
+    @Test("a token Add with opencode missing offers to install it, keeps the pasted token, and goes on once it appears")
+    func tokenAddWaitsForOpencode() async throws {
+        let rig = try HelperRig(emptyToolDir: true)
+        let pending = PendingTokens()
+        let vault = MemoryTokenVault()
+        let credential = UUID()
+        await pending.insert(ProviderToken(provider: .geminiApi, value: "LVRG-TOKEN-000000000704"), credentialID: credential)
+        let (checks, stub) = try tokenChecks(rig, pending: pending, vault: vault)
+        defer { stub.invalidateAndCancel() }
+        let request = helperRequest(.runAddChecks, credential: credential, params: Self.tokenParams)
+        let into = rig.toolDir.appendingPathComponent("opencode")
+        let launcher = "#!/bin/sh\nexec '\(rig.tools.tool("opencode").path)' \"$@\"\n"
+        // The owner installs it once the helper says it is waiting.
+        let installer = Task {
+            _ = await eventually { rig.progress(of: request.id).contains { $0.state == .waitingForInstall } }
+            try Data(launcher.utf8).write(to: into)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: into.path)
+        }
+
+        let result = await checks.add(request)
+        try await installer.value
+
+        let waiting = rig.progress(of: request.id).first { $0.state == .waitingForInstall }
+        #expect(waiting == HelperCheckProgress(check: .toolInstalled, state: .waitingForInstall, install: Self.opencodeOffer))
+        #expect(result.outcome == .finished)
+        #expect(result.checks == [
+            HelperCheckResult(check: .toolInstalled, passed: true), HelperCheckResult(check: .tokenWorks, passed: true),
+        ])
+        #expect(try vault.read(credentialID: credential)?.value == "LVRG-TOKEN-000000000704")
+    }
+
+    @Test("a token Add whose opencode never appears fails as not installed and saves no token")
+    func tokenAddWithoutOpencodeFails() async throws {
+        let rig = try HelperRig(emptyToolDir: true)
+        let pending = PendingTokens()
+        let vault = MemoryTokenVault()
+        let credential = UUID()
+        await pending.insert(ProviderToken(provider: .geminiApi, value: "LVRG-TOKEN-000000000705"), credentialID: credential)
+        var timings = fastTimings
+        timings.waitAtMost = .milliseconds(500)
+        let (checks, stub) = try tokenChecks(rig, pending: pending, vault: vault, timings: timings)
+        defer { stub.invalidateAndCancel() }
+        let request = helperRequest(.runAddChecks, credential: credential, params: Self.tokenParams)
+
+        let result = await checks.add(request)
+
+        #expect(result.outcome == .failed)
+        #expect(result.checks == [HelperCheckResult(check: .toolInstalled, passed: false, failure: .notInstalled)])
+        #expect(rig.progress(of: request.id).last
+            == HelperCheckProgress(check: .toolInstalled, state: .failed, failure: .notInstalled, install: Self.opencodeOffer))
+        #expect(try vault.read(credentialID: credential) == nil)
+        // The token was never sent to its provider.
+        #expect(!rig.progress(of: request.id).contains { $0.check == .tokenWorks && $0.state != .waiting })
+    }
+
+    @Test("a token Verify with opencode missing fails at once with the offer, and leaves the token as it was")
+    func tokenVerifyWithoutOpencode() async throws {
+        let rig = try HelperRig(emptyToolDir: true)
+        let vault = MemoryTokenVault()
+        let credential = UUID()
+        try vault.store(ProviderToken(provider: .geminiApi, value: "LVRG-TOKEN-000000000706"), credentialID: credential)
+        let (checks, stub) = try tokenChecks(rig, pending: PendingTokens(), vault: vault)
+        defer { stub.invalidateAndCancel() }
+        let request = helperRequest(.verify, credential: credential, params: Self.tokenParams)
+
+        let result = await checks.verify(request)
+
+        #expect(result.checks == [HelperCheckResult(check: .toolInstalled, passed: false, failure: .notInstalled)])
+        #expect(!rig.progress(of: request.id).contains { $0.state == .waitingForInstall })
+        #expect(rig.progress(of: request.id).last?.install == Self.opencodeOffer)
+        #expect(try vault.read(credentialID: credential) != nil)
     }
 
     @Test("account facts are asked for after the login checks pass")
