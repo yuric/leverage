@@ -1836,9 +1836,9 @@ skeleton's pull request description, as rule AR-004 asks.
       would give that worker Stripe secrets. Decided by the owner on
       2026-12-02: retries stay manual, so only the web task holds the Stripe
       key.
-    - **The deletion notice.** For an admin deletion it reads "Your
-      Leverage account was deleted by the Leverage team." The owner
-      reviews that wording.
+    - **The deletion notice.** Decided by the owner on 2026-12-02: an
+      admin deletion's email says only "Your Leverage account was deleted
+      by the Leverage team. It can't be recovered."
     - **`last_admin` on the Mac.** Decided by the owner on 2026-12-02:
       the Mac shows "You are the only admin. Make another account an admin
       before deleting yours.", as the web does.
