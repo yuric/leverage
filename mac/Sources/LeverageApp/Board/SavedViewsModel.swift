@@ -10,6 +10,8 @@ final class SavedViewsModel {
 
     @ObservationIgnored private let api: any OwnerAPI
     @ObservationIgnored private var countGeneration = 0
+    @ObservationIgnored private var appliedCountGeneration = 0
+    @ObservationIgnored private var countOutcomeGeneration = 0
     @ObservationIgnored private var selectionGeneration = 0
     @ObservationIgnored private var appliedSelectionGeneration = 0
     @ObservationIgnored private var eventRefresh: Task<Void, Never>?
@@ -81,16 +83,25 @@ final class SavedViewsModel {
         let mine = countGeneration
         do {
             let rows = try await api.views().views
-            guard countGeneration == mine, !Task.isCancelled else { return }
+            guard !Task.isCancelled, mine > appliedCountGeneration else { return }
+            appliedCountGeneration = mine
             counts = rows.sorted {
                 if $0.view.position != $1.view.position { return $0.view.position < $1.view.position }
                 return $0.id.contractString < $1.id.contractString
             }
-            listFailure = nil
+            recordCountOutcome(nil, generation: mine)
         } catch {
-            guard countGeneration == mine, !Task.isCancelled else { return }
-            listFailure = ShellCopy.sentence(for: error)
+            guard !Task.isCancelled else { return }
+            recordCountOutcome(ShellCopy.sentence(for: error), generation: mine)
         }
+    }
+
+    // A later failure belongs to the current read, while the latest successful
+    // response supplies the counts until the next successful refresh.
+    private func recordCountOutcome(_ failure: ShellCopy?, generation: Int) {
+        guard generation > countOutcomeGeneration else { return }
+        countOutcomeGeneration = generation
+        listFailure = failure
     }
 
     private func loadSelection() async {
