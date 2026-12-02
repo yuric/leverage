@@ -85,6 +85,28 @@ class SolutionJobsTest < ActiveSupport::TestCase
     refute_includes written.map(&:payload).to_json, result["reason"]
   end
 
+  test "an unrelated revision clears a previous result and never prefills its values" do
+    open_budget
+    declare("propose_solutions")
+    assert_completed claim_job(@seat)
+    answer = { "recommended_choice" => "raise_cap", "reason" => "Allow more work.", "suggested_value" => { "budget_cap" => 12 } }
+    assert_completed submit_result(@seat, @job, answer)
+    prior = @item.reload.revision
+    assert_equal answer.fetch("suggested_value"), @item.suggested_value
+
+    written = events_written do
+      binding = { "item_id" => @item.id, "revision" => prior, "choice" => "other",
+        "shown_values" => { "text" => "Changed context." } }
+      assert_completed owner_command("add_comment", { "id" => @task.id, "text" => "Changed context.", "binding" => binding })
+    end
+
+    assert_equal %w[comment.added inbox.revised], types(written)
+    assert_equal [ prior + 1, nil, nil, nil ],
+      @item.reload.values_at(:revision, :recommended_choice, :recommendation_reason, :suggested_value)
+    raise_cap = Leverage::InboxSolutions.options(@item).find { |option| option.fetch(:choice) == "raise_cap" }
+    assert_equal [ false, nil, {}, "Raise the cap." ], raise_cap.values_at(:recommended, :reason, :shown_values, :text)
+  end
+
   [
     [ "below the cap", 3, 0, 1 ],
     [ "equal to the cap", 3, 0, 3 ],

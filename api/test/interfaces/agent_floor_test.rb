@@ -167,6 +167,29 @@ class AgentFloorTest < CommittingTestCase
     assert_equal [ 4.0, 1 ], data.values_at("reported_spend", "done")
   end
 
+  test "only task and review work surface Needs you waits while jobs continue" do
+    builder = connected
+    orchestrator = connected(role: "orchestrator")
+    planner = connected(role: "planner")
+    project = scenario.project
+    task = scenario.task(state: "working", builder: builder, project: project)
+    earlier = project_item(project)
+    hold = scenario.hold(task, reason: "budget")
+    item = InboxItem.find_by!(hold_id: hold.id)
+    assert command(orchestrator, "declare_capabilities", "capabilities" => [ "propose_solutions" ]).completed?
+    claimed = command(orchestrator, "claim_job")
+    assert claimed.completed?
+    assert_equal item.id, Job.find(claimed.result.fetch("job_id")).target_id
+    scenario.job(kind: "contract_draft", task: scenario.task(project: project), seat: planner, state: "claimed")
+
+    cards = floor.fetch("cards").index_by { |card| card.dig("seat", "id") }
+    assert_equal [ "waiting_on_you", earlier.id, 1 ], cards.fetch(builder.id).values_at("state", "oldest_item", "more_items")
+      .then { |state, oldest, more| [ state, oldest.fetch("id"), more ] }
+    assert_equal [ "doing_a_job", nil, 0, nil ], cards.fetch(orchestrator.id).values_at("state", "oldest_item", "more_items", "wait_reason")
+    assert_equal "propose_solutions", cards.fetch(orchestrator.id).dig("work", "job_kind")
+    assert_equal [ "doing_a_job", nil, 0 ], cards.fetch(planner.id).values_at("state", "oldest_item", "more_items")
+  end
+
   def claim_rows
     [ Event, Seat, Task, Hold, PendingTransition, Command, RuleCheck, RuleCheckAttempt, Job ].map do |model|
       model.where(workspace_id: scenario.workspace_id).order(:id).map(&:attributes)

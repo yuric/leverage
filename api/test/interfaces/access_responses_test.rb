@@ -60,7 +60,7 @@ class AccessResponsesTest < ActionDispatch::IntegrationTest
     assert_empty response.parsed_body.fetch("items")
   end
 
-  test "a held task offers saved responses only to their asking seat, even after release" do
+  test "a held task offers and marks saved responses only for their asking holder" do
     ids = request_access
     %w[First Second].each { |text| command("save_access_response", @scenario.owner_token, { "text" => text }, ids: ids) }
     responses = AccessResponse.where(access_request_id: ids.fetch("rid")).order(:created_at).to_a
@@ -80,8 +80,6 @@ class AccessResponsesTest < ActionDispatch::IntegrationTest
     assert_equal "none", Leverage::Reads::NextItem.call(other).fetch("kind")
     offered = { "kind" => "answer", "answer_kind" => "access", "task_id" => @task.id, "id" => ids.fetch("rid"), "review_id" => nil }
     assert_equal offered, Leverage::Reads::NextItem.call(@builder)
-    command("release_task", @token, { "reason" => "stopping" })
-    assert_equal offered, Leverage::Reads::NextItem.call(@builder)
     2.times do
       call("get_access_response", token: @token, ids: ids)
       assert_response :ok
@@ -97,6 +95,39 @@ class AccessResponsesTest < ActionDispatch::IntegrationTest
     assert_equal [ [ "app", nil ] ], reads.distinct.reorder(nil).pluck(:actor_kind, :actor_id)
     assert_equal [ ids.fetch("rid") ] * 2, reads.pluck(:subject_id)
     assert_equal "none", Leverage::Reads::NextItem.call(@builder).fetch("kind")
+  end
+
+  test "a former holder reads the saved response without marking it or revising its owner item" do
+    ids = request_access
+    command("save_access_response", @scenario.owner_token, { "text" => "Saved for the original seat." }, ids: ids)
+    access = AccessRequest.find(ids.fetch("rid"))
+    item = InboxItem.find_by!(hold_id: access.hold_id)
+    revision = item.revision
+    command("release_task", @token, { "reason" => "stopping" })
+
+    assert_no_difference("Event.count") do
+      call("get_access_response", token: @token, ids: ids)
+      assert_response :ok
+      assert_response_matches_contract
+      assert_equal [ "Saved for the original seat.", nil ], response.parsed_body.fetch("responses").sole.values_at("text", "read_at")
+    end
+    saved = AccessResponse.find_by!(access_request_id: access.id)
+    assert_nil saved.read_at
+    assert_equal revision, item.reload.revision
+    refute_equal "answer", Leverage::Reads::NextItem.call(@builder).fetch("kind")
+
+    command("grant_access", @scenario.owner_token, { "access_request_id" => access.id })
+    call("claim_next_task", token: @token, key: new_key)
+    assert_response :ok
+    assert_equal @task.id, response.parsed_body.dig("result", "task", "id")
+    call("get_access_response", token: @token, ids: ids)
+    assert_response :ok
+    original = response.parsed_body.fetch("responses").find { |row| row.fetch("id") == saved.id }
+    assert_equal "Saved for the original seat.", original.fetch("text")
+    assert original.fetch("read_at")
+    assert saved.reload.read_at
+    assert_equal 1, Event.where(workspace_id: @scenario.workspace_id, type: "access.response_read",
+      command_id: AccessRequest.response_read_key(saved.id)).count
   end
 
   test "a saved response is offered only while its own access hold stays open" do

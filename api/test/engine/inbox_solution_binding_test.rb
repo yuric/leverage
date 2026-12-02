@@ -66,30 +66,43 @@ class InboxSolutionBindingTest < ActiveSupport::TestCase
   test "a recommended amount is bound to the displayed value while the owner can edit the actual cap" do
     @task.update!(budget_cap: 10, spent: 20)
     @item.update!(recommended_choice: "raise_cap", suggested_value: { "budget_cap" => 24 }, recommendation_reason: "Allow the next check.")
-    params = { "id" => @task.id, "budget_cap" => 15 }
+    params = { "id" => @task.id, "budget_cap" => 21 }
     assert_empty events_written {
-      assert_refused("invalid_state", owner_command("change_task_cap", params.merge("binding" => binding("raise_cap", shown: { "budget_cap" => 15 }))))
+      stale = owner_command("change_task_cap", params.merge("binding" => binding("raise_cap", shown: { "budget_cap" => 15 })))
+      assert_refused "invalid_state", stale
+      assert_nil stale.refusal.reason
     }
     assert_completed(owner_command("change_task_cap", params.merge("binding" => binding("raise_cap", shown: { "budget_cap" => 24 }))))
-    assert_equal 15, @task.reload.budget_cap
+    assert_equal 21, @task.reload.budget_cap
   end
 
-  test "a recommended increase with no prefilled amount cannot clear or lower the current cap" do
-    @task.update!(budget_cap: 10, spent: 20)
-    @item.update!(recommended_choice: "raise_cap", recommendation_reason: "Allow more work.")
-    shown = Leverage::InboxSolutions.options(@item).find { |option| option.fetch(:choice) == "raise_cap" }
-    assert shown.fetch(:recommended)
-    assert_empty shown.fetch(:shown_values)
-    assert_empty events_written {
-      [ nil, 9, 10 ].each do |amount|
-        assert_refused("invalid_state", owner_command("change_task_cap",
-          { "id" => @task.id, "budget_cap" => amount, "binding" => binding("raise_cap") }))
-      end
-    }
-    assert_equal 10, @task.reload.budget_cap
-    assert_completed owner_command("change_task_cap",
-      { "id" => @task.id, "budget_cap" => 15, "binding" => binding("raise_cap") })
-    assert_equal 15, @task.reload.budget_cap
+  [ false, true ].each do |recommended|
+    test "a raise cap pick requires a supported increase above both limits, recommended #{recommended}" do
+      @task.update!(budget_cap: 10, spent: 20)
+      @item.update!(recommended_choice: "raise_cap", recommendation_reason: "Allow more work.") if recommended
+      shown = Leverage::InboxSolutions.options(@item).find { |option| option.fetch(:choice) == "raise_cap" }
+      assert_equal recommended, shown.fetch(:recommended)
+      assert_empty shown.fetch(:shown_values)
+      assert_empty events_written {
+        [ nil, 9, 10, 15, 20, 20.0000001 ].each do |amount|
+          refused = owner_command("change_task_cap", { "id" => @task.id, "budget_cap" => amount, "binding" => binding("raise_cap") })
+          assert_refused "invalid_state", refused
+          assert_equal "Enter a cap above both the current cap and the reported spend, with up to six decimal places.", refused.refusal.reason
+        end
+      }
+      assert_equal 10, @task.reload.budget_cap
+      assert_completed owner_command("change_task_cap",
+        { "id" => @task.id, "budget_cap" => 20.000001, "binding" => binding("raise_cap") })
+      assert_equal BigDecimal("20.000001"), @task.reload.budget_cap
+    end
+  end
+
+  test "the bound amount must also exceed a current cap higher than the spend" do
+    @task.update!(budget_cap: 20, spent: 10)
+    refused = owner_command("change_task_cap", { "id" => @task.id, "budget_cap" => 15, "binding" => binding("raise_cap") })
+    assert_refused "invalid_state", refused
+    assert refused.refusal.reason.present?
+    assert_equal 20, @task.reload.budget_cap
   end
 
   test "a pick cannot add a value absent from the shown option" do
