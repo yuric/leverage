@@ -39,6 +39,7 @@ class ReadSnapshotTest < CommittingTestCase
   end
 
   test "the inbox keeps the shown solution and its item revision from one committed snapshot" do
+    @task.update!(budget_cap: 10, spent: 10)
     hold = scenario.hold(@task, reason: "budget")
     item = InboxItem.find_by!(hold_id: hold.id)
     item.update!(recommended_choice: "raise_cap", suggested_value: { "budget_cap" => 12 },
