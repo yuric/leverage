@@ -107,4 +107,53 @@ class MentionFlowTest < ActiveSupport::TestCase
     assert_nil MentionAttempt.find(fresh).reported_at
     assert_nil MentionAttempt.find(fresh).ending
   end
+
+  %w[change_seat remove_seat cancel delete_content delete_chat_message].each do |operation|
+    test "#{operation} withdraws waiting and started mentions together and preserves posted replies" do
+      declare(@seat)
+      task = scenario.task(state: operation == "delete_content" ? "done" : "ready")
+      received = 3.times.map do
+        post("Please check.", @seat, task_id: task.id).result
+      end
+      waiting, active, replied = received.map { |post| post.fetch("mention_ids").sole }
+      run = start(@seat, active)
+      completed = start(@seat, replied)
+      reply = assert_completed seat_command(@seat, "reply_to_mention", { "id" => replied, "attempt_id" => completed, "text" => "Already sent." })
+      params = case operation
+      when "change_seat" then { "id" => @seat.id, "enabled" => false }
+      when "remove_seat" then { "id" => @seat.id }
+      when "delete_content" then { "task_id" => task.id }
+      when "cancel" then { "id" => task.id }
+      when "delete_chat_message" then { "id" => received[1].fetch("message_id") }
+      end
+      assert_completed owner_command(operation, params)
+      expected_wait = operation == "delete_chat_message" ? "waiting" : "withdrawn"
+      assert_equal expected_wait, Mention.find(waiting).state
+      assert_equal "withdrawn", Mention.find(active).state
+      assert_equal "interrupted", MentionAttempt.find(run).ending
+      assert_equal "replied", Mention.find(replied).state
+      assert_equal "Already sent.", ChatMessage.find(reply.result.fetch("reply_id")).text
+      assert_refused "invalid_state", seat_command(@seat, "reply_to_mention", { "id" => active, "attempt_id" => run, "text" => "Late." })
+    end
+  end
+
+  test "task mention replies bypass the comment renewal rule and chat stays out of the briefing" do
+    declare(@seat)
+    project = scenario.project
+    task = scenario.task(state: "working", builder: @seat, project: project)
+    scenario.rule(key: "comment_renews_claim", origin: "shipped")
+    before = Leverage::Briefing.response(task, seat: @seat)
+    post("A private room sentence", @other, task_id: task.id)
+    assert_equal before, Leverage::Briefing.response(task.reload, seat: @seat)
+    posted = assert_completed owner_command("add_comment", { "id" => task.id, "text" => "Please check.", "mentioned_seat_ids" => [ @seat.id ] })
+    id = posted.result.fetch("mention_ids").sole
+    run = start(@seat, id)
+    lease = task.reload.lease_due_at
+    events = events_written do
+      assert_completed seat_command(@seat, "reply_to_mention", { "id" => id, "attempt_id" => run, "text" => "Only on the task." })
+    end
+    assert_equal %w[comment.added mention.replied], events.map(&:type)
+    assert_equal lease, task.reload.lease_due_at
+    refute ChatMessage.where(workspace_id: scenario.workspace_id, text: "Only on the task.").exists?
+  end
 end
