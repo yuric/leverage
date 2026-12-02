@@ -1316,6 +1316,13 @@ CREATE INDEX index_events_on_workspace_id_and_task_id_and_seq ON public.events U
 
 
 --
+-- Name: index_events_on_workspace_id_and_type_and_effective_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_events_on_workspace_id_and_type_and_effective_at ON public.events USING btree (workspace_id, type, effective_at);
+
+
+--
 -- Name: index_evidence_on_attached_by_seat_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1432,6 +1439,13 @@ CREATE INDEX index_inbox_items_on_hold_id ON public.inbox_items USING btree (hol
 --
 
 CREATE INDEX index_inbox_items_on_workspace_id ON public.inbox_items USING btree (workspace_id);
+
+
+--
+-- Name: index_inbox_items_on_workspace_id_and_opened_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_inbox_items_on_workspace_id_and_opened_at ON public.inbox_items USING btree (workspace_id, opened_at);
 
 
 --
@@ -1754,6 +1768,20 @@ CREATE INDEX index_task_steps_on_task_id ON public.task_steps USING btree (task_
 --
 
 CREATE INDEX index_task_steps_on_workspace_id ON public.task_steps USING btree (workspace_id);
+
+
+--
+-- Name: index_task_steps_on_workspace_id_and_closed_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_task_steps_on_workspace_id_and_closed_at ON public.task_steps USING btree (workspace_id, closed_at);
+
+
+--
+-- Name: index_task_steps_on_workspace_id_and_opened_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_task_steps_on_workspace_id_and_opened_at ON public.task_steps USING btree (workspace_id, opened_at);
 
 
 --
@@ -2585,6 +2613,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261202013647'),
 ('20261201020000'),
 ('20261201010000'),
 ('20261130000400'),

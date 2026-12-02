@@ -2767,6 +2767,145 @@
         }
       }
     },
+    "/v1/owner/analytics": {
+      "get": {
+        "operationId": "get_analytics",
+        "summary": "Reads the Analytics section's figures for a period and a project (FR-155 to FR-169).",
+        "description": "One snapshot of the log, read with set-based queries and the database time it was read at (FR-168). It writes no event, no command row and no step. An unknown period, a time zone that is not an IANA name the server knows, a project_id that is neither a project id nor `none`, or a `value` the `figure` does not take is 400 `malformed`; a project of another workspace or none is 404 `not_found`.",
+        "tags": [
+          "owner"
+        ],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "required": true,
+            "description": "Today, Last 7 days, Last 30 days, Last 90 days or All time, in whole days of time_zone; each ends at the time of the read.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "today",
+                "last_7_days",
+                "last_30_days",
+                "last_90_days",
+                "all_time"
+              ]
+            }
+          },
+          {
+            "name": "time_zone",
+            "in": "query",
+            "required": true,
+            "description": "The Mac's time zone by its IANA name, such as `America/Los_Angeles`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "description": "One project's id, or `none` for No project. Omitted, it is All projects.",
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "string",
+                  "const": "none"
+                }
+              ]
+            }
+          },
+          {
+            "name": "figure",
+            "in": "query",
+            "required": false,
+            "description": "Lists the tasks behind one figure instead of the figures (FR-169), answered as AnalyticsTaskList. `value` narrows it: `added` takes `owner`, `gallery` or `agent`; `step_kind` and `work_in_progress` take a step kind (required for `step_kind`); `done_in_rounds` takes a round number (required); `failed_reviews` takes `criteria` or a rule id. The others take none. A value the figure does not take is 400 `malformed`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "added",
+                "ready",
+                "done",
+                "cancelled",
+                "returned",
+                "returned_for_rework",
+                "released",
+                "lease_expired",
+                "step_kind",
+                "time_in_ideas",
+                "done_in_rounds",
+                "done_at_first_review",
+                "failed_reviews",
+                "reassigned",
+                "rounds_exceeded",
+                "review_released",
+                "review_lease_expired",
+                "spend",
+                "over_cap",
+                "work_in_progress"
+              ]
+            }
+          },
+          {
+            "name": "value",
+            "in": "query",
+            "required": false,
+            "description": "The figure's value; see `figure`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The figures, or with `figure` the tasks behind it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Analytics"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AnalyticsTaskList"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/v1/owner/seats": {
       "get": {
         "operationId": "list_seats",
@@ -20584,6 +20723,3541 @@
               "comment_id": "00000000-0000-4000-8000-0000000000a1"
             },
             "refusal": null
+          }
+        ]
+      },
+      "Analytics": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The Analytics section's figures (FR-155 to FR-169), answered from one snapshot. It holds ids, figures, and the names and titles the screen shows; never a secret, a prompt, a reviewer's notes, an event payload or a credential's account email (FR-168). Lists of tasks behind a count are read with `figure` (FR-169).",
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/AnalyticsMeta"
+          },
+          "throughput": {
+            "$ref": "#/components/schemas/AnalyticsThroughput"
+          },
+          "time": {
+            "$ref": "#/components/schemas/AnalyticsTime"
+          },
+          "waiting": {
+            "$ref": "#/components/schemas/AnalyticsWaiting"
+          },
+          "criteria": {
+            "$ref": "#/components/schemas/AnalyticsCriteria"
+          },
+          "reviews": {
+            "$ref": "#/components/schemas/AnalyticsReviews"
+          },
+          "rule_checks": {
+            "$ref": "#/components/schemas/AnalyticsRuleChecks"
+          },
+          "interruptions": {
+            "$ref": "#/components/schemas/AnalyticsInterruptions"
+          },
+          "spend": {
+            "$ref": "#/components/schemas/AnalyticsSpend"
+          },
+          "agents": {
+            "$ref": "#/components/schemas/AnalyticsAgents"
+          },
+          "outward_actions": {
+            "$ref": "#/components/schemas/AnalyticsOutwardActions"
+          },
+          "work_in_progress": {
+            "$ref": "#/components/schemas/AnalyticsWorkInProgress"
+          }
+        },
+        "required": [
+          "meta",
+          "throughput",
+          "time",
+          "waiting",
+          "criteria",
+          "reviews",
+          "rule_checks",
+          "interruptions",
+          "spend",
+          "agents",
+          "outward_actions",
+          "work_in_progress"
+        ],
+        "examples": [
+          {
+            "meta": {
+              "period": "last_7_days",
+              "time_zone": "America/Los_Angeles",
+              "project_scope": "all",
+              "project_id": null,
+              "period_start": "2026-11-24T08:00:00Z",
+              "period_end": "2026-11-30T20:00:00Z",
+              "as_of": "2026-11-30T20:00:00Z",
+              "as_of_seq": 412,
+              "bucket": "day"
+            },
+            "throughput": {
+              "not_recorded_before": null,
+              "added": {
+                "total": 5,
+                "by_owner": 3,
+                "from_gallery": 1,
+                "by_agent": 1
+              },
+              "ready": 4,
+              "done": 3,
+              "cancelled": 0,
+              "returned": 1,
+              "returned_for_rework": 0,
+              "released": 1,
+              "lease_expired": 0,
+              "buckets": [
+                {
+                  "start": "2026-11-30",
+                  "added": 2,
+                  "ready": 2,
+                  "done": 1,
+                  "cancelled": 0
+                }
+              ],
+              "time_to_done": {
+                "count": 3,
+                "median_seconds": 600.0,
+                "p90_seconds": 1800.0
+              },
+              "time_in_ideas": {
+                "count": 3,
+                "median_seconds": 600.0,
+                "p90_seconds": 1800.0
+              }
+            },
+            "time": {
+              "not_recorded_before": null,
+              "total_seconds": 7200.0,
+              "by_class": [
+                {
+                  "step_class": "working",
+                  "seconds": 3600.0,
+                  "share": 0.5
+                }
+              ],
+              "by_kind": [
+                {
+                  "step_kind": "build",
+                  "step_class": "working",
+                  "seconds": 3000.0,
+                  "share": 0.42
+                }
+              ],
+              "ideas_seconds": 600.0,
+              "ideas_by_kind": [
+                {
+                  "step_kind": "idea",
+                  "step_class": "waiting",
+                  "seconds": 600.0,
+                  "share": 1.0
+                }
+              ]
+            },
+            "waiting": {
+              "not_recorded_before": null,
+              "owner": [
+                {
+                  "reason": "owner_question",
+                  "seconds": 900.0
+                }
+              ],
+              "limit": [
+                {
+                  "credential": {
+                    "source": "credential",
+                    "credential_id": "00000000-0000-4000-8000-000000000005",
+                    "name": "Made-up login"
+                  },
+                  "seconds": 1200.0
+                }
+              ],
+              "ready_credential_limit_seconds": 60.0,
+              "ready_other_seconds": 30.0,
+              "review": [
+                {
+                  "rule": null,
+                  "seconds": 300.0
+                }
+              ],
+              "seat_seconds": 0.0,
+              "builder_seconds": 0.0,
+              "contract_seconds": 0.0,
+              "needs_you": [
+                {
+                  "kind": "approval",
+                  "opened": 2,
+                  "still_open": 1,
+                  "resolved": {
+                    "count": 1,
+                    "median_seconds": 120.0,
+                    "p90_seconds": 120.0
+                  }
+                }
+              ],
+              "questions": {
+                "asked": 2,
+                "by_basis": [
+                  {
+                    "basis": "owner",
+                    "count": 1
+                  }
+                ],
+                "not_answered": 1,
+                "answered": {
+                  "count": 1,
+                  "median_seconds": 240.0,
+                  "p90_seconds": 240.0
+                }
+              }
+            },
+            "criteria": {
+              "not_recorded_before": null,
+              "on_criterion_seconds": 2400.0,
+              "unattributed_seconds": 600.0,
+              "by_seat": [
+                {
+                  "seat": {
+                    "seat_id": "00000000-0000-4000-8000-000000000003",
+                    "name": "Made-up builder",
+                    "removed": false
+                  },
+                  "on_criterion_seconds": 2400.0,
+                  "unattributed_seconds": 600.0
+                }
+              ],
+              "wait_review_seconds": 300.0,
+              "review_seconds": 600.0,
+              "rework_by_round": [
+                {
+                  "round": 2,
+                  "seconds": 900.0
+                }
+              ],
+              "top_criteria": [
+                {
+                  "criterion_id": "00000000-0000-4000-8000-000000000006",
+                  "task": {
+                    "task_id": "00000000-0000-4000-8000-000000000001",
+                    "project_id": "00000000-0000-4000-8000-000000000002",
+                    "title": "Made-up task",
+                    "content_deleted": false
+                  },
+                  "text": "The made-up page opens.",
+                  "seconds": 1800.0
+                }
+              ]
+            },
+            "reviews": {
+              "not_recorded_before": null,
+              "passed": 3,
+              "failed": 1,
+              "failed_under_criteria": 0,
+              "failed_by_rule": [
+                {
+                  "rule": {
+                    "rule_id": "00000000-0000-4000-8000-000000000004",
+                    "name": "Every task needs specific details",
+                    "removed": false
+                  },
+                  "count": 1
+                }
+              ],
+              "by_reviewer": [
+                {
+                  "seat": {
+                    "seat_id": "00000000-0000-4000-8000-000000000003",
+                    "name": "Made-up builder",
+                    "removed": false
+                  },
+                  "passed": 2,
+                  "failed": 1
+                }
+              ],
+              "failed_by_builder": [
+                {
+                  "seat": {
+                    "seat_id": "00000000-0000-4000-8000-000000000003",
+                    "name": "Made-up builder",
+                    "removed": false
+                  },
+                  "count": 1
+                }
+              ],
+              "done_rounds": [
+                {
+                  "round": 1,
+                  "tasks": 2
+                }
+              ],
+              "done_at_first_review": {
+                "tasks": 2,
+                "of": 3,
+                "share": 0.667
+              },
+              "reassigned": 0,
+              "rounds_exceeded": 0,
+              "review_released": 0,
+              "review_lease_expired": 0
+            },
+            "rule_checks": {
+              "not_recorded_before": null,
+              "rules": [
+                {
+                  "rule": {
+                    "rule_id": "00000000-0000-4000-8000-000000000004",
+                    "name": "Every task needs specific details",
+                    "removed": false
+                  },
+                  "attempts": 4,
+                  "average_queue_seconds": 2.5,
+                  "average_run_seconds": 20.0,
+                  "held_up_seconds": 90.0,
+                  "blocked_seconds": 90.0,
+                  "wait_owner_seconds": 0.0,
+                  "wait_review_seconds": 0.0,
+                  "tokens": 12000,
+                  "spend": 0.0,
+                  "results": [
+                    {
+                      "result": "passed",
+                      "count": 3
+                    }
+                  ],
+                  "overrides": 0
+                }
+              ]
+            },
+            "interruptions": {
+              "not_recorded_before": null,
+              "total": 2,
+              "by_credential": [
+                {
+                  "credential": {
+                    "source": "credential",
+                    "credential_id": "00000000-0000-4000-8000-000000000005",
+                    "name": "Made-up login"
+                  },
+                  "limits": 1,
+                  "sign_outs": 0
+                }
+              ],
+              "by_window": [
+                {
+                  "window": "five_hour",
+                  "count": 1
+                }
+              ],
+              "jobs": [
+                {
+                  "credential": {
+                    "source": "credential",
+                    "credential_id": "00000000-0000-4000-8000-000000000005",
+                    "name": "Made-up login"
+                  },
+                  "job_kind": "rule_check",
+                  "count": 1
+                }
+              ],
+              "recovery": {
+                "by_handoff": 1,
+                "by_agent": 1,
+                "by_task_ending": 0,
+                "still_open": 0,
+                "durations": {
+                  "count": 2,
+                  "median_seconds": 0.0,
+                  "p90_seconds": 45.0
+                },
+                "longest_seconds": 45.0,
+                "ceiling_seconds": null,
+                "above_ceiling": null
+              },
+              "wait_limit_seconds": 1200.0,
+              "wait_ready_credential_limit_seconds": 60.0,
+              "handoffs": [
+                {
+                  "from": {
+                    "source": "credential",
+                    "credential_id": "00000000-0000-4000-8000-000000000005",
+                    "name": "Made-up login"
+                  },
+                  "to": {
+                    "source": "removed_credential",
+                    "credential_id": "00000000-0000-4000-8000-000000000007",
+                    "name": null
+                  },
+                  "count": 1
+                }
+              ],
+              "restarts": {
+                "queued": 1,
+                "exhausted": 0,
+                "reset": 1
+              }
+            },
+            "spend": {
+              "not_recorded_before": "2026-11-26T09:12:00Z",
+              "tokens": 52000,
+              "spend": 0.42,
+              "buckets": [
+                {
+                  "start": "2026-11-30",
+                  "tokens": 52000,
+                  "spend": 0.42
+                }
+              ],
+              "by_project": [
+                {
+                  "project": {
+                    "project_id": "00000000-0000-4000-8000-000000000002",
+                    "name": "Made-up project",
+                    "content_deleted": false
+                  },
+                  "tokens": 52000,
+                  "spend": 0.42
+                }
+              ],
+              "top_tasks": [
+                {
+                  "task": {
+                    "task_id": "00000000-0000-4000-8000-000000000001",
+                    "project_id": "00000000-0000-4000-8000-000000000002",
+                    "title": "Made-up task",
+                    "content_deleted": false
+                  },
+                  "tokens": 40000,
+                  "spend": 0.3
+                }
+              ],
+              "by_work": [
+                {
+                  "work": "building",
+                  "tokens": 40000,
+                  "spend": 0.3
+                }
+              ],
+              "by_credential": [
+                {
+                  "credential": {
+                    "source": "credential",
+                    "credential_id": "00000000-0000-4000-8000-000000000005",
+                    "name": "Made-up login"
+                  },
+                  "tokens": 40000,
+                  "spend": 0.0
+                }
+              ],
+              "budgets": [
+                {
+                  "project": {
+                    "project_id": "00000000-0000-4000-8000-000000000002",
+                    "name": "Made-up project",
+                    "content_deleted": false
+                  },
+                  "budget": 50.0,
+                  "spent": 12.5
+                }
+              ],
+              "over_cap": 0
+            },
+            "agents": {
+              "seats": [
+                {
+                  "seat": {
+                    "seat_id": "00000000-0000-4000-8000-000000000003",
+                    "name": "Made-up builder",
+                    "removed": false
+                  },
+                  "working_seconds": 3000.0,
+                  "built_done": 2,
+                  "reviews_ended": 0,
+                  "first_review_share": 0.5,
+                  "on_criterion_share": 0.8,
+                  "tokens": 40000,
+                  "spend": 0.0,
+                  "interruptions": 1,
+                  "restarts": 0
+                }
+              ]
+            },
+            "outward_actions": {
+              "not_recorded_before": null,
+              "requested": 2,
+              "approved_by_owner": 1,
+              "approved_by_orchestrator": 1,
+              "reported_done": 2,
+              "marked_done": 0,
+              "waived": 0,
+              "stopped": 0,
+              "withdrawn": 0,
+              "revoked": 0,
+              "to_approval": {
+                "count": 3,
+                "median_seconds": 600.0,
+                "p90_seconds": 1800.0
+              },
+              "approvals_overturned": 0,
+              "answers_overturned": 0
+            },
+            "work_in_progress": {
+              "tasks": 1,
+              "by_kind": [
+                {
+                  "step_kind": "build",
+                  "tasks": 1
+                }
+              ],
+              "open_steps": [
+                {
+                  "task": {
+                    "task_id": "00000000-0000-4000-8000-000000000001",
+                    "project_id": "00000000-0000-4000-8000-000000000002",
+                    "title": "Made-up task",
+                    "content_deleted": false
+                  },
+                  "step_kind": "build",
+                  "opened_at": "2026-11-30T19:00:00Z",
+                  "seconds": 3600.0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "AnalyticsTaskList": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Every task behind one figure (FR-169), under the same period and project filter, in the figure's order: most first for time, spend and counts, longest open first for work in progress.",
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/AnalyticsMeta"
+          },
+          "figure": {
+            "type": "string",
+            "enum": [
+              "added",
+              "ready",
+              "done",
+              "cancelled",
+              "returned",
+              "returned_for_rework",
+              "released",
+              "lease_expired",
+              "step_kind",
+              "time_in_ideas",
+              "done_in_rounds",
+              "done_at_first_review",
+              "failed_reviews",
+              "reassigned",
+              "rounds_exceeded",
+              "review_released",
+              "review_lease_expired",
+              "spend",
+              "over_cap",
+              "work_in_progress"
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The figure's value as the request sent it, or null."
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsTaskRow"
+            }
+          }
+        },
+        "required": [
+          "meta",
+          "figure",
+          "value",
+          "total",
+          "tasks"
+        ],
+        "examples": [
+          {
+            "meta": {
+              "period": "last_7_days",
+              "time_zone": "America/Los_Angeles",
+              "project_scope": "all",
+              "project_id": null,
+              "period_start": "2026-11-24T08:00:00Z",
+              "period_end": "2026-11-30T20:00:00Z",
+              "as_of": "2026-11-30T20:00:00Z",
+              "as_of_seq": 412,
+              "bucket": "day"
+            },
+            "figure": "step_kind",
+            "value": "build",
+            "total": 1,
+            "tasks": [
+              {
+                "task": {
+                  "task_id": "00000000-0000-4000-8000-000000000001",
+                  "project_id": "00000000-0000-4000-8000-000000000002",
+                  "title": "Made-up task",
+                  "content_deleted": false
+                },
+                "state": "done",
+                "seconds": 5400.0,
+                "count": null,
+                "tokens": null,
+                "spend": null
+              }
+            ]
+          }
+        ]
+      },
+      "AnalyticsAdded": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "task.created events by who added the task (FR-157).",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "by_owner": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "from_gallery": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "by_agent": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "total",
+          "by_owner",
+          "from_gallery",
+          "by_agent"
+        ],
+        "examples": [
+          {
+            "total": 5,
+            "by_owner": 3,
+            "from_gallery": 1,
+            "by_agent": 1
+          }
+        ]
+      },
+      "AnalyticsAgent": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One seat with a figure in the period (FR-165).",
+        "properties": {
+          "seat": {
+            "$ref": "#/components/schemas/AnalyticsSeatRef"
+          },
+          "working_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "built_done": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reviews_ended": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "first_review_share": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "A share from 0 to 1, or null when there is nothing to divide by."
+          },
+          "on_criterion_share": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "A share from 0 to 1, or null when there is nothing to divide by."
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Reported tokens."
+          },
+          "spend": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Reported spend in US dollars."
+          },
+          "interruptions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "restarts": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "seat",
+          "working_seconds",
+          "built_done",
+          "reviews_ended",
+          "first_review_share",
+          "on_criterion_share",
+          "tokens",
+          "spend",
+          "interruptions",
+          "restarts"
+        ],
+        "examples": [
+          {
+            "seat": {
+              "seat_id": "00000000-0000-4000-8000-000000000003",
+              "name": "Made-up builder",
+              "removed": false
+            },
+            "working_seconds": 3000.0,
+            "built_done": 2,
+            "reviews_ended": 0,
+            "first_review_share": 0.5,
+            "on_criterion_share": 0.8,
+            "tokens": 40000,
+            "spend": 0.0,
+            "interruptions": 1,
+            "restarts": 0
+          }
+        ]
+      },
+      "AnalyticsAgents": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "By agent (FR-165).",
+        "properties": {
+          "seats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsAgent"
+            }
+          }
+        },
+        "required": [
+          "seats"
+        ],
+        "examples": [
+          {
+            "seats": [
+              {
+                "seat": {
+                  "seat_id": "00000000-0000-4000-8000-000000000003",
+                  "name": "Made-up builder",
+                  "removed": false
+                },
+                "working_seconds": 3000.0,
+                "built_done": 2,
+                "reviews_ended": 0,
+                "first_review_share": 0.5,
+                "on_criterion_share": 0.8,
+                "tokens": 40000,
+                "spend": 0.0,
+                "interruptions": 1,
+                "restarts": 0
+              }
+            ]
+          }
+        ]
+      },
+      "AnalyticsBudget": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A project's budget against its spend, for all time; budget is null when it has none.",
+        "properties": {
+          "project": {
+            "$ref": "#/components/schemas/AnalyticsProjectRef"
+          },
+          "budget": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "spent": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Reported spend in US dollars."
+          }
+        },
+        "required": [
+          "project",
+          "budget",
+          "spent"
+        ],
+        "examples": [
+          {
+            "project": {
+              "project_id": "00000000-0000-4000-8000-000000000002",
+              "name": "Made-up project",
+              "content_deleted": false
+            },
+            "budget": 50.0,
+            "spent": 12.5
+          }
+        ]
+      },
+      "AnalyticsCheckResultCount": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Checks of one result, as bin/rails leverage:rule_timing counts them: a check's result, or overridden for one held at the re-run limit and let through, or unfinished.",
+        "properties": {
+          "result": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "failed",
+              "not_applicable",
+              "applied",
+              "error",
+              "withdrawn",
+              "overridden",
+              "unfinished"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "result",
+          "count"
+        ],
+        "examples": [
+          {
+            "result": "passed",
+            "count": 3
+          }
+        ]
+      },
+      "AnalyticsClassTime": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Step time of one class in the period, with its share of the total.",
+        "properties": {
+          "step_class": {
+            "type": "string",
+            "enum": [
+              "working",
+              "waiting",
+              "rule_check"
+            ]
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "share": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "A share from 0 to 1, or null when there is nothing to divide by."
+          }
+        },
+        "required": [
+          "step_class",
+          "seconds",
+          "share"
+        ],
+        "examples": [
+          {
+            "step_class": "working",
+            "seconds": 3600.0,
+            "share": 0.5
+          }
+        ]
+      },
+      "AnalyticsCredentialInterruptions": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Interruptions of one credential in the period.",
+        "properties": {
+          "credential": {
+            "$ref": "#/components/schemas/AnalyticsCredentialRef"
+          },
+          "limits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sign_outs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "credential",
+          "limits",
+          "sign_outs"
+        ],
+        "examples": [
+          {
+            "credential": {
+              "source": "credential",
+              "credential_id": "00000000-0000-4000-8000-000000000005",
+              "name": "Made-up login"
+            },
+            "limits": 1,
+            "sign_outs": 0
+          }
+        ]
+      },
+      "AnalyticsCredentialRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Who paid for or ran a piece of work (FR-164): a credential by the name the owner gave it, whose provider the Credentials list names; a removed credential, with no name, since no event carries it; or the agents that connect on their own, with no credential. Never an account email.",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "credential",
+              "removed_credential",
+              "self_connected"
+            ]
+          },
+          "credential_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          }
+        },
+        "required": [
+          "source",
+          "credential_id",
+          "name"
+        ],
+        "examples": [
+          {
+            "source": "credential",
+            "credential_id": "00000000-0000-4000-8000-000000000005",
+            "name": "Made-up login"
+          }
+        ]
+      },
+      "AnalyticsCredentialSpend": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Reported tokens and spend on the credential last recorded for the work before each report.",
+        "properties": {
+          "credential": {
+            "$ref": "#/components/schemas/AnalyticsCredentialRef"
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Reported tokens."
+          },
+          "spend": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Reported spend in US dollars."
+          }
+        },
+        "required": [
+          "credential",
+          "tokens",
+          "spend"
+        ],
+        "examples": [
+          {
+            "credential": {
+              "source": "credential",
+              "credential_id": "00000000-0000-4000-8000-000000000005",
+              "name": "Made-up login"
+            },
+            "tokens": 40000,
+            "spend": 0.0
+          }
+        ]
+      },
+      "AnalyticsCredentialWait": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "wait_limit time whose subject was this credential.",
+        "properties": {
+          "credential": {
+            "$ref": "#/components/schemas/AnalyticsCredentialRef"
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "credential",
+          "seconds"
+        ],
+        "examples": [
+          {
+            "credential": {
+              "source": "credential",
+              "credential_id": "00000000-0000-4000-8000-000000000005",
+              "name": "Made-up login"
+            },
+            "seconds": 1200.0
+          }
+        ]
+      },
+      "AnalyticsCriteria": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Time per acceptance criterion (FR-160): build steps on a criterion and unattributed, by builder; the review criterion's wait_review and review time; rework by round; the criteria with the most build time, at most 20.",
+        "properties": {
+          "not_recorded_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The effective time of the workspace's first event of this section's source type when it is after the period's start, so the screen shows \"Not recorded before\" its date for the part before it (FR-155); null when the source covers the whole period."
+          },
+          "on_criterion_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "unattributed_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "by_seat": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsSeatBuildTime"
+            }
+          },
+          "wait_review_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "review_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "rework_by_round": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsRoundTime"
+            }
+          },
+          "top_criteria": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsTopCriterion"
+            },
+            "maxItems": 20
+          }
+        },
+        "required": [
+          "not_recorded_before",
+          "on_criterion_seconds",
+          "unattributed_seconds",
+          "by_seat",
+          "wait_review_seconds",
+          "review_seconds",
+          "rework_by_round",
+          "top_criteria"
+        ],
+        "examples": [
+          {
+            "not_recorded_before": null,
+            "on_criterion_seconds": 2400.0,
+            "unattributed_seconds": 600.0,
+            "by_seat": [
+              {
+                "seat": {
+                  "seat_id": "00000000-0000-4000-8000-000000000003",
+                  "name": "Made-up builder",
+                  "removed": false
+                },
+                "on_criterion_seconds": 2400.0,
+                "unattributed_seconds": 600.0
+              }
+            ],
+            "wait_review_seconds": 300.0,
+            "review_seconds": 600.0,
+            "rework_by_round": [
+              {
+                "round": 2,
+                "seconds": 900.0
+              }
+            ],
+            "top_criteria": [
+              {
+                "criterion_id": "00000000-0000-4000-8000-000000000006",
+                "task": {
+                  "task_id": "00000000-0000-4000-8000-000000000001",
+                  "project_id": "00000000-0000-4000-8000-000000000002",
+                  "title": "Made-up task",
+                  "content_deleted": false
+                },
+                "text": "The made-up page opens.",
+                "seconds": 1800.0
+              }
+            ]
+          }
+        ]
+      },
+      "AnalyticsDurations": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Nearest-rank median and 90th percentile of a set of durations (FR-156). Both are null for an empty set; a set of one is its own median and 90th percentile.",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "median_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "p90_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "required": [
+          "count",
+          "median_seconds",
+          "p90_seconds"
+        ],
+        "examples": [
+          {
+            "count": 3,
+            "median_seconds": 600.0,
+            "p90_seconds": 1800.0
+          }
+        ]
+      },
+      "AnalyticsFirstReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Tasks Done in the period that were Done at the first review, of all tasks Done in it.",
+        "properties": {
+          "tasks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "of": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "share": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "A share from 0 to 1, or null when there is nothing to divide by."
+          }
+        },
+        "required": [
+          "tasks",
+          "of",
+          "share"
+        ],
+        "examples": [
+          {
+            "tasks": 2,
+            "of": 3,
+            "share": 0.667
+          }
+        ]
+      },
+      "AnalyticsHandoff": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "credential.switched events of the period from one credential to another.",
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/AnalyticsCredentialRef"
+          },
+          "to": {
+            "$ref": "#/components/schemas/AnalyticsCredentialRef"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "count"
+        ],
+        "examples": [
+          {
+            "from": {
+              "source": "credential",
+              "credential_id": "00000000-0000-4000-8000-000000000005",
+              "name": "Made-up login"
+            },
+            "to": {
+              "source": "removed_credential",
+              "credential_id": "00000000-0000-4000-8000-000000000007",
+              "name": null
+            },
+            "count": 1
+          }
+        ]
+      },
+      "AnalyticsHoldWait": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "wait_owner time whose subject hold had this reason.",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "owner_question",
+              "owner_approval",
+              "access",
+              "budget",
+              "project_paused",
+              "contract_incomplete",
+              "check_error",
+              "rounds_exceeded",
+              "action_stopped",
+              "action_unconfirmed",
+              "claim_gate_failed",
+              "rerun_limit",
+              "owner_hold",
+              "seat_paused",
+              "credential_limit",
+              "credential_signed_out"
+            ]
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "reason",
+          "seconds"
+        ],
+        "examples": [
+          {
+            "reason": "owner_question",
+            "seconds": 900.0
+          }
+        ]
+      },
+      "AnalyticsInterruptions": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Interruptions (FR-163): credential.limit_reached, and credential.signed_out naming a seat, of the period.",
+        "properties": {
+          "not_recorded_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The effective time of the workspace's first event of this section's source type when it is after the period's start, so the screen shows \"Not recorded before\" its date for the part before it (FR-155); null when the source covers the whole period."
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "by_credential": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsCredentialInterruptions"
+            }
+          },
+          "by_window": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsWindowCount"
+            }
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsJobInterruption"
+            }
+          },
+          "recovery": {
+            "$ref": "#/components/schemas/AnalyticsRecovery"
+          },
+          "wait_limit_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "wait_ready_credential_limit_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "handoffs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsHandoff"
+            }
+          },
+          "restarts": {
+            "$ref": "#/components/schemas/AnalyticsRestarts"
+          }
+        },
+        "required": [
+          "not_recorded_before",
+          "total",
+          "by_credential",
+          "by_window",
+          "jobs",
+          "recovery",
+          "wait_limit_seconds",
+          "wait_ready_credential_limit_seconds",
+          "handoffs",
+          "restarts"
+        ],
+        "examples": [
+          {
+            "not_recorded_before": null,
+            "total": 2,
+            "by_credential": [
+              {
+                "credential": {
+                  "source": "credential",
+                  "credential_id": "00000000-0000-4000-8000-000000000005",
+                  "name": "Made-up login"
+                },
+                "limits": 1,
+                "sign_outs": 0
+              }
+            ],
+            "by_window": [
+              {
+                "window": "five_hour",
+                "count": 1
+              }
+            ],
+            "jobs": [
+              {
+                "credential": {
+                  "source": "credential",
+                  "credential_id": "00000000-0000-4000-8000-000000000005",
+                  "name": "Made-up login"
+                },
+                "job_kind": "rule_check",
+                "count": 1
+              }
+            ],
+            "recovery": {
+              "by_handoff": 1,
+              "by_agent": 1,
+              "by_task_ending": 0,
+              "still_open": 0,
+              "durations": {
+                "count": 2,
+                "median_seconds": 0.0,
+                "p90_seconds": 45.0
+              },
+              "longest_seconds": 45.0,
+              "ceiling_seconds": null,
+              "above_ceiling": null
+            },
+            "wait_limit_seconds": 1200.0,
+            "wait_ready_credential_limit_seconds": 60.0,
+            "handoffs": [
+              {
+                "from": {
+                  "source": "credential",
+                  "credential_id": "00000000-0000-4000-8000-000000000005",
+                  "name": "Made-up login"
+                },
+                "to": {
+                  "source": "removed_credential",
+                  "credential_id": "00000000-0000-4000-8000-000000000007",
+                  "name": null
+                },
+                "count": 1
+              }
+            ],
+            "restarts": {
+              "queued": 1,
+              "exhausted": 0,
+              "reset": 1
+            }
+          }
+        ]
+      },
+      "AnalyticsJobInterruption": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Interruptions of a job, counted on their own with no recovery time.",
+        "properties": {
+          "credential": {
+            "$ref": "#/components/schemas/AnalyticsCredentialRef"
+          },
+          "job_kind": {
+            "type": "string",
+            "enum": [
+              "rule_check",
+              "question",
+              "approval",
+              "contract_draft"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "credential",
+          "job_kind",
+          "count"
+        ],
+        "examples": [
+          {
+            "credential": {
+              "source": "credential",
+              "credential_id": "00000000-0000-4000-8000-000000000005",
+              "name": "Made-up login"
+            },
+            "job_kind": "rule_check",
+            "count": 1
+          }
+        ]
+      },
+      "AnalyticsMeta": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "What the figures were read over (FR-155, FR-156, FR-168): the period, the time zone it was cut in, the project filter, the period's bounds and the database time and log position of the one snapshot.",
+        "properties": {
+          "period": {
+            "type": "string",
+            "enum": [
+              "today",
+              "last_7_days",
+              "last_30_days",
+              "last_90_days",
+              "all_time"
+            ]
+          },
+          "time_zone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The IANA name the request sent."
+          },
+          "project_scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "one",
+              "none"
+            ],
+            "description": "All projects, one project (project_id), or No project."
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "period_start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Midnight of the period's first day in the time zone; null for All time."
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The time of the read: as_of."
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The database time the snapshot was read at."
+          },
+          "as_of_seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "bucket": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week"
+            ],
+            "description": "Days for a period of up to 31 days, otherwise weeks starting on Monday (FR-156)."
+          }
+        },
+        "required": [
+          "period",
+          "time_zone",
+          "project_scope",
+          "project_id",
+          "period_start",
+          "period_end",
+          "as_of",
+          "as_of_seq",
+          "bucket"
+        ],
+        "examples": [
+          {
+            "period": "last_7_days",
+            "time_zone": "America/Los_Angeles",
+            "project_scope": "all",
+            "project_id": null,
+            "period_start": "2026-11-24T08:00:00Z",
+            "period_end": "2026-11-30T20:00:00Z",
+            "as_of": "2026-11-30T20:00:00Z",
+            "as_of_seq": 412,
+            "bucket": "day"
+          }
+        ]
+      },
+      "AnalyticsNeedsYouKind": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Needs you items of one kind opened in the period (inbox_items.opened_at), the median time to resolve those resolved, and how many of them are still open.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "question_passed_on",
+              "approval",
+              "stopped_action",
+              "unconfirmed_action",
+              "past_round_limit",
+              "refused_for_every_agent",
+              "check_past_rerun_limit",
+              "check_could_not_run",
+              "access_request",
+              "task_budget_reached",
+              "project_budget_reached",
+              "account_signed_out",
+              "token_stopped",
+              "limit_with_no_reset_time",
+              "no_reviewer_eligible",
+              "orchestrator_offline",
+              "agent_task_incomplete",
+              "agent_tasks_at_limit",
+              "agent_restart_failed",
+              "reclaimed_task_waiting"
+            ]
+          },
+          "opened": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "still_open": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "resolved": {
+            "$ref": "#/components/schemas/AnalyticsDurations"
+          }
+        },
+        "required": [
+          "kind",
+          "opened",
+          "still_open",
+          "resolved"
+        ],
+        "examples": [
+          {
+            "kind": "approval",
+            "opened": 2,
+            "still_open": 1,
+            "resolved": {
+              "count": 1,
+              "median_seconds": 120.0,
+              "p90_seconds": 120.0
+            }
+          }
+        ]
+      },
+      "AnalyticsOpenStep": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A task's open step now, with the time since it opened.",
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/AnalyticsTaskRef"
+          },
+          "step_kind": {
+            "type": "string",
+            "enum": [
+              "idea",
+              "draft",
+              "wait_contract",
+              "check",
+              "wait_ready",
+              "briefing",
+              "build",
+              "finish",
+              "wait_review",
+              "review",
+              "wait_builder",
+              "rework",
+              "wait_owner",
+              "wait_seat",
+              "wait_limit"
+            ]
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "task",
+          "step_kind",
+          "opened_at",
+          "seconds"
+        ],
+        "examples": [
+          {
+            "task": {
+              "task_id": "00000000-0000-4000-8000-000000000001",
+              "project_id": "00000000-0000-4000-8000-000000000002",
+              "title": "Made-up task",
+              "content_deleted": false
+            },
+            "step_kind": "build",
+            "opened_at": "2026-11-30T19:00:00Z",
+            "seconds": 3600.0
+          }
+        ]
+      },
+      "AnalyticsOutwardActions": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Outward actions (FR-166): action events of the period.",
+        "properties": {
+          "not_recorded_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The effective time of the workspace's first event of this section's source type when it is after the period's start, so the screen shows \"Not recorded before\" its date for the part before it (FR-155); null when the source covers the whole period."
+          },
+          "requested": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "approved_by_owner": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "approved_by_orchestrator": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reported_done": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "marked_done": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waived": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "stopped": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "withdrawn": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revoked": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "to_approval": {
+            "$ref": "#/components/schemas/AnalyticsDurations"
+          },
+          "approvals_overturned": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "answers_overturned": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "not_recorded_before",
+          "requested",
+          "approved_by_owner",
+          "approved_by_orchestrator",
+          "reported_done",
+          "marked_done",
+          "waived",
+          "stopped",
+          "withdrawn",
+          "revoked",
+          "to_approval",
+          "approvals_overturned",
+          "answers_overturned"
+        ],
+        "examples": [
+          {
+            "not_recorded_before": null,
+            "requested": 2,
+            "approved_by_owner": 1,
+            "approved_by_orchestrator": 1,
+            "reported_done": 2,
+            "marked_done": 0,
+            "waived": 0,
+            "stopped": 0,
+            "withdrawn": 0,
+            "revoked": 0,
+            "to_approval": {
+              "count": 3,
+              "median_seconds": 600.0,
+              "p90_seconds": 1800.0
+            },
+            "approvals_overturned": 0,
+            "answers_overturned": 0
+          }
+        ]
+      },
+      "AnalyticsProjectRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A project, or No project when project_id is null. The name is null when its content was deleted.",
+        "properties": {
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "content_deleted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "name",
+          "content_deleted"
+        ],
+        "examples": [
+          {
+            "project_id": "00000000-0000-4000-8000-000000000002",
+            "name": "Made-up project",
+            "content_deleted": false
+          }
+        ]
+      },
+      "AnalyticsProjectSpend": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Reported tokens and spend counted on one project, or No project.",
+        "properties": {
+          "project": {
+            "$ref": "#/components/schemas/AnalyticsProjectRef"
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Reported tokens."
+          },
+          "spend": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Reported spend in US dollars."
+          }
+        },
+        "required": [
+          "project",
+          "tokens",
+          "spend"
+        ],
+        "examples": [
+          {
+            "project": {
+              "project_id": "00000000-0000-4000-8000-000000000002",
+              "name": "Made-up project",
+              "content_deleted": false
+            },
+            "tokens": 52000,
+            "spend": 0.42
+          }
+        ]
+      },
+      "AnalyticsQuestionBasis": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Questions asked in the period answered on this basis.",
+        "properties": {
+          "basis": {
+            "type": "string",
+            "enum": [
+              "record",
+              "decision",
+              "owner"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "basis",
+          "count"
+        ],
+        "examples": [
+          {
+            "basis": "owner",
+            "count": 1
+          }
+        ]
+      },
+      "AnalyticsQuestions": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Questions asked in the period (question.asked) by how they were answered, the time to the answer and how many are not answered yet.",
+        "properties": {
+          "asked": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "by_basis": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsQuestionBasis"
+            }
+          },
+          "not_answered": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "answered": {
+            "$ref": "#/components/schemas/AnalyticsDurations"
+          }
+        },
+        "required": [
+          "asked",
+          "by_basis",
+          "not_answered",
+          "answered"
+        ],
+        "examples": [
+          {
+            "asked": 2,
+            "by_basis": [
+              {
+                "basis": "owner",
+                "count": 1
+              }
+            ],
+            "not_answered": 1,
+            "answered": {
+              "count": 1,
+              "median_seconds": 240.0,
+              "p90_seconds": 240.0
+            }
+          }
+        ]
+      },
+      "AnalyticsRecovery": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Recovery times of the interruptions that name no job, starting in the period, paired as bin/rails leverage:recovery_times does. The durations, the longest and the count above the ceiling are over those ended by a handoff or by an agent continuing; ceiling_seconds and above_ceiling are null when no ceiling is set.",
+        "properties": {
+          "by_handoff": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "by_agent": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "by_task_ending": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "still_open": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "durations": {
+            "$ref": "#/components/schemas/AnalyticsDurations"
+          },
+          "longest_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "ceiling_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "above_ceiling": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "required": [
+          "by_handoff",
+          "by_agent",
+          "by_task_ending",
+          "still_open",
+          "durations",
+          "longest_seconds",
+          "ceiling_seconds",
+          "above_ceiling"
+        ],
+        "examples": [
+          {
+            "by_handoff": 1,
+            "by_agent": 1,
+            "by_task_ending": 0,
+            "still_open": 0,
+            "durations": {
+              "count": 2,
+              "median_seconds": 0.0,
+              "p90_seconds": 45.0
+            },
+            "longest_seconds": 45.0,
+            "ceiling_seconds": null,
+            "above_ceiling": null
+          }
+        ]
+      },
+      "AnalyticsRestarts": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Agent restarts of the period.",
+        "properties": {
+          "queued": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "exhausted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "queued",
+          "exhausted",
+          "reset"
+        ],
+        "examples": [
+          {
+            "queued": 1,
+            "exhausted": 0,
+            "reset": 1
+          }
+        ]
+      },
+      "AnalyticsReviewerCount": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Reviews one reviewer ended in the period (reviews.reviewer_seat_id), by verdict.",
+        "properties": {
+          "seat": {
+            "$ref": "#/components/schemas/AnalyticsSeatRef"
+          },
+          "passed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "seat",
+          "passed",
+          "failed"
+        ],
+        "examples": [
+          {
+            "seat": {
+              "seat_id": "00000000-0000-4000-8000-000000000003",
+              "name": "Made-up builder",
+              "removed": false
+            },
+            "passed": 2,
+            "failed": 1
+          }
+        ]
+      },
+      "AnalyticsReviews": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Reviews (FR-161): review.passed and review.failed of the period, where failed reviews were counted, by reviewer and builder, rounds to Done, Done at the first review, and escalations, rounds_exceeded holds, released and expired reviews. A reviewer's notes are never here.",
+        "properties": {
+          "not_recorded_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The effective time of the workspace's first event of this section's source type when it is after the period's start, so the screen shows \"Not recorded before\" its date for the part before it (FR-155); null when the source covers the whole period."
+          },
+          "passed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed_under_criteria": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed_by_rule": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsRuleCount"
+            }
+          },
+          "by_reviewer": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsReviewerCount"
+            }
+          },
+          "failed_by_builder": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsSeatCount"
+            }
+          },
+          "done_rounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsRoundCount"
+            }
+          },
+          "done_at_first_review": {
+            "$ref": "#/components/schemas/AnalyticsFirstReview"
+          },
+          "reassigned": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rounds_exceeded": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "review_released": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "review_lease_expired": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "not_recorded_before",
+          "passed",
+          "failed",
+          "failed_under_criteria",
+          "failed_by_rule",
+          "by_reviewer",
+          "failed_by_builder",
+          "done_rounds",
+          "done_at_first_review",
+          "reassigned",
+          "rounds_exceeded",
+          "review_released",
+          "review_lease_expired"
+        ],
+        "examples": [
+          {
+            "not_recorded_before": null,
+            "passed": 3,
+            "failed": 1,
+            "failed_under_criteria": 0,
+            "failed_by_rule": [
+              {
+                "rule": {
+                  "rule_id": "00000000-0000-4000-8000-000000000004",
+                  "name": "Every task needs specific details",
+                  "removed": false
+                },
+                "count": 1
+              }
+            ],
+            "by_reviewer": [
+              {
+                "seat": {
+                  "seat_id": "00000000-0000-4000-8000-000000000003",
+                  "name": "Made-up builder",
+                  "removed": false
+                },
+                "passed": 2,
+                "failed": 1
+              }
+            ],
+            "failed_by_builder": [
+              {
+                "seat": {
+                  "seat_id": "00000000-0000-4000-8000-000000000003",
+                  "name": "Made-up builder",
+                  "removed": false
+                },
+                "count": 1
+              }
+            ],
+            "done_rounds": [
+              {
+                "round": 1,
+                "tasks": 2
+              }
+            ],
+            "done_at_first_review": {
+              "tasks": 2,
+              "of": 3,
+              "share": 0.667
+            },
+            "reassigned": 0,
+            "rounds_exceeded": 0,
+            "review_released": 0,
+            "review_lease_expired": 0
+          }
+        ]
+      },
+      "AnalyticsRoundCount": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Tasks Done in the period in this many rounds (the round of task.done).",
+        "properties": {
+          "round": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "tasks": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "round",
+          "tasks"
+        ],
+        "examples": [
+          {
+            "round": 1,
+            "tasks": 2
+          }
+        ]
+      },
+      "AnalyticsRoundTime": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "rework time of one review round.",
+        "properties": {
+          "round": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "round",
+          "seconds"
+        ],
+        "examples": [
+          {
+            "round": 2,
+            "seconds": 900.0
+          }
+        ]
+      },
+      "AnalyticsRuleChecks": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Rule checks (FR-162): one row per rule whose checks count in the period. held_up_seconds is blocked_seconds plus the wait_owner and wait_review steps it caused, clipped to the period. Tokens and spend are the cost.reported events whose subject is a job of its checks.",
+        "properties": {
+          "not_recorded_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The effective time of the workspace's first event of this section's source type when it is after the period's start, so the screen shows \"Not recorded before\" its date for the part before it (FR-155); null when the source covers the whole period."
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsRuleChecksRow"
+            }
+          }
+        },
+        "required": [
+          "not_recorded_before",
+          "rules"
+        ],
+        "examples": [
+          {
+            "not_recorded_before": null,
+            "rules": [
+              {
+                "rule": {
+                  "rule_id": "00000000-0000-4000-8000-000000000004",
+                  "name": "Every task needs specific details",
+                  "removed": false
+                },
+                "attempts": 4,
+                "average_queue_seconds": 2.5,
+                "average_run_seconds": 20.0,
+                "held_up_seconds": 90.0,
+                "blocked_seconds": 90.0,
+                "wait_owner_seconds": 0.0,
+                "wait_review_seconds": 0.0,
+                "tokens": 12000,
+                "spend": 0.0,
+                "results": [
+                  {
+                    "result": "passed",
+                    "count": 3
+                  }
+                ],
+                "overrides": 0
+              }
+            ]
+          }
+        ]
+      },
+      "AnalyticsRuleChecksRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One rule whose checks count in the period (FR-156, FR-162).",
+        "properties": {
+          "rule": {
+            "$ref": "#/components/schemas/AnalyticsRuleRef"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "average_queue_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "average_run_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "held_up_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "blocked_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "wait_owner_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "wait_review_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Reported tokens."
+          },
+          "spend": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Reported spend in US dollars."
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsCheckResultCount"
+            }
+          },
+          "overrides": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "rule",
+          "attempts",
+          "average_queue_seconds",
+          "average_run_seconds",
+          "held_up_seconds",
+          "blocked_seconds",
+          "wait_owner_seconds",
+          "wait_review_seconds",
+          "tokens",
+          "spend",
+          "results",
+          "overrides"
+        ],
+        "examples": [
+          {
+            "rule": {
+              "rule_id": "00000000-0000-4000-8000-000000000004",
+              "name": "Every task needs specific details",
+              "removed": false
+            },
+            "attempts": 4,
+            "average_queue_seconds": 2.5,
+            "average_run_seconds": 20.0,
+            "held_up_seconds": 90.0,
+            "blocked_seconds": 90.0,
+            "wait_owner_seconds": 0.0,
+            "wait_review_seconds": 0.0,
+            "tokens": 12000,
+            "spend": 0.0,
+            "results": [
+              {
+                "result": "passed",
+                "count": 3
+              }
+            ],
+            "overrides": 0
+          }
+        ]
+      },
+      "AnalyticsRuleCount": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A count under one rule.",
+        "properties": {
+          "rule": {
+            "$ref": "#/components/schemas/AnalyticsRuleRef"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "rule",
+          "count"
+        ],
+        "examples": [
+          {
+            "rule": {
+              "rule_id": "00000000-0000-4000-8000-000000000004",
+              "name": "Every task needs specific details",
+              "removed": false
+            },
+            "count": 1
+          }
+        ]
+      },
+      "AnalyticsRuleRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A rule by its current version's name, marked removed when it was removed (FR-162).",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "rule_id",
+          "name",
+          "removed"
+        ],
+        "examples": [
+          {
+            "rule_id": "00000000-0000-4000-8000-000000000004",
+            "name": "Every task needs specific details",
+            "removed": false
+          }
+        ]
+      },
+      "AnalyticsRuleWait": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "wait_review time caused by a rule, or by none when rule is null.",
+        "properties": {
+          "rule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalyticsRuleRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "rule",
+          "seconds"
+        ],
+        "examples": [
+          {
+            "rule": null,
+            "seconds": 300.0
+          }
+        ]
+      },
+      "AnalyticsSeatBuildTime": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One builder's build time on a criterion and unattributed.",
+        "properties": {
+          "seat": {
+            "$ref": "#/components/schemas/AnalyticsSeatRef"
+          },
+          "on_criterion_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "unattributed_seconds": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "seat",
+          "on_criterion_seconds",
+          "unattributed_seconds"
+        ],
+        "examples": [
+          {
+            "seat": {
+              "seat_id": "00000000-0000-4000-8000-000000000003",
+              "name": "Made-up builder",
+              "removed": false
+            },
+            "on_criterion_seconds": 2400.0,
+            "unattributed_seconds": 600.0
+          }
+        ]
+      },
+      "AnalyticsSeatCount": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A count under one seat.",
+        "properties": {
+          "seat": {
+            "$ref": "#/components/schemas/AnalyticsSeatRef"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "seat",
+          "count"
+        ],
+        "examples": [
+          {
+            "seat": {
+              "seat_id": "00000000-0000-4000-8000-000000000003",
+              "name": "Made-up builder",
+              "removed": false
+            },
+            "count": 1
+          }
+        ]
+      },
+      "AnalyticsSeatRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A seat by the name the owner gave it, marked removed when it was removed.",
+        "properties": {
+          "seat_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "seat_id",
+          "name",
+          "removed"
+        ],
+        "examples": [
+          {
+            "seat_id": "00000000-0000-4000-8000-000000000003",
+            "name": "Made-up builder",
+            "removed": false
+          }
+        ]
+      },
+      "AnalyticsSpend": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Spend (FR-164): the tokens and reported spend of the cost.reported events of the period. A run on a login reports tokens and no spend. budgets and over_cap are for all time.",
+        "properties": {
+          "not_recorded_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The effective time of the workspace's first event of this section's source type when it is after the period's start, so the screen shows \"Not recorded before\" its date for the part before it (FR-155); null when the source covers the whole period."
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Reported tokens."
+          },
+          "spend": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Reported spend in US dollars."
+          },
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsSpendBucket"
+            }
+          },
+          "by_project": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsProjectSpend"
+            }
+          },
+          "top_tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsTopTask"
+            },
+            "maxItems": 20
+          },
+          "by_work": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsWorkSpend"
+            }
+          },
+          "by_credential": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsCredentialSpend"
+            }
+          },
+          "budgets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsBudget"
+            }
+          },
+          "over_cap": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "not_recorded_before",
+          "tokens",
+          "spend",
+          "buckets",
+          "by_project",
+          "top_tasks",
+          "by_work",
+          "by_credential",
+          "budgets",
+          "over_cap"
+        ],
+        "examples": [
+          {
+            "not_recorded_before": "2026-11-26T09:12:00Z",
+            "tokens": 52000,
+            "spend": 0.42,
+            "buckets": [
+              {
+                "start": "2026-11-30",
+                "tokens": 52000,
+                "spend": 0.42
+              }
+            ],
+            "by_project": [
+              {
+                "project": {
+                  "project_id": "00000000-0000-4000-8000-000000000002",
+                  "name": "Made-up project",
+                  "content_deleted": false
+                },
+                "tokens": 52000,
+                "spend": 0.42
+              }
+            ],
+            "top_tasks": [
+              {
+                "task": {
+                  "task_id": "00000000-0000-4000-8000-000000000001",
+                  "project_id": "00000000-0000-4000-8000-000000000002",
+                  "title": "Made-up task",
+                  "content_deleted": false
+                },
+                "tokens": 40000,
+                "spend": 0.3
+              }
+            ],
+            "by_work": [
+              {
+                "work": "building",
+                "tokens": 40000,
+                "spend": 0.3
+              }
+            ],
+            "by_credential": [
+              {
+                "credential": {
+                  "source": "credential",
+                  "credential_id": "00000000-0000-4000-8000-000000000005",
+                  "name": "Made-up login"
+                },
+                "tokens": 40000,
+                "spend": 0.0
+              }
+            ],
+            "budgets": [
+              {
+                "project": {
+                  "project_id": "00000000-0000-4000-8000-000000000002",
+                  "name": "Made-up project",
+                  "content_deleted": false
+                },
+                "budget": 50.0,
+                "spent": 12.5
+              }
+            ],
+            "over_cap": 0
+          }
+        ]
+      },
+      "AnalyticsSpendBucket": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One day or week of reported tokens and spend, by its first day in the time zone.",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Reported tokens."
+          },
+          "spend": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Reported spend in US dollars."
+          }
+        },
+        "required": [
+          "start",
+          "tokens",
+          "spend"
+        ],
+        "examples": [
+          {
+            "start": "2026-11-30",
+            "tokens": 52000,
+            "spend": 0.42
+          }
+        ]
+      },
+      "AnalyticsStepKindTime": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Step time of one kind in the period, with its share of the total it is part of.",
+        "properties": {
+          "step_kind": {
+            "type": "string",
+            "enum": [
+              "idea",
+              "draft",
+              "wait_contract",
+              "check",
+              "wait_ready",
+              "briefing",
+              "build",
+              "finish",
+              "wait_review",
+              "review",
+              "wait_builder",
+              "rework",
+              "wait_owner",
+              "wait_seat",
+              "wait_limit"
+            ]
+          },
+          "step_class": {
+            "type": "string",
+            "enum": [
+              "working",
+              "waiting",
+              "rule_check"
+            ]
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "share": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "A share from 0 to 1, or null when there is nothing to divide by."
+          }
+        },
+        "required": [
+          "step_kind",
+          "step_class",
+          "seconds",
+          "share"
+        ],
+        "examples": [
+          {
+            "step_kind": "build",
+            "step_class": "working",
+            "seconds": 3000.0,
+            "share": 0.42
+          }
+        ]
+      },
+      "AnalyticsTaskRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A task a figure names: its id, current project and title. The title is null and content_deleted true when its content was deleted; its figures stay (FR-168).",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "content_deleted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "task_id",
+          "project_id",
+          "title",
+          "content_deleted"
+        ],
+        "examples": [
+          {
+            "task_id": "00000000-0000-4000-8000-000000000001",
+            "project_id": "00000000-0000-4000-8000-000000000002",
+            "title": "Made-up task",
+            "content_deleted": false
+          }
+        ]
+      },
+      "AnalyticsTaskRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One task behind a figure, with its state now and the measure the figure sorts by: seconds for a time figure, count for an event count, tokens and spend for spend. A measure the figure does not have is null.",
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/AnalyticsTaskRef"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ideas",
+              "backlog",
+              "ready",
+              "working",
+              "in_review",
+              "finishing",
+              "done",
+              "cancelled"
+            ]
+          },
+          "seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "spend": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "required": [
+          "task",
+          "state",
+          "seconds",
+          "count",
+          "tokens",
+          "spend"
+        ],
+        "examples": [
+          {
+            "task": {
+              "task_id": "00000000-0000-4000-8000-000000000001",
+              "project_id": "00000000-0000-4000-8000-000000000002",
+              "title": "Made-up task",
+              "content_deleted": false
+            },
+            "state": "done",
+            "seconds": 5400.0,
+            "count": null,
+            "tokens": null,
+            "spend": null
+          }
+        ]
+      },
+      "AnalyticsThroughput": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Throughput (FR-157): event counts in the period, a chart by day or week, and the time to Done and Time in Ideas of the tasks Done in it.",
+        "properties": {
+          "not_recorded_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The effective time of the workspace's first event of this section's source type when it is after the period's start, so the screen shows \"Not recorded before\" its date for the part before it (FR-155); null when the source covers the whole period."
+          },
+          "added": {
+            "$ref": "#/components/schemas/AnalyticsAdded"
+          },
+          "ready": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cancelled": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "returned": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "returned_for_rework": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "released": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lease_expired": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsThroughputBucket"
+            }
+          },
+          "time_to_done": {
+            "$ref": "#/components/schemas/AnalyticsDurations"
+          },
+          "time_in_ideas": {
+            "$ref": "#/components/schemas/AnalyticsDurations"
+          }
+        },
+        "required": [
+          "not_recorded_before",
+          "added",
+          "ready",
+          "done",
+          "cancelled",
+          "returned",
+          "returned_for_rework",
+          "released",
+          "lease_expired",
+          "buckets",
+          "time_to_done",
+          "time_in_ideas"
+        ],
+        "examples": [
+          {
+            "not_recorded_before": null,
+            "added": {
+              "total": 5,
+              "by_owner": 3,
+              "from_gallery": 1,
+              "by_agent": 1
+            },
+            "ready": 4,
+            "done": 3,
+            "cancelled": 0,
+            "returned": 1,
+            "returned_for_rework": 0,
+            "released": 1,
+            "lease_expired": 0,
+            "buckets": [
+              {
+                "start": "2026-11-30",
+                "added": 2,
+                "ready": 2,
+                "done": 1,
+                "cancelled": 0
+              }
+            ],
+            "time_to_done": {
+              "count": 3,
+              "median_seconds": 600.0,
+              "p90_seconds": 1800.0
+            },
+            "time_in_ideas": {
+              "count": 3,
+              "median_seconds": 600.0,
+              "p90_seconds": 1800.0
+            }
+          }
+        ]
+      },
+      "AnalyticsThroughputBucket": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One day or week of throughput, by its first day in the time zone.",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "added": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ready": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cancelled": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "start",
+          "added",
+          "ready",
+          "done",
+          "cancelled"
+        ],
+        "examples": [
+          {
+            "start": "2026-11-30",
+            "added": 2,
+            "ready": 2,
+            "done": 1,
+            "cancelled": 0
+          }
+        ]
+      },
+      "AnalyticsTime": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Where task time goes (FR-158): task_steps time clipped to the period, by class and kind. Steps in Time in Ideas are apart and not part of total_seconds.",
+        "properties": {
+          "not_recorded_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The effective time of the workspace's first event of this section's source type when it is after the period's start, so the screen shows \"Not recorded before\" its date for the part before it (FR-155); null when the source covers the whole period."
+          },
+          "total_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "by_class": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsClassTime"
+            }
+          },
+          "by_kind": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsStepKindTime"
+            }
+          },
+          "ideas_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "ideas_by_kind": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsStepKindTime"
+            }
+          }
+        },
+        "required": [
+          "not_recorded_before",
+          "total_seconds",
+          "by_class",
+          "by_kind",
+          "ideas_seconds",
+          "ideas_by_kind"
+        ],
+        "examples": [
+          {
+            "not_recorded_before": null,
+            "total_seconds": 7200.0,
+            "by_class": [
+              {
+                "step_class": "working",
+                "seconds": 3600.0,
+                "share": 0.5
+              }
+            ],
+            "by_kind": [
+              {
+                "step_kind": "build",
+                "step_class": "working",
+                "seconds": 3000.0,
+                "share": 0.42
+              }
+            ],
+            "ideas_seconds": 600.0,
+            "ideas_by_kind": [
+              {
+                "step_kind": "idea",
+                "step_class": "waiting",
+                "seconds": 600.0,
+                "share": 1.0
+              }
+            ]
+          }
+        ]
+      },
+      "AnalyticsTopCriterion": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A criterion with build time in the period, with its task and text; text is null when the content was deleted.",
+        "properties": {
+          "criterion_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "task": {
+            "$ref": "#/components/schemas/AnalyticsTaskRef"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "criterion_id",
+          "task",
+          "text",
+          "seconds"
+        ],
+        "examples": [
+          {
+            "criterion_id": "00000000-0000-4000-8000-000000000006",
+            "task": {
+              "task_id": "00000000-0000-4000-8000-000000000001",
+              "project_id": "00000000-0000-4000-8000-000000000002",
+              "title": "Made-up task",
+              "content_deleted": false
+            },
+            "text": "The made-up page opens.",
+            "seconds": 1800.0
+          }
+        ]
+      },
+      "AnalyticsTopTask": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A task with reported spend in the period.",
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/AnalyticsTaskRef"
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Reported tokens."
+          },
+          "spend": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Reported spend in US dollars."
+          }
+        },
+        "required": [
+          "task",
+          "tokens",
+          "spend"
+        ],
+        "examples": [
+          {
+            "task": {
+              "task_id": "00000000-0000-4000-8000-000000000001",
+              "project_id": "00000000-0000-4000-8000-000000000002",
+              "title": "Made-up task",
+              "content_deleted": false
+            },
+            "tokens": 40000,
+            "spend": 0.3
+          }
+        ]
+      },
+      "AnalyticsWaiting": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Waiting (FR-159): waiting steps clipped to the period, split by what they waited for, and the Needs you items and questions of the period.",
+        "properties": {
+          "not_recorded_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The effective time of the workspace's first event of this section's source type when it is after the period's start, so the screen shows \"Not recorded before\" its date for the part before it (FR-155); null when the source covers the whole period."
+          },
+          "owner": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsHoldWait"
+            }
+          },
+          "limit": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsCredentialWait"
+            }
+          },
+          "ready_credential_limit_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "ready_other_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "review": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsRuleWait"
+            }
+          },
+          "seat_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "builder_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "contract_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "needs_you": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsNeedsYouKind"
+            }
+          },
+          "questions": {
+            "$ref": "#/components/schemas/AnalyticsQuestions"
+          }
+        },
+        "required": [
+          "not_recorded_before",
+          "owner",
+          "limit",
+          "ready_credential_limit_seconds",
+          "ready_other_seconds",
+          "review",
+          "seat_seconds",
+          "builder_seconds",
+          "contract_seconds",
+          "needs_you",
+          "questions"
+        ],
+        "examples": [
+          {
+            "not_recorded_before": null,
+            "owner": [
+              {
+                "reason": "owner_question",
+                "seconds": 900.0
+              }
+            ],
+            "limit": [
+              {
+                "credential": {
+                  "source": "credential",
+                  "credential_id": "00000000-0000-4000-8000-000000000005",
+                  "name": "Made-up login"
+                },
+                "seconds": 1200.0
+              }
+            ],
+            "ready_credential_limit_seconds": 60.0,
+            "ready_other_seconds": 30.0,
+            "review": [
+              {
+                "rule": null,
+                "seconds": 300.0
+              }
+            ],
+            "seat_seconds": 0.0,
+            "builder_seconds": 0.0,
+            "contract_seconds": 0.0,
+            "needs_you": [
+              {
+                "kind": "approval",
+                "opened": 2,
+                "still_open": 1,
+                "resolved": {
+                  "count": 1,
+                  "median_seconds": 120.0,
+                  "p90_seconds": 120.0
+                }
+              }
+            ],
+            "questions": {
+              "asked": 2,
+              "by_basis": [
+                {
+                  "basis": "owner",
+                  "count": 1
+                }
+              ],
+              "not_answered": 1,
+              "answered": {
+                "count": 1,
+                "median_seconds": 240.0,
+                "p90_seconds": 240.0
+              }
+            }
+          }
+        ]
+      },
+      "AnalyticsWindowCount": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Limits of the period by the window they name.",
+        "properties": {
+          "window": {
+            "type": "string",
+            "enum": [
+              "five_hour",
+              "weekly",
+              "per_model",
+              "spend"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "window",
+          "count"
+        ],
+        "examples": [
+          {
+            "window": "five_hour",
+            "count": 1
+          }
+        ]
+      },
+      "AnalyticsWorkInProgress": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Work in progress (FR-167): tasks neither Done nor Cancelled at the time of the read, whatever the period: how many are in each step kind, and the longest-open steps first, at most 20.",
+        "properties": {
+          "tasks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "by_kind": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsWorkInProgressKind"
+            }
+          },
+          "open_steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsOpenStep"
+            },
+            "maxItems": 20
+          }
+        },
+        "required": [
+          "tasks",
+          "by_kind",
+          "open_steps"
+        ],
+        "examples": [
+          {
+            "tasks": 1,
+            "by_kind": [
+              {
+                "step_kind": "build",
+                "tasks": 1
+              }
+            ],
+            "open_steps": [
+              {
+                "task": {
+                  "task_id": "00000000-0000-4000-8000-000000000001",
+                  "project_id": "00000000-0000-4000-8000-000000000002",
+                  "title": "Made-up task",
+                  "content_deleted": false
+                },
+                "step_kind": "build",
+                "opened_at": "2026-11-30T19:00:00Z",
+                "seconds": 3600.0
+              }
+            ]
+          }
+        ]
+      },
+      "AnalyticsWorkInProgressKind": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Tasks whose open step is of this kind now.",
+        "properties": {
+          "step_kind": {
+            "type": "string",
+            "enum": [
+              "idea",
+              "draft",
+              "wait_contract",
+              "check",
+              "wait_ready",
+              "briefing",
+              "build",
+              "finish",
+              "wait_review",
+              "review",
+              "wait_builder",
+              "rework",
+              "wait_owner",
+              "wait_seat",
+              "wait_limit"
+            ]
+          },
+          "tasks": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "step_kind",
+          "tasks"
+        ],
+        "examples": [
+          {
+            "step_kind": "build",
+            "tasks": 1
+          }
+        ]
+      },
+      "AnalyticsWorkSpend": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Reported tokens and spend by the work it paid for: building (no subject), reviewing (a review), or a job by its kind.",
+        "properties": {
+          "work": {
+            "type": "string",
+            "enum": [
+              "building",
+              "reviewing",
+              "rule_check",
+              "question",
+              "approval",
+              "contract_draft"
+            ]
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Reported tokens."
+          },
+          "spend": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Reported spend in US dollars."
+          }
+        },
+        "required": [
+          "work",
+          "tokens",
+          "spend"
+        ],
+        "examples": [
+          {
+            "work": "building",
+            "tokens": 40000,
+            "spend": 0.3
           }
         ]
       }

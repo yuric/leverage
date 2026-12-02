@@ -894,6 +894,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case getTask = "get_task"
     case listDecisions = "list_decisions"
     case getWorkspaceExport = "get_workspace_export"
+    case getAnalytics = "get_analytics"
     case listSeats = "list_seats"
     case listProjects = "list_projects"
     case listRules = "list_rules"
@@ -1015,6 +1016,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .getTask: return (.get, "/v1/owner/tasks/{id}", .owner, .owner)
         case .listDecisions: return (.get, "/v1/owner/decisions", .owner, .owner)
         case .getWorkspaceExport: return (.get, "/v1/owner/export", .owner, .owner)
+        case .getAnalytics: return (.get, "/v1/owner/analytics", .owner, .owner)
         case .listSeats: return (.get, "/v1/owner/seats", .owner, .owner)
         case .listProjects: return (.get, "/v1/owner/projects", .owner, .owner)
         case .listRules: return (.get, "/v1/owner/rules", .owner, .owner)
@@ -1220,6 +1222,39 @@ public enum RuleEffect: String, Codable, CaseIterable, Sendable {
     case approved
     case stopped
     case passedToOwner = "passed_to_owner"
+}
+
+/// The period the Analytics figures are read over (FR-155). (openapi.json AnalyticsMeta.period)
+public enum AnalyticsPeriod: String, Codable, CaseIterable, Sendable {
+    case today
+    case last7Days = "last_7_days"
+    case last30Days = "last_30_days"
+    case last90Days = "last_90_days"
+    case allTime = "all_time"
+}
+
+/// A figure whose tasks the Analytics read lists (FR-169). (openapi.json AnalyticsTaskList.figure)
+public enum AnalyticsFigure: String, Codable, CaseIterable, Sendable {
+    case added
+    case ready
+    case done
+    case cancelled
+    case returned
+    case returnedForRework = "returned_for_rework"
+    case released
+    case leaseExpired = "lease_expired"
+    case stepKind = "step_kind"
+    case timeInIdeas = "time_in_ideas"
+    case doneInRounds = "done_in_rounds"
+    case doneAtFirstReview = "done_at_first_review"
+    case failedReviews = "failed_reviews"
+    case reassigned
+    case roundsExceeded = "rounds_exceeded"
+    case reviewReleased = "review_released"
+    case reviewLeaseExpired = "review_lease_expired"
+    case spend
+    case overCap = "over_cap"
+    case workInProgress = "work_in_progress"
 }
 
 /// Reader metadata from readers.json.

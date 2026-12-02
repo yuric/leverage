@@ -735,6 +735,10 @@ def main():
         '    case handoffNote = "handoff_note"',
         "public enum RuleEffect: String, Codable, CaseIterable, Sendable {",
         '    case passedToOwner = "passed_to_owner"',
+        "public enum AnalyticsPeriod: String, Codable, CaseIterable, Sendable {",
+        '    case last7Days = "last_7_days"',
+        "public enum AnalyticsFigure: String, Codable, CaseIterable, Sendable {",
+        '    case doneAtFirstReview = "done_at_first_review"',
         '    case installShippedRules = "install_shipped_rules"',
     ]:
         cases.check(f"writes {line.strip()!r}", line in swift, line)
