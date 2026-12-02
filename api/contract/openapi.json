@@ -11484,7 +11484,7 @@
           "target": {"$ref": "#/components/schemas/MentionTarget"},
           "outcome": {
             "type": "string",
-            "enum": ["admitted", "duplicate", "no_orchestrator", "mention_limit"]
+            "enum": ["admitted", "duplicate", "no_orchestrator", "mention_limit", "invalid_state"]
           },
           "mention_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}
         },
@@ -11498,7 +11498,7 @@
           },
           {
             "properties": {
-              "outcome": {"type": "string", "enum": ["duplicate", "no_orchestrator", "mention_limit"]},
+              "outcome": {"type": "string", "enum": ["duplicate", "no_orchestrator", "mention_limit", "invalid_state"]},
               "mention_id": {"type": "null"}
             }
           }

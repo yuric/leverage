@@ -7,7 +7,7 @@ module Leverage
 
     def initialize(seat, mention, entries)
       @seat, @parent, @entries = seat, mention, entries
-      @named = Seat.where(workspace_id: seat.workspace_id, id: entries.filter_map { |e| e["seat_id"] }, enabled: true, removed_at: nil).index_by(&:id)
+      @named = Seat.where(workspace_id: seat.workspace_id, id: entries.filter_map { |entry| entry["seat_id"] }).index_by(&:id)
     end
 
     def refusals
@@ -31,6 +31,8 @@ module Leverage
           "duplicate"
         elsif alias_name == "orchestrator" && !target
           "no_orchestrator"
+        elsif target && (!target.enabled || target.removed_at)
+          "invalid_state"
         elsif left <= 0
           "mention_limit"
         else

@@ -15,7 +15,9 @@ module Leverage
         InboxItem.where(about_kind: "task", about_id: id)
       when "change_budget" then InboxItem.where(about_kind: "project", about_id: id)
       when "change_seat", "remove_seat"
-        InboxItem.where(about_kind: "task", about_id: Task.where(workspace_id: workspace_id, builder_seat_id: id).select(:id))
+        builder_tasks = Task.where(workspace_id: workspace_id, builder_seat_id: id).select(:id)
+        InboxItem.where(about_kind: "task", about_id: builder_tasks)
+          .or(InboxItem.where(about_kind: "seat", about_id: id, kind: OwnerMentionGroups::KIND))
       when "start_action"
         InboxItem.where(about_kind: "task", about_id: Action.where(workspace_id: workspace_id, id: id).select(:task_id))
       else return {}

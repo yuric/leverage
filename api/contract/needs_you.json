@@ -349,7 +349,7 @@
       "prd_item": "{agent} mentioned you",
       "about": "seat",
       "hold_reason": null,
-      "prd_choices": "Reply to this mention or dismiss this mention. Each closes only its own entry. Other saves a note.",
+      "prd_choices": "Reply to this mention while the agent is enabled and still in the workspace, or dismiss this mention. Each closes only its own entry. Other saves a note.",
       "choices": [
         {"choice": "reply", "operation_id": "reply_to_agent_mention", "when": null, "solution": "Reply to this mention.", "values": ["mention_id", "text"]},
         {"choice": "dismiss", "operation_id": "dismiss_agent_mention", "when": null, "solution": "Dismiss this mention.", "values": ["mention_id"]},
@@ -358,7 +358,7 @@
       "facts": {"type": "object", "additionalProperties": false, "properties": {"seat_id": {"type": "string", "format": "uuid"}, "mention_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "uniqueItems": true}}, "required": ["seat_id", "mention_ids"]},
       "closes": "When the last entry is replied to or dismissed.",
       "initial_revision": 1,
-      "revision_bumped_by": ["add_inbox_note", "reply_to_mention", "reply_to_agent_mention", "dismiss_agent_mention", "withdraw_mention", "delete_chat_message", "delete_content", "cancel"]
+      "revision_bumped_by": ["add_inbox_note", "reply_to_mention", "reply_to_agent_mention", "dismiss_agent_mention", "withdraw_mention", "delete_chat_message", "delete_content", "cancel", "change_seat", "remove_seat"]
     },
     {
       "item": "snapshot_failed",

@@ -81,8 +81,11 @@ connected agent can read this chat."
 - **New tasks.** A task an agent added for a New task request shows as a
   card under its reply.
 - **Agents mentioning.** An agent's reply can mention you or the
-  orchestrator, and the orchestrator's can mention any agent. A mention of
-  you opens "{agent} mentioned you" in Needs you, with Reply and Dismiss.
+  orchestrator, and the orchestrator's can mention any enabled agent.
+  A mention of you opens "{agent} mentioned you" in Needs you, with Dismiss
+  and a Reply option while that agent is enabled and still in the workspace.
+  If a named agent was disabled or removed, its entry is refused
+  `invalid_state`, and the reply and its other entries can still post.
 
 In a task's Comments the same @ list asks for a reply on that task, and the
 reply arrives as a comment.
@@ -182,6 +185,9 @@ transition.
     the task's full material.
   - A fourth agent mention descending from one owner message is refused
     `mention_limit`, and the reply still posts.
+  - A disabled or removed agent counts against no quota and the other
+    entries in the reply still post. An unknown or other workspace's id
+    refuses the entire reply without distinguishing which case applies.
   - A seat that has not declared `mention` is never offered one.
   - A reply's run reports a limit against the mention, and the seat's
     held task keeps its lease.

@@ -794,6 +794,7 @@ public enum MentionEntryDisposition: String, Codable, CaseIterable, Sendable {
     case duplicate
     case noOrchestrator = "no_orchestrator"
     case mentionLimit = "mention_limit"
+    case invalidState = "invalid_state"
 }
 
 /// registry.json `lists.mention_sources`.

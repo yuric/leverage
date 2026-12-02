@@ -170,6 +170,9 @@ struct ChatContent: View {
         if row.outcomes.contains(where: { $0.outcome == .mentionLimit }) {
             Text(ChatCopy.tooManyMentions.text).foregroundStyle(Tokens.Palette.text2)
         }
+        if row.outcomes.contains(where: { $0.outcome == .invalidState }) {
+            Text(ChatCopy.mentionUnavailable.text).foregroundStyle(Tokens.Palette.text2)
+        }
     }
 
     private func askAnother(_ row: OwnerChatMessage, status: OwnerMentionStatus) {

@@ -3,7 +3,7 @@ enum ChatCopy: OwnerFacingCopy {
     case remove, deleteMessage, confirmDelete, deleted, newTask, project
     case chooseProject, delegate, delegateTo, delegateName, owner, anyAgent, waitingFor, clearDelegate
     case mentioning, replying, rearm, waiting, cannotReply, askAgain, askAnother, withdraw
-    case withdrawn, noOrchestrator, tooManyMentions, chatSource, taskSource, writeReply
+    case withdrawn, noOrchestrator, tooManyMentions, mentionUnavailable, chatSource, taskSource, writeReply
     case textTooLong, taskAdded, replyInProgress
 
     var text: String {
@@ -42,6 +42,7 @@ enum ChatCopy: OwnerFacingCopy {
         case .withdrawn: "{agent}’s mention was withdrawn."
         case .noOrchestrator: "No orchestrator could take this mention."
         case .tooManyMentions: "The mention limit was reached."
+        case .mentionUnavailable: "A mentioned agent couldn’t receive this mention."
         case .chatSource: "Open chat message"
         case .taskSource: "Open task comment"
         case .writeReply: "Write a reply"

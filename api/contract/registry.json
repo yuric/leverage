@@ -755,7 +755,7 @@
     "mention_states": ["waiting", "started", "replied", "withdrawn"],
     "mention_attempt_endings": ["replied", "timed_out", "interrupted"],
     "mention_target_kinds": ["owner", "seat"],
-    "mention_entry_outcomes": ["admitted", "duplicate", "no_orchestrator", "mention_limit"],
+    "mention_entry_outcomes": ["admitted", "duplicate", "no_orchestrator", "mention_limit", "invalid_state"],
     "chat_author_kinds": ["owner", "seat"],
     "mention_sources": ["chat", "task"],
     "label_colours": ["red", "orange", "yellow", "green", "teal", "blue", "purple", "grey"],
