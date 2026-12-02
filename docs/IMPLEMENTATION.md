@@ -1833,14 +1833,15 @@ skeleton's pull request description, as rule AR-004 asks.
     - **Retrying a pending Stripe Customer email.** The web task retries it
       on the next admin save, on Retry, or through
       `accounts:sync_stripe_emails`. An automatic retry in the mail worker
-      would give that worker Stripe secrets. Should a future release
-      schedule a separate web task for these retries?
+      would give that worker Stripe secrets. Decided by the owner on
+      2026-12-02: retries stay manual, so only the web task holds the Stripe
+      key.
     - **The deletion notice.** For an admin deletion it reads "Your
       Leverage account was deleted by the Leverage team." The owner
       reviews that wording.
-    - **`last_admin` on the Mac.** The Mac shows "Leverage couldn't
-      confirm the deletion. Check your connection and try again." Should it
-      show the reason the account service gives instead?
+    - **`last_admin` on the Mac.** Decided by the owner on 2026-12-02:
+      the Mac shows "You are the only admin. Make another account an admin
+      before deleting yours.", as the web does.
     - **The billing runbook's restricted key** now names Subscriptions
       write access alongside Prices read access, because the plan and
       cancel calls update subscriptions. The operator verifies those

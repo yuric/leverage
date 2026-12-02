@@ -3,7 +3,7 @@ enum AccountSettingsCopy: OwnerFacingCopy {
     case heading, summary, deleteButton
     case sheetTitle, whatIsDeleted, whatStays, subscription, exportOffer, exportButton
     case passwordLabel, understood, cancel, confirm, busy
-    case wrongPassword, signedOut, rateLimited, subscriptionRunning, billingUnavailable, unconfirmed
+    case wrongPassword, signedOut, rateLimited, subscriptionRunning, billingUnavailable, lastAdmin, unconfirmed
 
     var text: String {
         switch self {
@@ -36,6 +36,8 @@ enum AccountSettingsCopy: OwnerFacingCopy {
                 + "the subscription ends."
         case .billingUnavailable:
             "Leverage couldn’t close your open checkout with Stripe, so nothing was deleted. Try again in a few minutes."
+        case .lastAdmin:
+            "You are the only admin. Make another account an admin before deleting yours."
         case .unconfirmed:
             "Leverage couldn’t confirm the deletion. Check your connection and try again."
         }

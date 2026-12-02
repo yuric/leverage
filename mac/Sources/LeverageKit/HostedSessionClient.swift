@@ -15,6 +15,9 @@ public enum HostedSessionError: Error, Equatable, Sendable {
     /// Account deletion refused because Stripe could not expire an open
     /// checkout; nothing changed and the owner can try again.
     case billingUnavailable
+    /// Account deletion refused because the account is the last verified,
+    /// unlocked admin (FR-100): another account must be made admin first.
+    case lastAdmin
 }
 
 /// The account service assigns the stable ID. Emails may change.
@@ -191,6 +194,9 @@ public struct HostedSessionClient: Sendable {
             guard Self.problem(in: http, data: data) == rejection else { throw HostedSessionError.invalidResponse }
             throw HostedSessionError.rejected
         case 403 where key != nil: throw HostedSessionError.wrongOwner
+        case 403 where url == deletionEndpoint
+            && Self.accountProblem(in: http, data: data)?.code == "last_admin":
+            throw HostedSessionError.lastAdmin
         case 403 where url == deletionEndpoint:
             guard Self.problem(in: http, data: data) == "Check your password." else {
                 throw HostedSessionError.invalidResponse
