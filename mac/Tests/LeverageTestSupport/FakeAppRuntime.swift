@@ -17,6 +17,9 @@ public final class FakeAppRuntime: AppRuntime, @unchecked Sendable {
 
     public let hostedAccount: HostedAccountAccess?
     public let releaseGate: ReleaseGate?
+    /// What the Live app card reads a task's app through; nil, as in a build
+    /// with no hosted session, unless a test sets it.
+    public var fakeHosting: (any HostingAPI)?
     public init(hostedAccount: HostedAccountAccess? = nil, releaseGate: ReleaseGate? = nil) {
         self.hostedAccount = hostedAccount
         self.releaseGate = releaseGate
@@ -30,6 +33,7 @@ public final class FakeAppRuntime: AppRuntime, @unchecked Sendable {
     public var setupProgress: any SetupProgressStoring { fakeSetupProgress }
     public var subscriptionStore: any SubscriptionStoring { fakeSubscriptionStore }
     public var subscriptionService: any SubscriptionServiceClient { fakeSubscriptionService }
+    public var hosting: (any HostingAPI)? { fakeHosting }
 }
 
 /// A value shared between the test and the code under test, behind a lock.

@@ -20,7 +20,9 @@ module Leverage
       # override (a warn rule's, which no command waits on) with its open
       # job, and every other job still queued or claimed (a contract
       # draft). After task.cancelled, Actions revokes the task's open
-      # actions before the holds close (L208, trace 22).
+      # actions before the holds close (L208, trace 22). A Deploy a live app
+      # that had started asks the helper to take down only what that deploy
+      # created (remove_app, scope deploy, its grant; FR-180).
       #
       # Params: id (the task).
       class Cancel < Entry
@@ -34,6 +36,9 @@ module Leverage
           pending = PendingTransitions.of(@task)
           PendingTransitions.cancel(ctx, pending, "task_cancelled") if pending
           withdraw_work(ctx)
+          HostedApps.withdraw(ctx, @task)
+          deploy = HostedApps.open_deploy(@task)
+          HostedApps.tear_down_started(ctx, @task, deploy) if deploy
           Leases.end_lease(ctx, @task)
           Review.where(workspace_id: @task.workspace_id, task_id: @task.id, verdict: nil).find_each do |review|
             Leases.end_lease(ctx, review)

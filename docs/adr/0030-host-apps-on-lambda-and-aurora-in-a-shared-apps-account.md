@@ -1,6 +1,13 @@
 # 0030. Host apps on Lambda and Aurora in a shared apps account
 
-Status: Proposed
+Status: Accepted
+
+Accepted on 2026-12-01 by Claude as the owner's delegated judge, open to
+the owner's override. The owner has not read it yet.
+
+Amended on 2026-12-02 by the owner's own decision: the Organization is
+created in the shared account, which becomes its management account. See
+[the amendment][amendment].
 
 ## Context
 
@@ -22,14 +29,17 @@ unverified is a spike measurement or a check at build.
 
 ### Accounts
 
-A new AWS Organization whose management account holds no workloads, since
-service control policies do not apply to it
-([Organizations][orgs-mgmt]). The account service's account joins as a
-member, and a new member account, the apps account, holds everything
-below, in us-east-1. Policies at the root deny leaving the organization and
-closing accounts. Policies on the apps account deny other Regions, creating
-internet gateways, NAT gateways and VPC endpoints except by the
-infrastructure role, and the guards of
+As amended on 2026-12-02 ([the amendment][amendment]): the AWS
+Organization is created in the shared account where the account service
+and other projects already run, which becomes its management account.
+Service control policies never apply to a management account
+([Organizations][orgs-mgmt]), so it runs no Hosted apps workload. A new
+member account, the apps account, holds everything below, in us-east-1.
+As first proposed, the management account was a new one with no workloads
+and the account service's account joined as a member. Policies at the root
+deny leaving the organization and closing accounts. Policies on the apps
+account deny other Regions, creating internet gateways, NAT gateways and
+VPC endpoints except by the infrastructure role, and the guards of
 [Network and permissions](#network-and-permissions) and
 [Receipts](#receipts).
 
@@ -317,13 +327,46 @@ about the owner.
 
 The web task role and the worker role of ADR 0028 each gain calls to the
 hosting admin API, which changes their scopes and needs an ADR superseding
-ADR 0028 when it is built. Three more things are declared at build:
+ADR 0028 when it is built. [ADR 0031](0031-the-account-service-roles-call-the-hosting-admin-api.md)
+does this by amending ADR 0028's role scopes only; ADR 0028 stays
+Accepted. Three more things are declared at build:
 DynamoDB, a new persistence mechanism, in the cross-cutting mechanisms
 table (AR-006); the Lambda Web Adapter's pinned version and its license in
 the dependencies (AR-004); and `hosting/` in the allowed dependency
 directions (AR-005). The spike in the Hosted apps document can still reject
 the runtime.
 
+## Amendment, 2026-12-02: the shared account is the management account (owner's decision)
+
+On 2 December 2026 the owner, asked directly, decided to create the AWS
+Organization in the shared account 138035228493, where the account
+service and other projects already run, which then becomes the
+Organization's management account, and to deploy as root. This replaces
+two points of [Accounts](#accounts): there is no new management account,
+and the account service's account does not join as a member. Everything
+else in Accounts stands: a new member account, the apps account, holds
+everything Hosted apps runs, in us-east-1, and the policies at the root
+and on the apps account are as written.
+
+The guard gap, stated plainly: service control policies never apply to the
+management account ([Organizations][orgs-mgmt]). None of the guards of
+[Accounts](#accounts), [Network and permissions](#network-and-permissions)
+or [Receipts](#receipts) binds the shared account. The management account
+therefore runs no Hosted apps workload: no app function, router, hosting
+function, database, receipt key, table or bucket. The apps live only in
+the apps member account, which the service control policies bind. The
+account service and the other projects already in the shared account stay
+outside the guards, as they are today; this amendment neither adds nor
+removes a guard for them.
+
+Root use is the owner's choice and is recorded here. The owner signs in to
+the shared account as its root user to create the Organization and deploy
+the organization stack. Work inside the apps account is unchanged: an IAM
+administrator there, as
+[the operator guide](../../infra/hosted-apps/README.md#provisioning-order)
+says.
+
+[amendment]: #amendment-2026-12-02-the-shared-account-is-the-management-account-owners-decision
 [orgs-mgmt]: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_best-practices_mgmt-acct.html
 [psl]: https://github.com/publicsuffix/list/wiki/Guidelines
 [lambda-vpc]: https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html

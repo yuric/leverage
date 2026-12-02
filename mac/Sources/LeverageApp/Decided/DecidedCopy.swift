@@ -4,7 +4,7 @@ enum DecidedCopy: OwnerFacingCopy {
     case title, loading, empty, deletedTask, undo, undoQuestion, undoApproval, goBack, newAnswerField
     case recordObjection, recordObjectionQuestion
     case canUndo, cannotUndo, mayHaveGoneOut, stopped, recorded, newAnswer, noNewAnswer
-    case publishing, paying, sending, deleting, whatWasApproved
+    case publishing, paying, sending, deleting, deploying, whatWasApproved
 
     var text: String {
         switch self {
@@ -30,6 +30,7 @@ enum DecidedCopy: OwnerFacingCopy {
         case .paying: "Paying"
         case .sending: "Sending"
         case .deleting: "Deleting"
+        case .deploying: "Putting the app online"
         case .whatWasApproved: "What was approved"
         }
     }
@@ -42,6 +43,7 @@ enum DecidedCopy: OwnerFacingCopy {
         case .pay: .paying
         case .send: .sending
         case .delete: .deleting
+        case .deploy: .deploying
         case nil: .whatWasApproved
         }
         return recorded.filled(["what": what.text])

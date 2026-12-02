@@ -476,7 +476,7 @@
           {"ref": "@event:42", "type": "job.finished", "schema_version": 1, "at": "@t:920", "effective_at": "@t:920", "actor_kind": "seat", "actor_id": "$seat:orchestrator", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "job", "subject_id": "$job:t1_approval_r1", "cause_id": null, "command_id": "$key:job_result_920", "payload": {}},
           {"ref": "@event:43", "type": "check.finished", "schema_version": 1, "at": "@t:920", "effective_at": "@t:920", "actor_kind": "seat", "actor_id": "$seat:orchestrator", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "rule_check", "subject_id": "$rule_check:t1_approval_r1", "cause_id": null, "command_id": "$key:job_result_920", "payload": {"hook": "action.requested", "rule_id": "$rule:orchestrator_approves_actions", "rule_version_id": "$rule_version:orchestrator_approves_actions_1", "result": "applied", "effect": "approved", "wait_cause": null, "subject_kind": "action", "subject_id": "$action:t1_publish", "input_hash": "9506775f2f41b216789a0c115cbec509ca5f476b748a138dd27e7e7437ac9b4c"}},
           {"ref": "@event:44", "type": "cost.reported", "schema_version": 1, "at": "@t:920", "effective_at": "@t:920", "actor_kind": "seat", "actor_id": "$seat:orchestrator", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "job", "subject_id": "$job:t1_approval_r1", "cause_id": null, "command_id": "$key:job_result_920", "payload": {"tokens": 300, "spend": 0.05}},
-          {"ref": "@event:45", "type": "action.approved", "schema_version": 1, "at": "@t:920", "effective_at": "@t:920", "actor_kind": "seat", "actor_id": "$seat:orchestrator", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "action", "subject_id": "$action:t1_publish", "cause_id": null, "command_id": "$key:job_result_920", "payload": {"lease_seat_id": "$seat:builder"}}
+          {"ref": "@event:45", "type": "action.approved", "schema_version": 1, "at": "@t:920", "effective_at": "@t:920", "actor_kind": "seat", "actor_id": "$seat:orchestrator", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "action", "subject_id": "$action:t1_publish", "cause_id": null, "command_id": "$key:job_result_920", "payload": {"lease_seat_id": "$seat:builder", "image_digest": null}}
         ],
         "steps_opened": [
           {"task_id": "$task:1", "kind": "wait_builder", "step_class": "waiting", "round": 1, "subject_kind": "action", "subject_id": "$action:t1_publish", "seat_id": "$seat:builder", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:45"}
@@ -520,7 +520,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:47", "type": "action.started", "schema_version": 1, "at": "@t:940", "effective_at": "@t:940", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "action", "subject_id": "$action:t1_publish", "cause_id": null, "command_id": "$key:t1_action_start", "payload": {}}
+          {"ref": "@event:47", "type": "action.started", "schema_version": 1, "at": "@t:940", "effective_at": "@t:940", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": "$project:site", "task_id": "$task:1", "round": 1, "subject_kind": "action", "subject_id": "$action:t1_publish", "cause_id": null, "command_id": "$key:t1_action_start", "payload": {"grant_id": null}}
         ],
         "steps_opened": [],
         "steps_closed": []

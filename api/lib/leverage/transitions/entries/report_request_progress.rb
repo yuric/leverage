@@ -16,27 +16,52 @@ module Leverage
       # invalid_state; an unknown one 404.
       #
       # Params: "id" (the request), "check", "state", "failure", "install".
+      #
+      # Hosted apps (the re-review, N3): a snapshot_work, build_image or
+      # deploy_app request takes the step the helper is on
+      # (HostedRequestProgress), at least every 30 seconds while it works.
+      # It replaces the request's progress and its updated_at, which resets
+      # hosted_request_timeout. A step of another request kind, or a check
+      # of a hosted request, is 422 invalid.
+      #
+      # Params of a hosted request: "id" and "step".
       class ReportRequestProgress < Entry
         KINDS = %w[run_add_checks verify open_sign_in].freeze
         UNFINISHED = %w[queued picked_up].freeze
         INSTALL_STATES = %w[waiting_for_install failed].freeze
+        STEPS = { HostedApps::SNAPSHOT => %w[snapshot], HostedApps::BUILD => %w[build],
+                  HostedApps::DEPLOY_APP => %w[upload start_database health_check] }.freeze
 
         def load(ctx)
           params = ctx.request.params
           @request = HelperRequest.find_by(id: params["id"], workspace_id: ctx.workspace.id)
           raise NotFound, "No such helper request" unless @request
 
-          @entry = params.slice("check", "state", "failure", "install")
-          check_entry
+          if STEPS.key?(@request.kind)
+            @step = params["step"]
+            raise Invalid, "A #{@request.kind} request reports one of its steps" unless STEPS.fetch(@request.kind).include?(@step)
+          else
+            raise Invalid, "Only a snapshot, build or deploy request reports a step" if params.key?("step")
+
+            @entry = params.slice("check", "state", "failure", "install")
+            check_entry
+          end
         end
 
         def refusals(_ctx)
           causes = [ state_refusal(nil) ]
-          causes << Refusal.new(code: "invalid_state") unless KINDS.include?(@request.kind) && UNFINISHED.include?(@request.state)
+          known = KINDS.include?(@request.kind) || STEPS.key?(@request.kind)
+          causes << Refusal.new(code: "invalid_state") unless known && UNFINISHED.include?(@request.state)
           causes.compact
         end
 
         def perform(ctx)
+          if @step
+            @request.update!(progress: [ { "step" => @step } ], updated_at: ctx.at)
+            @result = {}
+            return
+          end
+
           progress = @request.progress.dup
           index = progress.index { |entry| entry["check"] == @entry["check"] }
           index ? progress[index] = @entry : progress << @entry

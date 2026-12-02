@@ -1,0 +1,12 @@
+<% content_for :title, "Open app as admin" %>
+<h1>Open this app as an admin?</h1>
+<p>This app belongs to another account. Opening it as an admin is recorded.</p>
+<p><%= host %></p>
+<%= form_with url: "/hosting/gate", method: :post do |form| %>
+  <%= hidden_field_tag :host, host %>
+  <%= hidden_field_tag :return, path %>
+  <%= form.submit "Open as admin" %>
+<% end %>
+<nav aria-label="Leverage account">
+  <%= link_to "Your account", account_path %>
+</nav>

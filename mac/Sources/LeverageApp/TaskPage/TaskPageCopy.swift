@@ -14,8 +14,8 @@ enum TaskPageCopy: OwnerFacingCopy {
     case workNotGiven, emptyLog, noEvidence
     case emptyComments, writeComment, addComment, commentTooLong, writeAnswer, answerQuestion, sendAnswer, answer
     case sectionActions, askedBy, answeredBy, inReplyTo, waitingForAnswer, approvedBy, you, leverage
-    case publish, pay, send, delete
-    case actionContracted, actionRequested, actionApproved, actionStarted, actionStopped, actionWaived, actionRevoked, actionDone
+    case publish, pay, send, delete, deploy
+    case actionContracted, actionAwaitingBuild, actionRequested, actionApproved, actionStarted, actionStopped, actionWaived, actionRevoked, actionDone
 
     // A criterion and its evidence.
     case criterionOpen, criterionStarted, criterionPassed
@@ -69,7 +69,7 @@ enum TaskPageCopy: OwnerFacingCopy {
     // The Timing section (RD-28) and the plain name of each step (RM-1).
     case sectionTiming, timingTotal, timingBeforeIdeas, timingSoFar
     case stepIdea, stepDraft, stepWaitContract, stepCheck, stepWaitReady, stepBriefing, stepBuild, stepFinish
-    case stepWaitReview, stepReview, stepWaitBuilder, stepRework, stepWaitOwner, stepWaitSeat, stepWaitLimit
+    case stepWaitReview, stepReview, stepWaitBuilder, stepRework, stepWaitOwner, stepWaitSeat, stepWaitLimit, stepDeploy
 
     // The checklist (RD-28, RD-49): a line for each check, and what the owner can do with it.
     case sectionChecks, checkPassed, checkFailed, checkNotApplicable, checkApplied, checkError, checkWithdrawn
@@ -100,6 +100,11 @@ enum TaskPageCopy: OwnerFacingCopy {
     case logChoseLetThrough, logChoseRunAgain, logChoseTurnRuleOff
 
     case logReleasedDeliverOff, logChoseCompleteContract, logChoseDraftContract
+
+    // The log's sentences for Deploy a live app (FR-173 to FR-180).
+    case logSnapshotRecorded, logBuildRequested, logImageRecorded, logDeployStarted, logDeployDone, logDeployStopped
+    case logHoldSnapshotFailed, logHoldBuildUnavailable, logHoldDeployFailed, logChoseTryAgainDeploy
+    case logShareOn, logShareOff, logAppRemoved
 
     var text: String {
         switch self {
@@ -135,7 +140,9 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .pay: "Pay"
         case .send: "Send"
         case .delete: "Delete"
+        case .deploy: "Deploy a live app"
         case .actionContracted: "Not yet asked"
+        case .actionAwaitingBuild: "Waiting for the build"
         case .actionRequested: "Being checked"
         case .actionApproved: "Approved"
         case .actionStarted: "Started"
@@ -330,6 +337,7 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .stepWaitOwner: "Waiting for you"
         case .stepWaitSeat: "Agent paused"
         case .stepWaitLimit: "Waiting for an account"
+        case .stepDeploy: "Putting the app online"
 
         case .sectionChecks: "Checks"
         case .checkPassed: "Passed"
@@ -403,6 +411,19 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .logChoseLetThrough: "You let it through once."
         case .logChoseRunAgain: "You ran the check again."
         case .logChoseTurnRuleOff: "You turned the rule off."
+        case .logSnapshotRecorded: "Leverage copied the work for its review."
+        case .logBuildRequested: "Leverage asked this Mac to build the app."
+        case .logImageRecorded: "The app was built on this Mac."
+        case .logDeployStarted: "Leverage started putting the app online."
+        case .logDeployDone: "The app is online."
+        case .logDeployStopped: "Leverage stopped putting the app online."
+        case .logHoldSnapshotFailed: "The work could not be copied for its review, so the task waits for you."
+        case .logHoldBuildUnavailable: "The app could not be built on this Mac, so the task waits for you."
+        case .logHoldDeployFailed: "The app could not be put online, so the task waits for you."
+        case .logChoseTryAgainDeploy: "You tried it again."
+        case .logShareOn: "You turned Share on, so anyone with the link can open the app."
+        case .logShareOff: "You turned Share off, so only you can open the app."
+        case .logAppRemoved: "You removed the app, its database and its images."
         }
     }
 
@@ -412,12 +433,14 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .pay: .pay
         case .send: .send
         case .delete: .delete
+        case .deploy: .deploy
         }
     }
 
     static func actionState(_ state: ActionState) -> TaskPageCopy {
         switch state {
         case .contracted: .actionContracted
+        case .awaitingBuild: .actionAwaitingBuild
         case .requested: .actionRequested
         case .approved: .actionApproved
         case .started: .actionStarted
@@ -446,6 +469,7 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .waitOwner: .stepWaitOwner
         case .waitSeat: .stepWaitSeat
         case .waitLimit: .stepWaitLimit
+        case .deploy: .stepDeploy
         }
     }
 }

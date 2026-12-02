@@ -70,7 +70,10 @@ class StateTableTest < ActiveSupport::TestCase
     first = %w[check.finished] if kase.guard.include?("escalates")
     last = SIDE_EVENTS.fetch(kase.command, [])
     last = finish_events(kase) if kase.from == "finishing"
-    assert_equal first + kase.events + last, types
+    # The passing review of a task whose action is not Deploy a live app
+    # requests it, a conditional event of its row (FR-174).
+    fired = kase.command == "pass_review" && kase.to == "finishing" ? %w[action.requested] : []
+    assert_equal first + kase.events + fired + last, types
     assert_finishing_effects(kase, task) if kase.to == "finishing"
     task ||= Task.find(outcome.result.fetch("task_id")) if outcome.result&.key?("task_id")
     task ||= Task.find(outcome.result.dig("task", "id")) if outcome.result&.key?("task")

@@ -12,11 +12,15 @@ module Leverage
         def refusals(ctx)
           asked = Actions.allows?(@action, command) && approval_asked_of?(ctx)
           guards = if asked
-            [ "approval_asked_of_caller", *approval_guards(ctx.at) ]
+            [ "approval_asked_of_caller", HostedApps.deploy?(@action) ? "deploy_action" : "not_deploy_action",
+              *approval_guards(ctx.at) ]
           else
             [ "approval_not_asked_of_caller" ]
           end
-          [ state_refusal(@task.state, guards) ].compact
+          codes = [ state_refusal(@task.state, guards) ]
+          # FR-176: only the owner approves Deploy a live app.
+          codes << "forbidden" if asked && HostedApps.deploy?(@action) && ctx.request.caller_kind != "owner"
+          codes.compact
         end
 
         def perform(ctx)
@@ -40,7 +44,8 @@ module Leverage
         def approval_guards(at)
           return [ "approvals_pending" ] unless Actions.approvals_complete?(@task, except: @action)
 
-          [ "approvals_complete", Finishing.builder_free?(@task, lease: :action, at: at) ? "builder_free" : "builder_busy" ]
+          free = Finishing.builder_free?(@task, lease: :action, at: at, approving: @action)
+          [ "approvals_complete", free ? "builder_free" : "builder_busy" ]
         end
       end
     end

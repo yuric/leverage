@@ -133,6 +133,21 @@ module Leverage
         "report_model" => "v1/agent/seats#report_model",
         "get_join" => "v1/agent/join#show",
         "issue_landing_prompt" => "v1/owner/seats#issue_landing_prompt",
+        # Hosted apps (PRD FR-170 to FR-188): the helper's eight and the
+        # owner's five.
+        "record_work_snapshot" => "v1/helper/tasks#snapshot",
+        "report_snapshot_failed" => "v1/helper/tasks#snapshot_failed",
+        "record_image_digest" => "v1/helper/actions#image",
+        "report_build_unavailable" => "v1/helper/actions#build_unavailable",
+        "start_deploy" => "v1/helper/actions#start",
+        "stop_deploy" => "v1/helper/actions#stop",
+        "record_deploy_receipt" => "v1/helper/actions#receipt",
+        "report_deploy_failed" => "v1/helper/actions#deploy_failed",
+        "retry_snapshot" => "v1/owner/tasks#retry_snapshot",
+        "retry_build" => "v1/owner/actions#retry_build",
+        "retry_deploy" => "v1/owner/actions#retry_deploy",
+        "set_app_share" => "v1/owner/actions#share",
+        "remove_app" => "v1/owner/actions#remove_app",
         # Milestone 7, Analytics (FR-155 to FR-169).
         "get_analytics" => "v1/owner/analytics#show"
       }.freeze

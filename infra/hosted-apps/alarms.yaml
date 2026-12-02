@@ -1,0 +1,238 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Hosted apps alarms (ADR 0030): the cluster staying awake, hosting function
+  errors, slow routing, Lambda concurrency near the quota and DynamoDB
+  throttling on the tables and their indexes, sent to one email topic
+  encrypted with a key of its own.
+Parameters:
+  AlarmEmail:
+    Type: String
+    AllowedPattern: '[^@\s]+@[^@\s]+'
+    Description: Where alarms go. The address must confirm the subscription.
+  ConcurrencyThreshold:
+    Type: Number
+    Default: 1980
+    Description: About 90 percent of the apps account's raised Lambda concurrency quota.
+  UnreservedThreshold:
+    Type: Number
+    Default: 80
+    Description: Running unreserved executions (router and hosting functions) that need a look.
+Rules:
+  UsEast1:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', us-east-1]
+        AssertDescription: Hosted apps run in us-east-1 only.
+Resources:
+  # The AWS managed SNS key lets no service principal use it, so CloudWatch
+  # could not publish to the topic; this key lets CloudWatch in this account.
+  TopicKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: Encrypts the Hosted apps alarm topic.
+      EnableKeyRotation: true
+      PendingWindowInDays: 30
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministers
+            Effect: Allow
+            Principal: {AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'}
+            Action: 'kms:*'
+            Resource: '*'
+          - Sid: CloudWatchPublishesAlarms
+            Effect: Allow
+            Principal: {Service: cloudwatch.amazonaws.com}
+            Action: [kms:Decrypt, kms:GenerateDataKey*]
+            Resource: '*'
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+  TopicKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: alias/leverage-hosting-alarms
+      TargetKeyId: !Ref TopicKey
+  Topic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: leverage-hosting-alarms
+      KmsMasterKeyId: !GetAtt TopicKey.Arn
+  Email:
+    Type: AWS::SNS::Subscription
+    Properties: {TopicArn: !Ref Topic, Protocol: email, Endpoint: !Ref AlarmEmail}
+  # A paused cluster reports 0; awake it is at 0.5 ACU at least. An hourly
+  # average at 0.5 or more for 24 hours means something kept it awake.
+  ClusterAwake:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-cluster-awake-24h
+      AlarmDescription: The apps cluster has not paused for 24 hours (ADR 0030, Database).
+      Namespace: AWS/RDS
+      MetricName: ServerlessDatabaseCapacity
+      Dimensions: [{Name: DBClusterIdentifier, Value: !ImportValue LeverageHostingClusterId}]
+      Statistic: Average
+      Period: 3600
+      EvaluationPeriods: 24
+      DatapointsToAlarm: 24
+      Threshold: 0.5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+      OKActions: [!Ref Topic]
+  RouterErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-router-errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-router}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  ControlErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-control-errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-control}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  DeployErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-deploy-errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-deploy}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  TeardownErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-teardown-errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-teardown}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  RouterSlow:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-router-p99-over-30s
+      AlarmDescription: The router answers every request within 30 seconds (HA-13).
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-router}]
+      ExtendedStatistic: p99
+      Period: 300
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 2
+      Threshold: 30000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  RouterThrottles:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-router-throttles
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-router}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  AccountConcurrency:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-concurrency-near-quota
+      Namespace: AWS/Lambda
+      MetricName: ConcurrentExecutions
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 5
+      DatapointsToAlarm: 3
+      Threshold: !Ref ConcurrencyThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  UnreservedConcurrency:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-unreserved-concurrency
+      AlarmDescription: Router and hosting functions share the unreserved pool left after the apps' reserved concurrency.
+      Namespace: AWS/Lambda
+      MetricName: UnreservedConcurrentExecutions
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 5
+      DatapointsToAlarm: 3
+      Threshold: !Ref UnreservedThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  TableThrottles:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-dynamodb-throttles
+      AlarmDescription: Any read or write throttled on the three hosting tables.
+      Metrics:
+        - Id: total
+          Expression: SUM([nr, nw, rr, rw, fr, fw])
+          ReturnData: true
+        - {Id: nr, ReturnData: false, MetricStat: {Stat: Sum, Period: 300, Metric: {Namespace: AWS/DynamoDB, MetricName: ReadThrottleEvents, Dimensions: [{Name: TableName, Value: leverage-hosting-names}]}}}
+        - {Id: nw, ReturnData: false, MetricStat: {Stat: Sum, Period: 300, Metric: {Namespace: AWS/DynamoDB, MetricName: WriteThrottleEvents, Dimensions: [{Name: TableName, Value: leverage-hosting-names}]}}}
+        - {Id: rr, ReturnData: false, MetricStat: {Stat: Sum, Period: 300, Metric: {Namespace: AWS/DynamoDB, MetricName: ReadThrottleEvents, Dimensions: [{Name: TableName, Value: leverage-hosting-records}]}}}
+        - {Id: rw, ReturnData: false, MetricStat: {Stat: Sum, Period: 300, Metric: {Namespace: AWS/DynamoDB, MetricName: WriteThrottleEvents, Dimensions: [{Name: TableName, Value: leverage-hosting-records}]}}}
+        - {Id: fr, ReturnData: false, MetricStat: {Stat: Sum, Period: 300, Metric: {Namespace: AWS/DynamoDB, MetricName: ReadThrottleEvents, Dimensions: [{Name: TableName, Value: leverage-hosting-figures}]}}}
+        - {Id: fw, ReturnData: false, MetricStat: {Stat: Sum, Period: 300, Metric: {Namespace: AWS/DynamoDB, MetricName: WriteThrottleEvents, Dimensions: [{Name: TableName, Value: leverage-hosting-figures}]}}}
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  # The global secondary indexes report their own throttles, which the
+  # table's metrics leave out (data stack: by-account on names and records).
+  IndexThrottles:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-dynamodb-index-throttles
+      AlarmDescription: Any read or write throttled on the hosting tables' global secondary indexes.
+      Metrics:
+        - Id: total
+          Expression: SUM([nir, niw, rir, riw])
+          ReturnData: true
+        - {Id: nir, ReturnData: false, MetricStat: {Stat: Sum, Period: 300, Metric: {Namespace: AWS/DynamoDB, MetricName: ReadThrottleEvents, Dimensions: [{Name: TableName, Value: leverage-hosting-names}, {Name: GlobalSecondaryIndexName, Value: by-account}]}}}
+        - {Id: niw, ReturnData: false, MetricStat: {Stat: Sum, Period: 300, Metric: {Namespace: AWS/DynamoDB, MetricName: WriteThrottleEvents, Dimensions: [{Name: TableName, Value: leverage-hosting-names}, {Name: GlobalSecondaryIndexName, Value: by-account}]}}}
+        - {Id: rir, ReturnData: false, MetricStat: {Stat: Sum, Period: 300, Metric: {Namespace: AWS/DynamoDB, MetricName: ReadThrottleEvents, Dimensions: [{Name: TableName, Value: leverage-hosting-records}, {Name: GlobalSecondaryIndexName, Value: by-account}]}}}
+        - {Id: riw, ReturnData: false, MetricStat: {Stat: Sum, Period: 300, Metric: {Namespace: AWS/DynamoDB, MetricName: WriteThrottleEvents, Dimensions: [{Name: TableName, Value: leverage-hosting-records}, {Name: GlobalSecondaryIndexName, Value: by-account}]}}}
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+Outputs:
+  TopicArn: {Value: !Ref Topic}
+  TopicKeyArn: {Value: !GetAtt TopicKey.Arn}

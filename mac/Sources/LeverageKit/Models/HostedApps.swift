@@ -1,0 +1,351 @@
+import Foundation
+
+// The helper's command bodies for Hosted apps (FR-173 to FR-180), as the
+// contract's openapi.json shapes them, and the catalog entry a build_image
+// or deploy_app request names.
+
+/// `HelperRequestParams.catalog_entry`: the Imaginarium entry a deploy's
+/// app is named after (HA-26), as the push grant request carries it.
+public struct HostedCatalogEntry: Codable, Equatable, Sendable {
+    public let id: String
+    public let version: Int
+    public let shortName: String
+
+    public init(id: String, version: Int, shortName: String) {
+        self.id = id
+        self.version = version
+        self.shortName = shortName
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, version
+        case shortName = "short_name"
+    }
+}
+
+/// `RecordWorkSnapshotRequest` (FR-173).
+public struct RecordWorkSnapshotRequest: Codable, Equatable, Sendable {
+    public let helperRequestID: UUID
+    public let snapshotHash: String
+    public let snapshotPath: String
+
+    public init(helperRequestID: UUID, snapshotHash: String, snapshotPath: String) {
+        self.helperRequestID = helperRequestID
+        self.snapshotHash = snapshotHash
+        self.snapshotPath = snapshotPath
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case helperRequestID = "helper_request_id"
+        case snapshotHash = "snapshot_hash"
+        case snapshotPath = "snapshot_path"
+    }
+}
+
+/// `ReportSnapshotFailedRequest` (FR-172, FR-173). The helper never reports
+/// `no_helper_running`; the server's timer does.
+public struct ReportSnapshotFailedRequest: Codable, Equatable, Sendable {
+    public let helperRequestID: UUID
+    public let cause: SnapshotFailureCause
+
+    public init(helperRequestID: UUID, cause: SnapshotFailureCause) {
+        precondition(cause != .noHelperRunning, "only the server's timer reports no_helper_running")
+        self.helperRequestID = helperRequestID
+        self.cause = cause
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case cause
+        case helperRequestID = "helper_request_id"
+    }
+}
+
+/// `RecordImageDigestRequest` (FR-174).
+public struct RecordImageDigestRequest: Codable, Equatable, Sendable {
+    public let helperRequestID: UUID
+    public let imageDigest: String
+    public let snapshotHash: String
+
+    public init(helperRequestID: UUID, imageDigest: String, snapshotHash: String) {
+        self.helperRequestID = helperRequestID
+        self.imageDigest = imageDigest
+        self.snapshotHash = snapshotHash
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case helperRequestID = "helper_request_id"
+        case imageDigest = "image_digest"
+        case snapshotHash = "snapshot_hash"
+    }
+}
+
+/// `ReportBuildUnavailableRequest` (FR-175).
+public struct ReportBuildUnavailableRequest: Codable, Equatable, Sendable {
+    public let helperRequestID: UUID
+    public let cause: BuildUnavailableCause
+
+    public init(helperRequestID: UUID, cause: BuildUnavailableCause) {
+        precondition(cause != .noHelperRunning, "only the server's timer reports no_helper_running")
+        self.helperRequestID = helperRequestID
+        self.cause = cause
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case cause
+        case helperRequestID = "helper_request_id"
+    }
+}
+
+/// `StartDeployRequest`: the helper's Start action, with the push grant
+/// the receipt must name (FR-177, FR-178).
+public struct StartDeployRequest: Codable, Equatable, Sendable {
+    public let helperRequestID: UUID
+    public let grantID: String
+
+    public init(helperRequestID: UUID, grantID: String) {
+        self.helperRequestID = helperRequestID
+        self.grantID = grantID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case helperRequestID = "helper_request_id"
+        case grantID = "grant_id"
+    }
+}
+
+/// `StopDeployRequest`: the helper stops Deploy a live app before Start
+/// action (FR-180).
+public struct StopDeployRequest: Codable, Equatable, Sendable {
+    public let helperRequestID: UUID
+    public let cause: DeployStopCause
+
+    public init(helperRequestID: UUID, cause: DeployStopCause) {
+        self.helperRequestID = helperRequestID
+        self.cause = cause
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case cause
+        case helperRequestID = "helper_request_id"
+    }
+}
+
+/// `DeployReceipt` (FR-178). Every field is kept as the hosting service
+/// wrote it, `signed_at` included, so the receipt goes to the server
+/// verbatim and its signature still covers the same bytes.
+public struct DeployReceipt: Codable, Equatable, Sendable {
+    public let keyID: String
+    public let grantID: String
+    public let address: String
+    public let imageDigest: String
+    public let actionID: String
+    public let taskID: String
+    public let workspaceID: String
+    public let signedAt: String
+    public let signature: String
+
+    public init(
+        keyID: String, grantID: String, address: String, imageDigest: String, actionID: String, taskID: String,
+        workspaceID: String, signedAt: String, signature: String
+    ) {
+        self.keyID = keyID
+        self.grantID = grantID
+        self.address = address
+        self.imageDigest = imageDigest
+        self.actionID = actionID
+        self.taskID = taskID
+        self.workspaceID = workspaceID
+        self.signedAt = signedAt
+        self.signature = signature
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case address, signature
+        case keyID = "key_id"
+        case grantID = "grant_id"
+        case imageDigest = "image_digest"
+        case actionID = "action_id"
+        case taskID = "task_id"
+        case workspaceID = "workspace_id"
+        case signedAt = "signed_at"
+    }
+}
+
+/// `HostedRequestProgress`: the step a snapshot_work, build_image or
+/// deploy_app request is on, sent at least every 30 seconds while the
+/// helper works on it (FR-173, FR-175, FR-180).
+public struct HostedRequestProgress: Codable, Equatable, Sendable {
+    public enum Step: String, Codable, Sendable {
+        case snapshot, build, upload
+        case startDatabase = "start_database"
+        case healthCheck = "health_check"
+    }
+
+    public let step: Step
+
+    public init(step: Step) { self.step = step }
+}
+
+/// `HelperRequestParams.scope` of a remove_app request (FR-180, FR-187).
+public enum RemoveAppScope: String, Codable, Sendable {
+    /// Only what the deploy of the request's grant made: a waived deploy.
+    case deploy
+    /// The whole app, its database and its images: Remove app.
+    case app
+}
+
+/// `RecordDeployReceiptRequest` (FR-178). The receipt goes to the server as
+/// the hosting service wrote it, byte for byte: `receiptJSON` is that JSON
+/// object's text, and the body is `{"receipt":` it `}`.
+public struct RecordDeployReceiptRequest: Codable, Equatable, Sendable, PreencodedJSONBody {
+    public let receipt: DeployReceipt
+    /// The receipt object's text as the hosting service wrote it.
+    public let receiptJSON: Data
+
+    /// From the hosting service's text of the receipt object; it must read
+    /// as a `DeployReceipt`.
+    public init(receiptJSON: Data) throws {
+        receipt = try JSONDecoder().decode(DeployReceipt.self, from: receiptJSON)
+        self.receiptJSON = receiptJSON
+    }
+
+    /// From a receipt with no text of its own: its encoding is its text.
+    public init(receipt: DeployReceipt) {
+        self.receipt = receipt
+        receiptJSON = (try? JSONEncoder().encode(receipt)) ?? Data()
+    }
+
+    public var jsonBody: Data { Data(#"{"receipt":"#.utf8) + receiptJSON + Data("}".utf8) }
+
+    enum CodingKeys: String, CodingKey { case receipt }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(receipt: try container.decode(DeployReceipt.self, forKey: .receipt))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(receipt, forKey: .receipt)
+    }
+}
+
+/// `ReportDeployFailedRequest`: a failure after Start action (FR-180).
+public struct ReportDeployFailedRequest: Codable, Equatable, Sendable {
+    public let helperRequestID: UUID
+    public let cause: DeployFailureCause
+
+    public init(helperRequestID: UUID, cause: DeployFailureCause) {
+        precondition(cause != .noHelperRunning, "only the server's timer reports no_helper_running")
+        self.helperRequestID = helperRequestID
+        self.cause = cause
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case cause
+        case helperRequestID = "helper_request_id"
+    }
+}
+
+/// `LiveApp`: what the Live app card shows for the task's Deploy a live
+/// app, read from the task page (FR-181). A step this version does not know
+/// reads as `.unknown`, and a helper step it does not know as nil, so a
+/// newer server never breaks the page.
+public struct LiveApp: Codable, Equatable, Sendable {
+    public enum Step: Equatable, Sendable, Codable {
+        case notStarted, snapshot, build, waitingForApproval, uploading, deploying, live, failed
+        case removed, waived, cancelled
+        case unknown(String)
+
+        static let known: [(String, Step)] = [
+            ("not_started", .notStarted), ("snapshot", .snapshot), ("build", .build),
+            ("waiting_for_approval", .waitingForApproval), ("uploading", .uploading), ("deploying", .deploying),
+            ("live", .live), ("failed", .failed), ("removed", .removed), ("waived", .waived),
+            ("cancelled", .cancelled),
+        ]
+
+        public init(rawValue: String) { self = Self.known.first { $0.0 == rawValue }?.1 ?? .unknown(rawValue) }
+
+        public var rawValue: String {
+            if case .unknown(let value) = self { return value }
+            return Self.known.first { $0.1 == self }?.0 ?? ""
+        }
+
+        public init(from decoder: any Decoder) throws {
+            self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(rawValue)
+        }
+    }
+
+    public let actionID: UUID
+    public let workspaceID: UUID
+    public let step: Step
+    /// The step the helper last reported (`HostedRequestProgress`), or nil.
+    public let helperStep: HostedRequestProgress.Step?
+    /// Why it failed or stopped, as the contract names the cause, or nil.
+    public let cause: String?
+    /// The app's address from its receipt, or nil before one.
+    public let address: String?
+    public let shared: Bool
+    /// The change the owner asked for that the helper has not yet reported,
+    /// or nil (FR-187). An older server, which sends none, and a change this
+    /// version does not know both read as nil.
+    public let pending: Pending?
+
+    /// `LiveApp.pending`: a Share on, Share off or Remove app still being made.
+    public enum Pending: String, Codable, Equatable, Sendable, CaseIterable {
+        case shareOn = "share_on"
+        case shareOff = "share_off"
+        case remove
+    }
+
+    public init(
+        actionID: UUID, workspaceID: UUID, step: Step, helperStep: HostedRequestProgress.Step? = nil,
+        cause: String? = nil, address: String? = nil, shared: Bool = false, pending: Pending? = nil
+    ) {
+        self.actionID = actionID
+        self.workspaceID = workspaceID
+        self.step = step
+        self.helperStep = helperStep
+        self.cause = cause
+        self.address = address
+        self.shared = shared
+        self.pending = pending
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case step, cause, address, shared, pending
+        case actionID = "action_id"
+        case workspaceID = "workspace_id"
+        case helperStep = "helper_step"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        actionID = try container.decode(UUID.self, forKey: .actionID)
+        workspaceID = try container.decode(UUID.self, forKey: .workspaceID)
+        step = try container.decode(Step.self, forKey: .step)
+        helperStep = (try container.decodeIfPresent(String.self, forKey: .helperStep))
+            .flatMap(HostedRequestProgress.Step.init(rawValue:))
+        cause = try container.decodeIfPresent(String.self, forKey: .cause)
+        address = try container.decodeIfPresent(String.self, forKey: .address)
+        shared = try container.decodeIfPresent(Bool.self, forKey: .shared) ?? false
+        pending = (try container.decodeIfPresent(String.self, forKey: .pending)).flatMap(Pending.init(rawValue:))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(actionID, forKey: .actionID)
+        try container.encode(workspaceID, forKey: .workspaceID)
+        try container.encode(step, forKey: .step)
+        try container.encode(helperStep, forKey: .helperStep)
+        try container.encode(cause, forKey: .cause)
+        try container.encode(address, forKey: .address)
+        try container.encode(shared, forKey: .shared)
+        try container.encode(pending, forKey: .pending)
+    }
+}

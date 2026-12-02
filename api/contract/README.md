@@ -1154,3 +1154,45 @@ order is in [docs/analytics/PRD.md](../../docs/analytics/PRD.md#build-order).
   `(workspace_id, opened_at)` and `(workspace_id, closed_at)`, and
   `inbox_items` on `(workspace_id, opened_at)`. It adds no table, event,
   step kind, hold reason, command or Needs you item.
+
+## What Hosted apps added
+
+The contract step of Hosted apps (PRD FR-170 to FR-188); the server's
+step joins the same pull request. [decisions.md](decisions.md#hosted-apps)
+gives each choice.
+
+- `registry.json`: the hold reasons `snapshot_failed`, `build_unavailable`
+  and `deploy_failed` with their Needs you items; the event types
+  `task.snapshot_recorded`, `action.build_requested` and
+  `action.image_recorded`, with version 1 of `hold.opened`, `hold.closed`,
+  `inbox.opened`, `inbox.resolved` and `action.approved` widened in place;
+  the step kind `deploy`; the action state `awaiting_build` and the action
+  kind `deploy`; the helper request kinds `snapshot_work`, `build_image`,
+  `deploy_app`, `set_share` and `remove_app`; the inbox choice
+  `try_again`; the lists of failure causes; eleven commands, the timer
+  `hosted_request_timeout` and thirteen operations, eight of them the
+  helper's.
+- `state_machine.json`: a group for each new lifecycle row and the derived
+  `hosted_app_controls`; the guard families `deploy_kind`,
+  `snapshot_failed_hold`, `build_unavailable_hold`, `deploy_failed_hold`,
+  `receipt_check`, `snapshot_request`, `snapshot_match`, `deploy_start`
+  and `timed_out_request`; rows that split request_action, Approve action,
+  Start action, Stop action, Report action done, Mark action done and
+  Offer task again on a deploy, Waive In review, the timer's rows, and the
+  action machine's moves through `awaiting_build` and a retried start.
+- `openapi.json`: the thirteen calls, their request bodies, `DeployReceipt`
+  with its grant, `StartDeployRequest`, and `action_id`, `snapshot_hash`,
+  `image_digest`, `workspace_id`, `shared` and `catalog_entry` in
+  `HelperRequestParams`, whose `task_id` also names a hosted request's task;
+  `RuleScope.action_kinds` leaves `deploy` out.
+- `timers.json`: `hosted_request_timeout`. Golden trace 29 runs the whole
+  flow, and every `action.approved` names its `image_digest`, null but for
+  a deploy.
+
+The re-review of the contract step (decisions.md, The re-review of
+Hosted apps) added the guard families `hosted_request` and `live_app`,
+the guards `deploy_not_approved` and `receipt_stale`, the events
+`app.share_set` and `app.removed`, `grant_id` (null but for a deploy) in
+`action.started` version 1, `helper_request_id` in the helper's failure
+reports and its stop, `grant_id` and `scope` in `HelperRequestParams`,
+and `HostedRequestProgress` and `RequestProgress` for the progress call.

@@ -157,6 +157,9 @@ CHOICE_PHRASES = (
     (r"\bcomplete the contract\b", "complete_contract"),
     (r"\bask a planner to draft it\b", "draft_contract"),
     (r"^start(?=,|\.| or\b)", "start_seat"),
+    (r"\btry the snapshot again\b", "retry_snapshot"),
+    (r"\btry the build again\b", "retry_build"),
+    (r"\btry the deploy again\b", "retry_deploy"),
 )
 NAVIGATION_PHRASES = (
     (r"\bopen agents\b", "open_agents"),

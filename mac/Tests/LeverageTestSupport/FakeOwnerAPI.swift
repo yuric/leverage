@@ -246,6 +246,21 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         public var overturnApproval: @Sendable (UUID, IdempotencyKey) async throws -> PlainOutcome = {
             _, _ in throw FakeAPIError.notScripted(.overturnApproval)
         }
+        public var retrySnapshot: @Sendable (UUID, IdempotencyKey) async throws -> PlainOutcome = {
+            _, _ in throw FakeAPIError.notScripted(.retrySnapshot)
+        }
+        public var retryBuild: @Sendable (UUID, IdempotencyKey) async throws -> PlainOutcome = {
+            _, _ in throw FakeAPIError.notScripted(.retryBuild)
+        }
+        public var retryDeploy: @Sendable (UUID, IdempotencyKey) async throws -> PlainOutcome = {
+            _, _ in throw FakeAPIError.notScripted(.retryDeploy)
+        }
+        public var setAppShare: @Sendable (UUID, Bool, IdempotencyKey) async throws -> PlainOutcome = {
+            _, _, _ in throw FakeAPIError.notScripted(.setAppShare)
+        }
+        public var removeApp: @Sendable (UUID, IdempotencyKey) async throws -> PlainOutcome = {
+            _, _ in throw FakeAPIError.notScripted(.removeApp)
+        }
         public var changeWorkspaceSettings: @Sendable (ChangeWorkspaceSettingsRequest, IdempotencyKey) async throws -> CommandOutcome<WorkspaceSettings> = {
             _, _ in throw FakeAPIError.notScripted(.changeWorkspaceSettings)
         }
@@ -636,6 +651,27 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
 
     public func overturnApproval(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
         try await record(.overturnApproval, Self.id(actionID), key: key).overturnApproval(actionID, key)
+    }
+
+    public func retrySnapshot(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.retrySnapshot, Self.id(taskID), key: key).retrySnapshot(taskID, key)
+    }
+
+    public func retryBuild(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.retryBuild, Self.id(actionID), key: key).retryBuild(actionID, key)
+    }
+
+    public func retryDeploy(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.retryDeploy, Self.id(actionID), key: key).retryDeploy(actionID, key)
+    }
+
+    public func setAppShare(actionID: UUID, shared: Bool, key: IdempotencyKey) async throws -> PlainOutcome {
+        let body = SetAppShareRequest(shared: shared)
+        return try await record(.setAppShare, Self.id(actionID), key: key, body: body).setAppShare(actionID, shared, key)
+    }
+
+    public func removeApp(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.removeApp, Self.id(actionID), key: key).removeApp(actionID, key)
     }
 
     public func changeWorkspaceSettings(_ request: ChangeWorkspaceSettingsRequest, key: IdempotencyKey) async throws

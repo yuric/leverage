@@ -203,7 +203,7 @@ struct AddTaskModelTests {
         #expect(AddTaskCopy.projectLabel.text == "Project")
         #expect(AddTaskCopy.actionsLabel.text == "What goes out at the end")
         #expect(ActionKind.allCases.map { AddTaskCopy.actionKind($0).text } == [
-            "Publish", "Pay", "Send", "Delete",
+            "Publish", "Pay", "Send", "Delete", "Deploy a live app",
         ])
     }
 

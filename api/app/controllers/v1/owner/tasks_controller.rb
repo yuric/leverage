@@ -51,6 +51,8 @@ module V1
       def cap = control("change_task_cap", "change_task_cap")
       def rework = control("return_for_rework", "return_for_rework")
       def offer_again = control("offer_task_again", "offer_task_again")
+      # FR-173: Try again on Work snapshot failed.
+      def retry_snapshot = control("retry_snapshot", "retry_snapshot")
       def grant_access = control("grant_access", "grant_access")
       def add_comment = control("add_task_comment", "add_comment")
 

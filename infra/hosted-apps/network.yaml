@@ -1,0 +1,140 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Hosted apps network (ADR 0030, HA-22): a VPC with two private subnets and
+  no internet gateway, NAT gateway or endpoint, the apps and db security
+  groups, and a DNS Firewall that answers only the cluster's names.
+Parameters:
+  VpcCidr:
+    Type: String
+    Default: 10.80.0.0/16
+    AllowedPattern: '(\d{1,3}\.){3}\d{1,3}/\d{1,2}'
+  SubnetACidr:
+    Type: String
+    Default: 10.80.0.0/20
+    AllowedPattern: '(\d{1,3}\.){3}\d{1,3}/\d{1,2}'
+  SubnetBCidr:
+    Type: String
+    Default: 10.80.16.0/20
+    AllowedPattern: '(\d{1,3}\.){3}\d{1,3}/\d{1,2}'
+  ClusterNames:
+    Type: CommaDelimitedList
+    Default: placeholder.invalid
+    Description: >-
+      The exact DNS names apps may look up: the cluster's writer endpoint
+      and its instance endpoint (database stack outputs). The placeholder
+      allows nothing useful until the database stack exists.
+Rules:
+  UsEast1:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', us-east-1]
+        AssertDescription: Hosted apps run in us-east-1 only.
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{Key: Name, Value: leverage-hosting-apps}]
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: !Ref SubnetACidr
+      MapPublicIpOnLaunch: false
+      Tags: [{Key: Name, Value: leverage-hosting-apps-a}]
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: !Ref SubnetBCidr
+      MapPublicIpOnLaunch: false
+      Tags: [{Key: Name, Value: leverage-hosting-apps-b}]
+  # One table with only the local route, which every route table has.
+  LocalOnlyRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{Key: Name, Value: leverage-hosting-apps-local-only}]
+  RouteA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref SubnetA, RouteTableId: !Ref LocalOnlyRoutes}
+  RouteB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref SubnetB, RouteTableId: !Ref LocalOnlyRoutes}
+  AppsGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: apps
+      GroupDescription: Every app function; reaches only PostgreSQL on the db group
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 5432, ToPort: 5432, DestinationSecurityGroupId: !Ref DbGroup, Description: The shared cluster}
+      Tags: [{Key: Name, Value: apps}]
+  DbGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: db
+      GroupDescription: The shared Aurora cluster; accepts only the apps group
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 127.0.0.1/32, Description: Local only}
+      Tags: [{Key: Name, Value: db}]
+  DbFromApps:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref DbGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      SourceSecurityGroupId: !Ref AppsGroup
+      Description: App functions
+  AllowedNames:
+    Type: AWS::Route53Resolver::FirewallDomainList
+    Properties:
+      Name: leverage-hosting-cluster-names
+      Domains: !Ref ClusterNames
+  EveryName:
+    Type: AWS::Route53Resolver::FirewallDomainList
+    Properties:
+      Name: leverage-hosting-every-name
+      Domains: ['*']
+  DnsRules:
+    Type: AWS::Route53Resolver::FirewallRuleGroup
+    Properties:
+      Name: leverage-hosting-apps-dns
+      FirewallRules:
+        - FirewallDomainListId: !Ref AllowedNames
+          Priority: 100
+          Action: ALLOW
+          # The cluster endpoint is a CNAME to the writer instance; trust the
+          # chain once the first name is allowed (unverified, spike measurement 5).
+          FirewallDomainRedirectionAction: TRUST_REDIRECTION_DOMAIN
+        - FirewallDomainListId: !Ref EveryName
+          Priority: 200
+          Action: BLOCK
+          BlockResponse: NODATA
+  DnsRulesOnVpc:
+    Type: AWS::Route53Resolver::FirewallRuleGroupAssociation
+    Properties:
+      Name: leverage-hosting-apps-dns
+      FirewallRuleGroupId: !Ref DnsRules
+      VpcId: !Ref Vpc
+      Priority: 101
+      MutationProtection: ENABLED
+  # If the firewall cannot answer, queries fail rather than pass.
+  DnsFailClosed:
+    Type: AWS::Route53Resolver::FirewallConfig
+    Properties:
+      ResourceId: !Ref Vpc
+      FirewallFailOpen: DISABLED
+Outputs:
+  VpcId: {Value: !Ref Vpc, Export: {Name: LeverageHostingVpc}}
+  SubnetAId: {Value: !Ref SubnetA, Export: {Name: LeverageHostingSubnetA}}
+  SubnetBId: {Value: !Ref SubnetB, Export: {Name: LeverageHostingSubnetB}}
+  RouteTableId: {Value: !Ref LocalOnlyRoutes}
+  AppsSecurityGroupId: {Value: !Ref AppsGroup, Export: {Name: LeverageHostingAppsGroup}}
+  DbSecurityGroupId: {Value: !Ref DbGroup, Export: {Name: LeverageHostingDbGroup}}
+  DnsRuleGroupId: {Value: !Ref DnsRules}

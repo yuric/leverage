@@ -118,6 +118,18 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case usageReadDue = "usage_read_due"
     case agentRestart = "agent_restart"
     case reclaimWait = "reclaim_wait"
+    case hostedRequestTimeout = "hosted_request_timeout"
+    case recordWorkSnapshot = "record_work_snapshot"
+    case reportSnapshotFailed = "report_snapshot_failed"
+    case retrySnapshot = "retry_snapshot"
+    case recordImageDigest = "record_image_digest"
+    case reportBuildUnavailable = "report_build_unavailable"
+    case retryBuild = "retry_build"
+    case recordDeployReceipt = "record_deploy_receipt"
+    case reportDeployFailed = "report_deploy_failed"
+    case retryDeploy = "retry_deploy"
+    case setAppShare = "set_app_share"
+    case removeApp = "remove_app"
 }
 
 /// registry.json `event_types`.
@@ -163,6 +175,11 @@ public enum EventType: String, Codable, CaseIterable, Sendable {
     case actionWithdrawn = "action.withdrawn"
     case actionRevoked = "action.revoked"
     case actionOverturnRecorded = "action.overturn_recorded"
+    case taskSnapshotRecorded = "task.snapshot_recorded"
+    case actionBuildRequested = "action.build_requested"
+    case actionImageRecorded = "action.image_recorded"
+    case appShareSet = "app.share_set"
+    case appRemoved = "app.removed"
     case checkQueued = "check.queued"
     case checkStarted = "check.started"
     case checkFinished = "check.finished"
@@ -227,6 +244,9 @@ public enum HoldReason: String, Codable, CaseIterable, Sendable {
     case seatPaused = "seat_paused"
     case credentialLimit = "credential_limit"
     case credentialSignedOut = "credential_signed_out"
+    case snapshotFailed = "snapshot_failed"
+    case buildUnavailable = "build_unavailable"
+    case deployFailed = "deploy_failed"
 
     /// Whether an open hold of this reason puts its task in Blocked (`in_blocked`).
     public var isInBlocked: Bool {
@@ -247,6 +267,9 @@ public enum HoldReason: String, Codable, CaseIterable, Sendable {
         case .seatPaused: return false
         case .credentialLimit: return false
         case .credentialSignedOut: return true
+        case .snapshotFailed: return true
+        case .buildUnavailable: return true
+        case .deployFailed: return true
         }
     }
 }
@@ -336,6 +359,7 @@ public enum StepKind: String, Codable, CaseIterable, Sendable {
     case waitOwner = "wait_owner"
     case waitSeat = "wait_seat"
     case waitLimit = "wait_limit"
+    case deploy
 }
 
 /// registry.json `needs_you_items`.
@@ -361,6 +385,10 @@ public enum NeedsYouItem: String, Codable, CaseIterable, Sendable {
     case agentRestartFailed = "agent_restart_failed"
     case reclaimedTaskWaiting = "reclaimed_task_waiting"
     case subscriptionPaymentFailed = "subscription_payment_failed"
+    case snapshotFailed = "snapshot_failed"
+    case buildUnavailable = "build_unavailable"
+    case deployFailed = "deploy_failed"
+    case appChangeFailed = "app_change_failed"
 }
 
 /// registry.json `credential_providers`.
@@ -400,11 +428,13 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
     case pay
     case send
     case delete
+    case deploy
 }
 
 /// registry.json `lists.action_states`.
 public enum ActionState: String, Codable, CaseIterable, Sendable {
     case contracted
+    case awaitingBuild = "awaiting_build"
     case requested
     case approved
     case started
@@ -426,6 +456,14 @@ public enum BriefEntryKind: String, Codable, CaseIterable, Sendable {
     case rule
     case decision
     case lesson
+}
+
+/// registry.json `lists.build_unavailable_causes`.
+public enum BuildUnavailableCause: String, Codable, CaseIterable, Sendable {
+    case dockerNotRunning = "docker_not_running"
+    case dockerNotInstalled = "docker_not_installed"
+    case dockerUnsupported = "docker_unsupported"
+    case noHelperRunning = "no_helper_running"
 }
 
 /// registry.json `lists.caller_kinds`.
@@ -488,6 +526,23 @@ public enum CriterionState: String, Codable, CaseIterable, Sendable {
     case passed
 }
 
+/// registry.json `lists.deploy_failure_causes`.
+public enum DeployFailureCause: String, Codable, CaseIterable, Sendable {
+    case pushFailed = "push_failed"
+    case healthCheckFailed = "health_check_failed"
+    case hostingUnreachable = "hosting_unreachable"
+    case receiptInvalid = "receipt_invalid"
+    case noHelperRunning = "no_helper_running"
+}
+
+/// registry.json `lists.deploy_stop_causes`.
+public enum DeployStopCause: String, Codable, CaseIterable, Sendable {
+    case manifestInvalid = "manifest_invalid"
+    case buildFailed = "build_failed"
+    case snapshotChanged = "snapshot_changed"
+    case pushGrantRefused = "push_grant_refused"
+}
+
 /// registry.json `lists.event_subject_kinds`.
 public enum EventSubjectKind: String, Codable, CaseIterable, Sendable {
     case criterion
@@ -528,6 +583,11 @@ public enum HelperRequestKind: String, Codable, CaseIterable, Sendable {
     case installTool = "install_tool"
     case openSignIn = "open_sign_in"
     case readUsage = "read_usage"
+    case snapshotWork = "snapshot_work"
+    case buildImage = "build_image"
+    case deployApp = "deploy_app"
+    case setShare = "set_share"
+    case removeApp = "remove_app"
 }
 
 /// registry.json `lists.helper_request_states`.
@@ -576,6 +636,7 @@ public enum InboxChoice: String, Codable, CaseIterable, Sendable {
     case openTask = "open_task"
     case updatePaymentMethod = "update_payment_method"
     case openSubscription = "open_subscription"
+    case tryAgain = "try_again"
 }
 
 /// registry.json `lists.inbox_states`.
@@ -739,6 +800,13 @@ public enum SeatRunState: String, Codable, CaseIterable, Sendable {
     case running
 }
 
+/// registry.json `lists.snapshot_failure_causes`.
+public enum SnapshotFailureCause: String, Codable, CaseIterable, Sendable {
+    case noHelperRunning = "no_helper_running"
+    case workReferenceNotAFolder = "work_reference_not_a_folder"
+    case copyFailed = "copy_failed"
+}
+
 /// registry.json `lists.step_cause_kinds`.
 public enum StepCauseKind: String, Codable, CaseIterable, Sendable {
     case rule
@@ -840,7 +908,7 @@ public enum ContractLists {
     /// registry.json `lists.general_tested_providers`. The login providers whose tool's default model passed both eval suites run as a General seat (GA-11). It refuses nothing: the app says "Not tested for checking tasks." beside a General seat of every other provider.
     public static let generalTestedProviders: [Provider] = [.codex, .gemini]
     /// registry.json `lists.important_event_types`. The event types shown by the Important filter in Activity.
-    public static let importantEventTypes: [EventType] = [.taskCreated, .taskClaimed, .taskSubmitted, .taskReassigned, .taskReturnedForRework, .taskDone, .taskCancelled, .reviewPassed, .reviewFailed, .actionApproved, .actionStopped, .actionStarted, .actionReportedDone, .actionMarkedDone, .actionWaived, .actionWithdrawn, .actionRevoked, .actionOverturnRecorded, .questionAnswered, .questionOverturned, .inboxOpened, .checkOverridden, .credentialLimitReached, .credentialSignedOut, .credentialSwitched, .projectCreated, .projectPaused, .projectResumed, .projectBudgetChanged, .ruleChanged, .ruleEnabled, .ruleDisabled, .ruleReverted, .ruleRemoved, .seatConnected, .seatRemoved, .workspaceSettingsChanged, .contentDeleted]
+    public static let importantEventTypes: [EventType] = [.taskCreated, .taskClaimed, .taskSubmitted, .taskReassigned, .taskReturnedForRework, .taskDone, .taskCancelled, .reviewPassed, .reviewFailed, .actionApproved, .actionStopped, .actionStarted, .actionReportedDone, .actionMarkedDone, .actionWaived, .actionWithdrawn, .actionRevoked, .actionOverturnRecorded, .actionBuildRequested, .actionImageRecorded, .appShareSet, .appRemoved, .questionAnswered, .questionOverturned, .inboxOpened, .checkOverridden, .credentialLimitReached, .credentialSignedOut, .credentialSwitched, .projectCreated, .projectPaused, .projectResumed, .projectBudgetChanged, .ruleChanged, .ruleEnabled, .ruleDisabled, .ruleReverted, .ruleRemoved, .seatConnected, .seatRemoved, .workspaceSettingsChanged, .contentDeleted]
 }
 
 /// The methods the contract allows.
@@ -969,6 +1037,19 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case reportLimit = "report_limit"
     case reportSignedOut = "report_signed_out"
     case reportReading = "report_reading"
+    case recordWorkSnapshot = "record_work_snapshot"
+    case reportSnapshotFailed = "report_snapshot_failed"
+    case recordImageDigest = "record_image_digest"
+    case reportBuildUnavailable = "report_build_unavailable"
+    case startDeploy = "start_deploy"
+    case stopDeploy = "stop_deploy"
+    case recordDeployReceipt = "record_deploy_receipt"
+    case reportDeployFailed = "report_deploy_failed"
+    case retrySnapshot = "retry_snapshot"
+    case retryBuild = "retry_build"
+    case retryDeploy = "retry_deploy"
+    case setAppShare = "set_app_share"
+    case removeApp = "remove_app"
 
     /// The operation's method, path template, caller and tag.
     public var info: (method: HTTPMethod, path: String, caller: OperationCaller, tag: OperationTag) {
@@ -1091,6 +1172,19 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .reportLimit: return (.post, "/v1/helper/credentials/{id}/limit-reached", .helper, .helper)
         case .reportSignedOut: return (.post, "/v1/helper/credentials/{id}/signed-out", .helper, .helper)
         case .reportReading: return (.post, "/v1/helper/credentials/{id}/readings", .helper, .helper)
+        case .recordWorkSnapshot: return (.post, "/v1/helper/tasks/{id}/snapshot", .helper, .helper)
+        case .reportSnapshotFailed: return (.post, "/v1/helper/tasks/{id}/snapshot-failed", .helper, .helper)
+        case .recordImageDigest: return (.post, "/v1/helper/actions/{id}/image", .helper, .helper)
+        case .reportBuildUnavailable: return (.post, "/v1/helper/actions/{id}/build-unavailable", .helper, .helper)
+        case .startDeploy: return (.post, "/v1/helper/actions/{id}/start", .helper, .helper)
+        case .stopDeploy: return (.post, "/v1/helper/actions/{id}/stop", .helper, .helper)
+        case .recordDeployReceipt: return (.post, "/v1/helper/actions/{id}/receipt", .helper, .helper)
+        case .reportDeployFailed: return (.post, "/v1/helper/actions/{id}/deploy-failed", .helper, .helper)
+        case .retrySnapshot: return (.post, "/v1/owner/tasks/{id}/retry-snapshot", .owner, .owner)
+        case .retryBuild: return (.post, "/v1/owner/actions/{id}/retry-build", .owner, .owner)
+        case .retryDeploy: return (.post, "/v1/owner/actions/{id}/retry-deploy", .owner, .owner)
+        case .setAppShare: return (.post, "/v1/owner/actions/{id}/share", .owner, .owner)
+        case .removeApp: return (.post, "/v1/owner/actions/{id}/remove-app", .owner, .owner)
         }
     }
 

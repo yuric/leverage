@@ -1,0 +1,178 @@
+module Hosting
+  # The admin API the account service calls with its AWS roles (HA-19,
+  # HA-23, HA-24; hosting-api.md, "Account service calls"). The function
+  # URL's IAM authentication and resource policy admit only the two roles;
+  # this class answers each call only to the role named for it.
+  class AdminApi
+    WEB = :web
+    WORKER = :worker
+    AWAKE_SECONDS = 15 * 60
+
+    def initialize(deps)
+      @deps = deps
+      @store = deps.store
+    end
+
+    def call(request)
+      route(request, role_of(request.caller_arn)).tap { |response| response.headers["cache-control"] = "no-store" }
+    rescue Error => e
+      Http.error(e)
+    rescue StandardError => e
+      @deps.log.call({ "event" => "admin_error", "error" => e.class.name })
+      Http.error(Error.new(500, "internal"))
+    end
+
+    # An assumed-role ARN, arn:aws:sts::<account>:assumed-role/<name>/<session>,
+    # matched against the configured role ARN, arn:aws:iam::<account>:role/<name>.
+    def role_of(caller_arn)
+      raise Error.new(401, "unauthenticated") unless caller_arn.is_a?(String)
+      match = %r{\Aarn:aws:sts::(\d{12}):assumed-role/([\w+=,.@-]+)/[\w+=,.@-]+\z}.match(caller_arn)
+      raise Error.new(403, "forbidden") unless match
+      { WEB => @deps.config.accounts_web_role_arn, WORKER => @deps.config.accounts_worker_role_arn }.each do |role, arn|
+        return role if arn == "arn:aws:iam::#{match[1]}:role/#{match[2]}"
+      end
+      raise Error.new(403, "forbidden")
+    end
+
+    private
+
+    def route(request, role)
+      method, path = request.method, request.path
+      case path
+      when %r{\A/admin/v1/accounts/(.*)/apps\z}
+        allow!(role, WEB, method, "GET")
+        list_apps(Check.account_id(Regexp.last_match(1)))
+      when %r{\A/admin/v1/apps/([^/]+)\z}
+        allow!(role, WEB, method, "GET")
+        read_app(Regexp.last_match(1))
+      when %r{\A/admin/v1/hosts/([^/]+)\z}
+        allow!(role, WEB, method, "GET")
+        find_host(Regexp.last_match(1))
+      when %r{\A/admin/v1/apps/([^/]+)/make-private\z}
+        allow!(role, WEB, method, "POST")
+        Http.body!(request, [])
+        make_private(Regexp.last_match(1))
+      when %r{\A/admin/v1/apps/([^/]+)/take-down\z}
+        allow!(role, WEB, method, "POST")
+        Http.body!(request, [])
+        take_down(Regexp.last_match(1))
+      when %r{\A/admin/v1/accounts/(.*)/state\z}
+        allow!(role, WORKER, method, "PUT")
+        set_state(Check.account_id(Regexp.last_match(1)), Http.body!(request, %w[state version]))
+      when %r{\A/admin/v1/accounts/(.*)/teardown\z}
+        allow!(role, WORKER, method, "POST")
+        Http.body!(request, [])
+        teardown(Check.account_id(Regexp.last_match(1)))
+      else
+        raise Error.new(404, "not_found")
+      end
+    end
+
+    def allow!(role, wanted, method, wanted_method)
+      raise Error.new(404, "not_found") unless method == wanted_method
+      raise Error.new(403, "forbidden") unless role == wanted
+    end
+
+    def app!(app_id)
+      app = Ids::APP_ID.match?(app_id) && @store.app(app_id)
+      raise Error.new(404, "not_found") unless app && app["state"] != "removed"
+      app
+    end
+
+    def list_apps(account_id)
+      account = @store.account(account_id)
+      apps = @store.apps_for_account(account_id).reject { |app| app["state"] == "removed" }.map do |app|
+        figures = app["figures"] || {}
+        {
+          "app_id" => app["app_id"], "name" => app["name"], "address" => @deps.config.address(app["name"]),
+          "state" => app["state"], "shared" => app["shared"] == true, "awake" => awake?(figures),
+          "views_7d" => figures["views_7d"].to_i, "last_visit_at" => figures["last_visit_at"],
+          "deployed_at" => app["deployed_at"]
+        }
+      end
+      Http.json(200, { "account_id" => account_id, "account_state" => account["state"], "apps" => apps })
+    end
+
+    def awake?(figures)
+      last = figures["last_visit_at"]
+      !last.nil? && @deps.now - Time.iso8601(last) < AWAKE_SECONDS
+    end
+
+    def read_app(app_id)
+      app = app!(app_id)
+      figures = app["figures"] || {}
+      days = @store.days(app_id).to_h { |item| [item["day"], item] }
+      today = @deps.now.utc.to_date
+      per_day = (0..13).map { |back| (today - 13 + back).iso8601 }.map { |day| { "date" => day, "views" => days.dig(day, "views").to_i } }
+      Http.json(200, {
+                  "app_id" => app_id, "account_id" => app["account_id"], "name" => app["name"],
+                  "address" => @deps.config.address(app["name"]), "state" => app["state"], "stack" => app["stack"],
+                  "shared" => app["shared"] == true, "shared_at" => app["shared_at"], "catalog_entry" => app["catalog_entry"],
+                  "workspace_id" => app["workspace_id"], "task_id" => app["task_id"], "deployed_at" => app["deployed_at"],
+                  "image_digest" => app["live_digest"], "image_size_bytes" => app["image_size_bytes"],
+                  "database_name" => app["stack"] == "web_app" ? AppDatabase.login(app_id) : nil,
+                  "database_size_bytes" => app["database_size_bytes"], "database_full" => app["database_full"] == true,
+                  "figures" => {
+                    "as_of" => figures["as_of"], "views_7d" => figures["views_7d"].to_i,
+                    "views_all_time" => days.values.sum { |item| item["views"].to_i },
+                    "visitors_7d" => figures["visitors_7d"].to_i, "wake_ups_7d" => figures["wake_ups_7d"].to_i,
+                    "server_errors_7d" => figures["server_errors_7d"].to_i, "last_visit_at" => figures["last_visit_at"],
+                    "views_per_day" => per_day
+                  }
+                })
+    end
+
+    def find_host(host)
+      suffix = ".#{@deps.config.apps_domain}"
+      name = host.downcase.delete_suffix(suffix)
+      entry = host.downcase.end_with?(suffix) && !name.include?(".") && @store.name(name)
+      raise Error.new(404, "not_found") unless entry && %w[reserved live].include?(entry["state"])
+      Http.json(200, { "app_id" => entry["app_id"], "account_id" => entry["account_id"], "host" => host.downcase,
+                       "state" => entry["state"] })
+    end
+
+    # Share off and a new gate generation, which ends every cookie (HA-15).
+    def make_private(app_id)
+      app = app!(app_id)
+      entry = @store.update_name(app["name"], set: { "shared" => false }, add: { "gate_generation" => 1 })
+      @store.update_app(app_id, set: { "shared" => false, "shared_at" => nil })
+      Http.json(200, { "app_id" => app_id, "shared" => false, "gate_generation" => entry["gate_generation"] })
+    end
+
+    def take_down(app_id)
+      app = Ids::APP_ID.match?(app_id) && @store.app(app_id)
+      raise Error.new(404, "not_found") unless app
+      app = Remover.new(@deps).start(app)
+      Http.json(app["state"] == "removed" ? 200 : 202, { "app_id" => app_id, "state" => app["state"] })
+    end
+
+    # Lock and Unlock (HA-23, FR-184, FR-098). A disabled account's apps lose
+    # Share and every gate cookie.
+    def set_state(account_id, fields)
+      state = fields["state"]
+      Check.bad("state") unless %w[active disabled].include?(state)
+      version = fields["version"]
+      Check.bad("version") unless version.is_a?(Integer) && version.positive?
+      account = @store.set_account_state(account_id, state, version)
+      applied = account["state_version"] == version && account["state"] == state
+      @store.names_for_account(account_id).each do |entry|
+        set = { "account_state" => account["state"] }
+        add = {}
+        if applied && state == "disabled"
+          set["shared"] = false
+          add["gate_generation"] = 1
+        end
+        @store.update_name(entry["name"], set: set, add: add)
+        @store.update_app(entry["app_id"], set: { "shared" => false, "shared_at" => nil }) if set.key?("shared")
+      end
+      Http.json(200, { "account_id" => account_id, "state" => account["state"], "version" => account["state_version"] })
+    end
+
+    def teardown(account_id)
+      progress = Teardown.new(@deps).mark(account_id)
+      Http.json(progress["apps_left"].zero? ? 200 : 202, progress)
+    end
+  end
+end
+
+require "date"

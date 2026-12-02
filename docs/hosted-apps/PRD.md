@@ -1,16 +1,19 @@
 # Hosted apps
 
-Status: Proposed on 1 December 2026 in an office hours session with the
-maintainer, for eng review. On 1 December 2026 the owner decided to include
-Hosted apps in this build. The [proposed answers](#proposed-answers) to its
-open questions, the requirement changes they make and
-[ADR 0030](../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
-are a proposal awaiting the owner's acceptance. Answers marked "Decided by
-Claude for the owner, 2026-12-01, open to override" were ruled on by the
-owner's delegated judge after an adversarial review; the owner can still
-change them. Nothing here is accepted into the [main PRD](../PRD.md) yet.
-The `HA-` IDs refer to this proposal. It needs the
-[admin page](../admin/PRD.md) first.
+Status: Accepted 2026-12-01 by Claude as the owner's delegated judge, open
+to override. Proposed on 1 December 2026 in an office hours session with
+the maintainer; the owner put Hosted apps in this build the same day. The
+acceptance covers the [proposed answers](#proposed-answers), the
+requirement changes they make and
+[ADR 0030](../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md).
+Answers marked "Decided by Claude for the owner, 2026-12-01, open to
+override" were ruled on by the owner's delegated judge after an adversarial
+review; the owner can still change them. The bar for a month with 10 apps
+in use (HA-21) waits for the owner to confirm. The requirements that change
+the server, the helper, the Mac app, the account service and the marketing
+page are in the [main PRD](../PRD.md#hosted-apps) as FR-170 to FR-188,
+which name the `HA-` requirement each comes from; the hosting service's own
+stay here as `HA-` IDs. It needs the [admin page](../admin/PRD.md) first.
 
 Hosted apps put an app an agent built on Leverage's AWS, with a database and
 an address, so its owner can use it and share it. The owner is asked first.
@@ -41,9 +44,12 @@ Two decisions were changed after the session, as marked.
 - **Limit and cost.** Every verified account, free or paid, may have a
   number of live apps set on the admin page, 1 by default. Apps sleep when
   nobody uses them.
-- **Where it runs.** A new AWS Organization for Leverage. The account
-  service's AWS account joins it, and every owner's apps run in one shared,
-  new member account, not one per owner. Apps live at `<name>.<apps
+- **Where it runs.** A new AWS Organization for Leverage. Every owner's
+  apps run in one shared, new member account, not one per owner. The
+  Organization is created in the account service's AWS account, which
+  becomes its management account and runs no Hosted apps workload
+  ([ADR 0030's amendment](../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-02-the-shared-account-is-the-management-account-owners-decision),
+  the owner's decision of 2026-12-02). Apps live at `<name>.<apps
   domain>`, on a domain bought for apps alone, not under `ageoflever.com`
   (changed by answer 4; decided by Claude for the owner, 2026-12-01, open
   to override).
@@ -84,7 +90,7 @@ change names its question.
 | HA-2 | A deployable entry's prompt tells the agent to write the stack's manifest: the stack, the port, the health check path and, for the web app, that it needs a database. Leverage generates the Dockerfile for each stack from the manifest. A missing or invalid manifest fails the build with a plain reason. The generated web app stack connects to its database only when a request first needs it, never runs migrations when it starts, runs them when the hosting service sends it a migrate event, and answers the Web Adapter's events path without touching the database. (Question 10 adds the last sentence.) |
 | HA-3 | The deploy builds only from a local folder. The helper resolves the task's work reference; for an Imaginarium task it is the app's per-task work folder. A reference that is not an existing local folder refuses the deploy with a plain reason. The server still never opens it. (Question 11: the helper, not the Mac app, resolves it.) |
 | HA-4 | When a builder submits a task whose entry is deployable, through any client, the server asks the helper, through a new helper request kind, to snapshot the work folder. The helper makes a read-only copy in the support folder and calls a new command, Record work snapshot (caller: the helper), with the copy's SHA-256 content hash, which the server records on the submission. Review is not offered until the snapshot is recorded, and the review's work reference is the snapshot. If the snapshot cannot be taken, the task holds with a new reason, `snapshot_failed`, and a Needs you item gives the reason and offers Try again and Waive; Waive waives Deploy a live app and the review goes on with the work folder. (Question 11.) |
-| HA-5 | When the review passes, the task enters Finishing and Deploy a live app waits in a new action state, `awaiting_build`, instead of being requested at once. The helper builds the image from the snapshot through a new helper request kind, refuses if the snapshot's hash differs from the one recorded at Submit, and calls a new command, Record image digest (caller: the helper, acting as the app), which stores the digest and then runs `action.requested`. |
+| HA-5 | When the review passes, the task enters Finishing and Deploy a live app waits in a new action state, `awaiting_build`, instead of being requested at once. The helper builds the image from the snapshot through a new helper request kind, refuses if the snapshot's hash differs from the one recorded at Submit, and calls a new command, Record image digest (caller: the helper, acting as the app), which stores the digest and then runs `action.requested`. The snapshot and the image leave out `.git/`, `.env` and `.env.*`, `node_modules/` and `.DS_Store`. |
 | HA-6 | If the build cannot start (the Mac app is closed, or Docker is not running), the task holds with a new reason, `build_unavailable`, and a Needs you item says what to start and offers Waive, which waives Deploy a live app. The build retries when the app next runs. (Question 11 adds Waive.) |
 | HA-7 | Deploy a live app always goes to the owner (`owner_approval`). The approval shows and binds the image digest; the hosting service runs only that digest. |
 | HA-8 | The helper, acting as the app, carries the action out, not the builder seat. It announces Start action (the helper becomes an allowed caller for this action) when the hosting service issues a push grant for that one image, valid for minutes, then pushes. The hosting service creates the function, database and route and runs the health check. |
@@ -95,7 +101,7 @@ change names its question.
 | HA-13 | One CloudFront distribution with a wildcard certificate serves `*.<apps domain>`. A router function in the apps account, outside the apps' network, picks the app by host from a name table, checks access, and invokes the app's function or, for a static site, answers with its files from S3 (no function and no database). A static file over 4 MB is answered with a redirect to an S3 address signed for one minute. The router answers every request within 30 seconds; CloudFront's origin response timeout is 45 seconds and an app's function timeout is 60 seconds. (Questions 4 and 8.) |
 | HA-14 | A visitor without a valid gate cookie is sent to `accounts.ageoflever.com`, which, when the signed-in account owns the app or is an admin ([AD-7](../admin/PRD.md#requirements)), sends them back with a one-time code valid for seconds to the reserved path `/.leverage/gate` of the app's host. The router answers that path itself, never the app, exchanges the code with the account service, server to server, and sets a `__Host-` cookie for that one app host. The router removes the gate cookie from every request before the app sees it, and drops any `Set-Cookie` for the gate cookie's name from the app's answers. An admin's open is recorded. With Share on, the router lets anyone in. The apps domain is submitted to the Public Suffix List. (Questions 4 and 12.) |
 | HA-15 | App responses are not cached at the edge, and the router reads the name table, which also carries the owning account's state (HA-23), with at most a 60-second cache, so turning Share off or locking the account takes effect within one minute. (Question 12 adds the account's state.) |
-| HA-16 | The task page shows a Live app card in these states: building, waiting for approval (with the digest, Approve deploy, Waive and the apps it uses), putting it online, live and private (Open, Copy, a QR code, Share off, Remove app, apps used), shared (Copy link, Share on), no app left, failed before start (Return for rework, Waive), and failed after start (Try again, Waive). |
+| HA-16 | The task page shows a Live app card in these states: building, waiting for approval (with the digest, Approve deploy, Stop and the apps it uses), putting it online, live and private (Open, Copy, a QR code, Share off, Remove app, apps used), shared (Copy link, Share on), no app left, failed before start (Return for rework, Waive), and failed after start (Try again, Waive, and Remove app when the receipt failed its check). A Share or Remove app change shows as being made until the helper reports it. |
 | HA-17 | An app that nobody uses costs no compute. If an app has not answered a GET or HEAD request within 5 seconds, a page visit gets a "Waking up" page that retries on its own, and any other GET or HEAD gets 503 with Retry-After, never HTML. A request with any other method waits up to 30 seconds and then gets 503 with Retry-After, so that a slow write is not reported failed while it may still finish. (Question 10 adds the other methods.) |
 | HA-18 | The hosting service enforces the live apps limit from the admin page ([AD-16](../admin/PRD.md#requirements)) by app, not by deploy: an app holds a place from its first push grant until it is taken down or its failed first deploy is waived, and a later deploy from the same task updates that app without another place. The hosting service refuses a push grant for a new app over the limit. A lowered limit leaves running apps alone and refuses new apps until the account is under it. (Question 14.) |
 | HA-19 | The hosting service owns app records and figures. It offers the account service an admin API to list an account's apps, read an app's figures, make an app private, take it down, set an account's state (HA-23) and tear an account down (HA-24), and it reads the live apps limit from the account service. Accounts are identified by the hosted account ID. Both directions authenticate with the calling service's AWS role, with no shared secret: the account service's web task role reads and makes the admin's changes, and its worker role delivers account states and teardowns. (Questions 12, 13 and 15.) |
@@ -107,6 +113,29 @@ change names its question.
 | HA-25 | Only the hosting service can make or change an app's function, and only inside the apps' network: an organization policy refuses making or changing an app function outside the apps' VPC, subnets and security group, refuses a function URL on any function but the hosting service's own, refuses granting another principal the right to invoke an app, and lets the hosting service pass only the app execution role. (Question 1.) |
 | HA-26 | Every app has an address on the apps domain whose name Leverage chooses: the catalog entry's short name and four random lowercase letters and digits. A name is never given to another app, even after its app is taken down. (Question 6; decided by Claude for the owner, 2026-12-01, open to override.) |
 | HA-27 | An abuse address is published on the marketing site, in the terms, and on the "Waking up" and gate pages. An admin who reads a report uses Make private or Take down ([AD-7](../admin/PRD.md#requirements)). (Question 5; decided by Claude for the owner, 2026-12-01, open to override.) |
+
+### Settled during the build
+
+Decided by the orchestrator on 2026-12-01 while the server and the Mac
+side were built.
+
+- **The manifest (HA-2).** The manifest is `leverage-app.json` at the
+  root of the work folder.
+- **Web apps are npm apps (HA-2).** A web app is an npm app: the image
+  runs `npm start`, which listens on the port in `PORT`, and runs
+  `npm run migrate` on the hosting service's migrate event when the app
+  defines that script.
+- **The image digest (HA-5, HA-7).** The digest is the
+  `containerimage.digest` that `docker buildx` reports. It is recorded
+  with Record image digest before the approval, and the helper checks it
+  again at push, so that only the approved image goes online.
+- **The hosted session's Keychain item (FR-188).** The item limits access
+  through its trusted-application list, which names only the Leverage app.
+  The app gives the session to the helper it launches over the helper's
+  standard input; a helper started any other way has none. A public build
+  has the hosting origin compiled in. macOS then asks the owner before
+  another program reads the item, rather than refusing outright. A hard block needs signing entitlements
+  (a keychain access group), which is a known limitation of version 1.
 
 ## Live app card states
 
@@ -155,8 +184,8 @@ Decided in the design review on 1 December 2026, for HA-16.
    seconds in 5 of 5 cold wakes and in the wake after more than 24 hours,
    and every wall and guard holding; otherwise the runtime is reconsidered.
 2. [ADR 0030](../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
-   for the hosting service, then the AWS Organization, its management
-   account, the apps member account and its organization policies as
+   for the hosting service, then the AWS Organization in the shared
+   account, which becomes its management account, the apps member account and its organization policies as
    CloudFormation under `infra/hosted-apps/`, with the Lambda concurrency
    quota raised for the apps' reserved concurrency (question 2), and the
    apps domain bought and its hosted zone made.
@@ -169,7 +198,7 @@ Decided in the design review on 1 December 2026, for HA-16.
 6. The Mac side: the snapshot at Submit, build and push, the Live app card.
 7. The account service: the calls of HA-19, the teardown request of HA-24,
    the hosted session checks the hosting service asks for, and the ADR
-   that supersedes ADR 0028's role scopes (answer 13).
+   that amends ADR 0028's role scopes (answer 13).
 
 ## The spike
 
@@ -177,7 +206,10 @@ The spike answers what reading cannot: wake times, and whether the walls,
 the guards and the database setup work as answered below. The maintainer
 runs it, in a sandbox account in us-east-1 that belongs to a sandbox
 organization, so that its organization policies can be tried; never the
-account service's account. Nothing in it is kept.
+account service's account. With the shared account as the Organization's
+management account, a sandbox organization needs a management account of
+its own; where the spike runs waits for the owner
+([IMPLEMENTATION.md](../IMPLEMENTATION.md)). Nothing in it is kept.
 
 Resources:
 
@@ -489,9 +521,9 @@ full.
 
 ## Changes to the main PRD at acceptance
 
-When the owner accepts this proposal, these change in the
-[main PRD](../PRD.md) and the contract's registry, in the same pull request
-as the code that needs them:
+These changed in the [main PRD](../PRD.md) and the contract when the
+proposal was accepted; the server code that needs them follows in the same
+pull request:
 
 - **FR-029 and the Imaginarium.** A deployable entry names its stack and
   the optional outward action Deploy a live app (HA-1); IM-23 likewise.

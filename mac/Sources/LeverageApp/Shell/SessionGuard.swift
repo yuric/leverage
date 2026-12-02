@@ -307,6 +307,26 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.overturnApproval(actionID: actionID, key: key) }
     }
 
+    func retrySnapshot(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.retrySnapshot(taskID: taskID, key: key) }
+    }
+
+    func retryBuild(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.retryBuild(actionID: actionID, key: key) }
+    }
+
+    func retryDeploy(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.retryDeploy(actionID: actionID, key: key) }
+    }
+
+    func setAppShare(actionID: UUID, shared: Bool, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.setAppShare(actionID: actionID, shared: shared, key: key) }
+    }
+
+    func removeApp(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.removeApp(actionID: actionID, key: key) }
+    }
+
     func changeWorkspaceSettings(_ request: ChangeWorkspaceSettingsRequest, key: IdempotencyKey) async throws
         -> CommandOutcome<WorkspaceSettings> {
         try await guarded { try await base.changeWorkspaceSettings(request, key: key) }

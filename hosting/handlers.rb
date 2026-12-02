@@ -1,0 +1,119 @@
+# The Lambda entry points (infra/hosted-apps/service.yaml names them as
+# handlers.Hosting::Handlers.<name>). Each builds the real adapters from
+# its environment once per execution environment.
+require_relative "lib/hosting"
+require_relative "lib/hosting/aws/dynamo"
+require_relative "lib/hosting/aws/functions"
+require_relative "lib/hosting/aws/registry"
+require_relative "lib/hosting/aws/services"
+require_relative "lib/hosting/aws/sts_identity"
+
+module Hosting
+  module Handlers
+    REGION = "us-east-1".freeze
+
+    module_function
+
+    def router(event:, context:)
+      @router ||= Router.new(deps(timeouts: true), secret: AwsAdapters::RouterSecret.read(
+        client: ::Aws::SecretsManager::Client.new(region: REGION), secret_arn: ENV.fetch("ROUTER_SECRET_ARN")
+      ))
+      @router.call(Http.from_function_url(event)).to_function_url
+    end
+
+    def control(event:, context:)
+      (@control ||= ControlApi.new(deps)).call(Http.from_function_url(event)).to_function_url
+    end
+
+    def admin(event:, context:)
+      (@admin ||= AdminApi.new(deps)).call(Http.from_function_url(event)).to_function_url
+    end
+
+    def deploy_worker(event:, context:)
+      Deployer.new(deps).run(event.fetch("deploy_id"))
+      nil
+    end
+
+    def teardown_worker(event:, context:)
+      if event["remove_app"]
+        Remover.new(deps).run(event["remove_app"])
+      elsif event["remove_deploy"]
+        Remover.new(deps).run_deploy_removal(event["remove_deploy"])
+      else
+        Teardown.new(deps).run(event.fetch("teardown_account"))
+      end
+      nil
+    end
+
+    def warm(event:, context:)
+      { "warmed" => Jobs.new(deps).warm }
+    end
+
+    def figures(event:, context:)
+      Jobs.new(deps).figures
+      nil
+    end
+
+    def database_guard(event:, context:)
+      { "ended" => Jobs.new(deps).database_guard }
+    end
+
+    def rotate_salt(event:, context:)
+      Jobs.new(deps).rotate_salt
+      nil
+    end
+
+    # Clients are made only for what the function's environment names.
+    def deps(timeouts: false)
+      @deps ||= begin
+        config = Config.from_env
+        lambda_client = ::Aws::Lambda::Client.new(region: REGION)
+        for_timeout = if timeouts
+                        clients = Hash.new do |hash, seconds|
+                          hash[seconds] = ::Aws::Lambda::Client.new(region: REGION, http_read_timeout: seconds, retry_limit: 0)
+                        end
+                        ->(seconds) { clients[seconds] }
+                      end
+        Deps.new(
+          config: config,
+          store: Store.new(AwsAdapters::Dynamo.new(client: ::Aws::DynamoDB::Client.new(region: REGION), tables: {
+                                                     names: ENV["NAMES_TABLE"], records: ENV["RECORDS_TABLE"], figures: ENV["FIGURES_TABLE"]
+                                                   })),
+          accounts: ENV["ACCOUNTS_URL"] && AccountsClient.new(
+            base_url: ENV["ACCOUNTS_URL"],
+            identity: AwsAdapters::StsIdentity.new(credentials_provider: ::Aws::CredentialProviderChain.new.resolve)
+          ),
+          registry: (registry unless timeouts), # the router alone needs no registry
+          functions: AwsAdapters::Functions.new(client: lambda_client, client_for_timeout: for_timeout),
+          database: ENV["CLUSTER_ARN"] && AwsAdapters::DataApi.new(
+            client: ::Aws::RDSDataService::Client.new(region: REGION), cluster_arn: ENV["CLUSTER_ARN"], secret_arn: ENV["CLUSTER_SECRET_ARN"]
+          ),
+          signer: AwsAdapters::Signer.new(client: ::Aws::KMS::Client.new(region: REGION)),
+          sites: ENV["SITES_BUCKET"] && AwsAdapters::Sites.new(client: ::Aws::S3::Client.new(region: REGION), bucket: ENV["SITES_BUCKET"]),
+          logs: ENV["ROUTER_LOG_GROUP"] && AwsAdapters::Logs.new(client: ::Aws::CloudWatchLogs::Client.new(region: REGION),
+                                                                 log_group: ENV["ROUTER_LOG_GROUP"]),
+          metrics: ENV["CLUSTER_ID"] && AwsAdapters::Metrics.new(client: ::Aws::CloudWatch::Client.new(region: REGION),
+                                                                 cluster_id: ENV["CLUSTER_ID"]),
+          # One JSON line per call on standard output, which Lambda sends to
+          # the function's log group (the router's is the figures' source).
+          log: ->(line) { $stdout.puts(JSON.generate(line)) },
+          clock: -> { Time.now.utc }, random: SecureRandom, sleeper: ->(seconds) { sleep(seconds) }
+        )
+      end
+    end
+
+    def registry
+      sts = ::Aws::STS::Client.new(region: REGION)
+      AwsAdapters::Registry.new(
+        client: ::Aws::ECR::Client.new(region: REGION), sts: sts,
+        account_id: ENV["APPS_ACCOUNT_ID"] || sts.get_caller_identity.account, region: REGION,
+        push_role_arn: ENV["PUSH_ROLE_ARN"],
+        ecr_for_credentials: lambda { |session|
+          ::Aws::ECR::Client.new(region: REGION, credentials: ::Aws::Credentials.new(
+            session.access_key_id, session.secret_access_key, session.session_token
+          ))
+        }
+      )
+    end
+  end
+end

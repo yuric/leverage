@@ -41,7 +41,35 @@ Parameters:
     Type: String
     Default: ''
     AllowedPattern: '(price_[A-Za-z0-9]+)?'
+  HostingAdminUrl:
+    Type: String
+    Default: ''
+    AllowedPattern: '(https://[a-z0-9]+\.lambda-url\.us-east-1\.on\.aws/?)?'
+    Description: The hosting admin API's function URL (infra/hosted-apps service stack output). Empty leaves hosted apps off.
+  HostingAccountId:
+    Type: String
+    Default: ''
+    AllowedPattern: '([0-9]{12})?'
+    Description: The apps account whose hosting roles call the account service (ADR 0030, Between services).
+  HostingAppsDomain:
+    Type: String
+    Default: ''
+    AllowedPattern: '([a-z0-9-]+(\.[a-z0-9-]+)+)?'
+  HostingAbuseAddress:
+    Type: String
+    Default: ''
+    AllowedPattern: '([^@\s]+@[^@\s]+)?'
+    Description: The abuse address shown on the account service's gate page (HA-27).
 Rules:
+  HostedAppsNeedsAll:
+    RuleCondition: !Not [!Equals [!Ref HostingAdminUrl, '']]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref HostingAccountId, '']]
+        AssertDescription: Set HostingAccountId to the apps account.
+      - Assert: !Not [!Equals [!Ref HostingAppsDomain, '']]
+        AssertDescription: Set HostingAppsDomain to the apps domain.
+      - Assert: !Not [!Equals [!Ref HostingAbuseAddress, '']]
+        AssertDescription: Set HostingAbuseAddress to the published abuse address.
   BillingNeedsPrices:
     RuleCondition: !Equals [!Ref EnableBilling, 'true']
     Assertions:
@@ -161,6 +189,10 @@ Resources:
             - {Name: STRIPE_PRICE_STARTER, Value: !Ref StripePriceStarter}
             - {Name: STRIPE_PRICE_PLUS, Value: !Ref StripePricePlus}
             - {Name: STRIPE_PRICE_PRO, Value: !Ref StripePricePro}
+            - {Name: HOSTING_ADMIN_URL, Value: !Ref HostingAdminUrl}
+            - {Name: HOSTING_AWS_ACCOUNT_ID, Value: !Ref HostingAccountId}
+            - {Name: HOSTING_APPS_DOMAIN, Value: !Ref HostingAppsDomain}
+            - {Name: HOSTING_ABUSE_ADDRESS, Value: !Ref HostingAbuseAddress}
           Secrets:
             - {Name: PGPASSWORD, ValueFrom: !ImportValue LeverageAccountsDBAppSecret}
             - {Name: SECRET_KEY_BASE, ValueFrom: !ImportValue LeverageAccountsRailsSecret}
@@ -204,6 +236,7 @@ Resources:
             - {Name: DATABASE_URL, Value: 'postgresql:///leverage_accounts'}
             - {Name: ACCOUNTS_MAIL_TRANSPORT, Value: ses_v2}
             - {Name: ACCOUNTS_MAIL_FROM, Value: accounts@ageoflever.com}
+            - {Name: HOSTING_ADMIN_URL, Value: !Ref HostingAdminUrl}
           Secrets:
             - {Name: PGPASSWORD, ValueFrom: !ImportValue LeverageAccountsDBAppSecret}
             - {Name: SECRET_KEY_BASE, ValueFrom: !ImportValue LeverageAccountsRailsSecret}

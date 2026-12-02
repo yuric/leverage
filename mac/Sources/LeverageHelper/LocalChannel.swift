@@ -10,7 +10,15 @@ import Glibc
 /// One JSON object per LF-terminated line on the helper's standard input.
 struct LocalChannel: Sendable {
     let cleanup: CredentialCleanup
+    /// Where the hosted session the app sends is kept (FR-188).
+    let hostedSession: PipedHostedSession
     let log: Log
+
+    init(cleanup: CredentialCleanup, hostedSession: PipedHostedSession = PipedHostedSession(), log: Log) {
+        self.cleanup = cleanup
+        self.hostedSession = hostedSession
+        self.log = log
+    }
 
     private static let lineLimit = 64 * 1024
 
@@ -75,6 +83,9 @@ struct LocalChannel: Sendable {
             await cleanup.acceptToken(ProviderToken(provider: provider, value: token), credentialID: id)
         case .forget(let id):
             await cleanup.forget(id)
+        case .hostedSession(let token):
+            hostedSession.set(token)
+            log.info("received the hosted session")
         }
     }
 }

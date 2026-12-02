@@ -4,13 +4,18 @@ import Foundation
 public enum LocalHelperMessage: Sendable, HidesToken {
     case token(credentialID: UUID, provider: Provider, token: String)
     case forget(credentialID: UUID)
+    /// The Mac's hosted session, which the app reads from its Keychain item
+    /// and gives the helper it launched, at that helper's start (FR-188). A
+    /// helper someone else started never has it.
+    case hostedSession(token: String)
 
     public enum CodingError: Error, Equatable, Sendable {
         case invalidLine
     }
 
     public var fieldsWithoutToken: [(String, String)] {
-        [("kind", kind.rawValue), ("credentialID", credentialID.uuidString)]
+        guard let credentialID else { return [("kind", kind.rawValue)] }
+        return [("kind", kind.rawValue), ("credentialID", credentialID.uuidString)]
     }
 
     /// A UTF-8 JSON object without its terminating LF. Only the local channel
@@ -23,6 +28,9 @@ public enum LocalHelperMessage: Sendable, HidesToken {
             message = WireMessage(version: kind.version, kind: kind, credentialID: id, provider: provider, token: token)
         case .forget(let id):
             message = WireMessage(version: kind.version, kind: kind, credentialID: id, provider: nil, token: nil)
+        case .hostedSession(let token):
+            guard !token.isEmpty else { throw CodingError.invalidLine }
+            message = WireMessage(version: kind.version, kind: kind, credentialID: nil, provider: nil, token: token)
         }
         guard let data = try? JSONEncoder().encode(message) else { throw CodingError.invalidLine }
         return data
@@ -38,12 +46,18 @@ public enum LocalHelperMessage: Sendable, HidesToken {
         }
         switch message.kind {
         case .token:
-            guard let provider = message.provider, provider.kind == .apiToken, let token = message.token else {
+            guard let id = message.credentialID, let provider = message.provider, provider.kind == .apiToken,
+                  let token = message.token else {
                 throw CodingError.invalidLine
             }
-            return .token(credentialID: message.credentialID, provider: provider, token: token)
+            return .token(credentialID: id, provider: provider, token: token)
         case .forget:
-            return .forget(credentialID: message.credentialID)
+            guard let id = message.credentialID else { throw CodingError.invalidLine }
+            return .forget(credentialID: id)
+        case .hostedSession:
+            guard message.credentialID == nil, message.provider == nil, let token = message.token, !token.isEmpty
+            else { throw CodingError.invalidLine }
+            return .hostedSession(token: token)
         }
     }
 
@@ -51,18 +65,21 @@ public enum LocalHelperMessage: Sendable, HidesToken {
         switch self {
         case .token: return .token
         case .forget: return .forget
+        case .hostedSession: return .hostedSession
         }
     }
 
-    private var credentialID: UUID {
+    private var credentialID: UUID? {
         switch self {
         case .token(let id, _, _), .forget(let id): return id
+        case .hostedSession: return nil
         }
     }
 
     private enum Kind: String, Codable {
         case token
         case forget
+        case hostedSession = "hosted_session"
 
         // An older helper must refuse a token line whose provider it would ignore.
         var version: Int { self == .token ? 2 : 1 }
@@ -71,7 +88,7 @@ public enum LocalHelperMessage: Sendable, HidesToken {
     private struct WireMessage: Codable {
         let version: Int
         let kind: Kind
-        let credentialID: UUID
+        let credentialID: UUID?
         let provider: Provider?
         let token: String?
 

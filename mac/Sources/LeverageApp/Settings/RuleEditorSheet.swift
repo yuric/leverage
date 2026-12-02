@@ -157,7 +157,7 @@ struct RuleEditorFields: View {
         case .namedProjects:
             projectChoices
         case .actionKinds:
-            ForEach(ActionKind.allCases, id: \.self) { kind in
+            ForEach(RuleEditorModel.offeredActionKinds, id: \.self) { kind in
                 Toggle(isOn: selection(kind, in: $model.actionKinds)) {
                     Text(verbatim: TaskPageCopy.actionKind(kind).text)
                 }

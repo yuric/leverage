@@ -92,6 +92,13 @@ enum TaskLog {
             return TaskPageCopy.aCheck.text
         }
 
+        /// Whether the action an event is about is a Deploy a live app: only
+        /// one has a build asked for (FR-174).
+        func isDeploy(_ event: EventRecord) -> Bool {
+            guard let id = event.subjectID else { return false }
+            return events.values.contains { $0.type == .actionBuildRequested && $0.subjectID == id }
+        }
+
         /// What the job of this event was queued for.
         func jobKind(_ event: EventRecord) -> JobKind? {
             if event.type == .jobQueued { return event.payload["kind"]?.stringValue.flatMap(JobKind.init(rawValue:)) }
@@ -293,6 +300,9 @@ enum TaskLog {
         case .checkError: return TaskPageCopy.logHoldCheckError.text
         case .rerunLimit: return TaskPageCopy.logHoldRerunLimit.text
         case .claimGateFailed: return TaskPageCopy.logHoldClaimGateFailed.text
+        case .snapshotFailed: return TaskPageCopy.logHoldSnapshotFailed.text
+        case .buildUnavailable: return TaskPageCopy.logHoldBuildUnavailable.text
+        case .deployFailed: return TaskPageCopy.logHoldDeployFailed.text
         default: return TaskPageCopy.logPaused.text
         }
     }
@@ -309,7 +319,8 @@ enum TaskLog {
     }
 
     private static func inboxOpenedSentence(_ event: EventRecord) -> String {
-        switch event.payload["kind"]?.stringValue.flatMap(NeedsYouItem.init(rawValue:)) {
+        let item = event.payload["kind"]?.stringValue.flatMap(NeedsYouItem.init(rawValue:))
+        switch item {
         case .accountSignedOut: return TaskPageCopy.logInboxSignedOut.text
         case .limitWithNoResetTime: return TaskPageCopy.logInboxLimit.text
         case .pastRoundLimit: return TaskPageCopy.logInboxPastLimit.text
@@ -322,6 +333,8 @@ enum TaskLog {
         case .agentTasksAtLimit: return NeedsYouCopy.agentTasksAtLimitHeading.text + "."
         case .agentRestartFailed: return NeedsYouWords.settledHeading(kind: .agentRestartFailed) + "."
         case .reclaimedTaskWaiting: return NeedsYouCopy.reclaimedTaskWaitingHeading.text + "."
+        case .snapshotFailed, .buildUnavailable, .deployFailed, .appChangeFailed:
+            return NeedsYouWords.settledHeading(kind: item) + ". " + TaskPageCopy.logInboxOther.text
         default: return TaskPageCopy.logInboxOther.text
         }
     }
@@ -338,6 +351,7 @@ enum TaskLog {
         case .runAgain: return TaskPageCopy.logChoseRunAgain.text
         case .turnRuleOff: return TaskPageCopy.logChoseTurnRuleOff.text
         case .start: return TaskPageCopy.logChoseStart.text
+        case .tryAgain: return TaskPageCopy.logChoseTryAgainDeploy.text
         default: return TaskPageCopy.logInboxSettled.text
         }
     }
@@ -432,9 +446,22 @@ enum TaskLog {
         case .actionLeaseGranted:
             let builder = context.agent(named: context.uuid(event, "lease_seat_id"))
             return TaskPageCopy.logActionLeaseGranted.filled(["agent": builder])
-        case .actionStopped: return TaskPageCopy.logActionStopped.text
-        case .actionStarted: return TaskPageCopy.logActionStarted.filled(agent)
-        case .actionReportedDone: return TaskPageCopy.logActionReportedDone.filled(agent)
+        // Leverage, as the app, carries out Deploy a live app (FR-177).
+        case .actionStopped:
+            return (event.actorKind == .app && context.isDeploy(event) ? TaskPageCopy.logDeployStopped : .logActionStopped).text
+        case .actionStarted:
+            if event.actorKind == .app { return TaskPageCopy.logDeployStarted.text }
+            return TaskPageCopy.logActionStarted.filled(agent)
+        case .actionReportedDone:
+            if event.actorKind == .app { return TaskPageCopy.logDeployDone.text }
+            return TaskPageCopy.logActionReportedDone.filled(agent)
+        case .actionBuildRequested: return TaskPageCopy.logBuildRequested.text
+        case .actionImageRecorded: return TaskPageCopy.logImageRecorded.text
+        // Set app share and Remove app (FR-187): the owner's choice; the helper carries it out.
+        case .appShareSet:
+            return (event.payload["shared"]?.boolValue == true ? TaskPageCopy.logShareOn : .logShareOff).text
+        case .appRemoved: return TaskPageCopy.logAppRemoved.text
+        case .taskSnapshotRecorded: return TaskPageCopy.logSnapshotRecorded.text
         case .actionMarkedDone: return TaskPageCopy.logActionMarkedDone.text
         case .actionWaived: return TaskPageCopy.logActionWaived.text
         case .actionWithdrawn: return TaskPageCopy.logActionWithdrawn.text

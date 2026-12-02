@@ -110,6 +110,7 @@ class StateTableFinishingTest < ActiveSupport::TestCase
     if kase.command == "approve_action" && kase.row && kase.refusal.nil?
       approval_hold(task, action)
     end
+    prepare_deploy(kase, task, action) if kase.guard.include?("deploy_action")
     if task.holder_seat_id && WORK.include?(kase.command)
       lease = Leverage::Briefing.lease_event(task, seat: @builder)
       BriefingAcknowledgement.create!(workspace_id: task.workspace_id, task_id: task.id, seat_id: @builder.id,
@@ -143,7 +144,39 @@ class StateTableFinishingTest < ActiveSupport::TestCase
     task
   end
 
+  # Deploy a live app (FR-174 to FR-180): the helper's request each start
+  # or stop names, and the retry that lets a started deploy start again.
+  def prepare_deploy(kase, task, action)
+    return unless %w[start_action stop_action].include?(kase.command)
+
+    kind = action.state == "approved" || action.state == "started" ? "deploy_app" : "build_image"
+    @deploy_request = HelperRequest.create!(workspace_id: task.workspace_id, kind: kind, state: "queued",
+      requested_at: Time.current, params: { "task_id" => task.id, "action_id" => action.id, "image_digest" => action.image_digest })
+    @deploy_request_id = kase.guard.include?("hosted_request_not_named") ? SecureRandom.uuid : @deploy_request.id
+    return unless kase.guard.include?("deploy_retried")
+
+    hold = Leverage::HostedApps.hold(@scenario.context, task, "deploy_failed", action, cause: "push_failed")
+    Leverage::Holds.close(@scenario.context, hold: hold, task: task, choice: "try_again", actor_kind: "owner", actor_id: @owner.id)
+  end
+
+  # The deploy's state each deploy_start guard names.
+  DEPLOY_STATES = { "deploy_not_approved" => "awaiting_build", "deploy_not_started" => "approved",
+                    "deploy_retried" => "started", "deploy_in_progress" => "started" }.freeze
+
   def finishing_for_row(kase)
+    if kase.guard.include?("deploy_action")
+      state = DEPLOY_STATES.fetch((kase.guard & DEPLOY_STATES.keys).first, kase.command == "approve_action" ? "requested" : "started")
+      state = "requested" if kase.command == "request_action"
+      actions = [ { state: state, kind: "deploy" } ]
+      actions << { state: "requested" } if kase.guard.include?("approvals_pending")
+      actions << { state: "approved" } if kase.guard.include?("builder_free") || kase.guard.include?("builder_busy")
+      # A builder that holds the task for its other action reports on the deploy.
+      reporting = kase.command == "report_action_done"
+      actions << { state: "approved" } if reporting
+      task = @scenario.finishing_task(builder: @builder, holder: (reporting ? nil : false), actions: actions)
+      @scenario.task(state: "working", builder: @builder) if kase.guard.include?("builder_busy")
+      return task
+    end
     case kase.command
     when "approve_action"
       states = kase.guard.include?("approvals_pending") ? %w[requested requested] : %w[requested]
@@ -171,10 +204,24 @@ class StateTableFinishingTest < ActiveSupport::TestCase
     params, caller = case command
     when "request_action" then [ { id: action.id }, nil ]
     when "grant_action_lease" then [ { id: task.id }, nil ]
+    when "start_action", "stop_action"
+      if action.kind == "deploy" && @deploy_request
+        [ { id: action.id, helper_request_id: @deploy_request_id, grant_id: "made-up-grant-2", cause: "build_failed" },
+          @scenario.helper ]
+      elsif command == "start_action"
+        [ { id: task.id, aid: action.id }, (Seat.find_by(id: task.builder_seat_id) || @builder) ]
+      else
+        [ { id: action.id }, @owner ]
+      end
     when *WORK then [ { id: task.id, aid: action.id }, (Seat.find_by(id: task.builder_seat_id) || @builder) ]
     else [ { id: action.id }, @owner ]
     end
-    kind = caller.is_a?(User) ? "owner" : ("seat" if caller)
+    kind = case caller
+    when User then "owner"
+    when ::Helper then "helper"
+    when nil then nil
+    else "seat"
+    end
     T::Request.new(command: command, workspace_id: task.workspace_id, caller_kind: kind, caller_id: caller&.id,
       key: ("key-#{SecureRandom.hex(6)}" if caller), request_hash: Digest::SHA256.hexdigest(params.to_json), params: params)
   end

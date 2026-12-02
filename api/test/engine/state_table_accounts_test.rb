@@ -26,7 +26,9 @@ class StateTableAccountsTest < ActiveSupport::TestCase
                               "seat.run_restart_exhausted" => "agent_restarts_exhausted" },
     "report_request_result" => { "credential.added" => "add_checks_passed", "credential.verified" => "verify_passed",
                                  "credential.signed_out" => "found_signed_out",
-                                 "seat.run_restart_exhausted" => "agent_restarts_exhausted" }
+                                 "seat.run_restart_exhausted" => "agent_restarts_exhausted",
+                                 # Proven by HostedAppsTest (FR-187).
+                                 "app.share_set" => "app_change_done", "app.removed" => "app_change_done" }
   }.freeze
 
   setup { use_scenario }

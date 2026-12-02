@@ -344,7 +344,11 @@ module ExpectedSchema
         "notes" => text(null: true),
         "handoff_note" => text(null: true),
         "credential_id" => uuid(null: true)
-      ).merge(STAMPS),
+      ).merge(STAMPS).merge(
+        # FR-173: the work snapshot of a round of a task with Deploy a live app.
+        "snapshot_hash" => text(null: true),
+        "snapshot_path" => text(null: true)
+      ),
       indexes: [
         idx("workspace_id"),
         idx("task_id", "round", unique: true),
@@ -396,7 +400,13 @@ module ExpectedSchema
         "approved_by_kind" => text(null: true),
         "approved_by_id" => uuid(null: true),
         "approval_job_id" => uuid(null: true)
-      ).merge(STAMPS),
+      ).merge(STAMPS).merge(
+        # FR-176 to FR-178: a deploy's approved digest, its last push grant
+        # and, from its receipt, the app's address.
+        "image_digest" => text(null: true),
+        "grant_id" => text(null: true),
+        "app_address" => text(null: true)
+      ),
       indexes: [ idx("workspace_id"), idx("task_id", "position", unique: true), idx("approval_job_id") ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("approval_job_id", "jobs") ]
     },
@@ -566,7 +576,10 @@ module ExpectedSchema
         idx("project_id"),
         idx("rule_id"),
         idx("rule_check_id"),
-        idx("action_id")
+        idx("action_id"),
+        # The re-review of Hosted apps, N6: one open hosted apps hold of a reason per task.
+        idx("task_id", "reason", unique: true,
+          where: "((closed_at IS NULL) AND (reason = ANY (ARRAY['snapshot_failed'::text, 'build_unavailable'::text, 'deploy_failed'::text])))")
       ],
       foreign_keys: [
         fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("project_id", "projects"),

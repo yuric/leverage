@@ -33,6 +33,9 @@ IMAGE_SERVICES = ("api", "sweep", "backup")
 ENVIRONMENT = {
     "API_DATABASE_URL", "DATABASE_URL", "DB_POOL", "LEVERAGE_API_DB_PASSWORD",
     "RAILS_MAX_THREADS", "SECRET_KEY_BASE",
+    # Hosted apps (FR-178): the receipt public keys, empty until the hosting
+    # service is deployed; with none set the API refuses every receipt.
+    "LEVERAGE_HOSTING_KEYS",
 }
 PERMIT_TARGET = "/run/leverage-release"
 

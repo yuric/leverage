@@ -24,7 +24,12 @@ module Leverage
           else
             [ "held_action_unconfirmed", "builder_seat_enabled", "approvals_complete", builder_availability(ctx.at) ]
           end
-          [ state_refusal(@task.state, guards) ].compact
+          # FR-179: Deploy a live app is never offered to a builder, so a
+          # task whose open approved actions are all deploys is refused.
+          offered = Actions.for_task(@task).where(state: Actions::OPEN)
+          return [ state_refusal(@task.state, [ "deploy_action" ]) ].compact if offered.exists? && offered.where.not(kind: HostedApps::DEPLOY).none?
+
+          [ state_refusal(@task.state, [ "not_deploy_action", *guards ]) ].compact
         end
 
         def perform(ctx)

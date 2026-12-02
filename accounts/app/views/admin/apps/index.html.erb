@@ -1,0 +1,8 @@
+<% content_for :title, "Apps · Leverage Admin" %>
+<h1>Apps</h1>
+<%= form_with url: admin_apps_path, method: :get, class: "admin-panel settings-form" do |form| %>
+  <%= form.label :host, "Find an app by its address" %>
+  <%= form.search_field :host, value: @query, placeholder: "https://name.#{Hosting.apps_domain}", autocomplete: "off", required: true %>
+  <p class="field-help">Paste the address from an abuse report. An account’s apps are listed on its profile.</p>
+  <div class="form-actions"><%= form.submit "Find", class: "button-primary" %></div>
+<% end %>

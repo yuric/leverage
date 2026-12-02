@@ -28,6 +28,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
     case time, total, classWorking, classWaiting, classRuleCheck, ideasApart
     case stepIdea, stepDraft, stepWaitContract, stepCheck, stepWaitReady, stepBriefing, stepBuild, stepFinish
     case stepWaitReview, stepReview, stepWaitBuilder, stepRework, stepWaitOwner, stepWaitSeat, stepWaitLimit
+    case stepDeploy
 
     // Waiting (FR-159).
     case waiting, waitingOnYou, waitingForAccount, waitingToStart, waitingToStartLimit, waitingToStartOther
@@ -36,12 +37,13 @@ enum AnalyticsCopy: OwnerFacingCopy {
     case reasonOwnerQuestion, reasonOwnerApproval, reasonAccess, reasonBudget, reasonProjectPaused
     case reasonContractIncomplete, reasonCheckError, reasonRoundsExceeded, reasonActionStopped
     case reasonActionUnconfirmed, reasonClaimGateFailed, reasonRerunLimit, reasonOwnerHold, reasonSeatPaused
-    case reasonCredentialLimit, reasonCredentialSignedOut
+    case reasonCredentialLimit, reasonCredentialSignedOut, reasonSnapshotFailed, reasonBuildUnavailable
+    case reasonDeployFailed
     case itemQuestion, itemApproval, itemStoppedAction, itemUnconfirmedAction, itemPastLimit, itemRefused
     case itemCheckTooOften, itemCheckCouldNotRun, itemAccess, itemTaskBudget, itemProjectBudget
     case itemSignedOut, itemTokenStopped, itemLimitNoReset, itemNoReviewer, itemOrchestratorOffline
     case itemAgentTaskIncomplete, itemAgentTasksAtLimit, itemAgentRestartFailed, itemReclaimedTask
-    case itemSubscription
+    case itemSubscription, itemSnapshotFailed, itemBuildUnavailable, itemDeployFailed, itemAppChangeFailed
 
     // Criteria (FR-160).
     case criteria, onCriterion, unattributed, byAgent, agentBuild, reviewCriterion, reworkHeading, reworkTry
@@ -177,6 +179,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .stepWaitOwner: "Waiting on you"
         case .stepWaitSeat: "Agent paused"
         case .stepWaitLimit: "Waiting for an account"
+        case .stepDeploy: "Putting the app online"
 
         case .waiting: "Waiting"
         case .waitingOnYou: "Waiting on you"
@@ -211,6 +214,9 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .reasonSeatPaused: "Agent paused"
         case .reasonCredentialLimit: "An account at its limit"
         case .reasonCredentialSignedOut: "An account signed out"
+        case .reasonSnapshotFailed: "A work snapshot that failed"
+        case .reasonBuildUnavailable: "A build that was not possible"
+        case .reasonDeployFailed: "A deploy that failed"
         case .itemQuestion: "Questions passed on to you"
         case .itemApproval: "Approvals"
         case .itemStoppedAction: "Stopped actions"
@@ -232,6 +238,10 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .itemAgentRestartFailed: "Agents that stopped repeatedly"
         case .itemReclaimedTask: "Taken-back tasks not picked up"
         case .itemSubscription: "Subscription payments"
+        case .itemSnapshotFailed: "Work snapshots that failed"
+        case .itemBuildUnavailable: "Builds not possible"
+        case .itemDeployFailed: "Deploys that failed"
+        case .itemAppChangeFailed: "Live app changes that failed"
 
         case .criteria: "Criteria"
         case .onCriterion: "Building on a criterion"
@@ -411,6 +421,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .waitOwner: .stepWaitOwner
         case .waitSeat: .stepWaitSeat
         case .waitLimit: .stepWaitLimit
+        case .deploy: .stepDeploy
         }
     }
 
@@ -433,6 +444,9 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .seatPaused: .reasonSeatPaused
         case .credentialLimit: .reasonCredentialLimit
         case .credentialSignedOut: .reasonCredentialSignedOut
+        case .snapshotFailed: .reasonSnapshotFailed
+        case .buildUnavailable: .reasonBuildUnavailable
+        case .deployFailed: .reasonDeployFailed
         }
     }
 
@@ -459,6 +473,10 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .agentRestartFailed: .itemAgentRestartFailed
         case .reclaimedTaskWaiting: .itemReclaimedTask
         case .subscriptionPaymentFailed: .itemSubscription
+        case .snapshotFailed: .itemSnapshotFailed
+        case .buildUnavailable: .itemBuildUnavailable
+        case .deployFailed: .itemDeployFailed
+        case .appChangeFailed: .itemAppChangeFailed
         }
     }
 

@@ -74,7 +74,7 @@ class NeedsYouTest < Minitest::Test
           assert_includes %w[agent_restart_failed reclaimed_task_waiting], entry["item"]
           assert_nil choice["operation_id"]
         elsif choice["choice"] == "open_task"
-          assert_equal "reclaimed_task_waiting", entry["item"]
+          assert_includes %w[reclaimed_task_waiting app_change_failed], entry["item"]
           assert_nil choice["operation_id"]
         elsif %w[update_payment_method open_subscription].include?(choice["choice"])
           assert_equal "subscription_payment_failed", entry["item"]

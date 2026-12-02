@@ -161,6 +161,10 @@ public protocol AppRuntime: Sendable {
     var subscriptionStore: any SubscriptionStoring { get }
     /// What answers "what is this owner's subscription?" (FR-021).
     var subscriptionService: any SubscriptionServiceClient { get }
+    /// The hosting service's control API with the Mac's hosted session, which
+    /// the Live app card reads a task's app through (FR-181); nil where there
+    /// is no hosted session or no control host.
+    var hosting: (any HostingAPI)? { get }
 }
 
 extension AppRuntime {
@@ -177,6 +181,8 @@ extension AppRuntime {
     public var subscriptionStore: any SubscriptionStoring { InMemorySubscriptionStore.shared }
     /// A runtime that names no subscription service has no subscription.
     public var subscriptionService: any SubscriptionServiceClient { NoSubscriptionService() }
+    /// A runtime that names no hosting service reads no live app.
+    public var hosting: (any HostingAPI)? { nil }
 }
 
 /// The notifier that posts nothing. Permission is never given, so the app's

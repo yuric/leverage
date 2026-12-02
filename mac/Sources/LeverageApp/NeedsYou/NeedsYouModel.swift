@@ -465,6 +465,7 @@ final class NeedsYouModel {
             await run(on: rowID, command: .markActionDone, subject: id) { try await self.api.markActionDone(actionID: id, key: $0) }
         case .waive(let id):
             await run(on: rowID, command: .waiveAction, subject: id) { try await self.api.waiveAction(actionID: id, key: $0) }
+        case .tryAgain: await tryAgain(row)
         case .offerAgain:
             guard let id = row.taskID else { return }
             await run(on: rowID, command: .offerTaskAgain, subject: id) { try await self.api.offerTaskAgain(taskID: id, key: $0) }
@@ -494,6 +495,24 @@ final class NeedsYouModel {
         confirmingCancel = nil
         await command(on: id, name: "cancel") { key in
             _ = try await self.api.cancelTask(taskID: task, key: key).completedResult()
+        }
+    }
+
+    /// Try again on a Hosted apps item: the retry of its own kind (FR-173,
+    /// FR-175, FR-180). A snapshot is retried on the task, a build or a
+    /// deploy on the Deploy a live app.
+    private func tryAgain(_ row: NeedsYouRow) async {
+        switch row.kind {
+        case .snapshotFailed:
+            guard let task = row.taskID else { return }
+            await run(on: row.id, command: .retrySnapshot, subject: task) { try await self.api.retrySnapshot(taskID: task, key: $0) }
+        case .buildUnavailable:
+            guard let id = items[row.id]?.actionID else { return }
+            await run(on: row.id, command: .retryBuild, subject: id) { try await self.api.retryBuild(actionID: id, key: $0) }
+        case .deployFailed:
+            guard let id = items[row.id]?.actionID else { return }
+            await run(on: row.id, command: .retryDeploy, subject: id) { try await self.api.retryDeploy(actionID: id, key: $0) }
+        default: return
         }
     }
 

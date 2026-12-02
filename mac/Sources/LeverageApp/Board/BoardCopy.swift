@@ -22,12 +22,14 @@ enum BoardCopy: OwnerFacingCopy {
     case chipHasQuestion, chipNeedsApproval, chipNeedsAccess, chipOverBudget, chipProjectPaused, chipCheckFailed
     case chipSentBack, chipActionStopped, chipNeedsLook, chipEveryAgentTurnedAway, chipCheckedTooManyTimes, chipPausedByYou, chipAgentPaused
     case chipNoLoginLeft, chipLoginSignedOut
+    case chipSnapshotFailed, chipBuildNotPossible, chipDeployFailed
 
     // A card's note.
     case noteNoReviewer, noteWaitingForAccount, noteWaitingForAccountNoTime, noteAccountSignedOut, anAccount
     case noteCheckCouldNotRun, noteEveryAgentTurnedAway, noteCheckedTooManyTimes
     case noteQuestion, noteApproval, noteAccess, noteBudget, noteProjectPaused, noteActionStopped, noteActionUnconfirmed
     case noteOtherProvidersTooWeak
+    case noteSnapshotFailed, noteBuildNotPossible, noteDeployFailed
 
     var text: String {
         switch self {
@@ -84,6 +86,9 @@ enum BoardCopy: OwnerFacingCopy {
         case .chipAgentPaused: "Agent paused"
         case .chipNoLoginLeft: "No login left"
         case .chipLoginSignedOut: "Login signed out"
+        case .chipSnapshotFailed: "Work snapshot failed"
+        case .chipBuildNotPossible: "Build not possible"
+        case .chipDeployFailed: "Deploy failed"
 
         case .noteNoReviewer: "No connected agent can review this task. Connect one in Agents."
         case .noteWaitingForAccount: "Waiting for {account}, which resets at {time}."
@@ -104,6 +109,9 @@ enum BoardCopy: OwnerFacingCopy {
         case .noteActionStopped: "Something that was to go out was stopped."
         case .noteActionUnconfirmed: "Check whether what was meant to go out happened."
         case .noteOtherProvidersTooWeak: "Accounts of other providers are not strong enough for this task"
+        case .noteSnapshotFailed: "The work could not be copied for its review. Open the task to try again."
+        case .noteBuildNotPossible: "The app could not be built on this Mac. Open the task to see what to start."
+        case .noteDeployFailed: "The app could not be put online. Open the task to try again."
         }
     }
 
@@ -127,6 +135,9 @@ enum BoardCopy: OwnerFacingCopy {
         case .seatPaused: .chipAgentPaused
         case .credentialLimit: .chipNoLoginLeft
         case .credentialSignedOut: .chipLoginSignedOut
+        case .snapshotFailed: .chipSnapshotFailed
+        case .buildUnavailable: .chipBuildNotPossible
+        case .deployFailed: .chipDeployFailed
         }
     }
 
@@ -143,6 +154,9 @@ enum BoardCopy: OwnerFacingCopy {
         case .checkError: .noteCheckCouldNotRun
         case .claimGateFailed: .noteEveryAgentTurnedAway
         case .rerunLimit: .noteCheckedTooManyTimes
+        case .snapshotFailed: .noteSnapshotFailed
+        case .buildUnavailable: .noteBuildNotPossible
+        case .deployFailed: .noteDeployFailed
         default: nil
         }
     }

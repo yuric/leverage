@@ -33,6 +33,9 @@ final class RuleEditorModel {
         .taskBeforeReady, .taskBeforeClaim, .taskBeforeSubmit, .taskBeforeDone, .actionRequested,
     ]
     static let offeredScopes: [RuleScopeKind] = [.allTasks, .checkerDecides, .namedProjects, .actionKinds]
+    /// A rule's scope never names Deploy a live app, which always waits for
+    /// the owner (FR-176; the contract's `RuleScope.action_kinds`).
+    nonisolated static let offeredActionKinds: [ActionKind] = ActionKind.allCases.filter { $0 != .deploy }
 
     let mode: Mode
     private(set) var state: State = .editing
@@ -139,7 +142,7 @@ final class RuleEditorModel {
             return RuleScope(kind: scopeKind, projectIDs: projectIDs.sorted { $0.contractString < $1.contractString })
         case .actionKinds:
             if let matching, Set(matching.actionKinds ?? []) == actionKinds { return matching }
-            return RuleScope(kind: scopeKind, actionKinds: ActionKind.allCases.filter(actionKinds.contains))
+            return RuleScope(kind: scopeKind, actionKinds: Self.offeredActionKinds.filter(actionKinds.contains))
         }
     }
 

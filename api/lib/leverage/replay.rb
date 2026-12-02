@@ -10,7 +10,9 @@ module Leverage
   #
   #   tasks         state, round, holder, builder, minimum strength rank,
   #                 contract version
-  #   criteria      state       reviews  verdict       actions  state
+  #   criteria      state       reviews  verdict
+  #   actions       state, image_digest (action.image_recorded) and
+  #                 grant_id (the last action.started's), Hosted apps
   #   comments      retained ids, task, author, and creation time
   #   seats         automatic restart count
   #   inbox_items   state and subject of restart, claim eligibility and reclaim
@@ -83,6 +85,8 @@ module Leverage
       opening_event_id closing_event_id
     ].freeze
     ACTION_NOTES = %w[action.lease_granted action.overturn_recorded].freeze
+    ACTION_COLUMNS = %w[state image_digest grant_id].freeze
+    NO_ACTION = { "image_digest" => nil, "grant_id" => nil }.freeze
     CLAIM_HOOK = "task.before_claim".freeze
     LEASE_FIELD = "lease_seat_id".freeze
     # Projection keys that are not replay columns.
@@ -114,13 +118,15 @@ module Leverage
       review_criteria = Criterion.where(workspace_id: workspace_id, kind: "review", removed_at: nil).pluck(:task_id, :id)
         .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
       settled = {}
+      deploys = Action.where(workspace_id: workspace_id, kind: HostedApps::DEPLOY).pluck(:id).to_set
       each_event(workspace_id) do |event|
         lapse_unclaimed(projection, settled, event.at)
-        apply(projection, event, review_criteria)
+        apply(projection, event, review_criteria, deploys)
         settled[event.task_id] = true if projection[:tasks][event.task_id]&.key?("claim_settled_at")
       end
       lapse_unclaimed(projection, settled, nil)
       projection[:comments] = projection.fetch(:comments).values.reduce({}, :merge!)
+      projection.delete(:task_actions)
       projection
     end
 
@@ -150,7 +156,7 @@ module Leverage
         criteria: rows(scope.call(Criterion), %w[state]),
         reviews: rows(scope.call(Review), %w[verdict]),
         comments: rows(scope.call(Comment), %w[task_id author_kind author_seat_id created_at]),
-        actions: rows(scope.call(Action), %w[state]),
+        actions: rows(scope.call(Action), ACTION_COLUMNS),
         seats: rows(scope.call(Seat).where("run_restart_attempts > 0"), %w[run_restart_attempts]),
         inbox_items: rows(scope.call(InboxItem).where(kind: SeatRestarts::ITEM), %w[about_kind about_id state])
           .merge(rows(scope.call(InboxItem).where(kind: ReclaimWait::ITEM), %w[about_kind about_id state facts]))
@@ -171,8 +177,8 @@ module Leverage
 
     # --- projecting one event ----------------------------------------------
 
-    def apply(projection, event, review_criteria)
-      project_actions(projection.fetch(:actions), event)
+    def apply(projection, event, review_criteria, deploys = Set.new)
+      project_actions(projection.fetch(:actions), event, task_actions(projection))
       payload = event.payload || {}
       task = projection[:tasks][event.task_id]
       case event.type
@@ -247,22 +253,56 @@ module Leverage
         projection[:reviews][event.subject_id] = { "verdict" => "failed" }
       end
       move(task, event, payload) if task
+      builder_part_done(projection, task, event, deploys) if task
+    end
+
+    # The actions each task's contract names, by task: the ids its
+    # task.created and task.contract_changed added and did not remove.
+    def task_actions(projection) = (projection[:task_actions] ||= Hash.new { |all, id| all[id] = Set.new })
+
+    # FR-179 (Finishing.finish_builder_part): the action event that leaves
+    # the builder no approved action but Deploy a live app, with no action
+    # waiting for a decision, ends the builder's lease.
+    BUILDER_PART_EVENTS = %w[action.reported_done action.waived action.marked_done].freeze
+    OPEN_STATES = %w[approved started].freeze
+
+    def builder_part_done(projection, task, event, deploys)
+      return unless BUILDER_PART_EVENTS.include?(event.type) && task["state"] == "finishing" && task["holder_seat_id"]
+
+      actions = projection.fetch(:actions)
+      states = task_actions(projection)[event.task_id].filter_map { |id| actions[id] && [ id, actions[id]["state"] ] }
+      return unless states.all? { |_id, state| OPEN_STATES.include?(state) || %w[done waived].include?(state) }
+      return if states.any? { |id, state| OPEN_STATES.include?(state) && !deploys.include?(id) }
+      return unless states.any? { |id, state| OPEN_STATES.include?(state) && deploys.include?(id) }
+
+      task["holder_seat_id"] = nil
     end
 
     # Projects one task's action definitions and states. LogAudit also
     # uses this fold to know which actions still exist when a task ends.
-    def project_actions(actions, event)
+    def project_actions(actions, event, by_task = nil)
       case event.type
       when "task.created", "task.contract_changed"
-        event.payload.fetch("removed_action_ids", []).each { |id| actions.delete(id) }
-        event.payload.fetch("added_action_ids", []).each { |id| actions[id] = { "state" => "contracted" } }
+        event.payload.fetch("removed_action_ids", []).each do |id|
+          actions.delete(id)
+          by_task&.[](event.task_id)&.delete(id)
+        end
+        event.payload.fetch("added_action_ids", []).each do |id|
+          actions[id] = NO_ACTION.merge("state" => "contracted")
+          by_task[event.task_id] << id if by_task
+        end
+      when "action.image_recorded"
+        actions[event.subject_id] = NO_ACTION.merge(actions.fetch(event.subject_id, {}))
+          .merge("image_digest" => event.payload.fetch("image_digest"))
       when /\Aaction\./
         return if ACTION_NOTES.include?(event.type)
 
         state = action_states[event.type]
         raise Unsupported, "the replay does not project #{event.type} (seq #{event.seq})" unless state
 
-        actions[event.subject_id] = { "state" => state }
+        action = NO_ACTION.merge(actions.fetch(event.subject_id, {})).merge("state" => state)
+        action["grant_id"] = event.payload["grant_id"] if event.type == "action.started" && event.payload.key?("grant_id")
+        actions[event.subject_id] = action
       end
     end
 
@@ -292,7 +332,7 @@ module Leverage
         else
           task["holder_seat_id"] = nil
         end
-      when "action.requested" then task["state"] = "finishing"
+      when "action.requested", "action.build_requested" then task["state"] = "finishing"
       when "task.reassigned" then task["minimum_strength_rank"] = payload.fetch("minimum_strength_rank")
       when "task.done" then task.merge!("state" => "done", "holder_seat_id" => nil)
       when "task.cancelled" then task.merge!("state" => "cancelled", "holder_seat_id" => nil, "builder_seat_id" => nil)

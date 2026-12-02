@@ -27,6 +27,9 @@ struct HelperSettings: Sendable {
 struct HelperConfiguration: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     enum Failure: Error, Equatable {
         case missingHelperToken
+        /// A public build was given a local API address other than the
+        /// compiled-in one (`HostedEndpoints.localAPI`).
+        case apiAddressRefused
     }
 
     let settings: HelperSettings
@@ -36,9 +39,15 @@ struct HelperConfiguration: Sendable, CustomStringConvertible, CustomDebugString
 
     /// `executablePath` is the helper's own program; the runner is looked
     /// for beside it unless `LEVERAGE_RUNNER_PATH` names it.
-    init(environment: [String: String], executablePath: String) throws {
+    init(
+        environment: [String: String], executablePath: String,
+        publicRelease: Bool = HostedEndpoints.isPublicRelease
+    ) throws {
         guard let token = environment[EnvironmentKeys.helperToken], !token.isEmpty else {
             throw Failure.missingHelperToken
+        }
+        guard let apiBaseURL = HostedEndpoints.localAPI(environment: environment, publicRelease: publicRelease) else {
+            throw Failure.apiAddressRefused
         }
         helperToken = token
         providerHTTP = try ProviderHTTP(executableURL: URL(fileURLWithPath: executablePath), environment: environment)
@@ -57,8 +66,13 @@ struct HelperConfiguration: Sendable, CustomStringConvertible, CustomDebugString
         var own = environment
         own[EnvironmentKeys.helperToken] = nil
         own[EnvironmentKeys.providerAPIBase] = nil
+        if publicRelease {
+            // A public build reads these from nowhere but its own code.
+            own[EnvironmentKeys.hostingURL] = nil
+            own[EnvironmentKeys.dockerPath] = nil
+        }
         settings = HelperSettings(
-            apiBaseURL: Configuration(environment: environment).apiBaseURL,
+            apiBaseURL: apiBaseURL,
             supportFolder: URL(fileURLWithPath: support, isDirectory: true),
             runnerPath: runner,
             toolDir: value(EnvironmentKeys.toolDir),

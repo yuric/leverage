@@ -1,0 +1,304 @@
+# In-memory fakes of the adapters, so the domain tests run with no AWS.
+# Each fake writes what it is asked to do to a shared journal, which the
+# tests read to check order (teardown) and placement (HA-25).
+module Fakes
+  def self.copy(value)
+    Marshal.load(Marshal.dump(value))
+  end
+
+  # The key-value store with the condition language of Hosting::Store.
+  class KV
+    INDEXES = { [:names, "by-account"] => "account_id", [:records, "by-account"] => "gsi1pk" }.freeze
+
+    def initialize
+      @tables = Hash.new { |hash, key| hash[key] = {} }
+    end
+
+    def get(table, key)
+      Fakes.copy(@tables[table][key_of(table, key)])
+    end
+
+    def put(table, item, condition: nil)
+      check!(@tables[table][key_of(table, item)], condition)
+      @tables[table][key_of(table, item)] = Fakes.copy(item)
+      nil
+    end
+
+    def update(table, key, set: {}, add: {}, remove: [], condition: nil)
+      current = @tables[table][key_of(table, key)]
+      check!(current, condition)
+      item = Fakes.copy(current || key)
+      item.merge!(Fakes.copy(set))
+      add.each { |attr, n| item[attr] = item[attr].to_i + n }
+      remove.each { |attr| item.delete(attr) }
+      @tables[table][key_of(table, key)] = item
+      Fakes.copy(item)
+    end
+
+    def delete(table, key, condition: nil)
+      check!(@tables[table][key_of(table, key)], condition)
+      @tables[table].delete(key_of(table, key))
+    end
+
+    def query(table, index:, key:)
+      attr, value = key.first
+      attr = INDEXES.fetch([table, index]) if index
+      @tables[table].values.select { |item| item[attr] == value }.map { |item| Fakes.copy(item) }
+    end
+
+    def scan(table)
+      @tables[table].values.map { |item| Fakes.copy(item) }
+    end
+
+    private
+
+    def key_of(table, item)
+      Hosting::Store::KEYS.fetch(table).map { |attr| item.fetch(attr) }
+    end
+
+    def check!(item, condition)
+      return unless condition
+      ok = condition.all? do |kind, arg|
+        case kind
+        when :absent then item.nil?
+        when :exists then !item.nil?
+        when :equals then arg.all? { |attr, value| (item || {})[attr] == value }
+        when :below then arg.all? { |attr, n| item.nil? || item[attr].nil? || item[attr] < n }
+        when :not_in then arg.all? { |attr, values| item.nil? || !values.include?(item[attr]) }
+        else raise ArgumentError, kind.to_s
+        end
+      end
+      raise Hosting::ConditionFailed unless ok
+    end
+  end
+
+  class Accounts
+    attr_accessor :sessions, :limits, :codes, :down
+
+    def initialize
+      @sessions = {}
+      @limits = Hash.new(1)
+      @codes = {}
+      @down = false
+    end
+
+    def check_session(token)
+      raise Hosting::Error.new(502, "account_service_unavailable") if down
+      Fakes.copy(sessions[token])
+    end
+
+    def live_apps_limit(account_id)
+      raise Hosting::Error.new(502, "account_service_unavailable") if down
+      limits[account_id]
+    end
+
+    def redeem_gate_code(code, host)
+      redeemed = codes.delete(code)
+      redeemed && redeemed["host"] == host ? redeemed : nil
+    end
+  end
+
+  class Registry
+    attr_reader :images, :repositories
+
+    def initialize(journal)
+      @journal = journal
+      @images = Hash.new { |hash, key| hash[key] = {} }
+      @repositories = {}
+    end
+
+    def repository_uri(app_id)
+      "123456789012.dkr.ecr.us-east-1.amazonaws.com/apps/#{app_id}"
+    end
+
+    def ensure_repository(app_id)
+      @journal << [:ensure_repository, app_id]
+      @repositories[app_id] = true
+    end
+
+    def push_credentials(app_id, seconds)
+      @journal << [:push_credentials, app_id, seconds]
+      { registry: "123456789012.dkr.ecr.us-east-1.amazonaws.com", repository: repository_uri(app_id),
+        username: "AWS", password: "made-up-registry-token", expires_at: nil }
+    end
+
+    # What a push with the grant's credentials leaves in the repository.
+    def push(app_id, digest, size_bytes: 150_000_000, files: {})
+      @images[app_id][digest] = { size_bytes: size_bytes, files: files }
+    end
+
+    def image(app_id, digest)
+      image = @images[app_id][digest]
+      image && { size_bytes: image[:size_bytes] }
+    end
+
+    def delete_image(app_id, digest)
+      @journal << [:delete_image, app_id, digest]
+      @images[app_id].delete(digest)
+    end
+
+    def delete_repository(app_id)
+      @journal << [:delete_repository, app_id]
+      @images.delete(app_id)
+      @repositories.delete(app_id)
+    end
+
+    def site_files(app_id, digest, &block)
+      @images[app_id].fetch(digest).fetch(:files).each(&block)
+    end
+  end
+
+  class Functions
+    attr_reader :functions, :async, :handlers
+
+    def initialize(journal, clock)
+      @journal = journal
+      @clock = clock
+      @functions = {}
+      @async = []
+      # name => callable(payload, qualifier, timeout) returning the payload
+      # string, or raising Hosting::InvokeTimeout.
+      @handlers = {}
+    end
+
+    def environment(name)
+      @functions.dig(name, :config, :environment)
+    end
+
+    def publish(config)
+      @journal << [:publish, config]
+      function = (@functions[config[:function_name]] ||= { versions: {}, next: 1 })
+      function[:config] = Fakes.copy(config)
+      version = function[:next].to_s
+      function[:next] += 1
+      function[:versions][version] = Fakes.copy(config)
+      version
+    end
+
+    def reserve_concurrency(name, count)
+      @journal << [:reserve_concurrency, name, count]
+      @functions.fetch(name)[:concurrency] = count
+    end
+
+    def invoke(name, qualifier, payload, timeout:)
+      @journal << [:invoke, name, qualifier, timeout]
+      handler = @handlers.fetch(name) { ->(*) { JSON.generate({ "statusCode" => 200, "headers" => {}, "body" => "ok" }) } }
+      { payload: handler.call(payload, qualifier, timeout), function_error: nil }
+    rescue FunctionError => e
+      { payload: e.message, function_error: "Unhandled" }
+    end
+
+    def invoke_async(name, payload, qualifier: nil)
+      @journal << [:invoke_async, name, qualifier]
+      @async << [name, payload, qualifier]
+    end
+
+    def delete_version(name, version)
+      @journal << [:delete_version, name, version]
+      @functions.dig(name, :versions)&.delete(version)
+    end
+
+    def delete_function(name)
+      @journal << [:delete_function, name]
+      @functions.delete(name)
+    end
+  end
+
+  class FunctionError < StandardError; end
+
+  # Answers the hosting service's statements as PostgreSQL would, for the
+  # few the hosting service reads.
+  class Database
+    attr_reader :statements, :roles, :databases, :sizes
+    attr_accessor :fail_on
+
+    def initialize(journal)
+      @journal = journal
+      @statements = []
+      @roles = {}
+      @databases = {}
+      @sizes = {}
+      @fail_on = nil
+    end
+
+    def execute(sql)
+      @journal << [:sql, sql]
+      @statements << sql
+      raise "made-up database failure" if fail_on && sql.include?(fail_on)
+      case sql
+      when /\ASELECT 1 FROM pg_roles WHERE rolname = '(\w+)'\z/ then @roles.key?(Regexp.last_match(1)) ? [[1]] : []
+      when /\ASELECT 1 FROM pg_database WHERE datname = '(\w+)'\z/ then @databases.key?(Regexp.last_match(1)) ? [[1]] : []
+      when /\ACREATE ROLE (\w+) / then @roles[Regexp.last_match(1)] = true && []
+      when /\ACREATE DATABASE (\w+) / then @databases[Regexp.last_match(1)] = true && []
+      when /\ADROP DATABASE IF EXISTS (\w+)/ then @databases.delete(Regexp.last_match(1)) && []
+      when /\ADROP ROLE IF EXISTS (\w+)/ then @roles.delete(Regexp.last_match(1)) && []
+      when /pg_database_size/ then @sizes.map { |name, bytes| [name, bytes] }
+      else []
+      end || []
+    end
+  end
+
+  class Signer
+    attr_reader :key, :signed
+
+    def initialize
+      @key = OpenSSL::PKey::EC.generate("prime256v1")
+      @signed = []
+    end
+
+    def sign(key_arn, bytes)
+      @signed << [key_arn, bytes]
+      @key.sign("SHA256", bytes)
+    end
+
+    def public_key(_key_arn)
+      @key.public_to_der
+    end
+  end
+
+  class Sites
+    attr_reader :objects
+
+    def initialize(journal)
+      @journal = journal
+      @objects = {}
+    end
+
+    def put(key, bytes, content_type)
+      @objects[key] = { body: bytes, content_type: content_type }
+    end
+
+    def size(key)
+      @objects[key]&.fetch(:body)&.bytesize
+    end
+
+    def get(key)
+      @objects[key]
+    end
+
+    def presign(key, seconds)
+      "https://sites.s3.example/#{key}?expires=#{seconds}"
+    end
+
+    def delete_prefix(prefix)
+      @journal << [:delete_prefix, prefix]
+      @objects.delete_if { |key, _| key.start_with?(prefix) }
+    end
+  end
+
+  class Logs
+    attr_accessor :rows
+
+    def initialize
+      @rows = {}
+    end
+
+    def query(_from, _to, query)
+      @rows.find { |part, _| query.include?(part) }&.last || []
+    end
+  end
+
+  class Metrics
+    attr_accessor :database_state
+  end
+end

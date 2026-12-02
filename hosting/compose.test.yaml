@@ -1,0 +1,8 @@
+services:
+  test:
+    build: .
+    image: ${HOSTING_TEST_IMAGE:-leverage-hosting:test}
+    # The tests use in-memory fakes and stubbed AWS clients; nothing in them
+    # may reach a network.
+    network_mode: none
+    command: ["bin/test"]

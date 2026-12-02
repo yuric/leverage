@@ -1,0 +1,185 @@
+module Hosting
+  # The hosting service's records, the name table and the figures, in three
+  # DynamoDB tables (ADR 0030, Hosting service). The key-value adapter
+  # (lib/hosting/aws/dynamo.rb, or a fake) knows the tables; this class
+  # knows the items.
+  #
+  # Conditions are a small language both adapters implement, every part
+  # ANDed: absent: true (no item), exists: true, equals: {attr => value},
+  # below: {attr => n} (attr missing or less than n), not_in: {attr =>
+  # [values]} (attr missing or none of them).
+  class Store
+    KEYS = { names: %w[name], records: %w[pk sk], figures: %w[app_id day] }.freeze
+    PLACE_HOLDING = %w[reserved live].freeze
+
+    def initialize(kv)
+      @kv = kv
+    end
+
+    attr_reader :kv
+
+    # --- Accounts ----------------------------------------------------------
+
+    def account(account_id)
+      { "account_id" => account_id, "state" => "active", "state_version" => 0, "places" => 0 }
+        .merge(@kv.get(:records, account_key(account_id)) || {})
+    end
+
+    # HA-18: take a place under the limit, atomically, so two grants at once
+    # cannot both pass it.
+    def reserve_place(account_id, limit)
+      @kv.update(:records, account_key(account_id),
+                 set: { "account_id" => account_id }, add: { "places" => 1 },
+                 condition: { below: { "places" => limit }, not_in: { "state" => %w[disabled tearing_down torn_down] } })
+      true
+    rescue ConditionFailed
+      false
+    end
+
+    def release_place(account_id)
+      @kv.update(:records, account_key(account_id), add: { "places" => -1 }, condition: { exists: true })
+    rescue ConditionFailed
+      nil
+    end
+
+    # Applies a state only if its version is newer (hosting-api.md, "Set an
+    # account's state"). Returns the account as it now is.
+    def set_account_state(account_id, state, version)
+      @kv.update(:records, account_key(account_id),
+                 set: { "account_id" => account_id, "state" => state, "state_version" => version },
+                 condition: { below: { "state_version" => version }, not_in: { "state" => %w[tearing_down torn_down] } })
+    rescue ConditionFailed
+      account(account_id)
+    end
+
+    def mark_account(account_id, state)
+      @kv.update(:records, account_key(account_id), set: { "account_id" => account_id, "state" => state })
+    end
+
+    # --- Apps --------------------------------------------------------------
+
+    def app(app_id)
+      @kv.get(:records, { "pk" => "APP##{app_id}", "sk" => "APP" })
+    end
+
+    def app_for_task(account_id, workspace_id, task_id)
+      binding = @kv.get(:records, task_key(account_id, workspace_id, task_id))
+      binding && app(binding["app_id"])
+    end
+
+    def apps_for_account(account_id)
+      @kv.query(:records, index: "by-account", key: { "gsi1pk" => "ACCOUNT##{account_id}" })
+         .select { |item| item["sk"] == "APP" }
+    end
+
+    def all_apps
+      @kv.scan(:records).select { |item| item["sk"] == "APP" }
+    end
+
+    # Binds the task to the app, then writes the app. Returns false when
+    # another call bound the task first.
+    def create_app(app)
+      @kv.put(:records, task_key(app["account_id"], app["workspace_id"], app["task_id"])
+        .merge("app_id" => app["app_id"]), condition: { absent: true })
+      @kv.put(:records, app.merge("pk" => "APP##{app["app_id"]}", "sk" => "APP",
+                                  "gsi1pk" => "ACCOUNT##{app["account_id"]}", "gsi1sk" => "APP##{app["app_id"]}"))
+      true
+    rescue ConditionFailed
+      false
+    end
+
+    def update_app(app_id, set: {}, remove: [], condition: nil)
+      @kv.update(:records, { "pk" => "APP##{app_id}", "sk" => "APP" }, set: set, remove: remove, condition: condition)
+    end
+
+    # --- Names (HA-26) -----------------------------------------------------
+
+    def claim_name(entry)
+      @kv.put(:names, entry, condition: { absent: true })
+      true
+    rescue ConditionFailed
+      false
+    end
+
+    def name(name)
+      @kv.get(:names, { "name" => name })
+    end
+
+    def update_name(name, set: {}, add: {}, condition: nil)
+      @kv.update(:names, { "name" => name }, set: set, add: add, condition: condition)
+    end
+
+    def names_for_account(account_id)
+      @kv.query(:names, index: "by-account", key: { "account_id" => account_id })
+    end
+
+    # --- Grants and deploys ------------------------------------------------
+
+    def put_grant(grant)
+      @kv.put(:records, grant.merge("pk" => "GRANT##{grant["grant_id"]}", "sk" => "GRANT"))
+    end
+
+    def update_grant(grant_id, set:)
+      @kv.update(:records, { "pk" => "GRANT##{grant_id}", "sk" => "GRANT" }, set: set, condition: { exists: true })
+    end
+
+    def grant(grant_id)
+      @kv.get(:records, { "pk" => "GRANT##{grant_id}", "sk" => "GRANT" })
+    end
+
+    # One deploy per grant: the grant takes the deploy's ID only if it has
+    # none. Returns the deploy the grant is bound to.
+    def bind_deploy(grant_id, deploy)
+      @kv.update(:records, { "pk" => "GRANT##{grant_id}", "sk" => "GRANT" },
+                 set: { "deploy_id" => deploy["deploy_id"] }, condition: { exists: true, equals: { "deploy_id" => nil } })
+      @kv.put(:records, deploy.merge("pk" => "DEPLOY##{deploy["deploy_id"]}", "sk" => "DEPLOY"))
+      deploy
+    rescue ConditionFailed
+      deploy(grant(grant_id)["deploy_id"])
+    end
+
+    def deploy(deploy_id)
+      @kv.get(:records, { "pk" => "DEPLOY##{deploy_id}", "sk" => "DEPLOY" })
+    end
+
+    def update_deploy(deploy_id, set: {})
+      @kv.update(:records, { "pk" => "DEPLOY##{deploy_id}", "sk" => "DEPLOY" }, set: set)
+    end
+
+    # --- Figures (HA-20) ---------------------------------------------------
+
+    def put_day(app_id, day, counts)
+      @kv.put(:figures, counts.merge("app_id" => app_id, "day" => day))
+    end
+
+    def days(app_id)
+      @kv.query(:figures, index: nil, key: { "app_id" => app_id }).sort_by { |item| item["day"] }
+    end
+
+    def delete_figures(app_id)
+      days(app_id).each { |item| @kv.delete(:figures, { "app_id" => app_id, "day" => item["day"] }) }
+    end
+
+    # --- The weekly visitor salt -------------------------------------------
+
+    def salt(week)
+      @kv.get(:records, { "pk" => "SALT", "sk" => week })
+    end
+
+    def put_salt(week, value, ttl)
+      @kv.put(:records, { "pk" => "SALT", "sk" => week, "salt" => value, "ttl" => ttl }, condition: { absent: true })
+    rescue ConditionFailed
+      nil
+    end
+
+    private
+
+    def account_key(account_id)
+      { "pk" => "ACCOUNT##{account_id}", "sk" => "ACCOUNT" }
+    end
+
+    def task_key(account_id, workspace_id, task_id)
+      { "pk" => "TASK##{account_id}##{workspace_id}##{task_id}", "sk" => "TASK" }
+    end
+  end
+end

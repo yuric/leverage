@@ -114,15 +114,23 @@ final class TaskPageModel {
     /// editor (HM-24, HM-49).
     @ObservationIgnored private var editOnOpen: Bool
 
+    /// The Live app card of a task with Deploy a live app (FR-181).
+    let liveApp: LiveAppCardModel
+
+    /// `hosting` reads the task's live app with the Mac's hosted session;
+    /// nil where there is none, and the card then shows no address.
     init(
         taskID: UUID, api: any OwnerAPI, noteRead: @escaping @MainActor (Int) -> Void, clock: ResetClock = .system,
-        editOnOpen: Bool = false
+        editOnOpen: Bool = false, hosting: (any HostingAPI)? = nil,
+        copy: @escaping @MainActor (String) -> Void = { _ in }, openURL: @escaping @MainActor (URL) -> Void = { _ in }
     ) {
         self.taskID = taskID
         self.api = api
         self.noteRead = noteRead
         self.clock = clock
         self.editOnOpen = editOnOpen
+        liveApp = LiveAppCardModel(api: api, hosting: hosting, copy: copy, openURL: openURL)
+        liveApp.onChanged = { [weak self] in await self?.load() }
     }
 
     // MARK: what the page shows
@@ -495,6 +503,7 @@ final class TaskPageModel {
             prefillIfUntouched(from: read)
             state = .loaded
             noteRead(position)
+            await liveApp.update(page: read)
             if editOnOpen {
                 editOnOpen = false
                 beginEditing()

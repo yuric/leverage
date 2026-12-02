@@ -236,6 +236,9 @@ public struct TaskPage: Codable, Equatable, Sendable {
     /// Where a contract draft stands (RD-37).
     public let draft: DraftState
     public let anyActionStarted: Bool
+    /// The Live app card's facts, or nil for a task with no Deploy a live
+    /// app or from a server that predates them (FR-181).
+    public let liveApp: LiveApp?
 
     public init(
         task: TaskSummary, criteria: [Criterion] = [], actions: [Action] = [], questions: [Question] = [],
@@ -244,7 +247,7 @@ public struct TaskPage: Codable, Equatable, Sendable {
         recoveryTimes: [RecoveryTime] = [], reviewerSeatExists: Bool, asOfSeq: Int,
         steps: [TaskStepRow] = [], lifetimeSeconds: Double = 0, asOf: Date = Date(timeIntervalSince1970: 0),
         ruleChecks: [RuleCheckRow] = [], pending: PendingState? = nil, draft: DraftState = .none,
-        anyActionStarted: Bool = false, comments: [TaskComment] = []
+        anyActionStarted: Bool = false, comments: [TaskComment] = [], liveApp: LiveApp? = nil
     ) {
         self.task = task
         self.criteria = criteria
@@ -268,10 +271,12 @@ public struct TaskPage: Codable, Equatable, Sendable {
         self.pending = pending
         self.draft = draft
         self.anyActionStarted = anyActionStarted
+        self.liveApp = liveApp
     }
 
     enum CodingKeys: String, CodingKey {
         case task, criteria, actions, questions, holds, reviews, events, names, steps, pending, draft
+        case liveApp = "live_app"
         case storedComments = "comments"
         case lifetimeSeconds = "lifetime_seconds"
         case asOf = "as_of"

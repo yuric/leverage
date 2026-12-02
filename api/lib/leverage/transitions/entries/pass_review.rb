@@ -37,7 +37,9 @@ module Leverage
 
         def refusals(_ctx)
           codes = Eligibility.review_refusals(@review, @seat)
-          codes << state_refusal(@task.state, [ Actions.for_task(@task).exists? ? "has_outward_action" : "no_outward_action" ])
+          # An action waived In review (FR-173) does not count.
+          outward = Actions.for_task(@task).where.not(state: "waived").exists?
+          codes << state_refusal(@task.state, [ outward ? "has_outward_action" : "no_outward_action" ])
           codes << "on_hold" if Eligibility.on_hold?(@task)
           codes << { missing: "briefing_not_acknowledged", changed: "briefing_changed" }[
             Briefing.acknowledgement(@task, seat: @seat, review: @review)]
@@ -59,6 +61,7 @@ module Leverage
           @task.update!(state: finishing ? "finishing" : "done", holder_seat_id: nil)
           ctx.emit("review.passed", task: @task, subject: @review, payload: {})
           actions = finishing ? Actions.request_all(ctx, @task) : []
+          builds = finishing ? Actions.build_all(ctx, @task) : []
           unless finishing
             ctx.emit("task.done", task: @task, payload: {})
             Questions.withdraw_jobs(ctx, @task)
@@ -66,6 +69,7 @@ module Leverage
           Costs.report(ctx, task: @task, subject: @review,
             tokens: @params.fetch("tokens", 0), spend: @params.fetch("spend", 0))
           actions.each { |action| request_action(ctx, action) }
+          builds.each { |action| HostedApps.queue_build(ctx, @task, action) }
           @result = nil
         end
 

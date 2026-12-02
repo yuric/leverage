@@ -44,7 +44,7 @@ public enum StandIns {
         }
         let tools = StandInTools(root: root)
         // Keep the programs runnable whatever the copy did to their modes.
-        for program in toolNames.map(tools.tool) + StandInTools.scripts.map(tools.file) {
+        for program in toolNames.map(tools.tool) + [tools.docker] + StandInTools.scripts.map(tools.file) {
             try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
         }
         return tools
@@ -70,6 +70,9 @@ public struct StandInTools: Sendable {
     public func file(_ name: String) -> URL { root.appendingPathComponent(name) }
 
     public var runner: URL { file("stand_in_runner.sh") }
+    /// The stand-in `docker` (`docker_tool.py`), for Hosted apps' build and
+    /// push (FR-175, FR-177).
+    public var docker: URL { bin.appendingPathComponent("docker") }
     /// The token channel's stand-in runner, which records the sizes of its
     /// standard input and exits (`token_runner.sh`).
     public var tokenRunner: URL { file("token_runner.sh") }

@@ -85,7 +85,8 @@ module Leverage
           steps: steps, lifetime_seconds: TaskTimeline.lifetime_seconds(steps), as_of: Shapes.time(as_of),
           rule_checks: rule_checks(task, holds),
           pending: pending(Board.pending_transitions(workspace_id, [ task.id ])[task.id]),
-          draft: draft(task) }
+          draft: draft(task),
+          live_app: HostedApps.card(task) }
       end
 
       def actions(task, items, events)

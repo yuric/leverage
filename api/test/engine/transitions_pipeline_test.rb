@@ -277,12 +277,12 @@ class TransitionsPipelineTest < ActiveSupport::TestCase
     assert_raises(ArgumentError) { T::Precedence.first(%w[made_up_code]) }
   end
 
-  test "the table lists its commands in fourteen groups, each a registry command with state-table rows" do
-    assert_equal 109, T::Table::COMMANDS.size
+  test "the table lists its commands in fifteen groups, each a registry command with state-table rows" do
+    assert_equal 121, T::Table::COMMANDS.size
     groups = [ T::Table::TASK_LOOP, T::Table::TIMERS, T::Table::SIGN_IN, T::Table::ACCOUNTS, T::Table::HANDOFF,
                T::Table::OWNER_CONTROLS, T::Table::RULES, T::Table::CHECKS, T::Table::JOBS, T::Table::FINISHING,
-               T::Table::QUESTIONS, T::Table::PROJECTS, T::Table::WORKSPACE, T::Table::CREDENTIALS ]
-    assert_equal [ 18, 16, 5, 12, 3, 7, 7, 2, 5, 11, 5, 10, 2, 6 ], groups.map(&:size)
+               T::Table::QUESTIONS, T::Table::PROJECTS, T::Table::WORKSPACE, T::Table::CREDENTIALS, T::Table::HOSTED_APPS ]
+    assert_equal [ 18, 17, 5, 12, 3, 7, 7, 2, 5, 11, 5, 10, 2, 6, 11 ], groups.map(&:size)
     assert_equal T::Table::COMMANDS, groups.flatten
     assert_equal T::Table::COMMANDS.uniq, T::Table::COMMANDS
     commands_with_rows = Leverage::Contract.state_machine.fetch("groups").flat_map { |g| g.fetch("rows") }.map { |r| r.fetch("command") }

@@ -369,15 +369,17 @@ interface, directly or through [LeverageMCP](#mcp-server-leveragemcp).
 
 ## Components
 
-Eight product units exist: the API, the account service and six Swift
-units. [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) and
+Nine product units exist: the API, the account service, the hosting
+service and six Swift units. [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) and
 [ADR 0005](adr/0005-code-units-of-the-core-loop.md) record the original
 units. [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md)
 adds the MCP server, and
 [ADR 0020](adr/0020-hosted-leverage-accounts.md) and
 [ADR 0021](adr/0021-host-the-account-service-on-aws.md) the account
-service. The account service is the one unit that does not run on the
-owner's Mac.
+service, and
+[ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
+the hosting service. The account service and the hosting service are the
+units that do not run on the owner's Mac.
 
 ### API
 
@@ -752,9 +754,15 @@ owner's Mac.
   ([admin PRD](admin/PRD.md#what-ships-first)), whose profile images
   Active Storage keeps in S3
   ([ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md)).
+  For [Hosted apps](hosted-apps/PRD.md) it answers the hosting service's
+  calls under `/hosting/v1/` (the session check, the live apps limit and
+  gate codes), sends a signed-in owner or admin through the gate with a
+  one-time code, and shows an account's apps on the admin page
+  ([ADR 0031](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)).
   A second process of the same image, `bin/mail-worker`, delivers the mail
-  outbox tables and prunes expired sessions, grants, rate counters and
-  Stripe events. It is a Rails application of its own, with its own
+  outbox tables and the hosting service's account states and teardown
+  requests, and prunes expired sessions, grants, gate codes, rate counters
+  and Stripe events. It is a Rails application of its own, with its own
   PostgreSQL database; it shares no code, table or contract file with the
   API.
 - **Owns:** its PostgreSQL database (RDS in production), the account
@@ -762,14 +770,47 @@ owner's Mac.
   `api/contract/`), the Stripe customer binding and the profile image
   bucket.
 - **Depends on:** PostgreSQL, the gems in `accounts/Gemfile`, Stripe, SES
-  or an SMTP server for mail, and S3. It calls no other component.
+  or an SMTP server for mail, S3, STS (only to forward the hosting
+  service's signed identity requests), and the hosting service's admin
+  API over HTTP, signed with SigV4
+  ([hosting-api.md](hosted-apps/hosting-api.md#account-service-calls)).
 - **Errors:** a native caller gets `{"error": "<message>"}`, a browser an
   HTML page (`ApplicationController#problem`).
 - **Runs on:** AWS, from the templates in `infra/accounts/`
-  ([ADR 0028](adr/0028-host-the-account-service-with-a-web-task-role.md),
+  ([ADR 0031](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md),
   [operations](../infra/accounts/README.md)).
 - **Code:** `accounts/`; tests in `accounts/test/`, run by
   `accounts/compose.test.yaml` ([its README](../accounts/README.md)).
+
+### Hosting service (hosting)
+
+- **Responsibility:** [Hosted apps](hosted-apps/PRD.md) on AWS
+  ([ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)):
+  push grants, deploys with their signed receipts, Share and Remove app
+  for the Mac helper; the router with the gate, waking and static sites;
+  the admin API, account states and teardowns for the account service;
+  and the scheduled warm invoke, figures, database guard and visitor salt.
+  Its HTTP interface is [hosting-api.md](hosted-apps/hosting-api.md). It
+  is Ruby with no framework, run as Lambda functions from one code unit;
+  it shares no code, table or contract file with the API or the account
+  service.
+- **Owns:** its three DynamoDB tables (records, the name table and the
+  figures), the static sites' S3 bucket, each app's ECR repository,
+  function, and database and login on the shared Aurora cluster, and the
+  receipt key in KMS.
+- **Depends on:** the gems in `hosting/Gemfile` (the AWS SDK's service
+  gems), the AWS services above, and the account service, over HTTP, for
+  hosted sessions, the live apps limit and gate codes. Every AWS call is
+  behind an adapter in `hosting/lib/hosting/aws/`; the domain code takes
+  the adapters as arguments, and its tests use in-memory fakes.
+- **Errors:** `Hosting::Error`, answered as the API's transport error
+  shape, `{"error":{"code","message"}}`, with the codes of
+  [hosting-api.md](hosted-apps/hosting-api.md#error-codes); a 5xx answer
+  hides the message.
+- **Runs on:** AWS, in the apps account, from the templates in
+  `infra/hosted-apps/` ([operations](../infra/hosted-apps/README.md)).
+- **Code:** `hosting/`; tests in `hosting/test/`, run by
+  `hosting/compose.test.yaml` with no network.
 
 ### Test units
 
@@ -823,6 +864,7 @@ and [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-an
 | `LeverageEndToEndTests` | `mac/Tests/LeverageEndToEndTests/` | `LeverageKit`, `LeverageTestSupport` |
 | `api` | `api/` | nothing |
 | `accounts` | `accounts/` | nothing |
+| `hosting` | `hosting/` | nothing |
 
 `python3 scripts/check_imports.py` checks the code against this table.
 
@@ -844,6 +886,17 @@ the first change that needs one chooses it and adds it here.
 | Requests to a provider's API | None. | `ProviderHTTP` in LeverageKit uses an ephemeral `URLSession` for a single bounded GET and returns only the catalog's allowed response headers. The helper sends its token checks and usage reads through it; the runner's `RunnerHTTP` builds it from the runner's own program, and no run sends a request yet. The Leverage API's `HTTPTransport` uses separate authentication and exposes no headers. |
 | App to helper | Helper work is queued through the owner interface. | `HelperSupervisor` starts and stops the helper and sends the two messages in [Interfaces](#interfaces) on standard input. The support folder holds the pending cleanup queue described in [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md). |
 | Shared helpers | `Leverage::Contract` (`api/lib/leverage/contract.rb`) reads `api/contract/` and validates a payload against its schema with `json_schemer`. | LeverageKit. |
+
+The hosting service (`hosting/`) has one mechanism for each concern: errors
+are `Hosting::Error`, answered in the transport error shape; logging is one
+JSON line per event on standard output, which Lambda sends to the
+function's log group, with no address, token or secret in it (the router's
+lines are the figures' source, HA-20); configuration is the function's
+environment, read by `Hosting::Config`; persistence is DynamoDB through
+`Hosting::Store` and its key-value adapter, the first use of DynamoDB in
+the project, chosen in
+[ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#hosting-service)
+so that serving a page never wakes the shared cluster.
 
 The helper's environment includes the API address, its own token, the
 support folder and the allowed launch settings, including
@@ -1451,7 +1504,7 @@ Each choice is recorded in the ADR named beside it.
 | Swift | Swift tools version 6.2, macOS 14 or later. Public Mac builds link Sparkle 2.9.5 for owner-initiated installation ([ADR 0027](adr/0027-owner-initiated-mac-updates.md)) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | Swift tests | Swift Testing | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | Continuous integration | GitHub Actions: `ubuntu-24.04` for the API, the import check and the `e2e` job (the whole loop, with the helper and the runner built for Linux), `macos-26` for Swift and the app bundle | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md), [ADR 0005](adr/0005-code-units-of-the-core-loop.md) |
-| Code units | `api`, `accounts`, and the Swift units `LeverageKit`, `LeverageRunner`, `LeverageMCP`, `LeverageHelper`, `LeverageAppServices`, `LeverageApp`, with their test units, under [Components](#allowed-dependency-directions); build subsets by `LEVERAGE_ONLY` | [ADR 0005](adr/0005-code-units-of-the-core-loop.md), [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md), [ADR 0020](adr/0020-hosted-leverage-accounts.md) |
+| Code units | `api`, `accounts`, `hosting`, and the Swift units `LeverageKit`, `LeverageRunner`, `LeverageMCP`, `LeverageHelper`, `LeverageAppServices`, `LeverageApp`, with their test units, under [Components](#allowed-dependency-directions); build subsets by `LEVERAGE_ONLY` | [ADR 0005](adr/0005-code-units-of-the-core-loop.md), [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md), [ADR 0020](adr/0020-hosted-leverage-accounts.md) |
 | The contract | JSON data files with JSON Schema 2020-12, OpenAPI 3.1, `structure.sql`, the `leverage_app` role, `json_schemer` 2.5.0 | [ADR 0003](adr/0003-contract-format.md) |
 | Packaging | One app bundle starts the server through Docker Desktop and the helper as its child. Direct Apple Silicon distribution uses a signed disk image with the matching API image inside the app. | [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md), [ADR 0019](adr/0019-mac-release-disk-images.md) |
 | Owner sign-in and tokens | `bcrypt` 3.1.22 for the password; opaque prefixed tokens stored as SHA-256; plain HTTP on loopback | [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) |
@@ -1468,7 +1521,9 @@ Each choice is recorded in the ADR named beside it.
 | Usage readers | Bounded parsers in the helper. Login usage requires a recorded, exact tool version. | [ADR 0018](adr/0018-usage-readers-and-their-tested-versions.md) |
 | Finishing | A shared settlement path for action decisions and one scan for delayed leases | [ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md) |
 | Hosted accounts | A Rails service of its own, with its own PostgreSQL database, for web and Mac sign-in; the Mac keeps a native bearer in the Keychain and the API redeems a single-use workspace grant | [ADR 0020](adr/0020-hosted-leverage-accounts.md) |
-| Account service hosting | ECS Fargate in us-east-1, RDS PostgreSQL, SES for mail, a web task role for the profile-image bucket, from CloudFormation templates in `infra/accounts/` | [ADR 0028](adr/0028-host-the-account-service-with-a-web-task-role.md), superseding [ADR 0021](adr/0021-host-the-account-service-on-aws.md) |
+| Account service hosting | ECS Fargate in us-east-1, RDS PostgreSQL, SES for mail, a web task role for the profile-image bucket, both task roles allowed the hosting admin API's function URL, from CloudFormation templates in `infra/accounts/` | [ADR 0028](adr/0028-host-the-account-service-with-a-web-task-role.md), superseding [ADR 0021](adr/0021-host-the-account-service-on-aws.md), with its role scopes amended by [ADR 0031](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md) |
+| Hosted apps | The hosting service in `hosting/`, Ruby on Lambda with the AWS SDK's service gems pinned in `hosting/Gemfile.lock`; DynamoDB for its records; one Lambda function per app with the Lambda Web Adapter; Aurora Serverless v2 PostgreSQL; CloudFront; a KMS P-256 receipt key; from CloudFormation templates in `infra/hosted-apps/` | [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) |
+| Generated app images | The helper's generated Dockerfiles (`mac/Sources/LeverageHelper/HostedApps/AppManifest.swift`), built on the owner's Mac for `linux/arm64`: a static site `FROM scratch`; a web app on `public.ecr.aws/docker/library/node:22.20.0-slim@sha256:b21fe589dfbe5cc39365d0544b9be3f1f33f55f3c86c87a76ff65a02f8f5848e` (Node.js, MIT) with the AWS Lambda Web Adapter 0.9.1 from `public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1@sha256:46d6625e68cbbdd2efab4a20245977664513f13ffef47915b000d431adcea0b4` (Apache-2.0), which Lambda needs to serve an HTTP app and which no standard library replaces; a Node.js standard-library front in the image answers the hosting service's events | [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) |
 | Subscriptions | Part of the account service; Stripe Checkout, the customer portal and signed webhooks | [ADR 0023](adr/0023-the-subscription-service.md) |
 | API tokens' runs | opencode 2, driven by the runner, for every token provider | [ADR 0024](adr/0024-tokens-through-opencode.md) |
 | Marketing beta requests | The existing AWS-hosted owner intake, with Twilio | [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) |
@@ -1538,3 +1593,4 @@ missing from this list):
 - [0027. Owner-initiated Mac updates](adr/0027-owner-initiated-mac-updates.md)
 - [0028. Host the account service on AWS, with a web task role for images](adr/0028-host-the-account-service-with-a-web-task-role.md)
 - [0030. Host apps on Lambda and Aurora in a shared apps account](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
+- [0031. The account service's task roles call the hosting admin API](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)
