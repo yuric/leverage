@@ -242,7 +242,7 @@ the PRD's milestone list. How the build is run locally is in
 | 4 | Rule checks | Merged | [#15](https://github.com/yuric/leverage/pull/15) | With the planner and Draft contract, "No reviewer is eligible", the health line's orchestrator half and a job's limit and sign-out reports, which earlier milestones left to it. Built on `feat/rule-checks`; the PRD changes S-1 to S-14 and ADRs 0011 to 0013; the choices made for the owner are question 12. The eval suite was met by all three supported models. Model checks on real tools ran only in the eval and the real checks; no real builder, reviewer or planner has run through it |
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
-| 7 | Analytics page | Not in this build | | See question 1 |
+| 7 | Analytics page | In progress | | The owner put it in this build on 2026-12-01 (question 1). Requirements FR-155 to FR-167; reasons, data sources and build order in [docs/analytics/PRD.md](analytics/PRD.md). No code yet |
 | 8 | Directing agents | In progress | [#107](https://github.com/yuric/leverage/pull/107) (draft) | The owner accepted six features on 2026-12-01 and kept every choice made in writing them down. Requirements FR-121 to FR-154; design and build order in [docs/directing/PRD.md](directing/PRD.md). Codex builds it |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
@@ -1166,8 +1166,10 @@ skeleton's pull request description, as rule AR-004 asks.
 
 ## Questions for the owner
 
-1. **The Analytics page.** The PRD gives it its own PRD, which does not exist.
-   *Chosen meanwhile:* it is left out of this build.
+1. **The Analytics page.** Answered 2026-12-01: the owner put milestone 7 in
+   this build. Its requirements are FR-155 to FR-167 in the PRD, and its
+   own PRD is [docs/analytics/PRD.md](analytics/PRD.md), whose open
+   questions wait for the owner.
 2. **A notarized installer and a move to a real server.** *Chosen meanwhile:*
    neither is part of this build; the backend runs in containers on the owner's
    Mac and the Mac app is built and run there.
