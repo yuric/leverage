@@ -20275,7 +20275,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "A start request's task to continue: the run reads its briefing and goes on from its first criterion that has not passed (milestone 3 plan HD-1, HD-9). At most one of task_id and review_id is set."
+            "description": "A start request's task to continue: the run reads its briefing and goes on from its first criterion that has not passed (milestone 3 plan HD-1, HD-9). At most one of task_id and review_id is set. A snapshot_work, build_image or deploy_app request's task, which the push grant request names with the action and the workspace (FR-173, FR-174, FR-177)."
           },
           "review_id": {
             "type": [
@@ -20299,6 +20299,34 @@
               "null"
             ],
             "description": "A set_share request's setting: true for Share on, false for Share off (FR-187)."
+          },
+          "catalog_entry": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "description": "A build_image or deploy_app request's Imaginarium catalog entry, which the push grant request names so that the hosting service names the app after it (HA-26) and the admin page shows it; null for a task not from the gallery (FR-174, FR-177).",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "short_name": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$"
+              }
+            },
+            "required": [
+              "id",
+              "version",
+              "short_name"
+            ]
           }
         },
         "examples": [
@@ -21856,7 +21884,7 @@
       "DeployReceipt": {
         "type": "object",
         "additionalProperties": false,
-        "description": "The hosting service's signed deploy receipt (FR-178, ADR 0030 Receipts). signature is ECDSA P-256 with SHA-256, base64, over the RFC 8785 (JCS) canonical bytes of the receipt's other fields, by the key key_id names, one of the hosting service's public keys in the contract. grant_id is the push grant the last Start action recorded, and signed_at is at or after that start.",
+        "description": "The hosting service's signed deploy receipt (FR-178, ADR 0030 Receipts). signature is ECDSA P-256 with SHA-256, base64, over the RFC 8785 (JCS) canonical bytes of the receipt's other fields, by the key key_id names, one of the hosting service's public keys in the contract. grant_id is the push grant the last Start action recorded. signed_at is the hosting service's clock and the start's time the server's, so it must be no earlier than 5 minutes before that start, to allow for clock skew.",
         "properties": {
           "key_id": {
             "type": "string",
