@@ -143,6 +143,48 @@ struct SavedViewsFlowTests {
         #expect(model.views.first?.count == 1)
     }
 
+    @Test(arguments: [true, false])
+    func aFailedCountRefreshKeepsTheLatestSuccessfulCount(firstRepliesFirst: Bool) async throws {
+        let owner = FakeOwnerAPI()
+        let saved = view("Ready")
+        let requested = Locked(0)
+        let finishFirst = AsyncStream<Void>.makeStream()
+        let finishSecond = AsyncStream<Void>.makeStream()
+        owner.script {
+            $0.views = {
+                let request = requested.update { $0 += 1; return $0 }
+                if request == 1 {
+                    for await _ in finishFirst.stream {}
+                    return .init(views: [.init(view: saved, count: 7)])
+                }
+                for await _ in finishSecond.stream {}
+                throw URLError(.networkConnectionLost)
+            }
+        }
+        let model = SavedViewsModel(api: owner)
+        let first = Task { await model.refresh() }
+        defer { finishFirst.continuation.finish(); first.cancel() }
+        try #require(await ShellFixtures.eventually(timeout: .seconds(3)) { requested.value == 1 })
+        let second = Task { await model.refresh() }
+        defer { finishSecond.continuation.finish(); second.cancel() }
+        try #require(await ShellFixtures.eventually(timeout: .seconds(3)) { requested.value == 2 })
+
+        if firstRepliesFirst {
+            finishFirst.continuation.finish()
+            await first.value
+            #expect(model.views.first?.count == 7)
+            finishSecond.continuation.finish()
+            await second.value
+        } else {
+            finishSecond.continuation.finish()
+            await second.value
+            finishFirst.continuation.finish()
+            await first.value
+        }
+        #expect(model.listFailure != nil)
+        #expect(model.views.first?.count == 7)
+    }
+
     @Test func aSelectionChangeCannotAdoptThePreviousViewsSlowRead() async throws {
         let owner = FakeOwnerAPI()
         let older = view("Older")

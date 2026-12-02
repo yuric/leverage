@@ -133,6 +133,43 @@ class LabelViewCallsTest < CommittingTestCase
     owner("get_view_tasks", id: visible, status: :not_found)
   end
 
+  test "each label can match on its own and every other filter must match" do
+    project = scenario.project
+    elsewhere = scenario.project
+    green, blue = create_label("Green"), create_label("Blue")
+    green_only = scenario.task(state: "ready", project: project)
+    blue_only = scenario.task(state: "ready", project: project)
+    both = scenario.task(state: "ready", project: project)
+    no_label = scenario.task(state: "ready", project: project)
+    wrong_project = scenario.task(state: "ready", project: elsewhere)
+    wrong_state = scenario.task(state: "ideas", project: project)
+    [[green_only, [green]], [blue_only, [blue]], [both, [green, blue]],
+      [wrong_project, [blue]], [wrong_state, [green]]].each do |task, labels|
+      owner("set_task_labels", id: task.id, body: { "label_ids" => labels })
+    end
+    view = save_view("Ready by colour", { "label_ids" => [ green, blue ], "project_ids" => [ project.id ], "states" => [ "ready" ] })
+    page = owner("get_view_tasks", id: view)
+    ids = page.fetch("tasks").map { |row| row.dig("task", "id") }
+    assert_equal [ green_only.id, blue_only.id, both.id ].sort, ids.sort
+    refute_includes ids, no_label.id
+    assert_equal 3, page.dig("view", "count")
+    assert_equal page.fetch("view"), owner("list_views").fetch("views").sole
+  end
+
+  test "save view rejects overlong names and filter arrays at the transport boundary" do
+    ids = Array.new(201) { SecureRandom.uuid }
+    body = { "name" => "é" * 200, "position" => 0, "filters" => { "project_ids" => ids.first(200) },
+      "layout" => "list", "grouping" => "none", "sorting" => "priority" }
+    owner("save_view", body: body)
+
+    assert_no_difference ["SavedView.count", "Event.count", "Command.count"] do
+      owner("save_view", body: body.merge("name" => "é" * 201), status: :unprocessable_entity, check_request: false)
+      %w[project_ids agent_ids delegate_seat_ids label_ids].each do |key|
+        owner("save_view", body: body.merge("filters" => { key => ids }), status: :unprocessable_entity, check_request: false)
+      end
+    end
+  end
+
   test "view ordering keeps the requested save positions and reads are owner-only" do
     first = save_view("One", {}, position: 0)
     second = save_view("Two", {}, position: 1)

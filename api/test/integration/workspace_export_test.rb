@@ -48,7 +48,7 @@ class WorkspaceExportTest < ActionDispatch::IntegrationTest
   test "the export holds the readable projects, task descriptions and results" do
     export = read_export
 
-    assert_equal [ "leverage-workspace-export", 1 ], export.values_at("format", "format_version")
+    assert_equal [ "leverage-workspace-export", 2 ], export.values_at("format", "format_version")
     project = export.fetch("projects").find { |row| row.fetch("id") == @project.id }
     assert_equal "Made-up garden", project.fetch("name")
     assert_equal [ { "kind" => "rule", "text" => "Keep made-up pages plain." } ], project.fetch("brief")
@@ -76,10 +76,13 @@ class WorkspaceExportTest < ActionDispatch::IntegrationTest
   test "directing fields export retained chat, active labels, saved views and each task's delegate and tags" do
     scope = { workspace_id: @scenario.workspace_id }
     label = Label.create!(**scope, name: "Orchard", colour: "green")
-    Label.create!(**scope, name: "Old orchard colour", colour: "grey", removed_at: Time.current)
+    removed = Label.create!(**scope, name: "Old orchard colour", colour: "grey", removed_at: Time.current)
+    silent = @scenario.seat(role: "builder", name: "Silent view agent")
+    unlisted = Scenario.new.seat(role: "builder", name: "A seat in another workspace")
     TaskLabel.create!(**scope, task_id: @task.id, label_id: label.id)
     view = SavedView.create!(**scope, name: "Orchard work", position: 4, layout: "list", grouping: "label",
-      sorting: "spend", filters: { "label_ids" => [ label.id ] })
+      sorting: "spend", filters: { "label_ids" => [ label.id, removed.id ], "agent_ids" => [ silent.id, unlisted.id ],
+        "delegate_seat_ids" => [ nil, silent.id ] })
     @task.update!(delegate_seat_id: @builder.id)
     tag = TaskTag.create!(**scope, task_id: @task.id, kind: "warning", statement: "Check the orchard", added_at: Time.current,
       added_by_kind: "owner")
@@ -91,7 +94,11 @@ class WorkspaceExportTest < ActionDispatch::IntegrationTest
 
     export = read_export
     assert_equal [ { "id" => label.id, "name" => label.name, "colour" => label.colour } ], export.fetch("labels")
-    assert_equal view.filters, export.fetch("views").find { |entry| entry.fetch("id") == view.id }.fetch("filters")
+    exported_view = export.fetch("views").find { |entry| entry.fetch("id") == view.id }
+    assert_equal view.filters, exported_view.fetch("filters")
+    assert_equal [ removed.id ], exported_view.fetch("missing_label_ids")
+    assert_equal [ { "id" => silent.id, "name" => silent.name } ], exported_view.fetch("filter_agents")
+    refute_includes JSON.generate(export), unlisted.name
     assert_equal [ [ chat.id, @builder.name, chat.text, @task.id ] ],
       export.fetch("chat").map { |entry| entry.values_at("id", "author_name", "text", "task_id") }
     task = export.fetch("tasks").sole

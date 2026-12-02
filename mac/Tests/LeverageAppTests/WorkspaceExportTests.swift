@@ -100,6 +100,24 @@ struct WorkspaceExportTests {
         #expect(text.contains("\"work_reference\" : \"~/work/made-up\""))
     }
 
+    @Test func aLegacyVersionOneExportKeepsItsOriginalShape() throws {
+        let original = Data("""
+        {"format":"leverage-workspace-export","format_version":1,"exported_at":"2026-01-01T00:00:00Z","as_of_seq":3,
+         "projects":[],"tasks":[{"id":"task","title":"A legacy task","details":"Earlier work","state":"done",
+         "priority":"normal","round":1,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z",
+         "criteria":[],"actions":[],"questions":[],"comments":[],"reviews":[],"timeline":[],
+         "project_id":null,"work_reference":null,"imaginarium_entry_id":null}],
+         "deleted_projects":0,"deleted_tasks":0}
+        """.utf8)
+        let export = try LeverageJSON.decoder().decode(WorkspaceExport.self, from: original)
+        #expect(export.formatVersion == 1)
+        let decoder = JSONDecoder()
+        let expected = try decoder.decode(JSONValue.self, from: original)
+        let written = try decoder.decode(JSONValue.self, from: WorkspaceExportWriter.jsonData(export))
+        #expect(expected == written)
+        #expect(WorkspaceExportMarkdown.render(export).contains("A legacy task"))
+    }
+
     @Test("JSON and Markdown preserve active labels, view settings, tag evidence, delegation and retained chat")
     func directingContent() throws {
         var object = try #require(JSONSerialization.jsonObject(with: WorkspaceExportWriter.jsonData(Self.sample)) as? [String: Any])
@@ -108,6 +126,8 @@ struct WorkspaceExportTests {
         let stamp = "2026-10-01T13:25:42.123456Z"
         let label = "ab000000-0000-4000-8000-000000000021"
         let agent = "00000000-0000-4000-8000-000000000022"
+        let silentAgent = "00000000-0000-4000-8000-000000000024"
+        let removedLabel = "ab000000-0000-4000-8000-000000000025"
         tasks[0]["delegate_seat_id"] = agent
         tasks[0]["label_ids"] = [label]
         tasks[0]["tags"] = [[
@@ -120,8 +140,11 @@ struct WorkspaceExportTests {
         object["tasks"] = tasks
         object["labels"] = [["id": label, "name": "Orchard", "colour": "green"]]
         object["views"] = [[
-            "id": UUID().uuidString, "name": "Orchard work", "position": 4, "filters": ["label_ids": [label]],
+            "id": UUID().uuidString, "name": "Orchard work", "position": 4,
+            "filters": ["label_ids": [label, removedLabel], "agent_ids": [silentAgent],
+                        "delegate_seat_ids": [silentAgent, NSNull()]],
             "layout": "list", "grouping": "label", "sorting": "spend", "default_key": NSNull(),
+            "missing_label_ids": [removedLabel], "filter_agents": [["id": silentAgent, "name": "Silent grower"]],
         ]]
         object["chat"] = [[
             "id": UUID().uuidString, "author_kind": "seat", "author_seat_id": agent, "author_name": "Made-up grower",
@@ -132,6 +155,10 @@ struct WorkspaceExportTests {
         let json = try #require(JSONSerialization.jsonObject(with: WorkspaceExportWriter.jsonData(export)) as? [String: Any])
         let rows = try #require(json["tasks"] as? [[String: Any]])
         let labels = try #require(json["labels"] as? [[String: Any]])
+        #expect(json["format_version"] as? Int == 2)
+        let views = try #require(json["views"] as? [[String: Any]])
+        #expect(views.first?["missing_label_ids"] as? [String] == [removedLabel])
+        #expect(views.first?["filter_agents"] as? [[String: String]] == [["id": silentAgent, "name": "Silent grower"]])
         #expect(labels.first?["id"] as? String == label)
         #expect(rows[0]["label_ids"] as? [String] == [label])
         let tags = try #require(rows[0]["tags"] as? [[String: Any]])
@@ -141,6 +168,10 @@ struct WorkspaceExportTests {
         #expect(rows[0]["delegate_name"] as? String == agent)
         #expect(rows[1]["delegate_name"] is NSNull)
         let markdown = WorkspaceExportMarkdown.render(export)
+        #expect(markdown.contains("Agents: Silent grower"))
+        #expect(markdown.contains("Delegate: Silent grower, No delegate"))
+        #expect(markdown.contains("Removed labels: \(removedLabel)"))
+        #expect(!markdown.contains(silentAgent))
         for value in ["Orchard", "green", "Orchard work", "Check the orchard", "Orchard checked",
                       "Made-up grower", "Keep this orchard message", agent, stamp] {
             #expect(markdown.localizedCaseInsensitiveContains(value))
