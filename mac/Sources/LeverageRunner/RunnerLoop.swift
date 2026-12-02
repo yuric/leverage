@@ -142,11 +142,15 @@ final class RunnerLoop: @unchecked Sendable {
         let api = context.api
         if Task.isCancelled || lock.withLock({ stopping }) { return .stopped }
         let verified = providerTables.harness(for: context.interruption.provider)?.canDisableFileAndShellTools == true
-        let isolatedDriver = verified && role.actsAs(.orchestrator) ? context.driver as? any IsolatedToolDriver : nil
-        let capabilities: [SeatCapability] = isolatedDriver == nil ? [] : [.proposeSolutions]
+        let isolatedDriver = verified ? context.driver as? any IsolatedToolDriver : nil
+        let recommendationDriver = role.actsAs(.orchestrator) ? isolatedDriver : nil
+        var capabilities: [SeatCapability] = []
+        if isolatedDriver != nil { capabilities.append(.mention) }
+        if recommendationDriver != nil { capabilities.append(.proposeSolutions) }
         do {
+            let declaration = CapabilityDeclaration(capabilities)
             guard case .completed = try await context.command("declare_capabilities", {
-                try await api.declareCapabilities(CapabilityDeclaration(capabilities), key: $0)
+                try await api.declareCapabilities(declaration, key: $0)
             }) else { return .configuration }
         } catch RunnerStop.unauthenticated {
             return .unauthenticated
@@ -157,7 +161,8 @@ final class RunnerLoop: @unchecked Sendable {
         let builder = BuilderFlow(context: context)
         let reviewer = ReviewerFlow(
             context: context, canRunReview: role != .general || ProviderTables.generated.canReview(context.interruption.provider))
-        let jobs = JobFlow(context: context, isolatedDriver: isolatedDriver)
+        let jobs = JobFlow(context: context, isolatedDriver: recommendationDriver)
+        let mentions = isolatedDriver.map { MentionFlow(context: context, driver: $0) }
         if let continuing {
             let settled = await settle {
                 switch continuing {
@@ -189,7 +194,7 @@ final class RunnerLoop: @unchecked Sendable {
                 }
             }
             let settled = await settle {
-                let acted = try await act(on: item, builder: builder, reviewer: reviewer, jobs: jobs)
+                let acted = try await act(on: item, builder: builder, reviewer: reviewer, jobs: jobs, mentions: mentions)
                 // A `none` that came back at once, from a server that did not
                 // hold the long poll, is not asked again at once either.
                 let hurried = item.kind == .none && context.timing.nextWait > 0
@@ -243,8 +248,8 @@ final class RunnerLoop: @unchecked Sendable {
     /// Acts on one item; false when there was nothing to do with it, or
     /// when the seat gave the work back: the loop then pauses before it
     /// asks again, since the server offers the same work at once.
-    private func act(on item: NextItem, builder: BuilderFlow, reviewer: ReviewerFlow, jobs: JobFlow) async throws
-        -> Bool {
+    private func act(on item: NextItem, builder: BuilderFlow, reviewer: ReviewerFlow, jobs: JobFlow,
+                     mentions: MentionFlow?) async throws -> Bool {
         switch item.kind {
         case .none:
             return true
@@ -293,7 +298,10 @@ final class RunnerLoop: @unchecked Sendable {
         case .review where role.actsAs(.reviewer):
             guard let end = try await reviewer.claim() else { return false }
             return end != .released
-        case .mention, .answer, .job, .task, .action, .review:
+        case .mention:
+            guard let mentions, let id = item.id.flatMap(UUID.init(uuidString:)) else { return false }
+            return try await mentions.run(id)
+        case .answer, .job, .task, .action, .review:
             return false
         }
     }

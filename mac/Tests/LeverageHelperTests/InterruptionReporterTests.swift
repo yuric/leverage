@@ -135,6 +135,33 @@ struct InterruptionReporterTests {
         for field in ["task_id", "review_id", "job_id"] { #expect(body[field] == nil) }
     }
 
+    @Test("A late interruption retries only the attempt report and never stops unrelated work")
+    func lateMentionInterruption() async throws {
+        let rig = try HelperRig()
+        let attemptID = UUID()
+        let attempts = Counter()
+        rig.api.script {
+            $0.reportSignedOut = { _, _, key in
+                if attempts.next() == 1 { throw URLError(.networkConnectionLost) }
+                return .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil),
+                                key: key.value, command: .reportSignedOut)
+            }
+        }
+        let line = InterruptionReporterTests.mentionLine(attemptID: attemptID, observedAt: observed)
+        let end = try RunEndReport(line: line.line())
+        _ = await reporter(rig).report(end, seatID: seat, credentialID: credential, toolVersion: nil)
+        #expect(rig.api.calls.map(\.operation) == [.reportSignedOut, .reportSignedOut])
+        let reports = rig.calls(.reportSignedOut)
+        #expect(reports.count == 2 && reports.first == reports.last)
+        #expect(reports.first?.body?["mention_attempt_id"] == .string(attemptID.contractString))
+        #expect(reports.first?.key?.value == "mention-signed-out-\(attemptID.contractString)")
+    }
+
+    private static func mentionLine(attemptID: UUID, observedAt: Date) -> RunEndReport {
+        RunEndReport(kind: .signedOut, window: nil, resetAt: nil, taskID: nil, reviewID: nil,
+                     mentionAttemptID: attemptID, toolVersion: "1.0", observedAt: observedAt)
+    }
+
     // MARK: A job
 
     private func jobLine(kind: RunEndReport.Kind) -> RunEndReport {

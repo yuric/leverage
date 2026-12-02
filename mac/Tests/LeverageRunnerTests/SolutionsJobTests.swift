@@ -92,7 +92,7 @@ struct SolutionsJobTests {
         let runner = loop(harness, driver: driver, verified: true)
         harness.next([.init(kind: .job)], then: runner)
         #expect(await runToEnd(runner) == 0)
-        #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array([.string("propose_solutions")]))
+        #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array([.string("mention"), .string("propose_solutions")]))
         #expect(driver.calls.value == 1)
         #expect(harness.operations == [.declareCapabilities, .getNext, .claimNextJob, .submitJobResult, .getNext])
         let submit = try #require(harness.calls(.submitJobResult).first)
@@ -178,7 +178,8 @@ struct SolutionsJobTests {
             let runner = loop(harness, driver: driver, verified: verified, role: role)
             harness.next([.init(kind: .job)], then: runner)
             #expect(await runToEnd(runner) == 0)
-            #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array([]))
+            let capabilities: [JSONValue] = verified && implemented ? [.string("mention")] : []
+            #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array(capabilities))
             #expect(harness.calls(.submitJobResult).isEmpty)
             #expect(harness.calls(.reportCost).isEmpty)
         }

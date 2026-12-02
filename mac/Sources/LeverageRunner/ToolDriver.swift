@@ -156,10 +156,10 @@ struct ProcessToolDriver: ToolDriver {
     /// The run's harness's translation (FR-068).
     let translation: any HarnessTranslation
 
-    init(run: RunConfiguration, tool: ToolSettings) {
+    init(run: RunConfiguration, tool: ToolSettings, translation: (any HarnessTranslation)? = nil) {
         self.run = run
         self.tool = tool
-        translation = HarnessTranslations.translation(for: run.harness, provider: run.provider)
+        self.translation = translation ?? HarnessTranslations.translation(for: run.harness, provider: run.provider)
     }
 
     /// The most bytes of prompt a tool run is started with, whatever it is
@@ -179,6 +179,12 @@ struct ProcessToolDriver: ToolDriver {
     }
 
     func execute(_ request: ToolRunRequest) async throws -> ToolRun {
+        try await execute(request, isolated: nil)
+    }
+
+    fileprivate func execute(_ request: ToolRunRequest, isolated: (any IsolatedHarnessTranslation)?) async throws
+        -> ToolRun {
+        try Task.checkCancellation()
         let prompt = request.prompt
         // Refused here, with a reason that names the sizes, where the Mac
         // would only answer `E2BIG`. A build, a review and an outward
@@ -202,7 +208,7 @@ struct ProcessToolDriver: ToolDriver {
         defer { if let scratch { try? FileManager.default.removeItem(at: scratch) } }
         let outputFile = scratch?.appendingPathComponent("last-message.txt")
 
-        let subprocess = subprocess(for: request, outputFile: outputFile)
+        let subprocess = subprocess(for: request, outputFile: outputFile, isolated: isolated)
 
         let result: SubprocessResult
         var stoppedFor: OutputLine?
@@ -219,8 +225,12 @@ struct ProcessToolDriver: ToolDriver {
         }
         // A stop the driver made for the tool's own output is no stop of
         // the run; any other is.
-        if Task.isCancelled || (result.endedBy == .stop && stoppedFor == nil) { throw CancellationError() }
         let record = RunEvidence.process(ToolRunRecord(result))
+        if Task.isCancelled || (result.endedBy == .stop && stoppedFor == nil) {
+            guard isolated != nil else { throw CancellationError() }
+            // Keep usage observed before canceling an isolated invocation for its attempt's receipt.
+            return .failed(.reportedError, record)
+        }
         switch stoppedFor {
         case .usage?:
             // The per-run ceiling: nothing to judge (FR-077).
@@ -303,7 +313,8 @@ struct ProcessToolDriver: ToolDriver {
     /// the harness's translation, its whole environment, the work folder,
     /// and the time limit. `outputFile` is where a tool that writes its
     /// answer to a file is told to write it.
-    func subprocess(for request: ToolRunRequest, outputFile: URL?) -> SubprocessRequest {
+    func subprocess(for request: ToolRunRequest, outputFile: URL?, isolated: (any IsolatedHarnessTranslation)? = nil)
+        -> SubprocessRequest {
         let seat = request.seatModel
         // A caller's limit (a job's, RD-34) only ever shortens the run.
         let seconds = max(1, min(request.timeLimitSeconds ?? run.timeoutSeconds, run.timeoutSeconds))
@@ -315,9 +326,20 @@ struct ProcessToolDriver: ToolDriver {
             model: model, effort: seat ? run.effort : nil,
             outputFile: outputFile?.path, timeoutSeconds: seconds, provider: run.provider,
             runFolder: run.runFolder?.path)
+        let arguments = isolated?.isolatedArguments(input) ?? translation.arguments(input)
+        let environment: [String: String]
+        if let isolated {
+            var allowed = Set(tool.toolEnvironment.keys)
+            if tool.providerToken != nil, let key = run.harness.descriptor.tool?.keyVariable?.value {
+                allowed.insert(key)
+            }
+            environment = isolated.isolatedEnvironment(input, tool: tool)
+                .filter { allowed.contains($0.key) && !$0.key.hasPrefix("LEVERAGE_") }
+        } else {
+            environment = translation.environment(input, tool: tool)
+        }
         return SubprocessRequest(
-            executable: tool.toolPath, arguments: translation.arguments(input),
-            environment: translation.environment(input, tool: tool),
+            executable: tool.toolPath, arguments: arguments, environment: environment,
             workingDirectory: request.folder.path, timeLimit: .seconds(seconds))
     }
 
@@ -330,13 +352,38 @@ struct ProcessToolDriver: ToolDriver {
     }
 }
 
+/// Keep ordinary work and isolated work on separate entry points.
+struct IsolatedProcessToolDriver: IsolatedToolDriver {
+    private let process: ProcessToolDriver
+    private let translation: any IsolatedHarnessTranslation
+
+    init?(_ process: ProcessToolDriver, descriptor: HarnessDescriptor) {
+        guard descriptor.harness == process.run.harness, descriptor.canDisableFileAndShellTools,
+              let translation = process.translation as? any IsolatedHarnessTranslation else { return nil }
+        self.process = process
+        self.translation = translation
+    }
+
+    func execute(_ request: ToolRunRequest) async throws -> ToolRun {
+        try await process.execute(request)
+    }
+
+    func executeIsolated(_ request: ToolRunRequest) async throws -> ToolRun {
+        try await process.execute(request, isolated: translation)
+    }
+
+    func spent(by run: ToolRun) -> RunSpent { process.spent(by: run) }
+}
+
 /// The driver of a run, chosen by its harness's runtime (ADR 0022): the
 /// process driver for a command-line tool. `main`, `Probe` and `EvalRun`
 /// each take their driver from here.
 enum RunDrivers {
     static func driver(for run: RunConfiguration) throws -> any ToolDriver {
         switch run.runtime {
-        case .cliTool(let tool): ProcessToolDriver(run: run, tool: tool)
+        case .cliTool(let tool):
+            let process = ProcessToolDriver(run: run, tool: tool)
+            return IsolatedProcessToolDriver(process, descriptor: run.harness.descriptor) ?? process
         }
     }
 }

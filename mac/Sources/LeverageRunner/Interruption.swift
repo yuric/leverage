@@ -101,7 +101,7 @@ struct Interruption: Sendable {
     /// record, and the provider's `http_outcomes` a provider reply's record;
     /// a failure they do not settle is a sign-out only when the sign-in
     /// probe says signed out (HD-5).
-    func decide(after evidence: RunEvidence, at now: Date) async -> Decision {
+    func decide(after evidence: RunEvidence, at now: Date, probeSignIn: Bool = true) async -> Decision {
         guard hasCredential, let harness else { return .goOnAsBefore }
         let outcome: RunOutcome
         switch evidence {
@@ -122,6 +122,7 @@ struct Interruption: Sendable {
             if case .http = evidence { return .goOnAsBefore }
             return .retryInPlace
         case .failed:
+            guard probeSignIn else { return .goOnAsBefore }
             switch await signInStatus() {
             case .signedOut: return .accountStopped(.signedOut)
             // A status command that said nothing is no sign-out: the run
