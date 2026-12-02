@@ -21,7 +21,7 @@ struct LeverageApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button(ShellCopy.addTask.text) { model.screens?.navigator.presentAddTask() }
-                    .keyboardShortcut("n")
+                    .keyboardShortcut(MainWindowShortcut.addTask.key)
                     .disabled(!model.isSignedIn)
             }
             CommandGroup(after: .newItem) {
@@ -36,6 +36,7 @@ struct LeverageApp: App {
                     .disabled(!model.canSignOut)
                 Divider()
             }
+            CommandMenuCommands()
         }
 
         Settings {

@@ -21,6 +21,16 @@ enum AgentsCopy: OwnerFacingCopy {
     case changeTitle, changeNote, changeEnabledLabel, turnOffNote, turnOnNote, changeSave, changeSaving
     case removeTitle, removeMessage, removeConfirm, cancel
 
+    // The live floor.
+    case noEnabledAgents, disabledAgents, agentActions, agentAction, effortUnavailable, effortNotReported
+    case waitingOnYou, waitingForAnAccount, paused, stopped, notConnectedYet, notConnected
+    case startingATask, doingAJob, reviewing, working, replyingInChat, idle
+    case anAccount, accountReset, accountResetUnknown, checksRunning
+    case ruleCheckJob, questionJob, approvalJob, contractDraftJob, solutionsJob
+    case workElapsed, reviewElapsed, waitElapsed, criteriaPassed
+    case nextBuildTask, noNextBuildTask, reportedSpend, reportedSpendToday, doneToday, stateCount
+    case waitNeedsYou, moreItem, moreItems, openTask, openItem
+
     // The Connect sheet.
     case connectTitle, modeRunOnLogin, modeOwn, roleLabel, nameLabel, namePlaceholder, nameRequired
     case loginLabel, noLogins, geminiHidden, providerLabel
@@ -38,6 +48,48 @@ enum AgentsCopy: OwnerFacingCopy {
 
     var text: String {
         switch self {
+        case .noEnabledAgents: "No agents are turned on."
+        case .disabledAgents: "Turned-off agents"
+        case .agentActions: "Actions for {agent}"
+        case .agentAction: "{action} for {agent}"
+        case .effortUnavailable: "Effort unavailable"
+        case .effortNotReported: "Effort not reported yet"
+        case .waitingOnYou: "Waiting on you"
+        case .waitingForAnAccount: "Waiting for an account"
+        case .paused: "Paused"
+        case .stopped: "Stopped"
+        case .notConnectedYet: "Not connected yet"
+        case .notConnected: "Not connected"
+        case .startingATask: "Starting a task"
+        case .doingAJob: "Doing a job"
+        case .reviewing: "Reviewing"
+        case .working: "Working"
+        case .replyingInChat: "Replying in chat"
+        case .idle: "Idle"
+        case .anAccount: "an account"
+        case .accountReset: "{account} resets at {time}."
+        case .accountResetUnknown: "No reset time is known for {account}."
+        case .checksRunning: "Checks running"
+        case .ruleCheckJob: "Checking a rule"
+        case .questionJob: "Looking into a question"
+        case .approvalJob: "Checking an action"
+        case .contractDraftJob: "Drafting a task contract"
+        case .solutionsJob: "Suggesting solutions"
+        case .workElapsed: "On this task for {time}"
+        case .reviewElapsed: "Reviewing for {time}"
+        case .waitElapsed: "Waiting for {time}"
+        case .criteriaPassed: "{passed} of {total} criteria passed"
+        case .nextBuildTask: "Next build task"
+        case .noNextBuildTask: "No task it can take now"
+        case .reportedSpend: "Reported spend {amount}"
+        case .reportedSpendToday: "Reported spend today {amount}"
+        case .doneToday: "{count} done today"
+        case .stateCount: "{count} {state}"
+        case .waitNeedsYou: "This task needs your attention."
+        case .moreItem: "1 more item needs you"
+        case .moreItems: "{count} more items need you"
+        case .openTask: "Open task"
+        case .openItem: "Open in Needs you"
         case .loading: "Loading the agents…"
         case .empty: "No agents yet. Connect one to give it work."
         case .emptyNeedsLogin: "No login has been added yet, so an agent has nothing to run on."
@@ -92,7 +144,7 @@ enum AgentsCopy: OwnerFacingCopy {
         case .changeNote: "Changes apply the next time the agent starts a run."
         case .changeEnabledLabel: "Turned on"
         case .turnOffNote: "Turning it off stops its run and sends any task it is building back to waiting."
-        case .turnOnNote: "Turning it on does not start it. Choose Start on its row."
+        case .turnOnNote: "Turning it on does not start it. Choose Start from its menu."
         case .changeSave: "Save"
         case .changeSaving: "Saving…"
         case .removeTitle: "Remove {name}?"
@@ -163,6 +215,37 @@ enum AgentsCopy: OwnerFacingCopy {
         case .planner: .rolePlanner
         case .orchestrator: .roleOrchestrator
         }
+    }
+
+    static func state(_ state: FloorState) -> Self {
+        switch state {
+        case .waitingOnYou: .waitingOnYou
+        case .waitingForAnAccount: .waitingForAnAccount
+        case .paused: .paused
+        case .stopped: .stopped
+        case .notConnectedYet: .notConnectedYet
+        case .notConnected: .notConnected
+        case .startingATask: .startingATask
+        case .doingAJob: .doingAJob
+        case .reviewing: .reviewing
+        case .working: .working
+        case .replyingInChat: .replyingInChat
+        case .idle: .idle
+        }
+    }
+
+    static func job(_ kind: JobKind) -> Self {
+        switch kind {
+        case .ruleCheck: .ruleCheckJob
+        case .question: .questionJob
+        case .approval: .approvalJob
+        case .contractDraft: .contractDraftJob
+        case .proposeSolutions: .solutionsJob
+        }
+    }
+
+    static func dollars(_ amount: Decimal) -> String {
+        amount.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")))
     }
 }
 

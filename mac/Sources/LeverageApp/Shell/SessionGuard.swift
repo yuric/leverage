@@ -60,11 +60,17 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.workspaceExport() }
     }
 
+    func searchWorkspace(query: String) async throws -> WorkspaceSearch {
+        try await guarded { try await base.searchWorkspace(query: query) }
+    }
     func board() async throws -> Board { try await guarded { try await base.board() } }
 
     func task(id: UUID) async throws -> TaskPage { try await guarded { try await base.task(id: id) } }
 
     func seats() async throws -> SeatsList { try await guarded { try await base.seats() } }
+    func agentFloor(since: Date) async throws -> AgentFloor {
+        try await guarded { try await base.agentFloor(since: since) }
+    }
 
     func credentials() async throws -> CredentialsList { try await guarded { try await base.credentials() } }
 

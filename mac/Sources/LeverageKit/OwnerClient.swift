@@ -61,6 +61,10 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
         try await transport.read(.getWorkspaceExport)
     }
 
+    public func searchWorkspace(query: String) async throws -> WorkspaceSearch {
+        try await transport.read(.searchWorkspace, query: [URLQueryItem(name: "q", value: query)])
+    }
+
     public func board() async throws -> Board {
         try await transport.read(.getBoard)
     }
@@ -71,6 +75,12 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
 
     public func seats() async throws -> SeatsList {
         try await transport.read(.listSeats)
+    }
+
+    public func agentFloor(since: Date) async throws -> AgentFloor {
+        try await transport.read(.getAgentFloor, query: [
+            URLQueryItem(name: "since", value: LeverageJSON.string(from: since))
+        ])
     }
 
     public func credentials() async throws -> CredentialsList {

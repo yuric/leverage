@@ -52,7 +52,8 @@ struct AppShell: View {
     let signOut: @MainActor () async -> Void
 
     var body: some View {
-        Group {
+        @Bindable var navigator = context.navigator
+        return CommandMenuHost(context: context) {
             switch context.setup.presentation {
             case .undecided:
                 // Nothing until the first read says which it is, so the app
@@ -64,14 +65,17 @@ struct AppShell: View {
                 app
             }
         }
+        .setupSheetOpen(navigator.isAddTaskPresented)
+        .sheet(isPresented: $navigator.isAddTaskPresented) {
+            AddTaskSheet().environment(context)
+        }
         .environment(context)
         .task { await context.watchSetup() }
         .task { await context.startInbox() }
     }
 
     private var app: some View {
-        @Bindable var navigator = context.navigator
-        return HStack(alignment: .top, spacing: Tokens.Spacing.window) {
+        HStack(alignment: .top, spacing: Tokens.Spacing.window) {
             SidePane(context: context, settingsAreOpen: settingsAreOpen, signOut: signOut)
             VStack(spacing: 0) {
                 Toolbar(context: context)
@@ -85,10 +89,6 @@ struct AppShell: View {
         .padding(Tokens.Spacing.window)
         .overlayPreferenceValue(SpotlightAnchorKey.self) { anchors in
             SpotlightLayer(setup: context.setup, navigator: context.navigator, anchors: anchors)
-        }
-        .setupSheetOpen(navigator.isAddTaskPresented)
-        .sheet(isPresented: $navigator.isAddTaskPresented) {
-            AddTaskSheet().environment(context)
         }
     }
 

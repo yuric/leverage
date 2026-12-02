@@ -21,16 +21,12 @@ struct TaskPageView: View {
 private struct TaskPageHost: View {
     let taskID: UUID
     @Environment(ScreenContext.self) private var context
-    @State private var box = ScreenModelBox<TaskPageModel>()
-
     var body: some View {
-        let model = box.model {
-            TaskPageModel(
-                taskID: taskID, api: context.owner, noteRead: { [feed = context.feed] in feed.noteRead(asOfSeq: $0) },
-                editOnOpen: context.navigator.takeEditRequest(for: taskID))
-        }
+        let model = context.taskPageModel(for: taskID)
         TaskPageContent(model: model, projects: context.paneProjects.filter { $0.contentDeletedAt == nil })
+            .id(ObjectIdentifier(model))
             .task {
+                if context.navigator.takeEditRequest(for: taskID) { model.requestEditingOnLoad() }
                 model.attach(to: context.feed)
                 await model.load()
             }
@@ -123,6 +119,7 @@ struct TaskPageContent: View {
 /// The page's sections, one under another.
 struct TaskPageBody: View {
     @Bindable var model: TaskPageModel
+    @Environment(ScreenContext.self) private var context: ScreenContext?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -170,13 +167,19 @@ struct TaskPageBody: View {
                 }
             }
             Spacer(minLength: 0)
-            if model.canChangeSettings || model.canCancel || model.canDeleteContent {
+            if model.canChangeSettings || model.canCancel || model.canDeleteContent || model.openInboxItemID != nil {
                 Menu {
                     if model.canChangeSettings {
-                        Button(TaskPageCopy.taskSettings.text) { model.beginChangingSettings() }
+                        Button(TaskPageCopy.taskSettings.text) { perform(.changePriority) }
+                    }
+                    if let id = model.openInboxItemID, let context {
+                        Button(CommandMenuCopy.openInNeedsYou.text) {
+                            guard model.hasOpenInboxItem(id) else { return }
+                            context.navigator.open(inboxItem: id)
+                        }
                     }
                     if model.canCancel {
-                        Button(TaskPageCopy.cancelTask.text, role: .destructive) { model.askToCancel() }
+                        Button(TaskPageCopy.cancelTask.text, role: .destructive) { perform(.cancel) }
                     }
                     if model.canDeleteContent {
                         Button(TaskPageCopy.deleteContent.text, role: .destructive) { model.askToDeleteContent() }
@@ -204,15 +207,19 @@ struct TaskPageBody: View {
                     Button(TaskPageCopy.changeTask.text) { model.beginEditing() }
                 }
                 if model.canPause {
-                    Button(TaskPageCopy.pauseTask.text) { Task { await model.pauseTask() } }
+                    Button(TaskPageCopy.pauseTask.text) { perform(.hold) }
                 }
                 if model.canContinue {
-                    Button(TaskPageCopy.continueTask.text) { Task { await model.continueTask() } }
+                    Button(TaskPageCopy.continueTask.text) { perform(.resume) }
                         .buttonStyle(PrimaryButtonStyle())
                 }
                 if model.isBusy { ProgressView().controlSize(.small) }
             }
         }
+    }
+
+    private func perform(_ action: TaskPageCommand) {
+        Task { await model.perform(action) }
     }
 
     private func noteBox(_ text: String) -> some View {
@@ -234,7 +241,7 @@ struct TaskPageBody: View {
                 if model.canChangeTask {
                     Button(TaskPageCopy.changeTask.text) { model.beginEditing() }
                 }
-                Button(TaskPageCopy.cancelTask.text, role: .destructive) { model.askToCancel() }
+                Button(TaskPageCopy.cancelTask.text, role: .destructive) { perform(.cancel) }
                 if model.isBusy { ProgressView().controlSize(.small) }
             }
             .disabled(model.isBusy)
@@ -297,7 +304,7 @@ struct TaskPageBody: View {
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(!model.canSend)
                 if model.canDraftDetails {
-                    Button(TaskPageCopy.draftDetails.text) { Task { await model.draftDetails() } }
+                    Button(TaskPageCopy.draftDetails.text) { perform(.draftContract) }
                 }
                 if model.isBusy {
                     ProgressView().controlSize(.small)

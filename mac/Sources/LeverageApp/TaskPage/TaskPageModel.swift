@@ -125,6 +125,8 @@ final class TaskPageModel {
         self.editOnOpen = editOnOpen
     }
 
+    func requestEditingOnLoad() { editOnOpen = true }
+
     // MARK: what the page shows
 
     var title: String { isContentDeleted ? TaskPageCopy.deletedTask.text : (page?.task.title ?? "") }

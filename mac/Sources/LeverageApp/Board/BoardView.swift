@@ -21,12 +21,8 @@ final class ScreenModelBox<Model> {
 /// its `ScreenContext` in the environment.
 struct BoardView: View {
     @Environment(ScreenContext.self) private var context
-    @State private var box = ScreenModelBox<BoardModel>()
-
     var body: some View {
-        let model = box.model {
-            BoardModel(api: context.owner, noteRead: { [feed = context.feed] in feed.noteRead(asOfSeq: $0) })
-        }
+        let model = context.board
         VStack(alignment: .leading, spacing: 12) {
             // Setup's line or checklist, only while one applies.
             if SetupBoardHeader.showsChecklist(context.setup) || context.setup.sentTaskTitle != nil {
@@ -41,6 +37,10 @@ struct BoardView: View {
             await model.load()
         }
         .onDisappear { model.detach() }
+        .task(id: context.navigator.selectedBoardTaskID) {
+            guard let id = context.focusedTaskID else { return }
+            await context.taskPageModel(for: id).load()
+        }
     }
 }
 
@@ -57,6 +57,8 @@ struct BoardContent: View {
         guard let setup = context?.setup, setup.presentation == .checklist else { return nil }
         return setup.facts.doneTask?.id
     }
+
+    private var visibleIDs: [UUID] { model.visibleTaskIDs(matching: navigator.boardFilter) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -80,7 +82,8 @@ struct BoardContent: View {
             }
             ScrollViewReader { reader in
                 ScrollView([.horizontal, .vertical]) {
-                    BoardLanes(lanes: model.lanes(matching: navigator.boardFilter), open: open)
+                    BoardLanes(lanes: model.lanes(matching: navigator.boardFilter),
+                               open: open, selected: navigator.selectedBoardTaskID)
                         .padding(.bottom, 8)
                 }
                 .spotlightAnchor(.boardLanes)
@@ -89,6 +92,14 @@ struct BoardContent: View {
                     guard let id = litCardID else { return }
                     reader.scrollTo(id, anchor: .center)
                 }
+                .onChange(of: navigator.selectedBoardTaskID) { _, id in
+                    if let id { reader.scrollTo(id) }
+                }
+            }
+        }
+        .onChange(of: visibleIDs, initial: true) { _, ids in
+            if let selected = navigator.selectedBoardTaskID, !ids.contains(selected) {
+                navigator.selectedBoardTaskID = nil
             }
         }
     }
@@ -137,11 +148,12 @@ struct BoardContent: View {
 struct BoardLanes: View {
     let lanes: [LaneContent]
     let open: (UUID) -> Void
+    var selected: UUID? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             ForEach(lanes) { lane in
-                LaneView(content: lane, open: open)
+                LaneView(content: lane, open: open, selected: selected)
             }
         }
     }
@@ -151,6 +163,7 @@ struct BoardLanes: View {
 struct LaneView: View {
     let content: LaneContent
     let open: (UUID) -> Void
+    var selected: UUID? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -173,7 +186,7 @@ struct LaneView: View {
                                 .strokeBorder(Tokens.Palette.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
                 } else {
                     ForEach(content.cards) { card in
-                        TaskCard(card: card, open: open)
+                        TaskCard(card: card, open: open, isSelected: card.id == selected)
                             .id(card.id)
                     }
                 }

@@ -62,6 +62,25 @@ struct InboxWatcherTests {
         #expect(rig.watcher.openCount == 3)
     }
 
+    @Test("open items keep their distinct names after relaunch and after one new notification")
+    func namesForPreviouslyAnnouncedItems() async {
+        let older = Fixtures.pastRound(seq: 4)
+        let newer = Fixtures.pastRound(seq: 5, task: Fixtures.otherTaskID)
+        let rig = makeRig(open: [older, newer], stored: 5)
+        await rig.watcher.start()
+        #expect(rig.notifier.posted.value.isEmpty)
+        #expect(rig.watcher.openItemNames.taskTitle(older.aboutID) == Fixtures.taskTitle)
+        #expect(rig.watcher.openItemNames.taskTitle(newer.aboutID) == Fixtures.otherTitle)
+
+        let fresh = Fixtures.signedOut(seq: 6)
+        rig.open.update { $0.append(fresh) }
+        await rig.watcher.handle(events: [Fixtures.opened(seq: 6, item: fresh.id, kind: fresh.kind)])
+        #expect(rig.notifier.posted.value.map(\.itemID) == [fresh.id])
+        #expect(rig.cursor.stored.value == 6)
+        #expect(rig.watcher.openItemNames.taskTitle(older.aboutID) == Fixtures.taskTitle)
+        #expect(rig.watcher.openItemNames.taskTitle(newer.aboutID) == Fixtures.otherTitle)
+    }
+
     @Test("Both agent task items announce their Needs you headings and bodies")
     func announcesAgentTaskItems() async {
         let rig = makeRig(open: [

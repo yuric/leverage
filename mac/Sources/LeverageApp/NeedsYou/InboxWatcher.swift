@@ -22,7 +22,9 @@ final class InboxWatcher {
     enum Permission: Equatable, Sendable { case unknown, given, notGiven }
 
     /// How many items are open.
-    private(set) var openCount = 0
+    var openCount: Int { openItems.count }
+    private(set) var openItems: [InboxItem] = []
+    private(set) var openItemNames = NeedsYouNames()
     private(set) var permission: Permission = .unknown
 
     /// The line the Needs you screen carries when notifications are off (HM-28).
@@ -222,7 +224,7 @@ final class InboxWatcher {
             if !(error is CancellationError) { log.warning("the inbox could not be read: \(error.localizedDescription)") }
             return false
         }
-        openCount = items.count
+        openItems = items
         await refreshPermission()
 
         let above = currentCursor()
@@ -232,11 +234,16 @@ final class InboxWatcher {
             guard $0.type == .inboxOpened, $0.seq > above, let id = $0.subjectID else { return false }
             return !open.contains(id) && !announced.contains(id)
         }
-        guard !fresh.isEmpty || !settled.isEmpty else { return true }
-
-        let basicNames = await ((try? await NeedsYouNames.read(from: owner).names) ?? NeedsYouNames())
-            .checkingOrchestrator(for: fresh, from: owner)
-        let names = (try? await basicNames.addingDetails(for: fresh, from: owner)) ?? basicNames
+        guard !items.isEmpty || !settled.isEmpty else {
+            openItemNames = NeedsYouNames()
+            return true
+        }
+        // The command menu needs names for open items even when the cursor
+        // has already passed them. The cursor still controls notices only.
+        let basicNames = await ((try? await NeedsYouNames.read(from: owner).names) ?? openItemNames)
+            .checkingOrchestrator(for: items, from: owner)
+        let names = (try? await basicNames.addingDetails(for: items, from: owner)) ?? basicNames
+        openItemNames = names
         var pending: [Announcement] = fresh.map {
             Announcement(
                 seq: $0.openedSeq, id: $0.id, title: NeedsYouWords.heading(for: $0, names: names),

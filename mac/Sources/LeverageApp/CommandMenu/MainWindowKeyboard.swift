@@ -1,0 +1,94 @@
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+
+enum MainWindowShortcut: String {
+    case menu = "k"
+    case find = "f"
+    case addTask = "n"
+
+    var key: KeyEquivalent { KeyEquivalent(Character(rawValue)) }
+    var label: String { "⌘" + rawValue.uppercased() }
+}
+
+/// Receives shortcuts before an editor can consume Command-F, and leaves
+/// navigation keys to text fields, sheets and other windows.
+struct MainWindowKeyboard: NSViewRepresentable {
+    let handle: (NSEvent, NSWindow) -> Bool
+
+    func makeNSView(context: Context) -> MainWindowKeyMonitor {
+        MainWindowKeyMonitor()
+    }
+
+    func updateNSView(_ view: MainWindowKeyMonitor, context: Context) {
+        view.handle = handle
+    }
+
+    static func dismantleNSView(_ view: MainWindowKeyMonitor, coordinator: ()) {
+        view.stop()
+    }
+}
+
+final class MainWindowKeyMonitor: NSView {
+    var handle: ((NSEvent, NSWindow) -> Bool)?
+    private var monitor: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        stop()
+        if window != nil {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                self?.route(event) == true ? nil : event
+            }
+        }
+    }
+
+    func route(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window, window.attachedSheet == nil else { return false }
+        return handle?(event, window) == true
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+}
+
+/// The arrows in a screen use its actual visible row order.
+extension ScreenContext {
+    func navigateRows(keyCode: Int) -> Bool {
+        let movement: Int
+        switch keyCode {
+        case kVK_UpArrow: movement = -1
+        case kVK_DownArrow: movement = 1
+        case kVK_Return, kVK_ANSI_KeypadEnter: movement = 0
+        default: return false
+        }
+        switch navigator.place {
+        case .board where navigator.openTaskID == nil:
+            let ids = board.visibleTaskIDs(matching: navigator.boardFilter)
+            if movement == 0 {
+                guard let id = navigator.selectedBoardTaskID, ids.contains(id) else { return false }
+                navigator.open(task: id)
+            } else {
+                guard !ids.isEmpty else { return false }
+                navigator.selectedBoardTaskID = KeyboardSelection.moving(
+                    from: navigator.selectedBoardTaskID, by: movement, among: ids)
+            }
+            return true
+        case .needsYou:
+            let ids = needsYou.rows.map(\.id)
+            if movement == 0 {
+                guard let id = navigator.selectedInboxID, ids.contains(id) else { return false }
+                navigator.open(inboxItem: id)
+            } else {
+                guard !ids.isEmpty else { return false }
+                navigator.closeInboxItem()
+                navigator.selectedInboxID = KeyboardSelection.moving(from: navigator.selectedInboxID, by: movement, among: ids)
+            }
+            return true
+        default:
+            return false
+        }
+    }
+}

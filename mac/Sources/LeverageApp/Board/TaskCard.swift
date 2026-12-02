@@ -5,6 +5,7 @@ import SwiftUI
 struct TaskCard: View {
     let card: BoardCard
     let open: (UUID) -> Void
+    var isSelected = false
     /// Setup lights the card of the first finished task; absent outside the shell.
     @Environment(ScreenContext.self) private var context: ScreenContext?
 
@@ -46,11 +47,13 @@ struct TaskCard: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
-                    .strokeBorder(Tokens.Palette.line, lineWidth: 1))
+                    .strokeBorder(isSelected ? Tokens.Palette.primary : Tokens.Palette.line,
+                                  lineWidth: isSelected ? 2 : 1))
             .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .spotlightAnchor(
             context?.setup.presentation == .checklist && context?.setup.facts.doneTask?.id == card.id ? .doneTask : nil)
     }

@@ -92,11 +92,17 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         public var workspaceExport: @Sendable () async throws -> WorkspaceExport = {
             throw FakeAPIError.notScripted(.getWorkspaceExport)
         }
+        public var searchWorkspace: @Sendable (String) async throws -> WorkspaceSearch = { _ in
+            throw FakeAPIError.notScripted(.searchWorkspace)
+        }
         public var board: @Sendable () async throws -> Board = { throw FakeAPIError.notScripted(.getBoard) }
         public var task: @Sendable (UUID) async throws -> TaskPage = { _ in throw FakeAPIError.notScripted(.getTask) }
         public var addComment: @Sendable (UUID, AddCommentRequest, IdempotencyKey) async throws
             -> CommandOutcome<AddCommentResult> = { _, _, _ in throw FakeAPIError.notScripted(.addTaskComment) }
         public var seats: @Sendable () async throws -> SeatsList = { throw FakeAPIError.notScripted(.listSeats) }
+        public var agentFloor: @Sendable (Date) async throws -> AgentFloor = { _ in
+            throw FakeAPIError.notScripted(.getAgentFloor)
+        }
         public var credentials: @Sendable () async throws -> CredentialsList = {
             throw FakeAPIError.notScripted(.listCredentials)
         }
@@ -324,6 +330,10 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         try await record(.getWorkspaceExport).workspaceExport()
     }
 
+    public func searchWorkspace(query: String) async throws -> WorkspaceSearch {
+        try await record(.searchWorkspace, ["q": query]).searchWorkspace(query)
+    }
+
     public func board() async throws -> Board {
         try await record(.getBoard).board()
     }
@@ -334,6 +344,11 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
 
     public func seats() async throws -> SeatsList {
         try await record(.listSeats).seats()
+    }
+
+    public func agentFloor(since: Date) async throws -> AgentFloor {
+        let call = FakeCall(.getAgentFloor, query: ["since": LeverageJSON.string(from: since)])
+        return try await state.record(call).agentFloor(since)
     }
 
     public func credentials() async throws -> CredentialsList {

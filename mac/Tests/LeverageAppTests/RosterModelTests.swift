@@ -1,7 +1,6 @@
 import Foundation
 import LeverageKit
 import LeverageTestSupport
-import SwiftUI
 import Testing
 
 @testable import LeverageApp
@@ -402,45 +401,6 @@ struct RosterModelTests {
         await model.confirmRemoval()
         let keys = Fixtures.calls(owner, .removeSeat).map(\.key)
         #expect(keys.count == 2 && keys[0] == keys[1])
-    }
-
-    // MARK: staying current
-
-    @Test("an event from the tail reads the roster again")
-    func readsAgainOnEvents() async {
-        let owner = Fixtures.owner()
-        let batches = Locked<[EventsPage]>([])
-        owner.script {
-            $0.events = { _, _, _ in
-                while true {
-                    if let page = batches.update({ $0.isEmpty ? nil : $0.removeFirst() }) { return page }
-                    try await Task.sleep(for: .milliseconds(2))
-                }
-            }
-        }
-        let feed = EventFeed(owner: owner, waitSeconds: 25, retryDelay: .milliseconds(5))
-        let model = RosterModel(api: owner, noteRead: { feed.noteRead(asOfSeq: $0) }, now: { now }, timing: .quick)
-        model.attach(to: feed)
-        await model.load()
-        #expect(model.rows.count == 3)
-        owner.script { $0.seats = { SeatsList(seats: [Fixtures.seat(Fixtures.ownID, name: "Only one")], asOfSeq: 13) } }
-        batches.update { $0.append(EventsPage(events: [ShellFixtures.event(seq: 13)], nextAfterSeq: 13)) }
-        #expect(await ShellFixtures.eventually(timeout: .seconds(30)) { model.rows.map(\.name) == ["Only one"] })
-        model.detach()
-        feed.stop()
-    }
-
-    @Test("it also reads again on a timer, because last polled and running are not events")
-    func readsOnATimer() async {
-        let owner = Fixtures.owner()
-        let model = makeModel(owner)
-        let keeping = Task { await model.keepCurrent(every: .milliseconds(5)) }
-        #expect(await ShellFixtures.eventually(timeout: .seconds(30)) { Fixtures.calls(owner, .listSeats).count >= 3 })
-        keeping.cancel()
-        await keeping.value
-        let after = Fixtures.calls(owner, .listSeats).count
-        try? await Task.sleep(for: .milliseconds(40))
-        #expect(Fixtures.calls(owner, .listSeats).count == after)
     }
 
     // MARK: the four words of an agent's state (HM-45)
@@ -867,34 +827,6 @@ struct RosterModelTests {
         #expect(row?.roleLine == "Planner. Running. Waiting for work.")
     }
 
-    // MARK: the screen
-
-    @Test("the roster draws loaded, empty, failed and with its confirmation, light and dark")
-    func renders() async {
-        let loaded = makeModel(Fixtures.owner(board: Fixtures.board(building: "Fix rounding", by: Fixtures.builderID)))
-        await loaded.load()
-        let draw = { (model: RosterModel, dark: Bool) in
-            Fixtures.draws(RosterContent(model: model, connect: {}, openCredentials: {}).environment(\.colorScheme, dark ? .dark : .light))
-        }
-        #expect(draw(loaded, false))
-        #expect(draw(loaded, true))
-        let checker = await orchestratorRow(tested: [])
-        #expect(checker?.notTestedNote == note)
-        let checkerModel = RosterModel(
-            api: Fixtures.owner(seats: SeatsList(seats: [Fixtures.seat(orchestratorID, name: "Checker", role: .orchestrator, credential: Fixtures.loginID, run: .running)], asOfSeq: 1)),
-            noteRead: { _ in }, now: { now }, timing: .quick, testedProviders: [])
-        await checkerModel.load()
-        #expect(draw(checkerModel, false))
-        #expect(draw(checkerModel, true))
-        let empty = makeModel(Fixtures.owner(seats: SeatsList(seats: [], asOfSeq: 1)))
-        await empty.load()
-        #expect(draw(empty, false))
-        let owner = Fixtures.owner()
-        owner.script { $0.seats = { throw URLError(.timedOut) } }
-        let failed = makeModel(owner)
-        await failed.load()
-        #expect(draw(failed, false))
-    }
 }
 
 extension RosterModelTests {
@@ -904,7 +836,7 @@ extension RosterModelTests {
         let prompt = AgentFixtures.seat(AgentFixtures.ownID, name: "Prompt")
         for (seat, expected) in [(native, ["Start", "Pause", "Change", "Remove"]), (prompt, ["Pause", "Change", "Remove"])] {
             let row = RosterRow(seat: seat, loginName: nil, doing: nil, now: Date())
-            #expect(RosterRowView.menuItems(for: row).map(\.text) == expected)
+            #expect(AgentActionsMenu.menuItems(for: row).map(\.text) == expected)
         }
     }
 

@@ -163,10 +163,26 @@ extension LeverageEndToEnd {
             let owner = try await setup(in: folder)
             let (agent, seatID) = try await connectPrompt("Holding agent", owner: owner, folder: folder)
             let work = try folder.folder("work")
-            let task = try await owner.addReadyTask(
-                title: "Give this task back when Deliver turns off", criteria: ["example.txt exists."], folder: work).task
+            let taskTitle = "Give this task back when Deliver turns off"
+            let task = try await owner.addReadyTask(title: taskTitle, criteria: ["example.txt exists."], folder: work).task
+
+            let midnight = Calendar.current.startOfDay(for: Date())
+            let floorBeforeClaim = try await owner.agentFloor(since: midnight)
+            let beforeClaimCard = try #require(floorBeforeClaim.cards.first { $0.id == seatID })
+            #expect(beforeClaimCard.work == nil)
+
             let claim = try await agent.claimTask()
+            let afterCommit = ContinuousClock.now
             try #require(claim.task.id == task && claim.lease.seatID == seatID)
+            try await eventually("the committed claim appears on the holder's Agents card", deadline: 5) {
+                let floor = try await owner.agentFloor(since: midnight)
+                guard let card = floor.cards.first(where: { $0.id == seatID }), card.state == .working,
+                      case .task(let heldTask, _, _, _, _, _) = card.work else { return false }
+                return heldTask.id == task && heldTask.title == taskTitle
+            }
+            let delay = afterCommit.duration(to: .now)
+            try #require(delay <= .seconds(5))
+            print("Claim acknowledgement to Working card: \(delay)")
             try #require(try await owner.task(id: task).task.state == .working)
 
             _ = try await owner.changeSeat(

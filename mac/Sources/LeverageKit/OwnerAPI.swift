@@ -30,12 +30,16 @@ public protocol OwnerAPI: Sendable {
     func imaginariumCatalog() async throws -> ImaginariumCatalog
     /// `get_workspace_export`.
     func workspaceExport() async throws -> WorkspaceExport
+    /// `search_workspace`: up to twenty titled destinations in this workspace.
+    func searchWorkspace(query: String) async throws -> WorkspaceSearch
     /// `get_board`.
     func board() async throws -> Board
     /// `get_task`.
     func task(id: UUID) async throws -> TaskPage
     /// `list_seats`.
     func seats() async throws -> SeatsList
+    /// `get_agent_floor` with midnight in the Mac's current time zone.
+    func agentFloor(since: Date) async throws -> AgentFloor
     /// `list_credentials`.
     func credentials() async throws -> CredentialsList
     /// `get_system_health`.

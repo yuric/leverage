@@ -27,7 +27,7 @@ enum ContractDocument {
         }
     }
 
-    static let served = coreLoop + handoff + ruleChecks + questionsAndApprovals + credentials + roundTwo + subscription
+    static let served = coreLoop + handoff + ruleChecks + questionsAndApprovals + credentials + roundTwo + subscription + directing
 
     // Milestone 2 (Core loop).
     static let coreLoop: [String] = [
@@ -79,6 +79,7 @@ enum ContractDocument {
 
     static let roundTwo = ["create_task", "report_model"]
     static let subscription = ["get_owner_identity"]
+    static let directing = ["get_agent_floor", "search_workspace"]
 
     /// The registry entry of one operation.
     static func operation(_ id: String) -> JSONValue? {
@@ -162,8 +163,13 @@ struct ContractExamplesTests {
         "BriefingResponse": decodes(BriefingResponse.self),
         "Health": decodes(Health.self),
         "EventsPage": decodes(EventsPage.self),
+        "SearchResults": decodes(WorkspaceSearch.self),
         "Board": decodes(Board.self),
         "TaskPage": decodes(TaskPage.self),
+        "AgentFloor": decodes(AgentFloor.self),
+        "FloorTask": decodes(FloorTask.self),
+        "FloorWork": decodes(FloorWork.self),
+        "NamedSeat": decodes(NamedSeat.self),
         "SeatsList": decodes(SeatsList.self),
         "CredentialsList": decodes(CredentialsList.self),
         "SystemHealth": decodes(SystemHealth.self),
@@ -206,7 +212,7 @@ struct ContractExamplesTests {
 
     @Test("every served operation is in the registry and the interface schema")
     func servedOperationsExist() {
-        #expect(ContractDocument.served.count == 114)
+        #expect(ContractDocument.served.count == 116)
         #expect(ContractDocument.handoff.first == "report_limit")
         #expect(ContractDocument.handoff.last == "change_seat")
         #expect(ContractDocument.ruleChecks.first == "claim_next_job")

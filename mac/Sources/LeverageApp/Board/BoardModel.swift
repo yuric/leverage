@@ -239,6 +239,10 @@ final class BoardModel {
         return shown.map { lane in LaneContent(lane: lane, cards: matching.filter { $0.lane == lane }) }
     }
 
+    func visibleTaskIDs(matching filter: BoardFilter) -> [UUID] {
+        lanes(matching: filter).flatMap { $0.cards.map(\.id) }
+    }
+
     /// Reads the board and the names of the agents.
     func load() async {
         generation += 1

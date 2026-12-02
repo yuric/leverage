@@ -147,9 +147,15 @@ struct ClientPathsTests {
         "list_events": ClientCall(query: ["after_seq": "12", "limit": "50", "wait": "30"]) {
             _ = try await $0.owner.events(afterSeq: 12, limit: 50, wait: 30)
         },
+        "search_workspace": ClientCall(query: ["q": "C++ & Swift"]) {
+            _ = try await $0.owner.searchWorkspace(query: "C++ & Swift")
+        },
         "get_board": ClientCall { _ = try await $0.owner.board() },
         "get_task": ClientCall(path: ["id": F.id(F.task)]) { _ = try await $0.owner.task(id: F.task) },
         "list_seats": ClientCall { _ = try await $0.owner.seats() },
+        "get_agent_floor": ClientCall(query: ["since": "2026-01-01T00:00:00.5Z"]) {
+            _ = try await $0.owner.agentFloor(since: F.observed)
+        },
         "list_credentials": ClientCall { _ = try await $0.owner.credentials() },
         "get_system_health": ClientCall { _ = try await $0.owner.systemHealth() },
         "get_helper_request": ClientCall(

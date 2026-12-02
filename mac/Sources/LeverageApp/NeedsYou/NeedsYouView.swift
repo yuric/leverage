@@ -6,21 +6,8 @@ import SwiftUI
 /// environment.
 struct NeedsYouView: View {
     @Environment(ScreenContext.self) private var context
-    @State private var box = ScreenModelBox<NeedsYouModel>()
-
     var body: some View {
-        let model = box.model {
-            NeedsYouModel(
-                api: context.owner, noteRead: { [feed = context.feed] in feed.noteRead(asOfSeq: $0) },
-                openTask: { [navigator = context.navigator] task, editing in navigator.open(task: task, editing: editing) },
-                openAgents: { [navigator = context.navigator] in navigator.show(.agents) },
-                // The Subscription item (FR-018): Update payment method opens
-                // Stripe's page, Open Subscription the Subscription page.
-                localRows: { [subscription = context.subscription] in subscription.needsYouRows },
-                openPaymentUpdate: { [context] in Task { await context.updateSubscriptionPaymentMethod() } },
-                openSubscription: { [navigator = context.navigator] in navigator.show(.subscription) },
-                helper: context.runtime.helper)
-        }
+        let model = context.needsYou
         NeedsYouContent(model: model, notificationsAreOff: context.inbox.notificationsAreOff)
             .task {
                 model.attach(to: context.feed)
@@ -34,6 +21,14 @@ struct NeedsYouView: View {
 struct NeedsYouContent: View {
     let model: NeedsYouModel
     let notificationsAreOff: Bool
+    @Environment(ScreenContext.self) private var context: ScreenContext?
+
+    private var navigator: Navigator? { context?.navigator }
+
+    private var openedRow: NeedsYouRow? {
+        guard let id = navigator?.openInboxID else { return nil }
+        return model.rows.first { $0.id == id }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -52,13 +47,30 @@ struct NeedsYouContent: View {
             if model.state == .loaded, model.rows.isEmpty {
                 note(NeedsYouCopy.empty.text)
             }
-            ScrollView {
-                VStack(spacing: 8) {
-                    ForEach(model.rows) { row in
-                        NeedsYouRowView(row: row, model: model)
+            if let openedRow {
+                Button(CommandMenuCopy.backToNeedsYou.text) { navigator?.closeInboxItem() }
+                    .buttonStyle(.link)
+                ScrollView {
+                    NeedsYouRowView(row: openedRow, model: model)
+                }
+            } else {
+                ScrollViewReader { reader in
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            ForEach(model.rows) { row in
+                                NeedsYouRowView(row: row, model: model, isSelected: navigator?.selectedInboxID == row.id)
+                                    .id(row.id)
+                            }
+                        }
+                    }
+                    .onChange(of: navigator?.selectedInboxID, initial: true) { _, id in
+                        if let id { reader.scrollTo(id) }
                     }
                 }
             }
+        }
+        .onChange(of: model.rows.map(\.id)) { _, ids in
+            if let id = navigator?.openInboxID, !ids.contains(id) { navigator?.closeInboxItem() }
         }
         .sheet(item: Binding(get: { model.prompt }, set: { if $0 == nil { model.dismissPrompt() } })) { prompt in
             if let row = model.rows.first(where: { $0.id == prompt.id }) {
@@ -119,6 +131,7 @@ struct NeedsYouContent: View {
 struct NeedsYouRowView: View {
     let row: NeedsYouRow
     @Bindable var model: NeedsYouModel
+    var isSelected = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -206,8 +219,10 @@ struct NeedsYouRowView: View {
         .background(Tokens.Palette.surface, in: RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
-                .strokeBorder(Tokens.Palette.line, lineWidth: 1))
+                .strokeBorder(isSelected ? Tokens.Palette.primary : Tokens.Palette.line,
+                              lineWidth: isSelected ? 2 : 1))
         .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     /// "Rule: ..." and "Reason: ...". The reason is text a checker wrote about

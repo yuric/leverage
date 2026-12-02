@@ -16,6 +16,7 @@ enum CopyCatalogs {
     /// Every copy catalog of the app, one per screen folder.
     static let all: [any OwnerFacingCopy.Type] = [
         ShellCopy.self,
+        CommandMenuCopy.self,
         SignInCopy.self,
         BoardCopy.self,
         AddTaskCopy.self,

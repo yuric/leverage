@@ -19,6 +19,10 @@ final class Navigator {
     /// The task whose page is open in the content area (MA-9); nil shows the
     /// screen of `place`.
     private(set) var openTaskID: UUID?
+    var selectedBoardTaskID: UUID?
+    var selectedInboxID: UUID?
+    private(set) var openInboxID: UUID?
+    private(set) var selectedSeatID: UUID?
     /// Whether the Add task sheet is showing. The shell presents it.
     var isAddTaskPresented = false
     /// Whether Credentials should show its Add credential sheet.
@@ -31,6 +35,9 @@ final class Navigator {
     func show(_ place: Place) {
         self.place = place
         openTaskID = nil
+        openInboxID = nil
+        selectedInboxID = nil
+        selectedSeatID = nil
         editRequest = nil
         isAddCredentialPresented = false
     }
@@ -38,6 +45,7 @@ final class Navigator {
     /// Opens the Board scoped to this project, or to All projects for nil.
     func selectProject(_ id: UUID?) {
         boardFilter.projectID = id
+        selectedBoardTaskID = nil
         show(.board)
     }
 
@@ -54,7 +62,25 @@ final class Navigator {
     func open(task id: UUID, editing: Bool = false) {
         show(.board)
         openTaskID = id
+        selectedBoardTaskID = id
         editRequest = editing ? id : nil
+    }
+
+    func open(inboxItem id: UUID) {
+        show(.needsYou)
+        selectedInboxID = id
+        openInboxID = id
+    }
+
+    func closeInboxItem() { openInboxID = nil }
+
+    func open(seat id: UUID) {
+        show(.agents)
+        selectedSeatID = id
+    }
+
+    func clearSeatSelection(_ id: UUID) {
+        if selectedSeatID == id { selectedSeatID = nil }
     }
 
     /// Whether the page of `id` was opened to change the task; true once.
@@ -106,6 +132,16 @@ final class ScreenContext {
     let health: HealthLineModel
     let navigator: Navigator
     let runtime: any AppRuntime
+    let board: BoardModel
+    @ObservationIgnored private var currentTaskPage: TaskPageModel?
+    @ObservationIgnored lazy var needsYou = NeedsYouModel(
+        api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) },
+        openTask: { [navigator] task, editing in navigator.open(task: task, editing: editing) },
+        openAgents: { [navigator] in navigator.show(.agents) },
+        localRows: { [subscription] in subscription.needsYouRows },
+        openPaymentUpdate: { [weak self] in Task { await self?.updateSubscriptionPaymentMethod() } },
+        openSubscription: { [navigator] in navigator.show(.subscription) },
+        helper: runtime.helper)
     /// Counts the open Needs you items and announces each new one (HM-29).
     let inbox: InboxWatcher
     /// First-run setup: the assistant, the checklist, or neither (docs/onboarding/PRD.md).
@@ -130,6 +166,7 @@ final class ScreenContext {
         self.health = health
         self.navigator = navigator
         self.runtime = runtime
+        self.board = BoardModel(api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) })
         self.inbox = InboxWatcher(
             owner: owner, notifier: runtime.notifier, cursor: runtime.inboxCursor,
             select: { [navigator] in navigator.show(.needsYou) })
@@ -139,6 +176,28 @@ final class ScreenContext {
             store: runtime.subscriptionStore, service: runtime.subscriptionService, notifier: runtime.notifier)
         self.subscriptionPage = SubscriptionPageModel(
             subscription: subscription, service: runtime.subscriptionService, openURL: openURL)
+    }
+
+    func taskPageModel(for id: UUID) -> TaskPageModel {
+        if let currentTaskPage, currentTaskPage.taskID == id { return currentTaskPage }
+        let page = TaskPageModel(taskID: id, api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) })
+        currentTaskPage = page
+        return page
+    }
+
+    func openTaskPage(_ page: TaskPageModel) {
+        let modelChanged = currentTaskPage !== page
+        currentTaskPage = page
+        if navigator.openTaskID != page.taskID || modelChanged { navigator.open(task: page.taskID) }
+    }
+
+    /// A task page can be opened from search even when its card is filtered out.
+    var focusedTaskID: UUID? {
+        guard navigator.place == .board else { return nil }
+        if let id = navigator.openTaskID { return id }
+        guard let id = navigator.selectedBoardTaskID,
+              board.visibleTaskIDs(matching: navigator.boardFilter).contains(id) else { return nil }
+        return id
     }
 
     /// The Needs you tab's count: the server's open items and the app's own.
