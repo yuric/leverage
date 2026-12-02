@@ -60,6 +60,10 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.workspaceExport() }
     }
 
+    func updateTag(taskID: UUID, _ action: OwnerTagAction, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.updateTag(taskID: taskID, action, key: key) }
+    }
+
     func searchWorkspace(query: String) async throws -> WorkspaceSearch {
         try await guarded { try await base.searchWorkspace(query: query) }
     }

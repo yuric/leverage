@@ -87,6 +87,9 @@ struct TaskPageContent: View {
                 TaskSettingsSheet(model: settings, projects: projects, dismiss: { model.endChangingSettings() })
             }
         }
+        .sheet(isPresented: Binding(get: { model.tagCommand != nil }, set: { if !$0 { model.tagCommand = nil } })) {
+            if let command = model.tagCommand { TaskTagSheet(model: model, command: command) }
+        }
         .confirmationDialog(
             (model.isConfirmingDeleteContent ? TaskPageCopy.deleteContentQuestion : .cancelQuestion).text,
             isPresented: Binding(
@@ -139,6 +142,7 @@ struct TaskPageBody: View {
                 noteBox(TaskPageCopy.contentDeleted.text)
             } else {
                 if model.showsContractForm { contractForm } else { contract }
+                TaskTagsSection(model: model)
                 criteria
                 if !model.actions.isEmpty { ActionsSection(rows: model.actions) }
                 if !model.checks.isEmpty { RuleChecklist(model: model) }

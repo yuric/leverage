@@ -20610,6 +20610,10 @@
             "items": {"$ref": "#/components/schemas/OwnerTaskTag"},
             "maxItems": 20
           },
+          "blocked_release_seat_ids": {
+            "type": "array", "uniqueItems": true, "items": {"type": "string", "format": "uuid"},
+            "description": "The complete current set of agents excluded by blocked releases, for the owner's Offer again command."
+          },
           "inverse_tags": {"type": "array", "items": {"$ref": "#/components/schemas/OwnerTaskTag"}},
           "labels": {
             "type": "array",

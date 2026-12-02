@@ -47,6 +47,7 @@ struct ContractDraft: Equatable, Sendable {
     private var buildCriteria: [String] {
         individualCriteria?.map(\.text).filter { Self.nonEmpty($0) != nil } ?? lineCriteria
     }
+    var tags: [TagDraft] = []
     var actions: [OutwardActionDraft] = []
     var minimumStrength = ""
     var spendingLimit = ""
@@ -80,9 +81,11 @@ struct ContractDraft: Equatable, Sendable {
     /// Add task: keep the details even if Complete contract has yet to run.
     /// Criteria go with Complete contract.
     func addRequest(projectID: UUID?, state: TaskState = .backlog) -> AddTaskRequest {
-        AddTaskRequest(
+        var request = AddTaskRequest(
             title: trimmedTitle, details: detailsInput, actions: actions.isEmpty ? nil : actionInputs,
             projectID: projectID, priority: priority, workReference: Self.nonEmpty(workReference), state: state)
+        request.tags = tags.isEmpty ? nil : tags.map(\.input)
+        return request
     }
 
     /// Save as an idea: Add task alone, into Ideas. It keeps the details
@@ -155,6 +158,11 @@ final class AddTaskModel {
         }
     }
 
+    var tags: [TagDraft] {
+        get { draft.tags }
+        set { draft.tags = newValue }
+    }
+
     var title: String {
         get { draft.title }
         set { draft.title = newValue }
@@ -179,7 +187,7 @@ final class AddTaskModel {
         }
     }
 
-    @ObservationIgnored private let api: any OwnerAPI
+    @ObservationIgnored let api: any OwnerAPI
     @ObservationIgnored private let onSaved: @MainActor () -> Void
     @ObservationIgnored private var addKey: IdempotencyKey?
     @ObservationIgnored private var completeKey: IdempotencyKey?

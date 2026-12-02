@@ -178,6 +178,7 @@ struct AddTaskFields: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                 }
+                ContractTagFields(tags: $model.tags, api: model.api)
                 WorkReferenceField(reference: $model.workReference, projectID: model.projectID)
         }
         .onChange(of: projects, initial: true) { _, projects in model.updateProjects(projects) }

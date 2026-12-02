@@ -70,6 +70,7 @@ module Leverage
 
         tags = TaskTags.new(workspace_id, [ task ], inverse: true)
         { task: Shapes.task_summary(task), tags: tags.owner(task.id), inverse_tags: tags.inverse(task.id),
+          blocked_release_seat_ids: TagReleaseExclusion.where(workspace_id: workspace_id, task_id: task.id).order(:seat_id).pluck(:seat_id),
           criteria: criteria.map { |criterion| Shapes.criterion(criterion, evidence.fetch(criterion.id, [])) },
           actions: actions(task, items, events),
           any_action_started: events.any? { |event| ACTION_STARTED.include?(event.type) },

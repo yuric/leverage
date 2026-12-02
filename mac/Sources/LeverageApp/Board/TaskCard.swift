@@ -22,6 +22,10 @@ struct TaskCard: View {
                     .font(.system(size: Tokens.FontSize.small))
                     .foregroundStyle(Tokens.Palette.text2)
                     .multilineTextAlignment(.leading)
+                ForEach(Array(card.blockers.enumerated()), id: \.offset) { _, text in
+                    Text(verbatim: text).foregroundStyle(Tokens.Tone.stop.foreground)
+                }
+                if let unblocking = card.unblocking { Text(verbatim: unblocking) }
                 if let chip = card.chip {
                     Chip(text: chip.text, tone: chip.tone)
                 }

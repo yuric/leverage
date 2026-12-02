@@ -100,7 +100,7 @@ public struct ContractTag: Codable, Equatable, Sendable {
     }
 }
 
-public enum OwnerTagAction: Encodable, Sendable {
+public enum OwnerTagAction: Encodable, Equatable, Sendable {
     case add(ContractTag)
     case change(UUID, revision: Int, kind: TagKind)
     case resolve(UUID, revision: Int)

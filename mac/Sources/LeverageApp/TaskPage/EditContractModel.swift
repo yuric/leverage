@@ -43,7 +43,7 @@ final class EditContractModel {
     let warning: AddTaskCopy?
 
     @ObservationIgnored private let page: TaskPage
-    @ObservationIgnored private let api: any OwnerAPI
+    @ObservationIgnored let api: any OwnerAPI
     @ObservationIgnored private let onSaved: @MainActor () -> Void
     @ObservationIgnored private var editKey: IdempotencyKey?
     @ObservationIgnored private var completeKey: IdempotencyKey?
@@ -67,6 +67,7 @@ final class EditContractModel {
         }
 
         var filled = ContractDraft()
+        filled.tags = (page.tags ?? []).map(TagDraft.init)
         filled.title = page.task.title
         filled.details = page.task.details ?? ""
         filled.workReference = page.task.workReference ?? ""
@@ -87,6 +88,8 @@ final class EditContractModel {
         }
         draft = filled
     }
+
+    var allowsBlockedTag: Bool { TagDraft.allowsBlocked(page.task.state) }
 
     var isBusy: Bool { state == .saving }
 
@@ -128,6 +131,8 @@ final class EditContractModel {
                 budgetCap: SpendingAmount.parse(draft.spendingLimit, locale: .current, fractionDigits: 6),
                 workReference: edited.workReference)
         }
+        let initialTags = (page.tags ?? []).map(TagDraft.init)
+        if draft.tags != initialTags { request.tags = draft.tags.map(\.input) }
         request.binding = binding
         do {
             if !edited, binding?.choice != .completeContract {
@@ -137,6 +142,7 @@ final class EditContractModel {
                 edited = true
             }
             if binding?.choice == .completeContract || (thenComplete && binding == nil) {
+                if edited { request.tags = nil }
                 let key = completeKey ?? IdempotencyKey()
                 completeKey = key
                 try await api.completeContract(taskID: taskID, request, key: key).acceptedWhilePending()

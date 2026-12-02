@@ -208,6 +208,7 @@ public struct EventsPage: Codable, Equatable, Sendable {
 /// names its log needs (IN-35).
 public struct TaskPage: Codable, Equatable, Sendable {
     public var tags: [OwnerTaskTag]?
+    public var blockedReleaseSeatIDs: [UUID]?
     public var inverseTags: [OwnerTaskTag]?
     public let task: TaskSummary
     public let criteria: [Criterion]
@@ -279,6 +280,7 @@ public struct TaskPage: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case tags
+        case blockedReleaseSeatIDs = "blocked_release_seat_ids"
         case inverseTags = "inverse_tags"
         case task, criteria, actions, questions, holds, reviews, events, names, steps, pending, draft
         case storedComments = "comments"

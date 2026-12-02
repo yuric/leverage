@@ -80,6 +80,25 @@ final class TaskPageModel {
             sendRequest = nil
         }
     }
+    var tagCommand: TaskPageCommand?
+    @ObservationIgnored private var tagRetry: (action: OwnerTagAction, key: IdempotencyKey)?
+
+    var canManageTags: Bool {
+        guard let page else { return false }
+        return !isContentDeleted && ![.done, .cancelled].contains(page.task.state)
+    }
+    var allowsBlockedTag: Bool { page.map { TagDraft.allowsBlocked($0.task.state) } ?? false }
+
+    func updateTag(_ action: OwnerTagAction) async {
+        guard canManageTags, !isBusy else { return }
+        let key = tagRetry?.action == action ? tagRetry!.key : IdempotencyKey()
+        tagRetry = (action, key)
+        let saved = await run { _ = try await self.api.updateTag(taskID: self.taskID, action, key: key).completedResult() }
+        if saved || !keyIsKept { tagRetry = nil }
+        if saved { tagCommand = nil }
+        if saved || !keyIsKept { await load() }
+    }
+
     private(set) var isBusy = false
     /// Why the last button did not work.
     private(set) var actionFailure: ShellCopy?

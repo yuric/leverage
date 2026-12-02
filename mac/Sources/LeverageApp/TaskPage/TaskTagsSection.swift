@@ -1,0 +1,81 @@
+import LeverageKit
+import SwiftUI
+
+struct TaskTagsSection: View {
+    let model: TaskPageModel
+    @Environment(ScreenContext.self) private var context
+
+    var body: some View {
+        if let page = model.page, model.canManageTags || !(page.tags ?? []).isEmpty || !(page.inverseTags ?? []).isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(TaskTagCopy.tags).font(.headline)
+                ForEach(page.tags ?? []) { entry in
+                    let text = TaskTagCopy.label(kind: entry.tag.kind, title: entry.relatedTask?.title, statement: entry.tag.statement)
+                    if let target = entry.tag.targetTaskID, let related = entry.relatedTask {
+                        link(text, state: related.state, taskID: target)
+                    } else {
+                        Text(verbatim: text)
+                            .foregroundStyle((entry.tag.blocksWork ? Tokens.Tone.stop : Tokens.Tone.wait).foreground)
+                    }
+                    if let history = TaskTagCopy.history(entry.tag) { Text(verbatim: history).font(.caption) }
+                }
+                ForEach(page.inverseTags ?? []) { entry in
+                    link(TaskTagCopy.inverse(entry), state: entry.sourceTask.state, taskID: entry.tag.taskID)
+                }
+                HStack {
+                    ForEach([TaskPageCommand.addTag, .changeTag, .removeTag, .resolveTag].filter(model.allows), id: \.self) { action in
+                        Button(action.title) { Task { await model.perform(action) } }.accessibilityLabel(action.title)
+                    }
+                }
+                if page.task.state == .ready, let ids = page.blockedReleaseSeatIDs, !ids.isEmpty {
+                    let names = ids.map { id in page.names.first { $0.kind == .seat && $0.id == id }?.name ?? BoardCopy.anAgent.text }
+                    let title = TaskTagCopy.offer(ListFormatter.localizedString(byJoining: names))
+                    Button(title) { Task { await model.updateTag(.offerAgain(ids)) } }.accessibilityLabel(title)
+                }
+            }.disabled(model.isBusy)
+        }
+    }
+
+    private func link(_ title: String, state: TaskState, taskID: UUID) -> some View {
+        let text = TaskTagCopy.relatedTitle(title, state: state)
+        return Button(text) { context.navigator.open(task: taskID) }.accessibilityLabel(text)
+    }
+}
+
+struct TaskTagSheet: View {
+    let model: TaskPageModel
+    let command: TaskPageCommand
+    @Environment(ScreenContext.self) private var context
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(command.title).font(.headline)
+            if command == .addTag {
+                TagComposer(api: context.owner, taskID: model.taskID, allowsBlocked: model.allowsBlockedTag) { draft in
+                    Task { await model.updateTag(.add(draft.input)) }
+                }
+            } else {
+                ForEach(model.page?.tags ?? []) { entry in
+                    if let action = action(for: entry.tag) {
+                        let label = TaskTagCopy.label(kind: entry.tag.kind, title: entry.relatedTask?.title, statement: entry.tag.statement)
+                        let title = command == .changeTag ? TaskTagCopy.changeLabel(label, from: entry.tag.kind) : label
+                        Button(title) { Task { await model.updateTag(action) } }.accessibilityLabel(title)
+                    }
+                }
+            }
+            if let failure = model.actionFailure { Text(verbatim: failure.text).foregroundStyle(Tokens.Tone.stop.foreground) }
+            Button(TaskTagCopy.close) { model.tagCommand = nil }
+                .keyboardShortcut(.cancelAction).accessibilityLabel(TaskTagCopy.close)
+        }.disabled(model.isBusy).padding(20).frame(minWidth: 340)
+    }
+
+    private func action(for tag: TaskTag) -> OwnerTagAction? {
+        switch command {
+        case .removeTag: .remove(tag.id, revision: tag.revision)
+        case .resolveTag: tag.blocksWork ? .resolve(tag.id, revision: tag.revision) : nil
+        case .changeTag: tag.kind == .blocked || model.allowsBlockedTag
+            ? .change(tag.id, revision: tag.revision, kind: tag.kind == .blocked ? .warning : .blocked) : nil
+        default: nil
+        }
+    }
+}

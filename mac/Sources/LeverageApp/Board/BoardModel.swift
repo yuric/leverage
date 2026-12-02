@@ -169,6 +169,8 @@ struct BoardCard: Identifiable, Equatable, Sendable {
     let statusLine: String
     let chip: CardChip?
     let note: String?
+    let blockers: [String]
+    let unblocking: String?
     let fromImaginarium: Bool
 
     init(
@@ -180,6 +182,10 @@ struct BoardCard: Identifiable, Equatable, Sendable {
         id = task.task.id
         projectID = task.task.projectID
         builderSeatID = task.task.builderSeatID
+        blockers = (task.tags ?? []).filter { $0.tag.blocksWork }.map {
+            TaskTagCopy.label(kind: $0.tag.kind, title: $0.relatedTask?.title, statement: $0.tag.statement)
+        }
+        unblocking = blockers.isEmpty ? nil : task.task.holderSeatID.map { TaskTagCopy.unblocking(seatNames[$0] ?? BoardCopy.anAgent.text) }
         title = task.task.title
         lane = BoardLane.lane(for: task)
         statusLine = content.statusLine
