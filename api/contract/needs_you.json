@@ -359,6 +359,57 @@
       "closes": "When the last entry is replied to or dismissed.",
       "initial_revision": 1,
       "revision_bumped_by": ["add_inbox_note", "reply_to_mention", "reply_to_agent_mention", "dismiss_agent_mention", "withdraw_mention", "delete_chat_message", "delete_content", "cancel"]
+    },
+    {
+      "item": "snapshot_failed",
+      "prd_item": "Work snapshot failed",
+      "about": "task",
+      "hold_reason": "snapshot_failed",
+      "prd_choices": "Try the snapshot again, or waive the action, which waives Deploy a live app and lets the review go on with the work folder. It says why the snapshot failed.",
+      "choices": [
+        {"choice": "try_again", "operation_id": "retry_snapshot", "when": null},
+        {"choice": "waive", "operation_id": "waive_action", "when": null}
+      ],
+      "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}, "cause": {"type": "string", "enum": ["no_helper_running", "work_reference_not_a_folder", "copy_failed"]}}, "required": ["action_id", "cause"]},
+      "closes": "Try again closes it and asks the helper for the snapshot again; Waive closes it (FR-173)."
+    },
+    {
+      "item": "build_unavailable",
+      "prd_item": "Build not possible",
+      "about": "task",
+      "hold_reason": "build_unavailable",
+      "prd_choices": "Try the build again, or waive the action. It says what to start, such as \"Open Docker to build this app.\", and closes on its own when the image digest is recorded.",
+      "choices": [
+        {"choice": "try_again", "operation_id": "retry_build", "when": null},
+        {"choice": "waive", "operation_id": "waive_action", "when": null}
+      ],
+      "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}, "cause": {"type": "string", "enum": ["docker_not_running", "docker_not_installed", "docker_unsupported", "no_helper_running"]}}, "required": ["action_id", "cause"]},
+      "closes": "Try again and Waive close it, and so does Record image digest when a waiting build runs once Docker starts (FR-175)."
+    },
+    {
+      "item": "deploy_failed",
+      "prd_item": "Deploy failed",
+      "about": "task",
+      "hold_reason": "deploy_failed",
+      "prd_choices": "Try the deploy again, which deploys the same digest under the same approval, or waive the action, which takes down only what that deploy created. It names the step that failed and why.",
+      "choices": [
+        {"choice": "try_again", "operation_id": "retry_deploy", "when": null},
+        {"choice": "waive", "operation_id": "waive_action", "when": null}
+      ],
+      "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}, "cause": {"type": "string", "enum": ["push_failed", "health_check_failed", "hosting_unreachable", "receipt_invalid", "no_helper_running"]}}, "required": ["action_id", "cause"]},
+      "closes": "Try again and Waive close it, and so does a valid receipt recorded for the action (FR-178, FR-180)."
+    },
+    {
+      "item": "app_change_failed",
+      "prd_item": "Live app change failed",
+      "about": "task",
+      "hold_reason": null,
+      "prd_choices": "Open the task, whose Live app card offers the change again. It says which change failed: Share on, Share off or Remove app. It closes on its own when that change, or Remove app, is reported done.",
+      "choices": [
+        {"choice": "open_task", "operation_id": null, "when": null}
+      ],
+      "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}, "change": {"type": "string", "enum": ["share_on", "share_off", "remove"], "description": "The change the helper could not make."}}, "required": ["action_id", "change"]},
+      "closes": "When the helper reports a later Share on or Share off for the action done (for a share change), or a later Remove app done (for any change), writing app.share_set or app.removed. A newer failure for the action replaces it (FR-187)."
     }
   ]
 }

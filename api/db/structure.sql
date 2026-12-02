@@ -115,7 +115,13 @@ CREATE TABLE public.actions (
     approved_by_id uuid,
     approval_job_id uuid,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    image_digest text,
+    grant_id text,
+    app_address text,
+    CONSTRAINT actions_app_address_is_https CHECK (((app_address IS NULL) OR (app_address ~ '^https://'::text))),
+    CONSTRAINT actions_hosted_fields_only_on_a_deploy CHECK (((kind = 'deploy'::text) OR ((image_digest IS NULL) AND (grant_id IS NULL) AND (app_address IS NULL)))),
+    CONSTRAINT actions_image_digest_is_sha256 CHECK (((image_digest IS NULL) OR (image_digest ~ '^[0-9a-f]{64}$'::text)))
 );
 
 
@@ -702,7 +708,11 @@ CREATE TABLE public.reviews (
     handoff_note text,
     credential_id uuid,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    snapshot_hash text,
+    snapshot_path text,
+    CONSTRAINT reviews_snapshot_hash_is_sha256 CHECK (((snapshot_hash IS NULL) OR (snapshot_hash ~ '^[0-9a-f]{64}$'::text))),
+    CONSTRAINT reviews_snapshot_hash_with_path CHECK (((snapshot_hash IS NULL) = (snapshot_path IS NULL)))
 );
 
 
@@ -1874,6 +1884,13 @@ CREATE INDEX index_holds_on_task_id ON public.holds USING btree (task_id);
 --
 
 CREATE INDEX index_holds_on_workspace_id ON public.holds USING btree (workspace_id);
+
+
+--
+-- Name: index_holds_one_open_hosted_reason_per_task; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_holds_one_open_hosted_reason_per_task ON public.holds USING btree (task_id, reason) WHERE ((closed_at IS NULL) AND (reason = ANY (ARRAY['snapshot_failed'::text, 'build_unavailable'::text, 'deploy_failed'::text])));
 
 
 --
@@ -3699,6 +3716,7 @@ SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
 ('20261202013647'),
+('20261202010000'),
 ('20261201030400'),
 ('20261201030300'),
 ('20261201030200'),

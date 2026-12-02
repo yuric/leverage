@@ -28,7 +28,12 @@
         "agent_tasks_at_limit",
         "agent_restart_failed",
         "reclaimed_task_waiting",
-        "agent_mentioned_you"
+        "subscription_payment_failed",
+        "agent_mentioned_you",
+        "snapshot_failed",
+        "build_unavailable",
+        "deploy_failed",
+        "app_change_failed"
       ]
     }
   },

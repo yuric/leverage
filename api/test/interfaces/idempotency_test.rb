@@ -150,8 +150,24 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     "reorder_credentials" => :reorder_credentials,
     "refresh_usage" => :refresh_usage,
     "verify_all_credentials" => :verify_all_credentials,
-    "report_reading" => :report_reading
+    "report_reading" => :report_reading,
+    # Hosted apps (PRD FR-170 to FR-188).
+    "record_work_snapshot" => :record_work_snapshot,
+    "report_snapshot_failed" => :report_snapshot_failed,
+    "retry_snapshot" => :retry_snapshot,
+    "record_image_digest" => :record_image_digest,
+    "report_build_unavailable" => :report_build_unavailable,
+    "retry_build" => :retry_build,
+    "start_deploy" => :start_deploy,
+    "stop_deploy" => :stop_deploy,
+    "record_deploy_receipt" => :record_deploy_receipt,
+    "report_deploy_failed" => :report_deploy_failed,
+    "retry_deploy" => :retry_deploy,
+    "set_app_share" => :set_app_share,
+    "remove_app" => :remove_app
   }.freeze
+
+  HOSTING_KEY = OpenSSL::PKey::EC.generate("prime256v1")
 
   # A second case for an operation that runs two commands.
   MORE_CASES = {
@@ -164,6 +180,8 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   setup do
     @scenario = Scenario.new
   end
+
+  teardown { Leverage::DeployReceipts.keys = nil }
 
   test "every served operation that changes something has a case, and the one exception is IN-9's" do
     # HostedOwnerSessionTest covers first sign-in and its repeated key in release mode.
@@ -988,6 +1006,107 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   end
 
   def owner_action_call(task) = owner_call(ids: { "id" => Action.find_by!(task_id: task.id).id })
+
+  # --- the cases: Hosted apps -------------------------------------------------
+
+  SNAPSHOT = ("cd" * 32).freeze
+
+  def deploy_task(state)
+    task = if state == "in_review"
+      @scenario.task(state: "in_review", builder: builder_seat, actions: [ { kind: "deploy", description: "Deploy a live app." } ])
+    else
+      @scenario.finishing_task(builder: builder_seat, actions: [ { kind: "deploy", description: "Deploy a live app.", state: state } ])
+    end
+    Review.where(task_id: task.id).update_all(snapshot_hash: SNAPSHOT, snapshot_path: "/tmp/made-up") unless state == "in_review"
+    [ task, Action.find_by!(task_id: task.id) ]
+  end
+
+  def hosted_request(kind, task, action)
+    queue(kind, params: { "task_id" => task.id, "action_id" => action.id, "image_digest" => action.image_digest })
+  end
+
+  def hosted_hold(reason, task, action)
+    ActiveRecord::Base.transaction { Leverage::HostedApps.hold(@scenario.context, task, reason, action, cause: "no_helper_running") }
+  end
+
+  def record_work_snapshot
+    task, action = deploy_task("in_review")
+    helper_call(ids: { "id" => task.id }, body: { "helper_request_id" => hosted_request("snapshot_work", task, action).id,
+      "snapshot_hash" => SNAPSHOT, "snapshot_path" => "/tmp/made-up" })
+  end
+
+  def report_snapshot_failed
+    task, action = deploy_task("in_review")
+    helper_call(ids: { "id" => task.id }, body: { "helper_request_id" => hosted_request("snapshot_work", task, action).id,
+      "cause" => "copy_failed" })
+  end
+
+  def retry_snapshot
+    task, action = deploy_task("in_review")
+    hosted_hold("snapshot_failed", task, action)
+    owner_call(ids: { "id" => task.id })
+  end
+
+  def record_image_digest
+    task, action = deploy_task("awaiting_build")
+    helper_call(ids: { "id" => action.id }, body: { "helper_request_id" => hosted_request("build_image", task, action).id,
+      "image_digest" => "12" * 32, "snapshot_hash" => SNAPSHOT })
+  end
+
+  def report_build_unavailable
+    task, action = deploy_task("awaiting_build")
+    helper_call(ids: { "id" => action.id }, body: { "helper_request_id" => hosted_request("build_image", task, action).id,
+      "cause" => "docker_not_running" })
+  end
+
+  def retry_build
+    task, action = deploy_task("awaiting_build")
+    hosted_hold("build_unavailable", task, action)
+    owner_call(ids: { "id" => action.id })
+  end
+
+  def start_deploy
+    task, action = deploy_task("approved")
+    helper_call(ids: { "id" => action.id }, body: { "helper_request_id" => hosted_request("deploy_app", task, action).id,
+      "grant_id" => "made-up-grant" })
+  end
+
+  def stop_deploy
+    task, action = deploy_task("awaiting_build")
+    helper_call(ids: { "id" => action.id }, body: { "helper_request_id" => hosted_request("build_image", task, action).id,
+      "cause" => "build_failed" })
+  end
+
+  def record_deploy_receipt
+    task, action = deploy_task("started")
+    Leverage::DeployReceipts.keys = { "made-up-key" => HOSTING_KEY.public_to_pem }
+    receipt = Leverage::DeployReceipts.sign({ "key_id" => "made-up-key", "grant_id" => action.grant_id,
+      "address" => "https://made-up.apps.example", "image_digest" => action.image_digest, "action_id" => action.id,
+      "task_id" => task.id, "workspace_id" => task.workspace_id, "signed_at" => Time.current.utc.iso8601(3) }, HOSTING_KEY)
+    helper_call(ids: { "id" => action.id }, body: { "receipt" => receipt })
+  end
+
+  def report_deploy_failed
+    task, action = deploy_task("started")
+    helper_call(ids: { "id" => action.id }, body: { "helper_request_id" => hosted_request("deploy_app", task, action).id,
+      "cause" => "push_failed" })
+  end
+
+  def retry_deploy
+    task, action = deploy_task("started")
+    hosted_hold("deploy_failed", task, action)
+    owner_call(ids: { "id" => action.id })
+  end
+
+  def live_app
+    _task, action = deploy_task("done")
+    action.update!(app_address: "https://made-up.apps.example")
+    action
+  end
+
+  def set_app_share = owner_call(ids: { "id" => live_app.id }, body: { "shared" => true })
+
+  def remove_app = owner_call(ids: { "id" => live_app.id })
 
   def action_call(task)
     Call.new(token: token(builder_seat), ids: { "id" => task.id, "aid" => Action.find_by!(task_id: task.id).id })

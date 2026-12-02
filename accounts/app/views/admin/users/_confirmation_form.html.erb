@@ -3,10 +3,10 @@
 <% heading = inside_dialog ? :h2 : :h1 %>
 <%= content_tag heading, title, id: "#{action}-title-#{user.id}" %>
 <% if lock %>
-  <p>Lock signs this account out everywhere and prevents sign-in until you unlock it.</p>
+  <p>Lock signs this account out everywhere and prevents sign-in until you unlock it. Its apps turn private and can’t be opened; Unlock leaves them private.</p>
   <p>Subscription renewal continues. To stop renewal, choose No plan in <%= link_to "Plan", admin_user_path(user, anchor: "plan") %>.</p>
 <% else %>
-  <p>Deleting this account signs it out everywhere. The deletion is permanent.</p>
+  <p>Deleting this account signs it out everywhere and takes down its apps. The deletion is permanent.</p>
   <div class="copy-email">
     <input type="text" value="<%= user.email_address %>" readonly data-email aria-label="Account email">
     <button class="button" type="button" data-copy-email hidden>Copy</button>

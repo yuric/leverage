@@ -33,24 +33,24 @@ class TracesTest < Minitest::Test
     22-finishing-edges 23-owner-housekeeping 24-reading-ends-a-limit-wait
     25-agent-adds-task
     26-task-comments 27-agent-restart 28-reclaimed-task-wait
-    29-delegated-claim 30-chat-mention-attempts 31-agent-mention-limit
+    29-hosted-app-deploy 30-chat-mention-attempts 31-agent-mention-limit
     32-mentioned-new-task 33-blocked-tag-claim 34-stale-solution-pick
-    35-blocked-release-and-offer 36-solution-job-withdrawn
+    35-blocked-release-and-offer 36-solution-job-withdrawn 37-delegated-claim
   ].freeze
   # The traces whose workspace has no rule at all: in the core loop the
   # workspace is created with none (milestone 2 plan, EN-4, Q-12), and no
   # rule exists before milestone 4 (milestone 3 plan HT-1). Trace 24 uses
   # a workspace without rules to exercise credential holds (CT-3), and
   # trace 26 uses one to verify that comments write no side events (FR-046).
-  # Traces 29 to 35 isolate the new commands from shipped rules.
+  # Traces 29 to 35 and 37 isolate the new commands from shipped rules.
   RULE_FREE = %w[
     09-core-loop-no-rules 10-leases-no-rules 11-limit-handoff-no-rules
     12-signed-out-hold-verify-no-rules 13-limit-next-signed-out-no-rules
     14-handoff-edges-no-rules 15-owner-controls-no-rules
     24-reading-ends-a-limit-wait 26-task-comments 27-agent-restart
-    29-delegated-claim 30-chat-mention-attempts 31-agent-mention-limit
+    29-hosted-app-deploy 30-chat-mention-attempts 31-agent-mention-limit
     32-mentioned-new-task 33-blocked-tag-claim 34-stale-solution-pick
-    35-blocked-release-and-offer
+    35-blocked-release-and-offer 37-delegated-claim
   ].freeze
   # The traces whose workspace was made before the rules arrived: their
   # setup has no rule, and their first command is the one-time write of
@@ -468,7 +468,7 @@ class TracesTest < Minitest::Test
         when "task.submitted" then "in_review"
         when "task.done" then "done"
         when "task.cancelled" then "cancelled"
-        when "action.requested" then current == "in_review" ? "finishing" : current
+        when "action.requested", "action.build_requested" then current == "in_review" ? "finishing" : current
         when "review.failed", "task.returned_for_rework" then payload[LEASE_FIELD] ? "working" : "ready"
         when "task.released", "task.lease_expired" then current == "working" ? "ready" : current
         else current
@@ -939,7 +939,7 @@ class TracesTest < Minitest::Test
   def types_of(name) = all_events(Leverage::Contract.trace(name)).map { |event| event["type"] }
 
   def test_directing_trace_refuses_a_second_builder_while_the_delegate_can_claim
-    trace = Leverage::Contract.trace("29-delegated-claim")
+    trace = Leverage::Contract.trace("37-delegated-claim")
     claims = trace["commands"].select { |command| command["command"] == "claim" }
     assert_equal %w[refused completed], claims.map { |command| command.dig("expect", "outcome") }
     other, delegate = claims
@@ -1064,7 +1064,7 @@ class TracesTest < Minitest::Test
   end
 
   def test_trace_29_claims_the_delegate_and_clears_it_only_on_give_back
-    events = all_events(Leverage::Contract.trace("29-delegated-claim"))
+    events = all_events(Leverage::Contract.trace("37-delegated-claim"))
     delegated, claimed, released, cleared = events.select do |event|
       %w[task.delegated task.claimed task.released task.delegation_cleared].include?(event["type"])
     end

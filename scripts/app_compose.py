@@ -12,6 +12,10 @@ The app starts the server from a copy of the repository's compose.yaml
   Leverage was not built on this Mac.") instead of Docker asking a
   registry for an image that is not there.
 
+The shared API environment also passes LEVERAGE_HOSTING_KEYS through
+(FR-178), from the environment or .env and empty by default, as
+compose.yaml does; the line is added when compose.yaml lacks it.
+
 Every other line is kept as it is, in order. The change is made on the
 text, not by loading and writing YAML, so comments and anchors survive;
 a compose file of any other shape (no build line, two of them, a missing
@@ -90,6 +94,38 @@ def make(text, public_release=False):
             lines[key + 1:key + 1] = [f"{indent}volumes:{newline}", permit]
         lines.insert(key + 1, f"{indent}{PULL_POLICY}{newline}")
 
+    return pass_hosting_keys("".join(lines))
+
+
+ENVIRONMENT_ANCHOR = "x-api-environment: &api-environment"
+HOSTING_KEYS = "LEVERAGE_HOSTING_KEYS: ${LEVERAGE_HOSTING_KEYS:-}"
+
+
+def pass_hosting_keys(text):
+    """Make the shared API environment pass LEVERAGE_HOSTING_KEYS through.
+
+    The hosting service's receipt keys (FR-178) reach the API, the sweep
+    and the backup from the environment or .env, empty by default, as
+    compose.yaml passes them. A compose file that already does is kept as
+    it is; one without the line gets it at the end of the anchor's block.
+    """
+    lines = text.splitlines(keepends=True)
+    try:
+        start = next(i for i, line in enumerate(lines) if line.rstrip("\r\n") == ENVIRONMENT_ANCHOR)
+    except StopIteration:
+        raise ComposeShapeError(f"no {ENVIRONMENT_ANCHOR} block") from None
+    end = next((i for i in range(start + 1, len(lines))
+                if lines[i].strip() and not lines[i].startswith(" ")), len(lines))
+    block = [line.strip() for line in lines[start + 1:end]]
+    passed = [line for line in block if line.startswith("LEVERAGE_HOSTING_KEYS:")]
+    if passed == [HOSTING_KEYS]:
+        return text
+    if passed:
+        raise ComposeShapeError("LEVERAGE_HOSTING_KEYS is set to something other than the pass-through")
+    last = max(i for i in range(start + 1, end) if lines[i].strip() and not lines[i].lstrip().startswith("#"))
+    newline = "\r\n" if lines[last].endswith("\r\n") else "\n"
+    indent = lines[last][: len(lines[last]) - len(lines[last].lstrip(" "))]
+    lines.insert(last + 1, f"{indent}{HOSTING_KEYS}{newline}")
     return "".join(lines)
 
 

@@ -1,0 +1,537 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Hosted apps service (ADR 0030): the hosting service's Lambda functions,
+  their function URLs and schedules, and the CloudFront distribution that
+  serves *.<apps domain> through the router.
+Parameters:
+  ArtifactBucket:
+    Type: String
+    AllowedPattern: '[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]'
+    Description: The us-east-1 bucket holding the hosting service's zip package.
+  ArtifactKey:
+    Type: String
+    MinLength: 1
+    Description: The package's key; a new key per release, so the functions update.
+  Runtime:
+    Type: String
+    Default: ruby3.4
+    AllowedPattern: 'ruby[0-9]+\.[0-9]+'
+  AppsDomain:
+    Type: String
+    AllowedPattern: '([a-z0-9-]+\.)+[a-z]{2,}'
+    Description: The domain bought for apps alone; apps live at <name>.<AppsDomain>.
+  CertificateArn:
+    Type: String
+    AllowedPattern: 'arn:aws:acm:us-east-1:[0-9]{12}:certificate/[0-9a-f-]{36}'
+    Description: The issued us-east-1 ACM certificate for *.<AppsDomain>.
+  OriginSecret:
+    Type: String
+    NoEcho: true
+    AllowedPattern: '[0-9a-f]{64}'
+    Description: The origin header value derived from the router's key (README, Router key).
+  AbuseAddress:
+    Type: String
+    AllowedPattern: '[^@\s]+@[^@\s]+'
+    Description: The abuse address shown on the router's own pages (HA-27).
+  AccountsUrl:
+    Type: String
+    Default: https://accounts.ageoflever.com
+    AllowedPattern: 'https://[a-z0-9.-]+'
+  AccountsAccountId:
+    Type: String
+    Default: '138035228493'
+    AllowedPattern: '[0-9]{12}'
+    Description: The account service's AWS account.
+  AccountsWebTaskRoleName:
+    Type: String
+    Default: leverage-accounts-production-web
+    AllowedPattern: '[\w+=,.@-]{1,64}'
+  AccountsWorkerRoleName:
+    Type: String
+    Default: leverage-accounts-production-worker
+    AllowedPattern: '[\w+=,.@-]{1,64}'
+  CurrentReceiptKey:
+    Type: Number
+    MinValue: 1
+    Description: The N of the receipt key stack that signs now (hosting-p256-N).
+  NextReceiptKey:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    Description: The N of the next receipt key stack, or 0 for none.
+  HostedZoneId:
+    Type: String
+    Default: ''
+    AllowedPattern: '(Z[A-Z0-9]+)?'
+    Description: The apps domain's public hosted zone. Needed when Publish is true.
+  Publish:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['false', 'true']
+    Description: Points *.<AppsDomain> at the distribution.
+Conditions:
+  PublishDNS: !Equals [!Ref Publish, 'true']
+  HasNextKey: !Not [!Equals [!Ref NextReceiptKey, 0]]
+Rules:
+  UsEast1:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', us-east-1]
+        AssertDescription: Hosted apps run in us-east-1 only.
+  PublishNeedsZone:
+    RuleCondition: !Equals [!Ref Publish, 'true']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref HostedZoneId, '']]
+        AssertDescription: Set HostedZoneId to publish.
+Resources:
+  ControlLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /aws/lambda/leverage-hosting-control, RetentionInDays: 30}
+  AdminLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /aws/lambda/leverage-hosting-admin, RetentionInDays: 30}
+  DeployLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /aws/lambda/leverage-hosting-deploy, RetentionInDays: 30}
+  TeardownLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /aws/lambda/leverage-hosting-teardown, RetentionInDays: 30}
+  WarmLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /aws/lambda/leverage-hosting-warm, RetentionInDays: 30}
+  FiguresLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /aws/lambda/leverage-hosting-figures, RetentionInDays: 30}
+  DatabaseGuardLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /aws/lambda/leverage-hosting-database-guard, RetentionInDays: 30}
+  RotateSaltLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /aws/lambda/leverage-hosting-rotate-salt, RetentionInDays: 30}
+
+  # The router writes its request lines to stdout; Lambda sends them, and
+  # its own lines, to /leverage/hosting/router (14 days, HA-20).
+  Router:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: leverage-hosting-router
+      Description: Serves *.<apps domain> behind CloudFront.
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-router'
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: handlers.Hosting::Handlers.router
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
+      MemorySize: 512
+      Timeout: 35
+      LoggingConfig:
+        LogFormat: Text
+        LogGroup: !ImportValue LeverageHostingRouterLogGroup
+      Environment:
+        Variables:
+          NAMES_TABLE: !ImportValue LeverageHostingNamesTable
+          RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
+          SITES_BUCKET: !ImportValue LeverageHostingSitesBucket
+          ROUTER_SECRET_ARN: !ImportValue LeverageHostingRouterSecret
+          ACCOUNTS_URL: !Ref AccountsUrl
+          APPS_DOMAIN: !Ref AppsDomain
+          ABUSE_ADDRESS: !Ref AbuseAddress
+  RouterUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt Router.Arn
+      AuthType: NONE
+      InvokeMode: BUFFERED
+  # Public: the router refuses any request without CloudFront's origin header.
+  RouterUrlPublic:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Router
+      Action: lambda:InvokeFunctionUrl
+      Principal: '*'
+      FunctionUrlAuthType: NONE
+  RouterInvokeViaUrl:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Router
+      Action: lambda:InvokeFunction
+      Principal: '*'
+      InvokedViaFunctionUrl: true
+
+  Control:
+    Type: AWS::Lambda::Function
+    DependsOn: ControlLogs
+    Properties:
+      FunctionName: leverage-hosting-control
+      Description: The control API the Mac helper calls.
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting'
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: handlers.Hosting::Handlers.control
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
+      MemorySize: 512
+      Timeout: 29
+      Environment:
+        Variables:
+          NAMES_TABLE: !ImportValue LeverageHostingNamesTable
+          RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
+          FIGURES_TABLE: !ImportValue LeverageHostingFiguresTable
+          ACCOUNTS_URL: !Ref AccountsUrl
+          APPS_DOMAIN: !Ref AppsDomain
+          PUSH_ROLE_ARN: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-push'
+          DEPLOY_FUNCTION_NAME: leverage-hosting-deploy
+          TEARDOWN_FUNCTION_NAME: leverage-hosting-teardown
+          RECEIPT_KEYS: !If
+            - HasNextKey
+            - !Sub
+              - '[{"key_id":"hosting-p256-${CurrentReceiptKey}","key_arn":"${CurrentArn}","status":"current"},{"key_id":"hosting-p256-${NextReceiptKey}","key_arn":"${NextArn}","status":"next"}]'
+              - CurrentArn: {'Fn::ImportValue': !Sub 'LeverageHostingReceiptKey${CurrentReceiptKey}Arn'}
+                NextArn: {'Fn::ImportValue': !Sub 'LeverageHostingReceiptKey${NextReceiptKey}Arn'}
+            - !Sub
+              - '[{"key_id":"hosting-p256-${CurrentReceiptKey}","key_arn":"${CurrentArn}","status":"current"}]'
+              - CurrentArn: {'Fn::ImportValue': !Sub 'LeverageHostingReceiptKey${CurrentReceiptKey}Arn'}
+  ControlUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt Control.Arn
+      AuthType: NONE
+      InvokeMode: BUFFERED
+  # Public: every call carries the owner's hosted session (hosting-api.md).
+  ControlUrlPublic:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Control
+      Action: lambda:InvokeFunctionUrl
+      Principal: '*'
+      FunctionUrlAuthType: NONE
+  ControlInvokeViaUrl:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Control
+      Action: lambda:InvokeFunction
+      Principal: '*'
+      InvokedViaFunctionUrl: true
+
+  Admin:
+    Type: AWS::Lambda::Function
+    DependsOn: AdminLogs
+    Properties:
+      FunctionName: leverage-hosting-admin
+      Description: The admin API the account service calls with its roles.
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting'
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: handlers.Hosting::Handlers.admin
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
+      MemorySize: 512
+      Timeout: 29
+      Environment:
+        Variables:
+          NAMES_TABLE: !ImportValue LeverageHostingNamesTable
+          RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
+          FIGURES_TABLE: !ImportValue LeverageHostingFiguresTable
+          APPS_DOMAIN: !Ref AppsDomain
+          TEARDOWN_FUNCTION_NAME: leverage-hosting-teardown
+          ACCOUNTS_WEB_ROLE_ARN: !Sub 'arn:${AWS::Partition}:iam::${AccountsAccountId}:role/${AccountsWebTaskRoleName}'
+          ACCOUNTS_WORKER_ROLE_ARN: !Sub 'arn:${AWS::Partition}:iam::${AccountsAccountId}:role/${AccountsWorkerRoleName}'
+  AdminUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt Admin.Arn
+      AuthType: AWS_IAM
+      InvokeMode: BUFFERED
+  AdminUrlForWebRole:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Admin
+      Action: lambda:InvokeFunctionUrl
+      Principal: !Sub 'arn:${AWS::Partition}:iam::${AccountsAccountId}:role/${AccountsWebTaskRoleName}'
+      FunctionUrlAuthType: AWS_IAM
+  AdminInvokeForWebRole:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Admin
+      Action: lambda:InvokeFunction
+      Principal: !Sub 'arn:${AWS::Partition}:iam::${AccountsAccountId}:role/${AccountsWebTaskRoleName}'
+      InvokedViaFunctionUrl: true
+  AdminUrlForWorkerRole:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Admin
+      Action: lambda:InvokeFunctionUrl
+      Principal: !Sub 'arn:${AWS::Partition}:iam::${AccountsAccountId}:role/${AccountsWorkerRoleName}'
+      FunctionUrlAuthType: AWS_IAM
+  AdminInvokeForWorkerRole:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Admin
+      Action: lambda:InvokeFunction
+      Principal: !Sub 'arn:${AWS::Partition}:iam::${AccountsAccountId}:role/${AccountsWorkerRoleName}'
+      InvokedViaFunctionUrl: true
+
+  Deploy:
+    Type: AWS::Lambda::Function
+    DependsOn: DeployLogs
+    Properties:
+      FunctionName: leverage-hosting-deploy
+      Description: Runs a deploy's steps, each safe to repeat.
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-deploy'
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: handlers.Hosting::Handlers.deploy_worker
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
+      MemorySize: 1024
+      Timeout: 900
+      EphemeralStorage: {Size: 2048}
+      Environment:
+        Variables:
+          NAMES_TABLE: !ImportValue LeverageHostingNamesTable
+          RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
+          FIGURES_TABLE: !ImportValue LeverageHostingFiguresTable
+          SITES_BUCKET: !ImportValue LeverageHostingSitesBucket
+          APPS_DOMAIN: !Ref AppsDomain
+          APP_ROLE_ARN: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-app'
+          APP_SUBNET_IDS: !Join [',', [!ImportValue LeverageHostingSubnetA, !ImportValue LeverageHostingSubnetB]]
+          APP_SECURITY_GROUP_ID: !ImportValue LeverageHostingAppsGroup
+          CLUSTER_ARN: !ImportValue LeverageHostingClusterArn
+          CLUSTER_SECRET_ARN: !ImportValue LeverageHostingClusterSecret
+          CLUSTER_ENDPOINT: !ImportValue LeverageHostingClusterEndpoint
+          RECEIPT_KEYS: !If
+            - HasNextKey
+            - !Sub
+              - '[{"key_id":"hosting-p256-${CurrentReceiptKey}","key_arn":"${CurrentArn}","status":"current"},{"key_id":"hosting-p256-${NextReceiptKey}","key_arn":"${NextArn}","status":"next"}]'
+              - CurrentArn: {'Fn::ImportValue': !Sub 'LeverageHostingReceiptKey${CurrentReceiptKey}Arn'}
+                NextArn: {'Fn::ImportValue': !Sub 'LeverageHostingReceiptKey${NextReceiptKey}Arn'}
+            - !Sub
+              - '[{"key_id":"hosting-p256-${CurrentReceiptKey}","key_arn":"${CurrentArn}","status":"current"}]'
+              - CurrentArn: {'Fn::ImportValue': !Sub 'LeverageHostingReceiptKey${CurrentReceiptKey}Arn'}
+  DeployRetries:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref Deploy
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 2
+  Teardown:
+    Type: AWS::Lambda::Function
+    DependsOn: TeardownLogs
+    Properties:
+      FunctionName: leverage-hosting-teardown
+      Description: Takes an app or an account down, each step safe to repeat.
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-deploy'
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: handlers.Hosting::Handlers.teardown_worker
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
+      MemorySize: 512
+      Timeout: 900
+      Environment:
+        Variables:
+          NAMES_TABLE: !ImportValue LeverageHostingNamesTable
+          RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
+          FIGURES_TABLE: !ImportValue LeverageHostingFiguresTable
+          SITES_BUCKET: !ImportValue LeverageHostingSitesBucket
+          CLUSTER_ARN: !ImportValue LeverageHostingClusterArn
+          CLUSTER_SECRET_ARN: !ImportValue LeverageHostingClusterSecret
+  TeardownRetries:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref Teardown
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 2
+
+  Warm:
+    Type: AWS::Lambda::Function
+    DependsOn: WarmLogs
+    Properties:
+      FunctionName: leverage-hosting-warm
+      Description: Invokes every live app once a week, spread over one hour.
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting'
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: handlers.Hosting::Handlers.warm
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
+      MemorySize: 256
+      Timeout: 900
+      Environment:
+        Variables:
+          NAMES_TABLE: !ImportValue LeverageHostingNamesTable
+          RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
+  Figures:
+    Type: AWS::Lambda::Function
+    DependsOn: FiguresLogs
+    Properties:
+      FunctionName: leverage-hosting-figures
+      Description: Folds the router's lines into each app's daily figures.
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting'
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: handlers.Hosting::Handlers.figures
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
+      MemorySize: 512
+      Timeout: 600
+      Environment:
+        Variables:
+          NAMES_TABLE: !ImportValue LeverageHostingNamesTable
+          RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
+          FIGURES_TABLE: !ImportValue LeverageHostingFiguresTable
+          ROUTER_LOG_GROUP: !ImportValue LeverageHostingRouterLogGroup
+          CLUSTER_ARN: !ImportValue LeverageHostingClusterArn
+          CLUSTER_ID: !ImportValue LeverageHostingClusterId
+          CLUSTER_SECRET_ARN: !ImportValue LeverageHostingClusterSecret
+  DatabaseGuard:
+    Type: AWS::Lambda::Function
+    DependsOn: DatabaseGuardLogs
+    Properties:
+      FunctionName: leverage-hosting-database-guard
+      Description: While the cluster is awake, ends long statements and closes full databases.
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting'
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: handlers.Hosting::Handlers.database_guard
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
+      MemorySize: 256
+      Timeout: 55
+      Environment:
+        Variables:
+          NAMES_TABLE: !ImportValue LeverageHostingNamesTable
+          RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
+          FIGURES_TABLE: !ImportValue LeverageHostingFiguresTable
+          CLUSTER_ARN: !ImportValue LeverageHostingClusterArn
+          CLUSTER_ID: !ImportValue LeverageHostingClusterId
+          CLUSTER_SECRET_ARN: !ImportValue LeverageHostingClusterSecret
+  RotateSalt:
+    Type: AWS::Lambda::Function
+    DependsOn: RotateSaltLogs
+    Properties:
+      FunctionName: leverage-hosting-rotate-salt
+      Description: Changes the visitor key's salt each week.
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting'
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: handlers.Hosting::Handlers.rotate_salt
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
+      MemorySize: 256
+      Timeout: 60
+      Environment:
+        Variables:
+          RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
+
+  WarmSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: leverage-hosting-warm
+      ScheduleExpression: cron(0 4 ? * MON *)
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      Target:
+        Arn: !GetAtt Warm.Arn
+        RoleArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-schedule-warm'
+  FiguresSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: leverage-hosting-figures
+      ScheduleExpression: rate(1 hour)
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      Target:
+        Arn: !GetAtt Figures.Arn
+        RoleArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-schedule-figures'
+  DatabaseGuardSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: leverage-hosting-database-guard
+      ScheduleExpression: rate(1 minute)
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      Target:
+        Arn: !GetAtt DatabaseGuard.Arn
+        RoleArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-schedule-database-guard'
+        RetryPolicy: {MaximumRetryAttempts: 0}
+  RotateSaltSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: leverage-hosting-rotate-salt
+      ScheduleExpression: cron(0 0 ? * MON *)
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      Target:
+        Arn: !GetAtt RotateSalt.Arn
+        RoleArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-schedule-rotate-salt'
+
+  # The origin request policy forwards every viewer header but Host, so the
+  # router reads the app's host from X-Leverage-Host, which this sets.
+  ViewerHost:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: leverage-hosting-viewer-host
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Copies the viewer's Host into X-Leverage-Host for the router.
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          var host = request.headers.host ? request.headers.host.value : '';
+          request.headers['x-leverage-host'] = { value: host };
+          return request;
+        }
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: Hosted apps
+        Enabled: true
+        Aliases: [!Sub '*.${AppsDomain}']
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        ViewerCertificate:
+          AcmCertificateArn: !Ref CertificateArn
+          SslSupportMethod: sni-only
+          MinimumProtocolVersion: TLSv1.2_2021
+        Origins:
+          - Id: router
+            DomainName: !Select [2, !Split ['/', !GetAtt RouterUrl.FunctionUrl]]
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+              HTTPSPort: 443
+              OriginReadTimeout: 45
+              OriginKeepaliveTimeout: 5
+            OriginCustomHeaders:
+              - {HeaderName: X-Leverage-Origin, HeaderValue: !Ref OriginSecret}
+        DefaultCacheBehavior:
+          TargetOriginId: router
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          CachedMethods: [GET, HEAD]
+          Compress: false
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+          FunctionAssociations:
+            - {EventType: viewer-request, FunctionARN: !GetAtt ViewerHost.FunctionMetadata.FunctionARN}
+  AppsAlias:
+    Type: AWS::Route53::RecordSet
+    Condition: PublishDNS
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub '*.${AppsDomain}.'
+      Type: A
+      AliasTarget: {DNSName: !GetAtt Distribution.DomainName, HostedZoneId: Z2FDTNDATAQYW2}
+  AppsAliasIpv6:
+    Type: AWS::Route53::RecordSet
+    Condition: PublishDNS
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub '*.${AppsDomain}.'
+      Type: AAAA
+      AliasTarget: {DNSName: !GetAtt Distribution.DomainName, HostedZoneId: Z2FDTNDATAQYW2}
+Outputs:
+  ControlUrl:
+    Description: The control API; the Mac's configuration points at it.
+    Value: !GetAtt ControlUrl.FunctionUrl
+  AdminUrl:
+    Description: The admin API; the account service's environment points at it.
+    Value: !GetAtt AdminUrl.FunctionUrl
+  AdminFunctionArn:
+    Description: The account service's roles need lambda:InvokeFunctionUrl on this ARN in their own policies.
+    Value: !GetAtt Admin.Arn
+  RouterUrl: {Value: !GetAtt RouterUrl.FunctionUrl}
+  DistributionId: {Value: !Ref Distribution}
+  DistributionDomain: {Value: !GetAtt Distribution.DomainName}

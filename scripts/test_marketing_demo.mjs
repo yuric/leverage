@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { mountWorkflow } from '../marketing-page/workflow.mjs'
@@ -105,6 +105,25 @@ test('Help offers an email route for support in its Contact section', () => {
   const contactText = contact.replace(/<!--[\s\S]*?-->|<[^>]*>/g, ' ')
   assert.match(contactText, /\[Support email — to be filled by the owner\]|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i)
 })
+
+// FR-186 (HA-27): the abuse contact sentence is published only once the
+// owner supplies the address. Until then no page shows the placeholder or a
+// sentence about abuse reports, and the comment marks where it goes.
+const publishedPages = readdirSync(new URL('../marketing-page/', import.meta.url)).filter((name) => name.endsWith('.html'))
+
+for (const filename of publishedPages) {
+  test(`${filename} never shows the abuse email placeholder`, () => {
+    const visible = marketingPage(filename).replace(/<!--[\s\S]*?-->/g, '')
+    assert.doesNotMatch(visible, /Abuse email/i)
+    assert.doesNotMatch(visible, /to report (?:abuse|one that breaks)/i)
+  })
+}
+
+for (const filename of ['index.html', 'terms.html']) {
+  test(`${filename} leaves a comment for the abuse contact sentence`, () => {
+    assert.match(marketingPage(filename), /<!--[^>]*abuse contact sentence[^>]*once the owner supplies the address[^>]*-->/i)
+  })
+}
 
 for (const [filename, heading] of [['privacy.html', /Privacy/], ['terms.html', /Terms/]]) {
   test(`${filename} is a standalone page with the shared Help stylesheet`, () => {

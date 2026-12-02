@@ -1,0 +1,66 @@
+module Hosting
+  # Field checks for request bodies; each refusal is invalid_request.
+  module Check
+    module_function
+
+    UUID = /\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/
+    DIGEST = /\A[0-9a-f]{64}\z/
+    # The hosted account ID: the account service's user UUID, in lower case.
+    ACCOUNT_ID = UUID
+
+    def bad(field)
+      raise Error.new(400, "invalid_request", "#{field} is missing or has the wrong shape")
+    end
+
+    def uuid(fields, name)
+      value = fields[name]
+      value.is_a?(String) && UUID.match?(value) ? value : bad(name)
+    end
+
+    def digest(fields, name)
+      value = fields[name]
+      value.is_a?(String) && DIGEST.match?(value) ? value : bad(name)
+    end
+
+    def boolean(fields, name)
+      [true, false].include?(fields[name]) ? fields[name] : bad(name)
+    end
+
+    def pattern(value, regex, name)
+      value.is_a?(String) && regex.match?(value) ? value : bad(name)
+    end
+
+    def account_id(value)
+      pattern(value, ACCOUNT_ID, "account_id")
+    end
+
+    # The catalog entry of a push grant, or nil.
+    def catalog_entry(value)
+      return nil if value.nil?
+      bad("catalog_entry") unless value.is_a?(Hash) && (value.keys - %w[id version short_name]).empty?
+      pattern(value["short_name"], Ids::SHORT_NAME, "catalog_entry.short_name")
+      bad("catalog_entry.id") unless value["id"].nil? || (value["id"].is_a?(String) && (1..128).cover?(value["id"].length))
+      bad("catalog_entry.version") unless value["version"].nil? || (value["version"].is_a?(Integer) && value["version"].positive?)
+      value
+    end
+
+    # The stack's manifest of a push grant (FR-171).
+    def manifest(value)
+      bad("manifest") unless value.is_a?(Hash)
+      case value["stack"]
+      when "static_site"
+        bad("manifest") unless value.keys == ["stack"]
+      when "web_app"
+        bad("manifest") unless value.keys.sort == %w[database health_check_path port stack]
+        bad("manifest.port") unless value["port"].is_a?(Integer) && (1024..65_535).cover?(value["port"])
+        path = value["health_check_path"]
+        bad("manifest.health_check_path") unless path.is_a?(String) && path.start_with?("/") && path.length <= 256 &&
+                                                 path.match?(%r{\A/[A-Za-z0-9._~!$&'()*+,;=:@/%-]*\z})
+        bad("manifest.database") unless [true, false].include?(value["database"])
+      else
+        bad("manifest.stack")
+      end
+      value
+    end
+  end
+end

@@ -53,6 +53,23 @@ jobs:
       - if: always()
         run: docker compose -f compose.test.yaml down --volumes
 
+  hosting:
+    name: Hosting service tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: hosting
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The tests run with no network and no AWS: in-memory fakes and the
+      # SDK's stubbed clients.
+      - run: docker compose -f compose.test.yaml run --build --rm test
+      - if: always()
+        run: docker compose -f compose.test.yaml down --volumes
+
   subscription-preview:
     name: Subscription preview tests
     runs-on: ubuntu-24.04

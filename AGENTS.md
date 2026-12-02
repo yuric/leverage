@@ -110,10 +110,21 @@ the local API. The first revision has 32 illustrated prompts. The owner can
 copy a prompt, send it to Ready or save it to Ideas in that project
 ([docs/imaginarium/PRD.md](docs/imaginarium/PRD.md)). A gallery task
 records its catalog entry and version (`task.created` version 3) and shows
-an Imaginarium badge on the board. The Rules tab's Analytics section shows
-throughput, where task time goes, waiting, time per criterion, reviews, rule
-checks, interruptions, spend, figures by agent, outward actions and work in
-progress for a chosen period and project, from one owner read,
+an Imaginarium badge on the board. A gallery task can carry a deploy
+action (Hosted apps, FR-170 to FR-188): at Submit the helper snapshots its
+local folder, after review it builds an arm64 image, and after the owner
+approves that exact digest it pushes and deploys it through the hosting
+service and records a signed receipt; the task page's Live app card shows
+the app, Share and Remove app. Everything is tested against stand-ins;
+nothing has run on AWS ([docs/hosted-apps/PRD.md](docs/hosted-apps/PRD.md)).
+Deploys need the hosting origin compiled into public Mac builds and the
+receipt public keys in the API's `LEVERAGE_HOSTING_KEYS`, both set when
+the hosting service is deployed; until then no deploy can succeed, the
+server refuses to add one and warns at startup ([Deployment](docs/DEPLOY.md#hosted-apps)).
+The Rules tab's Analytics section shows throughput, where task time goes,
+waiting, time per criterion, reviews, rule checks, interruptions, spend,
+figures by agent, outward actions and work in progress for a chosen period
+and project, from one owner read,
 `GET /v1/owner/analytics`; each count opens the tasks behind it
 ([docs/analytics/PRD.md](docs/analytics/PRD.md)).
 
@@ -163,6 +174,14 @@ research, and the following code and checks.
   Prices are set. The public Mac build calls it.
 - `infra/accounts/`: the CloudFormation templates and operator checks for
   the [production account service](infra/accounts/README.md).
+- `hosting/`: the hosting service of Hosted apps, Ruby for Lambda, with
+  its Minitest tests on in-memory fakes and stubbed AWS clients (run by
+  `hosting/compose.test.yaml`, and by CI). Its HTTP interface is
+  [docs/hosted-apps/hosting-api.md](docs/hosted-apps/hosting-api.md). It
+  has never run on AWS;
+- `infra/hosted-apps/`: the CloudFormation templates, operator checks and
+  the spike's checklist for [Hosted apps](infra/hosted-apps/README.md),
+  checked with cfn-lint and not yet deployed.
 - `api/contract/`: the contract every part is built against (the fixed
   lists, event payloads, state and step tables, hooks, jobs, roles, timers,
   Needs you, the provider and harness descriptors, the interface schema and

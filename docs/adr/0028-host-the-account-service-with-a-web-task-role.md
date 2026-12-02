@@ -2,6 +2,9 @@
 
 Status: Accepted
 
+Amended by [ADR 0031](0031-the-account-service-roles-call-the-hosting-admin-api.md)
+(role scopes for the hosting admin API). The rest of this decision stands.
+
 ## Context
 
 [ADR 0021](0021-host-the-account-service-on-aws.md) put the hosted account

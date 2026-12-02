@@ -144,11 +144,13 @@ class Scenario
 
   # A project, with project.created. budget: is a project column; brief:
   # is one brief edit with ordered { kind:, text: } entries.
-  def project(name: "Made-up project", id: nil, brief: [], **columns)
+  # imaginarium: true makes it the workspace's Imaginarium project (DB-53).
+  def project(name: "Made-up project", id: nil, brief: [], imaginarium: false, **columns)
     transaction do
       project = Project.create!(id: id || SecureRandom.uuid, workspace_id: workspace_id, name: name, **columns)
+      workspace.update!(imaginarium_project_id: project.id) if imaginarium
       append("project.created", project_id: project.id, actor_kind: "owner", actor_id: owner.id,
-        payload: { imaginarium: false })
+        payload: { imaginarium: imaginarium })
       if brief.any?
         version = project.brief_version + 1
         project.update!(brief_version: version)
@@ -291,6 +293,8 @@ class Scenario
     return legacy_finishing_task(builder, holder != false, **options) if actions.nil?
     raise ArgumentError, "a Finishing task needs an outward action" if actions.empty?
 
+    # An action waiting for its build is Deploy a live app (FR-174).
+    actions = actions.map { |action| action[:state] == "awaiting_build" ? { kind: "deploy" }.merge(action) : action }
     transaction do
       reviewer = options.delete(:reviewer) || seat(role: "reviewer")
       row = task(state: "in_review", builder: builder, reviewer: reviewer, actions: actions.map { |action| action.except(:state) },
@@ -300,14 +304,14 @@ class Scenario
       records = Action.where(task_id: row.id).order(:position).to_a
       states = actions.map { |action| action.fetch(:state, "requested") }
       pairs = records.zip(states)
-      lease_candidate = pairs.rfind { |_action, state| %w[approved started].include?(state) }&.first
+      lease_candidate = pairs.rfind { |action, state| %w[approved started].include?(state) && action.kind != "deploy" }&.first
       holder = lease_candidate.present? && states.none? { |state| %w[requested stopped].include?(state) } if holder.nil?
       if holder && lease_candidate.nil?
         raise ArgumentError, "a Finishing lease needs an approved action"
       end
 
       pairs.each do |action, state|
-        request_outward_action(row, action, reviewer) unless state == "contracted"
+        request_outward_action(row, action, reviewer, state: state) unless state == "contracted"
       end
       pairs.each do |action, state|
         finish_action_setup(row, action, state, grant: holder && action == lease_candidate)
@@ -566,7 +570,24 @@ class Scenario
     end
   end
 
-  def request_outward_action(task, action, reviewer)
+  # The made-up image digest of a Deploy a live app in these fixtures.
+  DEPLOY_DIGEST = ("ab" * 32).freeze
+
+  # Deploy a live app waits for its build, then the helper (the app here)
+  # records its image and requests it (FR-174).
+  def request_outward_action(task, action, reviewer, state: "requested")
+    if action.kind == "deploy"
+      action.update!(state: "awaiting_build")
+      record_action_event("action.build_requested", task, action, actor_kind: "seat", actor_id: reviewer.id)
+      return if state == "awaiting_build"
+
+      action.update!(image_digest: DEPLOY_DIGEST)
+      record_action_event("action.image_recorded", task, action, actor_kind: "app", actor_id: nil,
+        payload: { image_digest: DEPLOY_DIGEST, snapshot_hash: DEPLOY_DIGEST })
+      action.update!(state: "requested")
+      record_action_event("action.requested", task, action, actor_kind: "app", actor_id: nil)
+      return
+    end
     action.update!(state: "requested")
     record_action_event("action.requested", task, action, actor_kind: "seat", actor_id: reviewer.id)
   end
@@ -574,8 +595,9 @@ class Scenario
   def finish_action_setup(task, action, state, grant:)
     owner_actor = { actor_kind: "owner", actor_id: owner.id }
     builder_actor = { actor_kind: "seat", actor_id: task.builder_seat_id }
+    deploy = action.kind == "deploy"
     case state
-    when "contracted", "requested"
+    when "contracted", "requested", "awaiting_build"
       nil
     when "approved", "started", "done"
       ctx = context
@@ -585,14 +607,16 @@ class Scenario
         Leverage::Leases.grant(ctx, task)
       end
       record_action_event("action.approved", task, action, ctx: ctx, **owner_actor,
-        payload: { lease_seat_id: (task.builder_seat_id if grant) })
+        payload: { lease_seat_id: (task.builder_seat_id if grant), image_digest: (action.image_digest if deploy) })
       if %w[started done].include?(state)
-        action.update!(state: "started")
-        record_action_event("action.started", task, action, **builder_actor)
+        grant_id = "made-up-grant" if deploy
+        action.update!(state: "started", grant_id: grant_id)
+        record_action_event("action.started", task, action, **(deploy ? { actor_kind: "app", actor_id: nil } : builder_actor),
+          payload: { grant_id: grant_id })
       end
       if state == "done"
         action.update!(state: state)
-        record_action_event("action.reported_done", task, action, **builder_actor)
+        record_action_event("action.reported_done", task, action, **(deploy ? { actor_kind: "app", actor_id: nil } : builder_actor))
       end
     when "stopped"
       action.update!(state: state)

@@ -124,6 +124,17 @@ struct OutwardActionDraft: Equatable, Identifiable, Sendable {
     var description = ""
 }
 
+extension AddTaskModel {
+    /// The kinds the form offers for an action: never Deploy a live app,
+    /// which only a deployable Imaginarium entry adds and Add task refuses
+    /// (FR-170), unless the action already is one, so that editing a
+    /// contract keeps it.
+    nonisolated static func offeredKinds(keeping current: ActionKind) -> [ActionKind] {
+        let offered = ActionKind.allCases.filter { $0 != .deploy }
+        return offered.contains(current) ? offered : offered + [current]
+    }
+}
+
 struct AddTaskProjectChoice: Equatable, Identifiable {
     let id: UUID?
     let name: String

@@ -1,12 +1,29 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "action.started v1",
-  "description": "The builder announces it is starting the action.",
+  "description": "The builder announces it is starting the action, or the helper, acting as the app, announces the start of Deploy a live app with its push grant (FR-177).",
   "type": "object",
   "additionalProperties": false,
-  "properties": {},
-  "required": [],
+  "properties": {
+    "grant_id": {
+      "description": "For Deploy a live app, the push grant the hosting service issued for this start, which the receipt must name (FR-178); null for every other action. Not a uuid: the hosting service's own ID.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "maxLength": 128
+    }
+  },
+  "required": [
+    "grant_id"
+  ],
   "examples": [
-    {}
+    {
+      "grant_id": null
+    },
+    {
+      "grant_id": "example-grant"
+    }
   ]
 }

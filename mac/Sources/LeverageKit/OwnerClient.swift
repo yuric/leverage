@@ -397,6 +397,27 @@ extension OwnerClient {
         try await transport.command(.overturnApproval, path: ["id": actionID.contractString], key: key)
     }
 
+    public func retrySnapshot(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(.retrySnapshot, path: ["id": taskID.contractString], key: key)
+    }
+
+    public func retryBuild(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(.retryBuild, path: ["id": actionID.contractString], key: key)
+    }
+
+    public func retryDeploy(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(.retryDeploy, path: ["id": actionID.contractString], key: key)
+    }
+
+    public func setAppShare(actionID: UUID, shared: Bool, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(
+            .setAppShare, path: ["id": actionID.contractString], body: SetAppShareRequest(shared: shared), key: key)
+    }
+
+    public func removeApp(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(.removeApp, path: ["id": actionID.contractString], key: key)
+    }
+
     public func changeWorkspaceSettings(_ request: ChangeWorkspaceSettingsRequest, key: IdempotencyKey) async throws
         -> CommandOutcome<WorkspaceSettings> {
         try await transport.command(.changeWorkspaceSettings, body: request, key: key)

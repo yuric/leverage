@@ -22,11 +22,36 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
     /// the helper hands the runner as `LEVERAGE_RUN_SPEND_CEILING` (FR-077,
     /// ADR 0024 item 16). Nil for a login.
     public let runSpendCeiling: String?
+    /// A snapshot_work, build_image or deploy_app request's Deploy a live
+    /// app (FR-173, FR-174, FR-177).
+    public let actionID: UUID?
+    /// A build_image request's snapshot hash, recorded at Submit (FR-174).
+    public let snapshotHash: String?
+    /// A deploy_app request's approved image digest (FR-176, FR-177).
+    public let imageDigest: String?
+    /// A deploy_app request's workspace, which the push grant names (FR-177).
+    public let workspaceID: UUID?
+    /// A set_share request's setting: true for Share on (FR-187).
+    public let shared: Bool?
+    /// A build_image or deploy_app request's Imaginarium catalog entry, or
+    /// nil for a task not from the gallery (FR-174, FR-177, HA-26).
+    public let catalogEntry: HostedCatalogEntry?
+    /// A remove_app request with scope deploy: the push grant of the waived
+    /// deploy's last Start action (FR-180).
+    public let grantID: String?
+    /// A remove_app request's reach (FR-180, FR-187).
+    public let scope: RemoveAppScope?
+    /// A snapshot_work request's work folder: the task's work reference, a
+    /// local folder's path, absolute or under `~/` (FR-172, FR-173).
+    public let workReference: String?
 
     public init(
         provider: Provider? = nil, credentialKind: CredentialKind? = nil, role: SeatRole? = nil,
         model: String? = nil, effort: String? = nil, taskID: UUID? = nil, reviewID: UUID? = nil,
-        harness: Harness? = nil, runSpendCeiling: String? = nil
+        harness: Harness? = nil, runSpendCeiling: String? = nil, actionID: UUID? = nil,
+        snapshotHash: String? = nil, imageDigest: String? = nil, workspaceID: UUID? = nil, shared: Bool? = nil,
+        catalogEntry: HostedCatalogEntry? = nil, grantID: String? = nil, scope: RemoveAppScope? = nil,
+        workReference: String? = nil
     ) {
         self.provider = provider
         self.credentialKind = credentialKind
@@ -37,10 +62,27 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
         self.reviewID = reviewID
         self.harness = harness
         self.runSpendCeiling = runSpendCeiling
+        self.actionID = actionID
+        self.snapshotHash = snapshotHash
+        self.imageDigest = imageDigest
+        self.workspaceID = workspaceID
+        self.shared = shared
+        self.catalogEntry = catalogEntry
+        self.grantID = grantID
+        self.scope = scope
+        self.workReference = workReference
     }
 
     enum CodingKeys: String, CodingKey {
-        case provider, role, model, effort, harness
+        case provider, role, model, effort, harness, shared
+        case actionID = "action_id"
+        case snapshotHash = "snapshot_hash"
+        case imageDigest = "image_digest"
+        case workspaceID = "workspace_id"
+        case catalogEntry = "catalog_entry"
+        case grantID = "grant_id"
+        case scope
+        case workReference = "work_reference"
         case taskID = "task_id"
         case reviewID = "review_id"
         case credentialKind = "credential_kind"

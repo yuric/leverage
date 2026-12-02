@@ -1,0 +1,33 @@
+module Admin
+  # Figures from the hosting service's admin API, as the admin page shows
+  # them (FR-092, FR-093). Values the API has not read yet show as "Not yet".
+  module AppsHelper
+    def admin_app_time(value, missing = "Never")
+      time = Time.iso8601(value.to_s)
+      tag.time(time.utc.strftime("%b %-d, %Y, %H:%M UTC"), datetime: time.utc.iso8601)
+    rescue ArgumentError
+      missing
+    end
+
+    def admin_app_bytes(value)
+      value.is_a?(Integer) ? number_to_human_size(value) : "Not yet"
+    end
+
+    def admin_app_count(value)
+      number_with_delimiter(value.to_i)
+    end
+
+    def admin_app_sharing(app)
+      app["shared"] ? "Shared" : "Private"
+    end
+
+    # Only an https address of the apps domain becomes a link.
+    def admin_app_address(app)
+      address = app["address"].to_s
+      host = URI(address).host if address.start_with?("https://")
+      Hosting.app_host(host) ? address : nil
+    rescue URI::InvalidURIError
+      nil
+    end
+  end
+end

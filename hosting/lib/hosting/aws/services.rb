@@ -1,0 +1,137 @@
+require "aws-sdk-cloudwatch"
+require "aws-sdk-cloudwatchlogs"
+require "aws-sdk-kms"
+require "aws-sdk-rdsdataservice"
+require "aws-sdk-s3"
+require "aws-sdk-secretsmanager"
+
+module Hosting
+  module AwsAdapters
+    # The RDS Data API with the administrator secret (ADR 0030, Database).
+    class DataApi
+      def initialize(client:, cluster_arn:, secret_arn:)
+        @client = client
+        @cluster_arn = cluster_arn
+        @secret_arn = secret_arn
+      end
+
+      def execute(sql)
+        response = @client.execute_statement(resource_arn: @cluster_arn, secret_arn: @secret_arn, database: "postgres", sql: sql)
+        Array(response.records).map do |record|
+          record.map { |field| field.to_h.values.first }
+        end
+      end
+    end
+
+    # KMS: the receipt key, whose private half never leaves KMS.
+    class Signer
+      def initialize(client:)
+        @client = client
+      end
+
+      def sign(key_arn, bytes)
+        @client.sign(key_id: key_arn, message: bytes, message_type: "RAW", signing_algorithm: "ECDSA_SHA_256").signature
+      end
+
+      def public_key(key_arn)
+        @client.get_public_key(key_id: key_arn).public_key
+      end
+    end
+
+    # S3: the static sites' files.
+    class Sites
+      def initialize(client:, bucket:)
+        @client = client
+        @bucket = bucket
+        @presigner = ::Aws::S3::Presigner.new(client: client)
+      end
+
+      def put(key, bytes, content_type)
+        @client.put_object(bucket: @bucket, key: key, body: bytes, content_type: content_type)
+      end
+
+      def size(key)
+        @client.head_object(bucket: @bucket, key: key).content_length
+      # Without ListBucket, S3 answers 403 for a key that is not there.
+      rescue ::Aws::S3::Errors::NotFound, ::Aws::S3::Errors::NoSuchKey, ::Aws::S3::Errors::Forbidden
+        nil
+      end
+
+      def get(key)
+        object = @client.get_object(bucket: @bucket, key: key)
+        { body: object.body.read.b, content_type: object.content_type, size: object.content_length }
+      rescue ::Aws::S3::Errors::NoSuchKey
+        nil
+      end
+
+      def presign(key, seconds)
+        @presigner.presigned_url(:get_object, bucket: @bucket, key: key, expires_in: seconds)
+      end
+
+      def delete_prefix(prefix)
+        @client.list_objects_v2(bucket: @bucket, prefix: prefix).each_page do |page|
+          keys = page.contents.map { |object| { key: object.key } }
+          @client.delete_objects(bucket: @bucket, delete: { objects: keys, quiet: true }) unless keys.empty?
+        end
+      end
+    end
+
+    # CloudWatch Logs Insights over the router's lines (HA-20).
+    class Logs
+      POLL_SECONDS = 1
+      MAX_POLLS = 120
+
+      def initialize(client:, log_group:, sleeper: ->(seconds) { sleep(seconds) })
+        @client = client
+        @log_group = log_group
+        @sleeper = sleeper
+      end
+
+      def query(from, to, query)
+        id = @client.start_query(log_group_name: @log_group, start_time: from.to_i, end_time: to.to_i,
+                                 query_string: query, limit: 10_000).query_id
+        MAX_POLLS.times do
+          result = @client.get_query_results(query_id: id)
+          if result.status == "Complete"
+            return result.results.map { |row| row.to_h { |field| [field.field, field.value] } }
+          end
+          raise "Logs Insights query #{result.status}" if %w[Failed Cancelled Timeout].include?(result.status)
+          @sleeper.call(POLL_SECONDS)
+        end
+        raise "Logs Insights query did not finish"
+      end
+    end
+
+    # CloudWatch: whether the shared cluster is awake, asleep, or not known.
+    class Metrics
+      FRESH_SECONDS = 180
+      def initialize(client:, cluster_id:, clock: -> { Time.now })
+        @client = client
+        @cluster_id = cluster_id
+        @clock = clock
+      end
+
+      # :awake or :asleep from a datapoint under 3 minutes old; :unknown when
+      # there is none or the newest is older, which callers treat as "leave
+      # the cluster alone".
+      def database_state
+        now = @clock.call
+        result = @client.get_metric_statistics(
+          namespace: "AWS/RDS", metric_name: "ServerlessDatabaseCapacity",
+          dimensions: [{ name: "DBClusterIdentifier", value: @cluster_id }],
+          start_time: now - 300, end_time: now, period: 60, statistics: ["Maximum"]
+        )
+        latest = result.datapoints.max_by(&:timestamp)
+        return :unknown unless latest&.maximum && now - latest.timestamp <= FRESH_SECONDS
+        latest.maximum.positive? ? :awake : :asleep
+      end
+    end
+
+    # The router's one secret (infra/hosted-apps/README.md).
+    class RouterSecret
+      def self.read(client:, secret_arn:)
+        JSON.parse(client.get_secret_value(secret_id: secret_arn).secret_string).fetch("key")
+      end
+    end
+  end
+end

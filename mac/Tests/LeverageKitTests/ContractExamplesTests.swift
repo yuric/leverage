@@ -631,7 +631,8 @@ struct ContractExamplesTests {
         ("RuleVersion", ["origin"], RuleOrigin.allCases.map(\.rawValue)),
         ("RuleVersion", ["author_kind"], ActorKind.allCases.map(\.rawValue)),
         ("RuleScope", ["kind"], RuleScopeKind.allCases.map(\.rawValue)),
-        ("RuleScope", ["action_kinds", "items"], ActionKind.allCases.map(\.rawValue)),
+        // No approval rule can be scoped to Deploy a live app (FR-176).
+        ("RuleScope", ["action_kinds", "items"], ActionKind.allCases.filter { $0 != .deploy }.map(\.rawValue)),
         ("AddRuleRequest", ["hook"], RuleHook.allCases.filter(\.isCustomAllowed).map(\.rawValue)),
         ("SaveRuleRequest", ["on_fail"], RuleOnFail.allCases.map(\.rawValue)),
         ("SaveRuleRequest", ["route"], RuleRoute.allCases.map(\.rawValue)),

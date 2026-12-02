@@ -303,7 +303,7 @@ class OpenapiTest < Minitest::Test
       [ "RuleVersion", "hook" ] => registry["hooks"], [ "RuleVersion", "kind" ] => lists["rule_kinds"],
       [ "RuleVersion", "checker" ] => lists["checkers"], [ "RuleVersion", "on_fail" ] => lists["on_fail"],
       [ "RuleVersion", "route" ] => lists["routes"], [ "RuleVersion", "origin" ] => lists["rule_origins"],
-      [ "RuleScope", "kind" ] => lists["scope_kinds"], [ "RuleScope", "action_kinds" ] => lists["action_kinds"],
+      [ "RuleScope", "kind" ] => lists["scope_kinds"], [ "RuleScope", "action_kinds" ] => lists["action_kinds"] - [ "deploy" ], # FR-176: no rule covers a deploy
       [ "ChangeTaskPriorityRequest", "priority" ] => lists["priorities"],
       [ "Hold", "reason" ] => registry["hold_reasons"].map { |h| h["reason"] },
       [ "BoardTask", "hold_reasons" ] => registry["hold_reasons"].map { |h| h["reason"] },
@@ -464,7 +464,12 @@ class OpenapiTest < Minitest::Test
       "POST /v1/helper/requests/{id}/progress",
       "POST /v1/helper/seats/{id}/run-started", "POST /v1/helper/seats/{id}/run-stopped",
       "POST /v1/helper/credentials/{id}/limit-reached", "POST /v1/helper/credentials/{id}/signed-out",
-      "POST /v1/helper/credentials/{id}/readings"
+      "POST /v1/helper/credentials/{id}/readings",
+      # Hosted apps (PRD FR-173 to FR-180).
+      "POST /v1/helper/tasks/{id}/snapshot", "POST /v1/helper/tasks/{id}/snapshot-failed",
+      "POST /v1/helper/actions/{id}/image", "POST /v1/helper/actions/{id}/build-unavailable",
+      "POST /v1/helper/actions/{id}/start", "POST /v1/helper/actions/{id}/stop",
+      "POST /v1/helper/actions/{id}/receipt", "POST /v1/helper/actions/{id}/deploy-failed"
     ].sort, helper.sort
     assert_equal registry.dig("lists", "helper_request_kinds"), enum_of("HelperRequest", "kind")
   end

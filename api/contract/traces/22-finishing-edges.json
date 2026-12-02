@@ -1171,7 +1171,7 @@
             "cause_id": null,
             "command_id": "$key:approve_action_13",
             "payload": {
-              "lease_seat_id": null
+              "lease_seat_id": null, "image_digest": null
             }
           },
           {
@@ -1414,7 +1414,7 @@
             "cause_id": null,
             "command_id": "$key:submit_job_result_15",
             "payload": {
-              "lease_seat_id": "$seat:builder"
+              "lease_seat_id": "$seat:builder", "image_digest": null
             }
           }
         ],
@@ -2462,7 +2462,9 @@
             "subject_id": "$action:t1_2",
             "cause_id": null,
             "command_id": "$key:start_action_29",
-            "payload": {}
+            "payload": {
+              "grant_id": null
+            }
           }
         ],
         "steps_opened": [],
@@ -3738,7 +3740,7 @@
             "cause_id": null,
             "command_id": "$key:submit_job_result_45",
             "payload": {
-              "lease_seat_id": null
+              "lease_seat_id": null, "image_digest": null
             }
           }
         ],
@@ -3922,7 +3924,7 @@
             "cause_id": null,
             "command_id": "$key:submit_job_result_47",
             "payload": {
-              "lease_seat_id": null
+              "lease_seat_id": null, "image_digest": null
             }
           }
         ],
@@ -4106,7 +4108,7 @@
             "cause_id": null,
             "command_id": "$key:submit_job_result_49",
             "payload": {
-              "lease_seat_id": "$seat:builder"
+              "lease_seat_id": "$seat:builder", "image_digest": null
             }
           }
         ],
@@ -4682,7 +4684,9 @@
             "subject_id": "$action:t2_3",
             "cause_id": null,
             "command_id": "$key:start_action_55",
-            "payload": {}
+            "payload": {
+              "grant_id": null
+            }
           }
         ],
         "steps_opened": [],
@@ -5568,7 +5572,7 @@
             "cause_id": null,
             "command_id": "$key:submit_job_result_67",
             "payload": {
-              "lease_seat_id": "$seat:builder"
+              "lease_seat_id": "$seat:builder", "image_digest": null
             }
           }
         ],
@@ -7995,7 +7999,7 @@
             "cause_id": "@event:228",
             "command_id": "$key:override_check_95",
             "payload": {
-              "lease_seat_id": "$seat:builder"
+              "lease_seat_id": "$seat:builder", "image_digest": null
             }
           },
           {
@@ -8168,7 +8172,9 @@
             "subject_id": "$action:t4_1",
             "cause_id": null,
             "command_id": "$key:start_action_97",
-            "payload": {}
+            "payload": {
+              "grant_id": null
+            }
           }
         ],
         "steps_opened": [],
@@ -9385,7 +9391,7 @@
             "cause_id": null,
             "command_id": "$key:submit_job_result_115",
             "payload": {
-              "lease_seat_id": null
+              "lease_seat_id": null, "image_digest": null
             }
           }
         ],

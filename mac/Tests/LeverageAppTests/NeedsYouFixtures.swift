@@ -63,6 +63,16 @@ enum NeedsYouFixtures {
         ])
     }
 
+    static let liveAppActionID = UUID(uuidString: "e2e2e2e2-2222-4222-8222-e2e2e2e2e2e2")!
+
+    /// Live app change failed: a Share or Remove app the helper could not
+    /// make (FR-187). Its only choice opens the task.
+    static func appChangeFailed(seq: Int, change: String) -> InboxItem {
+        item(.appChangeFailed, seq: seq, choices: [.openTask], facts: [
+            "action_id": .string(liveAppActionID.contractString), "change": .string(change),
+        ])
+    }
+
     static func reclaimedTaskPage(id: UUID) -> TaskPage {
         TaskScreenFixtures.page(summary(id, taskTitle), names: [
             LogName(kind: .seat, id: restartingAgent.id, name: restartingAgent.name),

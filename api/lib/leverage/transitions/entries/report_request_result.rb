@@ -18,6 +18,9 @@ module Leverage
       #   open_sign_in    Sign in again (milestone 3 plan HE-36): as verify.
       #   start_seat     a failed automatic start follows the error retry
       #                   schedule even if no process could report a stop.
+      #   set_share,     Hosted apps (FR-187): finished writes app.share_set
+      #   remove_app      or app.removed, failed opens App change failed
+      #                   (HostedApps.record_change).
       #   others          nothing but the request's own row (read_usage
       #                   included).
       #
@@ -58,6 +61,8 @@ module Leverage
         def refusals(_ctx)
           causes = [ state_refusal(nil) ]
           causes << Refusal.new(code: "invalid_state") unless UNFINISHED.include?(@request.state) || removed_request?
+          # The hosted calls answer these kinds (the re-review, N15).
+          causes << Refusal.new(code: "invalid_state") if HostedApps::WORK_KINDS.include?(@request.kind)
           causes.compact
         end
 
@@ -71,6 +76,8 @@ module Leverage
           when "start_seat" then SeatRestarts.finish_launch(ctx, @request)
           when "run_add_checks" then add_checks(ctx)
           when "verify", "open_sign_in" then verify(ctx)
+          when HostedApps::SET_SHARE, HostedApps::REMOVE_APP
+            HostedApps.record_change(ctx, @request, finished: @report["outcome"] == "finished")
           end
         end
 

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "app.removed v1",
+  "description": "The helper, acting as the app, reported a remove_app request for Deploy a live app (the subject) done: with scope app the app, its database and its images are down (Remove app, FR-187); with scope deploy what one deploy created is down (Waive, Cancel, or Remove app for a deploy whose receipt failed, FR-180). Set app share and Remove app are refused from then on.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "examples": [
+    {}
+  ]
+}

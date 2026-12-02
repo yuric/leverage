@@ -1,5 +1,5 @@
 {
-  "name": "29-delegated-claim",
+  "name": "37-delegated-claim",
   "description": "The owner names the builder as delegate. Only that seat claims the task. Its give-back clears the delegation and leaves the task Ready. A second builder with standing tries first.",
   "covers": [
     "FR-133: The named delegate claims while the task is Ready.",

@@ -46,6 +46,13 @@ class RoutesTest < ActiveSupport::TestCase
     report_reading
   ].freeze
 
+  # Hosted apps (PRD FR-170 to FR-188): the helper's eight and the owner's
+  # five.
+  HOSTED_APPS = %w[
+    record_work_snapshot report_snapshot_failed record_image_digest report_build_unavailable start_deploy stop_deploy
+    record_deploy_receipt report_deploy_failed retry_snapshot retry_build retry_deploy set_app_share remove_app
+  ].freeze
+
   JOIN_OPERATIONS = {
     "get_join" => [ "GET", "/v1/join", "v1/agent/join#show" ],
     "issue_landing_prompt" => [ "POST", "/v1/owner/seats/:id/landing-prompt", "v1/owner/seats#issue_landing_prompt" ]
@@ -74,7 +81,7 @@ class RoutesTest < ActiveSupport::TestCase
       MILESTONE_7.keys +
       %w[add_comment add_task_comment get_agent_floor search_workspace add_inbox_note get_inbox_navigation
         get_access_response save_access_response declare_capabilities add_tag change_tag remove_tag resolve_task_tag
-        offer_blocked_task_again resolve_tag downgrade_tag]
+        offer_blocked_task_again resolve_tag downgrade_tag] + HOSTED_APPS
     assert_equal (expected + %w[get_owner_identity exchange_hosted_session get_imaginarium_catalog get_workspace_export]).sort, RouteTable::ROUTES.keys.sort
     RouteTable::ROUTES.each_key { |operation_id| assert operations.key?(operation_id), operation_id }
     RouteTable.routes.each do |route|
@@ -98,7 +105,7 @@ class RoutesTest < ActiveSupport::TestCase
   end
 
   test "each controller is one of the plans', under v1/agent, v1/owner, v1/helper or the health check" do
-    allowed = %r{\Av1/(agent/(actions|questions|join|next|commands|tasks|criteria|reviews|jobs|seats)|owner/(analytics|actions|questions|projects|decisions|direction|exports|settings|setup|sessions|commands|events|board|imaginarium_catalogs|tasks|seats|credentials|tools|helpers|helper_requests|health|inbox|rules|rule_checks)|helper/(next|requests|seats|credentials)|health)\z}
+    allowed = %r{\Av1/(agent/(actions|questions|join|next|commands|tasks|criteria|reviews|jobs|seats)|owner/(analytics|actions|questions|projects|decisions|direction|exports|settings|setup|sessions|commands|events|board|imaginarium_catalogs|tasks|seats|credentials|tools|helpers|helper_requests|health|inbox|rules|rule_checks)|helper/(next|requests|seats|credentials|tasks|actions)|health)\z}
     RouteTable::ROUTES.each_value { |target| assert_match allowed, target.split("#").first }
   end
 

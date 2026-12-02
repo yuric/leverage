@@ -18,7 +18,7 @@ module LeverageAccounts
     config.active_storage.track_variants = false
     config.active_storage.analyzers = []
     config.active_storage.previewers = []
-    config.filter_parameters += %i[password token grant email_address typed_email authorization confirmation image] + [/\Aq\z/]
+    config.filter_parameters += %i[password token grant email_address typed_email authorization confirmation image] + [/\Aq\z/, /\Asession\z/, /\Acode\z/]
     config.action_mailer.logger = nil
     config.action_mailer.raise_delivery_errors = true
     config.action_dispatch.default_headers.merge!(

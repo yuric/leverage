@@ -31,4 +31,31 @@ public protocol HelperAPI: Sendable {
     /// `report_reading`: a usage reading, with figures and times only.
     func reportReading(credentialID: UUID, _ reading: CredentialReading, key: IdempotencyKey) async throws
         -> PlainOutcome
+
+    /// `report_request_progress` for a snapshot_work, build_image or
+    /// deploy_app request: its step (FR-173, FR-175, FR-180).
+    func reportHostedProgress(requestID: UUID, _ progress: HostedRequestProgress, key: IdempotencyKey)
+        async throws -> PlainOutcome
+    /// `record_work_snapshot` (FR-173).
+    func recordWorkSnapshot(taskID: UUID, _ body: RecordWorkSnapshotRequest, key: IdempotencyKey) async throws
+        -> PlainOutcome
+    /// `report_snapshot_failed` (FR-173).
+    func reportSnapshotFailed(taskID: UUID, _ body: ReportSnapshotFailedRequest, key: IdempotencyKey) async throws
+        -> PlainOutcome
+    /// `record_image_digest` (FR-174).
+    func recordImageDigest(actionID: UUID, _ body: RecordImageDigestRequest, key: IdempotencyKey) async throws
+        -> PlainOutcome
+    /// `report_build_unavailable` (FR-175).
+    func reportBuildUnavailable(actionID: UUID, _ body: ReportBuildUnavailableRequest, key: IdempotencyKey)
+        async throws -> PlainOutcome
+    /// `start_deploy`: the helper's Start action with the push grant (FR-177).
+    func startDeploy(actionID: UUID, _ body: StartDeployRequest, key: IdempotencyKey) async throws -> PlainOutcome
+    /// `stop_deploy`: the helper's Stop action before Start action (FR-180).
+    func stopDeploy(actionID: UUID, _ body: StopDeployRequest, key: IdempotencyKey) async throws -> PlainOutcome
+    /// `record_deploy_receipt` (FR-178).
+    func recordDeployReceipt(actionID: UUID, _ body: RecordDeployReceiptRequest, key: IdempotencyKey)
+        async throws -> PlainOutcome
+    /// `report_deploy_failed` (FR-180).
+    func reportDeployFailed(actionID: UUID, _ body: ReportDeployFailedRequest, key: IdempotencyKey) async throws
+        -> PlainOutcome
 }

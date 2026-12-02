@@ -13,6 +13,8 @@ module Leverage
   #      command's own events (a review lease's end with the item it
   #      causes, SM-42, which commit whatever the command then does).
   #   4. The entry's refusals; Precedence picks the first by the registry.
+  #      An entry may change rows of its own on a refusal (Entry#refused:
+  #      a held start of a deploy gives its request back), never events.
   #      A seat waiting on its task's pending transition answers pending to
   #      every command the registry does not allow while pending (RE-4).
   #   5. At a row with a hook, Gate asks Gating, writes what it planned and
@@ -138,6 +140,7 @@ module Leverage
           if SolutionBinding.valid?(ctx)
             entry.load(ctx)
             refusal = Precedence.first(refusals(ctx, entry))
+            entry.refused(ctx, refusal) if refusal
             outcome = refusal ? Outcome.refused(refusal) : gated(ctx, entry, timing)
             Finishing.after_command(ctx) unless entry.command == "add_comment" || credential_bookkeeping?(entry, ctx)
             AgentTasks.after_command(ctx, outcome)

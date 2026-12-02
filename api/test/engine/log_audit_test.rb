@@ -268,7 +268,7 @@ class LogAuditTest < ActiveSupport::TestCase
     task = scenario.finishing_task(holder: false, actions: [ { kind: "send", description: "Made-up send." } ])
     action = Action.find_by!(task_id: task.id)
     after = scenario.workspace.reload.last_seq
-    scenario.append("action.approved", task: task, round: 1, subject: action, payload: { lease_seat_id: nil })
+    scenario.append("action.approved", task: task, round: 1, subject: action, payload: { lease_seat_id: nil, image_digest: nil })
 
     found = Leverage::LogAudit.call(scenario.workspace_id, after_seq: after)
     assert(found.any? { |line| line.include?("action.approved") && line.include?("review.passed") }, found.inspect)
@@ -280,7 +280,7 @@ class LogAuditTest < ActiveSupport::TestCase
     task = scenario.finishing_task(holder: false, actions: [ { kind: "send", description: "Made-up send." } ])
     action = Action.find_by!(task_id: task.id)
     after = scenario.workspace.reload.last_seq
-    scenario.append("action.approved", task: task, subject: action, payload: { lease_seat_id: nil })
+    scenario.append("action.approved", task: task, subject: action, payload: { lease_seat_id: nil, image_digest: nil })
     scenario.rule_check(task, rule: rule, subject: action, result: "passed")
 
     found = Leverage::LogAudit.call(scenario.workspace_id, after_seq: after)
@@ -293,9 +293,9 @@ class LogAuditTest < ActiveSupport::TestCase
     task = scenario.finishing_task(holder: false, actions: [ { kind: "send", description: "Made-up send." } ])
     action = Action.find_by!(task_id: task.id)
     check = scenario.rule_check(task, rule: rule, subject: action, result: "failed")
-    before = scenario.append("action.approved", task: task, subject: action, payload: { lease_seat_id: nil })
+    before = scenario.append("action.approved", task: task, subject: action, payload: { lease_seat_id: nil, image_digest: nil })
     scenario.append("check.overridden", task: task, subject: check, actor_kind: "owner", actor_id: scenario.owner.id)
-    after = scenario.append("action.approved", task: task, subject: action, payload: { lease_seat_id: nil })
+    after = scenario.append("action.approved", task: task, subject: action, payload: { lease_seat_id: nil, image_digest: nil })
 
     gate_findings = Leverage::LogAudit.call(scenario.workspace_id, after_seq: before.seq - 1)
       .select { |line| line.include?("action.approved") && line.include?(rule.id) }
@@ -311,7 +311,7 @@ class LogAuditTest < ActiveSupport::TestCase
     ])
     action = Action.where(task_id: task.id).order(:position).first
     after = scenario.workspace.reload.last_seq
-    scenario.append("action.started", task: task, subject: action)
+    scenario.append("action.started", task: task, subject: action, payload: { grant_id: nil })
     scenario.append("action.reported_done", task: task, subject: action)
     scenario.append("task.done", task: task)
 

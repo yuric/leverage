@@ -1,0 +1,178 @@
+require "test_helper"
+require_relative "../support/admin_browser"
+require_relative "../support/hosting_stub"
+
+# The account service's part of the gate (FR-182, HA-14; hosting-api.md,
+# "The gate"): a signed-in owner or admin is sent back to the app's host
+# with a one-time code.
+class HostingGateTest < ActionDispatch::IntegrationTest
+  include AdminBrowser
+  include HostingStub
+
+  HOST = "pocket-to-do-7k2q.apps.example".freeze
+
+  setup do
+    @owner = account("owner@example.test")
+  end
+
+  def stub_host(account_id, state: "live")
+    stub_admin(:get, "/admin/v1/hosts/#{HOST}",
+      { app_id: "k7q2m4x6a3bd", account_id: account_id.to_s, host: HOST, state: state })
+  end
+
+  def gate_redirect
+    assert_response :found, response.body
+    location = URI(response.location)
+    assert_equal "https", location.scheme
+    assert_equal HOST, location.host
+    assert_equal "/.leverage/gate", location.path
+    Rack::Utils.parse_query(location.query)
+  end
+
+  test "a visitor signs in and returns to the app's host with a code for the owner" do
+    stub_host(@owner.id)
+    get "/hosting/gate", params: { host: HOST, return: "/lists?page=2" }
+    assert_redirected_to new_session_path
+    sign_in_and_follow
+    query = gate_redirect
+    assert_equal "/lists?page=2", query["return"]
+    assert_match(/\A[A-Za-z0-9_-]{43}\z/, query["code"])
+    row = GateCode.sole
+    assert_equal [HOST, "owner", @owner.id], [row.host, row.role, row.user_id]
+    assert_operator row.expires_at, :<=, 30.seconds.from_now
+    assert_not_equal query["code"], row.token_digest
+    assert_admin_called(:get, "/admin/v1/hosts/#{HOST}")
+  end
+
+  test "the return path keeps to one leading slash" do
+    stub_host(@owner.id)
+    sign_in(@owner)
+    ["//evil.example/path", "https://evil.example/", "relative", "/\\evil.example"].each do |unsafe|
+      get "/hosting/gate", params: { host: HOST, return: unsafe }
+      assert_equal "/", gate_redirect["return"]
+    end
+  end
+
+  test "an admin opens a private app as admin after confirming, and the open is recorded" do
+    admin = account("operator@example.test", role: "admin")
+    stub_host(@owner.id)
+    sign_in(admin)
+    # A GET, which any page can cause, only asks: nothing is recorded and no
+    # code is issued until the admin confirms with a POST.
+    get "/hosting/gate", params: { host: HOST, return: "/lists" }
+    assert_response :success
+    assert_select "form[action=?][method=post]", "/hosting/gate"
+    assert_empty AdminChange.all
+    assert_empty GateCode.all
+
+    confirm_open
+    assert_equal "/lists", gate_redirect["return"]
+    assert_equal "admin", GateCode.sole.role
+    change = AdminChange.sole
+    assert_equal [admin.id, @owner.id, "open_app"], [change.actor_id, change.target_id, change.field]
+  end
+
+  test "the admin's confirmation needs the form's token" do
+    admin = account("operator@example.test", role: "admin")
+    stub_host(@owner.id)
+    sign_in(admin)
+    post "/hosting/gate", params: { host: HOST, return: "/" }
+    assert_response :unprocessable_content
+    assert_empty AdminChange.all
+    assert_empty GateCode.all
+  end
+
+  test "a confirmation is checked again: an admin who lost the role is refused" do
+    admin = account("operator@example.test", role: "admin")
+    stub_host(@owner.id)
+    sign_in(admin)
+    get "/hosting/gate", params: { host: HOST, return: "/" }
+    assert_response :success
+    admin.update_column(:role, "user")
+    confirm_open
+    assert_response :forbidden
+    assert_empty AdminChange.all
+    assert_empty GateCode.all
+  end
+
+  test "a visit to a private app is remembered across sign-in for 5 minutes only" do
+    stub_host(@owner.id)
+    get "/hosting/gate", params: { host: HOST, return: "/lists" }
+    assert_redirected_to new_session_path
+    travel 6.minutes do
+      submit_form "/session/new", "/session", session: { email_address: @owner.email_address, password: AdminBrowser::PASSWORD }
+      assert_redirected_to account_path
+    end
+    assert_empty GateCode.all
+  end
+
+  test "an admin who owns the app opens it as its owner" do
+    admin = account("operator@example.test", role: "admin")
+    stub_host(admin.id)
+    sign_in(admin)
+    get "/hosting/gate", params: { host: HOST }
+    gate_redirect
+    assert_equal "owner", GateCode.sole.role
+    assert_empty AdminChange.all
+  end
+
+  test "anyone else is refused with the abuse address and no code" do
+    stub_host(@owner.id)
+    sign_in(account("visitor@example.test"))
+    get "/hosting/gate", params: { host: HOST, return: "/" }
+    assert_response :forbidden
+    assert_includes response.body, HostingStub::ABUSE
+    assert_empty GateCode.all
+  end
+
+  test "the refusal says nothing about abuse reports when no address is configured" do
+    ["", nil].each do |value|
+      value.nil? ? ENV.delete("HOSTING_ABUSE_ADDRESS") : ENV["HOSTING_ABUSE_ADDRESS"] = value
+      stub_host(@owner.id)
+      sign_in(account("visitor-#{value.inspect.length}@example.test"))
+      get "/hosting/gate", params: { host: HOST, return: "/" }
+      assert_response :forbidden
+      assert_no_match(/abuse|report an app|to be filled|\[/i, response.body)
+    end
+  end
+
+  test "a host that names no app, or no host of the apps domain, is refused" do
+    stub_admin(:get, "/admin/v1/hosts/#{HOST}", { error: { code: "not_found", message: "No app" } }, status: 404)
+    sign_in(@owner)
+    get "/hosting/gate", params: { host: HOST }
+    assert_response :not_found
+    ["evil.example", "a.b.#{HostingStub::APPS_DOMAIN}", "", "#{HOST}:8443", HOST.upcase + "."].each do |host|
+      get "/hosting/gate", params: { host: host }
+      assert_response :bad_request
+    end
+    assert_empty GateCode.all
+  end
+
+  test "the hosting service unavailable shows a retryable page" do
+    stub_request(:get, "#{HostingStub::ADMIN_URL}/admin/v1/hosts/#{HOST}").to_return(status: 503)
+    sign_in(@owner)
+    get "/hosting/gate", params: { host: HOST }
+    assert_response :service_unavailable
+    assert_empty GateCode.all
+  end
+
+  test "the gate is a browser page only" do
+    get "/hosting/gate", params: { host: HOST }, headers: { "Authorization" => "Bearer #{'x' * 43}" }
+    assert_response :not_acceptable
+  end
+
+  private
+
+  # Posts the gate's confirmation form as the page renders it.
+  def confirm_open
+    form = Nokogiri::HTML(response.body).css("form").find { |f| f["action"] == "/hosting/gate" }
+    assert form, "expected the gate's confirmation form"
+    post "/hosting/gate", params: form.css("input[name]").to_h { |input| [ input["name"], input["value"] ] }
+  end
+
+  def sign_in_and_follow
+    submit_form "/session/new", "/session", session: { email_address: @owner.email_address, password: AdminBrowser::PASSWORD }
+    assert_redirected_to %r{/hosting/gate\?}
+    follow_redirect!
+  end
+end

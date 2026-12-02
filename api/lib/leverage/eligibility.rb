@@ -304,10 +304,14 @@ module Leverage
     # The open reviews a reviewer seat may be offered, in claim order
     # (EN-23): no reviewer and no verdict, of the task's current round, on a
     # task In review with no open hold, that the seat never built (L455).
+    # A task with Deploy a live app is offered once its work snapshot is
+    # recorded (FR-173).
     def open_reviews(seat)
       Review.joins("JOIN tasks ON tasks.id = reviews.task_id AND tasks.round = reviews.round")
         .where(workspace_id: seat.workspace_id, verdict: nil, reviewer_seat_id: nil, tasks: { state: "in_review" })
         .where.not(task_id: open_hold_task_ids(seat.workspace_id))
+        .where("reviews.snapshot_hash IS NOT NULL OR NOT EXISTS (SELECT 1 FROM actions WHERE actions.task_id = reviews.task_id " \
+               "AND actions.kind = ? AND actions.state NOT IN (?))", HostedApps::DEPLOY, HostedApps::ENDED)
         .where.not(task_id: built_by(seat))
         .order("reviews.created_at", "reviews.id")
     end

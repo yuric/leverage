@@ -15,8 +15,23 @@ class RequestLimit < ApplicationRecord
     end
   end
 
+  # Whether the value has used up its attempts in the current window, without
+  # counting this look. For a check that must not hold a lock while it runs;
+  # count! then adds a failed attempt.
+  def self.exhausted?(scope, value, maximum)
+    where(id: key(scope, value)).where("expires_at > ? AND attempts >= ?", Time.current, maximum).exists?
+  end
+
+  def self.count!(scope, value)
+    reserve(scope, value, 2**31 - 1)
+  end
+
+  def self.key(scope, value)
+    OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base, "#{scope}\0#{value}")
+  end
+
   def self.reserve(scope, value, maximum)
-    key = OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base, "#{scope}\0#{value}")
+    key = key(scope, value)
     now = Time.current
     sql = sanitize_sql_array([<<~SQL, key, now + WINDOW, now, now, now, maximum])
       INSERT INTO request_limits (id, attempts, expires_at)
@@ -30,5 +45,5 @@ class RequestLimit < ApplicationRecord
     SQL
     connection_pool.with_connection { |db| db.exec_query(sql, "Reserve account rate limit").rows.first&.first }
   end
-  private_class_method :reserve
+  private_class_method :reserve, :key
 end

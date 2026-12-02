@@ -20,6 +20,10 @@ final class HelperRuntime: Sendable {
     let usageRead: UsageRead
     let installer: ToolInstaller
     let cleanup: CredentialCleanup
+    let hostedApps: HostedApps
+    /// The hosted session the app sends on the local channel; none until
+    /// it does (FR-188).
+    let hostedSession: PipedHostedSession
     private let loopTask = LoopTask()
 
     init(
@@ -27,7 +31,8 @@ final class HelperRuntime: Sendable {
         prober: (any TestPrompting)? = nil, fetch: ToolInstaller.Fetch? = nil,
         pending: PendingTokens = PendingTokens(), vault: any TokenVault = MemoryTokenVault(),
         http: ProviderHTTP = ProviderHTTP(), usageReaders: @escaping UsageReaders.Lookup = UsageReaders.reader(for:),
-        testedVersions: @escaping @Sendable (Provider) -> [String] = { $0.testedToolVersions }
+        testedVersions: @escaping @Sendable (Provider) -> [String] = { $0.testedToolVersions },
+        hosting: (any HostingAPI)?? = nil, hostedTimings: HostedTimings = .standard
     ) {
         self.api = api
         self.settings = settings
@@ -45,9 +50,17 @@ final class HelperRuntime: Sendable {
             api: api, settings: settings, timings: timings, http: http, vault: vault, log: log,
             readers: usageReaders, testedVersions: testedVersions)
         installer = ToolInstaller(settings: settings, timings: timings, fetch: fetch)
+        let session = PipedHostedSession()
+        hostedSession = session
+        hostedApps = HostedApps(
+            api: api,
+            hosting: hosting ?? HostedApps.hosting(settings: settings, session: session),
+            settings: settings, timings: hostedTimings, log: log)
     }
 
-    /// Does one request; nil when the helper is stopping.
+    /// Does one request; nil when the helper is stopping, or when the
+    /// request answers through its own commands (snapshot_work,
+    /// build_image and deploy_app), whose result the server refuses.
     func handle(_ request: HelperRequest) async -> HelperRequestResult? {
         guard !Task.isCancelled else { return nil }
         if request.kind != .stopSeat, let credentialID = request.credentialID,
@@ -65,6 +78,10 @@ final class HelperRuntime: Sendable {
         case .installTool: result = await installer.handle(request)
         case .openSignIn: result = await checks.signInAgain(request)
         case .readUsage: result = await usageRead.run(request)
+        case .snapshotWork, .buildImage, .deployApp, .setShare, .removeApp:
+            // The first three answer through their own commands: no result.
+            guard let answered = await hostedApps.handle(request) else { return nil }
+            result = answered
         }
         if Task.isCancelled {
             // Nothing is reported for it, so nothing it saved may stay.
@@ -172,6 +189,9 @@ enum HelperMain {
         } catch HelperConfiguration.Failure.missingHelperToken {
             log.error("no helper token in the environment; the helper does not start")
             return HelperExitCode.configuration
+        } catch HelperConfiguration.Failure.apiAddressRefused {
+            log.error("the local API's address is not this build's; the helper does not start")
+            return HelperExitCode.configuration
         } catch {
             log.error("provider API override refused; the helper does not start")
             return HelperExitCode.configuration
@@ -206,7 +226,7 @@ enum HelperMain {
         }
 
         log.info("started, version \(leverageMacVersion)")
-        let channel = LocalChannel(cleanup: runtime.cleanup, log: log)
+        let channel = LocalChannel(cleanup: runtime.cleanup, hostedSession: runtime.hostedSession, log: log)
         let input = Task { await channel.run(input: .standardInput) }
         let code = await runtime.run()
         input.cancel()

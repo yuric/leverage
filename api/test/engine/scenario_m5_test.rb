@@ -37,7 +37,9 @@ class ScenarioM5Test < ActiveSupport::TestCase
       "stopped" => %w[action.requested action.stopped],
       "waived" => %w[action.requested action.waived],
       "revoked" => %w[action.requested action.revoked],
-      "done" => %w[action.requested action.approved action.started action.reported_done]
+      "done" => %w[action.requested action.approved action.started action.reported_done],
+      # Deploy a live app waits for its image (FR-174).
+      "awaiting_build" => %w[action.build_requested]
     }
     assert_equal Leverage::Contract.list("action_states").sort, events_by_state.keys.sort
     events_by_state.each do |state, events|

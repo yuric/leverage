@@ -27,6 +27,9 @@ module Leverage
     # Workspace timers fired after seat_run_placement:
     # orchestrator_offline then sees the checks this run's timers erred.
     WORKSPACE_TIMERS = %w[orchestrator_offline reviewer_eligibility usage_read_due agent_restart].freeze
+    # A snapshot, build or deploy request the helper fell silent on (FR-173,
+    # FR-175, FR-180): a task timer only the sweep runs.
+    HOSTED_TIMER = "hosted_request_timeout".freeze
 
     module_function
 
@@ -62,6 +65,8 @@ module Leverage
       touched += Review.where(id: expired_reviews).pluck(:task_id) unless expired_reviews.empty?
       touched += job_timers(workspace_id, batch)
       touched += repeat(workspace_id, "reclaim_wait", "notified_task_ids", batch)
+      timed_out = repeat(workspace_id, HOSTED_TIMER, "timed_out_request_ids", batch)
+      touched += HelperRequest.where(id: timed_out).map { |request| request.params["task_id"] } unless timed_out.empty?
       timer(workspace_id, Timers::SEAT_RUN_PLACEMENT)
       fired = 1
       WORKSPACE_TIMERS.each do |name|
@@ -142,6 +147,7 @@ module Leverage
       when Timers::BUILDER_LEASE then Timers.due_tasks(workspace_id, at, states, limit: 1).any?
       when Timers::CREDENTIAL_HOLD then Timers.due_credential_holds(workspace_id, at, states, limit: 1).any?
       when "reclaim_wait" then ReclaimWait.due(workspace_id, at, limit: 1).any?
+      when HOSTED_TIMER then HostedApps.due_requests(workspace_id, at, limit: 1).any?
       when *Timers::JOB_TIMERS.keys then Timers.due_jobs(workspace_id, at, command, limit: 1).any?
       else Timers.due_reviews(workspace_id, at, states, limit: 1).any?
       end

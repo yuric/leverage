@@ -211,7 +211,8 @@ final class ScreenContext {
 
     private func makeTaskPageModel(for id: UUID, editing: Bool = false) -> TaskPageModel {
         TaskPageModel(
-            taskID: id, api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) }, editOnOpen: editing)
+            taskID: id, api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) }, editOnOpen: editing,
+            hosting: runtime.hosting, copy: { Pasteboard.copy($0) }, openURL: { NSWorkspace.shared.open($0) })
     }
 
     func openTaskPage(_ page: TaskPageModel) {

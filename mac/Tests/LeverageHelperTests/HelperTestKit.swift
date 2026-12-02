@@ -135,6 +135,27 @@ extension FakeHelperAPI {
             $0.reportRunStopped = { _, _, key in .completed(.object([:]), key: key.value, command: .reportRunStopped) }
             $0.reportLimit = { _, _, key in .completed(.object([:]), key: key.value, command: .reportLimit) }
             $0.reportSignedOut = { _, _, key in .completed(.object([:]), key: key.value, command: .reportSignedOut) }
+            $0.reportHostedProgress = { _, _, key in
+                .completed(.object([:]), key: key.value, command: .reportRequestProgress)
+            }
+            $0.recordWorkSnapshot = { _, _, key in
+                .completed(.object([:]), key: key.value, command: .recordWorkSnapshot)
+            }
+            $0.reportSnapshotFailed = { _, _, key in
+                .completed(.object([:]), key: key.value, command: .reportSnapshotFailed)
+            }
+            $0.recordImageDigest = { _, _, key in .completed(.object([:]), key: key.value, command: .recordImageDigest) }
+            $0.reportBuildUnavailable = { _, _, key in
+                .completed(.object([:]), key: key.value, command: .reportBuildUnavailable)
+            }
+            $0.startDeploy = { _, _, key in .completed(.object([:]), key: key.value, command: .startAction) }
+            $0.stopDeploy = { _, _, key in .completed(.object([:]), key: key.value, command: .stopAction) }
+            $0.recordDeployReceipt = { _, _, key in
+                .completed(.object([:]), key: key.value, command: .recordDeployReceipt)
+            }
+            $0.reportDeployFailed = { _, _, key in
+                .completed(.object([:]), key: key.value, command: .reportDeployFailed)
+            }
             $0.issueSeatToken = { request, key in
                 .completed(
                     .shown(SeatTokenPickup(helperRequestID: request, seatID: UUID(), seatToken: MadeUp.seatToken)),

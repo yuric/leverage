@@ -41,8 +41,12 @@ class StateTableFinishingOwnerTest < ActiveSupport::TestCase
     finishing = @row.from == "finishing"
     held = @guard.include?("builder_holds_task")
     state = action_state
+    # Deploy a live app (FR-170): In review it is still contracted.
+    deploy = @guard.include?("deploy_action")
+    kind = deploy ? "deploy" : "publish"
+    state = "contracted" if deploy && @row.from == "in_review"
     @task = if finishing
-      specifications = [ { state: state, description: "Made-up action." } ]
+      specifications = [ { state: state, description: "Made-up action.", kind: kind } ]
       specifications << { state: "approved", description: "Another made-up action." } if held || @guard.include?("not_last_open_action")
       scenario.finishing_task(holder: held, actions: specifications)
     else
@@ -50,7 +54,10 @@ class StateTableFinishingOwnerTest < ActiveSupport::TestCase
     end
     @action = Action.where(task_id: @task.id).order(:position).first
     @action ||= Action.create!(workspace_id: @task.workspace_id, task_id: @task.id, position: 1,
-      kind: "publish", description: "Made-up action.", state: state)
+      kind: kind, description: "Made-up action.", state: state)
+    if @guard.include?("held_snapshot_failed")
+      scenario.hold(@task, reason: "snapshot_failed", facts: { action_id: @action.id, cause: "copy_failed" })
+    end
     if @row.command == "overturn_approval"
       @action.update!(approved_by_kind: "seat", approved_by_id: scenario.orchestrator.id)
       if @guard.include?("approval_already_overturned")
@@ -152,7 +159,9 @@ class StateTableFinishingOwnerTest < ActiveSupport::TestCase
     command = @row.command
     case command
     when "waive_action"
-      assert_equal [ [ "action.waived", command, @action.id ], [ "settle", command, @task.id, "action.waived" ] ], @calls
+      # In review the waive answers Work snapshot failed only (FR-173).
+      settled = @row.from == "in_review" ? [] : [ [ "settle", command, @task.id, "action.waived" ] ]
+      assert_equal [ [ "action.waived", command, @action.id ] ] + settled, @calls
     when "mark_action_done"
       assert_equal [ [ "action.marked_done", command, @action.id ], [ "settle", command, @task.id, "hold.closed" ] ], @calls
     when "offer_task_again"

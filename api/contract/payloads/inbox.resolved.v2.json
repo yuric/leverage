@@ -32,9 +32,16 @@
         "complete_contract",
         "draft_contract",
         "start",
-        null,
+        "open_agents",
+        "open_task",
+        "update_payment_method",
+        "open_subscription",
+        "save_response",
         "reply",
-        "dismiss"
+        "dismiss",
+        "other",
+        "try_again",
+        null
       ]
     }
   },

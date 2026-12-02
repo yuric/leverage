@@ -209,6 +209,16 @@ public protocol OwnerAPI: Sendable {
     func markActionDone(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     /// `overturn_approval`.
     func overturnApproval(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    /// `retry_snapshot`: the id is the task (FR-173).
+    func retrySnapshot(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    /// `retry_build`: the id is the Deploy a live app (FR-175).
+    func retryBuild(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    /// `retry_deploy`: the same digest under the same approval (FR-180).
+    func retryDeploy(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    /// `set_app_share`: Share on or off on a live app (FR-187).
+    func setAppShare(actionID: UUID, shared: Bool, key: IdempotencyKey) async throws -> PlainOutcome
+    /// `remove_app`: takes the app, its database and its images down (FR-187).
+    func removeApp(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     /// `change_workspace_settings`.
     func changeWorkspaceSettings(_ request: ChangeWorkspaceSettingsRequest, key: IdempotencyKey) async throws
         -> CommandOutcome<WorkspaceSettings>

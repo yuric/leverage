@@ -268,6 +268,9 @@ class StateMachineTest < Minitest::Test
     rows.each do |row|
       next if row["refusal"] || row["to"] == "done"
       next if (written(row) & %w[action.approved action.waived action.marked_done]).empty?
+      # A Deploy a live app waived In review (FR-173): no action has been
+      # requested yet, so no lease is due.
+      next if row["from"] == "in_review"
 
       refute_empty row["guard"] & %w[approvals_pending approvals_complete], "#{label(row)} names no approvals guard"
       next unless row["guard"].include?("approvals_complete")
@@ -350,8 +353,10 @@ class StateMachineTest < Minitest::Test
     assert guarded.any? { |entry| entry["event"] == "inbox.resolved" && entry["note"].include?("Agent stopped repeatedly") }
   end
 
+  # A waive in Finishing closes the errored gate of its action. In review
+  # (FR-173) the waived Deploy a live app is still contracted and has no gate.
   def test_a_waive_closes_the_errored_gate_of_its_action
-    rows.select { |row| row["command"] == "waive_action" && row["refusal"].nil? }.each do |row|
+    rows.select { |row| row["command"] == "waive_action" && row["refusal"].nil? && row["from"] == "finishing" }.each do |row|
       assert_includes row["holds_closed"], "check_error", label(row)
     end
   end

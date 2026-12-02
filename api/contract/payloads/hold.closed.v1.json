@@ -7,7 +7,7 @@
   "properties": {
     "reason": {
       "description": "The hold reason.",
-      "enum": ["owner_question", "owner_approval", "access", "budget", "project_paused", "contract_incomplete", "check_error", "rounds_exceeded", "action_stopped", "action_unconfirmed", "claim_gate_failed", "rerun_limit", "owner_hold", "seat_paused", "credential_limit", "credential_signed_out"]
+      "enum": ["owner_question", "owner_approval", "access", "budget", "project_paused", "contract_incomplete", "check_error", "rounds_exceeded", "action_stopped", "action_unconfirmed", "claim_gate_failed", "rerun_limit", "owner_hold", "seat_paused", "credential_limit", "credential_signed_out", "snapshot_failed", "build_unavailable", "deploy_failed"]
     },
     "rule_id": {
       "description": "The rule that caused the hold, where one applies.",

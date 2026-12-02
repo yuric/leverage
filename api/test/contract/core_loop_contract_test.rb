@@ -109,8 +109,10 @@ class CoreLoopContractTest < Minitest::Test
     assert_equal %w[waiting running waiting_for_sign_in waiting_for_install passed failed],
       progress.dig("properties", "state", "enum")
     assert_equal schemas.dig("HelperCheckResult", "properties", "check", "enum"), progress.dig("properties", "check", "enum")
-    assert_equal "#/components/schemas/HelperCheckProgress",
+    assert_equal "#/components/schemas/RequestProgress",
       operation("report_request_progress").dig("requestBody", "content", "application/json", "schema", "$ref")
+    assert_equal %w[#/components/schemas/HelperCheckProgress #/components/schemas/HostedRequestProgress],
+      schemas.dig("RequestProgress", "oneOf").map { |choice| choice.fetch("$ref") }
     assert_equal "#/components/schemas/CompletedOutcome", response_ref("report_request_progress", "200")
     assert operation("get_helper_request")["x-provisional"]
     assert_includes parameter_names("get_helper_request"), "wait"

@@ -1,0 +1,49 @@
+<section class="admin-panel" id="apps" aria-labelledby="apps-title">
+  <h2 id="apps-title">Apps</h2>
+  <% if apps.nil? %>
+    <p role="status">Hosted apps are not set up on this service.</p>
+  <% elsif apps == :unavailable %>
+    <p role="status">The apps couldn’t be read. Reload to try again.</p>
+  <% elsif apps.empty? %>
+    <p role="status">No apps.</p>
+  <% else %>
+    <table class="users-table apps-table" aria-label="Apps">
+      <thead>
+        <tr>
+          <th scope="col">Name</th>
+          <th scope="col">Address</th>
+          <th scope="col">Sharing</th>
+          <th scope="col">State</th>
+          <th scope="col">Views, 7 days</th>
+          <th scope="col">Last visit</th>
+          <th scope="col">Deployed</th>
+          <th scope="col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% apps.each do |app| %>
+          <% address = admin_app_address(app) %>
+          <tr>
+            <td><%= app["name"] %></td>
+            <td><%= app["address"] %></td>
+            <td><%= admin_app_sharing(app) %></td>
+            <td><%= app["awake"] ? "Awake" : "Asleep" %></td>
+            <td class="tabular"><%= admin_app_count(app["views_7d"]) %></td>
+            <td class="tabular"><%= admin_app_time(app["last_visit_at"]) %></td>
+            <td class="tabular"><%= admin_app_time(app["deployed_at"], "Not deployed") %></td>
+            <td>
+              <div class="account-actions">
+                <% if Hosting::APP_ID.match?(app["app_id"].to_s) %>
+                  <%= link_to "Details", admin_app_path(app["app_id"]), class: "button" %>
+                <% end %>
+                <% if address %>
+                  <%= link_to "Open", address, class: "button", rel: "noopener noreferrer", target: "_blank" %>
+                <% end %>
+              </div>
+            </td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  <% end %>
+</section>

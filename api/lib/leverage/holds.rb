@@ -153,6 +153,7 @@ module Leverage
       if remaining.empty?
         mark_resume(ctx, task, closed)
         reenter_pending(ctx, task) unless CHECK_HOLDS.include?(hold.reason)
+        HostedApps.after_holds_lifted(ctx, Task.find(task.id))
       end
       hold
     end

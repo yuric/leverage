@@ -66,4 +66,52 @@ public struct HelperClient: HelperAPI {
         try await transport.command(
             .reportReading, path: ["id": credentialID.contractString], body: reading, key: key)
     }
+
+    public func reportHostedProgress(requestID: UUID, _ progress: HostedRequestProgress, key: IdempotencyKey)
+        async throws -> PlainOutcome {
+        try await transport.command(
+            .reportRequestProgress, path: ["id": requestID.contractString], body: progress, key: key)
+    }
+
+    public func recordWorkSnapshot(taskID: UUID, _ body: RecordWorkSnapshotRequest, key: IdempotencyKey)
+        async throws -> PlainOutcome {
+        try await transport.command(.recordWorkSnapshot, path: ["id": taskID.contractString], body: body, key: key)
+    }
+
+    public func reportSnapshotFailed(taskID: UUID, _ body: ReportSnapshotFailedRequest, key: IdempotencyKey)
+        async throws -> PlainOutcome {
+        try await transport.command(.reportSnapshotFailed, path: ["id": taskID.contractString], body: body, key: key)
+    }
+
+    public func recordImageDigest(actionID: UUID, _ body: RecordImageDigestRequest, key: IdempotencyKey)
+        async throws -> PlainOutcome {
+        try await transport.command(.recordImageDigest, path: ["id": actionID.contractString], body: body, key: key)
+    }
+
+    public func reportBuildUnavailable(actionID: UUID, _ body: ReportBuildUnavailableRequest, key: IdempotencyKey)
+        async throws -> PlainOutcome {
+        try await transport.command(
+            .reportBuildUnavailable, path: ["id": actionID.contractString], body: body, key: key)
+    }
+
+    public func startDeploy(actionID: UUID, _ body: StartDeployRequest, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        try await transport.command(.startDeploy, path: ["id": actionID.contractString], body: body, key: key)
+    }
+
+    public func stopDeploy(actionID: UUID, _ body: StopDeployRequest, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        try await transport.command(.stopDeploy, path: ["id": actionID.contractString], body: body, key: key)
+    }
+
+    public func recordDeployReceipt(actionID: UUID, _ body: RecordDeployReceiptRequest, key: IdempotencyKey)
+        async throws -> PlainOutcome {
+        try await transport.command(
+            .recordDeployReceipt, path: ["id": actionID.contractString], body: body, key: key)
+    }
+
+    public func reportDeployFailed(actionID: UUID, _ body: ReportDeployFailedRequest, key: IdempotencyKey)
+        async throws -> PlainOutcome {
+        try await transport.command(.reportDeployFailed, path: ["id": actionID.contractString], body: body, key: key)
+    }
 }

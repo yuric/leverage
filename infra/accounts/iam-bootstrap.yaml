@@ -1,5 +1,19 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Administrator bootstrap for the dedicated production Leverage accounts ECS roles in us-east-1.
+Parameters:
+  HostingAccountId:
+    Type: String
+    Default: ''
+    AllowedPattern: '([0-9]{12})?'
+    Description: >-
+      The apps account of Hosted apps (ADR 0030). When set, the web and worker
+      task roles may call the hosting admin API's function URL (ADR 0031).
+  HostingAdminFunctionName:
+    Type: String
+    Default: leverage-hosting-admin
+    AllowedPattern: '[A-Za-z0-9_-]{1,64}'
+Conditions:
+  HostedApps: !Not [!Equals [!Ref HostingAccountId, '']]
 Rules:
   ProductionTarget:
     Assertions:
@@ -31,6 +45,24 @@ Resources:
                 Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/ageoflever.com'
                 Condition:
                   StringEquals: {'ses:FromAddress': accounts@ageoflever.com}
+        # Delivers Lock, Unlock and teardown requests (FR-184, FR-185).
+        - !If
+          - HostedApps
+          - PolicyName: call-hosting-admin-api
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: lambda:InvokeFunctionUrl
+                  Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${HostingAccountId}:function:${HostingAdminFunctionName}'
+                  Condition:
+                    StringEquals: {'lambda:FunctionUrlAuthType': AWS_IAM}
+                - Effect: Allow
+                  Action: lambda:InvokeFunction
+                  Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${HostingAccountId}:function:${HostingAdminFunctionName}'
+                  Condition:
+                    Bool: {'lambda:InvokedViaFunctionUrl': 'true'}
+          - !Ref AWS::NoValue
   WebRole:
     Type: AWS::IAM::Role
     Properties:
@@ -52,6 +84,25 @@ Resources:
               - Effect: Allow
                 Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
                 Resource: !Sub 'arn:${AWS::Partition}:s3:::leverage-accounts-profile-images-${AWS::AccountId}/*'
+        # The admin page's apps: list, read, find by host, Make private and
+        # Take down (FR-092, FR-093, FR-182, FR-183).
+        - !If
+          - HostedApps
+          - PolicyName: call-hosting-admin-api
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: lambda:InvokeFunctionUrl
+                  Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${HostingAccountId}:function:${HostingAdminFunctionName}'
+                  Condition:
+                    StringEquals: {'lambda:FunctionUrlAuthType': AWS_IAM}
+                - Effect: Allow
+                  Action: lambda:InvokeFunction
+                  Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${HostingAccountId}:function:${HostingAdminFunctionName}'
+                  Condition:
+                    Bool: {'lambda:InvokedViaFunctionUrl': 'true'}
+          - !Ref AWS::NoValue
   ExecutionRole:
     Type: AWS::IAM::Role
     Properties:
@@ -137,3 +188,12 @@ Resources:
               - !GetAtt BootstrapExecutionRole.Arn
             Condition:
               StringEquals: {'iam:PassedToService': ecs-tasks.amazonaws.com}
+Outputs:
+  # The hosting service's admin API allows these two roles by name
+  # (infra/hosted-apps/service.yaml, AccountsWebTaskRoleName and
+  # AccountsWorkerRoleName).
+  WebRoleArn: {Value: !GetAtt WebRole.Arn}
+  WorkerRoleArn: {Value: !GetAtt WorkerRole.Arn}
+  HostingAdminFunctionArn:
+    Condition: HostedApps
+    Value: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${HostingAccountId}:function:${HostingAdminFunctionName}'

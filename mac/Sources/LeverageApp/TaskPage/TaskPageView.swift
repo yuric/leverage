@@ -1,3 +1,4 @@
+import AppKit
 import LeverageKit
 import SwiftUI
 
@@ -145,6 +146,7 @@ struct TaskPageBody: View {
                 TaskTagsSection(model: model)
                 criteria
                 if !model.actions.isEmpty { ActionsSection(rows: model.actions) }
+                if model.liveApp.card != nil { LiveAppCardView(model: model.liveApp) }
                 if !model.checks.isEmpty { RuleChecklist(model: model) }
                 work
             }

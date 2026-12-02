@@ -1,0 +1,1131 @@
+{
+  "name": "29-hosted-app-deploy",
+  "description": "Hosted apps in a workspace with no rules: the owner sends Pocket to-do from the Imaginarium with Deploy a live app; a builder claims, passes its criterion and submits; the helper records the work snapshot; a reviewer on another login passes it, so the deploy waits for its build; the helper records the image digest, which requests the action and holds the task for the owner; the owner approves the digest; the helper starts the deploy with its push grant and records the signed receipt, and the task is Done. The runner binds $project:imaginarium to the workspace's Imaginarium project, $workspace:1 to the workspace, and the receipt's signature to a test key it installs as a hosting service key.",
+  "covers": [
+    "PRD FR-173: Submit asks for the snapshot; Record work snapshot answers the round's snapshot_work request and writes task.snapshot_recorded; the review is offered only after it.",
+    "PRD FR-174: the passing verdict writes action.build_requested, not action.requested, and the deploy step opens; Record image digest writes action.image_recorded and action.requested.",
+    "PRD FR-176: request_action holds a deploy with owner_approval with no approval job; the owner's approval records the image digest.",
+    "PRD FR-177, FR-179: the helper, not the builder, announces Start action with its grant, and no builder lease covers the deploy.",
+    "PRD FR-178: Record deploy receipt reports the action done with the app as actor and the task is Done.",
+    "PRD Steps and timing: wait_contract, wait_ready, briefing, build, finish, wait_review, review, deploy, wait_owner and deploy touch end to end."
+  ],
+  "setup": {
+    "settings": {},
+    "users": [
+      {
+        "id": "$user:owner"
+      }
+    ],
+    "helpers": [
+      {
+        "id": "$helper:mac",
+        "name": "Owner's Mac",
+        "last_reported_at": "@t:0"
+      }
+    ],
+    "credentials": [
+      {
+        "id": "$credential:claude_login",
+        "kind": "login",
+        "provider": "claude",
+        "name": "Claude",
+        "state": "active",
+        "limited_until": null,
+        "position": 1,
+        "model": null,
+        "effort": null,
+        "strength_rank": null
+      },
+      {
+        "id": "$credential:codex_login",
+        "kind": "login",
+        "provider": "codex",
+        "name": "Codex",
+        "state": "active",
+        "limited_until": null,
+        "position": 2,
+        "model": null,
+        "effort": null,
+        "strength_rank": null
+      }
+    ],
+    "seats": [
+      {
+        "id": "$seat:builder",
+        "name": "Builder",
+        "provider": "claude",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "role": "builder",
+        "strength_rank": 1,
+        "credential_id": "$credential:claude_login",
+        "enabled": true,
+        "paused": false,
+        "last_polled_at": null
+      },
+      {
+        "id": "$seat:reviewer",
+        "name": "Reviewer",
+        "provider": "codex",
+        "model": "",
+        "effort": "",
+        "role": "reviewer",
+        "strength_rank": 1,
+        "credential_id": "$credential:codex_login",
+        "enabled": true,
+        "paused": false,
+        "last_polled_at": null
+      }
+    ],
+    "projects": [
+      {
+        "id": "$project:imaginarium",
+        "name": "Imaginarium",
+        "budget": null,
+        "spent": 0,
+        "paused": false
+      }
+    ],
+    "rules": []
+  },
+  "commands": [
+    {
+      "at": "@t:0",
+      "caller": "$user:owner",
+      "command": "add_task",
+      "operation_id": "add_task",
+      "key": "$key:t1_add",
+      "path_params": {},
+      "body": {
+        "title": "Pocket to-do",
+        "details": "A to-do list for a phone.",
+        "project_id": null,
+        "priority": "normal",
+        "imaginarium": {
+          "entry_id": "pocket-to-do",
+          "catalog_version": 1
+        },
+        "state": "backlog"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:1",
+            "type": "task.created",
+            "schema_version": 4,
+            "at": "@t:0",
+            "effective_at": "@t:0",
+            "actor_kind": "owner",
+            "actor_id": "$user:owner",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": null,
+            "subject_id": null,
+            "cause_id": null,
+            "command_id": "$key:t1_add",
+            "payload": {
+              "state": "backlog",
+              "added_action_ids": [],
+              "imaginarium_entry": "pocket-to-do",
+              "added_criterion_ids": [],
+              "mention_id": null
+            }
+          }
+        ],
+        "steps_opened": [
+          {
+            "task_id": "$task:1",
+            "kind": "wait_contract",
+            "step_class": "waiting",
+            "round": 0,
+            "subject_kind": null,
+            "subject_id": null,
+            "seat_id": null,
+            "cause_kind": null,
+            "cause_rule_id": null,
+            "opening_event_id": "@event:1"
+          }
+        ],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:10",
+      "caller": "$user:owner",
+      "command": "complete_contract",
+      "operation_id": "complete_contract",
+      "key": "$key:t1_complete",
+      "path_params": {
+        "id": "$task:1"
+      },
+      "body": {
+        "title": "Pocket to-do",
+        "details": "A to-do list for a phone.",
+        "criteria": [
+          {
+            "text": "A saved to-do is still there after a reload.",
+            "kind": "build"
+          },
+          {
+            "text": "A second agent reviews the work.",
+            "kind": "review"
+          }
+        ],
+        "actions": [
+          {
+            "kind": "deploy",
+            "description": "Deploy a live app."
+          }
+        ],
+        "minimum_strength_rank": null,
+        "budget_cap": null,
+        "work_reference": "~/work/pocket-to-do"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:2",
+            "type": "task.contract_changed",
+            "schema_version": 1,
+            "at": "@t:10",
+            "effective_at": "@t:10",
+            "actor_kind": "owner",
+            "actor_id": "$user:owner",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": null,
+            "subject_id": null,
+            "cause_id": null,
+            "command_id": "$key:t1_complete",
+            "payload": {
+              "contract_version": 1,
+              "minimum_strength_rank": null,
+              "added_criterion_ids": [
+                "$criterion:t1_app",
+                "$criterion:t1_review"
+              ],
+              "reset_criterion_ids": [],
+              "removed_criterion_ids": [],
+              "added_action_ids": [
+                "$action:t1_deploy"
+              ],
+              "removed_action_ids": []
+            }
+          },
+          {
+            "ref": "@event:3",
+            "type": "task.ready",
+            "schema_version": 1,
+            "at": "@t:10",
+            "effective_at": "@t:10",
+            "actor_kind": "owner",
+            "actor_id": "$user:owner",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": null,
+            "subject_id": null,
+            "cause_id": null,
+            "command_id": "$key:t1_complete",
+            "payload": {
+              "wait_cause": null
+            }
+          }
+        ],
+        "steps_opened": [
+          {
+            "task_id": "$task:1",
+            "kind": "wait_ready",
+            "step_class": "waiting",
+            "round": 0,
+            "subject_kind": null,
+            "subject_id": null,
+            "seat_id": null,
+            "cause_kind": null,
+            "cause_rule_id": null,
+            "opening_event_id": "@event:3"
+          }
+        ],
+        "steps_closed": [
+          {
+            "task_id": "$task:1",
+            "kind": "wait_contract",
+            "closing_event_id": "@event:3"
+          }
+        ]
+      }
+    },
+    {
+      "at": "@t:20",
+      "caller": "$seat:builder",
+      "command": "claim",
+      "operation_id": "claim_next_task",
+      "key": "$key:t1_claim",
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:4",
+            "type": "task.claimed",
+            "schema_version": 1,
+            "at": "@t:20",
+            "effective_at": "@t:20",
+            "actor_kind": "seat",
+            "actor_id": "$seat:builder",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": null,
+            "subject_id": null,
+            "cause_id": null,
+            "command_id": "$key:t1_claim",
+            "payload": {
+              "seat_id": "$seat:builder",
+              "credential_id": "$credential:claude_login",
+              "model": "claude-opus-5-5"
+            }
+          }
+        ],
+        "steps_opened": [
+          {
+            "task_id": "$task:1",
+            "kind": "briefing",
+            "step_class": "working",
+            "round": 0,
+            "subject_kind": null,
+            "subject_id": null,
+            "seat_id": "$seat:builder",
+            "cause_kind": null,
+            "cause_rule_id": null,
+            "opening_event_id": "@event:4"
+          }
+        ],
+        "steps_closed": [
+          {
+            "task_id": "$task:1",
+            "kind": "wait_ready",
+            "closing_event_id": "@event:4"
+          }
+        ],
+        "result_fields": {
+          "credential_id": "$credential:claude_login",
+          "model": "claude-opus-5-5"
+        }
+      }
+    },
+    {
+      "at": "@t:30",
+      "caller": "$seat:builder",
+      "command": "acknowledge_briefing",
+      "operation_id": "acknowledge_task_briefing",
+      "key": "$key:t1_ack",
+      "path_params": {
+        "id": "$task:1"
+      },
+      "body": {
+        "briefing_hash": "briefing-hash-t1_ack"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:5",
+            "type": "task.briefing_acknowledged",
+            "schema_version": 1,
+            "at": "@t:30",
+            "effective_at": "@t:30",
+            "actor_kind": "seat",
+            "actor_id": "$seat:builder",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": null,
+            "subject_id": null,
+            "cause_id": null,
+            "command_id": "$key:t1_ack",
+            "payload": {}
+          }
+        ],
+        "steps_opened": [
+          {
+            "task_id": "$task:1",
+            "kind": "build",
+            "step_class": "working",
+            "round": 0,
+            "subject_kind": null,
+            "subject_id": null,
+            "seat_id": "$seat:builder",
+            "cause_kind": null,
+            "cause_rule_id": null,
+            "opening_event_id": "@event:5"
+          }
+        ],
+        "steps_closed": [
+          {
+            "task_id": "$task:1",
+            "kind": "briefing",
+            "closing_event_id": "@event:5"
+          }
+        ]
+      }
+    },
+    {
+      "at": "@t:100",
+      "caller": "$seat:builder",
+      "command": "pass_criterion",
+      "operation_id": "pass_criterion",
+      "key": "$key:t1_pass",
+      "path_params": {
+        "id": "$task:1",
+        "cid": "$criterion:t1_app"
+      },
+      "body": {
+        "evidence": {
+          "kind": "note",
+          "value": "README.md, section Saving, shows a to-do kept after a reload."
+        }
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:6",
+            "type": "criterion.passed",
+            "schema_version": 1,
+            "at": "@t:100",
+            "effective_at": "@t:100",
+            "actor_kind": "seat",
+            "actor_id": "$seat:builder",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "criterion",
+            "subject_id": "$criterion:t1_app",
+            "cause_id": null,
+            "command_id": "$key:t1_pass",
+            "payload": {}
+          },
+          {
+            "ref": "@event:7",
+            "type": "evidence.attached",
+            "schema_version": 1,
+            "at": "@t:100",
+            "effective_at": "@t:100",
+            "actor_kind": "seat",
+            "actor_id": "$seat:builder",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "evidence",
+            "subject_id": "$evidence:t1_app",
+            "cause_id": null,
+            "command_id": "$key:t1_pass",
+            "payload": {
+              "criterion_id": "$criterion:t1_app",
+              "kind": "note"
+            }
+          }
+        ],
+        "steps_opened": [
+          {
+            "task_id": "$task:1",
+            "kind": "finish",
+            "step_class": "working",
+            "round": 0,
+            "subject_kind": null,
+            "subject_id": null,
+            "seat_id": "$seat:builder",
+            "cause_kind": null,
+            "cause_rule_id": null,
+            "opening_event_id": "@event:6"
+          }
+        ],
+        "steps_closed": [
+          {
+            "task_id": "$task:1",
+            "kind": "build",
+            "closing_event_id": "@event:6"
+          }
+        ]
+      }
+    },
+    {
+      "at": "@t:110",
+      "caller": "$seat:builder",
+      "command": "submit",
+      "operation_id": "submit_task",
+      "key": "$key:t1_submit",
+      "path_params": {
+        "id": "$task:1"
+      },
+      "body": {
+        "handoff_note": "The app saves to-dos in its database.",
+        "work_reference": "~/work/pocket-to-do"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:8",
+            "type": "task.submitted",
+            "schema_version": 1,
+            "at": "@t:110",
+            "effective_at": "@t:110",
+            "actor_kind": "seat",
+            "actor_id": "$seat:builder",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "review",
+            "subject_id": "$review:t1_r0",
+            "cause_id": null,
+            "command_id": "$key:t1_submit",
+            "payload": {
+              "work_reference_changed": false
+            }
+          }
+        ],
+        "steps_opened": [
+          {
+            "task_id": "$task:1",
+            "kind": "wait_review",
+            "step_class": "waiting",
+            "round": 0,
+            "subject_kind": "review",
+            "subject_id": "$review:t1_r0",
+            "seat_id": null,
+            "cause_kind": null,
+            "cause_rule_id": null,
+            "opening_event_id": "@event:8"
+          }
+        ],
+        "steps_closed": [
+          {
+            "task_id": "$task:1",
+            "kind": "finish",
+            "closing_event_id": "@event:8"
+          }
+        ]
+      }
+    },
+    {
+      "at": "@t:120",
+      "caller": "$helper:mac",
+      "command": "record_work_snapshot",
+      "operation_id": "record_work_snapshot",
+      "key": "$key:t1_snapshot",
+      "path_params": {
+        "id": "$task:1"
+      },
+      "body": {
+        "helper_request_id": "$helper_request:t1_snapshot",
+        "snapshot_hash": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
+        "snapshot_path": "~/Library/Application Support/Leverage/snapshots/t1"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:9",
+            "type": "task.snapshot_recorded",
+            "schema_version": 1,
+            "at": "@t:120",
+            "effective_at": "@t:120",
+            "actor_kind": "app",
+            "actor_id": "$helper:mac",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": null,
+            "subject_id": null,
+            "cause_id": null,
+            "command_id": "$key:t1_snapshot",
+            "payload": {
+              "action_id": "$action:t1_deploy",
+              "snapshot_hash": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e"
+            }
+          }
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:130",
+      "caller": "$seat:reviewer",
+      "command": "claim_review",
+      "operation_id": "claim_next_review",
+      "key": "$key:t1_review_claim",
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:10",
+            "type": "review.started",
+            "schema_version": 1,
+            "at": "@t:130",
+            "effective_at": "@t:130",
+            "actor_kind": "seat",
+            "actor_id": "$seat:reviewer",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "review",
+            "subject_id": "$review:t1_r0",
+            "cause_id": null,
+            "command_id": "$key:t1_review_claim",
+            "payload": {
+              "credential_id": "$credential:codex_login",
+              "model": null
+            }
+          }
+        ],
+        "steps_opened": [
+          {
+            "task_id": "$task:1",
+            "kind": "review",
+            "step_class": "working",
+            "round": 0,
+            "subject_kind": "criterion",
+            "subject_id": "$criterion:t1_review",
+            "seat_id": "$seat:reviewer",
+            "cause_kind": null,
+            "cause_rule_id": null,
+            "opening_event_id": "@event:10"
+          }
+        ],
+        "steps_closed": [
+          {
+            "task_id": "$task:1",
+            "kind": "wait_review",
+            "closing_event_id": "@event:10"
+          }
+        ],
+        "result_fields": {
+          "credential_id": "$credential:codex_login",
+          "model": null
+        }
+      }
+    },
+    {
+      "at": "@t:140",
+      "caller": "$seat:reviewer",
+      "command": "acknowledge_review_briefing",
+      "operation_id": "acknowledge_review_briefing",
+      "key": "$key:t1_review_ack",
+      "path_params": {
+        "id": "$review:t1_r0"
+      },
+      "body": {
+        "briefing_hash": "review-briefing-hash-t1"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:11",
+            "type": "task.briefing_acknowledged",
+            "schema_version": 1,
+            "at": "@t:140",
+            "effective_at": "@t:140",
+            "actor_kind": "seat",
+            "actor_id": "$seat:reviewer",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "review",
+            "subject_id": "$review:t1_r0",
+            "cause_id": null,
+            "command_id": "$key:t1_review_ack",
+            "payload": {}
+          }
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:200",
+      "caller": "$seat:reviewer",
+      "command": "pass_review",
+      "operation_id": "give_verdict",
+      "key": "$key:t1_verdict",
+      "path_params": {
+        "id": "$review:t1_r0"
+      },
+      "body": {
+        "verdict": "passed",
+        "failed_criteria": [],
+        "notes": "The saved to-do survives a reload.",
+        "tokens": 900,
+        "spend": 0
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:12",
+            "type": "review.passed",
+            "schema_version": 1,
+            "at": "@t:200",
+            "effective_at": "@t:200",
+            "actor_kind": "seat",
+            "actor_id": "$seat:reviewer",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "review",
+            "subject_id": "$review:t1_r0",
+            "cause_id": null,
+            "command_id": "$key:t1_verdict",
+            "payload": {}
+          },
+          {
+            "ref": "@event:13",
+            "type": "action.build_requested",
+            "schema_version": 1,
+            "at": "@t:200",
+            "effective_at": "@t:200",
+            "actor_kind": "seat",
+            "actor_id": "$seat:reviewer",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "action",
+            "subject_id": "$action:t1_deploy",
+            "cause_id": null,
+            "command_id": "$key:t1_verdict",
+            "payload": {}
+          },
+          {
+            "ref": "@event:14",
+            "type": "cost.reported",
+            "schema_version": 1,
+            "at": "@t:200",
+            "effective_at": "@t:200",
+            "actor_kind": "seat",
+            "actor_id": "$seat:reviewer",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "review",
+            "subject_id": "$review:t1_r0",
+            "cause_id": null,
+            "command_id": "$key:t1_verdict",
+            "payload": {
+              "tokens": 900,
+              "spend": 0
+            }
+          }
+        ],
+        "steps_opened": [
+          {
+            "task_id": "$task:1",
+            "kind": "deploy",
+            "step_class": "working",
+            "round": 0,
+            "subject_kind": "action",
+            "subject_id": "$action:t1_deploy",
+            "seat_id": null,
+            "cause_kind": null,
+            "cause_rule_id": null,
+            "opening_event_id": "@event:13"
+          }
+        ],
+        "steps_closed": [
+          {
+            "task_id": "$task:1",
+            "kind": "review",
+            "closing_event_id": "@event:13"
+          }
+        ]
+      }
+    },
+    {
+      "at": "@t:300",
+      "caller": "$helper:mac",
+      "command": "record_image_digest",
+      "operation_id": "record_image_digest",
+      "key": "$key:t1_image",
+      "path_params": {
+        "id": "$action:t1_deploy"
+      },
+      "body": {
+        "helper_request_id": "$helper_request:t1_build",
+        "image_digest": "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0",
+        "snapshot_hash": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:15",
+            "type": "action.image_recorded",
+            "schema_version": 1,
+            "at": "@t:300",
+            "effective_at": "@t:300",
+            "actor_kind": "app",
+            "actor_id": "$helper:mac",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "action",
+            "subject_id": "$action:t1_deploy",
+            "cause_id": null,
+            "command_id": "$key:t1_image",
+            "payload": {
+              "image_digest": "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0",
+              "snapshot_hash": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e"
+            }
+          },
+          {
+            "ref": "@event:16",
+            "type": "action.requested",
+            "schema_version": 1,
+            "at": "@t:300",
+            "effective_at": "@t:300",
+            "actor_kind": "app",
+            "actor_id": "$helper:mac",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "action",
+            "subject_id": "$action:t1_deploy",
+            "cause_id": null,
+            "command_id": "$key:t1_image",
+            "payload": {}
+          },
+          {
+            "ref": "@event:17",
+            "type": "hold.opened",
+            "schema_version": 1,
+            "at": "@t:300",
+            "effective_at": "@t:300",
+            "actor_kind": "app",
+            "actor_id": "$helper:mac",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "hold",
+            "subject_id": "$hold:t1_owner_approval",
+            "cause_id": null,
+            "command_id": "$key:t1_image",
+            "payload": {
+              "reason": "owner_approval",
+              "rule_id": null,
+              "credential_id": null,
+              "rule_check_id": null
+            }
+          },
+          {
+            "ref": "@event:18",
+            "type": "inbox.opened",
+            "schema_version": 2,
+            "at": "@t:300",
+            "effective_at": "@t:300",
+            "actor_kind": "app",
+            "actor_id": "$helper:mac",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "inbox_item",
+            "subject_id": "$inbox:t1_owner_approval",
+            "cause_id": "@event:17",
+            "command_id": "$key:t1_image",
+            "payload": {
+              "kind": "approval"
+            }
+          },
+          {
+            "ref": "@event:19",
+            "type": "job.queued",
+            "schema_version": 2,
+            "at": "@t:300",
+            "effective_at": "@t:300",
+            "actor_kind": "app",
+            "actor_id": null,
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "job",
+            "subject_id": "$job:solution_t1_owner_approval",
+            "cause_id": "@event:18",
+            "command_id": "$key:t1_image",
+            "payload": {
+              "kind": "propose_solutions"
+            }
+          }
+        ],
+        "steps_opened": [
+          {
+            "task_id": "$task:1",
+            "kind": "wait_owner",
+            "step_class": "waiting",
+            "round": 0,
+            "subject_kind": "hold",
+            "subject_id": "$hold:t1_owner_approval",
+            "seat_id": null,
+            "cause_kind": null,
+            "cause_rule_id": null,
+            "opening_event_id": "@event:17"
+          }
+        ],
+        "steps_closed": [
+          {
+            "task_id": "$task:1",
+            "kind": "deploy",
+            "closing_event_id": "@event:17"
+          }
+        ]
+      }
+    },
+    {
+      "at": "@t:400",
+      "caller": "$user:owner",
+      "command": "approve_action",
+      "operation_id": "approve_action",
+      "key": "$key:t1_approve",
+      "path_params": {
+        "id": "$action:t1_deploy"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:20",
+            "type": "action.approved",
+            "schema_version": 1,
+            "at": "@t:400",
+            "effective_at": "@t:400",
+            "actor_kind": "owner",
+            "actor_id": "$user:owner",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "action",
+            "subject_id": "$action:t1_deploy",
+            "cause_id": null,
+            "command_id": "$key:t1_approve",
+            "payload": {
+              "lease_seat_id": null,
+              "image_digest": "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0"
+            }
+          },
+          {
+            "ref": "@event:21",
+            "type": "hold.closed",
+            "schema_version": 1,
+            "at": "@t:400",
+            "effective_at": "@t:400",
+            "actor_kind": "owner",
+            "actor_id": "$user:owner",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "hold",
+            "subject_id": "$hold:t1_owner_approval",
+            "cause_id": null,
+            "command_id": "$key:t1_approve",
+            "payload": {
+              "reason": "owner_approval",
+              "rule_id": null,
+              "credential_id": null,
+              "lease_seat_id": null,
+              "wait_cause": null
+            }
+          },
+          {
+            "ref": "@event:22",
+            "type": "inbox.resolved",
+            "schema_version": 2,
+            "at": "@t:400",
+            "effective_at": "@t:400",
+            "actor_kind": "owner",
+            "actor_id": "$user:owner",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "inbox_item",
+            "subject_id": "$inbox:t1_owner_approval",
+            "cause_id": null,
+            "command_id": "$key:t1_approve",
+            "payload": {
+              "choice": "approve"
+            }
+          },
+          {
+            "ref": "@event:23",
+            "type": "job.withdrawn",
+            "schema_version": 1,
+            "at": "@t:400",
+            "effective_at": "@t:400",
+            "actor_kind": "app",
+            "actor_id": null,
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "job",
+            "subject_id": "$job:solution_t1_owner_approval",
+            "cause_id": "@event:22",
+            "command_id": "$key:t1_approve",
+            "payload": {}
+          }
+        ],
+        "steps_opened": [
+          {
+            "task_id": "$task:1",
+            "kind": "deploy",
+            "step_class": "working",
+            "round": 0,
+            "subject_kind": "action",
+            "subject_id": "$action:t1_deploy",
+            "seat_id": null,
+            "cause_kind": null,
+            "cause_rule_id": null,
+            "opening_event_id": "@event:21"
+          }
+        ],
+        "steps_closed": [
+          {
+            "task_id": "$task:1",
+            "kind": "wait_owner",
+            "closing_event_id": "@event:21"
+          }
+        ]
+      }
+    },
+    {
+      "at": "@t:410",
+      "caller": "$helper:mac",
+      "command": "start_action",
+      "operation_id": "start_deploy",
+      "key": "$key:t1_start",
+      "path_params": {
+        "id": "$action:t1_deploy"
+      },
+      "body": {
+        "helper_request_id": "$helper_request:t1_deploy",
+        "grant_id": "grant-t1"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:24",
+            "type": "action.started",
+            "schema_version": 1,
+            "at": "@t:410",
+            "effective_at": "@t:410",
+            "actor_kind": "app",
+            "actor_id": "$helper:mac",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "action",
+            "subject_id": "$action:t1_deploy",
+            "cause_id": null,
+            "command_id": "$key:t1_start",
+            "payload": {
+              "grant_id": "grant-t1"
+            }
+          }
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:500",
+      "caller": "$helper:mac",
+      "command": "record_deploy_receipt",
+      "operation_id": "record_deploy_receipt",
+      "key": "$key:t1_receipt",
+      "path_params": {
+        "id": "$action:t1_deploy"
+      },
+      "body": {
+        "receipt": {
+          "key_id": "hosting-test-key",
+          "grant_id": "grant-t1",
+          "address": "https://pocket-to-do-7k2q.apps.example",
+          "image_digest": "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0",
+          "action_id": "$action:t1_deploy",
+          "task_id": "$task:1",
+          "workspace_id": "$workspace:1",
+          "signed_at": "@t:490",
+          "signature": "MEUCIQDexampleTraceSignature=="
+        }
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {
+            "ref": "@event:25",
+            "type": "action.reported_done",
+            "schema_version": 1,
+            "at": "@t:500",
+            "effective_at": "@t:500",
+            "actor_kind": "app",
+            "actor_id": "$helper:mac",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "action",
+            "subject_id": "$action:t1_deploy",
+            "cause_id": null,
+            "command_id": "$key:t1_receipt",
+            "payload": {}
+          },
+          {
+            "ref": "@event:26",
+            "type": "task.done",
+            "schema_version": 1,
+            "at": "@t:500",
+            "effective_at": "@t:500",
+            "actor_kind": "app",
+            "actor_id": "$helper:mac",
+            "project_id": "$project:imaginarium",
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": null,
+            "subject_id": null,
+            "cause_id": null,
+            "command_id": "$key:t1_receipt",
+            "payload": {}
+          }
+        ],
+        "steps_opened": [],
+        "steps_closed": [
+          {
+            "task_id": "$task:1",
+            "kind": "deploy",
+            "closing_event_id": "@event:26"
+          }
+        ]
+      }
+    }
+  ]
+}

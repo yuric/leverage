@@ -1,0 +1,303 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Hosted apps organization guards (ADR 0030, HA-25). Deployed in the
+  Organization's management account, the shared account (ADR 0030's
+  amendment of 2026-12-02), which runs no Hosted apps workload: the apps
+  member account and the service control policies at the root and on it.
+Parameters:
+  RootId:
+    Type: String
+    AllowedPattern: 'r-[0-9a-z]{4,32}'
+    Description: The Organization's root ID (aws organizations list-roots).
+  AppsAccountEmail:
+    Type: String
+    AllowedPattern: '[^@\s]+@[^@\s]+'
+    Description: The apps account's root email address, an address only the maintainer reads.
+  BreakGlassRoleName:
+    Type: String
+    Default: leverage-hosting-break-glass
+    AllowedPattern: '[\w+=,.@-]{1,64}'
+    Description: The role every deny exempts. Kept unused; its use is an incident.
+  InfraRoleName:
+    Type: String
+    Default: leverage-hosting-infra
+    AllowedPattern: '[\w+=,.@-]{1,64}'
+    Description: The role the apps account's stacks are deployed with, the only one that may make gateways and endpoints.
+  AttachRegionGuard:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Whether the region guard is attached to the apps account. 'false' only
+      on the first deployment, until the default VPC of every Region is
+      deleted (README, Provisioning order).
+  AppsVpcId:
+    Type: String
+    Default: ''
+    AllowedPattern: '(vpc-[0-9a-f]{8,17})?'
+    Description: The apps VPC (network stack output). Empty until the network stack exists.
+  AppsSubnetIds:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: The two apps subnets (network stack outputs), comma separated. Empty until the network stack exists.
+  AppsSecurityGroupId:
+    Type: String
+    Default: ''
+    AllowedPattern: '(sg-[0-9a-f]{8,17})?'
+    Description: The apps security group (network stack output). Empty until the network stack exists.
+Conditions:
+  HasNetwork: !Not [!Equals [!Ref AppsVpcId, '']]
+  RegionGuardAttached: !Equals [!Ref AttachRegionGuard, 'true']
+Rules:
+  NetworkTogether:
+    RuleCondition: !Not [!Equals [!Ref AppsVpcId, '']]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref AppsSecurityGroupId, '']]
+        AssertDescription: Set AppsSecurityGroupId with AppsVpcId.
+      - Assert: !Not [!Equals [!Join ['', !Ref AppsSubnetIds], '']]
+        AssertDescription: Set both apps subnets with AppsVpcId.
+Resources:
+  AppsAccount:
+    Type: AWS::Organizations::Account
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AccountName: leverage-hosted-apps
+      Email: !Ref AppsAccountEmail
+      ParentIds: [!Ref RootId]
+      RoleName: OrganizationAccountAccessRole
+  RootGuard:
+    Type: AWS::Organizations::Policy
+    Properties:
+      Name: leverage-root-guard
+      Description: No member leaves the organization or closes an account.
+      Type: SERVICE_CONTROL_POLICY
+      TargetIds: [!Ref RootId]
+      Content:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: StayInTheOrganization
+            Effect: Deny
+            Action: [organizations:LeaveOrganization, organizations:CloseAccount]
+            Resource: '*'
+            Condition:
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+  AppsRegionGuard:
+    Type: AWS::Organizations::Policy
+    Properties:
+      Name: leverage-apps-region-guard
+      Description: The apps account works in us-east-1 only; global services are exempt.
+      Type: SERVICE_CONTROL_POLICY
+      TargetIds: !If [RegionGuardAttached, [!GetAtt AppsAccount.AccountId], !Ref 'AWS::NoValue']
+      Content:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: OnlyUsEast1
+            Effect: Deny
+            NotAction:
+              - a4b:*
+              - acm:*
+              - aws-marketplace-management:*
+              - aws-marketplace:*
+              - aws-portal:*
+              - budgets:*
+              - ce:*
+              - cloudfront:*
+              - config:*
+              - cur:*
+              - directconnect:*
+              - ec2:DescribeRegions
+              - ec2:DescribeTransitGateways
+              - ec2:DescribeVpnGateways
+              - fms:*
+              - globalaccelerator:*
+              - health:*
+              - iam:*
+              - importexport:*
+              - networkmanager:*
+              - organizations:*
+              - pricing:*
+              - route53:*
+              - route53domains:*
+              - s3:GetAccountPublic*
+              - s3:ListAllMyBuckets
+              - s3:PutAccountPublic*
+              - shield:*
+              - sts:*
+              - support:*
+              - trustedadvisor:*
+              - waf:*
+              - wafv2:*
+              - wellarchitected:*
+            Resource: '*'
+            Condition:
+              StringNotEquals: {'aws:RequestedRegion': us-east-1}
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: NoWayOutOfTheNetwork
+            Effect: Deny
+            Action:
+              - ec2:CreateInternetGateway
+              - ec2:AttachInternetGateway
+              - ec2:CreateNatGateway
+              - ec2:CreateVpcEndpoint
+              - ec2:CreateEgressOnlyInternetGateway
+            Resource: '*'
+            Condition:
+              ArnNotLike:
+                'aws:PrincipalArn':
+                  - !Sub 'arn:${AWS::Partition}:iam::*:role/${InfraRoleName}'
+                  - !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'
+  AppsPermissionGuard:
+    Type: AWS::Organizations::Policy
+    Properties:
+      Name: leverage-apps-permission-guard
+      Description: No function URL or invoke grant on app functions, only the app role passed, receipt keys kept.
+      Type: SERVICE_CONTROL_POLICY
+      TargetIds: [!GetAtt AppsAccount.AccountId]
+      Content:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: FunctionUrlsOnlyOnHostingFunctions
+            Effect: Deny
+            Action: [lambda:CreateFunctionUrlConfig, lambda:UpdateFunctionUrlConfig]
+            NotResource:
+              - !Sub 'arn:${AWS::Partition}:lambda:*:*:function:leverage-hosting-router'
+              - !Sub 'arn:${AWS::Partition}:lambda:*:*:function:leverage-hosting-router:*'
+              - !Sub 'arn:${AWS::Partition}:lambda:*:*:function:leverage-hosting-control'
+              - !Sub 'arn:${AWS::Partition}:lambda:*:*:function:leverage-hosting-control:*'
+              - !Sub 'arn:${AWS::Partition}:lambda:*:*:function:leverage-hosting-admin'
+              - !Sub 'arn:${AWS::Partition}:lambda:*:*:function:leverage-hosting-admin:*'
+            Condition:
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: NoInvokeGrantOnApps
+            Effect: Deny
+            Action: lambda:AddPermission
+            Resource: !Sub 'arn:${AWS::Partition}:lambda:*:*:function:app-*'
+            Condition:
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: HostingRolesPassOnlyTheAppRole
+            Effect: Deny
+            Action: iam:PassRole
+            NotResource: !Sub 'arn:${AWS::Partition}:iam::*:role/leverage-hosting-app'
+            Condition:
+              ArnLike:
+                'aws:PrincipalArn':
+                  - !Sub 'arn:${AWS::Partition}:iam::*:role/leverage-hosting'
+                  - !Sub 'arn:${AWS::Partition}:iam::*:role/leverage-hosting-deploy'
+          - Sid: AppRoleOnlyToLambda
+            Effect: Deny
+            Action: iam:PassRole
+            Resource: !Sub 'arn:${AWS::Partition}:iam::*:role/leverage-hosting-app'
+            Condition:
+              StringNotEquals: {'iam:PassedToService': lambda.amazonaws.com}
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: AppRoleOnlyByTheDeployRole
+            Effect: Deny
+            Action: iam:PassRole
+            Resource: !Sub 'arn:${AWS::Partition}:iam::*:role/leverage-hosting-app'
+            Condition:
+              ArnNotLike:
+                'aws:PrincipalArn':
+                  - !Sub 'arn:${AWS::Partition}:iam::*:role/leverage-hosting-deploy'
+                  - !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'
+          # A receipt key is one whose leverage:key-id tag matches
+          # hosting-p256-*, which every receipt key stack sets, so a new key
+          # is covered without an update and the alarm topic's key is not.
+          - Sid: KeepReceiptKeys
+            Effect: Deny
+            Action: [kms:DisableKey, kms:ScheduleKeyDeletion, kms:PutKeyPolicy]
+            Resource: !Sub 'arn:${AWS::Partition}:kms:*:*:key/*'
+            Condition:
+              StringLike: {'aws:ResourceTag/leverage:key-id': 'hosting-p256-*'}
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: KeepReceiptKeyTagOn
+            Effect: Deny
+            Action: kms:UntagResource
+            Resource: !Sub 'arn:${AWS::Partition}:kms:*:*:key/*'
+            Condition:
+              StringLike: {'aws:ResourceTag/leverage:key-id': 'hosting-p256-*'}
+              'ForAnyValue:StringEquals': {'aws:TagKeys': 'leverage:key-id'}
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: KeepReceiptKeyTagValue
+            Effect: Deny
+            Action: kms:TagResource
+            Resource: !Sub 'arn:${AWS::Partition}:kms:*:*:key/*'
+            Condition:
+              StringLike: {'aws:ResourceTag/leverage:key-id': 'hosting-p256-*'}
+              'ForAnyValue:StringEquals': {'aws:TagKeys': 'leverage:key-id'}
+              StringNotLike: {'aws:RequestTag/leverage:key-id': 'hosting-p256-*'}
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: KeepReceiptAliases
+            Effect: Deny
+            Action: [kms:DeleteAlias, kms:UpdateAlias]
+            Resource: !Sub 'arn:${AWS::Partition}:kms:*:*:alias/leverage-hosting-receipt-*'
+            Condition:
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          # CloudFormation makes each new receipt key stack's alias; an alias
+          # that exists already cannot be created again.
+          - Sid: ReceiptAliasesOnlyByStacks
+            Effect: Deny
+            Action: kms:CreateAlias
+            Resource: !Sub 'arn:${AWS::Partition}:kms:*:*:alias/leverage-hosting-receipt-*'
+            Condition:
+              ArnNotLike:
+                'aws:PrincipalArn':
+                  - !Sub 'arn:${AWS::Partition}:iam::*:role/${InfraRoleName}'
+                  - !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'
+  AppsPlacementGuard:
+    Type: AWS::Organizations::Policy
+    Condition: HasNetwork
+    Properties:
+      Name: leverage-apps-placement-guard
+      Description: App functions are made and changed only inside the apps VPC, subnets and security group.
+      Type: SERVICE_CONTROL_POLICY
+      TargetIds: [!GetAtt AppsAccount.AccountId]
+      Content:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AppsHaveAVpc
+            Effect: Deny
+            Action: [lambda:CreateFunction, lambda:UpdateFunctionConfiguration]
+            Resource: !Sub 'arn:${AWS::Partition}:lambda:*:*:function:app-*'
+            Condition:
+              'Null': {'lambda:VpcIds': 'true'}
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: AppsInTheAppsVpc
+            Effect: Deny
+            Action: [lambda:CreateFunction, lambda:UpdateFunctionConfiguration]
+            Resource: !Sub 'arn:${AWS::Partition}:lambda:*:*:function:app-*'
+            Condition:
+              StringNotEquals: {'lambda:VpcIds': !Ref AppsVpcId}
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: AppsHaveSubnets
+            Effect: Deny
+            Action: [lambda:CreateFunction, lambda:UpdateFunctionConfiguration]
+            Resource: !Sub 'arn:${AWS::Partition}:lambda:*:*:function:app-*'
+            Condition:
+              'Null': {'lambda:SubnetIds': 'true'}
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: AppsInTheAppsSubnets
+            Effect: Deny
+            Action: [lambda:CreateFunction, lambda:UpdateFunctionConfiguration]
+            Resource: !Sub 'arn:${AWS::Partition}:lambda:*:*:function:app-*'
+            Condition:
+              'ForAnyValue:StringNotEquals': {'lambda:SubnetIds': !Ref AppsSubnetIds}
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: AppsHaveAGroup
+            Effect: Deny
+            Action: [lambda:CreateFunction, lambda:UpdateFunctionConfiguration]
+            Resource: !Sub 'arn:${AWS::Partition}:lambda:*:*:function:app-*'
+            Condition:
+              'Null': {'lambda:SecurityGroupIds': 'true'}
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+          - Sid: AppsInTheAppsGroup
+            Effect: Deny
+            Action: [lambda:CreateFunction, lambda:UpdateFunctionConfiguration]
+            Resource: !Sub 'arn:${AWS::Partition}:lambda:*:*:function:app-*'
+            Condition:
+              'ForAnyValue:StringNotEquals': {'lambda:SecurityGroupIds': !Ref AppsSecurityGroupId}
+              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
+Outputs:
+  AppsAccountId: {Value: !GetAtt AppsAccount.AccountId}
+  RegionGuard: {Value: !If [RegionGuardAttached, attached, 'not attached: delete every default VPC, then update this stack with AttachRegionGuard=true']}
+  PlacementGuard: {Value: !If [HasNetwork, !Ref AppsPlacementGuard, 'not yet: deploy the network stack, then update this stack with its IDs']}

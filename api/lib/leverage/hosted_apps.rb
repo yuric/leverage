@@ -1,0 +1,465 @@
+module Leverage
+  # Hosted apps on the server (PRD FR-170 to FR-188; api/contract
+  # decisions.md, Hosted apps and its re-review): the outward action Deploy
+  # a live app (kind deploy), the helper requests that carry it out
+  # (snapshot_work, build_image, deploy_app, set_share, remove_app), the
+  # three holds they open (snapshot_failed, build_unavailable,
+  # deploy_failed) and what the log says about a live app.
+  #
+  # The helper answers a hosted request through its own calls, never
+  # through report_request_result; a request that has finished, failed or
+  # been superseded is no longer named by any of them. Requests are
+  # finished as failed (withdrawn) when a retry supersedes them, and when
+  # rework, a waive, an edit or a cancel ends what they were for.
+  module HostedApps
+    DEPLOY = "deploy".freeze
+    SNAPSHOT = "snapshot_work".freeze
+    BUILD = "build_image".freeze
+    DEPLOY_APP = "deploy_app".freeze
+    SET_SHARE = "set_share".freeze
+    REMOVE_APP = "remove_app".freeze
+    # The requests whose silence the timer measures (timers.json).
+    WORK_KINDS = [ SNAPSHOT, BUILD, DEPLOY_APP ].freeze
+    UNFINISHED = %w[queued picked_up].freeze
+    # The hold each request kind opens when it fails or falls silent.
+    HOLD_OF = { SNAPSHOT => "snapshot_failed", BUILD => "build_unavailable", DEPLOY_APP => "deploy_failed" }.freeze
+    HOLD_REASONS = HOLD_OF.values.freeze
+    # A deploy that no longer runs: nothing is asked of the helper for it.
+    ENDED = %w[waived revoked done].freeze
+    # hosted_request_timeout (timers.json): no progress for this long.
+    SILENCE = 120
+    # A helper that has reported within this long is running (FR-173, the
+    # window the usage reads use).
+    HELPER_WITHIN = 90
+    # The receipt's signed_at may be this much earlier than the start the
+    # server recorded: the two clocks differ (decisions.md, the grant).
+    SKEW = 300
+    SHORT_NAME = /\A[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?\z/
+
+    module_function
+
+    def deploy?(action) = action&.kind == DEPLOY
+
+    # The helper's calls are its own: anyone else is refused forbidden.
+    def helper_refusal(ctx) = ("forbidden" unless ctx.request.caller_kind == "helper")
+
+    # The actor a helper's call writes as: the app, naming the helper.
+    def as_caller(ctx) = { actor_kind: ctx.actor.first, actor_id: ctx.actor.last }
+
+    # The task's Deploy a live app that is still open (not waived, revoked
+    # or done), or nil.
+    def open_deploy(task)
+      Actions.for_task(task).where(kind: DEPLOY).where.not(state: ENDED).first
+    end
+
+    # FR-170: only a task from the Imaginarium may carry a deploy, and at
+    # most one, and only while the server has a receipt key (FR-178). The
+    # catalog does not yet say which entries are deployable (a later step
+    # of the build order), so every gallery entry may.
+    def check_actions!(actions, imaginarium:)
+      deploys = Array(actions).count { |action| action.is_a?(Hash) && action["kind"] == DEPLOY }
+      return if deploys.zero?
+      raise Transitions::Invalid, "A task has at most one Deploy a live app." if deploys > 1
+      raise Transitions::Invalid, "Only a task from a deployable Imaginarium entry may deploy a live app." unless imaginarium
+      return if DeployReceipts.usable_key?
+
+      raise Transitions::Invalid, NO_RECEIPT_KEY
+    end
+
+    # FR-170, FR-178: with no receipt key configured no receipt could be
+    # recorded, so no app could be shown live or removed from its card.
+    NO_RECEIPT_KEY = "Deploy a live app can't be added: this server has no hosting service receipt key " \
+                     "(LEVERAGE_HOSTING_KEYS), so it could not record the app or take it down.".freeze
+
+    def helper_running?(workspace_id, at)
+      Helper.where(workspace_id: workspace_id, last_reported_at: (at - HELPER_WITHIN)..at).exists?
+    end
+
+    # --- requests ---------------------------------------------------------
+
+    def requests(task, kind)
+      HelperRequest.where(workspace_id: task.workspace_id, kind: kind).where("params->>'task_id' = ?", task.id)
+    end
+
+    def unfinished(task, kind, action: nil)
+      scope = requests(task, kind).where(state: UNFINISHED)
+      action ? scope.where("params->>'action_id' = ?", action.id) : scope
+    end
+
+    # The unfinished request of kind that id names, for the action, or nil.
+    def named(task, kind, id, action: nil)
+      id.is_a?(String) && unfinished(task, kind, action: action).find_by(id: id)
+    end
+
+    def queue(ctx, kind, params)
+      SeatRuns.queue(ctx, kind, credential_id: nil, params: params)
+    end
+
+    # Finishes a request: finished with a result, or failed with none
+    # (withdrawn, superseded or refused).
+    def finish(ctx, request, state: "finished", result: nil)
+      request.update!(state: state, finished_at: ctx.at, result: result, updated_at: ctx.at)
+    end
+
+    # Finishes as failed every unfinished request of kinds for the task
+    # (or one action).
+    def withdraw(ctx, task, kinds = WORK_KINDS, action: nil)
+      Array(kinds).each do |kind|
+        unfinished(task, kind, action: action).order(:requested_at, :id).each { |request| finish(ctx, request, state: "failed") }
+      end
+    end
+
+    # FR-172: a work reference names a local folder when it is an absolute
+    # path or one under the home folder; a web address, a repository or
+    # nothing is not one. The helper checks that the folder exists.
+    def local_folder?(reference)
+      text = reference.to_s.strip
+      !text.include?("://") && text.match?(%r{\A(/|~/)\S})
+    end
+
+    # FR-173: Submit asks for the snapshot of the round's work folder: the
+    # request, or the snapshot_failed hold that says why there is none.
+    def ask_snapshot(ctx, task, action)
+      withdraw(ctx, task, SNAPSHOT)
+      cause = if !helper_running?(task.workspace_id, ctx.at) then "no_helper_running"
+      elsif !local_folder?(task.work_reference) then "work_reference_not_a_folder"
+      end
+      return hold(ctx, task, "snapshot_failed", action, cause: cause) if cause
+
+      queue(ctx, SNAPSHOT, { "task_id" => task.id, "action_id" => action.id, "work_reference" => task.work_reference.strip })
+    end
+
+    # Retry snapshot asks again, unless the work reference still names no
+    # local folder.
+    def queue_snapshot(ctx, task, action)
+      withdraw(ctx, task, SNAPSHOT)
+      return hold(ctx, task, "snapshot_failed", action, cause: "work_reference_not_a_folder") unless local_folder?(task.work_reference)
+
+      queue(ctx, SNAPSHOT, { "task_id" => task.id, "action_id" => action.id, "work_reference" => task.work_reference.strip })
+    end
+
+    # FR-174: the passing review asks for the image, built from the
+    # snapshot recorded at Submit.
+    def queue_build(ctx, task, action)
+      withdraw(ctx, task, BUILD, action: action)
+      queue(ctx, BUILD, { "task_id" => task.id, "action_id" => action.id, "snapshot_hash" => snapshot_hash(task),
+                          "catalog_entry" => catalog_entry(task) })
+    end
+
+    # FR-177: the approved digest goes online, asked of the helper only
+    # while the task has no open hold, and never twice at once. The request
+    # names the snapshot the image was built from, whose manifest the
+    # helper reads and checks before it pushes.
+    def queue_deploy(ctx, task, action)
+      return if Holds.held?(task) || unfinished(task, DEPLOY_APP, action: action).exists?
+
+      queue(ctx, DEPLOY_APP, { "task_id" => task.id, "action_id" => action.id, "workspace_id" => task.workspace_id,
+                               "image_digest" => action.image_digest, "snapshot_hash" => image_snapshot_hash(action),
+                               "catalog_entry" => catalog_entry(task) })
+    end
+
+    # When the last hold on a task closes: an approved deploy not yet
+    # started, or a started one the owner chose to retry, is asked for
+    # again (FR-177, the re-review's N7).
+    def after_holds_lifted(ctx, task)
+      return unless task.state == "finishing"
+
+      action = Actions.for_task(task).find_by(kind: DEPLOY, state: %w[approved started])
+      return unless action && (action.state == "approved" || retried?(action))
+
+      queue_deploy(ctx, task, action)
+    end
+
+    # FR-180, FR-187: a teardown. scope deploy takes down only what the
+    # deploy of grant_id created; scope app the whole app.
+    def queue_removal(ctx, task, action, scope:, grant_id: nil)
+      queue(ctx, REMOVE_APP, { "task_id" => task.id, "action_id" => action.id, "workspace_id" => task.workspace_id,
+                               "scope" => scope, "grant_id" => grant_id })
+    end
+
+    def queue_share(ctx, task, action, shared)
+      queue(ctx, SET_SHARE, { "task_id" => task.id, "action_id" => action.id, "workspace_id" => task.workspace_id,
+                              "shared" => shared })
+    end
+
+    # The catalog entry a build or deploy names, or nil for a task not from
+    # the gallery (decisions.md, the task and the catalog entry).
+    def catalog_entry(task)
+      id = task.imaginarium_entry_id
+      return unless id
+
+      short = id.downcase.gsub(/[^a-z0-9-]+/, "-")[0, 42].gsub(/\A-+|-+\z/, "")
+      { "id" => id, "version" => task.imaginarium_catalog_version, "short_name" => (short if short.match?(SHORT_NAME)) || "app" }
+    end
+
+    # --- the snapshot -------------------------------------------------------
+
+    def round_review(task) = Review.find_by(workspace_id: task.workspace_id, task_id: task.id, round: task.round)
+
+    def snapshot_hash(task) = round_review(task)&.snapshot_hash
+
+    # The snapshot hash Record image digest recorded with the action's
+    # current image (FR-174).
+    def image_snapshot_hash(action)
+      Event.where(workspace_id: action.workspace_id, type: "action.image_recorded", subject_id: action.id)
+        .order(:seq).last&.payload&.fetch("snapshot_hash", nil)
+    end
+
+    # Whether a review is still waiting for its snapshot: the task has an
+    # open deploy and the round has none recorded (FR-173).
+    def awaiting_snapshot?(task)
+      open_deploy(task).present? && snapshot_hash(task).nil?
+    end
+
+    # --- starts, grants and the app ----------------------------------------
+
+    def starts(action)
+      Event.where(workspace_id: action.workspace_id, type: "action.started", subject_id: action.id).order(:seq)
+    end
+
+    # Whether the owner chose Retry deploy after the action's last start
+    # (FR-180): a deploy_failed hold on it closed by the owner since.
+    def retried?(action)
+      last = starts(action).last
+      return false unless last
+
+      holds = Hold.where(workspace_id: action.workspace_id, task_id: action.task_id, reason: "deploy_failed",
+        action_id: action.id).select(:id)
+      Event.where(workspace_id: action.workspace_id, type: "hold.closed", subject_id: holds, actor_kind: "owner")
+        .where("seq > ?", last.seq).exists?
+    end
+
+    # The deploy_start guard of the action.
+    def start_guard(action)
+      case action.state
+      when "awaiting_build", "requested" then "deploy_not_approved"
+      when "approved" then "deploy_not_started"
+      when "started" then retried?(action) ? "deploy_retried" : "deploy_in_progress"
+      end
+    end
+
+    # The grants the action's earlier starts recorded, before its last.
+    def earlier_grants(action) = starts(action).to_a[0...-1].map { |event| event.payload["grant_id"] }.compact
+
+    # FR-178: the receipt check, as the receipt_check guard: receipt_valid,
+    # receipt_stale, receipt_invalid, or deploy_not_open for a receipt that
+    # names an action that is not a Deploy a live app, or one waived,
+    # revoked or done already: that one is refused and opens no hold.
+    def receipt_guard(action, task, receipt, at:)
+      return "deploy_not_open" unless open_for_receipt?(action)
+
+      receipt = receipt.to_h.transform_keys(&:to_s)
+      return "receipt_stale" if earlier_grants(action).include?(receipt["grant_id"]) && receipt["grant_id"] != action.grant_id
+
+      receipt_valid?(action, task, receipt) ? "receipt_valid" : "receipt_invalid"
+    end
+
+    def open_for_receipt?(action) = deploy?(action) && !ENDED.include?(action.state)
+
+    def receipt_valid?(action, task, receipt)
+      last = starts(action).last
+      signed_at = Time.iso8601(receipt["signed_at"].to_s)
+      action.state == "started" && last && action.grant_id.present? &&
+        receipt["grant_id"] == action.grant_id && receipt["image_digest"] == action.image_digest &&
+        receipt["action_id"] == action.id && receipt["task_id"] == task.id && receipt["workspace_id"] == task.workspace_id &&
+        signed_at >= last.effective_at - SKEW && DeployReceipts.signature_valid?(receipt)
+    rescue ArgumentError
+      false
+    end
+
+    # FR-187: a receipt named the app and no app.removed followed it.
+    def live_app?(action)
+      return false unless deploy?(action) && action.app_address.present?
+
+      receipt = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "action.reported_done", actor_kind: "app")
+        .maximum(:seq)
+      removed = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "app.removed").maximum(:seq)
+      receipt.present? && (removed.nil? || removed < receipt)
+    end
+
+    # FR-178, FR-187: a started deploy held with deploy_failed whose
+    # receipt was never accepted may have left an app the hosting service
+    # created; Remove app takes down what that deploy created (scope
+    # deploy, its grant) until a removal since its last start is recorded.
+    def unrecorded_app?(action)
+      return false unless deploy?(action) && action.state == "started" && action.grant_id.present? && !live_app?(action)
+      return false unless Actions.holds_for(action, "deploy_failed").any?
+
+      last = starts(action).last
+      removed = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "app.removed").maximum(:seq)
+      last.present? && (removed.nil? || removed < last.seq)
+    end
+
+    # The guard Set app share and Remove app answer to.
+    def app_guard(action)
+      return "app_live" if live_app?(action)
+
+      unrecorded_app?(action) ? "app_unrecorded" : "no_live_app"
+    end
+
+    # FR-180: a started deploy that ends (Waive, Cancel) asks the helper to
+    # take down only what that deploy created.
+    def tear_down_started(ctx, task, action)
+      queue_removal(ctx, task, action, scope: "deploy", grant_id: action.grant_id) if deploy?(action) && action.state == "started"
+    end
+
+    # --- Set app share and Remove app results (FR-187) -----------------------
+
+    CHANGE_FAILED = "app_change_failed".freeze
+    SHARE_CHANGES = %w[share_on share_off].freeze
+
+    # The change a set_share or remove_app request asks for.
+    def change_of(request)
+      return "remove" if request.kind == REMOVE_APP
+
+      request.params["shared"] == true ? "share_on" : "share_off"
+    end
+
+    # The change the helper is still making for the action, or nil.
+    def pending_change(task, action)
+      request = unfinished(task, [ SET_SHARE, REMOVE_APP ], action: action).order(:requested_at, :id).last
+      request && change_of(request)
+    end
+
+    # The helper's result of a set_share or remove_app request: done writes
+    # app.share_set or app.removed, as the app, and resolves the App change
+    # failed item it answers; failed opens that item, naming the change, in
+    # place of an earlier open one for the action.
+    def record_change(ctx, request, finished:)
+      task = Task.find_by(workspace_id: request.workspace_id, id: request.params["task_id"])
+      action = task && Action.find_by(workspace_id: request.workspace_id, id: request.params["action_id"], task_id: task.id)
+      return unless action
+
+      change = change_of(request)
+      open = change_items(action)
+      if finished
+        event = if change == "remove"
+          ctx.emit("app.removed", task: task, subject: action, payload: {}, **as_caller(ctx))
+        else
+          ctx.emit("app.share_set", task: task, subject: action, payload: { shared: change == "share_on" }, **as_caller(ctx))
+        end
+        open = open.select { |item| change == "remove" || SHARE_CHANGES.include?(item.facts["change"]) }
+        open.each { |item| resolve_change_item(ctx, task, item, event) }
+      else
+        open.each { |item| resolve_change_item(ctx, task, item, nil) }
+        item = InboxItem.create!(workspace_id: task.workspace_id, kind: CHANGE_FAILED, about_kind: "task", about_id: task.id,
+          facts: { "action_id" => action.id, "change" => change }, opened_at: ctx.at, choices: [ "open_task" ])
+        ctx.emit("inbox.opened", task: task, subject: item, payload: { kind: CHANGE_FAILED }, **as_caller(ctx))
+      end
+    end
+
+    def change_items(action)
+      InboxItem.where(workspace_id: action.workspace_id, kind: CHANGE_FAILED, state: "open").where("facts->>'action_id' = ?", action.id)
+        .order(:opened_at, :id).to_a
+    end
+
+    def resolve_change_item(ctx, task, item, cause)
+      item.update!(state: "resolved", resolved_by_kind: ctx.actor.first, resolved_by_id: ctx.actor.last, resolved_at: ctx.at)
+      ctx.emit("inbox.resolved", task: task, subject: item, cause_id: cause&.id, payload: { choice: nil }, **as_caller(ctx))
+    end
+
+    # --- the timer ----------------------------------------------------------
+
+    # The task state and action states in which each request kind still
+    # waits on the helper.
+    WAITS = {
+      SNAPSHOT => [ "in_review", %w[contracted] ],
+      BUILD => [ "finishing", %w[awaiting_build] ],
+      DEPLOY_APP => [ "finishing", %w[approved started] ]
+    }.freeze
+
+    # The requests hosted_request_timeout is due on at at, oldest due
+    # first, each as [request, task, action, due_at]: unfinished, with no
+    # progress for SILENCE seconds, for an open deploy whose task is in the
+    # state the request waits in and has no open hold.
+    def due_requests(workspace_id, at, limit:)
+      HelperRequest.where(workspace_id: workspace_id, kind: WORK_KINDS, state: UNFINISHED)
+        .where(updated_at: ..(at - SILENCE)).order(:updated_at, :id).filter_map do |request|
+          task = Task.find_by(workspace_id: workspace_id, id: request.params["task_id"])
+          action = task && Action.find_by(workspace_id: workspace_id, id: request.params["action_id"], task_id: task.id)
+          state, action_states = WAITS.fetch(request.kind)
+          next unless action && task.state == state && action_states.include?(action.state) && !Holds.held?(task)
+
+          [ request, task, action, request.updated_at + SILENCE ]
+        end.first(limit)
+    end
+
+    # Holds the task of a request that fell silent, as the timer, at its
+    # due time.
+    def time_out(ctx, request, task, action, due_at)
+      cause = if request.kind == DEPLOY_APP && helper_running?(task.workspace_id, ctx.at)
+        "hosting_unreachable"
+      else
+        "no_helper_running"
+      end
+      Timers.as_timer(ctx, "hosted_request_timeout", due_at) do |timer_ctx|
+        hold(timer_ctx, task, HOLD_OF.fetch(request.kind), action, cause: cause)
+      end
+    end
+
+    # --- the Live app card (FR-181) ----------------------------------------
+
+    STEPS = { "contracted" => "snapshot", "awaiting_build" => "build", "requested" => "waiting_for_approval",
+              "approved" => "uploading", "started" => "deploying", "waived" => "waived", "revoked" => "cancelled",
+              "stopped" => "failed" }.freeze
+
+    # The task page's live_app: what the card shows, read from the action's
+    # state, its holds, its requests' progress, the receipt and the app
+    # events since it. nil for a task with no Deploy a live app.
+    def card(task)
+      action = Actions.for_task(task).find_by(kind: DEPLOY)
+      return unless action
+
+      hold = Hold.where(workspace_id: task.workspace_id, task_id: task.id, closed_at: nil, reason: HOLD_REASONS + [ "action_stopped" ])
+        .order(:opened_at, :id).to_a.find { |open| open.action_id == action.id || open.action_id.nil? && open.reason == "snapshot_failed" }
+      { action_id: action.id, workspace_id: task.workspace_id, step: card_step(task, action, hold),
+        helper_step: helper_step(task, action), cause: hold && cause_of(hold),
+        address: action.app_address, shared: shared?(action), pending: pending_change(task, action) }
+    end
+
+    def card_step(task, action, hold)
+      return "failed" if hold
+      return "not_started" if action.state == "contracted" && task.state != "in_review"
+      return (live_app?(action) ? "live" : "removed") if action.state == "done"
+
+      STEPS.fetch(action.state)
+    end
+
+    def helper_step(task, action)
+      request = WORK_KINDS.filter_map { |kind| unfinished(task, kind, action: action).order(:updated_at).last }.max_by(&:updated_at)
+      request&.progress&.last&.fetch("step", nil)
+    end
+
+    # A hosted hold's cause is its item's; a stop's, the hold's detail.
+    def cause_of(hold)
+      return hold.detail if hold.reason == "action_stopped"
+
+      InboxItem.where(hold_id: hold.id).order(:opened_at).last&.facts&.fetch("cause", nil)
+    end
+
+    def shared?(action)
+      receipt = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "action.reported_done").maximum(:seq)
+      return false unless receipt
+
+      last = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "app.share_set").where("seq > ?", receipt)
+        .order(:seq).last
+      last ? last.payload["shared"] == true : false
+    end
+
+    # --- holds --------------------------------------------------------------
+
+    def open_hold(task, reason)
+      Hold.find_by(workspace_id: task.workspace_id, task_id: task.id, reason: reason, closed_at: nil)
+    end
+
+    # Opens a hosted apps hold with its Needs you item, whose facts name the
+    # action and the cause.
+    # A snapshot_failed hold names its action in its facts only: In review
+    # a contract edit may replace the action's definition (Actions.create_for)
+    # before the hold closes.
+    def hold(ctx, task, reason, action, cause:, **as)
+      action_id = action.id unless reason == "snapshot_failed"
+      Holds.open(ctx, task: task, reason: reason, action_id: action_id, facts: { action_id: action.id, cause: cause }, **as)
+    end
+  end
+end

@@ -16,6 +16,10 @@ module Leverage
         end
 
         def refusals(_ctx)
+          # FR-179: Deploy a live app is never unconfirmed; only a receipt
+          # finishes it.
+          return [ state_refusal(@task.state, [ "deploy_action" ]) ].compact if HostedApps.deploy?(@action)
+
           guards = if @hold.nil?
             [ "not_held_action_unconfirmed" ]
           elsif markable?
@@ -25,7 +29,7 @@ module Leverage
           else
             []
           end
-          [ state_refusal(@task.state, guards) ].compact
+          [ state_refusal(@task.state, [ "not_deploy_action", *guards ]) ].compact
         end
 
         def perform(ctx)

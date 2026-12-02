@@ -1,0 +1,12 @@
+<% content_for :title, "Take down #{@app["name"]} · Leverage Admin" %>
+<section class="admin-panel confirmation-panel">
+  <h1>Take down <%= @app["name"] %>?</h1>
+  <p>Taking an app down removes its address, its function, its database and its images. Its name is never given out again. This cannot be undone.</p>
+  <%= form_with url: take_down_admin_app_path(@app["app_id"]), method: :post, class: "confirmation-form" do %>
+    <%= hidden_field_tag :confirmed, "1", id: nil %>
+    <div class="form-actions">
+      <%= link_to "Cancel", admin_app_path(@app["app_id"]), class: "button" %>
+      <button type="submit" class="button-destructive">Take down app</button>
+    </div>
+  <% end %>
+</section>

@@ -1,0 +1,228 @@
+require_relative "test_helper"
+
+# The deploy worker (HA-8, HA-9, HA-11, HA-12, HA-25).
+class DeployerTest < Minitest::Test
+  def setup
+    @w = World.new
+  end
+
+  def test_a_web_app_deploy_runs_every_step_and_returns_a_valid_receipt
+    deploy = @w.deploy!
+    assert_equal "succeeded", deploy["state"]
+    assert_equal "receipt", deploy["step"]
+    receipt = deploy["receipt"]
+    assert Hosting::Receipt.valid?(receipt, @w.public_keys)
+    assert_equal [World::DIGEST, World::ACTION, World::TASK, World::WORKSPACE, "hosting-p256-1"],
+                 receipt.values_at("image_digest", "action_id", "task_id", "workspace_id", "key_id")
+    assert_equal deploy["grant_id"], receipt["grant_id"]
+    assert_equal deploy["app"]["address"], receipt["address"]
+    assert_equal "2026-12-01T10:00:00.000Z", receipt["signed_at"]
+
+    app = deploy["app"]
+    assert_equal ["live", World::DIGEST], [app["state"], app["live_image_digest"]]
+    entry = @w.store.name(app["name"])
+    assert_equal %w[live function 1], entry.values_at("state", "kind", "target")
+
+    kinds = @w.journal.map(&:first)
+    assert_operator kinds.index(:sql), :<, kinds.index(:publish), "the database is made before the function"
+    invokes = @w.journal.select { |entry| entry.first == :invoke }
+    assert_equal [["app-#{app["app_id"]}", "1", 60]] * 2, invokes.map { |i| i[1..] }, "migrate, then the health check"
+  end
+
+  # HA-25: placement, role and no URL or permission, on every publish.
+  def test_the_function_is_placed_in_the_apps_network_with_the_app_role
+    @w.deploy!
+    @w.deploy!(digest: World::OTHER_DIGEST)
+    publishes = @w.journal.select { |entry| entry.first == :publish }.map(&:last)
+    assert_equal 2, publishes.length
+    publishes.each do |config|
+      assert_match(/\Aapp-[a-z2-7]{12}\z/, config[:function_name])
+      assert_equal "arn:aws:iam::123456789012:role/leverage-hosting-app", config[:role]
+      assert_equal({ subnet_ids: %w[subnet-aaaa subnet-bbbb], security_group_ids: ["sg-apps"] }, config[:vpc_config])
+      assert_equal [["arm64"], 512, 60], config.values_at(:architectures, :memory_size, :timeout)
+      assert_equal %i[architectures environment function_name image_uri memory_size role timeout vpc_config], config.keys.sort
+    end
+    assert_equal "123456789012.dkr.ecr.us-east-1.amazonaws.com/apps/#{publishes.first[:function_name].delete_prefix("app-")}@sha256:#{World::DIGEST}",
+                 publishes.first[:image_uri]
+    assert_includes @w.journal, [:reserve_concurrency, publishes.first[:function_name], 2]
+  end
+
+  # ADR 0030 Database: the verifier only, the hardening on every deploy,
+  # and the password kept across deploys.
+  def test_the_database_and_login_are_made_and_hardened_on_every_deploy
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    login = "app_#{app_id}"
+    sql = @w.database.statements
+    create = sql.grep(/\ACREATE ROLE/).sole
+    assert_match(/\ACREATE ROLE #{login} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5 PASSWORD 'SCRAM-SHA-256\$4096:/, create)
+    env = @w.functions.environment("app-#{app_id}")
+    password = URI.parse(env["DATABASE_URL"]).password
+    refute sql.any? { |statement| statement.include?(password) }, "the plain password never reaches the database"
+    url = URI.parse(env["DATABASE_URL"])
+    assert_equal ["postgres", login, "cluster.example.internal", 5432, "/#{login}", "sslmode=require"],
+                 [url.scheme, url.user, url.host, url.port, url.path, url.query]
+    assert_match(/\A[A-Za-z0-9_-]{43}\z/, password)
+    assert_equal %w[8080 8080 /health /events], env.values_at("PORT", "AWS_LWA_PORT", "AWS_LWA_READINESS_CHECK_PATH", "AWS_LWA_PASS_THROUGH_PATH")
+
+    hardening = [
+      "ALTER ROLE #{login} CONNECTION LIMIT 5", "CREATE DATABASE #{login} OWNER #{login}",
+      "REVOKE ALL ON DATABASE #{login} FROM PUBLIC", "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC",
+      "REVOKE CONNECT ON DATABASE template1 FROM PUBLIC", "ALTER ROLE #{login} SET idle_session_timeout = '60s'",
+      "ALTER ROLE #{login} SET statement_timeout = '25s'", "ALTER ROLE #{login} SET temp_file_limit = '256MB'"
+    ]
+    hardening.each { |statement| assert_includes sql, statement }
+
+    @w.database.statements.clear
+    @w.deploy!(digest: World::OTHER_DIGEST)
+    again = @w.database.statements
+    assert again.grep(/\ACREATE (ROLE|DATABASE)/).empty?, "kept across deploys"
+    assert_match(/\AALTER ROLE #{login} WITH LOGIN NOSUPERUSER/, again.grep(/PASSWORD/).sole)
+    (hardening - ["CREATE DATABASE #{login} OWNER #{login}"]).each { |statement| assert_includes again, statement }
+    assert_equal password, URI.parse(@w.functions.environment("app-#{app_id}")["DATABASE_URL"]).password
+  end
+
+  # A side-by-side version, then the route, then the old version before its
+  # image (ADR 0030, Pushing and images).
+  def test_an_update_switches_after_the_health_check_and_cleans_up_in_order
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    @w.journal.clear
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal "succeeded", second["state"]
+    assert_equal "2", @w.store.name(first["app"]["name"])["target"]
+    delete_version = @w.journal.index([:delete_version, "app-#{app_id}", "1"])
+    delete_image = @w.journal.index([:delete_image, app_id, World::DIGEST])
+    assert delete_version && delete_image
+    assert_operator delete_version, :<, delete_image
+    assert_nil @w.registry.image(app_id, World::DIGEST)
+    refute_nil @w.registry.image(app_id, World::OTHER_DIGEST)
+  end
+
+  # HA-11: a failed update leaves the live version, its route and database.
+  def test_a_failed_health_check_keeps_the_live_version
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    @w.functions.handlers["app-#{app_id}"] = lambda do |payload, qualifier, _timeout|
+      status = qualifier == "2" && payload["rawPath"] == "/health" ? 500 : 200
+      JSON.generate({ "statusCode" => status, "body" => "" })
+    end
+    failed = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal "failed", failed["state"]
+    assert_equal({ "code" => "health_check_failed", "message" => "health check failed" }, failed["failure"])
+    assert_nil failed["receipt"]
+    entry = @w.store.name(first["app"]["name"])
+    assert_equal %w[live 1], entry.values_at("state", "target")
+    assert_equal World::DIGEST, @w.store.app(app_id)["live_digest"]
+    refute_nil @w.registry.image(app_id, World::DIGEST)
+    refute @w.database.statements.any? { |statement| statement.start_with?("DROP") }
+    assert_operator @w.time - Time.utc(2026, 12, 1, 10), :>=, 120, "it tried for 120 seconds"
+
+    # Waive of that deploy takes down only its version and image, by the
+    # teardown worker, whose role may delete them.
+    grant_id = failed["grant_id"]
+    remove = lambda do
+      @w.call("POST", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/remove",
+              { "action_id" => World::ACTION, "grant_id" => grant_id })
+    end
+    status, body = remove.call
+    assert_equal [202, "deploy", "running", "live"], [status, body["removal"]["scope"], body["removal"]["state"], body["app"]["state"]]
+    refute @w.journal.include?([:delete_version, "app-#{app_id}", "2"]), "the control API deletes nothing itself"
+    assert_equal 202, remove.call.first
+    assert_equal 1, @w.functions.async.count { |name, payload| name == "leverage-hosting-teardown" && payload["remove_deploy"] }
+    @w.run_teardown_worker
+    status, body = remove.call
+    assert_equal [200, "deploy", "done", "live"], [status, body["removal"]["scope"], body["removal"]["state"], body["app"]["state"]]
+    assert_includes @w.journal, [:delete_version, "app-#{app_id}", "2"]
+    assert_nil @w.registry.image(app_id, World::OTHER_DIGEST)
+    refute_nil @w.registry.image(app_id, World::DIGEST)
+    assert @w.functions.functions["app-#{app_id}"][:versions].key?("1")
+  end
+
+  def test_a_failed_migration_fails_the_deploy
+    _, grant = @w.grant
+    app_id = grant["app"]["app_id"]
+    @w.functions.handlers["app-#{app_id}"] = lambda do |payload, _qualifier, _timeout|
+      raise Fakes::FunctionError, "migration error" if payload == Hosting::AppEvents::MIGRATE
+      JSON.generate({ "statusCode" => 200 })
+    end
+    deploy = run_deploy(grant)
+    assert_equal "migration_failed", deploy["failure"]["code"]
+    assert_equal "reserved", deploy["app"]["state"]
+  end
+
+  def test_a_database_failure_is_reported_as_such
+    _, grant = @w.grant
+    @w.database.fail_on = "CREATE DATABASE"
+    assert_equal "database_failed", run_deploy(grant)["failure"]["code"]
+  end
+
+  # HA-23, HA-24 and a newer grant stop a running deploy at its next step.
+  def test_fences_stop_a_deploy_at_its_next_step
+    [
+      [->(_) { @w.store.set_account_state(World::ACCOUNT, "disabled", 9) }, "account_locked"],
+      [->(_) { @w.store.mark_account(World::ACCOUNT, "tearing_down") }, "account_deleted"],
+      [->(app_id) { @w.store.update_app(app_id, set: { "state" => "removing" }) }, "app_removed"],
+      [->(_) { @w.grant }, "superseded"]
+    ].each do |interrupt, code|
+      @w = World.new
+      _, grant = @w.grant
+      app_id = grant["app"]["app_id"]
+      @w.database.define_singleton_method(:execute) do |sql|
+        interrupt.call(app_id) if sql.start_with?("CREATE ROLE")
+        Fakes::Database.instance_method(:execute).bind_call(self, sql)
+      end
+      deploy = run_deploy(grant)
+      assert_equal ["failed", code], [deploy["state"], deploy["failure"]["code"]], code
+      refute @w.journal.any? { |entry| entry.first == :publish }, "#{code}: no function after the fence"
+      assert_empty @w.signer.signed
+    end
+  end
+
+  def test_a_static_site_unpacks_its_files_and_has_no_function_or_database
+    manifest = { "stack" => "static_site" }
+    _, grant = @w.grant(manifest: manifest)
+    app_id = grant["app"]["app_id"]
+    @w.registry.push(app_id, World::DIGEST, files: { "index.html" => "<h1>hi</h1>", "css/site.css" => "body{}", "../evil" => "x" })
+    deploy = run_deploy(grant, push: false)
+    assert_equal "succeeded", deploy["state"]
+    prefix = "sites/#{app_id}/#{deploy["deploy_id"]}/"
+    assert_equal({ body: "<h1>hi</h1>", content_type: "text/html; charset=utf-8" }, @w.sites.objects[prefix + "index.html"])
+    assert_equal "text/css; charset=utf-8", @w.sites.objects[prefix + "css/site.css"][:content_type]
+    assert_equal 2, @w.sites.objects.length
+    refute @w.journal.any? { |entry| %i[publish sql invoke].include?(entry.first) }
+    assert_equal %w[live static] + [prefix], @w.store.name(grant["app"]["name"]).values_at("state", "kind", "target")
+  end
+
+  # A dot file or folder in the image is never uploaded (HA-13).
+  def test_a_static_site_skips_dot_files_and_folders
+    _, grant = @w.grant(manifest: { "stack" => "static_site" })
+    app_id = grant["app"]["app_id"]
+    @w.registry.push(app_id, World::DIGEST, files: { "index.html" => "x", ".env" => "s", ".git/HEAD" => "r", "a/.DS_Store" => "d" })
+    _, deploy = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+    Hosting::Deployer.new(@w.deps).run(deploy["deploy_id"])
+    assert_equal ["sites/#{app_id}/#{deploy["deploy_id"]}/index.html"], @w.sites.objects.keys
+  end
+
+  def test_a_static_image_without_site_files_is_invalid
+    _, grant = @w.grant(manifest: { "stack" => "static_site" })
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: {})
+    assert_equal "image_invalid", run_deploy(grant, push: false)["failure"]["code"]
+  end
+
+  def test_running_a_finished_deploy_again_changes_nothing
+    deploy = @w.deploy!
+    @w.journal.clear
+    Hosting::Deployer.new(@w.deps).run(deploy["deploy_id"])
+    assert_empty @w.journal
+  end
+
+  private
+
+  def run_deploy(grant, push: true)
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST) if push
+    _, deploy = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+    Hosting::Deployer.new(@w.deps).run(deploy["deploy_id"])
+    @w.call("GET", "/v1/deploys/#{deploy["deploy_id"]}", token: World::TOKEN).last
+  end
+end

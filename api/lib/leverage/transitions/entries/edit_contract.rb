@@ -54,6 +54,8 @@ module Leverage
 
           problem = LinkRules.work_reference_problem(@params["work_reference"])
           raise Invalid, problem if problem
+
+          HostedApps.check_actions!(@params["actions"], imaginarium: @task.imaginarium_entry_id.present?)
         end
 
         def refusals(_ctx) = [ state_refusal(@task.state), *(@tags&.refusals) ].compact
@@ -63,6 +65,8 @@ module Leverage
           PendingTransitions.cancel(ctx, pending, "invalid_state") if pending
           active = @task.state != "backlog"
           answered = answered_holds
+          # FR-173: an edit ends the round, and with it the snapshot asked for.
+          HostedApps.withdraw(ctx, @task) if active
           free_seats(ctx) if active
           written = ContractDiff.write(@task, Array(@params["criteria"]), at: ctx.at)
           actions = Actions.create_for(@task, Array(@params["actions"]))

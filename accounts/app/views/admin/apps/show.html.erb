@@ -1,0 +1,73 @@
+<% content_for :title, "#{@app["name"]} · Leverage Admin" %>
+<% figures = @app["figures"].is_a?(Hash) ? @app["figures"] : {} %>
+<% address = admin_app_address(@app) %>
+<% entry = @app["catalog_entry"] %>
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+  <%= link_to "Apps", admin_apps_path %>
+  <span aria-hidden="true">›</span>
+  <span aria-current="page"><%= @app["name"] %></span>
+</nav>
+
+<div class="profile-heading">
+  <div>
+    <h1><%= @app["name"] %></h1>
+    <div class="profile-identity">
+      <p><%= @app["address"] %></p>
+      <span class="locked-tag"><%= admin_app_sharing(@app) %></span>
+    </div>
+  </div>
+  <div class="account-actions">
+    <% if address %>
+      <%= link_to "Open", address, class: "button", rel: "noopener noreferrer", target: "_blank" %>
+    <% end %>
+    <% if @app["state"] == "live" %>
+      <%= button_to "Make private", make_private_admin_app_path(@app["app_id"]), method: :post, class: "button" %>
+    <% end %>
+    <% unless @app["state"] == "removing" %>
+      <%= link_to "Take down", take_down_admin_app_path(@app["app_id"]), class: "button button-danger" %>
+    <% end %>
+  </div>
+</div>
+
+<div class="profile-grid">
+  <section class="admin-panel" aria-labelledby="app-title">
+    <h2 id="app-title">App</h2>
+    <dl class="tabular">
+      <div><dt>Owner</dt><dd><%= @owner ? link_to(@owner.display_name, admin_user_path(@owner)) : "Unknown account #{@app["account_id"]}" %></dd></div>
+      <div><dt>Imaginarium entry</dt><dd><%= entry.is_a?(Hash) ? "#{entry["id"]}, version #{entry["version"]}" : "None" %></dd></div>
+      <div><dt>State</dt><dd><%= @app["state"] %></dd></div>
+      <div><dt>Shared</dt><dd><%= @app["shared"] ? admin_app_time(@app["shared_at"], "Yes") : "No" %></dd></div>
+      <div><dt>Deployed</dt><dd><%= admin_app_time(@app["deployed_at"], "Not deployed") %></dd></div>
+      <div><dt>Task</dt><dd><%= @app["task_id"] %></dd></div>
+      <div><dt>Workspace</dt><dd><%= @app["workspace_id"] %></dd></div>
+      <div><dt>Stack</dt><dd><%= @app["stack"] %></dd></div>
+      <div><dt>Image digest</dt><dd><%= @app["image_digest"] || "None" %></dd></div>
+      <div><dt>Image size</dt><dd><%= admin_app_bytes(@app["image_size_bytes"]) %></dd></div>
+      <div><dt>Database</dt><dd><%= @app["database_name"] || "None" %></dd></div>
+      <div><dt>Database size</dt><dd><%= admin_app_bytes(@app["database_size_bytes"]) %><%= " (full)" if @app["database_full"] %></dd></div>
+    </dl>
+  </section>
+
+  <aside class="profile-summary">
+    <section class="admin-panel" aria-labelledby="figures-title">
+      <h2 id="figures-title">Visits</h2>
+      <dl class="tabular">
+        <div><dt>Views, 7 days</dt><dd><%= admin_app_count(figures["views_7d"]) %></dd></div>
+        <div><dt>Views, all time</dt><dd><%= admin_app_count(figures["views_all_time"]) %></dd></div>
+        <div><dt>Visitors, 7 days</dt><dd><%= admin_app_count(figures["visitors_7d"]) %></dd></div>
+        <div><dt>Wake-ups, 7 days</dt><dd><%= admin_app_count(figures["wake_ups_7d"]) %></dd></div>
+        <div><dt>Server errors, 7 days</dt><dd><%= admin_app_count(figures["server_errors_7d"]) %></dd></div>
+        <div><dt>Last visit</dt><dd><%= admin_app_time(figures["last_visit_at"]) %></dd></div>
+        <div><dt>As of</dt><dd><%= admin_app_time(figures["as_of"], "Not yet") %></dd></div>
+      </dl>
+    </section>
+    <section class="admin-panel" aria-labelledby="per-day-title">
+      <h2 id="per-day-title">Views per day</h2>
+      <dl class="tabular">
+        <% Array(figures["views_per_day"]).each do |day| %>
+          <div><dt><%= day["date"] %></dt><dd><%= admin_app_count(day["views"]) %></dd></div>
+        <% end %>
+      </dl>
+    </section>
+  </aside>
+</div>

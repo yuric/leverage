@@ -65,7 +65,18 @@ module Leverage
           @task.update!(state: "in_review", holder_seat_id: nil, resume_pending_since: nil,
             work_reference: changed ? @reference : @task.work_reference)
           ctx.emit("task.submitted", task: @task, subject: review, payload: { work_reference_changed: changed })
+          snapshot(ctx, review)
           @result = nil
+        end
+
+        # FR-173: a task with Deploy a live app asks the helper for the work
+        # snapshot, or holds with snapshot_failed when no helper is running.
+        def snapshot(ctx, review)
+          action = HostedApps.open_deploy(@task)
+          return unless action&.state == "contracted"
+
+          review.update!(snapshot_hash: nil, snapshot_path: nil)
+          HostedApps.ask_snapshot(ctx, @task, action)
         end
 
         private

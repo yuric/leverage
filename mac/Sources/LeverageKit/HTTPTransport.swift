@@ -123,7 +123,8 @@ public struct HTTPTransport: Sendable {
         var request = try makeRequest(operation, path: path, query: [], signedIn: signedIn)
         request.setValue(key.value, forHTTPHeaderField: "Idempotency-Key")
         if let body {
-            request.httpBody = try LeverageJSON.encoder().encode(body)
+            // A pre-encoded body goes as its own bytes (FR-178).
+            request.httpBody = try (body as? any PreencodedJSONBody)?.jsonBody ?? LeverageJSON.encoder().encode(body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
 

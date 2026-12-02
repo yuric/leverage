@@ -220,7 +220,7 @@ class ReplayTest < ActiveSupport::TestCase
     projection = -> { project_supported(scenario.workspace_id) }
     holder = -> { projection.call.fetch(:tasks).fetch(task.id).fetch("holder_seat_id") }
 
-    scenario.append("action.approved", task: task, subject: first, payload: { lease_seat_id: builder.id })
+    scenario.append("action.approved", task: task, subject: first, payload: { lease_seat_id: builder.id, image_digest: nil })
     assert_equal builder.id, holder.call
     scenario.append("action.waived", task: task, subject: second, payload: { lease_seat_id: nil })
     assert_equal builder.id, holder.call, "Waive retains the holder when it grants no lease"
@@ -241,8 +241,9 @@ class ReplayTest < ActiveSupport::TestCase
       reason: hold.reason, rule_id: nil, credential_id: nil, lease_seat_id: builder.id, wait_cause: nil
     })
     assert_equal builder.id, holder.call
-    assert_equal({ first.id => { "state" => "approved" }, second.id => { "state" => "waived" },
-      third.id => { "state" => "waived" } }, projection.call.fetch(:actions))
+    none = { "image_digest" => nil, "grant_id" => nil }
+    assert_equal({ first.id => none.merge("state" => "approved"), second.id => none.merge("state" => "waived"),
+      third.id => none.merge("state" => "waived") }, projection.call.fetch(:actions))
   end
 
   test "return for rework grants a fresh lease and advances the round, then reassignment raises the minimum rank" do

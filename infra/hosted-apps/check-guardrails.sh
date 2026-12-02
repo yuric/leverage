@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Read only. Check the apps account's walls: network, security groups, DNS
+# firewall, cluster settings, receipt keys and the app execution role.
+set -euo pipefail
+: "${AWS_PROFILE:?Set the authorized AWS CLI profile}"
+: "${APPS_ACCOUNT_ID:?Set APPS_ACCOUNT_ID to the apps account ID}"
+aws_cmd=(aws --profile "$AWS_PROFILE" --region us-east-1 --output json)
+[[ "$("${aws_cmd[@]}" sts get-caller-identity --query Account --output text)" == "$APPS_ACCOUNT_ID" ]]
+
+# check <label> <jq filter> <json>: print the label, fail unless the filter holds.
+check() {
+  if jq -e "$2" <<<"$3" >/dev/null; then
+    printf 'ok    %s\n' "$1"
+  else
+    printf 'FAIL  %s\n' "$1" >&2
+    jq . <<<"$3" >&2
+    exit 1
+  fi
+}
+stack_output() {
+  "${aws_cmd[@]}" cloudformation describe-stacks --stack-name "$1" \
+    --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue | [0]" --output text
+}
+
+vpc=$(stack_output leverage-hosting-network VpcId)
+apps_group=$(stack_output leverage-hosting-network AppsSecurityGroupId)
+db_group=$(stack_output leverage-hosting-network DbSecurityGroupId)
+rule_group=$(stack_output leverage-hosting-network DnsRuleGroupId)
+
+# Network: no way out of the apps VPC.
+check 'no internet gateway on the apps VPC' 'length == 0' \
+  "$("${aws_cmd[@]}" ec2 describe-internet-gateways --filters "Name=attachment.vpc-id,Values=$vpc" --query InternetGateways)"
+eigw=$("${aws_cmd[@]}" ec2 describe-egress-only-internet-gateways --query EgressOnlyInternetGateways)
+check 'no egress-only internet gateway on the apps VPC' "[.[] | select(any(.Attachments[]?; .VpcId == \"$vpc\"))] | length == 0" "$eigw"
+nat=$("${aws_cmd[@]}" ec2 describe-nat-gateways --query NatGateways)
+check 'no NAT gateway in the apps VPC' "[.[] | select(.VpcId == \"$vpc\" and .State != \"deleted\")] | length == 0" "$nat"
+check 'no VPC endpoint in the apps VPC' 'length == 0' \
+  "$("${aws_cmd[@]}" ec2 describe-vpc-endpoints --filters "Name=vpc-id,Values=$vpc" --query VpcEndpoints)"
+check 'every route in the apps VPC is the local route' \
+  'length > 0 and all(.[]; all(.Routes[]; .GatewayId == "local"))' \
+  "$("${aws_cmd[@]}" ec2 describe-route-tables --filters "Name=vpc-id,Values=$vpc" --query RouteTables)"
+check 'no default VPC in us-east-1' 'length == 0' \
+  "$("${aws_cmd[@]}" ec2 describe-vpcs --filters Name=is-default,Values=true --query Vpcs)"
+
+# Security groups.
+groups=$("${aws_cmd[@]}" ec2 describe-security-groups --group-ids "$apps_group" "$db_group" --query SecurityGroups)
+check 'apps: no ingress, only TCP 5432 out to db' "
+  (.[] | select(.GroupId == \"$apps_group\")) as \$g
+  | (\$g.IpPermissions | length) == 0
+  and (\$g.IpPermissionsEgress | length) == 1
+  and (\$g.IpPermissionsEgress[0] | .IpProtocol == \"tcp\" and .FromPort == 5432 and .ToPort == 5432
+       and (.IpRanges | length) == 0 and (.Ipv6Ranges | length) == 0 and (.PrefixListIds | length) == 0
+       and ([.UserIdGroupPairs[].GroupId] == [\"$db_group\"]))" "$groups"
+check 'db: only TCP 5432 in from apps, out to 127.0.0.1/32 only' "
+  (.[] | select(.GroupId == \"$db_group\")) as \$g
+  | (\$g.IpPermissions | length) == 1
+  and (\$g.IpPermissions[0] | .IpProtocol == \"tcp\" and .FromPort == 5432 and .ToPort == 5432
+       and (.IpRanges | length) == 0 and (.Ipv6Ranges | length) == 0
+       and ([.UserIdGroupPairs[].GroupId] == [\"$apps_group\"]))
+  and (\$g.IpPermissionsEgress | length) == 1
+  and ([\$g.IpPermissionsEgress[0].IpRanges[].CidrIp] == [\"127.0.0.1/32\"])
+  and (\$g.IpPermissionsEgress[0].UserIdGroupPairs | length) == 0" "$groups"
+
+# DNS Firewall.
+check 'DNS firewall rule group associated with the apps VPC' \
+  "[.[] | select(.VpcId == \"$vpc\" and .FirewallRuleGroupId == \"$rule_group\" and .Status == \"COMPLETE\")] | length == 1" \
+  "$("${aws_cmd[@]}" route53resolver list-firewall-rule-group-associations --vpc-id "$vpc" --query FirewallRuleGroupAssociations)"
+check 'DNS firewall fails closed' '.FirewallFailOpen == "DISABLED"' \
+  "$("${aws_cmd[@]}" route53resolver get-firewall-config --resource-id "$vpc" --query FirewallConfig)"
+check 'DNS firewall: one ALLOW, then BLOCK of every other name last' \
+  'length == 2 and (sort_by(.Priority) | .[0].Action == "ALLOW" and .[1].Action == "BLOCK")' \
+  "$("${aws_cmd[@]}" route53resolver list-firewall-rules --firewall-rule-group-id "$rule_group" --query FirewallRules)"
+
+# The cluster.
+cluster=$("${aws_cmd[@]}" rds describe-db-clusters --db-cluster-identifier leverage-hosting-apps --query 'DBClusters[0]')
+check 'cluster: 0 to 4 ACU, pauses after 300 s' \
+  '.ServerlessV2ScalingConfiguration | .MinCapacity == 0 and .MaxCapacity == 4 and .SecondsUntilAutoPause == 300' "$cluster"
+check 'cluster: Data API on, no IAM roles, encrypted, protected' \
+  '.HttpEndpointEnabled == true and ((.AssociatedRoles // []) | length) == 0 and .StorageEncrypted and .DeletionProtection and .BackupRetentionPeriod >= 7' \
+  "$cluster"
+check 'cluster: only plpgsql, pgcrypto, citext and uuid-ossp allowed' \
+  '[.[] | select(.ParameterName == "rds.allowed_extensions") | .ParameterValue] == ["plpgsql,pgcrypto,citext,uuid-ossp"]' \
+  "$("${aws_cmd[@]}" rds describe-db-cluster-parameters --db-cluster-parameter-group-name leverage-hosting-apps --source user --query Parameters)"
+
+# Receipt keys: every receipt key stack exports LeverageHostingReceiptKeyNArn.
+receipt_keys=$("${aws_cmd[@]}" cloudformation list-exports --query Exports |
+  jq -c '[.[] | select(.Name | test("^LeverageHostingReceiptKey[0-9]+Arn$"))
+          | {number: (.Name | capture("(?<n>[0-9]+)").n), arn: .Value}]')
+check 'at least one receipt key export' 'length >= 1' "$receipt_keys"
+aliases=$("${aws_cmd[@]}" kms list-aliases --query "Aliases[?starts_with(AliasName, 'alias/leverage-hosting-receipt-')]")
+while read -r number key_arn; do
+  check "receipt key $number: P-256, sign and verify, enabled" \
+    '.KeySpec == "ECC_NIST_P256" and .KeyUsage == "SIGN_VERIFY" and .KeyState == "Enabled"' \
+    "$("${aws_cmd[@]}" kms describe-key --key-id "$key_arn" --query KeyMetadata)"
+  check "receipt key $number: kms:Sign denied to all but the deploy role" \
+    'any(.Statement[]; .Effect == "Deny" and .Action == "kms:Sign"
+         and (.Condition.ArnNotEquals["aws:PrincipalArn"] | tostring | endswith(":role/leverage-hosting-deploy")))' \
+    "$("${aws_cmd[@]}" kms get-key-policy --key-id "$key_arn" --policy-name default --query Policy --output text)"
+  # The permission guard keeps a receipt key by this tag.
+  check "receipt key $number: tagged leverage:key-id hosting-p256-$number" \
+    "any(.[]; .TagKey == \"leverage:key-id\" and .TagValue == \"hosting-p256-$number\")" \
+    "$("${aws_cmd[@]}" kms list-resource-tags --key-id "$key_arn" --query Tags)"
+  check "receipt key $number: alias/leverage-hosting-receipt-$number names it" \
+    "any(.[]; .AliasName == \"alias/leverage-hosting-receipt-$number\" and .TargetKeyId as \$t | \"$key_arn\" | endswith(\"/\" + \$t))" \
+    "$aliases"
+done < <(jq -r '.[] | "\(.number) \(.arn)"' <<<"$receipt_keys")
+
+# The app execution role.
+check 'app role: no managed policies' 'length == 0' \
+  "$("${aws_cmd[@]}" iam list-attached-role-policies --role-name leverage-hosting-app --query AttachedPolicies)"
+documents='[]'
+while read -r name; do
+  document=$("${aws_cmd[@]}" iam get-role-policy --role-name leverage-hosting-app --policy-name "$name" --query PolicyDocument)
+  documents=$(jq -c --argjson d "$document" '. + [$d]' <<<"$documents")
+done < <("${aws_cmd[@]}" iam list-role-policies --role-name leverage-hosting-app --query 'PolicyNames[]' --output text | tr '\t' '\n')
+check 'app role: no logs permission' \
+  '[.[].Statement[] | select(.Effect == "Allow") | .Action | if type == "array" then .[] else . end
+    | select(startswith("logs:") or . == "*" or startswith("*"))] | length == 0' "$documents"
+check 'app role: everything denied when lambda:SourceFunctionArn is present' \
+  'any(.[].Statement[]; .Effect == "Deny" and .Action == "*" and .Resource == "*"
+       and .Condition.Null["lambda:SourceFunctionArn"] == "false")' "$documents"
+echo 'Every guardrail holds.'

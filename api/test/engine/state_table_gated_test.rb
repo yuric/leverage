@@ -50,6 +50,10 @@ class StateTableGatedTest < ActiveSupport::TestCase
 
   private
 
+  # The conditional events the scenario's tasks fire: the passing review of
+  # a task whose action is not Deploy a live app requests it (FR-174).
+  def fired(kase) = kase.command == "pass_review" && kase.to == "finishing" ? %w[action.requested] : []
+
   def assert_gated(kase, kind)
     rule = rule_for(kase.hook, kind)
     with_jobs do
@@ -62,7 +66,7 @@ class StateTableGatedTest < ActiveSupport::TestCase
 
   def assert_app_passes(kase, outcome, task, check)
     assert outcome.completed?, outcome.refusal&.code
-    assert_equal [ "check.finished" ] + kase.events + SIDE_EVENTS.fetch(kase.command, []), types
+    assert_equal [ "check.finished" ] + kase.events + fired(kase) + SIDE_EVENTS.fetch(kase.command, []), types
     assert_equal [ "passed", nil ], [ check.result, check.pending_transition_id ]
     assert_equal kase.to, task.state
   end
@@ -103,7 +107,7 @@ class StateTableGatedTest < ActiveSupport::TestCase
 
   def assert_model_warns(kase, outcome, task, check)
     assert outcome.completed?, outcome.refusal&.code
-    assert_equal %w[check.queued job.queued] + kase.events + SIDE_EVENTS.fetch(kase.command, []), types
+    assert_equal %w[check.queued job.queued] + kase.events + fired(kase) + SIDE_EVENTS.fetch(kase.command, []), types
     assert_nil check.pending_transition_id
     assert_nil PendingTransition.find_by(task_id: task.id)
     assert_equal kase.to, task.state
