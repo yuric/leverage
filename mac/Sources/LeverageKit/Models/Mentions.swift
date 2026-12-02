@@ -180,18 +180,20 @@ public struct MentionMaterial: Codable, Equatable, Sendable {
     public let aliases: [MentionAlias]
     public let enabledSeats: [NamedSeat]
     public let taskRequest: NewTaskRequest?
+    public let requestedTaskID: UUID?
     public let openingMessage: MentionOpening
     public let previous: [ChatMessage]?
     public let material: MentionTaskContent?
 
     public init(kind: Kind, attemptID: UUID, aliases: [MentionAlias], enabledSeats: [NamedSeat] = [],
                 taskRequest: NewTaskRequest? = nil, openingMessage: MentionOpening,
-                previous: [ChatMessage]? = nil, material: MentionTaskContent? = nil) {
+                previous: [ChatMessage]? = nil, material: MentionTaskContent? = nil, requestedTaskID: UUID? = nil) {
         self.kind = kind
         self.attemptID = attemptID
         self.aliases = aliases
         self.enabledSeats = enabledSeats
         self.taskRequest = taskRequest
+        self.requestedTaskID = requestedTaskID
         self.openingMessage = openingMessage
         self.previous = previous
         self.material = material
@@ -202,6 +204,7 @@ public struct MentionMaterial: Codable, Equatable, Sendable {
         case attemptID = "attempt_id"
         case enabledSeats = "enabled_seats"
         case taskRequest = "task_request"
+        case requestedTaskID = "requested_task_id"
         case openingMessage = "opening_message"
     }
 }

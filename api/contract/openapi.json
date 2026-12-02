@@ -11644,6 +11644,10 @@
               },
               "enabled_seats": {"type": "array", "items": {"$ref": "#/components/schemas/NamedSeat"}},
               "task_request": {"anyOf": [{"$ref": "#/components/schemas/NewTaskRequest"}, {"type": "null"}]},
+              "requested_task_id": {
+                "description": "The task already created under this message's request, including a task whose contract is pending. Visible only to the recipient of this owner chat mention.",
+                "anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]
+              },
               "opening_message": {"$ref": "#/components/schemas/MentionOpening"},
               "previous": {
                 "type": "array",
@@ -11657,6 +11661,7 @@
               "aliases",
               "enabled_seats",
               "task_request",
+              "requested_task_id",
               "opening_message",
               "previous"
             ]
@@ -11721,6 +11726,7 @@
             "aliases": [],
             "enabled_seats": [],
             "task_request": null,
+            "requested_task_id": null,
             "opening_message": {
               "id": "00000000-0000-4000-8000-000000000001",
               "author_kind": "owner",

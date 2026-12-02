@@ -8,12 +8,18 @@ enum MentionPrompt {
     static func render(_ material: MentionMaterial, wantsTask: Bool, nonce: String) throws -> String {
         let data = try LeverageJSON.encoder().encode(material)
         let quote = JobPrompts.block("mention_material", String(decoding: data, as: UTF8.self), nonce: nonce)
-        let proposal = wantsTask
-            ? """
-              Include proposal with exactly title, details and criteria. Criteria are objects with text and kind.
-              Supply one to fifty criteria, with kind build before the final, sole review criterion.
-              """
-            : "Return no proposal."
+        let proposal: String
+        if wantsTask {
+            proposal = """
+                Include proposal with exactly title, details and criteria. Criteria are objects with text and kind.
+                Supply one to fifty criteria, with kind build before the final, sole review criterion.
+                Describe the proposed work. The task goes through contract checks after it is submitted.
+                """
+        } else if material.requestedTaskID != nil {
+            proposal = "The earlier request created a task whose contract status is unknown. Return no proposal."
+        } else {
+            proposal = "Return no proposal."
+        }
         return """
             LEVERAGE MENTION
             Answer the opening message from the quoted material. Provide text only. Use no tool and carry out no action.

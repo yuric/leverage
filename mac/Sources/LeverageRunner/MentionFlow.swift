@@ -62,9 +62,7 @@ struct MentionFlow: Sendable {
         let request: ToolRunRequest
         let material: MentionMaterial
         let nonce: String
-        let createKey: IdempotencyKey
-        let priorTaskID: UUID?
-        var wantsTask: Bool { material.taskRequest != nil && priorTaskID == nil }
+        var wantsTask: Bool { material.taskRequest != nil }
     }
 
     private func prepare(mentionID: UUID, attempt: MentionStartResult) async throws -> Prepared? {
@@ -77,30 +75,24 @@ struct MentionFlow: Sendable {
         // Refuse a response containing fields reserved for a broader kind of material.
         switch material.kind {
         case .chat:
-            guard material.previous != nil, material.material == nil else { return nil }
+            guard material.previous != nil, material.material == nil,
+                  material.taskRequest == nil || material.requestedTaskID == nil else { return nil }
         case .task:
-            guard material.previous == nil, material.material != nil, material.taskRequest == nil else { return nil }
+            guard material.previous == nil, material.material != nil, material.taskRequest == nil,
+                  material.requestedTaskID == nil else { return nil }
         case .agent:
-            guard material.previous == nil, material.material == nil, material.taskRequest == nil else { return nil }
+            guard material.previous == nil, material.material == nil, material.taskRequest == nil,
+                  material.requestedTaskID == nil else { return nil }
         }
 
-        let createKey = key("task", id: mentionID)
-        var priorTaskID: UUID?
-        if material.kind == .chat {
-            guard case .value(let previous) = try await recoverTask(key: createKey, endsAt: attempt.endsAt) else {
-                return nil
-            }
-            priorTaskID = previous
-        }
         let nonce = JobPrompts.makeNonce()
-        let prompt = try MentionPrompt.render(material, wantsTask: material.taskRequest != nil && priorTaskID == nil,
-                                              nonce: nonce)
+        let prompt = try MentionPrompt.render(material, wantsTask: material.taskRequest != nil, nonce: nonce)
         guard ProcessToolDriver.tooLong(prompt) == nil,
               let seconds = CheckJob.timeLimit(runDueAt: attempt.endsAt, now: context.timing.now()),
               let folder = try? Self.makeFolder() else { return nil }
         let request = ToolRunRequest(prompt: prompt, folder: folder, purpose: .check,
                                      timeLimitSeconds: seconds, seatModel: true)
-        return Prepared(request: request, material: material, nonce: nonce, createKey: createKey, priorTaskID: priorTaskID)
+        return Prepared(request: request, material: material, nonce: nonce)
     }
 
     private static func makeFolder() throws -> URL {
@@ -111,42 +103,25 @@ struct MentionFlow: Sendable {
         return folder
     }
 
-    /// The create receipt survives the attempt. A rearmed reply links it even if Create tasks changed since.
-    private func recoverTask(key: IdempotencyKey, endsAt: Date) async throws -> Read<UUID?> {
-        let api = context.api
-        while context.timing.now() < endsAt {
-            switch try await context.read("get_command", { try await api.command(key: key) }) {
-            case .gone: return .value(nil)
-            case .value(let outcome) where outcome.command == .addTask && outcome.outcome == .completed:
-                guard let task = outcome.result?["task_id"]?.stringValue.flatMap(UUID.init(uuidString:)) else {
-                    return .failed
-                }
-                return .value(task)
-            case .value(let outcome) where outcome.command == .addTask && outcome.outcome == .pending:
-                try await Task.sleep(for: context.timing.errorPause)
-            default: return .failed
-            }
-        }
-        return .failed
-    }
-
     private func deliver(_ text: String, for mentionID: UUID, prepared: Prepared) async throws {
         guard let output = MentionPrompt.parse(text, nonce: prepared.nonce, material: prepared.material,
                                                wantsTask: prepared.wantsTask) else { return }
         let api = context.api
+        let attemptID = prepared.material.attemptID
         let taskID: UUID?
         if let proposal = output.proposal {
             let request = CreateTaskRequest(title: proposal.title, details: proposal.details, criteria: proposal.criteria,
                                             mentionID: mentionID)
-            // The server applies the project the owner selected, including no project.
-            guard case .completed(let created?) = try await context.command("create_task", key: prepared.createKey, {
+            // The server applies the requested project and consumes the request once.
+            // Transport retries keep this attempt's key. Ask again starts a fresh attempt.
+            guard case .completed(let created?) = try await context.command("create_task", key: key("task", id: attemptID), {
                 try await api.createTask(request, key: $0)
             }) else { return }
             taskID = created.taskID
         } else {
-            taskID = prepared.priorTaskID
+            // The server's receipt identifies a created task even while its contract is checked.
+            taskID = prepared.material.requestedTaskID
         }
-        let attemptID = prepared.material.attemptID
         let reply = MentionReplyRequest(attemptID: attemptID, text: output.text, mentions: output.mentions ?? [],
                                         newTaskID: taskID)
         _ = try await context.command("reply_to_mention", key: key("reply", id: attemptID)) {

@@ -48,9 +48,10 @@ module Leverage
 
         messages = Chat.recent(ChatMessage.where(workspace_id: mention.workspace_id), before: source, limit: 20)
         reader = Chat.new(mention.workspace_id, messages)
-        request = TaskRequests.source(mention) if Permissions.creates?(seat)
+        request = TaskRequests.source(mention)
+        task_request = { project_id: request.requested_project_id } if Permissions.creates?(seat) && TaskRequests.available?(request)
         base.merge(kind: "chat", previous: messages.map { |row| reader.message(row) },
-          task_request: ({ project_id: request.requested_project_id } if TaskRequests.available?(request)))
+          task_request: task_request, requested_task_id: request&.requested_task_id)
       end
 
       def source_of(mention)
