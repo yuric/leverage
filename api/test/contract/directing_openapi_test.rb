@@ -8,6 +8,19 @@ class DirectingOpenapiTest < Minitest::Test
   def validator(name) = JSONSchemer.openapi(Leverage::Contract.openapi).ref("#/components/schemas/#{name}")
   def id(number) = format("00000000-0000-4000-8000-%012d", number)
 
+  def test_owner_status_distinguishes_an_ended_attempt_from_the_same_mention_after_ask_again
+    shape = validator("OwnerMentionStatus")
+    example = schemas.fetch("OwnerMentionStatus").fetch("examples").first
+    %w[interrupted timed_out].each do |ending|
+      waiting = example.merge("state" => "waiting", "ending" => ending)
+      assert shape.valid?(waiting.merge("can_ask_again" => true))
+      assert shape.valid?(waiting.merge("can_ask_again" => false))
+      refute shape.valid?(waiting.except("can_ask_again"))
+      refute shape.valid?(waiting.merge("state" => "withdrawn", "can_ask_again" => true))
+    end
+    refute shape.valid?(example.merge("ending" => nil, "can_ask_again" => true))
+  end
+
   def test_blocking_questions_and_access_accept_legacy_requests_and_two_or_three_solutions
     { "AskQuestionRequest" => { "text" => "Which?", "assumption" => "First", "blocking" => true },
       "RequestAccessRequest" => { "description" => "Open fixture" } }.each do |name, legacy|

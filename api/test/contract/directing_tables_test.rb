@@ -183,12 +183,11 @@ class DirectingTablesTest < Minitest::Test
     end
     assert_equal [ [ nil, nil, "waiting", false ] ], moves.call("mention.created")
     assert_equal [ [ "waiting", false, "started", false ] ], moves.call("mention.started")
-    assert_equal [ [ "started", false, "waiting", true ], [ "withdrawn", false, "withdrawn", false ] ],
+    assert_equal [ [ "started", false, "waiting", true ] ],
       moves.call("mention.attempt_ended")
     assert_equal [ [ "waiting", true, "waiting", false ] ], moves.call("mention.rearmed")
     assert_equal [ [ "started", false, "replied", false ], [ "waiting", false, "replied", false ] ], moves.call("mention.replied")
-    assert_equal [ [ "waiting", false, "withdrawn", false ], [ "waiting", true, "withdrawn", false ],
-      [ "started", false, "withdrawn", false ] ], moves.call("mention.withdrawn")
+    assert_equal [ [ "waiting", false, "withdrawn", false ], [ "waiting", true, "withdrawn", false ] ], moves.call("mention.withdrawn")
   end
 
   def test_ended_attempts_wait_for_rearming_and_each_rearm_follows_the_latest_attempt

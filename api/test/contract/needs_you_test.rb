@@ -96,6 +96,20 @@ class NeedsYouTest < Minitest::Test
     refute_includes offered("stopped_action", %w[stopped_by_check]), "return_for_rework"
   end
 
+  def test_question_access_and_owner_mention_facts_store_only_references
+    ids = {
+      "question_passed_on" => %w[question_id],
+      "access_request" => %w[access_request_id asking_seat_id],
+      "agent_mentioned_you" => %w[seat_id mention_ids]
+    }
+    ids.each do |kind, keys|
+      facts = items.find { |item| item.fetch("item") == kind }.fetch("facts")
+      assert_equal keys.sort, facts.fetch("properties").keys.sort
+      assert_equal false, facts.fetch("additionalProperties")
+      facts.fetch("properties").each_value { |property| assert_equal "uuid", property.fetch("items", property).fetch("format") }
+    end
+  end
+
   def test_facts_are_closed_object_schemas
     items.each do |entry|
       facts = entry["facts"]

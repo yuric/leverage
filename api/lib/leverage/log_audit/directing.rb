@@ -78,7 +78,7 @@ module Leverage
         when "mention.attempt_ended" then end_attempt(event, siblings)
         when "mention.rearmed" then rearm(event)
         when "mention.replied" then reply(event, siblings)
-        when "mention.withdrawn" then withdraw(event, siblings)
+        when "mention.withdrawn" then withdraw(event)
         when "cost.reported"
           event.subject_kind == "mention_attempt" ? cost(event) : []
         when *CREDENTIAL_REPORTS
@@ -201,7 +201,7 @@ module Leverage
 
       def end_attempt(event, siblings)
         mention, attempt = current_attempt(event)
-        return [ "mention attempt ending does not name its current open attempt" ] unless mention && attempt && !attempt[:ending]
+        return [ "mention attempt ending does not name its current open attempt" ] unless mention && mention[:state] == "started" && attempt && !attempt[:ending]
 
         ending = event.payload["ending"]
         problems = if ending == "timed_out"
@@ -217,7 +217,7 @@ module Leverage
           [ "mention attempt interruption has no paired withdrawal or helper report" ]
         end
         attempt[:ending] = ending
-        mention.merge!(state: "waiting", rearm_required: true) if mention[:state] == "started"
+        mention.merge!(state: "waiting", rearm_required: true)
         problems
       end
 
@@ -225,7 +225,7 @@ module Leverage
         siblings.any? do |event|
           next false unless event.actor_kind == ended.actor_kind && event.actor_id == ended.actor_id && event.command_id == ended.command_id
 
-          (event.type == "mention.withdrawn" && event.subject_id == ended.subject_id) ||
+          (event.type == "mention.withdrawn" && event.subject_id == ended.subject_id && event.seq > ended.seq) ||
             (CREDENTIAL_REPORTS.include?(event.type) && event.payload["mention_attempt_id"] == ended.payload["attempt_id"])
         end
       end
@@ -240,17 +240,16 @@ module Leverage
         end
       end
 
-      def withdraw(event, siblings)
+      def withdraw(event)
         mention = @mentions[event.subject_id]
         return [ "mention withdrawal does not name a waiting or started mention" ] unless mention && %w[waiting started].include?(mention[:state])
 
         attempt = @attempts[mention[:attempt]]
-        needs_end = attempt && attempt[:ending].nil?
-        paired = !needs_end || siblings.any? { |other| ends_same_attempt?(other, event.subject_id, mention[:attempt]) }
-        mention.merge!(state: "withdrawn", rearm_required: false)
-        return [] if paired && (owner_actor?(event) || event.actor_kind == "app")
+        return [ "mention withdrawal must end its live attempt first" ] if attempt && !attempt[:ending]
+        return [ "mention withdrawal must be by the owner or app" ] unless owner_actor?(event) || event.actor_kind == "app"
 
-        [ "mention withdrawal must end its live attempt and be by the owner or app" ]
+        mention.merge!(state: "withdrawn", rearm_required: false)
+        []
       end
 
       def reply(event, siblings)

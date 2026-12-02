@@ -287,7 +287,7 @@ module Leverage
       when "mention.attempt_ended"
         projection[:mention_attempts].fetch(payload.fetch("attempt_id"))["ending"] = payload.fetch("ending")
         mention = projection[:mentions].fetch(id)
-        mention.merge!("state" => "waiting", "rearm_required" => true) if mention["state"] == "started"
+        mention.merge!("state" => "waiting", "rearm_required" => true)
       when "mention.replied"
         projection[:mentions][id] = { "state" => "replied", "rearm_required" => false }
         projection[:mention_attempts].fetch(payload["attempt_id"])["ending"] = "replied" if payload["attempt_id"]

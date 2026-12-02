@@ -115,6 +115,24 @@ class DirectingLogAuditTest < ActiveSupport::TestCase
     assert finding?(findings, "mention rearm", "latest ended attempt")
   end
 
+  test "withdrawing a started mention only accepts ending before withdrawal in the same owner command" do
+    opened = open_mention
+    args = { subject: [ "mention", opened[:mention] ], actor: [ "owner", user ],
+      project_id: opened[:project], key: SecureRandom.uuid }
+    write("chat.message_deleted", 20, **args.merge(subject: [ "chat_message", opened[:message] ]), payload: {})
+    write("mention.withdrawn", 20, **args, payload: {})
+    write("mention.attempt_ended", 20, **args, payload: { attempt_id: opened[:attempt], ending: "interrupted" })
+    assert finding?(audit, "mention withdrawal", "end its live attempt")
+
+    another = open_mention
+    args = { subject: [ "mention", another[:mention] ], actor: [ "owner", user ],
+      project_id: another[:project], key: SecureRandom.uuid }
+    deleted = write("chat.message_deleted", 30, **args.merge(subject: [ "chat_message", another[:message] ]), payload: {})
+    write("mention.attempt_ended", 30, **args, cause_id: deleted, payload: { attempt_id: another[:attempt], ending: "interrupted" })
+    write("mention.withdrawn", 30, **args, cause_id: deleted, payload: {})
+    assert_empty audit(after_seq: find(deleted).seq - 1)
+  end
+
   test "posting an agent's chat reply also closes that attempt in the same command" do
     opened = open_mention
     write("chat.message_posted", 20, subject: [ "chat_message", SecureRandom.uuid ], actor: [ "seat", opened[:seat] ],
@@ -224,7 +242,7 @@ class DirectingLogAuditTest < ActiveSupport::TestCase
                                      routed_as_orchestrator: false })
     write("mention.started", 10, subject: [ "mention", mention ], actor: [ "seat", target ], project_id: project,
       payload: { attempt_id: attempt })
-    { mention: mention, attempt: attempt, seat: target, project: project, task: task_id }
+    { message: source, mention: mention, attempt: attempt, seat: target, project: project, task: task_id }
   end
 
   def expire(opened)

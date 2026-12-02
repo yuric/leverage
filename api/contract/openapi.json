@@ -11669,7 +11669,8 @@
               {"type": "null"}
             ]
           },
-          "can_reply": {"type": "boolean"}
+          "can_reply": {"type": "boolean"},
+          "can_ask_again": {"type": "boolean", "description": "The mention’s current rearm_required value. Ask again clears it even while ending still describes the latest attempt."}
         },
         "required": [
           "id",
@@ -11679,8 +11680,13 @@
           "closed_at",
           "ending",
           "agent_state",
-          "can_reply"
+          "can_reply",
+          "can_ask_again"
         ],
+        "allOf": [{
+          "if": {"properties": {"can_ask_again": {"const": true}}},
+          "then": {"properties": {"state": {"const": "waiting"}, "ending": {"enum": ["interrupted", "timed_out"]}}}
+        }],
         "examples": [
           {
             "id": "00000000-0000-4000-8000-000000000001",
@@ -11690,7 +11696,8 @@
             "closed_at": null,
             "ending": null,
             "agent_state": null,
-            "can_reply": false
+            "can_reply": false,
+            "can_ask_again": false
           }
         ]
       },

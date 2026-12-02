@@ -1057,7 +1057,12 @@ and remove content from the data tables.
 mentions on the message, and lapses its unused task request. Its retained
 row still identifies any mention source or reply. `delete_content`
 records `content_deleted_at` on the task's comments and tags and on the
-affected Needs you items. Comment and reply IDs survive for the foreign
+affected Needs you items. The question, access request and owner mention
+items keep only IDs in `inbox_items.facts`. The question is stored in
+`questions.text`, the access description in `holds.detail`, and a task
+reply in `comments.text`. Deletion clears those columns and preserves
+the references in facts and the choice ID in `recommended_choice`.
+Comment and reply IDs survive for the foreign
 keys on `mentions`. Task comment reads, claims, exports and the replay of
 retained comments use rows with text. Access responses keep their IDs and
 read times. Tag references keep the named task ID, and a chat attachment
