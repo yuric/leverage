@@ -239,9 +239,6 @@ private struct AgentFloorCardView: View {
                         .accessibilityLabel(view.actionLabel(.openTask))
                 }
                 options
-                if let failure = needsYou.failure(for: item.id) {
-                    Text(verbatim: failure).foregroundStyle(Tokens.Tone.stop.foreground)
-                }
             } else if let detail = item.detail, !detail.isEmpty {
                 Text(verbatim: detail)
             }

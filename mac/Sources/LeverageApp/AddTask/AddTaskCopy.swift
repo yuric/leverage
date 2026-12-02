@@ -20,6 +20,7 @@ enum AddTaskCopy: OwnerFacingCopy {
     case savedNotSent
 
     /// The last criterion of every task: the independent review (PRD Terms).
+    case addCriterion, removeCriterion
     case reviewCriterion
 
     static func actionKind(_ kind: ActionKind) -> Self {
@@ -83,6 +84,8 @@ enum AddTaskCopy: OwnerFacingCopy {
             "The task goes back to Backlog. What has passed stays passed if you leave it as it is."
         case .savedNotSent:
             "The task is saved in Backlog but was not sent to agents yet. Press Save task to send it again."
+        case .addCriterion: "Add criterion"
+        case .removeCriterion: "Remove criterion"
         case .reviewCriterion: "An independent reviewer agrees."
         }
     }

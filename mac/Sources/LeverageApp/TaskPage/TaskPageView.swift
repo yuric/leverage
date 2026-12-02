@@ -284,9 +284,7 @@ struct TaskPageBody: View {
                 TextField(AddTaskCopy.titlePlaceholder.text, text: $model.draft.title)
                     .textFieldStyle(.roundedBorder)
             }
-            FormField(label: AddTaskCopy.criteriaLabel.text, hint: AddTaskCopy.criteriaHint.text) {
-                PlaceholderEditor(text: $model.draft.criteriaText, placeholder: AddTaskCopy.criteriaPlaceholder.text)
-            }
+            ExistingContractCriteria(draft: $model.draft)
             FormField(label: AddTaskCopy.detailsLabel.text) {
                 PlaceholderEditor(
                     text: $model.draft.details, placeholder: AddTaskCopy.detailsPlaceholder.text, minHeight: 48)

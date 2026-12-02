@@ -281,3 +281,59 @@ struct EditContractModelTests {
         }
     }
 }
+
+extension EditContractModelTests {
+    @Test("Saving another field preserves each multiline build and review criterion", arguments: [false, true])
+    func savesMultilineCriteriaIntact(suggested: Bool) async throws {
+        let original = [
+            CriterionInput(text: "  Inspect totals\n  and the tax breakdown."),
+            CriterionInput(text: "Export records.\nKeep their order.\n"),
+            CriterionInput(text: "A reviewer reads the report\nand checks both totals.", kind: .review)
+        ]
+        let saved = original.enumerated().map { index, entry in
+            Fixtures.criterion(entry.text, taskID: taskID, position: index + 1, kind: entry.kind)
+        }
+        let suggestion = CompleteContractRequest(title: "Suggested report", details: nil, criteria: original, workReference: nil)
+        let fields = try #require(FakeCall.json(suggestion))
+        let binding = SolutionBinding(itemID: UUID(), revision: 7, choice: .editContract,
+                                      shownValues: suggested ? ["contract": fields] : [:])
+        let read = Fixtures.page(Fixtures.summary(.working, id: taskID), criteria: suggested ? [] : saved)
+        let owner = owner()
+        let editor = EditContractModel(page: read, api: owner, binding: binding, onSaved: {})
+        editor.draft.title = "Updated report"
+        await editor.save()
+        let call = try #require(owner.calls.first { $0.operation == .editContract })
+        #expect(call.body?["criteria"] == fields["criteria"])
+    }
+}
+
+extension EditContractModelTests {
+    @Test("The native contract editor changes one multiline criterion without splitting its neighbor")
+    func typesIntoOneMultilineCriterion() async throws {
+        let first = Fixtures.criterion("Keep the report\nand its sample file.", taskID: taskID, position: 1)
+        let second = Fixtures.criterion("Read the sample.", taskID: taskID, position: 2)
+        let read = Fixtures.page(Fixtures.summary(.working, id: taskID), criteria: [first, second])
+        let owner = owner()
+        let editor = EditContractModel(page: read, api: owner, onSaved: {})
+        let host = NSHostingView(rootView: EditContractFields(model: editor))
+        let window = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 480, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        func textEditor(in view: NSView) -> NSTextView? {
+            if let text = view as? NSTextView, text.string == second.text { return text }
+            return view.subviews.lazy.compactMap { textEditor(in: $0) }.first
+        }
+        let field = try #require(textEditor(in: host))
+        try #require(window.makeFirstResponder(field))
+        let typed = "Read the sample.\nCheck each total."
+        field.insertText(typed, replacementRange: NSRange(location: 0, length: (second.text as NSString).length))
+        try #require(await ShellFixtures.eventually { editor.draft.individualCriteria?.last?.text == typed })
+        await editor.save()
+        let sent = try #require(owner.calls.first { $0.operation == .editContract }?.body?["criteria"]?.arrayValue)
+        #expect(sent.compactMap { $0["text"]?.stringValue } == [first.text, typed, AddTaskCopy.reviewCriterion.text])
+    }
+}

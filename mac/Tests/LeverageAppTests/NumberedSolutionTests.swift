@@ -48,13 +48,14 @@ struct NumberedSolutionTests {
         let open = Locked([first, second])
         let model = NeedsYouModel(api: NeedsYouFixtures.owner(open: open), noteRead: { _ in }, openTask: { _, _ in })
         await model.load()
-        #expect(model.numberedRow(focused: second.id, number: 1)?.id == second.id)
+        let displayed = model.row(for: second)
+        #expect(model.numberedRow(displayed: displayed, focused: second.id, number: 1)?.id == second.id)
         open.value = [second, first]
         await model.load()
-        let atKeyDown = model.numberedRow(focused: second.id, number: 1)
+        let atKeyDown = model.numberedRow(displayed: displayed, focused: second.id, number: 1)
         open.value = [first]
         await model.load()
-        #expect(model.numberedRow(focused: second.id, number: 1) == nil)
+        #expect(model.numberedRow(displayed: displayed, focused: second.id, number: 1) == nil)
         if let atKeyDown { await model.pick(number: 1, on: atKeyDown) }
         #expect(model.solutionEditor?.row.id == second.id)
     }
@@ -222,7 +223,7 @@ extension NumberedSolutionTests {
         }
     }
 
-    @Test func aNumberKeyKeepsTheOriginalItemThroughCancelConfirmation() async throws {
+    @Test func aNumberKeyUsesTheDisplayedRevisionBeforeRedrawAndThroughConfirmation() async throws {
         let assigned = item(.accessRequest, choices: [.init(choice: .cancel, text: "Cancel the task.")], revision: 8)
         let rig = ShellRig()
         let open = Locked([assigned])
@@ -237,7 +238,12 @@ extension NumberedSolutionTests {
                                     health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper), runtime: rig.runtime)
         context.navigator.open(inboxItem: assigned.id)
         await context.needsYou.load()
-        let host = NSHostingView(rootView: CommandMenuHost(context: context) { Color.clear })
+        // Keep the old on-screen value mounted while a newer inbox read completes.
+        let displayed = context.needsYou.row(for: assigned)
+        let host = NSHostingView(rootView: CommandMenuHost(context: context) {
+            NeedsYouRowView(row: displayed, model: context.needsYou, isSelected: true)
+                .environment(context)
+        })
         let window = NumberKeyWindow(contentRect: NSRect(x: -9000, y: -9000, width: 440, height: 240),
                                      styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -260,18 +266,30 @@ extension NumberedSolutionTests {
         #expect(!monitor.route(key))
         window.endSheet(sheet)
         try #require(await ShellFixtures.eventually { window.attachedSheet == nil })
-        #expect(monitor.route(key))
-        try #require(await ShellFixtures.eventually { context.needsYou.solutionEditor?.id == assigned.id })
         var newer = assigned
         newer.revision = 10
+        newer.solutions = [InboxSolution(choice: .allowAnotherRound, text: "Try again."),
+                           InboxSolution(choice: .cancel, text: "Cancel the task.")]
         open.value = [newer]
         await context.needsYou.load()
-        #expect(!context.pickInboxNumber(1))
+        #expect(monitor.route(key))
+        try #require(await ShellFixtures.eventually(timeout: .seconds(1)) { context.needsYou.solutionEditor?.id == assigned.id })
+        open.value = []
+        await context.needsYou.load()
+        #expect(!monitor.route(key))
         await context.needsYou.confirmSolution()
         let calls = rig.owner.calls.filter { $0.operation == .cancelTask }
         try #require(calls.count == 1)
         #expect(calls[0].body?["binding"]?["item_id"] == .string(assigned.id.contractString))
         #expect(calls[0].body?["binding"]?["revision"] == .number(8))
+        let neighbor = item(.pastRoundLimit, choices: [.init(choice: .cancel, text: "Cancel this task.")])
+        open.value = [neighbor]
+        await context.needsYou.load()
+        context.navigator.open(inboxItem: neighbor.id)
+        #expect(!monitor.route(key))
+        #expect(context.needsYou.solutionEditor == nil)
+        #expect(rig.owner.calls.filter { $0.operation == .cancelTask }.count == 1)
+
     }
 }
 

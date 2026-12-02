@@ -131,6 +131,15 @@ struct NeedsYouContent: View {
     }
 }
 
+/// The numbered choices installed by the focused row during this render.
+struct DisplayedInboxRow: PreferenceKey {
+    static var defaultValue: NeedsYouRow? { nil }
+
+    static func reduce(value: inout NeedsYouRow?, nextValue: () -> NeedsYouRow?) {
+        if let focused = nextValue() { value = focused }
+    }
+}
+
 /// One item: its heading, its sentence and its buttons.
 struct NeedsYouRowView: View {
     let row: NeedsYouRow
@@ -247,6 +256,8 @@ struct NeedsYouRowView: View {
         })
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .preference(key: DisplayedInboxRow.self,
+                    value: isSelected || context?.navigator.openInboxID == row.id ? row : nil)
     }
 
     /// "Rule: ..." and "Reason: ...". The reason is text a checker wrote about

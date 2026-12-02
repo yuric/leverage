@@ -8,8 +8,45 @@ import Observation
 struct ContractDraft: Equatable, Sendable {
     var title = ""
     var details = ""
-    /// One criterion on each line.
-    var criteriaText = ""
+    /// The usual form has one build criterion per line. Retained criteria which
+    /// cannot round-trip through that form each get a multiline field instead.
+    private var lines = ""
+    var individualCriteria: [BuildCriterionField]?
+    var criteriaText: String {
+        get { individualCriteria?.map(\.text).joined(separator: "\n") ?? lines }
+        set {
+            individualCriteria = nil
+            lines = newValue
+        }
+    }
+
+    mutating func fillCriteria(from saved: [Criterion]) {
+        let ordered = saved.sorted { $0.position < $1.position }
+        fillBuildCriteria(ordered.filter { $0.kind == .build }.map { BuildCriterionField(id: $0.id, text: $0.text) })
+        reviewCriterionText = ordered.first { $0.kind == .review }?.text ?? AddTaskCopy.reviewCriterion.text
+    }
+
+    mutating func fillCriteria(from suggested: [CriterionInput]) {
+        fillBuildCriteria(suggested.filter { $0.kind == .build }.map { BuildCriterionField(text: $0.text) })
+        if let review = suggested.first(where: { $0.kind == .review }) { reviewCriterionText = review.text }
+    }
+
+    private mutating func fillBuildCriteria(_ fields: [BuildCriterionField]) {
+        let texts = fields.map(\.text)
+        criteriaText = texts.joined(separator: "\n")
+        if lineCriteria != texts {
+            lines = ""
+            individualCriteria = fields
+        }
+    }
+
+    private var lineCriteria: [String] {
+        lines.split(whereSeparator: \.isNewline).compactMap { Self.nonEmpty(String($0)) }
+    }
+
+    private var buildCriteria: [String] {
+        individualCriteria?.map(\.text).filter { Self.nonEmpty($0) != nil } ?? lineCriteria
+    }
     var actions: [OutwardActionDraft] = []
     var minimumStrength = ""
     var spendingLimit = ""
@@ -32,9 +69,7 @@ struct ContractDraft: Equatable, Sendable {
     /// The criteria the owner typed, then the independent review, which is
     /// always last (the server asks the client for it; trace 09).
     var criteria: [CriterionInput] {
-        let typed = criteriaText.split(whereSeparator: \.isNewline)
-            .compactMap { Self.nonEmpty(String($0)) }
-            .map { CriterionInput(text: $0, kind: .build) }
+        let typed = buildCriteria.map { CriterionInput(text: $0, kind: .build) }
         return typed + [CriterionInput(text: reviewCriterionText, kind: .review)]
     }
 
@@ -59,7 +94,7 @@ struct ContractDraft: Equatable, Sendable {
 
     /// Whether the owner typed criteria, which an idea does not keep.
     var hasTypedCriteria: Bool {
-        criteriaText.split(whereSeparator: \.isNewline).contains { Self.nonEmpty(String($0)) != nil }
+        !buildCriteria.isEmpty
     }
 
     /// Complete contract: every field, the form's values sent again.
@@ -67,6 +102,16 @@ struct ContractDraft: Equatable, Sendable {
         CompleteContractRequest(
             title: trimmedTitle, details: detailsInput, criteria: criteria,
             actions: actionInputs, workReference: Self.nonEmpty(workReference))
+    }
+}
+
+struct BuildCriterionField: Equatable, Identifiable, Sendable {
+    let id: UUID
+    var text: String
+
+    init(id: UUID = UUID(), text: String) {
+        self.id = id
+        self.text = text
     }
 }
 

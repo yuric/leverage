@@ -71,9 +71,7 @@ final class EditContractModel {
         filled.details = page.task.details ?? ""
         filled.workReference = page.task.workReference ?? ""
         filled.priority = page.task.priority
-        let ordered = page.criteria.sorted { $0.position < $1.position }
-        filled.criteriaText = ordered.filter { $0.kind == .build }.map(\.text).joined(separator: "\n")
-        if let review = ordered.first(where: { $0.kind == .review }) { filled.reviewCriterionText = review.text }
+        filled.fillCriteria(from: page.criteria)
         if let value = binding?.shownValues["contract"],
            let data = try? LeverageJSON.encoder().encode(value),
            let suggested = try? LeverageJSON.decoder().decode(CompleteContractRequest.self, from: data) {
@@ -85,8 +83,7 @@ final class EditContractModel {
             filled.title = suggested.title
             filled.details = suggested.details ?? ""
             filled.workReference = suggested.workReference ?? ""
-            filled.criteriaText = suggested.criteria.filter { $0.kind == .build }.map(\.text).joined(separator: "\n")
-            if let review = suggested.criteria.first(where: { $0.kind == .review }) { filled.reviewCriterionText = review.text }
+            filled.fillCriteria(from: suggested.criteria)
         }
         draft = filled
     }

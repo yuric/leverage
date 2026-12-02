@@ -21,9 +21,9 @@ struct OtherSolutionDraft {
 }
 
 extension NeedsYouModel {
-    func numberedRow(focused id: UUID?, number: Int) -> NeedsYouRow? {
-        guard let id, number > 0, let row = rows.first(where: { $0.id == id }),
-              row.solutions.indices.contains(number - 1) else { return nil }
+    func numberedRow(displayed row: NeedsYouRow?, focused id: UUID?, number: Int) -> NeedsYouRow? {
+        guard let row, row.id == id, number > 0, row.solutions.indices.contains(number - 1),
+              rows.contains(where: { $0.id == row.id }) else { return nil }
         return row
     }
 
@@ -309,9 +309,9 @@ extension NeedsYouModel {
 
 
 extension ScreenContext {
-    func pickInboxNumber(_ number: Int) -> Bool {
+    func pickInboxNumber(_ number: Int, displayed: NeedsYouRow?) -> Bool {
         guard navigator.place == .needsYou, needsYou.solutionEditor == nil,
-              let row = needsYou.numberedRow(focused: navigator.openInboxID ?? navigator.selectedInboxID,
+              let row = needsYou.numberedRow(displayed: displayed, focused: navigator.openInboxID ?? navigator.selectedInboxID,
                                              number: number) else { return false }
         Task { await needsYou.pick(number: number, on: row) }
         return true

@@ -33,8 +33,10 @@ struct CommandMenuHost<Content: View>: View {
                     .allowsHitTesting(menu != nil)
                     .accessibilityHidden(menu == nil)
             }
-            .background {
-                MainWindowKeyboard(handle: handle, availabilityChanged: { windowAllowsShortcuts = $0 })
+            .backgroundPreferenceValue(DisplayedInboxRow.self) { displayedRow in
+                MainWindowKeyboard(
+                    handle: { event, window in handle(event, window, displayedRow: displayedRow) },
+                    availabilityChanged: { windowAllowsShortcuts = $0 })
                     .frame(width: 0, height: 0)
             }
             .focusedSceneValue(\.openCommandMenu, availableMenuAction)
@@ -63,7 +65,7 @@ struct CommandMenuHost<Content: View>: View {
         Task { await opened.perform(entry) }
     }
 
-    private func handle(_ event: NSEvent, _ window: NSWindow) -> Bool {
+    private func handle(_ event: NSEvent, _ window: NSWindow, displayedRow: NeedsYouRow?) -> Bool {
         guard !context.navigator.isAddTaskPresented else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers == .command, let key = event.charactersIgnoringModifiers?.lowercased(),
@@ -105,7 +107,7 @@ struct CommandMenuHost<Content: View>: View {
         guard modifiers.isEmpty, !(window.firstResponder is NSText), !(window.firstResponder is NSTextField),
               context.setup.presentation != .assistant else { return false }
         if let text = event.charactersIgnoringModifiers, text.count == 1, let number = Int(text),
-           !event.isARepeat, context.pickInboxNumber(number) { return true }
+           !event.isARepeat, context.pickInboxNumber(number, displayed: displayedRow) { return true }
         return context.navigateRows(keyCode: code)
     }
 }

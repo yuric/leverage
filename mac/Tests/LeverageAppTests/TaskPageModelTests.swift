@@ -1321,3 +1321,28 @@ struct TaskPageRenderTests {
         #expect(draws(TaskPageBody(model: idea)))
     }
 }
+
+extension TaskPageModelTests {
+    @Test("Editing a multiline Backlog criterion preserves its siblings and their order")
+    func changesOneMultilineBuildCriterion() async throws {
+        let task = Fixtures.summary(.backlog, id: taskID)
+        let kept = Fixtures.criterion("Check exports\n  with and without dates.", taskID: taskID, position: 1)
+        let edited = Fixtures.criterion("Open the file\nand check the format.", taskID: taskID, position: 2)
+        let removed = Fixtures.criterion("Remove this step.", taskID: taskID, position: 3)
+        let review = Fixtures.criterion("A reviewer verifies the file.\nThey also read the warnings.", taskID: taskID,
+                                        position: 4, kind: .review)
+        let owner = ownerShowing(Locked(Fixtures.page(task, criteria: [review, kept, removed, edited])))
+        let model = makeModel(owner)
+        await model.load()
+        #expect(model.draft.individualCriteria?.map(\.id) == [kept.id, edited.id, removed.id])
+        let replacement = "Open the worksheet.\nCheck the formulas."
+        model.draft.individualCriteria?[1].text = replacement
+        model.draft.individualCriteria?.removeAll { $0.id == removed.id }
+        model.draft.individualCriteria?.append(BuildCriterionField(text: "Open the summary."))
+        await model.sendToAgents()
+        let call = try #require(owner.calls.first { $0.operation == .completeContract })
+        let wire = try #require(call.body?["criteria"]?.arrayValue)
+        #expect(wire.compactMap { $0["text"]?.stringValue } == [kept.text, replacement, "Open the summary.", review.text])
+        #expect(wire.compactMap { $0["kind"]?.stringValue } == ["build", "build", "build", "review"])
+    }
+}
