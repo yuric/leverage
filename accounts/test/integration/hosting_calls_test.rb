@@ -65,10 +65,11 @@ class HostingCallsTest < ActionDispatch::IntegrationTest
     session_token = native_token
     browser = UserSession.issue(@owner, "browser")
     token = hosting_token(session_token)
-    payload, mac = token.delete_prefix("lht1.").split(".")
+    payload, signature = token.delete_prefix("lht2.").split(".")
     claims = JSON.parse(Base64.urlsafe_decode64(payload))
     other_audience = Base64.urlsafe_encode64(JSON.generate(claims.merge("aud" => "leverage-accounts")), padding: false)
-    ["x" * 43, browser, 42, session_token, "lht1.#{other_audience}.#{mac}", "#{token}x", token.sub(/.\z/) { |c| c == "A" ? "B" : "A" }]
+    ["x" * 43, browser, 42, session_token, "lht2.#{other_audience}.#{signature}", "#{token}x", token.sub("lht2.", "lht1."),
+     token.sub(/.\z/) { |c| c == "A" ? "B" : "A" }]
       .each do |candidate|
         hosting_call("POST", "/hosting/v1/sessions/check", { session: candidate })
         assert_response :not_found

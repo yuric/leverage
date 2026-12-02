@@ -231,9 +231,16 @@ credentials return 401.
 `POST /hosting_tokens` mints a hosting token, the only credential the Mac
 sends the hosting service
 ([hosting-api.md](../docs/hosted-apps/hosting-api.md#mac-calls)). It is
-signed for the audience `leverage-hosting`, expires 15 minutes after it is
-minted and checks only while its native session is live. A locked or
-unverified account still gets one.
+an `lht2.` token, signed with an ECDSA P-256 key so that the hosting
+service can check it with the public key alone, for the audience
+`leverage-hosting`. It expires 15 minutes after it is minted and checks
+only while its native session is live. A locked or unverified account
+still gets one. The key is `HOSTING_TOKEN_SIGNING_KEY` with its ID in
+`HOSTING_TOKEN_KEY_ID`, and `HOSTING_TOKEN_PREVIOUS_KEYS` names the last
+key during a rotation
+([infra/accounts](../infra/accounts/README.md#hosting-tokens)). Without a
+usable key in production the route answers 503 and no token checks;
+development and test make a key per process.
 
 ## Subscription routes
 

@@ -14,14 +14,16 @@ class HostingRequest < ApplicationRecord
   # undoes a newer one; a newer state replaces an undelivered older one,
   # except that an Unlock never replaces an undelivered Lock: the hosting
   # service turns Share off only on an applied disabled (FR-098), so the
-  # Lock goes first and its confirmation queues the Unlock (deliver).
+  # Lock goes first and its confirmation queues the Unlock (deliver). A
+  # replaced request keeps its created_at: the account's state has waited
+  # to be delivered since then.
   def self.set_state(user, state)
     version = [(Time.current.to_r * 1000).floor, user.hosting_state_version + 1].max
     user.update_columns(hosting_state_version: version)
     now = Time.current
-    sql = sanitize_sql_array([<<~SQL, user.hosting_account_id, state, version, now])
-      INSERT INTO hosting_requests (account_id, kind, state, version, available_at, attempts)
-      VALUES (?, 'state', ?, ?, ?, 0)
+    sql = sanitize_sql_array([<<~SQL, user.hosting_account_id, state, version, now, now])
+      INSERT INTO hosting_requests (account_id, kind, state, version, available_at, attempts, created_at)
+      VALUES (?, 'state', ?, ?, ?, 0, ?)
       ON CONFLICT (account_id, kind) DO UPDATE SET
         state = EXCLUDED.state, version = EXCLUDED.version, available_at = EXCLUDED.available_at, attempts = 0
       WHERE hosting_requests.version < EXCLUDED.version
@@ -33,7 +35,9 @@ class HostingRequest < ApplicationRecord
   # Called in the deletion's transaction. No state follows a teardown.
   def self.teardown(user)
     where(account_id: user.hosting_account_id, kind: "state").delete_all
-    insert_all([{ account_id: user.hosting_account_id, kind: "teardown", available_at: Time.current }], unique_by: %i[account_id kind])
+    now = Time.current
+    insert_all([{ account_id: user.hosting_account_id, kind: "teardown", available_at: now, created_at: now }],
+      unique_by: %i[account_id kind])
   end
 
   def self.deliver_next
@@ -53,17 +57,13 @@ class HostingRequest < ApplicationRecord
   def self.backoff(attempts) = [2**[attempts, 10].min, 900].min
 
   # Writes one JSON line with how long the oldest undelivered request has
-  # waited, in whole seconds, and how many wait; the worker calls it once a
-  # minute. A request's wait is counted from its retry schedule: the waits
-  # its failed attempts set plus the time since it fell due. That is never
-  # more than its real age, and equal to it while the worker takes each
-  # retry as it falls due, which it does within a second.
+  # waited since it was first written (created_at, which neither a retry
+  # nor a newer state replacing it changes), in whole seconds, and how many
+  # wait; the worker calls it once a minute.
   def self.report_backlog(io = $stdout)
-    now = Time.current
-    waits = pluck(:attempts, :available_at).map do |attempts, available_at|
-      attempts.times.sum { |attempt| backoff(attempt) } + (now - available_at)
-    end
-    io.puts(JSON.generate({ metric: BACKLOG_METRIC, value: [waits.max.to_f, 0].max.round, pending: waits.size }))
+    pending, oldest = pick(Arel.sql("COUNT(*)"), Arel.sql("MIN(created_at)"))
+    wait = oldest ? [(Time.current - oldest).floor, 0].max : 0
+    io.puts(JSON.generate({ metric: BACKLOG_METRIC, value: wait, pending: pending }))
     io.flush
   end
 

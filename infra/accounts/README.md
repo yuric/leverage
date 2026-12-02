@@ -191,10 +191,12 @@ wait in the database.
    roles may then call the function named by `HostingAdminFunctionName`
    (default `leverage-hosting-admin`) through its URL only. The stack
    outputs both roles' ARNs and the function's ARN.
-3. Update the service stack with `HostingAdminUrl`, `HostingAccountId`,
-   `HostingAppsDomain`, `HostingAbuseAddress` and `HostingAlarmEmail`. The
-   URL may keep the trailing `/` the function URL output has. The stack
-   refuses the URL without the other four. Confirm the alarm email's SNS
+3. Make the hosting token signing key ([Hosting tokens](#hosting-tokens)).
+   Update the service stack with `HostingAdminUrl`, `HostingAccountId`,
+   `HostingAppsDomain`, `HostingAbuseAddress`, `HostingAlarmEmail`,
+   `HostingTokenKeySecretArn` and `HostingTokenKeyId`. The URL may keep
+   the trailing `/` the function URL output has. The stack refuses the URL
+   without the next five. Confirm the alarm email's SNS
    subscription. Wait for both services to stabilize.
 4. Open an account's profile under `/admin` and check that its Apps panel
    loads. Lock and unlock a test account and check that the worker
@@ -213,9 +215,54 @@ report for 15 minutes, which includes a worker scaled to zero. Find the
 request with:
 
 ```sql
-SELECT account_id, kind, state, attempts, available_at
-FROM hosting_requests ORDER BY available_at;
+SELECT account_id, kind, state, attempts, created_at, available_at
+FROM hosting_requests ORDER BY created_at;
 ```
+
+### Hosting tokens
+
+The web task signs each hosting token with an ECDSA P-256 key, and the
+hosting service checks it with the public half alone. Without
+`HostingTokenKeySecretArn`, `POST /hosting_tokens` answers 503 and no
+token checks; the service never falls back to another signature.
+
+1. Make a key pair with a key ID of 1 to 32 of `a-z`, `0-9` and `-`, in
+   the service's image or any checkout of `accounts/`:
+
+   ```sh
+   KEY_ID=hosting-1 bin/rails hosting_tokens:generate_key > hosting-token-key.txt
+   ```
+
+   It prints `HOSTING_TOKEN_SIGNING_KEY` (the base64 DER PKCS#8 private
+   key), `HOSTING_TOKEN_KEY_ID` and the hosting service's key entry
+   `{"key_id", "public_key"}`. With OpenSSL instead:
+   `openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -outform DER | base64`
+   for the private key, and `openssl pkey -pubout -outform DER` on it for
+   the public key.
+2. Put the `HOSTING_TOKEN_SIGNING_KEY` value alone in a file only you can
+   read and store it, never on the command line. Remove both files once
+   the hosting service has the public entry:
+
+   ```sh
+   aws --profile "$AWS_PROFILE" --region us-east-1 secretsmanager create-secret \
+     --name leverage-accounts-production/hosting-token-key --secret-string file://hosting-token-private.txt
+   ```
+
+3. Add the public entry to the hosting service's `HostingTokenKeys`, then
+   update this stack with `HostingTokenKeySecretArn` and
+   `HostingTokenKeyId`.
+
+To rotate the key, which leaves no token unchecked:
+
+1. Make a new pair. Add its public entry to the hosting service's
+   `HostingTokenKeys` alongside the old one.
+2. Store the new private key with `put-secret-value`, and at once update
+   this stack with the new `HostingTokenKeyId` and
+   `HostingTokenPreviousKeys` set to `[<the old public entry>]`; a task
+   reads the secret when it starts. Wait for the web service to stabilize.
+3. After 15 minutes, when the last token of the old key has expired, set
+   `HostingTokenPreviousKeys` back to `[]` and drop the old entry from the
+   hosting service's `HostingTokenKeys`.
 
 ## Backup and restore verification
 

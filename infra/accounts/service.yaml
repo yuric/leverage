@@ -65,7 +65,27 @@ Parameters:
     Default: ''
     AllowedPattern: '([^@\s]+@[^@\s]+)?'
     Description: Where the hosting request backlog alarm goes. The address must confirm the subscription.
+  HostingTokenKeySecretArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '(arn:aws:secretsmanager:us-east-1:[0-9]{12}:secret:leverage-accounts-production/hosting-token-key-[A-Za-z0-9]{6})?'
+    Description: The secret holding the hosting token signing key (README, Hosting tokens). Empty leaves minting off (503).
+  HostingTokenKeyId:
+    Type: String
+    Default: ''
+    AllowedPattern: '([a-z0-9-]{1,32})?'
+    Description: The signing key's ID, as the hosting service's HostingTokenKeys names it.
+  HostingTokenPreviousKeys:
+    Type: String
+    Default: '[]'
+    AllowedPattern: '\[.*\]'
+    Description: 'During a rotation, [{"key_id": ..., "public_key": ...}] of the last signing key; [] names none.'
 Rules:
+  HostingTokenKeyNeedsId:
+    RuleCondition: !Not [!Equals [!Ref HostingTokenKeySecretArn, '']]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref HostingTokenKeyId, '']]
+        AssertDescription: Set HostingTokenKeyId to the signing key's ID.
   HostedAppsNeedsAll:
     RuleCondition: !Not [!Equals [!Ref HostingAdminUrl, '']]
     Assertions:
@@ -77,6 +97,8 @@ Rules:
         AssertDescription: Set HostingAbuseAddress to the published abuse address.
       - Assert: !Not [!Equals [!Ref HostingAlarmEmail, '']]
         AssertDescription: Set HostingAlarmEmail to where the hosting request backlog alarm goes.
+      - Assert: !Not [!Equals [!Ref HostingTokenKeySecretArn, '']]
+        AssertDescription: Set HostingTokenKeySecretArn to the hosting token signing key's secret.
   BillingNeedsPrices:
     RuleCondition: !Equals [!Ref EnableBilling, 'true']
     Assertions:
@@ -94,6 +116,7 @@ Conditions:
   PublishDNS: !Equals [!Ref Publish, 'true']
   Billing: !Equals [!Ref EnableBilling, 'true']
   HostedApps: !Not [!Equals [!Ref HostingAdminUrl, '']]
+  HostingTokens: !Not [!Equals [!Ref HostingTokenKeySecretArn, '']]
 Resources:
   Cluster:
     Type: AWS::ECS::Cluster
@@ -201,9 +224,16 @@ Resources:
             - {Name: HOSTING_AWS_ACCOUNT_ID, Value: !Ref HostingAccountId}
             - {Name: HOSTING_APPS_DOMAIN, Value: !Ref HostingAppsDomain}
             - {Name: HOSTING_ABUSE_ADDRESS, Value: !Ref HostingAbuseAddress}
+            - {Name: HOSTING_TOKEN_KEY_ID, Value: !Ref HostingTokenKeyId}
+            - {Name: HOSTING_TOKEN_PREVIOUS_KEYS, Value: !Ref HostingTokenPreviousKeys}
           Secrets:
             - {Name: PGPASSWORD, ValueFrom: !ImportValue LeverageAccountsDBAppSecret}
             - {Name: SECRET_KEY_BASE, ValueFrom: !ImportValue LeverageAccountsRailsSecret}
+            # Only the web task mints and checks hosting tokens.
+            - !If
+              - HostingTokens
+              - {Name: HOSTING_TOKEN_SIGNING_KEY, ValueFrom: !Ref HostingTokenKeySecretArn}
+              - !Ref AWS::NoValue
             - !If
               - Billing
               - {Name: STRIPE_SECRET_KEY, ValueFrom: !Ref StripeApiKeySecretArn}

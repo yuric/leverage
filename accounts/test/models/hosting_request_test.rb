@@ -86,10 +86,15 @@ class HostingRequestTest < ActiveSupport::TestCase
     assert_empty HostingRequest.all
   end
 
+  def backlog
+    io = StringIO.new
+    HostingRequest.report_backlog(io)
+    JSON.parse(io.string)
+  end
+
   # The alarm in infra/accounts/service.yaml reads this line through a
-  # metric filter on the worker's log. The wait is counted from the retry
-  # schedule, so it is never more than the request's real age, and equal to
-  # it while the worker takes each retry when it falls due.
+  # metric filter on the worker's log. The wait is the oldest request's
+  # real age, from when it was first written.
   test "the backlog report gives the oldest request's wait" do
     io = StringIO.new
     HostingRequest.report_backlog(io)
@@ -107,6 +112,64 @@ class HostingRequestTest < ActiveSupport::TestCase
     io = StringIO.new
     HostingRequest.report_backlog(io)
     assert_equal({ "metric" => "hosting_request_oldest_seconds", "value" => 33, "pending" => 1 }, JSON.parse(io.string))
+  end
+
+  test "a fresh request reports no wait" do
+    AdminChange.lock!(@admin_session, @owner)
+    assert_equal({ "metric" => "hosting_request_oldest_seconds", "value" => 0, "pending" => 1 }, backlog)
+  end
+
+  # A retry the worker takes late, or not at all, still counts from when
+  # the request was written, not from its retry schedule.
+  test "the backlog counts real age through late retries" do
+    freeze_time
+    AdminChange.lock!(@admin_session, @owner)
+    created_at = HostingRequest.sole.created_at
+    stub_request(:put, "#{HostingStub::ADMIN_URL}#{state_path}").to_return(status: 503)
+    assert HostingRequest.deliver_next
+    travel 40.seconds
+    assert HostingRequest.deliver_next
+    travel 20.seconds
+    assert_equal 60, backlog["value"]
+    assert_equal created_at, HostingRequest.sole.created_at
+  end
+
+  # A newer state replaces an undelivered one, but the account has waited
+  # since the first: the age is kept, and so through a confirmed Lock's
+  # queued Unlock.
+  test "a newer state that replaces an undelivered one keeps its age" do
+    freeze_time
+    AdminChange.lock!(@admin_session, @owner)
+    travel 10.seconds
+    AdminChange.unlock!(@admin_session, @owner)
+    travel 10.seconds
+    AdminChange.lock!(@admin_session, @owner)
+    travel 5.seconds
+    assert_equal({ "metric" => "hosting_request_oldest_seconds", "value" => 25, "pending" => 1 }, backlog)
+
+    AdminChange.unlock!(@admin_session, @owner)
+    stub_request(:put, "#{HostingStub::ADMIN_URL}#{state_path}").to_return do |request|
+      body = JSON.parse(request.body)
+      admin_json({ account_id: @owner.id, state: body["state"], version: body["version"] })
+    end
+    assert HostingRequest.deliver_next
+    assert_equal "active", HostingRequest.sole.state
+    travel 5.seconds
+    assert_equal 30, backlog["value"]
+  end
+
+  test "the oldest of several requests sets the wait" do
+    freeze_time
+    other = account("second@example.test")
+    AdminChange.lock!(@admin_session, @owner)
+    travel 7.seconds
+    AdminChange.lock!(@admin_session, other)
+    travel 3.seconds
+    assert_equal({ "metric" => "hosting_request_oldest_seconds", "value" => 10, "pending" => 2 }, backlog)
+    AdminChange.delete!(@admin_session, other, other.email_address)
+    assert_equal({ "metric" => "hosting_request_oldest_seconds", "value" => 10, "pending" => 2 }, backlog)
+    HostingRequest.where(account_id: @owner.id).delete_all
+    assert_equal 0, backlog["value"]
   end
 
   test "a Lock refused by its guard writes no request" do
