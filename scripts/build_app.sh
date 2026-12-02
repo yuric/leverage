@@ -166,7 +166,8 @@ if [ "$public_release" = 1 ]; then
     generate_keys="$build_root/artifacts/sparkle/Sparkle/bin/generate_keys"
     [ -x "$generate_keys" ] \
       || { echo 'build_app: pinned Sparkle generate_keys tool is missing' >&2; exit 1; }
-    public_key=$("$generate_keys" --account leverage-production -p)
+    public_key=$("$generate_keys" --account leverage-production -p) \
+      || { echo 'build_app: no leverage-production Sparkle key in the Keychain; provision it as docs/DEPLOY.md says under "Release status and rollback"' >&2; exit 1; }
     [[ "$public_key" =~ ^[A-Za-z0-9+/]{43}=$ ]] \
       || { echo 'build_app: Leverage Sparkle Keychain account returned an invalid public key' >&2; exit 1; }
     decoded_bytes=$(printf '%s' "$public_key" | base64 -D | wc -c | tr -d ' ')
