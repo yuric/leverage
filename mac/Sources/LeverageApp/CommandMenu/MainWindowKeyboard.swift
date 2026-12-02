@@ -9,19 +9,27 @@ enum MainWindowShortcut: String {
 
     var key: KeyEquivalent { KeyEquivalent(Character(rawValue)) }
     var label: String { "⌘" + rawValue.uppercased() }
+
+    static func isAvailable(in window: NSWindow) -> Bool {
+        window.isKeyWindow && window.attachedSheet == nil
+    }
 }
 
 /// Receives shortcuts before an editor can consume Command-F, and leaves
 /// navigation keys to text fields, sheets and other windows.
 struct MainWindowKeyboard: NSViewRepresentable {
     let handle: (NSEvent, NSWindow) -> Bool
+    let availabilityChanged: (Bool) -> Void
 
     func makeNSView(context: Context) -> MainWindowKeyMonitor {
-        MainWindowKeyMonitor()
+        let view = MainWindowKeyMonitor()
+        view.availabilityChanged = availabilityChanged
+        return view
     }
 
     func updateNSView(_ view: MainWindowKeyMonitor, context: Context) {
         view.handle = handle
+        view.availabilityChanged = availabilityChanged
     }
 
     static func dismantleNSView(_ view: MainWindowKeyMonitor, coordinator: ()) {
@@ -31,24 +39,45 @@ struct MainWindowKeyboard: NSViewRepresentable {
 
 final class MainWindowKeyMonitor: NSView {
     var handle: ((NSEvent, NSWindow) -> Bool)?
+    var availabilityChanged: ((Bool) -> Void)?
+    private(set) var shortcutsAreAvailable = false
     private var monitor: Any?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         stop()
-        if window != nil {
+        if let window {
+            let notifications = NotificationCenter.default
+            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                         NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification] {
+                notifications.addObserver(self, selector: #selector(refreshAvailability), name: name, object: window)
+            }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 self?.route(event) == true ? nil : event
             }
         }
+        refreshAvailability()
     }
 
     func route(_ event: NSEvent) -> Bool {
-        guard let window, event.window === window, window.attachedSheet == nil else { return false }
+        guard let window, event.window === window, MainWindowShortcut.isAvailable(in: window) else { return false }
         return handle?(event, window) == true
     }
 
+    @objc private func refreshAvailability() {
+        // A sheet notification can arrive while AppKit is still changing the
+        // window, and view attachment can happen during a SwiftUI update.
+        Task { [weak self] in
+            guard let self else { return }
+            let available = window.map(MainWindowShortcut.isAvailable(in:)) ?? false
+            guard available != shortcutsAreAvailable else { return }
+            shortcutsAreAvailable = available
+            availabilityChanged?(available)
+        }
+    }
+
     func stop() {
+        NotificationCenter.default.removeObserver(self)
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
     }

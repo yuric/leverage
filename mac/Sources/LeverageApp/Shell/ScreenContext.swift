@@ -18,7 +18,21 @@ final class Navigator {
     var boardFilter = BoardFilter()
     /// The task whose page is open in the content area (MA-9); nil shows the
     /// screen of `place`.
-    private(set) var openTaskID: UUID?
+    var openTaskID: UUID? { taskPresentation?.taskID }
+
+    @MainActor
+    final class TaskPresentation {
+        let id = UUID()
+        let taskID: UUID
+        var model: TaskPageModel?
+
+        init(taskID: UUID, model: TaskPageModel?) {
+            self.taskID = taskID
+            self.model = model
+        }
+    }
+
+    private(set) var taskPresentation: TaskPresentation?
     var selectedBoardTaskID: UUID?
     var selectedInboxID: UUID?
     private(set) var openInboxID: UUID?
@@ -34,7 +48,7 @@ final class Navigator {
     /// Shows a tab's screen.
     func show(_ place: Place) {
         self.place = place
-        openTaskID = nil
+        taskPresentation = nil
         openInboxID = nil
         selectedInboxID = nil
         selectedSeatID = nil
@@ -59,9 +73,9 @@ final class Navigator {
     /// Opens a task's page, with a way back to the board (MA-9). `editing`
     /// asks the page to open the contract editor once it has read the task
     /// (Needs you's Change the task, HM-24, HM-49).
-    func open(task id: UUID, editing: Bool = false) {
+    func open(task id: UUID, editing: Bool = false, model: TaskPageModel? = nil) {
         show(.board)
-        openTaskID = id
+        taskPresentation = TaskPresentation(taskID: id, model: model)
         selectedBoardTaskID = id
         editRequest = editing ? id : nil
     }
@@ -92,7 +106,7 @@ final class Navigator {
 
     /// Back to the board from a task's page.
     func closeTask() {
-        openTaskID = nil
+        taskPresentation = nil
         editRequest = nil
     }
 
@@ -133,7 +147,6 @@ final class ScreenContext {
     let navigator: Navigator
     let runtime: any AppRuntime
     let board: BoardModel
-    @ObservationIgnored private var currentTaskPage: TaskPageModel?
     @ObservationIgnored lazy var needsYou = NeedsYouModel(
         api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) },
         openTask: { [navigator] task, editing in navigator.open(task: task, editing: editing) },
@@ -178,17 +191,31 @@ final class ScreenContext {
             subscription: subscription, service: runtime.subscriptionService, openURL: openURL)
     }
 
+    /// A shown page and its menu share a model and its command state. A
+    /// menu opened on the Board owns the model of its selected card.
     func taskPageModel(for id: UUID) -> TaskPageModel {
-        if let currentTaskPage, currentTaskPage.taskID == id { return currentTaskPage }
-        let page = TaskPageModel(taskID: id, api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) })
-        currentTaskPage = page
-        return page
+        if let presentation = navigator.taskPresentation, presentation.taskID == id {
+            return taskPageModel(for: presentation)
+        }
+        return makeTaskPageModel(for: id)
+    }
+
+    func taskPageModel(for presentation: Navigator.TaskPresentation) -> TaskPageModel {
+        if let model = presentation.model { return model }
+        let editing = presentation === navigator.taskPresentation && navigator.takeEditRequest(for: presentation.taskID)
+        let model = makeTaskPageModel(for: presentation.taskID, editing: editing)
+        presentation.model = model
+        return model
+    }
+
+    private func makeTaskPageModel(for id: UUID, editing: Bool = false) -> TaskPageModel {
+        TaskPageModel(
+            taskID: id, api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) }, editOnOpen: editing)
     }
 
     func openTaskPage(_ page: TaskPageModel) {
-        let modelChanged = currentTaskPage !== page
-        currentTaskPage = page
-        if navigator.openTaskID != page.taskID || modelChanged { navigator.open(task: page.taskID) }
+        guard navigator.taskPresentation?.model !== page else { return }
+        navigator.open(task: page.taskID, model: page)
     }
 
     /// A task page can be opened from search even when its card is filtered out.

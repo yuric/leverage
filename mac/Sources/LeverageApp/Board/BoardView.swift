@@ -37,10 +37,6 @@ struct BoardView: View {
             await model.load()
         }
         .onDisappear { model.detach() }
-        .task(id: context.navigator.selectedBoardTaskID) {
-            guard let id = context.focusedTaskID else { return }
-            await context.taskPageModel(for: id).load()
-        }
     }
 }
 

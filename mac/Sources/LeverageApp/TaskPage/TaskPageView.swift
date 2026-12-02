@@ -7,8 +7,8 @@ struct TaskPageView: View {
     @Environment(ScreenContext.self) private var context
 
     var body: some View {
-        if let id = context.navigator.openTaskID {
-            TaskPageHost(taskID: id).id(id)
+        if let presentation = context.navigator.taskPresentation {
+            TaskPageHost(presentation: presentation).id(presentation.id)
         } else {
             Text(TaskPageCopy.noTask.text)
                 .font(.system(size: Tokens.FontSize.body))
@@ -19,16 +19,14 @@ struct TaskPageView: View {
 
 /// Owns the view model of one task's page for as long as it is open.
 private struct TaskPageHost: View {
-    let taskID: UUID
+    let presentation: Navigator.TaskPresentation
     @Environment(ScreenContext.self) private var context
     var body: some View {
-        let model = context.taskPageModel(for: taskID)
+        let model = context.taskPageModel(for: presentation)
         TaskPageContent(model: model, projects: context.paneProjects.filter { $0.contentDeletedAt == nil })
-            .id(ObjectIdentifier(model))
             .task {
-                if context.navigator.takeEditRequest(for: taskID) { model.requestEditingOnLoad() }
                 model.attach(to: context.feed)
-                await model.load()
+                await model.loadOnPresentation()
             }
             .onDisappear { model.detach() }
     }

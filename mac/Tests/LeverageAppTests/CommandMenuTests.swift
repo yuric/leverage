@@ -74,6 +74,40 @@ struct CommandMenuTests {
         #expect(context.navigator.boardFilter.projectID == projectID)
     }
 
+    @Test("a one-letter query reserves a row for every matching kind before filling the menu")
+    func searchKeepsEveryKind() async throws {
+        let rig = ShellRig()
+        let context = context(rig)
+        let tasks = (1...16).map { number in
+            WorkspaceSearch.Result(kind: .task, id: UUID().contractString, name: "Task \(number)")
+        }
+        let project = WorkspaceSearch.Result(kind: .project, id: UUID().contractString, name: "A project")
+        let view = WorkspaceSearch.Result(kind: .view, id: UUID().contractString, name: "A saved view")
+        let label = WorkspaceSearch.Result(kind: .label, id: UUID().contractString, name: "A label")
+        let agent = WorkspaceSearch.Result(kind: .agent, id: UUID().contractString, name: "An agent")
+        let otherKinds = [project, view, label, agent]
+        rig.owner.script { $0.searchWorkspace = { _ in WorkspaceSearch(results: tasks + otherKinds) } }
+
+        let menu = CommandMenuModel(context: context)
+        menu.query = "a"
+        let local = menu.entries
+        #expect(local.contains { $0.group == .screen })
+        #expect(local.contains { $0.group == .action })
+        await menu.search()
+        let entries = menu.entries
+        #expect(entries.count == 20)
+        let remainingTasks = tasks.prefix(20 - local.count - otherKinds.count)
+        #expect(entries.map(\.title) == local.map(\.title) + remainingTasks.map(\.name) + otherKinds.map(\.name))
+        #expect(entries.suffix(4).map(\.group) == [.project, .view, .label, .agent])
+        #expect(Set(entries.map(\.id)).count == 20)
+
+        for match in [view, label] {
+            context.navigator.show(.activity)
+            await menu.perform(try #require(entries.first { $0.title == match.name }))
+            #expect(context.navigator.place == .board)
+        }
+    }
+
     @Test("typing matches an eligible action on the selected card and a task returned by the server")
     func searchesTaskAction() async {
         let rig = ShellRig()
@@ -94,8 +128,8 @@ struct CommandMenuTests {
         }
         await context.board.load()
         #expect(context.navigateRows(keyCode: kVK_DownArrow))
-        await context.taskPageModel(for: selected).load()
         let menu = CommandMenuModel(context: context)
+        await menu.readTask()
         menu.query = "pause"
         await menu.search()
         #expect(menu.entries.map(\.destination) == [.taskAction(.hold), .task(match)])
@@ -309,7 +343,7 @@ struct CommandMenuTests {
             }
             .frame(width: 880, height: 580)
         })
-        let window = NSWindow(
+        let window = CommandMenuTestWindow(
             contentRect: CGRect(x: -9000, y: -9000, width: 880, height: 580), styleMask: [.titled],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -369,13 +403,37 @@ struct CommandMenuTests {
         #expect(monitor.route(downArrow))
         #expect(context.navigator.selectedBoardTaskID == visibleTask)
         context.navigator.selectedBoardTaskID = nil
-        let sheet = NSWindow()
+
+        window.simulateKey(false)
+        #expect(await ShellFixtures.eventually { !monitor.shortcutsAreAvailable })
+        #expect(!monitor.route(downArrow))
+        #expect(!monitor.route(down))
+        _ = monitor.handle?(down, window)
+        #expect(field.currentEditor() == nil)
+        window.simulateKey(true)
+        #expect(await ShellFixtures.eventually { monitor.shortcutsAreAvailable })
+
+        let sheet = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 220, height: 80), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        let sheetField = NSTextField(frame: CGRect(x: 12, y: 12, width: 196, height: 24))
+        sheet.contentView?.addSubview(sheetField)
         window.beginSheet(sheet, completionHandler: nil)
         #expect(window.attachedSheet === sheet)
+        #expect(await ShellFixtures.eventually { !monitor.shortcutsAreAvailable })
         #expect(!monitor.route(downArrow))
         #expect(context.navigator.selectedBoardTaskID == nil)
+        try #require(sheet.makeFirstResponder(sheetField))
+        let sheetEditor = try #require(sheetField.currentEditor())
+        _ = monitor.handle?(down, window)
+        application.sendEvent(try key(letter, code: code, modifiers: .command, in: sheet))
+        sheet.sendEvent(try key("x", code: kVK_ANSI_X, in: sheet))
+        #expect(sheet.firstResponder === sheetEditor)
+        #expect(sheetEditor.string == "x")
+        #expect(field.currentEditor() == nil)
         window.endSheet(sheet)
         #expect(await ShellFixtures.eventually { window.attachedSheet == nil })
+        #expect(await ShellFixtures.eventually { monitor.shortcutsAreAvailable })
 
         application.sendEvent(try key("n", code: kVK_ANSI_N, modifiers: .command, in: window))
         #expect(context.navigator.isAddTaskPresented)
@@ -410,5 +468,18 @@ private final class BackgroundKeyboardControl: NSView {
 
     override func keyDown(with event: NSEvent) {
         if Int(event.keyCode) == kVK_Space { activated = true }
+    }
+}
+
+/// Swift test also runs with the screen locked. Only the key window status
+/// is supplied by the test; the event routing, sheet and editors are AppKit.
+private final class CommandMenuTestWindow: NSWindow {
+    private var testIsKey = true
+    override var isKeyWindow: Bool { testIsKey }
+
+    func simulateKey(_ isKey: Bool) {
+        testIsKey = isKey
+        NotificationCenter.default.post(
+            name: isKey ? NSWindow.didBecomeKeyNotification : NSWindow.didResignKeyNotification, object: self)
     }
 }

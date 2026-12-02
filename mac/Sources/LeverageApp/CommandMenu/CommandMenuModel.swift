@@ -12,7 +12,7 @@ enum KeyboardSelection {
 
 struct CommandMenuEntry: Identifiable {
     enum Group: Hashable {
-        case needsYou, screen, action, task, project, agent
+        case needsYou, screen, action, task, project, view, label, agent
 
         var title: String {
             switch self {
@@ -21,6 +21,8 @@ struct CommandMenuEntry: Identifiable {
             case .action: CommandMenuCopy.actions.text
             case .task: CommandMenuCopy.tasks.text
             case .project: CommandMenuCopy.projects.text
+            case .view: CommandMenuCopy.views.text
+            case .label: CommandMenuCopy.labels.text
             case .agent: CommandMenuCopy.agents.text
             }
         }
@@ -31,6 +33,8 @@ struct CommandMenuEntry: Identifiable {
         case screen(Navigator.Place)
         case task(UUID)
         case project(UUID)
+        case view(UUID)
+        case label(UUID)
         case agent(UUID)
         case addTask
         case openSelectedTask
@@ -57,6 +61,7 @@ final class CommandMenuModel {
 
     private let context: ScreenContext
     private let task: TaskPageModel?
+    private let taskWasOpen: Bool
     private let taskTitle: String?
     @ObservationIgnored private var inboxTarget = InboxTarget.waitingForTask
     private(set) var selection: CommandMenuEntry.Destination?
@@ -78,10 +83,12 @@ final class CommandMenuModel {
         if let id = context.focusedTaskID {
             let page = context.taskPageModel(for: id)
             self.task = page
+            self.taskWasOpen = context.navigator.openTaskID == id
             if page.page != nil { inboxTarget = .bound(page.openInboxItemID) }
             self.taskTitle = context.board.cards.first { $0.id == id }?.title
         } else {
             self.task = nil
+            self.taskWasOpen = false
             self.taskTitle = nil
         }
     }
@@ -92,7 +99,17 @@ final class CommandMenuModel {
     var entries: [CommandMenuEntry] {
         if searchTerm.isEmpty { return inboxEntries + screenEntries + actionEntries }
         let local = (screenEntries + actionEntries).filter { $0.title.localizedStandardContains(searchTerm) }
-        return Array((local + (remote?.results.compactMap(workspaceEntry) ?? [])).prefix(20))
+        let matches = local + (remote?.results.compactMap(workspaceEntry) ?? [])
+        let byGroup = Dictionary(grouping: matches, by: \.group)
+        var seen = Set<CommandMenuEntry.Group>()
+        let groups = matches.map(\.group).filter { seen.insert($0).inserted }
+        var remaining = 20
+        return groups.enumerated().flatMap { index, group in
+            let reserved = groups.count - index - 1
+            let rows = byGroup[group, default: []].prefix(remaining - reserved)
+            remaining -= rows.count
+            return rows
+        }
     }
 
     var selectedEntry: CommandMenuEntry? {
@@ -105,8 +122,8 @@ final class CommandMenuModel {
     }
 
     func readTask() async {
-        guard let task, context.navigator.openTaskID != task.taskID else { return }
-        await task.load()
+        guard !taskWasOpen else { return }
+        await task?.loadIfNeeded()
     }
 
     /// The first loaded page supplies the target when the task was still
@@ -180,8 +197,10 @@ final class CommandMenuModel {
         switch hit.kind {
         case .task: return CommandMenuEntry(destination: .task(id), group: .task, title: hit.name)
         case .project: return CommandMenuEntry(destination: .project(id), group: .project, title: hit.name)
+        case .view: return CommandMenuEntry(destination: .view(id), group: .view, title: hit.name)
+        case .label: return CommandMenuEntry(destination: .label(id), group: .label, title: hit.name)
         case .agent: return CommandMenuEntry(destination: .agent(id), group: .agent, title: hit.name)
-        case .view, .label, .screen, .action: return nil
+        case .screen, .action: return nil
         }
     }
 
@@ -193,6 +212,7 @@ final class CommandMenuModel {
         case .screen(let place): navigator.show(place)
         case .task(let id): navigator.open(task: id)
         case .project(let id): navigator.showProjectAlone(id)
+        case .view, .label: navigator.show(.board)
         case .agent(let id): navigator.open(seat: id)
         case .addTask: navigator.presentAddTask()
         case .openSelectedTask:

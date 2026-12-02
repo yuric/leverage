@@ -9,6 +9,7 @@ struct CommandMenuHost<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @State private var menu: CommandMenuModel?
     @State private var editor = CommandMenuEditor()
+    @State private var windowAllowsShortcuts = false
 
     private var query: Binding<String> {
         Binding(get: { menu?.query ?? "" }, set: { menu?.query = $0 })
@@ -33,14 +34,20 @@ struct CommandMenuHost<Content: View>: View {
                     .accessibilityHidden(menu == nil)
             }
             .background {
-                MainWindowKeyboard(handle: handle)
+                MainWindowKeyboard(handle: handle, availabilityChanged: { windowAllowsShortcuts = $0 })
                     .frame(width: 0, height: 0)
             }
-            .focusedSceneValue(\.openCommandMenu, openMenu)
+            .focusedSceneValue(\.openCommandMenu, availableMenuAction)
+    }
+
+    private var availableMenuAction: (() -> Void)? {
+        guard windowAllowsShortcuts, !context.navigator.isAddTaskPresented else { return nil }
+        return { openMenu() }
     }
 
     private func openMenu() {
-        guard menu == nil, !context.navigator.isAddTaskPresented else { return }
+        guard menu == nil, !context.navigator.isAddTaskPresented,
+              let window = editor.field?.window, MainWindowShortcut.isAvailable(in: window) else { return }
         menu = CommandMenuModel(context: context)
         editor.focus()
     }

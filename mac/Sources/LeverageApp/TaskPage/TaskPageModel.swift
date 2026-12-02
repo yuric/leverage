@@ -92,6 +92,7 @@ final class TaskPageModel {
     @ObservationIgnored private let noteRead: @MainActor (Int) -> Void
     @ObservationIgnored private var subscription: EventFeed.Subscription?
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var menuRead: Task<Void, Never>?
     @ObservationIgnored private var prefilling = false
     @ObservationIgnored private var draftTouched = false
     @ObservationIgnored private var sendKey: IdempotencyKey?
@@ -124,8 +125,6 @@ final class TaskPageModel {
         self.clock = clock
         self.editOnOpen = editOnOpen
     }
-
-    func requestEditingOnLoad() { editOnOpen = true }
 
     // MARK: what the page shows
 
@@ -467,6 +466,29 @@ final class TaskPageModel {
     func endEditing() { editor = nil }
 
     // MARK: reading
+
+    /// The menu can open the page before its first read finishes. Keep
+    /// that read available when dismissing the menu cancels its view task.
+    func loadIfNeeded() async {
+        guard page == nil else { return }
+        if let menuRead {
+            await menuRead.value
+            return
+        }
+        let read = Task { await load() }
+        menuRead = read
+        await read.value
+        menuRead = nil
+    }
+
+    /// When no menu read is running, the newly shown page reads for itself.
+    func loadOnPresentation() async {
+        if let menuRead {
+            await menuRead.value
+        } else {
+            await load()
+        }
+    }
 
     func load() async {
         generation += 1
