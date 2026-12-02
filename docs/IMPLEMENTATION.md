@@ -69,7 +69,7 @@ The run ends when the build is done or the owner stops it.
 | **As of** | 2026-12-02 |
 | **On `main`** | Milestones 0 to 6 (see [Milestones](#milestones)) and everything listed under [Merged since the milestones](#merged-since-the-milestones), up to [#112](https://github.com/yuric/leverage/pull/112). |
 | **Local deployment record** | The owner's Mac was verified at `a2c63b6` on 2026-11-24. The event-log audit passed for 1 workspace and 10 events. Earlier verified deployments include `2573be4` and `300db09`. Pull requests 41 and later are on `main` and are not recorded as verified on the owner's Mac. |
-| **Next** | The Analytics page (milestone 7) and Directing agents (milestone 8), and the open pull requests under [In flight](#in-flight). |
+| **Next** | Directing agents (milestone 8) and Hosted apps (milestone 9), and the open pull requests under [In flight](#in-flight). |
 
 ### Merged since the milestones
 
@@ -212,11 +212,6 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 As GitHub showed on 2026-12-02:
 
-- **The Analytics page (milestone 7).** The read `GET /v1/owner/analytics`
-  and the Analytics section of the Rules tab are in one pull request from
-  `feat/analytics-integrate`. Its speed bar holds on a native arm64
-  PostgreSQL (p95 1.20 s on the 10,000-task seed) and not on an emulated
-  x86_64 one (about 9 s).
 - **Directing agents (milestone 8).** Codex is building it on
   `codex/directing-agents` in draft
   [#107](https://github.com/yuric/leverage/pull/107).
@@ -259,7 +254,7 @@ the PRD's milestone list. How the build is run locally is in
 | 4 | Rule checks | Merged | [#15](https://github.com/yuric/leverage/pull/15) | With the planner and Draft contract, "No reviewer is eligible", the health line's orchestrator half and a job's limit and sign-out reports, which earlier milestones left to it. Built on `feat/rule-checks`; the PRD changes S-1 to S-14 and ADRs 0011 to 0013; the choices made for the owner are question 12. The eval suite was met by all three supported models. Model checks on real tools ran only in the eval and the real checks; no real builder, reviewer or planner has run through it |
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
-| 7 | Analytics page | In progress | | The owner put it in this build on 2026-12-01 (question 1). Requirements FR-155 to FR-169; reasons, data sources and build order in [docs/analytics/PRD.md](analytics/PRD.md). The read, its indexes and the Mac section are in one pull request |
+| 7 | Analytics page | Merged | [#131](https://github.com/yuric/leverage/pull/131) | The owner put it in this build on 2026-12-01 (question 1). Requirements FR-155 to FR-169; reasons, data sources and build order in [docs/analytics/PRD.md](analytics/PRD.md). The read, its indexes and the Mac section merged together. The speed bar (2 s at p95, 10,000 tasks) was met by hand on native arm64 PostgreSQL at 1.20 s; CI does not time it |
 | 8 | Directing agents | In progress | [#107](https://github.com/yuric/leverage/pull/107) (draft) | The owner accepted six features on 2026-12-01 and kept every choice made in writing them down. Requirements FR-121 to FR-154; design and build order in [docs/directing/PRD.md](directing/PRD.md). Codex builds it |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
