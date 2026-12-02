@@ -72,7 +72,32 @@ class HostedAppsTest < ActiveSupport::TestCase
 
     assert apply("retry_snapshot", @owner, { "id" => @task.id }).completed?
     assert hold.reload.closed_at
-    assert_equal({ "task_id" => @task.id, "action_id" => @action.id }, request("snapshot_work").params)
+    assert_equal({ "task_id" => @task.id, "action_id" => @action.id, "work_reference" => "~/work/pocket-to-do" },
+      request("snapshot_work").params)
+  end
+
+  test "a work reference that names no local folder holds the task instead of asking for a snapshot (FR-172)" do
+    at(:criterion_passed)
+    outcome = apply("submit", @builder, { "id" => @task.id, "handoff_note" => "Done.", "work_reference" => "https://example.test/repo" })
+    assert outcome.completed?
+    hold = held("snapshot_failed")
+    assert_equal "work_reference_not_a_folder", InboxItem.find_by!(hold_id: hold.id).facts["cause"]
+    assert_nil request("snapshot_work")
+
+    before = last_seq
+    assert apply("retry_snapshot", @owner, { "id" => @task.id }).completed?
+    assert_equal %w[hold.closed inbox.resolved hold.opened inbox.opened], events_since(before).map(&:type)
+    assert_nil request("snapshot_work"), "still no local folder"
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "a local folder is a path, absolute or under the home folder" do
+    assert H.local_folder?("/Users/someone/work/app")
+    assert H.local_folder?("~/work/app")
+    refute H.local_folder?("https://example.test/repo")
+    refute H.local_folder?("git@example.test:repo.git")
+    refute H.local_folder?("work/app")
+    refute H.local_folder?(nil)
   end
 
   test "a snapshot is recorded once a round, and only for the request asked" do
@@ -273,12 +298,52 @@ class HostedAppsTest < ActiveSupport::TestCase
     at(:done)
     assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
     assert_equal({ "shared" => true }, Event.where(workspace_id: @workspace_id, type: "app.share_set").last.payload)
-    assert_equal true, request("set_share").params["shared"]
+    assert_equal [ true, @workspace_id ], request("set_share").params.values_at("shared", "workspace_id")
+    assert_equal [ "live", "https://pocket-to-do-7k2q.apps.example", true ], card.values_at(:step, :address, :shared)
     assert apply("remove_app", @owner, { "id" => @action.id }).completed?
-    assert_equal [ "app", nil ], request("remove_app").params.values_at("scope", "grant_id")
+    assert_equal [ "app", nil, @workspace_id ], request("remove_app").params.values_at("scope", "grant_id", "workspace_id")
+    assert_equal "removed", card[:step]
     assert_equal "invalid_state", refused(apply("remove_app", @owner, { "id" => @action.id }))
     assert_equal "invalid_state", refused(apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }))
     assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  # --- the Live app card (FR-181) ------------------------------------------------
+
+  def card = Leverage::Reads::TaskPage.call(@workspace_id, @task.id).fetch(:live_app)
+
+  test "the card follows the deploy from its snapshot to the owner's approval" do
+    at(:submitted)
+    assert_equal({ action_id: @action.id, workspace_id: @workspace_id, step: "snapshot", helper_step: nil, cause: nil, address: nil,
+                   shared: false }, card)
+    assert apply("report_request_progress", @helper, { "id" => request("snapshot_work").id, "step" => "snapshot" }).completed?
+    assert_equal "snapshot", card[:helper_step]
+  end
+
+  test "the card waits for the owner's approval once the image is recorded" do
+    at(:image)
+    assert_equal [ "waiting_for_approval", nil ], card.values_at(:step, :cause)
+  end
+
+  test "the card names the timer's cause" do
+    at(:review_passed)
+    silent(request("build_image"))
+    timer
+    assert_equal [ "failed", "no_helper_running" ], card.values_at(:step, :cause)
+  end
+
+  test "the card names the helper's stop" do
+    at(:review_passed)
+    stop = { "id" => @action.id, "helper_request_id" => request("build_image").id, "cause" => "snapshot_changed" }
+    assert apply("stop_action", @helper, stop).completed?
+    assert_equal [ "failed", "snapshot_changed" ], card.values_at(:step, :cause)
+  end
+
+  test "a task with no deploy has no card" do
+    at(:criterion_passed)
+    other = Scenario.new
+    task = other.task(state: "ready")
+    assert_nil Leverage::Reads::TaskPage.call(other.workspace_id, task.id).fetch(:live_app)
   end
 
   test "Share is refused before a receipt names an app" do
@@ -299,6 +364,42 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal [ "deploy", "action", deploy.id, nil ], step.values_at(:kind, :subject_kind, :subject_id, :seat_id)
     assert_equal "finishing", task.reload.state, "the task waits for the deploy's receipt"
     assert_nil task.holder_seat_id
+  end
+
+  # --- the builder's part (FR-179) ---------------------------------------------
+
+  def builder_with_deploy_left(scenario)
+    builder = scenario.seat
+    task = scenario.finishing_task(builder: builder, actions: [ { kind: "deploy", state: "approved" }, { state: "approved" } ])
+    @workspace_id = scenario.workspace_id
+    assert_equal builder.id, task.holder_seat_id, "the builder holds the task for its own action"
+    [ task, builder, Action.find_by!(task_id: task.id, kind: "publish") ]
+  end
+
+  def assert_builder_part_done(task)
+    task.reload
+    assert_equal [ "finishing", nil, nil ], [ task.state, task.holder_seat_id, task.lease_due_at ]
+    assert_equal "deploy", TaskStep.find_by!(task_id: task.id, closed_at: nil).kind
+    assert_empty Leverage::Replay.diff(task.workspace_id)
+  end
+
+  test "waiving the builder's last other action ends its lease while the deploy is open" do
+    scenario = Scenario.new
+    task, _builder, other = builder_with_deploy_left(scenario)
+    assert apply("waive_action", scenario.owner, { "id" => other.id }).completed?
+    assert_builder_part_done(task)
+  end
+
+  test "reporting the builder's last other action done ends its lease while the deploy is open" do
+    scenario = Scenario.new
+    task, builder, other = builder_with_deploy_left(scenario)
+    lease = Leverage::Briefing.lease_event(task, seat: builder)
+    BriefingAcknowledgement.create!(workspace_id: task.workspace_id, task_id: task.id, seat_id: builder.id, lease_event_id: lease.id,
+      briefing_hash: Leverage::Briefing.hash_for(task, seat: builder), acknowledged_at: scenario.database_now)
+    assert apply("start_action", builder, { "id" => task.id, "aid" => other.id }).completed?
+    assert apply("report_action_done", builder, { "id" => task.id, "aid" => other.id }).completed?
+    assert_builder_part_done(task)
+    assert Leverage::Eligibility.builder_free?(builder.reload), "the builder is free for other work"
   end
 
   # --- FR-170 -----------------------------------------------------------------

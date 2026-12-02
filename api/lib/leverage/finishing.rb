@@ -11,8 +11,8 @@ module Leverage
 
       unless Actions.first_approved_open(task)
         # Deploy a live app is the helper's: the task waits for its receipt
-        # (FR-177, FR-179).
-        return if HostedApps.open_deploy(task)
+        # (FR-177, FR-179), and the builder's part is done.
+        return finish_builder_part(ctx, task) if HostedApps.open_deploy(task)
 
         Leases.end_lease(ctx, task)
         task.update!(state: "done", holder_seat_id: nil, resume_pending_since: nil)
@@ -28,6 +28,23 @@ module Leverage
       task.reload
       grant_lease(ctx, task, seat, paused: Holds.pausing?(task))
       place_lease(ctx, task, seat, cause: by)
+    end
+
+    # FR-179: when no action waits for a decision and only Deploy a live
+    # app is left approved or started, the builder's lease ends and no seat
+    # holds the task. No event of its own: the action event that settled
+    # the builder's last action is where the replay clears the holder.
+    def finish_builder_part(ctx, task)
+      task = Task.find(task.id)
+      return unless builder_part_done?(task)
+
+      Leases.end_lease(ctx, task)
+      task.update!(holder_seat_id: nil, resume_pending_since: nil)
+    end
+
+    def builder_part_done?(task)
+      task.state == "finishing" && task.holder_seat_id.present? && Actions.approvals_complete?(task) &&
+        Actions.first_approved_open(task).nil? && Actions.for_task(task).where(kind: HostedApps::DEPLOY, state: Actions::OPEN).exists?
     end
 
     def reenter_action(ctx, action, trigger)

@@ -429,6 +429,19 @@ class HostedAppsContractTest < Minitest::Test
     assert_includes opened, "action.marked_done"
   end
 
+  # The Mac side's requests: the snapshot's folder, the workspace of the
+  # app's requests and the Live app card's read (decisions.md).
+  def test_the_mac_side_reads_what_it_needs
+    params = schemas.fetch("HelperRequestParams").fetch("properties")
+    assert params.key?("work_reference")
+    assert_includes params.dig("workspace_id", "description"), "set_share or remove_app"
+    page = schemas.fetch("TaskPage")
+    assert_includes page.fetch("required"), "live_app"
+    card = schemas.fetch("LiveApp")
+    assert_equal %w[action_id address cause helper_step shared step workspace_id], card.fetch("required").sort
+    card.fetch("examples").each { |example| assert validator("LiveApp").valid?(example) }
+  end
+
   # N15 and the nit on finding 2.
   def test_a_started_deploy_is_not_stopped_and_never_unconfirmed
     stops = rows_of("stop_action").select { |row| row["guard"].include?("deploy_action") }

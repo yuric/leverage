@@ -75,12 +75,7 @@ module Leverage
           return unless action&.state == "contracted"
 
           review.update!(snapshot_hash: nil, snapshot_path: nil)
-          if HostedApps.helper_running?(@task.workspace_id, ctx.at)
-            HostedApps.queue_snapshot(ctx, @task, action)
-          else
-            HostedApps.withdraw(ctx, @task, HostedApps::SNAPSHOT)
-            HostedApps.hold(ctx, @task, "snapshot_failed", action, cause: "no_helper_running")
-          end
+          HostedApps.ask_snapshot(ctx, @task, action)
         end
 
         private

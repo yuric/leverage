@@ -118,13 +118,15 @@ module Leverage
       review_criteria = Criterion.where(workspace_id: workspace_id, kind: "review", removed_at: nil).pluck(:task_id, :id)
         .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
       settled = {}
+      deploys = Action.where(workspace_id: workspace_id, kind: HostedApps::DEPLOY).pluck(:id).to_set
       each_event(workspace_id) do |event|
         lapse_unclaimed(projection, settled, event.at)
-        apply(projection, event, review_criteria)
+        apply(projection, event, review_criteria, deploys)
         settled[event.task_id] = true if projection[:tasks][event.task_id]&.key?("claim_settled_at")
       end
       lapse_unclaimed(projection, settled, nil)
       projection[:comments] = projection.fetch(:comments).values.reduce({}, :merge!)
+      projection.delete(:task_actions)
       projection
     end
 
@@ -175,8 +177,8 @@ module Leverage
 
     # --- projecting one event ----------------------------------------------
 
-    def apply(projection, event, review_criteria)
-      project_actions(projection.fetch(:actions), event)
+    def apply(projection, event, review_criteria, deploys = Set.new)
+      project_actions(projection.fetch(:actions), event, task_actions(projection))
       payload = event.payload || {}
       task = projection[:tasks][event.task_id]
       case event.type
@@ -251,15 +253,44 @@ module Leverage
         projection[:reviews][event.subject_id] = { "verdict" => "failed" }
       end
       move(task, event, payload) if task
+      builder_part_done(projection, task, event, deploys) if task
+    end
+
+    # The actions each task's contract names, by task: the ids its
+    # task.created and task.contract_changed added and did not remove.
+    def task_actions(projection) = (projection[:task_actions] ||= Hash.new { |all, id| all[id] = Set.new })
+
+    # FR-179 (Finishing.finish_builder_part): the action event that leaves
+    # the builder no approved action but Deploy a live app, with no action
+    # waiting for a decision, ends the builder's lease.
+    BUILDER_PART_EVENTS = %w[action.reported_done action.waived action.marked_done].freeze
+    OPEN_STATES = %w[approved started].freeze
+
+    def builder_part_done(projection, task, event, deploys)
+      return unless BUILDER_PART_EVENTS.include?(event.type) && task["state"] == "finishing" && task["holder_seat_id"]
+
+      actions = projection.fetch(:actions)
+      states = task_actions(projection)[event.task_id].filter_map { |id| actions[id] && [ id, actions[id]["state"] ] }
+      return unless states.all? { |_id, state| OPEN_STATES.include?(state) || %w[done waived].include?(state) }
+      return if states.any? { |id, state| OPEN_STATES.include?(state) && !deploys.include?(id) }
+      return unless states.any? { |id, state| OPEN_STATES.include?(state) && deploys.include?(id) }
+
+      task["holder_seat_id"] = nil
     end
 
     # Projects one task's action definitions and states. LogAudit also
     # uses this fold to know which actions still exist when a task ends.
-    def project_actions(actions, event)
+    def project_actions(actions, event, by_task = nil)
       case event.type
       when "task.created", "task.contract_changed"
-        event.payload.fetch("removed_action_ids", []).each { |id| actions.delete(id) }
-        event.payload.fetch("added_action_ids", []).each { |id| actions[id] = NO_ACTION.merge("state" => "contracted") }
+        event.payload.fetch("removed_action_ids", []).each do |id|
+          actions.delete(id)
+          by_task&.[](event.task_id)&.delete(id)
+        end
+        event.payload.fetch("added_action_ids", []).each do |id|
+          actions[id] = NO_ACTION.merge("state" => "contracted")
+          by_task[event.task_id] << id if by_task
+        end
       when "action.image_recorded"
         actions[event.subject_id] = NO_ACTION.merge(actions.fetch(event.subject_id, {}))
           .merge("image_digest" => event.payload.fetch("image_digest"))

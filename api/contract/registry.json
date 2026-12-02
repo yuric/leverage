@@ -332,7 +332,7 @@
   ],
   "guards": [
     "deploy_action", "not_deploy_action", "deploy_not_approved", "hosted_request_named", "hosted_request_not_named",
-    "receipt_stale", "app_live", "no_live_app", "held_snapshot_failed", "not_held_snapshot_failed",
+    "receipt_stale", "app_live", "no_live_app", "work_reference_not_a_folder", "builder_part_done", "held_snapshot_failed", "not_held_snapshot_failed",
     "held_build_unavailable", "not_held_build_unavailable", "held_deploy_failed", "not_held_deploy_failed",
     "receipt_valid", "receipt_invalid", "has_deploy_action", "has_other_outward_action", "no_helper_running",
     "snapshot_requested", "no_snapshot_requested", "snapshot_hash_matches", "snapshot_hash_differs",

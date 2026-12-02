@@ -38,6 +38,8 @@ module Leverage
         def perform(ctx)
           HostedApps.finish(ctx, @request, state: "failed") if @request
           Actions.stop(ctx, @action, by: ctx.actor, approval_job_id: (ctx.request.params["job_id"] if @approval_check))
+          # The Live app card names why the helper stopped it (FR-180, FR-181).
+          Actions.holds_for(@action, "action_stopped").last&.update!(detail: ctx.request.params["cause"]) if @helper
         end
 
         private

@@ -102,10 +102,33 @@ module Leverage
       end
     end
 
-    # FR-173: Submit asks for the snapshot of the round's work folder.
+    # FR-172: a work reference names a local folder when it is an absolute
+    # path or one under the home folder; a web address, a repository or
+    # nothing is not one. The helper checks that the folder exists.
+    def local_folder?(reference)
+      text = reference.to_s.strip
+      !text.include?("://") && text.match?(%r{\A(/|~/)\S})
+    end
+
+    # FR-173: Submit asks for the snapshot of the round's work folder: the
+    # request, or the snapshot_failed hold that says why there is none.
+    def ask_snapshot(ctx, task, action)
+      withdraw(ctx, task, SNAPSHOT)
+      cause = if !helper_running?(task.workspace_id, ctx.at) then "no_helper_running"
+      elsif !local_folder?(task.work_reference) then "work_reference_not_a_folder"
+      end
+      return hold(ctx, task, "snapshot_failed", action, cause: cause) if cause
+
+      queue(ctx, SNAPSHOT, { "task_id" => task.id, "action_id" => action.id, "work_reference" => task.work_reference.strip })
+    end
+
+    # Retry snapshot asks again, unless the work reference still names no
+    # local folder.
     def queue_snapshot(ctx, task, action)
       withdraw(ctx, task, SNAPSHOT)
-      queue(ctx, SNAPSHOT, { "task_id" => task.id, "action_id" => action.id })
+      return hold(ctx, task, "snapshot_failed", action, cause: "work_reference_not_a_folder") unless local_folder?(task.work_reference)
+
+      queue(ctx, SNAPSHOT, { "task_id" => task.id, "action_id" => action.id, "work_reference" => task.work_reference.strip })
     end
 
     # FR-174: the passing review asks for the image, built from the
@@ -268,6 +291,55 @@ module Leverage
       Timers.as_timer(ctx, "hosted_request_timeout", due_at) do |timer_ctx|
         hold(timer_ctx, task, HOLD_OF.fetch(request.kind), action, cause: cause)
       end
+    end
+
+    # --- the Live app card (FR-181) ----------------------------------------
+
+    STEPS = { "contracted" => "snapshot", "awaiting_build" => "build", "requested" => "waiting_for_approval",
+              "approved" => "uploading", "started" => "deploying", "waived" => "waived", "revoked" => "cancelled",
+              "stopped" => "failed" }.freeze
+
+    # The task page's live_app: what the card shows, read from the action's
+    # state, its holds, its requests' progress, the receipt and the app
+    # events since it. nil for a task with no Deploy a live app.
+    def card(task)
+      action = Actions.for_task(task).find_by(kind: DEPLOY)
+      return unless action
+
+      hold = Hold.where(workspace_id: task.workspace_id, task_id: task.id, closed_at: nil, reason: HOLD_REASONS + [ "action_stopped" ])
+        .order(:opened_at, :id).to_a.find { |open| open.action_id == action.id || open.action_id.nil? && open.reason == "snapshot_failed" }
+      { action_id: action.id, workspace_id: task.workspace_id, step: card_step(task, action, hold),
+        helper_step: helper_step(task, action), cause: hold && cause_of(hold),
+        address: action.app_address, shared: shared?(action) }
+    end
+
+    def card_step(task, action, hold)
+      return "failed" if hold
+      return "not_started" if action.state == "contracted" && task.state != "in_review"
+      return (live_app?(action) ? "live" : "removed") if action.state == "done"
+
+      STEPS.fetch(action.state)
+    end
+
+    def helper_step(task, action)
+      request = WORK_KINDS.filter_map { |kind| unfinished(task, kind, action: action).order(:updated_at).last }.max_by(&:updated_at)
+      request&.progress&.last&.fetch("step", nil)
+    end
+
+    # A hosted hold's cause is its item's; a stop's, the hold's detail.
+    def cause_of(hold)
+      return hold.detail if hold.reason == "action_stopped"
+
+      InboxItem.where(hold_id: hold.id).order(:opened_at).last&.facts&.fetch("cause", nil)
+    end
+
+    def shared?(action)
+      receipt = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "action.reported_done").maximum(:seq)
+      return false unless receipt
+
+      last = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "app.share_set").where("seq > ?", receipt)
+        .order(:seq).last
+      last ? last.payload["shared"] == true : false
     end
 
     # --- holds --------------------------------------------------------------

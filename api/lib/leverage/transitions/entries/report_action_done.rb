@@ -31,7 +31,8 @@ module Leverage
         def perform(ctx)
           @task.update!(resume_pending_since: nil) if @task.resume_pending_since
           Actions.report_done(ctx, @action)
-          return unless @last
+          # FR-179: only a deploy left, the builder's part is done.
+          return Finishing.finish_builder_part(ctx, @task) unless @last
 
           Leases.end_lease(ctx, @task)
           @task.update!(state: "done", holder_seat_id: nil)

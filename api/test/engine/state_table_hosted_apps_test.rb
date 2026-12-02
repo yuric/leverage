@@ -41,7 +41,10 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
       assert outcome.completed?, "#{kase.name}: #{outcome.refusal&.code}"
       assert_equal kase.to, @task.reload.state, kase.name if kase.to
       assert_equal kase.events, written.select { |type| kase.events.include?(type) }, kase.name
-      kase.row.fetch("holds_opened").each do |reason|
+      # Retry snapshot holds again only when the work reference names no
+      # local folder (a conditional event); this case's reference does.
+      opened = kase.command == "retry_snapshot" ? [] : kase.row.fetch("holds_opened")
+      opened.each do |reason|
         assert Hold.exists?(task_id: @task.id, reason: reason, closed_at: nil), "#{kase.name}: #{reason}"
       end
     end

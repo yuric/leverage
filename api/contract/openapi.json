@@ -17267,6 +17267,17 @@
         "additionalProperties": false,
         "description": "Provisional (IF-18, milestone 2 plan MA-20, MA-29, IN-35): the task page read.",
         "properties": {
+          "live_app": {
+            "description": "The Live app card's facts for the task's Deploy a live app, or null (FR-181).",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveApp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "task": {
             "$ref": "#/components/schemas/TaskSummary"
           },
@@ -17410,6 +17421,7 @@
           }
         },
         "required": [
+          "live_app",
           "task",
           "criteria",
           "actions",
@@ -17636,6 +17648,7 @@
             ],
             "pending": null,
             "draft": "none",
+            "live_app": null,
             "any_action_started": false,
             "comments": []
           }
@@ -20296,7 +20309,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "A deploy_app request's workspace, which the push grant request names with the action and the task (FR-177)."
+            "description": "A deploy_app, set_share or remove_app request's workspace, which the push grant request and the hosting service's app paths name with the action and the task (FR-177, FR-187)."
           },
           "shared": {
             "type": [
@@ -20353,6 +20366,15 @@
               null
             ],
             "description": "A remove_app request's reach: deploy takes down only what the deploy of grant_id created, when its Deploy a live app is waived (FR-180); app takes the whole app, its database and its images down, for Remove app (FR-187)."
+          },
+          "work_reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "A snapshot_work request's work folder: the task's work reference, the path of a local folder (absolute or under ~/), which the helper resolves and snapshots. The server queues the request only when the reference is such a path (FR-172, FR-173)."
           }
         },
         "examples": [
@@ -21894,6 +21916,108 @@
           {
             "helper_request_id": "00000000-0000-4000-8000-000000000390",
             "cause": "docker_not_running"
+          }
+        ]
+      },
+      "LiveApp": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "What the Live app card shows for the task's Deploy a live app (FR-181), read from what the server records: the action's state, its open hosted apps or action_stopped hold and its cause, the step its unfinished helper request last reported, the receipt's address, and app.share_set and app.removed since the receipt. Null on a task with no Deploy a live app.",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The workspace, which the hosting service's paths name."
+          },
+          "step": {
+            "type": "string",
+            "enum": [
+              "not_started",
+              "snapshot",
+              "build",
+              "waiting_for_approval",
+              "uploading",
+              "deploying",
+              "live",
+              "failed",
+              "removed",
+              "waived",
+              "cancelled"
+            ],
+            "description": "not_started before Submit; snapshot In review; build while awaiting_build; waiting_for_approval while requested; uploading once approved; deploying once started; live once a receipt is recorded; failed under a snapshot_failed, build_unavailable, deploy_failed or action_stopped hold; removed after app.removed; waived; cancelled when Cancel revoked it."
+          },
+          "helper_step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "snapshot",
+              "build",
+              "upload",
+              "start_database",
+              "health_check",
+              null
+            ],
+            "description": "The step the action's unfinished snapshot_work, build_image or deploy_app request last reported (HostedRequestProgress), or null."
+          },
+          "cause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "build_failed",
+              "copy_failed",
+              "docker_not_installed",
+              "docker_not_running",
+              "health_check_failed",
+              "hosting_unreachable",
+              "manifest_invalid",
+              "no_helper_running",
+              "push_failed",
+              "push_grant_refused",
+              "receipt_invalid",
+              "snapshot_changed",
+              "work_reference_not_a_folder",
+              null
+            ],
+            "description": "Why it failed or stopped: the cause of its open hosted apps hold, or the cause the helper's Stop action gave; null otherwise."
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The app's address from its receipt, or null before one."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Whether the last app.share_set since the receipt turned Share on."
+          }
+        },
+        "required": [
+          "action_id",
+          "workspace_id",
+          "step",
+          "helper_step",
+          "cause",
+          "address",
+          "shared"
+        ],
+        "examples": [
+          {
+            "action_id": "00000000-0000-4000-8000-000000000301",
+            "workspace_id": "00000000-0000-4000-8000-000000000303",
+            "step": "live",
+            "helper_step": null,
+            "cause": null,
+            "address": "https://pocket-to-do-7k2q.apps.example",
+            "shared": false
           }
         ]
       },

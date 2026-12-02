@@ -1871,6 +1871,29 @@ contract step (its findings N1 to N15), built with the server's step.
   (`deploy_not_started`); a started deploy is not stopped. Report request
   result is refused `invalid_state` for `snapshot_work`, `build_image` and
   `deploy_app`, which their own calls finish.
+- **The snapshot's work folder (FR-172, FR-173).** `[shape]` Decided by
+  the orchestrator on 2026-12-01: `snapshot_work` carries `work_reference`,
+  the task's work reference, widened in place. The server queues the
+  request only when the reference names a local folder (an absolute path
+  or one under `~/`); otherwise Submit and Retry snapshot hold with
+  `snapshot_failed`, cause `work_reference_not_a_folder`. The helper
+  still checks that the folder exists.
+- **The builder's part ends (FR-179).** `[shape]` Decided by the
+  orchestrator on 2026-12-01: when the builder's last other approved
+  action is reported done, waived or marked done while a deploy is still
+  open and no action waits for a decision (`builder_part_done`), its lease
+  ends in that command and no seat holds the task. No event of its own:
+  the replay clears the holder at that action event, as it does at
+  `task.done`, so the deploy waits only on the owner, the helper and the
+  hosting service.
+- **The Live app card's read (FR-181).** `[shape]` Decided by the
+  orchestrator on 2026-12-01 for the Mac side: the task page's `live_app`
+  gives the card its step, the step the helper last reported, the cause,
+  the address and whether the app is shared, read only from what the
+  server records (the action's state, its holds and their causes, the
+  helper's progress, the receipt, `app.share_set` and `app.removed`). The
+  helper's Stop action keeps its cause on its `action_stopped` hold's
+  detail. `set_share` and `remove_app` name the workspace.
 - **No unconfirmed deploy (finding 2's nit).** `[shape]` The rows that
   approve a deploy open no `action_unconfirmed`, and
   `builder_seat_unavailable` leaves deploys out.
