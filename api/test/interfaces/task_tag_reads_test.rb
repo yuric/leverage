@@ -29,6 +29,19 @@ class TaskTagReadsTest < CommittingTestCase
     assert_equal [ false, [], [ inverse ] ], card.values_at("blocked", "hold_reasons", "tags")
   end
 
+  test "the reviewer sees resolved Blocked tags before warnings and only the latest round of each related task" do
+    caution = add(@task, "warning", "statement" => "Use the sample.")
+    id = add(@task, "blocked", "target_task_id" => @named.id)
+    assert_completed(owner_command("resolve_tag", { "id" => @task.id, "tid" => id, "revision" => 1 }))
+    Review.create!(workspace_id: scenario.workspace_id, task_id: @named.id, round: @review.round + 1)
+    reviewer = own_seat(role: "reviewer")
+    review = Review.create!(workspace_id: scenario.workspace_id, task_id: @task.id, round: @task.round)
+    material = Leverage::Briefing.for(review, seat: reviewer).fetch("tags")
+    assert_equal [ id, caution ], material.map { |entry| entry.dig("tag", "id") }
+    assert_equal "owner", material.first.dig("tag", "resolution_source")
+    assert_nil material.first.fetch("last_handoff_note")
+  end
+
   test "claim never stores related references or notes and a retry reads fresh material under current project access" do
     add(@task, "warning", "statement" => "A caution.")
     first_hash = Leverage::Briefing.hash_for(@task, @builder)
