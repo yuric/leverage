@@ -5,7 +5,7 @@ in this repository. Follows the [AGENTS.md](https://agents.md) convention.
 
 ## Current state
 
-Claude approved the milestone 8 contract and the floor and menu checkpoint. On the
+Claude approved the milestone 8 contract, floor and menu, and Solutions. On the
 Directing agents branch, Agents opens a live floor, and Command-K
 or Command-F opens the command menu. The floor previews the next build
 task and shows reported spend since midnight on the owner’s Mac.
@@ -14,6 +14,10 @@ focused item's options. Access requests can be answered individually, and the
 asking agent can read a saved response while the task waits. A declared
 orchestrator can recommend a solution. The owner can use Other to answer,
 comment on the task or save a note. Subscription notes stay on the Mac.
+The owner can add Blocked and Warning tags from a task, its contract form or
+the command menu. The runner works on open blockers before criteria. The task
+page shows related tasks and how a blocker was resolved. A valid deploy
+receipt that finishes the named task also resolves its dependents.
 The menu keeps at least one result from each matching kind. Saved view
 and label results open Task board at this checkpoint.
 The six checkpoints and Claude’s decisions are in

@@ -106,13 +106,17 @@ class BriefingTest < ActiveSupport::TestCase
     @scenario.append("credential.switched", task: task, subject: next_credential,
       payload: { from_credential_id: credential.id, model: "made-up-model", seat_id: seat.id, review_id: nil, job_id: nil })
 
-    assert_equal expected, B.response(task.reload, seat: seat).dig("briefing", "builder_questions")
+    switched = B.response(task.reload, seat: seat).fetch("briefing")
+    assert_equal expected, switched["builder_questions"]
+    assert_equal [ access_scope ], switched["builder_tag_access"]
 
     @scenario.append("review.failed", task: task, subject: Review.create!(workspace_id: task.workspace_id,
       task_id: task.id, round: 0), actor_kind: "seat", actor_id: @reviewer.id,
       payload: { failed_criterion_ids: [], failed_rule_check_id: nil, lease_seat_id: seat.id, wait_cause: nil })
 
-    refute B.response(task.reload, seat: seat).fetch("briefing").key?("builder_questions")
+    rework_briefing = B.response(task.reload, seat: seat).fetch("briefing")
+    refute rework_briefing.key?("builder_questions")
+    refute rework_briefing.key?("builder_tag_access")
   end
 
   test "a General seat's briefing has no role file, version or hash part" do

@@ -3,7 +3,7 @@ import SwiftUI
 
 struct TaskTagsSection: View {
     let model: TaskPageModel
-    @Environment(ScreenContext.self) private var context
+    @Environment(ScreenContext.self) private var context: ScreenContext?
 
     var body: some View {
         if let page = model.page, model.canManageTags || !(page.tags ?? []).isEmpty || !(page.inverseTags ?? []).isEmpty {
@@ -11,16 +11,17 @@ struct TaskTagsSection: View {
                 Text(TaskTagCopy.tags).font(.headline)
                 ForEach(page.tags ?? []) { entry in
                     let text = TaskTagCopy.label(kind: entry.tag.kind, title: entry.relatedTask?.title, statement: entry.tag.statement)
+                    let tone = tone(for: entry.tag)
                     if let target = entry.tag.targetTaskID, let related = entry.relatedTask {
-                        link(text, state: related.state, taskID: target)
+                        link(text, state: related.state, taskID: target).tint(tone.foreground)
                     } else {
-                        Text(verbatim: text)
-                            .foregroundStyle((entry.tag.blocksWork ? Tokens.Tone.stop : Tokens.Tone.wait).foreground)
+                        Text(verbatim: text).foregroundStyle(tone.foreground)
                     }
                     if let history = TaskTagCopy.history(entry.tag) { Text(verbatim: history).font(.caption) }
                 }
                 ForEach(page.inverseTags ?? []) { entry in
                     link(TaskTagCopy.inverse(entry), state: entry.sourceTask.state, taskID: entry.tag.taskID)
+                        .tint(tone(for: entry.tag).foreground)
                 }
                 HStack {
                     ForEach([TaskPageCommand.addTag, .changeTag, .removeTag, .resolveTag].filter(model.allows), id: \.self) { action in
@@ -36,9 +37,15 @@ struct TaskTagsSection: View {
         }
     }
 
+    private func tone(for tag: TaskTag) -> Tokens.Tone {
+        if tag.state == .resolved { return .done }
+        return tag.kind == .blocked ? .stop : .wait
+    }
+
     private func link(_ title: String, state: TaskState, taskID: UUID) -> some View {
         let text = TaskTagCopy.relatedTitle(title, state: state)
-        return Button(text) { context.navigator.open(task: taskID) }.accessibilityLabel(text)
+        return Button(text) { context?.navigator.open(task: taskID) }
+            .disabled(context == nil).accessibilityLabel(text)
     }
 }
 
@@ -51,7 +58,8 @@ struct TaskTagSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(command.title).font(.headline)
             if command == .addTag {
-                TagComposer(api: context.owner, taskID: model.taskID, allowsBlocked: model.allowsBlockedTag) { draft in
+                TagComposer(api: context.owner, taskID: model.taskID, allowsBlocked: model.allowsBlockedTag,
+                            clearsAfterAdding: false) { draft in
                     Task { await model.updateTag(.add(draft.input)) }
                 }
             } else {

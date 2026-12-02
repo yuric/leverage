@@ -9,3 +9,6 @@
   Agents can suggest a response and read the owner's answer to an access
   request while the task waits. Other lets the owner answer, add a task
   comment or keep a note on the item.
+- Add Blocked and Warning tags to tasks and see which tasks depend on them.
+  An agent works on an open blocker before starting a criterion. The task
+  page shows how the blocker was resolved.

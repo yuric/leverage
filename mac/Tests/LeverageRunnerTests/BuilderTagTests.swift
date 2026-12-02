@@ -57,6 +57,62 @@ extension BuilderFlowTests {
         #expect(driver.runs.allSatisfy { $0.folder.standardizedFileURL == harness.existingWork.standardizedFileURL })
     }
 
+    @Test("handoff, rework and a changed briefing each resolve the current blocker before any criterion",
+          arguments: [NextKind?.none, .rework, .briefingChanged])
+    func unblocksReturningWork(offered: NextKind?) async throws {
+        let harness = try Harness()
+        let loop = harness.loop(.builder, driver: ScriptedDriver.agreeable(), continuing: offered == nil ? .task(taskID) : nil)
+        let tag = try blocker(UUID(), revision: 3)
+        let resolved = Counter()
+        let entries = criteria()
+        let path = harness.existingWork.path
+        scriptCommands(harness)
+        harness.api.script {
+            $0.taskBriefing = { _ in
+                let open = resolved.value == 0
+                return BriefingResponse(briefing: Fixture.briefing(hash: open ? "blocked" : "resolved",
+                    criteria: entries, tags: open ? [tag] : []), workReference: path)
+            }
+            $0.updateTag = { _, _, _, _ in
+                resolved.increment()
+                return Fixture.done(.resolveTag)
+            }
+        }
+        harness.next(offered.map { [NextItem(kind: $0, id: taskID.contractString)] } ?? [], then: loop)
+        #expect(await runToEnd(loop) == 0)
+        #expect(harness.operations.filter { [.resolveTag, .startCriterion, .submitTask].contains($0) } ==
+            [.resolveTag, .startCriterion, .startCriterion, .submitTask])
+        #expect(harness.calls(.resolveTag).first?.body?["revision"] == .number(3))
+    }
+
+    @Test("a restarted builder with a prior tag question or access request releases without asking again",
+          arguments: [false, true])
+    func recoversTagRequest(access: Bool) async throws {
+        let harness = try Harness()
+        let tag = try blocker(UUID(), revision: 2)
+        let scope = "tag-\(tag.tag.id.contractString)-2"
+        let question = UUID()
+        let prompt = "Share the example."
+        let answer = "The example is in the folder."
+        let driver = ScriptedDriver { _, _ in .answer("LEVERAGE-CANNOT: Share the example.", tokens: 1) }
+        let loop = harness.loop(.builder, driver: driver, continuing: .task(taskID))
+        let base = Fixture.briefing(hash: "held", criteria: criteria())
+        let response = BriefingResponse(briefing: Briefing(hash: base.hash, versions: base.versions,
+            roleFile: base.roleFile, contract: base.contract,
+            answers: access ? [] : [AnsweredQuestion(text: prompt, answer: answer, basis: .owner)],
+            builderQuestions: access ? [:] : [scope: question], builderTagAccess: access ? [scope] : [], tags: [tag]),
+            workReference: harness.existingWork.path)
+        scriptCommands(harness)
+        scriptQuestion(harness, questionID: question, text: prompt, answer: answer)
+        harness.api.script { $0.taskBriefing = { _ in response } }
+        harness.next([], then: loop)
+        #expect(await runToEnd(loop) == 0)
+        #expect(harness.calls(.askQuestion).isEmpty && harness.calls(.requestAccess).isEmpty)
+        #expect(harness.calls(.startCriterion).isEmpty)
+        #expect(harness.calls(.releaseTask).map { $0.body?["reason"] } == [.string("blocked")])
+        #expect(driver.runs.count == 1)
+    }
+
     @Test("an unusable tag answer releases as blocked without starting a criterion")
     func cannotUnblockReleasesBlocked() async throws {
         let harness = try Harness()

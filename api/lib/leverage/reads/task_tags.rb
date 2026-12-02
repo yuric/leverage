@@ -12,7 +12,7 @@ module Leverage
         all = TaskTag.where(workspace_id: workspace_id, removed_at: nil, content_deleted_at: nil)
         rows = all.where(task_id: ids)
         rows = rows.or(all.where(target_task_id: ids)) if inverse
-        @rows = rows.order(:added_at, :id).to_a.sort_by.with_index { |row, index| [ Leverage::TaskTags.blocked?(row) ? 0 : 1, index ] }
+        @rows = rows.order(:kind, :added_at, :id).to_a
         @outgoing = @rows.group_by(&:task_id)
         @incoming = @rows.group_by(&:target_task_id)
         @tasks = tasks.index_by(&:id)
@@ -30,8 +30,9 @@ module Leverage
           target.id if task.project_id && target && !target.content_deleted_at && target.project_id == task.project_id
         end.to_set
         notes = if same_project.any?
-          Review.where(workspace_id: @workspace_id, task_id: same_project).where.not(handoff_note: nil)
-            .order(:round, :created_at, :id).pluck(:task_id, :handoff_note).to_h
+          Review.where(workspace_id: @workspace_id, task_id: same_project)
+            .order(:task_id, round: :desc, created_at: :desc, id: :desc)
+            .pluck(Arel.sql("DISTINCT ON (task_id) task_id"), :handoff_note).to_h
         else
           {}
         end

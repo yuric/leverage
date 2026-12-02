@@ -66,6 +66,7 @@ struct TagComposer: View {
     let api: any OwnerAPI
     let taskID: UUID?
     let allowsBlocked: Bool
+    var clearsAfterAdding = true
     let add: (TagDraft) -> Void
     @State private var kind: TagKind = .warning
     @State private var namesTask = false
@@ -100,8 +101,9 @@ struct TagComposer: View {
                 if !searchStatus.isEmpty { Text(verbatim: searchStatus) }
             }
             Button(TaskTagCopy.add) {
-                if let entry { add(entry) }
-                reset()
+                guard let entry else { return }
+                add(entry)
+                if clearsAfterAdding { reset() }
             }.disabled(entry == nil).accessibilityLabel(TaskTagCopy.add)
         }
         .onChange(of: namesTask) { reset() }

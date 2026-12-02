@@ -91,7 +91,7 @@ final class TaskPageModel {
 
     func updateTag(_ action: OwnerTagAction) async {
         guard canManageTags, !isBusy else { return }
-        let key = tagRetry?.action == action ? tagRetry!.key : IdempotencyKey()
+        let key = tagRetry.flatMap { $0.action == action ? $0.key : nil } ?? IdempotencyKey()
         tagRetry = (action, key)
         let saved = await run { _ = try await self.api.updateTag(taskID: self.taskID, action, key: key).completedResult() }
         if saved || !keyIsKept { tagRetry = nil }

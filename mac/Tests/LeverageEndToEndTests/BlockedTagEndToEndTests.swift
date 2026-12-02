@@ -27,7 +27,8 @@ extension LeverageEndToEnd {
                 add.tags = [ContractTag(kind: .blocked, statement: "The example needs to be made available.")]
                 let created = try await owner.addTask(add, key: IdempotencyKey()).completedResult()
                 let id = try #require(created?.taskID)
-                let contract = CompleteContractRequest(title: title, criteria: [CriterionInput(text: "criterion-1.txt exists."),
+                let contract = CompleteContractRequest(title: title, details: "Make the sample available in its work folder.",
+                    criteria: [CriterionInput(text: "criterion-1.txt exists."),
                     CriterionInput(text: "An independent reviewer agrees.", kind: .review)], workReference: work.path)
                 _ = try await owner.completeContract(taskID: id, contract, key: IdempotencyKey()).completedResult()
                 _ = try await follower.wait(for: "task.submitted", deadline: 120,
@@ -41,6 +42,17 @@ extension LeverageEndToEnd {
                 #expect(tag.resolutionSource == .holder && tag.revision == 2)
                 #expect(tag.resolutionEvidence?.value.contains("unblocked.txt") == true)
                 #expect(FileManager.default.fileExists(atPath: work.appendingPathComponent("unblocked.txt").path))
+                let reviewLogin = try await owner.addLogin(.codex, name: "Blocked claim review login")
+                let reviewer = try await owner.connect("Blocked claim reviewer", role: .reviewer, login: reviewLogin)
+                try await owner.waitUntilRunning([reviewer])
+                _ = try await follower.wait(for: "the reviewed task reaches Done", deadline: 120) {
+                    $0.taskID == id && $0.type == .taskDone
+                }
+                let review = try #require(try tools.calls().flatMap(\.argv).first {
+                    $0.hasPrefix("You are reviewing a task's work for Leverage.")
+                })
+                #expect(review.contains("> Resolved by: holder") && review.contains("> Evidence: unblocked.txt"))
+                try await owner.stopAndWait(seat: reviewer)
                 try await owner.stopAndWait(seat: builder)
             } cleanup: { await helper.stop() }
         }
