@@ -937,6 +937,11 @@ and checks replay, audit and the secret scan.
 `scripts/e2e_credentials.sh` runs Add and usage, API tokens, and reorder
 and capacity in three separate projects with stand-ins. Each checks replay,
 the audit and the secret scan. The reorder case also checks recovery times.
+On macOS, `scripts/e2e_workspace_export_erasure.sh` starts an isolated API
+and runs the app's export writer before and after deleting a task and a chat
+message (FR-136). It checks both files, the surviving task, the chat tombstones
+and the event log. A Prompt seat sends a fixed reply over HTTP. The regular
+Swift suite builds this case and skips its API run unless the script enables it.
 `scripts/restore_drill.sh` alone fills a project of its own with a seeded
 log, dumps it, removes the volume and restores into the new cluster.
 `scripts/smoke_app.sh` opens the built app with a support folder and a
