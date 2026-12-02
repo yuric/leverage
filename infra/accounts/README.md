@@ -1,6 +1,6 @@
 # Production Leverage accounts
 
-The canonical web host is `accounts.ageoflever.com`. The [deployment decision](../../docs/adr/0028-host-the-account-service-with-a-web-task-role.md)
+The canonical web host is `accounts.ageoflever.com`. The [deployment decision](../../docs/adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)
 covers hosting. The [service guide](../../accounts/README.md) lists HTTP routes
 and handling for verification, recovery, sessions and workspace grants.
 
@@ -15,7 +15,7 @@ installation, inspect replacements before updating any stateful resource.
 
 | Stack | Template | Responsibility |
 | --- | --- | --- |
-| `leverage-accounts-production-roles` | [IAM bootstrap](iam-bootstrap.yaml) | An IAM administrator creates four dedicated roles and a managed policy that lets the bot pass them to ECS tasks. |
+| `leverage-accounts-production-roles` | [IAM bootstrap](iam-bootstrap.yaml) | An IAM administrator creates four dedicated roles and a managed policy that lets the bot pass them to ECS tasks. With `HostingAccountId`, the web and worker task roles may also call the hosting admin API. |
 | `leverage-accounts-registry` | [Registry](registry.yaml) | Retained ECR image repository with scanning and immutable tags. |
 | `leverage-accounts-certificate` | [Certificate](certificate.yaml) | DNS validation for the account host in the authoritative public zone. |
 | `leverage-accounts-data` | [Data](data.yaml) | Private subnets, isolated routes, security groups, generated secrets, the protected RDS instance and the retained profile image bucket. |
@@ -171,6 +171,35 @@ Stripe (refusing, retryably, if that fails), the account's billing rows go
 with it, and the Stripe Customer, its payments and receipts stay in Stripe
 under Stripe's own retention, linked to no account here. The Privacy
 page must say so before live mode.
+
+## Hosted apps
+
+The account service's part of [Hosted apps](../../docs/hosted-apps/PRD.md)
+stays off until the service stack has the admin function URL
+([ADR 0031](../../docs/adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)).
+Until then the admin page shows no apps, the `/hosting/v1/` routes accept
+no caller, and Lock, Unlock and deletion requests for the hosting service
+wait in the database.
+
+1. Create the hosting service's stacks in the apps account
+   ([infra/hosted-apps](../hosted-apps/README.md)), whose admin function URL
+   allows `leverage-accounts-production-web` and
+   `leverage-accounts-production-worker` by name. Record its function URL.
+2. Have the IAM administrator update the IAM bootstrap stack with
+   `HostingAccountId` set to the apps account. The web and worker task
+   roles may then call the function named by `HostingAdminFunctionName`
+   (default `leverage-hosting-admin`) through its URL only. The stack
+   outputs both roles' ARNs and the function's ARN.
+3. Update the service stack with `HostingAdminUrl`, `HostingAccountId`,
+   `HostingAppsDomain` and `HostingAbuseAddress`. The stack refuses the
+   URL without the other three. Wait for both services to stabilize.
+4. Open an account's profile under `/admin` and check that its Apps panel
+   loads. Lock and unlock a test account and check that the worker
+   delivers both states: the `hosting_requests` table empties.
+
+Monitor the age of the oldest `hosting_requests` row beside the mail
+backlog. The worker retries an unconfirmed request with backoff up to every
+15 minutes and never drops one.
 
 ## Backup and restore verification
 
