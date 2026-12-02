@@ -84,7 +84,7 @@ say "building the e2e lane in $scratch"
 # 3. The tests: each writes its folder (support folder, logs, the secrets it
 # used) under LEVERAGE_E2E_DIR.
 filter=LeverageEndToEnd
-expected=7
+expected=8
 if [ -n "${LEVERAGE_E2E_ONLY:-}" ]; then
   filter="$filter.*$LEVERAGE_E2E_ONLY"
   expected=1
