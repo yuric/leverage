@@ -40,6 +40,7 @@ public struct OwnerSessionIdentity: Codable, Equatable, Sendable, CustomStringCo
 /// `BoardTask`: one card of the board.
 public struct BoardTask: Codable, Equatable, Sendable {
     public var tags: [OwnerTaskTag]?
+    public let delegation: TaskDelegation?
     public let task: TaskSummary
     public let blocked: Bool
     public let holdReasons: [HoldReason]
@@ -61,7 +62,8 @@ public struct BoardTask: Codable, Equatable, Sendable {
         task: TaskSummary, blocked: Bool = false, holdReasons: [HoldReason] = [],
         waitingForCredentialID: UUID? = nil, waitingUntil: Date? = nil, inboxItem: InboxItem? = nil,
         checking: Bool = false, checkReason: String? = nil,
-        waitsForBuilder: Bool = false, waitsForStrongerAgent: Bool = false, reviewerSeatExists: Bool? = nil
+        waitsForBuilder: Bool = false, waitsForStrongerAgent: Bool = false, reviewerSeatExists: Bool? = nil,
+        delegation: TaskDelegation? = nil
     ) {
         self.task = task
         self.blocked = blocked
@@ -71,13 +73,14 @@ public struct BoardTask: Codable, Equatable, Sendable {
         self.inboxItem = inboxItem
         self.checking = checking
         self.checkReason = checkReason
+        self.delegation = delegation
         self.waitsForBuilder = waitsForBuilder
         self.waitsForStrongerAgent = waitsForStrongerAgent
         self.reviewerSeatExists = reviewerSeatExists
     }
 
     enum CodingKeys: String, CodingKey {
-        case tags
+        case tags, delegation
         case task, blocked, checking
         case holdReasons = "hold_reasons"
         case waitingForCredentialID = "waiting_for_credential_id"
@@ -208,6 +211,7 @@ public struct EventsPage: Codable, Equatable, Sendable {
 /// names its log needs (IN-35).
 public struct TaskPage: Codable, Equatable, Sendable {
     public var tags: [OwnerTaskTag]?
+    public let delegation: TaskDelegation?
     public var blockedReleaseSeatIDs: [UUID]?
     public var inverseTags: [OwnerTaskTag]?
     public let task: TaskSummary
@@ -217,6 +221,8 @@ public struct TaskPage: Codable, Equatable, Sendable {
     public var comments: [TaskComment] { storedComments ?? [] }
     // An older server omits this field.
     private let storedComments: [TaskComment]?
+    public var mentions: [OwnerMentionStatus] { storedMentions ?? [] }
+    private let storedMentions: [OwnerMentionStatus]?
     public let holds: [Hold]
     public let reviews: [Review]
     public let inboxItems: [InboxItem]
@@ -255,13 +261,16 @@ public struct TaskPage: Codable, Equatable, Sendable {
         recoveryTimes: [RecoveryTime] = [], reviewerSeatExists: Bool, asOfSeq: Int,
         steps: [TaskStepRow] = [], lifetimeSeconds: Double = 0, asOf: Date = Date(timeIntervalSince1970: 0),
         ruleChecks: [RuleCheckRow] = [], pending: PendingState? = nil, draft: DraftState = .none,
-        anyActionStarted: Bool = false, comments: [TaskComment] = [], liveApp: LiveApp? = nil
+        anyActionStarted: Bool = false, comments: [TaskComment] = [], liveApp: LiveApp? = nil,
+        mentions: [OwnerMentionStatus] = [], delegation: TaskDelegation? = nil
     ) {
         self.task = task
         self.criteria = criteria
         self.actions = actions
         self.questions = questions
         self.storedComments = comments
+        self.storedMentions = mentions
+        self.delegation = delegation
         self.holds = holds
         self.waitingForCredentialID = waitingForCredentialID
         self.waitingUntil = waitingUntil
@@ -283,12 +292,13 @@ public struct TaskPage: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case tags
+        case tags, delegation
         case blockedReleaseSeatIDs = "blocked_release_seat_ids"
         case inverseTags = "inverse_tags"
         case task, criteria, actions, questions, holds, reviews, events, names, steps, pending, draft
         case liveApp = "live_app"
         case storedComments = "comments"
+        case storedMentions = "mentions"
         case lifetimeSeconds = "lifetime_seconds"
         case asOf = "as_of"
         case ruleChecks = "rule_checks"

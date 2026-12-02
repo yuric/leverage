@@ -17,6 +17,15 @@ public protocol AgentAPI: Sendable {
     /// `create_task`: adds a task and completes its contract.
     func createTask(_ request: CreateTaskRequest, key: IdempotencyKey) async throws -> CommandOutcome<AgentTaskCreated>
 
+    // Chat and mention attempts (FR-125 to FR-132 and FR-154).
+
+    func chat(before: UUID?) async throws -> ChatPage
+    func startMention(mentionID: UUID, key: IdempotencyKey) async throws -> CommandOutcome<MentionStartResult>
+    func mention(mentionID: UUID, attemptID: UUID) async throws -> MentionMaterial
+    func replyToMention(mentionID: UUID, _ request: MentionReplyRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<MentionReplyResult>
+    func reportMentionCost(mentionID: UUID, _ request: MentionCostRequest, key: IdempotencyKey) async throws -> PlainOutcome
+
     // Building.
 
     /// `claim_next_task`.
@@ -93,6 +102,28 @@ public protocol AgentAPI: Sendable {
 }
 
 extension AgentAPI {
+    public func chat(before: UUID?) async throws -> ChatPage {
+        throw LeverageClientError.unsupportedOperation(.getChat)
+    }
+
+    public func startMention(mentionID: UUID, key: IdempotencyKey) async throws -> CommandOutcome<MentionStartResult> {
+        throw LeverageClientError.unsupportedOperation(.startMention)
+    }
+
+    public func mention(mentionID: UUID, attemptID: UUID) async throws -> MentionMaterial {
+        throw LeverageClientError.unsupportedOperation(.getMention)
+    }
+
+    public func replyToMention(mentionID: UUID, _ request: MentionReplyRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<MentionReplyResult> {
+        throw LeverageClientError.unsupportedOperation(.replyToMention)
+    }
+
+    public func reportMentionCost(mentionID: UUID, _ request: MentionCostRequest, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        throw LeverageClientError.unsupportedOperation(.reportMentionCost)
+    }
+
     public func getAccessResponse(taskID: UUID, requestID: UUID) async throws -> AccessRequest {
         throw LeverageClientError.unsupportedOperation(.getAccessResponse)
     }

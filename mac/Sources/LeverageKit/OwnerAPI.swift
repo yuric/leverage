@@ -54,6 +54,19 @@ public protocol OwnerAPI: Sendable {
 
     func listInbox(afterSeq: Int?, wait: Int?) async throws -> InboxPage
 
+    // Chat and delegation.
+
+    func ownerChat(before: UUID?) async throws -> OwnerChatPage
+    func postChatMessage(_ request: PostChatMessageRequest, key: IdempotencyKey) async throws -> CommandOutcome<ChatPosted>
+    func deleteChatMessage(messageID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func withdrawMention(mentionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func askMentionAgain(mentionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func replyToAgentMention(mentionID: UUID, text: String, binding: SolutionBinding?, key: IdempotencyKey) async throws
+        -> PlainOutcome
+    func dismissAgentMention(mentionID: UUID, binding: SolutionBinding?, key: IdempotencyKey) async throws -> PlainOutcome
+    func setDelegate(taskID: UUID, seatID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func clearDelegate(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+
     // Tasks.
 
     /// `add_task`.

@@ -113,6 +113,23 @@ struct ClientPathsTests {
         "get_join": ClientCall(query: ["connection": "mcp"]) {
             _ = try await $0.agent.join(connection: .mcp)
         },
+        "get_chat": ClientCall(query: ["before": F.id(F.request)]) {
+            _ = try await $0.agent.chat(before: F.request)
+        },
+        "start_mention": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.agent.startMention(mentionID: F.request, key: F.key("start_mention"))
+        },
+        "get_mention": ClientCall(path: ["id": F.id(F.request)], query: ["attempt": F.id(F.job)]) {
+            _ = try await $0.agent.mention(mentionID: F.request, attemptID: F.job)
+        },
+        "reply_to_mention": ClientCall(path: ["id": F.id(F.request)]) {
+            let reply = MentionReplyRequest(attemptID: F.job, text: "The report is ready.", mentions: [.alias(.owner)])
+            _ = try await $0.agent.replyToMention(mentionID: F.request, reply, key: F.key("reply_to_mention"))
+        },
+        "report_mention_cost": ClientCall(path: ["id": F.id(F.request)]) {
+            let cost = MentionCostRequest(attemptID: F.job, tokens: 12, spend: 0)
+            _ = try await $0.agent.reportMentionCost(mentionID: F.request, cost, key: F.key("report_mention_cost"))
+        },
         "get_access_response": ClientCall(path: ["id": F.id(F.task), "rid": F.id(F.request)]) {
             _ = try await $0.agent.getAccessResponse(taskID: F.task, requestID: F.request)
         },
@@ -206,6 +223,36 @@ struct ClientPathsTests {
         },
         "search_workspace": ClientCall(query: ["q": "C++ & Swift"]) {
             _ = try await $0.owner.searchWorkspace(query: "C++ & Swift")
+        },
+        "get_owner_chat": ClientCall(query: ["before": F.id(F.request)]) {
+            _ = try await $0.owner.ownerChat(before: F.request)
+        },
+        "post_chat_message": ClientCall {
+            let request = PostChatMessageRequest(text: "Please review.", taskID: F.task, mentionedSeatIDs: [F.seat])
+            _ = try await $0.owner.postChatMessage(request, key: F.key("post_chat_message"))
+        },
+        "delete_chat_message": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.deleteChatMessage(messageID: F.request, key: F.key("delete_chat_message"))
+        },
+        "withdraw_mention": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.withdrawMention(mentionID: F.request, key: F.key("withdraw_mention"))
+        },
+        "ask_mention_again": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.askMentionAgain(mentionID: F.request, key: F.key("ask_mention_again"))
+        },
+        "reply_to_agent_mention": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.replyToAgentMention(mentionID: F.request, text: "Thanks.", binding: nil,
+                                                       key: F.key("reply_to_agent_mention"))
+        },
+        "dismiss_agent_mention": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.dismissAgentMention(mentionID: F.request, binding: nil,
+                                                       key: F.key("dismiss_agent_mention"))
+        },
+        "set_delegate": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.owner.setDelegate(taskID: F.task, seatID: F.seat, key: F.key("set_delegate"))
+        },
+        "clear_delegate": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.owner.clearDelegate(taskID: F.task, key: F.key("clear_delegate"))
         },
         "get_imaginarium_catalog": ClientCall { _ = try await $0.owner.imaginariumCatalog() },
         "get_workspace_export": ClientCall { _ = try await $0.owner.workspaceExport() },

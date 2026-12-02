@@ -17,9 +17,14 @@ public struct AgentFloor: Decodable, Equatable, Sendable {
     }
 }
 
-public struct NamedSeat: Decodable, Equatable, Identifiable, Sendable {
+public struct NamedSeat: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let name: String
+
+    public init(id: UUID, name: String) {
+        self.id = id
+        self.name = name
+    }
 }
 
 public struct FloorCount: Decodable, Equatable, Sendable {
@@ -58,11 +63,18 @@ public struct FloorCard: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
-public struct FloorTask: Decodable, Equatable, Sendable {
+public struct FloorTask: Codable, Equatable, Sendable {
     public let id: UUID
     public let title: String
     public let projectID: UUID?
     public let projectName: String?
+
+    public init(id: UUID, title: String, projectID: UUID? = nil, projectName: String? = nil) {
+        self.id = id
+        self.title = title
+        self.projectID = projectID
+        self.projectName = projectName
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, title

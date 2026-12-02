@@ -13,6 +13,21 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
         public var command: @Sendable (IdempotencyKey) async throws -> PlainOutcome = { _ in
             throw FakeAPIError.notScripted(.getCommand)
         }
+        public var chat: @Sendable (UUID?) async throws -> ChatPage = { _ in
+            throw FakeAPIError.notScripted(.getChat)
+        }
+        public var startMention: @Sendable (UUID, IdempotencyKey) async throws -> CommandOutcome<MentionStartResult> = {
+            _, _ in throw FakeAPIError.notScripted(.startMention)
+        }
+        public var mention: @Sendable (UUID, UUID) async throws -> MentionMaterial = { _, _ in
+            throw FakeAPIError.notScripted(.getMention)
+        }
+        public var replyToMention: @Sendable (UUID, MentionReplyRequest, IdempotencyKey) async throws
+            -> CommandOutcome<MentionReplyResult> = { _, _, _ in throw FakeAPIError.notScripted(.replyToMention) }
+        public var reportMentionCost: @Sendable (UUID, MentionCostRequest, IdempotencyKey) async throws
+            -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.reportMentionCost) }
+        public var createTask: @Sendable (CreateTaskRequest, IdempotencyKey) async throws
+            -> CommandOutcome<AgentTaskCreated> = { _, _ in throw FakeAPIError.notScripted(.createTask) }
         public var claimNextTask: @Sendable (IdempotencyKey) async throws -> CommandOutcome<TaskClaim> = { _ in
             throw FakeAPIError.notScripted(.claimNextTask)
         }
@@ -114,6 +129,34 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
 
     public func command(key: IdempotencyKey) async throws -> PlainOutcome {
         try await record(.getCommand, ["key": key.value]).command(key)
+    }
+
+    public func chat(before: UUID?) async throws -> ChatPage {
+        let query = before.map { ["before": $0.contractString] } ?? [:]
+        return try await state.record(FakeCall(.getChat, query: query)).chat(before)
+    }
+
+    public func startMention(mentionID: UUID, key: IdempotencyKey) async throws -> CommandOutcome<MentionStartResult> {
+        try await record(.startMention, Self.id(mentionID), key: key).startMention(mentionID, key)
+    }
+
+    public func mention(mentionID: UUID, attemptID: UUID) async throws -> MentionMaterial {
+        try await state.record(FakeCall(.getMention, path: Self.id(mentionID), query: ["attempt": attemptID.contractString]))
+            .mention(mentionID, attemptID)
+    }
+
+    public func replyToMention(mentionID: UUID, _ request: MentionReplyRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<MentionReplyResult> {
+        try await record(.replyToMention, Self.id(mentionID), key: key, body: request).replyToMention(mentionID, request, key)
+    }
+
+    public func reportMentionCost(mentionID: UUID, _ request: MentionCostRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.reportMentionCost, Self.id(mentionID), key: key, body: request).reportMentionCost(mentionID, request, key)
+    }
+
+    public func createTask(_ request: CreateTaskRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<AgentTaskCreated> {
+        try await record(.createTask, key: key, body: request).createTask(request, key)
     }
 
     public func claimNextTask(key: IdempotencyKey) async throws -> CommandOutcome<TaskClaim> {

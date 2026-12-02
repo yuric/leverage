@@ -103,6 +103,23 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         public var agentFloor: @Sendable (Date) async throws -> AgentFloor = { _ in
             throw FakeAPIError.notScripted(.getAgentFloor)
         }
+        public var ownerChat: @Sendable (UUID?) async throws -> OwnerChatPage = { _ in
+            throw FakeAPIError.notScripted(.getOwnerChat)
+        }
+        public var postChatMessage: Command<PostChatMessageRequest, ChatPosted> = { _, _ in
+            throw FakeAPIError.notScripted(.postChatMessage)
+        }
+        public var deleteChatMessage: IDCommand = { _, _ in throw FakeAPIError.notScripted(.deleteChatMessage) }
+        public var withdrawMention: IDCommand = { _, _ in throw FakeAPIError.notScripted(.withdrawMention) }
+        public var askMentionAgain: IDCommand = { _, _ in throw FakeAPIError.notScripted(.askMentionAgain) }
+        public var replyToAgentMention: @Sendable (UUID, String, SolutionBinding?, IdempotencyKey) async throws
+            -> PlainOutcome = { _, _, _, _ in throw FakeAPIError.notScripted(.replyToAgentMention) }
+        public var dismissAgentMention: @Sendable (UUID, SolutionBinding?, IdempotencyKey) async throws
+            -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.dismissAgentMention) }
+        public var setDelegate: @Sendable (UUID, UUID, IdempotencyKey) async throws -> PlainOutcome = { _, _, _ in
+            throw FakeAPIError.notScripted(.setDelegate)
+        }
+        public var clearDelegate: IDCommand = { _, _ in throw FakeAPIError.notScripted(.clearDelegate) }
         public var credentials: @Sendable () async throws -> CredentialsList = {
             throw FakeAPIError.notScripted(.listCredentials)
         }
@@ -379,6 +396,50 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
     public func agentFloor(since: Date) async throws -> AgentFloor {
         let call = FakeCall(.getAgentFloor, query: ["since": LeverageJSON.string(from: since)])
         return try await state.record(call).agentFloor(since)
+    }
+
+    public func ownerChat(before: UUID?) async throws -> OwnerChatPage {
+        let query = before.map { ["before": $0.contractString] } ?? [:]
+        return try await record(.getOwnerChat, query: query).ownerChat(before)
+    }
+
+    public func postChatMessage(_ request: PostChatMessageRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<ChatPosted> {
+        try await record(.postChatMessage, key: key, body: request).postChatMessage(request, key)
+    }
+
+    public func deleteChatMessage(messageID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.deleteChatMessage, Self.id(messageID), key: key).deleteChatMessage(messageID, key)
+    }
+
+    public func withdrawMention(mentionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.withdrawMention, Self.id(mentionID), key: key).withdrawMention(mentionID, key)
+    }
+
+    public func askMentionAgain(mentionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.askMentionAgain, Self.id(mentionID), key: key).askMentionAgain(mentionID, key)
+    }
+
+    public func replyToAgentMention(mentionID: UUID, text: String, binding: SolutionBinding?, key: IdempotencyKey)
+        async throws -> PlainOutcome {
+        try await record(.replyToAgentMention, Self.id(mentionID), key: key,
+                         body: ReplyToAgentMentionRequest(text: text, binding: binding))
+            .replyToAgentMention(mentionID, text, binding, key)
+    }
+
+    public func dismissAgentMention(mentionID: UUID, binding: SolutionBinding?, key: IdempotencyKey)
+        async throws -> PlainOutcome {
+        try await record(.dismissAgentMention, Self.id(mentionID), key: key,
+                         body: DismissAgentMentionRequest(binding: binding)).dismissAgentMention(mentionID, binding, key)
+    }
+
+    public func setDelegate(taskID: UUID, seatID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.setDelegate, Self.id(taskID), key: key, body: SetDelegateRequest(seatID: seatID))
+            .setDelegate(taskID, seatID, key)
+    }
+
+    public func clearDelegate(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.clearDelegate, Self.id(taskID), key: key).clearDelegate(taskID, key)
     }
 
     public func credentials() async throws -> CredentialsList {
