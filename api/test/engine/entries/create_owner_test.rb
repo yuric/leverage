@@ -27,16 +27,16 @@ class CreateOwnerTest < ActiveSupport::TestCase
   end
 
   test "it creates the workspace, the owner and a session, and returns the token once" do
-    counts = [ Workspace.count, Event.count, Rule.count, Project.count ]
+    counts = [ Workspace.count, Event.count, Rule.count, Project.count, SavedView.count ]
     outcome = T.apply(request)
 
     assert outcome.completed?
     user = User.find_by!(email_address: EMAIL)
     workspace = Workspace.find(user.workspace_id)
     shipped_count = Leverage::Rules::Shipped.all.size
-    assert_equal [ counts[0] + 1, counts[1] + shipped_count + 1, counts[2] + shipped_count, counts[3] + 1 ],
-      [ Workspace.count, Event.count, Rule.count, Project.count ],
-      "one workspace, its shipped rules and their events (L434, RD-1), and the Imaginarium project with its event (DB-53)"
+    assert_equal [ counts[0] + 1, counts[1] + shipped_count + 4, counts[2] + shipped_count, counts[3] + 1, counts[4] + 3 ],
+      [ Workspace.count, Event.count, Rule.count, Project.count, SavedView.count ],
+      "one workspace with its shipped rules, Imaginarium project and three default views, each with an event"
     assert_equal 3600, workspace.lease_length_seconds, "the workspace has the default settings"
     assert user.authenticate(PASSWORD), "the password is kept as a digest that authenticates"
     refute_includes user.password_digest, PASSWORD
@@ -103,8 +103,13 @@ class CreateOwnerTest < ActiveSupport::TestCase
     events = Event.where(workspace_id: user.workspace_id).order(:seq).to_a
     rules = Rule.where(workspace_id: user.workspace_id).to_a.index_by(&:id)
     shipped = Leverage::Rules::Shipped.all
-    assert_equal [ "rule.created" ] * shipped.size + [ "project.created" ], events.map(&:type), "the project comes after the rules (DB-53)"
-    assert_equal (1..(shipped.size + 1)).to_a, events.map(&:seq), "nothing comes before them"
+    assert_equal [ "rule.created" ] * shipped.size + [ "project.created" ] + [ "view.saved" ] * 3, events.map(&:type),
+      "the project and default views come after the rules"
+    assert_equal (1..(shipped.size + 4)).to_a, events.map(&:seq), "nothing comes before them"
+    views = SavedView.where(workspace_id: user.workspace_id).order(:position)
+    assert_equal [ "waiting_on_you", "blocked", "no_change_for_a_day" ], views.pluck(:default_key)
+    assert_equal views.ids, events.last(3).map(&:subject_id)
+    assert_equal events.last.at, Workspace.find(user.workspace_id).default_views_seeded_at
     rule_events = events.first(shipped.size)
     assert_equal shipped.map(&:key), rule_events.map { |event| rules.fetch(event.subject_id).key }
     rule_events.zip(shipped).each do |event, default|

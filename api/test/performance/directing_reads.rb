@@ -1,7 +1,7 @@
 require "test_helper"
 require_relative "../support/http_calls"
 
-# FR-124 and FR-146 measure the authenticated Rails HTTP stack in process, through JSON serialization.
+# FR-124, FR-146, FR-149 and Q29 measure the authenticated Rails HTTP stack through JSON serialization.
 class DirectingReadsSpeedTest < CommittingTestCase
   include ActionDispatch::IntegrationTest::Behavior
   include HttpCalls
@@ -10,7 +10,7 @@ class DirectingReadsSpeedTest < CommittingTestCase
   TASK_COUNT = 10_000
   SEED = 146
 
-  test "floor and title search meet their p95 on fifty agents and ten thousand tasks" do
+  test "floor, title search and the full board read on fifty agents and ten thousand tasks" do
     at = scenario.database_now
     projects = 5.times.map { |i| scenario.project(name: "Project #{i}") }
     accounts = %w[claude codex gemini].map.with_index { |provider, i| scenario.credential(provider: provider, strength_rank: i + 1) }
@@ -41,6 +41,16 @@ class DirectingReadsSpeedTest < CommittingTestCase
     end
     search_ms = measure("search_workspace", token, words.map { |word| { q: word } }) do |body, query|
       assert body.fetch("results").any? { |hit| hit["kind"] == "task" && hit["name"].start_with?(query.fetch(:q)) }
+    end
+    probe = active.first
+    last_event = Event.where(workspace_id: scenario.workspace_id, task_id: probe.id).order(:seq).last
+    expected_change = Leverage::Reads::Shapes.time(last_event.at)
+    measure("get_board", token, Array.new(SAMPLE_SIZE)) do |body, _|
+      cards = body.fetch("tasks")
+      assert_equal TASK_COUNT, cards.size
+      assert_equal seq, body.fetch("as_of_seq")
+      assert Time.iso8601(body.fetch("as_of")) >= last_event.at
+      assert_equal expected_change, cards.find { |card| card.dig("task", "id") == probe.id }.fetch("last_changed_at")
     end
     assert_equal seq, scenario.workspace.reload.last_seq
     assert_operator floor_ms, :<=, 200, "floor p95"

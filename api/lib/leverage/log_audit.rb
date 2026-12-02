@@ -573,6 +573,7 @@ module Leverage
       return "agent_restart" if events.any? { |event| event.type == "seat.run_restart_queued" }
       return INSTALL if events.any? { |event| event.type == "rule.created" || (event.type == "rule.reverted" && event.actor_kind == "app") }
       return INSTALL_IMAGINARIUM if events.any? { |event| event.type == "project.created" }
+      return "install_default_views" if events.all? { |event| event.type == "view.saved" }
       return if events.any? { |event| TIMER_EVENTS.key?(event.type) }
 
       events.select { |event| event.type.start_with?("inbox.") }.filter_map do |event|

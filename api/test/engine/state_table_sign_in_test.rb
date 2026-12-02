@@ -91,14 +91,18 @@ class StateTableSignInTest < ActiveSupport::TestCase
     end
     written = Event.where.not(id: events_before).order(:seq).map(&:type)
     # create_owner's row names rule.created once for each shipped rule, then
-    # the Imaginarium project's project.created once (DB-53).
+    # the Imaginarium project's project.created once (DB-53), then the
+    # three views (FR-152).
     expected = if kase.command == "create_owner"
-      [ "rule.created" ] * Leverage::Rules::Shipped.all.size + [ "project.created" ]
+      [ "rule.created" ] * Leverage::Rules::Shipped.all.size + [ "project.created" ] + [ "view.saved" ] * 3
     else
       kase.events
     end
     assert_equal expected, written, "#{kase.command} writes exactly the row's events: #{kase.events.inspect}"
-    expected_conditional = kase.command == "sign_in" ? [ { "event" => "workspace.hosted_account_bound", "when" => "adopts_local_owner" } ] : []
+    expected_conditional = {
+      "sign_in" => [ { "event" => "workspace.hosted_account_bound", "when" => "adopts_local_owner" } ],
+      "create_owner" => [ { "event" => "view.saved", "when" => "default_views_not_installed" } ]
+    }.fetch(kase.command, [])
     assert_equal expected_conditional, kase.conditional_events
     receipt = Command.find_by!(key: request.key, command: kase.command)
     assert_equal outcome.outcome.to_s, receipt.outcome

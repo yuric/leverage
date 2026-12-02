@@ -38,7 +38,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     Event, Command, Task, Criterion, Evidence, Review, TaskStep, Hold, BriefingAcknowledgement, Seat, Credential,
     HelperRequest, Helper, Session, User, Workspace, InboxItem, Rule, RuleVersion, RuleCheck, RuleCheckAttempt, Job,
     PendingTransition, Action, Question, AccessRequest, AccessResponse, InboxNote, SeatCapability, TaskTag, TagReleaseExclusion, Comment, Project, BriefEntry, CredentialReading,
-    ChatMessage, Mention, MentionAttempt
+    ChatMessage, Mention, MentionAttempt, Label, TaskLabel, SavedView
   ].freeze
 
   # One call: who sends it and with what. Each case below returns one.
@@ -59,6 +59,12 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     "dismiss_agent_mention" => :dismiss_agent_mention,
     "set_delegate" => :set_delegate,
     "clear_delegate" => :clear_delegate,
+    "create_label" => :create_label,
+    "change_label" => :change_label,
+    "remove_label" => :remove_label,
+    "set_task_labels" => :set_task_labels,
+    "save_view" => :save_view,
+    "remove_view" => :remove_view,
     "create_task" => :create_task,
     "report_model" => :report_model,
     "add_comment" => :add_comment,
@@ -541,6 +547,32 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
 
   def report_mention_signed_out
     helper_call(ids: { "id" => builder_seat.credential_id }, body: mention_interruption)
+  end
+
+  def create_label = owner_call(body: { "name" => "Sample label", "colour" => "blue" })
+
+  def change_label
+    owner_call(ids: remove_label.ids, body: { "name" => "Changed label", "colour" => "green" })
+  end
+
+  def remove_label
+    label = Label.create!(workspace_id: @scenario.workspace_id, name: "Before", colour: "blue")
+    owner_call(ids: { "id" => label.id })
+  end
+
+  def set_task_labels
+    label = remove_label.ids.fetch("id")
+    owner_call(ids: { "id" => @scenario.task.id }, body: { "label_ids" => [ label ] })
+  end
+
+  def save_view
+    owner_call(body: { "name" => "Sample view", "position" => 0, "layout" => "list", "grouping" => "none",
+      "sorting" => "priority", "filters" => {} })
+  end
+
+  def remove_view
+    view = SavedView.create!(workspace_id: @scenario.workspace_id, name: "Before", position: 0, layout: "board", sorting: "priority")
+    owner_call(ids: { "id" => view.id })
   end
 
   def add_comment

@@ -42,6 +42,17 @@ module Leverage
         row
       end
 
+      def owner_task_summary(task)
+        task_summary(task).merge(state_changed_at: time(task.state_changed_at))
+      end
+
+      def workspace_label(label) = { id: label.id, name: label.name, colour: label.colour }
+
+      def saved_view(view)
+        { id: view.id, name: view.name, position: view.position, filters: view.filters, layout: view.layout,
+          grouping: view.grouping, sorting: view.sorting, default_key: view.default_key }
+      end
+
       def criterion(criterion, evidence)
         { id: criterion.id, task_id: criterion.task_id, position: criterion.position, text: criterion.text.to_s,
           kind: criterion.kind, state: criterion.state, passed_at: time(criterion.passed_at),

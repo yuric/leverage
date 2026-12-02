@@ -41,33 +41,41 @@ module Leverage
       # Raises ActiveRecord::RecordNotFound for an unknown workspace.
       def call(workspace_id)
         Snapshot.call(workspace_id) do |as_of_seq|
-          tasks = Task.where(workspace_id: workspace_id).order(:created_at, :id).to_a
-          task_ids = tasks.map(&:id)
-          holds = Hold.where(workspace_id: workspace_id, task_id: task_ids, closed_at: nil).order(:opened_at, :id).group_by(&:task_id)
-          items = InboxItem.where(workspace_id: workspace_id, about_kind: "task", about_id: task_ids, state: "open")
-            .order(:opened_at, :id).to_a
-          item_json = inbox_items(workspace_id, items).group_by { |item| item.fetch(:about_id) }
-          waits = waiting(workspace_id, tasks, holds)
-          pending = pending_transitions(workspace_id, task_ids)
-          reasons = check_reasons(holds.values.flatten)
-          finishing = tasks.select { |task| task.state == "finishing" && task.holder_seat_id.nil? }
-          waiting_builders = Action.where(workspace_id: workspace_id, task_id: finishing.map(&:id), state: "approved")
-            .distinct.pluck(:task_id).to_set
+          scope = Task.where(workspace_id: workspace_id).order(:created_at, :id)
+          tasks = BoardTasks.with_last_change(scope, workspace_id).to_a
+          at = TaskTimeline.database_now
+          { tasks: cards(workspace_id, tasks, at: at), as_of_seq: as_of_seq, as_of: Shapes.time(at),
+            reviewer_seat_exists: reviewer_seat?(workspace_id) }
+        end
+      end
 
-          tags = TaskTags.new(workspace_id, tasks)
-          delegations = TaskDelegations.new(workspace_id, tasks, at: TaskTimeline.database_now)
-          { tasks: tasks.map do |task|
-              open = holds.fetch(task.id, [])
-              row = card(task, open, item_json[task.id]&.first, waits.fetch(task.id))
-                .merge(tags: tags.owner(task.id), checking: pending.key?(task.id) && open.empty?, check_reason: check_reason(open, reasons),
-                  waits_for_builder: waiting_builders.include?(task.id),
-                  waits_for_stronger_agent: task.state == "ready" && !task.minimum_strength_rank.nil?,
-                  agent_id: task.holder_seat_id || task.builder_seat_id || task.delegate_seat_id)
-              delegation = delegations.shape(task, pending: pending[task.id])
-              row[:delegation] = delegation if delegation
-              row
-            end,
-            as_of_seq: as_of_seq, reviewer_seat_exists: reviewer_seat?(workspace_id) }
+      def cards(workspace_id, tasks, at:)
+        task_ids = tasks.map(&:id)
+        holds = Hold.where(workspace_id: workspace_id, task_id: task_ids, closed_at: nil).order(:opened_at, :id).group_by(&:task_id)
+        items = InboxItem.where(workspace_id: workspace_id, about_kind: "task", about_id: task_ids, state: "open")
+          .order(:opened_at, :id).to_a
+        item_json = inbox_items(workspace_id, items).group_by { |item| item.fetch(:about_id) }
+        waits = waiting(workspace_id, tasks, holds)
+        pending = pending_transitions(workspace_id, task_ids)
+        reasons = check_reasons(holds.values.flatten)
+        finishing = tasks.select { |task| task.state == "finishing" && task.holder_seat_id.nil? }
+        waiting_builders = Action.where(workspace_id: workspace_id, task_id: finishing.map(&:id), state: "approved")
+          .distinct.pluck(:task_id).to_set
+
+        tags = TaskTags.new(workspace_id, tasks)
+        labels = Labels.by_task(workspace_id, task_ids)
+        delegations = TaskDelegations.new(workspace_id, tasks, at: at)
+        tasks.map do |task|
+          open = holds.fetch(task.id, [])
+          row = card(task, open, item_json[task.id]&.first, waits.fetch(task.id))
+            .merge(tags: tags.owner(task.id), labels: labels.fetch(task.id, []).map { |label| Shapes.workspace_label(label) },
+              checking: pending.key?(task.id) && open.empty?, check_reason: check_reason(open, reasons),
+              waits_for_builder: waiting_builders.include?(task.id),
+              waits_for_stronger_agent: task.state == "ready" && !task.minimum_strength_rank.nil?,
+              agent_id: BoardTasks.agent_id(task), last_changed_at: Shapes.time(task.last_changed_at))
+          delegation = delegations.shape(task, pending: pending[task.id])
+          row[:delegation] = delegation if delegation
+          row
         end
       end
 
@@ -105,7 +113,7 @@ module Leverage
       end
 
       def card(task, holds, item, waiting)
-        { task: Shapes.task_summary(task), blocked: holds.any?, hold_reasons: holds.map(&:reason).uniq,
+        { task: Shapes.owner_task_summary(task), blocked: holds.any?, hold_reasons: holds.map(&:reason).uniq,
           **waiting, inbox_item: item }
       end
 

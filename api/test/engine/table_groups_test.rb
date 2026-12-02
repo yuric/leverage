@@ -74,9 +74,10 @@ class TableGroupsTest < ActiveSupport::TestCase
     reply_to_agent_mention dismiss_agent_mention set_delegate clear_delegate report_mention_limit report_mention_signed_out
   ].freeze
   MENTION_TIMER = "mention_attempt_expiry".freeze
+  VIEW_COMMANDS = %w[create_label change_label remove_label set_task_labels save_view remove_view install_default_views].freeze
 
   test "the Questions and approvals commands are served in their groups" do
-    assert_equal 145, Table::COMMANDS.size
+    assert_equal 152, Table::COMMANDS.size
     assert_equal registry.fetch("commands").sort, Table::COMMANDS.sort
     assert_equal MILESTONE_5_TIMERS, Table::TIMERS.drop(11).first(2)
     MILESTONE_5.each do |group, commands|
@@ -136,11 +137,21 @@ class TableGroupsTest < ActiveSupport::TestCase
     end
   end
 
-  test "the table names 145 distinct served commands with registry rows" do
+  test "the label and saved view commands have their named entries" do
+    assert_equal VIEW_COMMANDS, Table::VIEWS
+    VIEW_COMMANDS.each do |command|
+      entry = Table.entry_for(command)
+      assert_equal Table.class_name(command), entry.name
+      assert_equal command, entry.command
+      assert_operator entry, :<, T::Entry
+    end
+  end
+
+  test "the table names 152 distinct served commands with registry rows" do
     with_rows = Leverage::Contract.state_machine.fetch("groups").flat_map { |group| group.fetch("rows") }
       .map { |row| row.fetch("command") }
 
-    assert_equal 145, Table::COMMANDS.size
+    assert_equal 152, Table::COMMANDS.size
     assert_equal Table::COMMANDS.uniq, Table::COMMANDS
     Table::COMMANDS.each do |command|
       assert_includes registry.fetch("commands"), command

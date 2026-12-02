@@ -16,7 +16,7 @@ module Leverage
           return unless creator?
 
           body = ctx.request.params
-          params = body.slice("title", "details", "priority", "project_id", "work_reference", "tags")
+          params = body.slice("title", "details", "priority", "project_id", "work_reference", "tags", "label_names")
           if body.key?("mention_id")
             load_request(ctx, body["mention_id"], params)
             return if @invalid_request

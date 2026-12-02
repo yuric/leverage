@@ -44,6 +44,7 @@ module Leverage
       ].freeze
       CHAT = %w[post_chat_message start_mention reply_to_mention report_mention_cost delete_chat_message withdraw_mention ask_mention_again
         reply_to_agent_mention dismiss_agent_mention set_delegate clear_delegate report_mention_limit report_mention_signed_out].freeze
+      VIEWS = %w[create_label change_label remove_label set_task_labels save_view remove_view install_default_views].freeze
       TAGS = %w[add_tag change_tag remove_tag resolve_tag downgrade_tag offer_blocked_task_again].freeze
       # Hosted apps (PRD FR-170 to FR-188): the helper's reports and the
       # owner's answers and controls; its timer is among TIMERS.
@@ -52,7 +53,7 @@ module Leverage
         retry_build record_deploy_receipt report_deploy_failed retry_deploy set_app_share remove_app
       ].freeze
       COMMANDS = (TASK_LOOP + TIMERS + SIGN_IN + ACCOUNTS + HANDOFF + OWNER_CONTROLS + RULES + CHECKS + JOBS +
-        FINISHING + QUESTIONS + PROJECTS + WORKSPACE + CREDENTIALS + HOSTED_APPS + TAGS + CHAT).freeze
+        FINISHING + QUESTIONS + PROJECTS + WORKSPACE + CREDENTIALS + HOSTED_APPS + TAGS + CHAT + VIEWS).freeze
 
       @overrides = {}
 

@@ -72,7 +72,9 @@ module Leverage
         transition = Board.pending_transitions(workspace_id, [ task.id ])[task.id]
         delegation = TaskDelegations.new(workspace_id, [ task ], at: as_of).shape(task, pending: transition, choices: true)
         comments, mentions = thread_mentions(task, at: as_of)
-        { task: Shapes.task_summary(task), delegation: delegation, tags: tags.owner(task.id), inverse_tags: tags.inverse(task.id),
+        labels = Labels.by_task(workspace_id, [ task.id ]).fetch(task.id, [])
+        { task: Shapes.owner_task_summary(task), delegation: delegation, tags: tags.owner(task.id), inverse_tags: tags.inverse(task.id),
+          labels: labels.map { |label| Shapes.workspace_label(label) },
           blocked_release_seat_ids: TagReleaseExclusion.where(workspace_id: workspace_id, task_id: task.id).order(:seat_id).pluck(:seat_id),
           criteria: criteria.map { |criterion| Shapes.criterion(criterion, evidence.fetch(criterion.id, [])) },
           actions: actions(task, items, events),

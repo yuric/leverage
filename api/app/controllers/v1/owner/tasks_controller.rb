@@ -58,6 +58,7 @@ module V1
 
       def set_delegate = control("set_delegate", "set_delegate")
       def clear_delegate = control("clear_delegate", "clear_delegate")
+      def set_labels = control("set_task_labels", "set_task_labels")
 
       def add_tag = control("add_tag", "add_tag")
       def change_tag = tag_control("change_tag", "change_tag")

@@ -36,7 +36,8 @@ class LabelViewCallsTest < CommittingTestCase
     before = Event.where(workspace_id: scenario.workspace_id).maximum(:seq)
     seat = scenario.seat(may_create: true)
     token = scenario.token_for(seat)
-    body = { "title" => "Agent task", "criteria" => [ { "kind" => "build", "statement" => "Add a fixture." } ] }
+    body = { "title" => "Agent task", "criteria" => [ { "kind" => "build", "text" => "Add a fixture." },
+      { "kind" => "review", "text" => "Check the fixture." } ] }
     call("create_task", token: token, key: new_key, body: body.merge("label_names" => [ "eXiStInG" ]))
     assert_response :ok
     assert_response_matches_contract
@@ -58,13 +59,33 @@ class LabelViewCallsTest < CommittingTestCase
   end
 
   test "label limits are command refusals and a different workspace supplies no label" do
-    labels = (1..11).map { |number| create_label("Label #{number}") }
+    names = (1..11).map { |number| "Label #{number}" }
+    labels = names.map { |name| create_label(name) }
     task = add_task("Ten labels", labels.first(10))
-    assert_no_difference [ "Task.count", "TaskLabel.count", "Event.count" ] do
-      owner("set_task_labels", id: task, body: { "label_ids" => labels }, status: :conflict, check_request: false)
+    unlabelled = scenario.task
+    seat = scenario.seat(may_create: true)
+    token = scenario.token_for(seat)
+    criteria = [ { "kind" => "build", "text" => "Add a fixture." }, { "kind" => "review", "text" => "Check the fixture." } ]
+    too_long = Array.new(201) { SecureRandom.uuid }
+    too_many_names = (1..201).map { |index| "Name #{index}" }
+    assert_no_difference [ "Task.count", "TaskLabel.count", "Label.count", "Event.count" ] do
+      owner("set_task_labels", id: unlabelled.id, body: { "label_ids" => labels }, status: :conflict)
       assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
-      owner("add_task", body: { "title" => "Too many", "label_ids" => labels }, status: :conflict, check_request: false)
+      owner("set_task_labels", id: task, body: { "label_ids" => labels }, status: :conflict)
       assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+      owner("add_task", body: { "title" => "Too many", "label_ids" => labels }, status: :conflict)
+      assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+      call("create_task", token: token, key: new_key, body: { "title" => "Too many names", "criteria" => criteria, "label_names" => names })
+      assert_response :conflict
+      assert_response_matches_contract
+      assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+
+      owner("set_task_labels", id: task, body: { "label_ids" => too_long }, status: :unprocessable_entity, check_request: false)
+      owner("add_task", body: { "title" => "Too many", "label_ids" => too_long }, status: :unprocessable_entity, check_request: false)
+      call("create_task", token: token, key: new_key, check_request: false,
+        body: { "title" => "Too many names", "criteria" => criteria, "label_names" => too_many_names })
+      assert_response :unprocessable_entity
+      assert_response_matches_contract
     end
     foreign = Label.create!(workspace_id: Scenario.new.workspace_id, name: "Foreign label", colour: "blue")
     owner("change_label", id: foreign.id, body: { "name" => "Changed", "colour" => "teal" }, status: :not_found)
@@ -81,8 +102,8 @@ class LabelViewCallsTest < CommittingTestCase
     owner("set_delegate", id: chosen.id, body: { "delegate_seat_id" => agent.id })
     first, second = create_label("A"), create_label("B")
     owner("set_task_labels", id: chosen.id, body: { "label_ids" => [ second, first ] })
-    owner("add_tag", id: chosen.id, body: { "severity" => "blocked", "statement" => "Waiting for a sample." })
-    scenario.hold(chosen, reason: "owner_hold")
+    owner("add_tag", id: chosen.id, body: { "kind" => "blocked", "statement" => "Waiting for a sample." })
+    scenario.hold(chosen, reason: "budget")
     now = scenario.database_now
     chosen.update_columns(state_changed_at: now - 26.hours)
     scenario.task(state: "ready", priority: "high", project: project, title: "No labels")
@@ -129,7 +150,70 @@ class LabelViewCallsTest < CommittingTestCase
     assert_equal %w[view.saved view.saved view.saved], Event.where(workspace_id: scenario.workspace_id, subject_kind: "view").order(:seq).pluck(:type)
   end
 
+  test "the view threshold follows the database clock without a command or event" do
+    created = scenario.task(state: "ready")
+    at = scenario.database_now
+    state_changed_at = at - 23.hours
+    created.update_columns(state_changed_at: state_changed_at)
+    view = save_view("Quiet for a day", { "minimum_hours_in_state" => 24 })
+    assert_no_difference [ "Event.count", "Command.count" ] do
+      assert_equal 0, owner("get_view_tasks", id: view).dig("view", "count")
+      with_database_time(state_changed_at + 24.hours) do
+        page = owner("get_view_tasks", id: view)
+        assert_equal [ created.id ], page.fetch("tasks").map { |row| row.dig("task", "id") }
+        assert_equal 1, owner("list_views").fetch("views").sole.fetch("count")
+      end
+    end
+  end
+
+  test "Last change follows a new task event without changing time in state" do
+    first = scenario.task(state: "ready", title: "Changed later")
+    second = scenario.task(state: "ready", title: "Reached Ready later")
+    owner("add_task_comment", id: first.id, body: { "text" => "A newer change in the thread." })
+    last_event = Event.where(workspace_id: scenario.workspace_id, task_id: first.id).order(:seq).last
+    id = save_view("Recently changed", {}, sorting: "last_change")
+    last_change = owner("get_view_tasks", id: id).fetch("tasks")
+    assert_equal [ first.id, second.id ], last_change.map { |row| row.dig("task", "id") }
+    assert_equal Leverage::Reads::Shapes.time(last_event.at), last_change.first.fetch("last_changed_at")
+    assert_equal Leverage::Reads::Shapes.time(first.reload.state_changed_at), last_change.first.dig("task", "state_changed_at")
+    board = owner("get_board")
+    assert board.fetch("as_of")
+    card = board.fetch("tasks").find { |row| row.dig("task", "id") == first.id }
+    assert_equal last_change.first.fetch("last_changed_at"), card.fetch("last_changed_at")
+  end
+
+  test "task agent selection prioritizes holder then builder then delegate consistently" do
+    holder = scenario.seat
+    builder = scenario.seat
+    delegate = scenario.seat
+    carrying = scenario.task(state: "working", builder: holder)
+    carrying.update_columns(builder_seat_id: builder.id, delegate_seat_id: delegate.id)
+    no_holder = scenario.task(state: "done", builder: builder)
+    no_holder.update_columns(delegate_seat_id: delegate.id)
+    delegated = scenario.task(state: "ready")
+    owner("set_delegate", id: delegated.id, body: { "delegate_seat_id" => delegate.id })
+    ids = { carrying.id => holder.id, no_holder.id => builder.id, delegated.id => delegate.id }
+    board = owner("get_board").fetch("tasks")
+    assert_equal ids, board.to_h { |row| [ row.dig("task", "id"), row.fetch("agent_id") ] }
+
+    ids.each_with_index do |(task, agent), position|
+      view = save_view("By agent #{position}", { "agent_ids" => [ agent ] }, position: position)
+      assert_equal [ task ], owner("get_view_tasks", id: view).fetch("tasks").map { |row| row.dig("task", "id") }
+    end
+    view = save_view("No status flags", { "delegate_seat_ids" => [ nil ], "has_open_blocked_tag" => false, "waiting_on_you" => false })
+    assert_empty owner("get_view_tasks", id: view).fetch("tasks")
+  end
+
   private
+
+  def with_database_time(at)
+    timeline = Leverage::Reads::TaskTimeline
+    original = timeline.method(:database_now)
+    timeline.define_singleton_method(:database_now) { at }
+    yield
+  ensure
+    timeline.define_singleton_method(:database_now, original)
+  end
 
   def owner(operation, id: nil, body: nil, status: :ok, check_request: true)
     call(operation, token: scenario.owner_token, key: new_key, ids: { "id" => id }, body: body, check_request: check_request)
@@ -146,9 +230,9 @@ class LabelViewCallsTest < CommittingTestCase
     owner("add_task", body: { "title" => title, "label_ids" => ids }).dig("result", "task_id")
   end
 
-  def save_view(name, filters, id: nil, position: 0)
+  def save_view(name, filters, id: nil, position: 0, sorting: "time_in_state")
     body = { "id" => id, "name" => name, "filters" => filters, "position" => position, "layout" => "list",
-      "grouping" => "label", "sorting" => "time_in_state" }.compact
+      "grouping" => "label", "sorting" => sorting }.compact
     owner("save_view", body: body).dig("result", "view_id")
   end
 end
