@@ -9,6 +9,8 @@ Claude approved the milestone 8 contract (FR-121 to FR-154). On the
 Directing agents branch, Agents opens a read-only floor, and Command-K
 or Command-F opens the command menu. The floor previews the next build
 task and shows reported spend since midnight on the owner’s Mac.
+The menu keeps at least one result from each matching kind. Saved view
+and label results open Task board at this checkpoint.
 The six checkpoints and Claude’s decisions are in
 [the implementation record](docs/IMPLEMENTATION.md#in-flight).
 
