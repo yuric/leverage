@@ -1,4 +1,5 @@
 require "test_helper"
+require_relative "../support/http_calls"
 
 # The seam to later milestones, from data (milestone 2 plan §1.2): every
 # registry operation that Leverage::Http::RouteTable does not serve answers
@@ -34,9 +35,9 @@ class SeamsTest < ActionDispatch::IntegrationTest
     Leverage::Http::RouteTable::ROUTES.each_key { |operation_id| assert_includes ids, operation_id }
   end
 
-  test "every registry operation is served" do
+  test "only checkpoint 6 operations remain unserved" do
     ids = unserved.map { |operation| operation.fetch("operation_id") }
-    assert_empty ids
+    assert_equal HttpCalls::C6_OPERATIONS.sort, ids.sort
     %w[claim_next_job submit_job_result list_rules add_rule save_rule enable_rule disable_rule revert_rule remove_rule
        rerun_check override_check draft_contract].each { |operation_id| refute_includes ids, operation_id }
   end

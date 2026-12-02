@@ -69,9 +69,16 @@ class TableGroupsTest < ActiveSupport::TestCase
   ].freeze
   HOSTED_TIMER = "hosted_request_timeout".freeze
 
+  CHAT_COMMANDS = %w[
+    post_chat_message start_mention reply_to_mention report_mention_cost delete_chat_message withdraw_mention ask_mention_again
+    reply_to_agent_mention dismiss_agent_mention set_delegate clear_delegate report_mention_limit report_mention_signed_out
+  ].freeze
+  MENTION_TIMER = "mention_attempt_expiry".freeze
+  C6_COMMANDS = %w[change_label create_label install_default_views remove_label remove_view save_view set_task_labels].freeze
+
   test "the Questions and approvals commands are served in their groups" do
-    assert_equal 131, Table::COMMANDS.size
-    assert_equal registry.fetch("commands").sort, Table::COMMANDS.sort
+    assert_equal 145, Table::COMMANDS.size
+    assert_equal registry.fetch("commands").sort, (Table::COMMANDS + C6_COMMANDS).sort
     assert_equal MILESTONE_5_TIMERS, Table::TIMERS.drop(11).first(2)
     MILESTONE_5.each do |group, commands|
       assert Table.const_defined?(group, false), group
@@ -99,7 +106,7 @@ class TableGroupsTest < ActiveSupport::TestCase
   test "the Credentials commands are served with their named entry classes" do
     refute Table.const_defined?(:PENDING, false)
     assert_equal CREDENTIAL_COMMANDS, Table::CREDENTIALS
-    assert_equal [ CREDENTIAL_TIMER, "agent_restart" ], Table::TIMERS.last(3).first(2)
+    assert_equal [ CREDENTIAL_TIMER, "agent_restart" ], Table::TIMERS.last(4).first(2)
     (CREDENTIAL_COMMANDS + [ CREDENTIAL_TIMER ]).each do |command|
       assert Table.include?(command), command
       entry = Table.entry_for(command)
@@ -111,7 +118,7 @@ class TableGroupsTest < ActiveSupport::TestCase
 
   test "the Hosted apps commands are served in their group with their named entry classes" do
     assert_equal HOSTED_APPS, Table::HOSTED_APPS
-    assert_equal HOSTED_TIMER, Table::TIMERS.last
+    assert_equal [ HOSTED_TIMER, MENTION_TIMER ], Table::TIMERS.last(2)
     (HOSTED_APPS + [ HOSTED_TIMER ]).each do |command|
       entry = Table.entry_for(command)
       assert_equal Table.class_name(command), entry.name
@@ -119,11 +126,22 @@ class TableGroupsTest < ActiveSupport::TestCase
     end
   end
 
-  test "the table names 131 distinct served commands with registry rows" do
+  test "Chat and delegation commands and attempt expiry have their named entries" do
+    assert_equal CHAT_COMMANDS, Table::CHAT
+    assert_includes Table::TIMERS, MENTION_TIMER
+    (CHAT_COMMANDS + [ MENTION_TIMER ]).each do |command|
+      entry = Table.entry_for(command)
+      assert_equal Table.class_name(command), entry.name
+      assert_equal command, entry.command
+      assert_operator entry, :<, T::Entry
+    end
+  end
+
+  test "the table names 145 distinct served commands with registry rows" do
     with_rows = Leverage::Contract.state_machine.fetch("groups").flat_map { |group| group.fetch("rows") }
       .map { |row| row.fetch("command") }
 
-    assert_equal 131, Table::COMMANDS.size
+    assert_equal 145, Table::COMMANDS.size
     assert_equal Table::COMMANDS.uniq, Table::COMMANDS
     Table::COMMANDS.each do |command|
       assert_includes registry.fetch("commands"), command
@@ -180,9 +198,9 @@ class TableGroupsTest < ActiveSupport::TestCase
 
   test "each entry is implemented and each new timer writes nothing when nothing is due" do
     ctx = Scenario.new.context
-    timers = NEW_TIMERS + MILESTONE_5_TIMERS + [ CREDENTIAL_TIMER, HOSTED_TIMER ]
+    timers = NEW_TIMERS + MILESTONE_5_TIMERS + [ CREDENTIAL_TIMER, HOSTED_TIMER, MENTION_TIMER ]
     commands = NEW_COMMANDS.values.flatten + MILESTONE_5.values.flatten + MILESTONE_5_TIMERS +
-      CREDENTIAL_COMMANDS + [ CREDENTIAL_TIMER ] + HOSTED_APPS + [ HOSTED_TIMER ]
+      CREDENTIAL_COMMANDS + [ CREDENTIAL_TIMER ] + HOSTED_APPS + [ HOSTED_TIMER ] + CHAT_COMMANDS + [ MENTION_TIMER ]
     commands.each do |command|
       source = Rails.root.join("lib/leverage/transitions/entries/#{command}.rb").read
       refute_match(/not built yet|NotImplementedError/, source, command)

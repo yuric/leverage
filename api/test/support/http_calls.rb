@@ -11,6 +11,9 @@
 #        ids: { "id" => task.id, "cid" => criterion.id }, body: { "evidence" => ... })
 #   call("get_next", token: builder_token, query: { "wait" => 0 })
 module HttpCalls
+  # The contract reserves these operations for checkpoint 6.
+  C6_OPERATIONS = %w[change_label create_label get_view_tasks list_labels list_views remove_label remove_view save_view set_task_labels].freeze
+
   # A registry operation by id.
   def self.operation(operation_id)
     @operations ||= Leverage::Contract.registry.fetch("operations").to_h { |op| [ op.fetch("operation_id"), op ] }

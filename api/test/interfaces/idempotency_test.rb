@@ -37,7 +37,8 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   TABLES = [
     Event, Command, Task, Criterion, Evidence, Review, TaskStep, Hold, BriefingAcknowledgement, Seat, Credential,
     HelperRequest, Helper, Session, User, Workspace, InboxItem, Rule, RuleVersion, RuleCheck, RuleCheckAttempt, Job,
-    PendingTransition, Action, Question, AccessRequest, AccessResponse, InboxNote, SeatCapability, TaskTag, TagReleaseExclusion, Comment, Project, BriefEntry, CredentialReading
+    PendingTransition, Action, Question, AccessRequest, AccessResponse, InboxNote, SeatCapability, TaskTag, TagReleaseExclusion, Comment, Project, BriefEntry, CredentialReading,
+    ChatMessage, Mention, MentionAttempt
   ].freeze
 
   # One call: who sends it and with what. Each case below returns one.
@@ -47,6 +48,17 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
 
   # operation => the method that builds its state and returns its Call.
   CASES = {
+    "post_chat_message" => :post_chat_message,
+    "start_mention" => :start_mention,
+    "reply_to_mention" => :reply_to_mention,
+    "report_mention_cost" => :report_mention_cost,
+    "delete_chat_message" => :delete_chat_message,
+    "withdraw_mention" => :withdraw_mention,
+    "ask_mention_again" => :ask_mention_again,
+    "reply_to_agent_mention" => :reply_to_agent_mention,
+    "dismiss_agent_mention" => :dismiss_agent_mention,
+    "set_delegate" => :set_delegate,
+    "clear_delegate" => :clear_delegate,
     "create_task" => :create_task,
     "report_model" => :report_model,
     "add_comment" => :add_comment,
@@ -174,7 +186,9 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     "give_verdict (failed)" => [ "give_verdict", :give_failed_verdict ],
     "submit_job_result (a draft)" => [ "submit_job_result", :submit_draft_result ],
     "report_limit (a job)" => [ "report_limit", :report_job_limit ],
-    "report_signed_out (a job)" => [ "report_signed_out", :report_job_signed_out ]
+    "report_signed_out (a job)" => [ "report_signed_out", :report_job_signed_out ],
+    "report_limit (a mention)" => [ "report_limit", :report_mention_limit ],
+    "report_signed_out (a mention)" => [ "report_signed_out", :report_mention_signed_out ]
   }.freeze
 
   setup do
@@ -349,7 +363,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     return if %w[create_owner sign_in_owner].include?(operation)
 
     call(operation, token: call_data.token, key: key, ids: call_data.ids, body: call_data.body,
-      raw: JSON.pretty_generate(call_data.body))
+      raw: "#{JSON.pretty_generate(call_data.body)}\n")
     assert_response :unprocessable_entity
     assert_equal "key_reused", response.parsed_body.dig("error", "code")
     assert_response_matches_contract
@@ -390,6 +404,83 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   end
 
   def counts = TABLES.to_h { |model| [ model.name, model.count ] }
+
+  def post_chat_message
+    owner_call(body: { "text" => "Please look at this.", "mentioned_seat_ids" => [ builder_seat.id ] })
+  end
+
+  def posted_mention
+    engine("declare_capabilities", builder_seat, { "capabilities" => [ "mention" ] })
+    engine("post_chat_message", @scenario.owner, post_chat_message.body, caller_kind: "owner").result
+  end
+
+  def start_mention
+    Call.new(token: token(builder_seat), ids: { "id" => posted_mention.fetch("mention_ids").sole })
+  end
+
+  def started_mention
+    path = start_mention.ids
+    result = engine("start_mention", builder_seat, path).result
+    [ path, result.fetch("attempt_id") ]
+  end
+
+  def reply_to_mention
+    path, attempt_id = started_mention
+    Call.new(token: token(builder_seat), ids: path, body: { "attempt_id" => attempt_id, "text" => "I checked." })
+  end
+
+  def report_mention_cost
+    path, attempt_id = started_mention
+    Call.new(token: token(builder_seat), ids: path, body: { "attempt_id" => attempt_id, "tokens" => 7, "spend" => 0.25 })
+  end
+
+  def delete_chat_message = owner_call(ids: { "id" => posted_mention.fetch("message_id") })
+
+  def withdraw_mention = owner_call(ids: start_mention.ids)
+
+  def ask_mention_again
+    path, attempt_id = started_mention
+    due = @scenario.database_now - 1.second
+    MentionAttempt.find(attempt_id).update!(opened_at: due - 10.minutes, ends_at: due)
+    Leverage::Sweep.sweep_workspace(@scenario.workspace_id)
+    owner_call(ids: path)
+  end
+
+  def mentioned_owner
+    reply = reply_to_mention
+    mentions = [ { "alias" => "owner" } ]
+    result = engine("reply_to_mention", builder_seat, reply.ids.merge(reply.body).merge("mentions" => mentions)).result
+    { "id" => result.fetch("outcomes").sole.fetch("mention_id") }
+  end
+
+  def reply_to_agent_mention = owner_call(ids: mentioned_owner, body: { "text" => "Thanks for the details." })
+
+  def dismiss_agent_mention = owner_call(ids: mentioned_owner, body: {})
+
+  def set_delegate
+    owner_call(ids: { "id" => @scenario.task(state: "backlog").id }, body: { "delegate_seat_id" => builder_seat.id })
+  end
+
+  def clear_delegate
+    request = set_delegate
+    engine("set_delegate", @scenario.owner, request.ids.merge(request.body), caller_kind: "owner")
+    owner_call(ids: request.ids)
+  end
+
+  def mention_interruption
+    _, attempt_id = started_mention
+    { "credential_id" => builder_seat.credential_id, "seat_id" => builder_seat.id, "mention_attempt_id" => attempt_id,
+      "observed_at" => @scenario.database_now.utc.iso8601(6), "tool_version" => "0.0.0-made-up" }
+  end
+
+  def report_mention_limit
+    body = mention_interruption.merge("window" => "five_hour", "reset_at" => (@scenario.database_now + 3600).utc.iso8601(6))
+    helper_call(ids: { "id" => builder_seat.credential_id }, body: body)
+  end
+
+  def report_mention_signed_out
+    helper_call(ids: { "id" => builder_seat.credential_id }, body: mention_interruption)
+  end
 
   def add_comment
     Call.new(token: token(builder_seat), ids: { "id" => working_task.id }, body: { "text" => "A made-up builder comment." })
