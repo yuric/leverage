@@ -66,6 +66,7 @@ public struct ImaginariumSource: Encodable, Equatable, Sendable {
 
 /// `AddTaskRequest`. An Imaginarium idea carries its ready-made criteria.
 public struct AddTaskRequest: Encodable, Equatable, Sendable {
+    public var tags: [ContractTag]?
     public let title: String
     public let details: String?
     public let criteria: [CriterionInput]?
@@ -93,13 +94,14 @@ public struct AddTaskRequest: Encodable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case title, details, criteria, actions, priority, state, imaginarium
+        case tags, title, details, criteria, actions, priority, state, imaginarium
         case projectID = "project_id"
         case workReference = "work_reference"
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(tags, forKey: .tags)
         try container.encode(title, forKey: .title)
         try container.encodeIfPresent(details, forKey: .details)
         try container.encodeIfPresent(criteria, forKey: .criteria)
@@ -115,6 +117,7 @@ public struct AddTaskRequest: Encodable, Equatable, Sendable {
 /// `CompleteContractRequest`: every field, the form's values sent again
 /// (IN-20).
 public struct CompleteContractRequest: Codable, Equatable, Sendable {
+    public var tags: [ContractTag]?
     public let title: String
     public let details: String?
     public let criteria: [CriterionInput]
@@ -140,7 +143,7 @@ public struct CompleteContractRequest: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case binding
-        case title, details, criteria, actions
+        case tags, title, details, criteria, actions
         case minimumStrengthRank = "minimum_strength_rank"
         case budgetCap = "budget_cap"
         case workReference = "work_reference"
@@ -149,6 +152,7 @@ public struct CompleteContractRequest: Codable, Equatable, Sendable {
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(binding, forKey: .binding)
+        try container.encodeIfPresent(tags, forKey: .tags)
         try container.encode(title, forKey: .title)
         try container.encode(details, forKey: .details)
         try container.encode(criteria, forKey: .criteria)
@@ -296,7 +300,7 @@ public struct AcknowledgeBriefingRequest: Encodable, Equatable, Sendable {
 
 /// The evidence of `PassCriterionRequest`: an `https` link, or a note
 /// locating the proof inside the work reference.
-public struct EvidenceInput: Encodable, Equatable, Sendable {
+public struct EvidenceInput: Codable, Equatable, Sendable {
     public let kind: EvidenceKind
     public let value: String
 

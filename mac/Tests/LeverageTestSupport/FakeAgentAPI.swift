@@ -34,6 +34,9 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
         public var submitTask: @Sendable (UUID, SubmitTaskRequest, IdempotencyKey) async throws -> PlainOutcome = {
             _, _, _ in throw FakeAPIError.notScripted(.submitTask)
         }
+        public var updateTag: @Sendable (UUID, UUID, HolderTagAction, IdempotencyKey) async throws -> PlainOutcome = {
+            _, _, action, _ in throw FakeAPIError.notScripted(action.operation)
+        }
         public var releaseTask: @Sendable (UUID, ReleaseReason, IdempotencyKey) async throws -> PlainOutcome = {
             _, _, _ in throw FakeAPIError.notScripted(.releaseTask)
         }
@@ -150,6 +153,11 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
     public func submitTask(taskID: UUID, _ request: SubmitTaskRequest, key: IdempotencyKey) async throws
         -> PlainOutcome {
         try await record(.submitTask, Self.id(taskID), key: key, body: request).submitTask(taskID, request, key)
+    }
+
+    public func updateTag(taskID: UUID, tagID: UUID, _ action: HolderTagAction, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(action.operation, ["id": taskID.contractString, "tid": tagID.contractString], key: key, body: action)
+            .updateTag(taskID, tagID, action, key)
     }
 
     public func releaseTask(taskID: UUID, reason: ReleaseReason, key: IdempotencyKey) async throws -> PlainOutcome {

@@ -39,6 +39,7 @@ public struct OwnerSessionIdentity: Codable, Equatable, Sendable, CustomStringCo
 
 /// `BoardTask`: one card of the board.
 public struct BoardTask: Codable, Equatable, Sendable {
+    public var tags: [OwnerTaskTag]?
     public let task: TaskSummary
     public let blocked: Bool
     public let holdReasons: [HoldReason]
@@ -76,6 +77,7 @@ public struct BoardTask: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case tags
         case task, blocked, checking
         case holdReasons = "hold_reasons"
         case waitingForCredentialID = "waiting_for_credential_id"
@@ -205,6 +207,8 @@ public struct EventsPage: Codable, Equatable, Sendable {
 /// `TaskPage`: `GET /v1/owner/tasks/{id}`, with the task's events and the
 /// names its log needs (IN-35).
 public struct TaskPage: Codable, Equatable, Sendable {
+    public var tags: [OwnerTaskTag]?
+    public var inverseTags: [OwnerTaskTag]?
     public let task: TaskSummary
     public let criteria: [Criterion]
     public let actions: [Action]
@@ -274,6 +278,8 @@ public struct TaskPage: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case tags
+        case inverseTags = "inverse_tags"
         case task, criteria, actions, questions, holds, reviews, events, names, steps, pending, draft
         case storedComments = "comments"
         case lifetimeSeconds = "lifetime_seconds"

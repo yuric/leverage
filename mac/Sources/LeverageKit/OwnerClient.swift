@@ -345,6 +345,10 @@ extension OwnerClient {
         try await transport.command(.returnForRework, path: ["id": taskID.contractString], body: request, key: key)
     }
 
+    public func updateTag(taskID: UUID, _ action: OwnerTagAction, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(action.operation, path: action.path(taskID: taskID), body: action, key: key)
+    }
+
     public func offerTaskAgain(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
         try await transport.command(.offerTaskAgain, path: ["id": taskID.contractString], key: key)
     }

@@ -163,6 +163,36 @@ struct ClientPathsTests {
         },
         "get_imaginarium_catalog": ClientCall { _ = try await $0.owner.imaginariumCatalog() },
         "get_workspace_export": ClientCall { _ = try await $0.owner.workspaceExport() },
+        "add_tag": ClientCall(path: ["id": F.id(F.task)]) {
+            let result = try await $0.owner.updateTag(taskID: F.task,
+                .add(.init(kind: .warning, statement: "Watch the report.")), key: F.key("add_tag"))
+            let id = try #require(result.completedResult()?["tag_id"]?.stringValue)
+            #expect(UUID(uuidString: id) != nil)
+        },
+        "change_tag": ClientCall(path: ["id": F.id(F.task), "tid": F.id(F.request)]) {
+            _ = try await $0.owner.updateTag(taskID: F.task,
+                .change(F.request, revision: 1, kind: .blocked), key: F.key("change_tag"))
+        },
+        "remove_tag": ClientCall(path: ["id": F.id(F.task), "tid": F.id(F.request)]) {
+            _ = try await $0.owner.updateTag(taskID: F.task,
+                .remove(F.request, revision: 1), key: F.key("remove_tag"))
+        },
+        "resolve_task_tag": ClientCall(path: ["id": F.id(F.task), "tid": F.id(F.request)]) {
+            _ = try await $0.owner.updateTag(taskID: F.task,
+                .resolve(F.request, revision: 1), key: F.key("resolve_task_tag"))
+        },
+        "offer_blocked_task_again": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.owner.updateTag(taskID: F.task,
+                .offerAgain([F.seat]), key: F.key("offer_blocked_task_again"))
+        },
+        "resolve_tag": ClientCall(path: ["id": F.id(F.task), "tid": F.id(F.request)]) {
+            _ = try await $0.agent.updateTag(taskID: F.task, tagID: F.request,
+                .resolve(revision: 1, evidence: .init(kind: .note, value: "See the report.")), key: F.key("resolve_tag"))
+        },
+        "downgrade_tag": ClientCall(path: ["id": F.id(F.task), "tid": F.id(F.request)]) {
+            _ = try await $0.agent.updateTag(taskID: F.task, tagID: F.request,
+                .downgrade(revision: 1, reason: "Work can continue."), key: F.key("downgrade_tag"))
+        },
         "get_inbox_navigation": ClientCall(
             path: ["id": F.id(F.request)], query: ["revision": "2", "choice": "open_agents"]
         ) {

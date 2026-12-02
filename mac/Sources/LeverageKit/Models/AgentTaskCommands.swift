@@ -32,6 +32,7 @@ public struct ReportedModel: Codable, Equatable, Sendable {
 
 /// The contract an agent supplies when adding a task.
 public struct CreateTaskRequest: Encodable, Equatable, Sendable {
+    public var tags: [ContractTag]?
     public let title: String
     public let details: String?
     public let criteria: [CriterionInput]
@@ -52,13 +53,14 @@ public struct CreateTaskRequest: Encodable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case title, details, criteria, priority
+        case tags, title, details, criteria, priority
         case projectID = "project_id"
         case workReference = "work_reference"
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(tags, forKey: .tags)
         try container.encode(title, forKey: .title)
         try container.encodeIfPresent(details, forKey: .details)
         try container.encode(criteria, forKey: .criteria)

@@ -152,6 +152,7 @@ struct ContractExamplesTests {
         "AccessRequestedCompleted": decodes(CommandOutcome<AccessRequested>.self),
         "AccessRequest": decodes(AccessRequest.self),
         "InboxNavigation": decodes(InboxNavigation.self),
+        "TagAddedCompleted": decodes(PlainOutcome.self),
         "InboxNoteAddedCompleted": decodes(PlainOutcome.self),
         "ImaginariumCatalog": decodes(ImaginariumCatalog.self),
         "WorkspaceExport": decodes(WorkspaceExport.self),
@@ -272,7 +273,7 @@ struct ContractExamplesTests {
                 }
             }
         }
-        #expect(decoded == 871)
+        #expect(decoded == 927)
     }
 
     @Test("every reader's contract example decodes and keeps its required fields")

@@ -77,6 +77,10 @@ public struct AgentClient: AgentAPI {
         try await transport.command(.submitTask, path: ["id": taskID.contractString], body: request, key: key)
     }
 
+    public func updateTag(taskID: UUID, tagID: UUID, _ action: HolderTagAction, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(action.operation, path: ["id": taskID.contractString, "tid": tagID.contractString], body: action, key: key)
+    }
+
     public func releaseTask(taskID: UUID, reason: ReleaseReason, key: IdempotencyKey) async throws -> PlainOutcome {
         try await transport.command(
             .releaseTask, path: ["id": taskID.contractString], body: ReleaseTaskRequest(reason: reason), key: key)

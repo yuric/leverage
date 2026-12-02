@@ -36,6 +36,8 @@ public protocol AgentAPI: Sendable {
     /// `submit_task`.
     func submitTask(taskID: UUID, _ request: SubmitTaskRequest, key: IdempotencyKey) async throws -> PlainOutcome
     /// `release_task`, with a reason a seat may choose.
+    func updateTag(taskID: UUID, tagID: UUID, _ action: HolderTagAction, key: IdempotencyKey) async throws -> PlainOutcome
+
     func releaseTask(taskID: UUID, reason: ReleaseReason, key: IdempotencyKey) async throws -> PlainOutcome
 
     // Reviewing.

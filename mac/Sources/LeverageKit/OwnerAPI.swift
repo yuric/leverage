@@ -184,6 +184,8 @@ public protocol OwnerAPI: Sendable {
     func returnForRework(taskID: UUID, _ request: ReturnForReworkRequest, key: IdempotencyKey) async throws
         -> PlainOutcome
     /// `offer_task_again`.
+    func updateTag(taskID: UUID, _ action: OwnerTagAction, key: IdempotencyKey) async throws -> PlainOutcome
+
     func offerTaskAgain(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     /// `grant_access`.
     func grantAccess(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
