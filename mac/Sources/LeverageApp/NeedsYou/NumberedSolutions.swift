@@ -7,6 +7,10 @@ struct NumberedPick: Identifiable, Equatable {
     let row: NeedsYouRow
     let solution: InboxSolution
     var id: UUID { row.id }
+    var mention: OwnerMentionEntry? {
+        guard let id = solution.shownValues["mention_id"]?.stringValue.flatMap(UUID.init(uuidString:)) else { return nil }
+        return row.item?.mentions.first { $0.id == id }
+    }
     var binding: SolutionBinding? {
         row.item?.revision.map {
             SolutionBinding(itemID: row.id, revision: $0, choice: solution.choice, shownValues: solution.shownValues)
@@ -82,6 +86,10 @@ extension NeedsYouModel {
             let key = binding.choice == .raiseCap ? "budget_cap" : "budget"
             solutionText = binding.shownValues[key]?.numberValue?.formatted(
                 .number.grouping(.never).precision(.fractionLength(2...6)).locale(locale)) ?? ""
+            solutionEditor = pick
+        case .reply:
+            guard pick.mention != nil else { return }
+            solutionText = ""
             solutionEditor = pick
         case .overrideOnce, .connectSeat, .cancel, .turnRuleOff, .remove:
             solutionText = binding.shownValues["reason"]?.stringValue ?? ""
@@ -166,6 +174,7 @@ extension NeedsYouModel {
         guard let pick = solutionEditor, !isBusy(pick.id) else { return false }
         let text = solutionText.trimmingCharacters(in: .whitespacesAndNewlines)
         switch pick.solution.choice {
+        case .reply: return !text.isEmpty && text.unicodeScalars.count <= AddCommentRequest.textLimit
         case .overrideOnce: return !text.isEmpty
         case .raiseCap, .changeBudget: return text.isEmpty || SpendingAmount.parse(text, locale: locale, fractionDigits: 6) != nil
         default: return true
@@ -262,6 +271,12 @@ extension NeedsYouModel {
         let request = item.facts["access_request_id"]?.stringValue.flatMap(UUID.init(uuidString:))
         let action = actionID ?? item.actionID ?? (item.actionIDs.count == 1 ? item.actionIDs.first : nil)
         switch binding.choice {
+        case .reply, .dismiss:
+            guard let mention = shown["mention_id"]?.stringValue.flatMap(UUID.init(uuidString:)),
+                  item.mentions.contains(where: { $0.id == mention }) else { return nil }
+            return binding.choice == .reply
+                ? command(.replyToAgentMention, mention, ["text": .string(enteredText)])
+                : command(.dismissAgentMention, mention)
         case .other where item.kind == .questionPassedOn:
             return command(.answerQuestion, item.questionID, ["answer": .string(enteredText)])
         case .markAccessGranted where item.kind == .accessRequest,

@@ -25,6 +25,7 @@ enum CopyCatalogs {
         CredentialsCopy.self,
         AddTokenCopy.self,
         NeedsYouCopy.self,
+        ChatCopy.self,
         HandoffCopy.self,
         ImaginariumCopy.self,
         RulesCopy.self,

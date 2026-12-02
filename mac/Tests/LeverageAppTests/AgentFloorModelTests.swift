@@ -119,6 +119,22 @@ struct AgentFloorModelTests {
         #expect(needsYou.failure(for: oldest.id) != nil)
     }
 
+    @Test("FR-121 Replying in chat shows elapsed time alone and beside existing work")
+    func replyLine() throws {
+        let working = try Self.floor("working", done: 0, replying: true)
+        let replying = try Self.floor("replying_in_chat", done: 0, holdingTask: false, replying: true)
+        let workingCard = try #require(working.cards.first)
+        let replyingCard = try #require(replying.cards.first)
+        let workingView = AgentFloorCardPresentation(card: workingCard, asOf: working.asOf)
+        let replyingView = AgentFloorCardPresentation(card: replyingCard, asOf: replying.asOf)
+        #expect(workingCard.state == .working)
+        #expect(workingView.workLine == "On this task for 15 minutes")
+        #expect(workingView.replyLine == "Replying in chat for 2 minutes")
+        #expect(replyingCard.state == .replyingInChat)
+        #expect(replyingView.workLine == nil)
+        #expect(replyingView.replyLine == "Replying in chat for 2 minutes")
+    }
+
     @Test("waiting controls name their agent for VoiceOver")
     func waitingControlLabels() throws {
         let floor = try Self.floor("waiting_on_you", done: 0)
@@ -199,7 +215,7 @@ struct AgentFloorModelTests {
     }
 
     nonisolated private static func floor(_ state: String, done: Int, role: SeatRole = .builder,
-                                          holdingTask: Bool? = nil, oldest: InboxItem? = nil) throws -> AgentFloor {
+                                          holdingTask: Bool? = nil, oldest: InboxItem? = nil, replying: Bool = false) throws -> AgentFloor {
         let item = try oldest.map { String(decoding: try LeverageJSON.encoder().encode($0), as: UTF8.self) } ?? "null"
         let task = """
             {"kind":"task","task":{"id":"00000000-0000-4000-8000-000000000002",
@@ -215,7 +231,9 @@ struct AgentFloorModelTests {
                       "last_polled_at":"2026-12-01T08:10:00Z","present":\(state != "not_connected")},
               "state":"\(state)","since":"2026-12-01T08:10:00Z",
               "work":\((holdingTask ?? (state != "idle")) ? task : "null"),
-              "next_build_task":null,"open_mention_attempt_id":null,"reply_started_at":null,
+              "next_build_task":null,
+              "open_mention_attempt_id":\(replying ? "\"00000000-0000-4000-8000-000000000004\"" : "null"),
+              "reply_started_at":\(replying ? "\"2026-12-01T08:13:00Z\"" : "null"),
               "waiting_for_credential_id":null,"credential_name":null,"reset_at":null,
               "wait_reason":"owner_hold","oldest_item":\(item),"more_items":2
             }],"disabled_seats":[{"id":"00000000-0000-4000-8000-000000000003","name":"Turned-off agent"}],

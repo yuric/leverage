@@ -13,6 +13,9 @@ struct NeedsYouOptions: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(row.solutions.enumerated()), id: \.offset) { index, solution in
                 let label = NeedsYouCopy.numbered(index + 1, text: solution.text)
+                if solution.choice == .reply, let entry = NumberedPick(row: row, solution: solution).mention {
+                    OwnerMentionSource(entry: entry)
+                }
                 if solution.choice == .other {
                     other(label: label)
                 } else {
@@ -159,6 +162,15 @@ private struct NumberedSolutionSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(verbatim: pick.solution.text).font(.headline)
             switch pick.solution.choice {
+            case .reply:
+                if let entry = pick.mention { OwnerMentionSource(entry: entry) }
+                TextField(ChatCopy.writeReply.text, text: $model.solutionText, axis: .vertical)
+                    .lineLimit(2...8)
+                    .accessibilityLabel(ChatCopy.writeReply.text)
+                if model.solutionText.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count
+                    > AddCommentRequest.textLimit {
+                    Text(ChatCopy.textTooLong.text).foregroundStyle(Tokens.Tone.stop.foreground)
+                }
             case .overrideOnce:
                 TextField(NeedsYouCopy.letThroughPlaceholder.text, text: $model.solutionText, axis: .vertical)
                     .accessibilityLabel(NeedsYouCopy.letThroughPlaceholder.text)
@@ -211,6 +223,7 @@ private struct NumberedSolutionSheet: View {
 
     private var confirmText: String {
         switch pick.solution.choice {
+        case .reply: ChatCopy.send.text
         case .cancel: NeedsYouCopy.cancelConfirm.text
         case .remove: CredentialsCopy.remove.text
         case .overrideOnce: NeedsYouCopy.letThroughConfirm.text

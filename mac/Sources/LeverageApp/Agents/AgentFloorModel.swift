@@ -125,6 +125,13 @@ struct AgentFloorCardPresentation {
             (card.seat.role == .builder || card.seat.role == .general)
     }
 
+    var replyLine: String? {
+        guard card.openMentionAttemptID != nil, let started = card.replyStartedAt else { return nil }
+        return ChatCopy.replyInProgress.filled([
+            "time": DurationWords.text(seconds: max(0, Int(asOf.timeIntervalSince(started))))
+        ])
+    }
+
     var waitLine: String? {
         guard card.state == .waitingOnYou, let since = card.since else { return nil }
         return timed(.waitElapsed, since: since)

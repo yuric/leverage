@@ -227,7 +227,8 @@ enum NeedsYouWords {
         let account = names.accountName(credentialID(of: item))
         switch item.kind {
         case .agentMentionedYou:
-            return NeedsYouCopy.mentionedHeading.filled(["agent": agentName(item.aboutID, page: nil, names: names)])
+            let agent = item.agentName ?? agentName(item.aboutID, page: nil, names: names)
+            return NeedsYouCopy.mentionedHeading.filled(["agent": agent])
         case .accountSignedOut: return NeedsYouCopy.signedOutHeading.filled(["account": account])
         case .limitWithNoResetTime: return NeedsYouCopy.limitHeading.filled(["account": account])
         case .pastRoundLimit:

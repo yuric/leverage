@@ -35,6 +35,7 @@ struct Toolbar: View {
         switch context.navigator.place {
         case .board: ShellCopy.tabBoard
         case .needsYou: ShellCopy.tabNeedsYou
+        case .chat: ShellCopy.tabChat
         case .decided: ShellCopy.tabDecided
         case .activity: ShellCopy.tabActivity
         case .agents: ShellCopy.tabAgents

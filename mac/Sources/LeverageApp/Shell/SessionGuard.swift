@@ -67,6 +67,43 @@ struct SessionGuard: OwnerAPI {
     func searchWorkspace(query: String) async throws -> WorkspaceSearch {
         try await guarded { try await base.searchWorkspace(query: query) }
     }
+    func ownerChat(before: UUID?) async throws -> OwnerChatPage {
+        try await guarded { try await base.ownerChat(before: before) }
+    }
+
+    func postChatMessage(_ request: PostChatMessageRequest, key: IdempotencyKey) async throws -> CommandOutcome<ChatPosted> {
+        try await guarded { try await base.postChatMessage(request, key: key) }
+    }
+
+    func deleteChatMessage(messageID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.deleteChatMessage(messageID: messageID, key: key) }
+    }
+
+    func withdrawMention(mentionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.withdrawMention(mentionID: mentionID, key: key) }
+    }
+
+    func askMentionAgain(mentionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.askMentionAgain(mentionID: mentionID, key: key) }
+    }
+
+    func replyToAgentMention(mentionID: UUID, text: String, binding: SolutionBinding?, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        try await guarded { try await base.replyToAgentMention(mentionID: mentionID, text: text, binding: binding, key: key) }
+    }
+
+    func dismissAgentMention(mentionID: UUID, binding: SolutionBinding?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.dismissAgentMention(mentionID: mentionID, binding: binding, key: key) }
+    }
+
+    func setDelegate(taskID: UUID, seatID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.setDelegate(taskID: taskID, seatID: seatID, key: key) }
+    }
+
+    func clearDelegate(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.clearDelegate(taskID: taskID, key: key) }
+    }
+
     func board() async throws -> Board { try await guarded { try await base.board() } }
 
     func task(id: UUID) async throws -> TaskPage { try await guarded { try await base.task(id: id) } }

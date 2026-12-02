@@ -8,7 +8,7 @@ import Observation
 @Observable
 final class Navigator {
     enum Place: Equatable, Sendable {
-        case board, needsYou, decided, activity, agents, credentials, handoff, imaginarium, rules, projects
+        case board, needsYou, chat, decided, activity, agents, credentials, handoff, imaginarium, rules, projects
         /// Leverage's own subscription, opened from the account menu (FR-002).
         case subscription
     }
@@ -37,6 +37,8 @@ final class Navigator {
     var selectedInboxID: UUID?
     private(set) var openInboxID: UUID?
     private(set) var selectedSeatID: UUID?
+    private(set) var chatMessageID: UUID?
+    private(set) var taskCommentID: UUID?
     /// Whether the Add task sheet is showing. The shell presents it.
     var isAddTaskPresented = false
     /// Whether Credentials should show its Add credential sheet.
@@ -52,6 +54,8 @@ final class Navigator {
         openInboxID = nil
         selectedInboxID = nil
         selectedSeatID = nil
+        chatMessageID = nil
+        taskCommentID = nil
         editRequest = nil
         isAddCredentialPresented = false
     }
@@ -78,6 +82,16 @@ final class Navigator {
         taskPresentation = TaskPresentation(taskID: id, model: model)
         selectedBoardTaskID = id
         editRequest = editing ? id : nil
+    }
+
+    func open(chatMessage id: UUID) {
+        show(.chat)
+        chatMessageID = id
+    }
+
+    func open(task id: UUID, commentID: UUID) {
+        open(task: id)
+        taskCommentID = commentID
     }
 
     func open(inboxItem id: UUID) {

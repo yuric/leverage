@@ -177,6 +177,7 @@ private struct AgentFloorCardView: View {
             }
             if let note = row.pausedNote { secondary(note) }
             work
+            if let line = view.replyLine { secondary(line) }
             if let line = view.accountLine { secondary(line) }
             if card.state == .waitingOnYou { waiting }
         }

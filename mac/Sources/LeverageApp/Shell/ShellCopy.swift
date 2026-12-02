@@ -7,7 +7,7 @@ import LeverageKit
 enum ShellCopy: OwnerFacingCopy {
     // The app and its window.
     case appName
-    case tabBoard, tabNeedsYou, tabDecided, tabActivity, tabAgents, tabCredentials, tabHandoff, tabImaginarium, tabRules
+    case tabBoard, tabNeedsYou, tabChat, tabDecided, tabActivity, tabAgents, tabCredentials, tabHandoff, tabImaginarium, tabRules
     case projects, allProjects, manageProjects, manageProjectsAccessibility
     case addTask, backToBoard, signOut
     case account, accountMenu, subscription, settings
@@ -52,6 +52,7 @@ enum ShellCopy: OwnerFacingCopy {
         case .appName: "Leverage"
         case .tabBoard: "Task board"
         case .tabNeedsYou: "Needs you"
+        case .tabChat: "Chat"
         case .tabDecided: DecidedCopy.title.text
         case .tabActivity: ActivityCopy.title.text
         case .tabAgents: "Agents"

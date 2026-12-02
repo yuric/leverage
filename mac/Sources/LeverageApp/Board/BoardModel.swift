@@ -172,6 +172,13 @@ struct BoardCard: Identifiable, Equatable, Sendable {
     let blockers: [String]
     let unblocking: String?
     let fromImaginarium: Bool
+    let delegation: TaskDelegation?
+
+    var delegateLine: String? {
+        guard let seat = delegation?.seat else { return nil }
+        let copy: ChatCopy = delegation?.waiting == true ? .waitingFor : .delegateName
+        return copy.filled(["agent": seat.name])
+    }
 
     init(
         task: BoardTask, seatNames: [UUID: String], reviewerSeatExists: Bool, accounts: [UUID: CardAccount] = [:],
@@ -191,6 +198,7 @@ struct BoardCard: Identifiable, Equatable, Sendable {
         statusLine = content.statusLine
         chip = content.chip
         note = content.note
+        delegation = task.delegation
         fromImaginarium = task.task.imaginariumEntryID != nil
     }
 }
@@ -212,6 +220,29 @@ final class BoardModel {
     private(set) var state: State = .loading
     private(set) var cards: [BoardCard] = []
     private(set) var builders: [Seat] = []
+    private(set) var clearingDelegates: Set<UUID> = []
+    private(set) var delegateFailures: [UUID: ShellCopy] = [:]
+    @ObservationIgnored private var delegateKeys: [UUID: IdempotencyKey] = [:]
+
+    func clearDelegate(taskID: UUID) async {
+        guard cards.first(where: { $0.id == taskID })?.delegation?.canClear == true,
+              clearingDelegates.insert(taskID).inserted else { return }
+        defer { clearingDelegates.remove(taskID) }
+        delegateFailures[taskID] = nil
+        let key = delegateKeys[taskID] ?? IdempotencyKey()
+        delegateKeys[taskID] = key
+        do {
+            _ = try await api.clearDelegate(taskID: taskID, key: key).completedResult()
+            delegateKeys[taskID] = nil
+            await load()
+        } catch {
+            delegateFailures[taskID] = ShellCopy.sentence(for: error)
+            if !IdempotencyKey.isKept(after: error) {
+                delegateKeys[taskID] = nil
+                await load()
+            }
+        }
+    }
     /// The Show cancelled switch (MA-1).
     var showCancelled = false
 

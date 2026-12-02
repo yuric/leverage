@@ -69,6 +69,25 @@ class MentionedTaskRequestTest < ActiveSupport::TestCase
     assert_nil message.reload.requested_task_id
   end
 
+  test "a text-only reply closes an unused request and restoring Create tasks does not revive it" do
+    seat = own_seat(may_create: false)
+    posted = assert_completed owner_command("post_chat_message",
+      { "text" => "Add a made-up task", "mentioned_seat_ids" => [ seat.id ], "new_task_request" => { "project_id" => nil } })
+    message = ChatMessage.find(posted.result.fetch("message_id"))
+    mention = posted.result.fetch("mention_ids").sole
+    assert_completed seat_command(seat, "declare_capabilities", { "capabilities" => [ "mention" ] })
+    started = assert_completed seat_command(seat, "start_mention", { "id" => mention })
+    body = @body.merge("mention_id" => mention)
+    assert_refused "forbidden", seat_command(seat, "add_task", body)
+
+    assert_completed seat_command(seat, "reply_to_mention", { "id" => mention, "attempt_id" => started.result.fetch("attempt_id"),
+      "text" => "Please have another agent create it." })
+    assert_equal Mention.find(mention).closed_at, message.reload.request_lapsed_at
+    assert_nil message.requested_task_id
+    assert_completed owner_command("change_seat", { "id" => seat.id, "permissions" => { "work" => true, "deliver" => true, "create" => true } })
+    assert_refused "invalid_state", seat_command(seat, "add_task", body)
+  end
+
   private
 
   def task_request(seat, project: nil, state: "started", deleted: false)

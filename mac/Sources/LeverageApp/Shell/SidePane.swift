@@ -122,6 +122,7 @@ struct SidePane: View {
     static let tabs: [Tab] = [
         Tab(place: .board, copy: .tabBoard, symbol: "square.grid.3x1.below.line.grid.1x2"),
         Tab(place: .needsYou, copy: .tabNeedsYou, symbol: "bell"),
+        Tab(place: .chat, copy: .tabChat, symbol: "bubble.left.and.bubble.right"),
         Tab(place: .decided, copy: .tabDecided, symbol: "checkmark.circle"),
         Tab(place: .activity, copy: .tabActivity, symbol: "clock"),
         Tab(place: .agents, copy: .tabAgents, symbol: "person.2"),

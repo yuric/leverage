@@ -62,6 +62,7 @@ final class TaskPageModel {
 
     enum HistoryAction: Equatable {
         case comment
+        case mention(UUID)
         case answer(UUID)
     }
 
@@ -69,7 +70,18 @@ final class TaskPageModel {
     private(set) var state: State = .loading
     private(set) var page: TaskPage?
     var selectedHistory: History = .comments
-    var commentText = ""
+    var commentDraft = MentionDraft()
+    var commentAskingAnotherThan: UUID?
+    var commentText: String {
+        get { commentDraft.text }
+        set { commentDraft.text = newValue }
+    }
+    var showsDelegatePicker = false
+    var delegation: TaskDelegation? { page?.delegation }
+    var delegateChoices: [NamedSeat] { delegation?.choices ?? [] }
+    var canClearDelegate: Bool { delegation?.canClear == true }
+    @ObservationIgnored private var delegateRetry: (seat: UUID?, key: IdempotencyKey)?
+    @ObservationIgnored private var mentionKeys: [UUID: [Bool: IdempotencyKey]] = [:]
     var answerTexts: [UUID: String] = [:]
     /// The form of a Backlog task.
     var draft = ContractDraft() {
@@ -124,7 +136,7 @@ final class TaskPageModel {
     @ObservationIgnored private var resumeKey: IdempotencyKey?
     @ObservationIgnored private var rerunKeys: [UUID: IdempotencyKey] = [:]
     @ObservationIgnored private var draftKey: IdempotencyKey?
-    @ObservationIgnored private var commentRetry: (text: String, key: IdempotencyKey)?
+    @ObservationIgnored private var commentRetry: (request: AddCommentRequest, key: IdempotencyKey)?
     @ObservationIgnored private var answerRetries: [UUID: (text: String, key: IdempotencyKey)] = [:]
     @ObservationIgnored private var accounts: [UUID: CardAccount] = [:]
     @ObservationIgnored private var accountNames: [UUID: String] = [:]
@@ -257,7 +269,22 @@ final class TaskPageModel {
 
     var showsCommentComposer: Bool { page != nil && !isContentDeleted }
     var isCommentTooLong: Bool { commentText.unicodeScalars.count > AddCommentRequest.textLimit }
-    var canAddComment: Bool { showsCommentComposer && !isBusy && !isCommentTooLong && nonEmpty(commentText) != nil }
+    var canAddComment: Bool {
+        showsCommentComposer && !isBusy && !isCommentTooLong && nonEmpty(commentText) != nil &&
+            (canMentionInComment || commentDraft.seatIDs.isEmpty)
+    }
+    var canMentionInComment: Bool { showsCommentComposer && page?.task.state != .cancelled }
+
+    func mentions(for entry: TaskThreadEntry) -> [OwnerMentionStatus] {
+        guard case .comment(let id) = entry.id, let page,
+              let comment = page.comments.first(where: { $0.id == id }) else { return [] }
+        let ids = Set(comment.mentionIDs)
+        return page.mentions.filter { ids.contains($0.id) }
+    }
+
+    func mentionedName(_ id: UUID?) -> String {
+        id.flatMap { seatNames[$0] } ?? BoardCopy.anAgent.text
+    }
 
     func isWaitingForAnswer(_ questionID: UUID) -> Bool {
         guard let page, !isContentDeleted,
@@ -594,19 +621,66 @@ final class TaskPageModel {
 
     func addComment() async {
         guard canAddComment else { return }
-        let text = commentText
-        let key = (commentRetry?.text == text ? commentRetry?.key : nil) ?? IdempotencyKey()
-        commentRetry = (text, key)
+        let snapshot = commentDraft
+        let request = AddCommentRequest(text: snapshot.text, mentionedSeatIDs: snapshot.seatIDs)
+        let key = (commentRetry?.request == request ? commentRetry?.key : nil) ?? IdempotencyKey()
+        commentRetry = (request, key)
         let sent = await run(historyAction: .comment) {
-            _ = try await self.api.addComment(taskID: self.taskID, AddCommentRequest(text: text), key: key)
-                .completedResult()
+            _ = try await self.api.addComment(taskID: self.taskID, request, key: key).completedResult()
         }
         if sent {
             commentRetry = nil
-            if commentText == text { commentText = "" }
+            if commentDraft == snapshot { commentDraft = MentionDraft() }
             await load()
         } else if !keyIsKept {
             commentRetry = nil
+        }
+    }
+
+    func changeDelegate(to seatID: UUID?) async {
+        guard !isBusy else { return }
+        if let seatID {
+            guard delegateChoices.contains(where: { $0.id == seatID }) else { return }
+        } else {
+            guard canClearDelegate else { return }
+        }
+        let key = delegateRetry.flatMap { $0.seat == seatID ? $0.key : nil } ?? IdempotencyKey()
+        delegateRetry = (seatID, key)
+        let changed = await run {
+            let answer = if let seatID {
+                try await self.api.setDelegate(taskID: self.taskID, seatID: seatID, key: key)
+            } else {
+                try await self.api.clearDelegate(taskID: self.taskID, key: key)
+            }
+            _ = try answer.completedResult()
+        }
+        if changed { showsDelegatePicker = false }
+        if changed || !keyIsKept {
+            delegateRetry = nil
+            await load()
+        }
+    }
+
+    func updateMention(_ id: UUID, rearm: Bool) async {
+        guard !isBusy, let status = page?.mentions.first(where: { $0.id == id }) else { return }
+        if rearm {
+            guard status.canAskAgain else { return }
+        } else {
+            guard status.state == .waiting || status.state == .started else { return }
+        }
+        let key = mentionKeys[id, default: [:]][rearm] ?? IdempotencyKey()
+        mentionKeys[id, default: [:]][rearm] = key
+        let changed = await run(historyAction: .mention(id)) {
+            let result = if rearm {
+                try await self.api.askMentionAgain(mentionID: id, key: key)
+            } else {
+                try await self.api.withdrawMention(mentionID: id, key: key)
+            }
+            _ = try result.completedResult()
+        }
+        if changed || !keyIsKept {
+            mentionKeys[id, default: [:]][rearm] = nil
+            await load()
         }
     }
 

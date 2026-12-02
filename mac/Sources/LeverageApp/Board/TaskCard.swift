@@ -10,6 +10,22 @@ struct TaskCard: View {
     @Environment(ScreenContext.self) private var context: ScreenContext?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            cardButton
+            if let model = context?.board {
+                if card.delegation?.canClear == true {
+                    Button(ChatCopy.clearDelegate.text) { Task { await model.clearDelegate(taskID: card.id) } }
+                        .buttonStyle(.link)
+                        .disabled(model.clearingDelegates.contains(card.id))
+                }
+                if let failure = model.delegateFailures[card.id] {
+                    Text(failure.text).font(.callout).foregroundStyle(Tokens.Tone.stop.foreground)
+                }
+            }
+        }
+    }
+
+    private var cardButton: some View {
         Button {
             open(card.id)
         } label: {
@@ -24,6 +40,9 @@ struct TaskCard: View {
                     .multilineTextAlignment(.leading)
                 ForEach(Array(card.blockers.enumerated()), id: \.offset) { _, text in
                     Text(verbatim: text).foregroundStyle(Tokens.Tone.stop.foreground)
+                }
+                if let line = card.delegateLine {
+                    Text(verbatim: line).font(.callout).foregroundStyle(Tokens.Palette.text2)
                 }
                 if let unblocking = card.unblocking { Text(verbatim: unblocking) }
                 if let chip = card.chip {

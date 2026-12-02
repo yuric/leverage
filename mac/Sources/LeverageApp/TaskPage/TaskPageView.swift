@@ -37,6 +37,7 @@ private struct TaskPageHost: View {
 struct TaskPageContent: View {
     @Bindable var model: TaskPageModel
     var projects: [Project] = []
+    @Environment(ScreenContext.self) private var context: ScreenContext?
 
     var body: some View {
         switch model.state {
@@ -60,12 +61,22 @@ struct TaskPageContent: View {
     }
 
     private var page: some View {
-        ScrollView {
-            TaskPageBody(model: model)
-                .frame(maxWidth: 720, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, 6)
-                .padding(.bottom, 12)
+        ScrollViewReader { reader in
+            ScrollView {
+                TaskPageBody(model: model)
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 6)
+                    .padding(.bottom, 12)
+            }
+            .onChange(of: model.commentAskingAnotherThan) { _, excluded in
+                if excluded != nil { reader.scrollTo(TaskCommentsSection.composerID, anchor: .bottom) }
+            }
+            .task(id: context?.navigator.taskCommentID) {
+                guard let id = context?.navigator.taskCommentID else { return }
+                model.selectedHistory = .comments
+                reader.scrollTo(TaskThreadEntry.ID.comment(id), anchor: .center)
+            }
         }
         .sheet(
             isPresented: Binding(get: { model.editor != nil }, set: { if !$0 { model.endEditing() } })
@@ -87,6 +98,9 @@ struct TaskPageContent: View {
             if let settings = model.settings {
                 TaskSettingsSheet(model: settings, projects: projects, dismiss: { model.endChangingSettings() })
             }
+        }
+        .sheet(isPresented: $model.showsDelegatePicker) {
+            DelegatePicker(model: model)
         }
         .sheet(isPresented: Binding(get: { model.tagCommand != nil }, set: { if !$0 { model.tagCommand = nil } })) {
             if let command = model.tagCommand { TaskTagSheet(model: model, command: command) }
@@ -131,6 +145,7 @@ struct TaskPageBody: View {
                     .foregroundStyle(Tokens.Tone.stop.foreground)
             }
             header
+            delegation
             if let line = model.pendingLine { noteBox(line) }
             actions
             if model.needsRoundDecision { roundDecision }
@@ -156,6 +171,29 @@ struct TaskPageBody: View {
     }
 
     // MARK: the pieces
+
+    private var delegation: some View {
+        let current = model.delegation?.seat?.name ?? ChatCopy.anyAgent.text
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text(ChatCopy.owner.text)
+                if model.allows(.delegate) {
+                    Button(ChatCopy.delegateName.filled(["agent": current])) { perform(.delegate) }
+                        .disabled(model.isBusy)
+                } else {
+                    Text(ChatCopy.delegateName.filled(["agent": current]))
+                }
+                if model.canClearDelegate {
+                    Button(ChatCopy.clearDelegate.text) { perform(.clearDelegate) }
+                        .disabled(model.isBusy)
+                }
+            }
+            if let seat = model.delegation?.seat, model.delegation?.waiting == true {
+                Text(ChatCopy.waitingFor.filled(["agent": seat.name]))
+                    .foregroundStyle(Tokens.Palette.text2)
+            }
+        }.font(.callout)
+    }
 
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {

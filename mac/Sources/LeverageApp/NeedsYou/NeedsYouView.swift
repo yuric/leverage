@@ -155,7 +155,7 @@ struct NeedsYouRowView: View {
             Text(verbatim: row.heading)
                 .font(.system(size: Tokens.FontSize.body, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
-            if let item = row.item, item.revision != nil {
+            if let item = row.item, item.revision != nil, row.kind != .agentMentionedYou {
                 let needed = item.needed == item.tried ? NeedsYouCopy.needed(for: row.kind) : item.needed
                 if let sentence = needed ?? NeedsYouCopy.needed(for: row.kind) { Text(verbatim: sentence) }
                 if let title = item.taskTitle { Text(verbatim: title) }

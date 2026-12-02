@@ -102,6 +102,7 @@ struct AppShell: View {
                 BoardView()
             }
         case .needsYou: NeedsYouView()
+        case .chat: ChatView()
         case .decided: DecidedView()
         case .activity: ActivityView()
         case .agents: RosterView()
