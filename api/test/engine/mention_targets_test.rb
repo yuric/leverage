@@ -171,10 +171,18 @@ class MentionTargetsTest < ActiveSupport::TestCase
     attempt = open_from_owner(author)
     material = Leverage::Reads::MentionMaterial.call(author, *attempt)
     refute_includes material.fetch(:enabled_seats).pluck(:id), author.id
-    assert_empty events_written { assert_refused "invalid_state", send_reply(author, attempt, [ target(author), target("owner") ]) }
-    assert_empty agent_mentions
+    recipient = own_seat
+    entries = [ { "seat_id" => author.id.upcase }, target("owner"), target(backup), target(recipient) ]
+    key = new_key
+    result = post_reply(author, attempt, entries, key: key)
+    assert_equal %w[invalid_state admitted admitted admitted], result.fetch("outcomes").pluck("outcome")
+    assert_nil result.fetch("outcomes").first.fetch("mention_id")
+    assert_equal 3, agent_mentions.count
+    assert_equal "A made-up reply", ChatMessage.find(result.fetch("reply_id")).text
+    assert_matches_component("MentionReplyResult", result)
+    assert_empty events_written { assert_equal result, post_reply(author, attempt, entries, key: key) }
 
-    result = post_reply(author, attempt, [ target("orchestrator") ])
+    result = post_reply(author, open_from_owner(author), [ target("orchestrator") ])
     assert_equal backup.id, Mention.find(result.fetch("outcomes").sole.fetch("mention_id")).seat_id
     assert_completed owner_command("remove_seat", { "id" => backup.id })
     alone = post_reply(author, open_from_owner(author), [ target("orchestrator"), target("owner") ])
@@ -188,14 +196,17 @@ class MentionTargetsTest < ActiveSupport::TestCase
     direct = open_from_owner(general)
     assert_empty Leverage::Reads::MentionMaterial.call(general, *direct).fetch(:enabled_seats)
     assert_refused "forbidden", send_reply(general, direct, [ target(recipient) ])
+    assert_empty events_written { assert_refused "forbidden", send_reply(general, direct, [ target(general), target("owner") ]) }
     post_reply(general, direct, [])
 
     routed = route_to_orchestrator(author)
     assert_equal general.id, routed.seat_id
     elevated = started(general, routed.id)
     assert_includes Leverage::Reads::MentionMaterial.call(general, *elevated).fetch(:enabled_seats).pluck(:id), recipient.id
-    result = post_reply(general, elevated, [ target(recipient) ])
-    assert_equal recipient.id, Mention.find(result.fetch("outcomes").sole.fetch("mention_id")).seat_id
+    result = post_reply(general, elevated, [ target(general), target(recipient) ])
+    refused, admitted = result.fetch("outcomes")
+    assert_equal [ "invalid_state", nil ], refused.values_at("outcome", "mention_id")
+    assert_equal recipient.id, Mention.find(admitted.fetch("mention_id")).seat_id
 
     fresh = open_from_owner(general)
     assert_refused "forbidden", send_reply(general, fresh, [ target(recipient) ])
