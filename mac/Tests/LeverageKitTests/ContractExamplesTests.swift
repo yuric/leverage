@@ -229,7 +229,7 @@ struct ContractExamplesTests {
 
     @Test("every served operation is in the registry and the interface schema")
     func servedOperationsExist() {
-        #expect(ContractDocument.served.count == 132)
+        #expect(ContractDocument.served.count == 145)
         #expect(ContractDocument.handoff.first == "report_limit")
         #expect(ContractDocument.handoff.last == "change_seat")
         #expect(ContractDocument.ruleChecks.first == "claim_next_job")
@@ -273,7 +273,7 @@ struct ContractExamplesTests {
                 }
             }
         }
-        #expect(decoded == 927)
+        #expect(decoded == 1031)
     }
 
     @Test("every reader's contract example decodes and keeps its required fields")
