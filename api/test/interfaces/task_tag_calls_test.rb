@@ -20,7 +20,7 @@ class TaskTagCallsTest < ActionDispatch::IntegrationTest
 
   test "twenty-one tags in Add task refuse the command without creating anything" do
     assert_no_difference [ "Task.count", "TaskTag.count" ] do
-      post_tags("add_task", { "title" => "Listen", "tags" => statements(21) }, ids: {}, valid_shape: false)
+      post_tags("add_task", { "title" => "Listen", "tags" => statements(21) }, ids: {})
       assert_response :conflict
       assert_response_matches_contract
       assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
@@ -31,7 +31,7 @@ class TaskTagCallsTest < ActionDispatch::IntegrationTest
     before = @task.attributes
     body = { "title" => "Revised title", "details" => nil, "criteria" => [ { "text" => "Review", "kind" => "review" } ],
       "work_reference" => nil, "actions" => [], "minimum_strength_rank" => nil, "budget_cap" => nil, "tags" => statements(21) }
-    post_tags("edit_contract", body, valid_shape: false)
+    post_tags("edit_contract", body)
     assert_response :conflict
     assert_response_matches_contract
     assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")

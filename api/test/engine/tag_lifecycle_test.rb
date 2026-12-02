@@ -14,6 +14,22 @@ class TagLifecycleTest < ActiveSupport::TestCase
     TaskTag.find(assert_completed(answer).result.fetch("tag_id"))
   end
 
+  test "Pass on a started criterion requires the changed briefing before it refuses an open Blocked tag" do
+    task = scenario.task(state: "working", builder: @builder)
+    criterion = Criterion.find_by!(task_id: task.id, kind: "build")
+    ids = { "id" => task.id, "cid" => criterion.id }
+    acknowledge(@builder, task)
+    assert_completed seat_command(@builder, "start_criterion", ids)
+    add(task, statement: "Wait for the signed example.")
+    pass = -> { seat_command(@builder, "pass_criterion", ids.merge("evidence" => { "kind" => "link", "value" => "https://example.test/proof" })) }
+
+    assert_empty events_written { assert_refused "briefing_changed", pass.call }
+    acknowledge(@builder, task)
+    assert_empty events_written { assert_refused "unblock_first", pass.call }
+    assert_equal "started", criterion.reload.state
+    assert_empty Evidence.where(criterion_id: criterion.id)
+  end
+
   test "a tag landing while Submit waits withdraws each check and its job and settles the original key" do
     2.times { |n| model_rule(hook: "task.before_submit", name: "Submit check #{n}") }
     online_orchestrator

@@ -531,6 +531,22 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_builder_part_done(task)
   end
 
+  test "the floor and claim offer new work to the builder while the helper has the only remaining action" do
+    scenario = Scenario.new
+    task, builder, other = builder_with_deploy_left(scenario)
+    assert apply("waive_action", scenario.owner, { "id" => other.id }).completed?
+    assert_builder_part_done(task)
+    ready = scenario.task(state: "ready")
+
+    assert_empty Leverage::Finishing.waiting_for(builder)
+    preview = Leverage::BuildPreview.new(scenario.workspace_id, scenario.database_now, [ builder ], [])
+    assert_equal({ builder.id => ready }, preview.call(occupied: [], expired: [], withdrawn_checks: []))
+    assert apply("claim", builder).completed?
+    assert_equal [ "working", builder.id ], ready.reload.values_at(:state, :holder_seat_id)
+    assert_equal [ "finishing", nil ], task.reload.values_at(:state, :holder_seat_id)
+    assert_empty Leverage::Replay.diff(scenario.workspace_id)
+  end
+
   test "reporting the builder's last other action done ends its lease while the deploy is open" do
     scenario = Scenario.new
     task, builder, other = builder_with_deploy_left(scenario)

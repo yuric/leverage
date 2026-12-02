@@ -42,6 +42,29 @@ class TaskTagReadsTest < CommittingTestCase
     assert_nil material.first.fetch("last_handoff_note")
   end
 
+  test "downgrading, changing back to Blocked and removing update the hash while a Warning leaves it unchanged" do
+    task = scenario.task(state: "working", builder: @builder)
+    hash = -> { Leverage::Briefing.hash_for(task, seat: @builder) }
+    baseline = hash.call
+    warning = add(task, "warning", "statement" => "Check the samples.")
+    assert_equal baseline, hash.call
+
+    blocker = add(task, "blocked", "target_task_id" => @named.id)
+    blocked = hash.call
+    refute_equal baseline, blocked
+    ids = { "id" => task.id, "tid" => blocker }
+    assert_completed seat_command(@builder, "downgrade_tag", ids.merge("revision" => 1, "reason" => "The samples are optional."))
+    assert_equal baseline, hash.call
+    assert_completed owner_command("change_tag", ids.merge("revision" => 2, "kind" => "blocked"))
+    revised = hash.call
+    refute_equal baseline, revised
+    refute_equal blocked, revised, "the same open tag now has a different revision"
+    assert_completed owner_command("remove_tag", { "id" => task.id, "tid" => warning, "revision" => 1 })
+    assert_equal revised, hash.call
+    assert_completed owner_command("remove_tag", ids.merge("revision" => 3))
+    assert_equal baseline, hash.call
+  end
+
   test "claim never stores related references or notes and a retry reads fresh material under current project access" do
     add(@task, "warning", "statement" => "A caution.")
     first_hash = Leverage::Briefing.hash_for(@task, @builder)
