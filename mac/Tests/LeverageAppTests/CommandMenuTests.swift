@@ -141,11 +141,14 @@ struct CommandMenuTests {
         #expect(entries.suffix(4).map(\.group) == [.project, .view, .label, .agent])
         #expect(Set(entries.map(\.id)).count == 20)
 
-        for match in [view, label] {
-            context.navigator.show(.activity)
-            await menu.perform(try #require(entries.first { $0.title == match.name }))
-            #expect(context.navigator.place == .board)
-        }
+        context.navigator.show(.activity)
+        await menu.perform(try #require(entries.first { $0.destination == .view(UUID(uuidString: view.id)!) }))
+        #expect(context.navigator.place == .board)
+        #expect(context.navigator.savedViewID?.contractString == view.id)
+        await menu.perform(try #require(entries.first { $0.destination == .label(UUID(uuidString: label.id)!) }))
+        #expect(context.navigator.place == .board)
+        #expect(context.navigator.savedViewID == nil)
+        #expect(context.navigator.boardFilter.options.labelIDs.map(\.contractString) == [label.id])
     }
 
     @Test("typing matches an eligible action on the selected card and a task returned by the server")
@@ -358,6 +361,85 @@ struct CommandMenuTests {
         #expect(calls.count == 2)
         #expect(calls.map(\.path) == Array(repeating: ["id": original.contractString], count: 2))
         #expect(calls.first?.key == calls.last?.key)
+    }
+
+    @Test("native list arrows visit each label group row and Return opens its task")
+    func nativeListKeyboard() async throws {
+        _ = NSApplication.shared
+        let rig = ShellRig()
+        let context = context(rig)
+        let labelA = WorkspaceLabel(id: UUID(), name: "A", colour: .blue)
+        let labelB = WorkspaceLabel(id: UUID(), name: "B", colour: .green)
+        let task = TaskSummary(id: UUID(), title: "Draft the report", state: .ready)
+        let other = TaskSummary(id: UUID(), title: "Other task", state: .working)
+        rig.owner.script {
+            $0.board = { Board(tasks: [BoardTask(task: task, labels: [labelA, labelB]), BoardTask(task: other)],
+                                asOfSeq: 1, reviewerSeatExists: true) }
+            $0.seats = { .init(seats: [], asOfSeq: 1) }
+        }
+        await context.board.load()
+        context.navigator.boardLayout = .list
+        context.navigator.boardGrouping = .label
+        let host = NSHostingView(rootView: CommandMenuHost(context: context) {
+            BoardContent(model: context.board, navigator: context.navigator, projects: [], open: {
+                context.navigator.open(task: $0)
+            }).environment(context)
+        })
+        let window = CommandMenuTestWindow(
+            contentRect: CGRect(x: -9000, y: -9000, width: 880, height: 580), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        window.makeKey()
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        window.makeFirstResponder(nil)
+        let monitor = try #require(descendant(MainWindowKeyMonitor.self, in: host))
+        let down = try key("↓", code: kVK_DownArrow, in: window)
+        #expect(monitor.route(down))
+        #expect(context.navigator.selectedListRowID == .init(group: .label(labelA.id), task: task.id))
+        #expect(monitor.route(down))
+        #expect(context.navigator.selectedListRowID == .init(group: .label(labelB.id), task: task.id))
+        #expect(context.focusedTaskID == task.id)
+        #expect(monitor.route(try key("\r", code: kVK_Return, in: window)))
+        #expect(context.navigator.openTaskID == task.id)
+    }
+
+    @Test("named delegation and Set labels bind the task selected in the list")
+    func listActionsKeepSelectedTask() async throws {
+        let rig = ShellRig()
+        let context = context(rig)
+        let seat = NamedSeat(id: UUID(), name: "The task agent")
+        let selected = TaskSummary(id: UUID(), title: "First task", state: .ready)
+        let other = TaskSummary(id: UUID(), title: "Other task", state: .ready)
+        let delegation = TaskDelegation(canClear: false, choices: [seat])
+        rig.owner.script {
+            $0.board = { .init(tasks: [BoardTask(task: selected), BoardTask(task: other)],
+                               asOfSeq: 1, reviewerSeatExists: true) }
+            $0.seats = { .init(seats: [], asOfSeq: 1) }
+            $0.task = { id in
+                TaskPage(task: id == selected.id ? selected : other, reviewerSeatExists: true, asOfSeq: 1,
+                         delegation: delegation)
+            }
+            $0.setDelegate = { _, _, key in TaskScreenFixtures.plain(.setDelegate, key: key) }
+        }
+        await context.board.load()
+        context.navigator.boardLayout = .list
+        context.navigator.selectListRow(.init(group: .all, task: selected.id))
+        let menu = CommandMenuModel(context: context)
+        await menu.readTask()
+        let delegate = try #require(menu.entries.first { $0.destination == .delegateTo(seat.id) })
+        #expect(delegate.title == "Delegate to The task agent")
+        let labels = try #require(menu.entries.first { $0.destination == .taskAction(.setLabels) })
+        context.navigator.selectListRow(.init(group: .all, task: other.id))
+        await menu.perform(delegate)
+        let write = try #require(rig.owner.calls.last { $0.operation == .setDelegate })
+        #expect(write.path["id"] == selected.id.contractString)
+        #expect(write.body?["delegate_seat_id"] == .string(seat.id.contractString))
+        await menu.perform(labels)
+        #expect(context.navigator.openTaskID == selected.id)
+        #expect(context.taskPageModel(for: selected.id).showsLabelPicker)
     }
 
     @Test("Command-K and Command-F focus an accepting AppKit editor within 100 ms", arguments: ["k", "f"])
