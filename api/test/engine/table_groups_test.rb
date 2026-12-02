@@ -74,11 +74,10 @@ class TableGroupsTest < ActiveSupport::TestCase
     reply_to_agent_mention dismiss_agent_mention set_delegate clear_delegate report_mention_limit report_mention_signed_out
   ].freeze
   MENTION_TIMER = "mention_attempt_expiry".freeze
-  C6_COMMANDS = %w[change_label create_label install_default_views remove_label remove_view save_view set_task_labels].freeze
 
   test "the Questions and approvals commands are served in their groups" do
     assert_equal 145, Table::COMMANDS.size
-    assert_equal registry.fetch("commands").sort, (Table::COMMANDS + C6_COMMANDS).sort
+    assert_equal registry.fetch("commands").sort, Table::COMMANDS.sort
     assert_equal MILESTONE_5_TIMERS, Table::TIMERS.drop(11).first(2)
     MILESTONE_5.each do |group, commands|
       assert Table.const_defined?(group, false), group

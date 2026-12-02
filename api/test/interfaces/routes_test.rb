@@ -1,5 +1,4 @@
 require "test_helper"
-require_relative "../support/http_calls"
 
 # Routes come from the registry (milestone 2 plan IN-1, §2.1): routes.rb
 # draws one route per Leverage::Http::RouteTable entry, with the registry's
@@ -84,13 +83,13 @@ class RoutesTest < ActiveSupport::TestCase
 
   test "the served operations match their milestones, each a registry operation" do
     refute RouteTable.const_defined?(:PENDING, false)
-    assert_equal operations.keys.sort, (RouteTable::ROUTES.keys + HttpCalls::C6_OPERATIONS).sort
     expected = MILESTONE_2 + MILESTONE_3 + MILESTONE_4 + MILESTONE_5 + MILESTONE_6 + JOIN_OPERATIONS.keys + ROUND_2_OPERATIONS.keys +
       MILESTONE_7.keys +
       %w[add_comment add_task_comment get_agent_floor search_workspace add_inbox_note get_inbox_navigation
         get_access_response save_access_response declare_capabilities add_tag change_tag remove_tag resolve_task_tag
         offer_blocked_task_again resolve_tag downgrade_tag] + HOSTED_APPS + DIRECTING_CHAT
     assert_equal (expected + %w[get_owner_identity exchange_hosted_session get_imaginarium_catalog get_workspace_export]).sort, RouteTable::ROUTES.keys.sort
+    assert_equal operations.keys.sort, RouteTable::ROUTES.keys.sort
     RouteTable::ROUTES.each_key { |operation_id| assert operations.key?(operation_id), operation_id }
     RouteTable.routes.each do |route|
       operation = operations.fetch(route.operation_id)
