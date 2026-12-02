@@ -211,7 +211,6 @@ final class NeedsYouModel {
             }
             let page = try await api.listInbox(afterSeq: nil, wait: nil)
             let open = page.items.filter { $0.state == .open }.sorted { $0.openedSeq < $1.openedSeq }
-            readNames = await readNames.checkingOrchestrator(for: open, from: api)
             readNames = try await readNames.addingDetails(for: open, from: api)
             let notes = try await readRuleNotes(for: open, names: readNames)
             guard mine == generation else { return }

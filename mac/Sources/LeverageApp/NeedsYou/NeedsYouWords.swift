@@ -18,7 +18,12 @@ struct NeedsYouNames: Sendable {
 
     /// The task's title, or "A task" when the board did not say.
     func taskTitle(_ id: UUID?) -> String {
-        id.flatMap { pages[$0]?.task.title ?? tasks[$0] } ?? NeedsYouCopy.aTask.text
+        Self.displayTitle(id.flatMap { pages[$0]?.task.title ?? tasks[$0] })
+    }
+
+    static func displayTitle(_ title: String?) -> String {
+        guard let title, !title.isEmpty else { return NeedsYouCopy.aTask.text }
+        return title
     }
 
     /// "Claude, Personal": the provider and the name, never the email.
@@ -50,16 +55,6 @@ struct NeedsYouNames: Sendable {
         return NeedsYouCopy.offlineCause.filled(["account": account])
     }
 
-    /// The names, and whether an agent is set up to check tasks when one of
-    /// the items is the Orchestrator offline item (read from the health
-    /// line only then; a read that fails keeps the "is back" wording).
-    func checkingOrchestrator(for items: [InboxItem], from owner: any OwnerAPI) async -> NeedsYouNames {
-        guard items.contains(where: { $0.kind == .orchestratorOffline }) else { return self }
-        var names = self
-        if let health = try? await owner.systemHealth() { names.orchestratorSetUp = health.orchestrator != .notSetUp }
-        return names
-    }
-
     func page(for item: InboxItem) -> TaskPage? {
         NeedsYouWords.taskID(of: item).flatMap { pages[$0] }
     }
@@ -69,36 +64,59 @@ struct NeedsYouNames: Sendable {
         return seats[id]?.name ?? page?.names.first { $0.kind == .seat && $0.id == id }?.name
     }
 
-    /// The inbox facts identify the subjects, and the owner reads supply their
+    enum Detail: Hashable, Sendable {
+        case page(UUID), seats, projects, orchestrator
+    }
+
+    static func details(for item: InboxItem) -> Set<Detail> {
+        var details: Set<Detail> = []
+        if NeedsYouWords.needsTaskPage(item.kind), let id = NeedsYouWords.taskID(of: item) {
+            details.insert(.page(id))
+        }
+        switch item.kind {
+        case .questionPassedOn, .unconfirmedAction, .accessRequest, .agentRestartFailed:
+            details.insert(.seats)
+        case .projectBudgetReached: details.insert(.projects)
+        case .orchestratorOffline: details.insert(.orchestrator)
+        default: break
+        }
+        return details
+    }
+
+    /// The inbox facts identify the subjects. The owner reads supply their
     /// content and the original builder's current availability.
     func addingDetails(for items: [InboxItem], from owner: any OwnerAPI) async throws -> NeedsYouNames {
         var names = self
-        let taskIDs = Set(items.filter { NeedsYouWords.needsTaskPage($0.kind) }.compactMap(NeedsYouWords.taskID))
-        for id in taskIDs {
-            names.pages[id] = try await Self.available { try await owner.task(id: id) }
-        }
-        if items.contains(where: { [.questionPassedOn, .unconfirmedAction, .accessRequest, .agentRestartFailed].contains($0.kind) }),
-           let list = try await Self.available({ try await owner.seats() }) {
-            for seat in list.seats { names.seats[seat.id] = seat }
-        }
-        if items.contains(where: { $0.kind == .projectBudgetReached }),
-           let list = try await Self.available({ try await owner.listProjects() }) {
-            for project in list.projects { names.projects[project.id] = project }
+        for detail in Set(items.flatMap(Self.details)) {
+            do {
+                try await names.read(detail, from: owner)
+            } catch where detail == .orchestrator {
+                // Health is advisory, even when the request was cancelled.
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError where error.code == .cancelled {
+                throw error
+            } catch let error as TransportError where error.code == .unauthenticated {
+                throw error
+            } catch {
+                if case .page(let id) = detail { names.pages[id] = nil }
+            }
         }
         return names
     }
 
-    private static func available<T: Sendable>(_ read: () async throws -> T) async throws -> T? {
-        do {
-            return try await read()
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let error as URLError where error.code == .cancelled {
-            throw error
-        } catch let error as TransportError where error.code == .unauthenticated {
-            throw error
-        } catch {
-            return nil
+    mutating func read(_ detail: Detail, from owner: any OwnerAPI) async throws {
+        switch detail {
+        case .orchestrator:
+            orchestratorSetUp = try await owner.systemHealth().orchestrator != .notSetUp
+        case .page(let id):
+            pages[id] = try await owner.task(id: id)
+        case .seats:
+            let list = try await owner.seats()
+            seats = Dictionary(list.seats.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        case .projects:
+            let list = try await owner.listProjects()
+            projects = Dictionary(list.projects.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         }
     }
 
@@ -108,10 +126,16 @@ struct NeedsYouNames: Sendable {
     static func read(from owner: any OwnerAPI) async throws -> (names: NeedsYouNames, asOfSeq: Int) {
         let board = try await owner.board()
         let list = try await owner.credentials()
-        var names = NeedsYouNames()
-        for entry in board.tasks { names.tasks[entry.task.id] = entry.task.title }
-        for entry in list.credentials { names.credentials[entry.credential.id] = entry }
+        let names = NeedsYouNames(tasks: taskTitles(in: board), credentials: credentials(in: list))
         return (names, min(board.asOfSeq, list.asOfSeq))
+    }
+
+    static func taskTitles(in board: Board) -> [UUID: String] {
+        Dictionary(board.tasks.map { ($0.task.id, $0.task.title) }, uniquingKeysWith: { _, latest in latest })
+    }
+
+    static func credentials(in list: CredentialsList) -> [UUID: CredentialWithReading] {
+        Dictionary(list.credentials.map { ($0.credential.id, $0) }, uniquingKeysWith: { _, latest in latest })
     }
 }
 

@@ -81,6 +81,201 @@ struct InboxWatcherTests {
         #expect(rig.watcher.openItemNames.taskTitle(newer.aboutID) == Fixtures.otherTitle)
     }
 
+    @Test("a new item is announced before an unrelated open item's name material is read")
+    func announcesBeforeRefreshingExistingNames() async {
+        let older = Fixtures.reclaimedTaskWaiting(seq: 4)
+        let fresh = Fixtures.signedOut(seq: 5, task: Fixtures.otherTaskID)
+        let open = Locked([older, fresh])
+        let owner = Fixtures.owner(open: open)
+        let rig = makeRig(stored: 4, owner: owner)
+        let postedAtRead = Locked<[OwnerNotification]>([])
+        let cursorAtRead = Locked<Int?>(nil)
+        owner.script {
+            $0.task = { [notifier = rig.notifier, cursor = rig.cursor] id in
+                postedAtRead.value = notifier.posted.value
+                cursorAtRead.value = cursor.stored.value
+                return Fixtures.reclaimedTaskPage(id: id)
+            }
+        }
+
+        await rig.watcher.start()
+
+        #expect(postedAtRead.value.map(\.itemID) == [fresh.id])
+        #expect(postedAtRead.value.first?.title == "Claude, Personal is signed out")
+        #expect(postedAtRead.value.first?.body.contains(Fixtures.otherTitle) == true)
+        #expect(cursorAtRead.value == 5)
+        #expect(rig.watcher.openItemNames.taskTitle(older.aboutID) == Fixtures.taskTitle)
+    }
+
+    @Test("inbox events refresh only changed items and preserve the names of other items")
+    func refreshesOnlyChangedItems() async {
+        let older = Fixtures.reclaimedTaskWaiting(seq: 4)
+        let fresh = Fixtures.item(.agentTasksAtLimit, seq: 5, task: nil, about: .workspace)
+        let open = Locked([older])
+        let owner = Fixtures.owner(open: open)
+        owner.script { $0.task = { id in Fixtures.reclaimedTaskPage(id: id) } }
+        let rig = makeRig(stored: 4, owner: owner)
+        await rig.watcher.start()
+        owner.forgetCalls()
+
+        open.update { $0.append(fresh) }
+        await rig.watcher.handle(events: [Fixtures.opened(seq: 5, item: fresh.id, kind: fresh.kind, task: nil)])
+        #expect(rig.notifier.posted.value.map(\.itemID) == [fresh.id])
+        #expect(rig.watcher.openItemNames.taskTitle(older.aboutID) == Fixtures.taskTitle)
+        #expect(Fixtures.calls(owner, .getBoard).isEmpty)
+        #expect(Fixtures.calls(owner, .getTask).isEmpty)
+        #expect(Fixtures.calls(owner, .listCredentials).isEmpty)
+
+        open.value = [older]
+        await rig.watcher.handle(events: [Fixtures.resolved(seq: 6, item: fresh.id, task: nil)])
+        #expect(Fixtures.calls(owner, .getBoard).isEmpty)
+        #expect(Fixtures.calls(owner, .getTask).isEmpty)
+        #expect(Fixtures.calls(owner, .listCredentials).isEmpty)
+        #expect(rig.watcher.openCount == 1)
+
+        open.value = [Fixtures.item(.reclaimedTaskWaiting, seq: 4, id: older.id, facts: [
+            "seat_id": .string(Fixtures.restartingAgent.id.contractString), "waited_minutes": .number(63),
+        ])]
+        await rig.watcher.catchUp()
+        #expect(Fixtures.calls(owner, .getTask).count == 1)
+        #expect(rig.notifier.posted.value.map(\.itemID) == [fresh.id])
+    }
+
+    @Test("a new item uses the current title when an older item cached the same task")
+    func refreshesTitleSharedWithAnOlderItem() async {
+        let earlier = Fixtures.reclaimedTaskWaiting(seq: 4)
+        let later = Fixtures.pastRound(seq: 5)
+        let title = Locked(Fixtures.taskTitle)
+        let open = Locked([earlier])
+        let owner = Fixtures.owner(open: open)
+        owner.script {
+            $0.task = { id in TaskScreenFixtures.page(TaskSummary(id: id, title: title.value, state: .ready)) }
+        }
+        let rig = makeRig(stored: 4, owner: owner)
+        await rig.watcher.start()
+        owner.forgetCalls()
+
+        title.value = "Fix the totals and shipping"
+        open.update { $0.append(later) }
+        await rig.watcher.catchUp()
+
+        #expect(rig.notifier.posted.value.map(\.title) == ["Fix the totals and shipping was sent back 3 times"])
+        #expect(rig.watcher.openItemNames.taskTitle(earlier.aboutID) == title.value)
+        #expect(Fixtures.calls(owner, .getTask).count == 1)
+
+        open.value = [later]
+        await rig.watcher.handle(events: [Fixtures.resolved(seq: 6, item: earlier.id)])
+        #expect(rig.watcher.openItemNames.taskTitle(later.aboutID) == title.value)
+        #expect(rig.watcher.openItemNames.pages.isEmpty)
+        #expect(Fixtures.calls(owner, .getTask).count == 1)
+        #expect(Fixtures.calls(owner, .getBoard).isEmpty)
+    }
+
+    @Test("a deleted task page clears an older board title even when the board is offline",
+          arguments: [true, false])
+    func deletedTaskTitle(pageExists: Bool) async {
+        let remaining = Fixtures.pastRound(seq: 3)
+        let detail = Fixtures.reclaimedTaskWaiting(seq: 4)
+        let rig = makeRig(open: [remaining])
+        await rig.watcher.start()
+        #expect(rig.watcher.openItemNames.taskTitle(remaining.aboutID) == Fixtures.taskTitle)
+
+        rig.owner.script {
+            $0.task = { id in
+                if pageExists { return TaskScreenFixtures.page(TaskSummary(id: id, title: "", state: .cancelled)) }
+                throw TransportError(code: .notFound, message: "Task removed")
+            }
+            $0.board = { throw URLError(.timedOut) }
+        }
+        rig.open.update { $0.append(detail) }
+        await rig.watcher.catchUp()
+        #expect(rig.watcher.openItemNames.taskTitle(remaining.aboutID) == NeedsYouCopy.aTask.text)
+        rig.owner.forgetCalls()
+        await rig.watcher.catchUp()
+        rig.open.value = [remaining]
+        await rig.watcher.handle(events: [Fixtures.resolved(seq: 5, item: detail.id)])
+        #expect(rig.watcher.openItemNames.taskTitle(remaining.aboutID) == NeedsYouCopy.aTask.text)
+        #expect(Fixtures.calls(rig.owner, .getTask).isEmpty)
+        #expect(Fixtures.calls(rig.owner, .getBoard).isEmpty)
+    }
+
+    @Test("an unchanged item retries only its failed name reads and stays announced once",
+          arguments: [true, false])
+    func retriesMissingNames(failedBoard: Bool) async {
+        let item = Fixtures.signedOut(seq: 3)
+        let rig = makeRig(open: [item])
+        rig.owner.script {
+            if failedBoard { $0.board = { throw URLError(.timedOut) } }
+            else { $0.credentials = { throw URLError(.timedOut) } }
+        }
+        await rig.watcher.start()
+        rig.owner.forgetCalls()
+        rig.owner.script {
+            $0.board = { Fixtures.board() }
+            $0.credentials = { Fixtures.credentials() }
+        }
+
+        await rig.watcher.catchUp()
+        await rig.watcher.catchUp()
+
+        #expect(rig.watcher.openItemNames.taskTitle(item.aboutID) == Fixtures.taskTitle)
+        #expect(rig.watcher.openItemNames.accountName(item.credentialID) == "Claude, Personal")
+        #expect(Fixtures.calls(rig.owner, .getBoard).count == (failedBoard ? 1 : 0))
+        #expect(Fixtures.calls(rig.owner, .listCredentials).count == (failedBoard ? 0 : 1))
+        #expect(rig.notifier.posted.value.map(\.itemID) == [item.id])
+        #expect(rig.cursor.saves.value == [3])
+    }
+
+    @Test("two open items sharing a timed-out task page recover together")
+    func retriesSharedPage() async {
+        let first = Fixtures.reclaimedTaskWaiting(seq: 3)
+        let second = Fixtures.reclaimedTaskWaiting(seq: 4)
+        let rig = makeRig(open: [first, second])
+        rig.owner.script { $0.task = { _ in throw URLError(.timedOut) } }
+        await rig.watcher.start()
+        #expect(Fixtures.calls(rig.owner, .getTask).count == 1)
+        rig.owner.forgetCalls()
+        rig.owner.script { $0.task = { Fixtures.reclaimedTaskPage(id: $0) } }
+
+        await rig.watcher.catchUp()
+        await rig.watcher.catchUp()
+
+        #expect(rig.watcher.openItemNames.page(for: first)?.names.first?.name == Fixtures.restartingAgent.name)
+        #expect(Fixtures.calls(rig.owner, .getTask).count == 1)
+        #expect(Fixtures.calls(rig.owner, .getBoard).isEmpty)
+        #expect(rig.notifier.posted.value.map(\.itemID) == [first.id, second.id])
+    }
+
+    @Test("a task-only notification gets its title without reading credentials")
+    func taskNoticeReadsOnlyBoard() async {
+        let open = Locked<[InboxItem]>([])
+        let owner = Fixtures.owner(open: open)
+        owner.script { $0.credentials = { throw URLError(.timedOut) } }
+        let rig = makeRig(stored: 5, owner: owner)
+        let event = Fixtures.opened(seq: 9, item: UUID(), kind: .pastRoundLimit)
+
+        await rig.watcher.handle(events: [event])
+
+        #expect(Fixtures.calls(owner, .getBoard).count == 1)
+        #expect(Fixtures.calls(owner, .listCredentials).isEmpty)
+        #expect(rig.notifier.posted.value.first?.body ==
+            "Fix the totals on the invoice page. This was settled before you saw it.")
+    }
+
+    @Test("the orchestrator notification names the account without reading the board")
+    func accountNoticeReadsOnlyCredentials() async {
+        let item = Fixtures.offline(seq: 6, credential: Fixtures.credentialID)
+        let owner = Fixtures.owner(open: Locked([item]))
+        owner.script { $0.board = { throw URLError(.timedOut) } }
+        let rig = makeRig(stored: 5, owner: owner)
+
+        await rig.watcher.start()
+
+        #expect(Fixtures.calls(owner, .getBoard).isEmpty)
+        #expect(Fixtures.calls(owner, .listCredentials).count == 1)
+        #expect(rig.notifier.posted.value.first?.body.contains("Claude, Personal") == true)
+    }
+
     @Test("Both agent task items announce their Needs you headings and bodies")
     func announcesAgentTaskItems() async {
         let rig = makeRig(open: [
@@ -188,7 +383,10 @@ struct InboxWatcherTests {
     func namesFail() async {
         let open = Locked([Fixtures.signedOut(seq: 3)])
         let owner = Fixtures.owner(open: open)
-        owner.script { $0.board = { throw URLError(.timedOut) } }
+        owner.script {
+            $0.board = { throw URLError(.timedOut) }
+            $0.credentials = { throw URLError(.timedOut) }
+        }
         let rig = makeRig(open: [Fixtures.signedOut(seq: 3)], owner: owner)
         await rig.watcher.start()
         #expect(rig.notifier.posted.value.map(\.title) == ["An account is signed out"])
@@ -322,6 +520,40 @@ struct InboxWatcherTests {
         #expect(note?.title == "Sent back too many times")
         #expect(note?.body == "Fix the totals on the invoice page. This was settled before you saw it.")
         #expect(rig.cursor.stored.value == 9)
+    }
+
+    enum BoardAfterDeletion: Sendable { case missing, emptyTitle, offline }
+
+    @Test("settled notices use the current board and omit erased or unavailable task titles",
+          arguments: [BoardAfterDeletion.missing, .emptyTitle, .offline])
+    func settledAfterContentDeletion(boardState: BoardAfterDeletion) async {
+        let previous = Fixtures.reclaimedTaskWaiting(seq: 3)
+        let rig = makeRig(open: [previous])
+        rig.owner.script { $0.task = { Fixtures.reclaimedTaskPage(id: $0) } }
+        await rig.watcher.start()
+        #expect(rig.watcher.openItemNames.taskTitle(previous.aboutID) == Fixtures.taskTitle)
+
+        rig.open.value = []
+        rig.owner.forgetCalls()
+        rig.owner.script {
+            $0.board = {
+                switch boardState {
+                case .missing: return TaskScreenFixtures.board([])
+                case .emptyTitle:
+                    return TaskScreenFixtures.board([TaskScreenFixtures.boardTask(.cancelled, id: Fixtures.taskID, title: "")])
+                case .offline: throw URLError(.timedOut)
+                }
+            }
+        }
+        let events = [4, 5].map { Fixtures.opened(seq: $0, item: UUID(), kind: .pastRoundLimit) }
+        await rig.watcher.handle(events: events)
+
+        #expect(rig.notifier.posted.value.dropFirst().map(\.body) ==
+            Array(repeating: "A task. This was settled before you saw it.", count: 2))
+        #expect(Fixtures.calls(rig.owner, .getBoard).count == 1)
+        #expect(Fixtures.calls(rig.owner, .getTask).isEmpty)
+        #expect(rig.watcher.openItemNames.pages.isEmpty)
+        #expect(rig.watcher.openItemNames.tasks.isEmpty)
     }
 
     @Test("A workspace task limit settled before the read is announced without inventing a task")
