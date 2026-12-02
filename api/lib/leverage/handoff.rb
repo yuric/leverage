@@ -15,9 +15,6 @@ module Leverage
     # How many open credential holds reevaluate reads at a time (HE-10).
     BATCH = 100
 
-    # The hold reasons a credential stop opens (registry hold_reasons).
-    CREDENTIAL_REASONS = %w[credential_limit credential_signed_out].freeze
-
     # How far after observed_at a reported reset time may be, by the window
     # it names (registry limit_windows), with a margin: a reset further off
     # is no reset the provider gave, and is stored as none, which the next
@@ -193,7 +190,7 @@ module Leverage
     # Returns the Events it wrote.
     def release(ctx, task, due_at:)
       written = ctx.events.size
-      open = Holds.open_holds(task).find { |hold| CREDENTIAL_REASONS.include?(hold.reason) }
+      open = Holds.open_holds(task).find { |hold| Holds::CREDENTIAL.include?(hold.reason) }
       seat = open && task.holder_seat_id && Seat.find_by(id: task.holder_seat_id, workspace_id: task.workspace_id)
       to = seat && Candidates.first_available(seat, task, due_at)
       if to
@@ -239,7 +236,7 @@ module Leverage
     # seat holds is skipped: such a hold closes when the seat loses the
     # task (SM-15).
     def each_open_hold(ctx, tasks)
-      scope = Hold.where(workspace_id: ctx.workspace.id, closed_at: nil, reason: CREDENTIAL_REASONS)
+      scope = Hold.where(workspace_id: ctx.workspace.id, closed_at: nil, reason: Holds::CREDENTIAL)
       scope = scope.where(task_id: tasks.map(&:id)) if tasks
       after = nil
       loop do

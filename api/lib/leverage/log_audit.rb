@@ -121,7 +121,6 @@ module Leverage
   module LogAudit
     TIMER_EVENTS = { "task.lease_expired" => "builder_lease_expiry", "review.lease_expired" => "review_lease_expiry" }.freeze
     CREDENTIAL_HOLD_RELEASE = "credential_hold_release".freeze
-    CREDENTIAL_HOLDS = %w[credential_limit credential_signed_out].freeze
     RESTART_EVENTS = %w[seat.run_restart_queued seat.run_restart_exhausted seat.run_restart_reset].freeze
     ROW_ONLY = %w[credential.switched].freeze
     OTHER_TASK = %w[inbox.opened].freeze
@@ -641,7 +640,7 @@ module Leverage
     end
 
     def credential_close?(event)
-      event.type == "hold.closed" && CREDENTIAL_HOLDS.include?(event.payload["reason"])
+      event.type == "hold.closed" && Holds::CREDENTIAL.include?(event.payload["reason"])
     end
 
     # The commands row a group of events belongs to.

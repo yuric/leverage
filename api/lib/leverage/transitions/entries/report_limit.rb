@@ -76,7 +76,7 @@ module Leverage
         # on it then (HE-21), so a report about it is stale, and a second
         # one would write the interruption and open the hold again.
         def held?
-          @task && Holds.open_holds(@task).any? { |hold| Handoff::CREDENTIAL_REASONS.include?(hold.reason) }
+          @task && Holds.open_holds(@task).any? { |hold| Holds::CREDENTIAL.include?(hold.reason) }
         end
 
         # What a sign-out adds after the work has moved (ReportSignedOut).
