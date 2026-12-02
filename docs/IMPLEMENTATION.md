@@ -234,7 +234,12 @@ As GitHub showed on 2026-12-02:
   the deploy wait for the owner's AWS sign-in. Deploys cannot succeed
   until the hosting service is deployed and its origin is compiled into
   public Mac builds and its receipt public keys are in the API's
-  `LEVERAGE_HOSTING_KEYS` ([Deployment](DEPLOY.md#hosted-apps)). That branch merges before
+  `LEVERAGE_HOSTING_KEYS` ([Deployment](DEPLOY.md#hosted-apps)). Until
+  then the public hosting origin is the placeholder
+  `HostedEndpoints.publicHostingOrigin`. Building an app needs Docker
+  Desktop's containerd image store, the only store that keeps the
+  manifest digest the owner approves through the push; without it the
+  build is reported `docker_unsupported`. That branch merges before
   [#107](https://github.com/yuric/leverage/pull/107), which widens the same
   version 1 enums of `hold.opened`, `hold.closed`, `inbox.opened` and
   `inbox.resolved` in place, so #107 merges main and adds its values beside

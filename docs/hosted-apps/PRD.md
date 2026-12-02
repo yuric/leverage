@@ -127,9 +127,11 @@ side were built.
   with Record image digest before the approval, and the helper checks it
   again at push, so that only the approved image goes online.
 - **The hosted session's Keychain item (FR-188).** The item limits access
-  through its trusted-application list, which names the Leverage app and
-  its helper. macOS then asks the owner before another program reads it,
-  rather than refusing outright. A hard block needs signing entitlements
+  through its trusted-application list, which names only the Leverage app.
+  The app gives the session to the helper it launches over the helper's
+  standard input; a helper started any other way has none. A public build
+  has the hosting origin compiled in. macOS then asks the owner before
+  another program reads the item, rather than refusing outright. A hard block needs signing entitlements
   (a keychain access group), which is a known limitation of version 1.
 
 ## Live app card states
