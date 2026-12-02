@@ -1,0 +1,869 @@
+# The hosting service's HTTP API
+
+This document is the exact HTTP interface of the hosting service of
+[Hosted apps](PRD.md): the calls the Mac helper makes with the owner's
+hosted session, the admin API the account service calls with its AWS
+roles, the calls the hosting service makes to the account service, and
+the events the hosting service sends an app.
+
+It implements the requirements HA-8, HA-9, HA-12 to HA-14, HA-17 to HA-19
+and HA-23 to HA-26 of the [Hosted apps PRD](PRD.md#requirements) and
+FR-177, FR-178, FR-182 to FR-185 and FR-187 of the
+[main PRD](../PRD.md#hosted-apps), with the design of
+[ADR 0030](../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md).
+The hosting service's code is `hosting/`; its tests hold this document's
+examples. A change to a request, a response, an error code or an
+idempotency rule here is a change to the interface, made in the same pull
+request as the code on both sides.
+
+## Conventions
+
+- **Bodies.** Requests and responses are JSON, UTF-8, sent with
+  `Content-Type: application/json`. A request body is at most 16 KiB. An
+  unknown field in a request is refused `invalid_request`, so a typo never
+  passes silently. Responses may gain fields; a client ignores fields it
+  does not know.
+- **Identifiers.** `workspace_id`, `task_id` and `action_id` are the
+  contract's UUIDs, written in lower case. `account_id` is the hosted
+  account ID, the account service's numeric user ID written as a decimal
+  string. The hosting service's own IDs are opaque strings:
+  - `app_id`: 12 characters of `[a-z2-7]`, which name the app's function
+    (`app-<app_id>`), database and login (`app_<app_id>`) and image
+    repository (`apps/<app_id>`); it says nothing about the owner;
+  - `grant_id`: `grant_` and 26 characters of `[a-z2-7]`;
+  - `deploy_id`: `deploy_` and 26 characters of `[a-z2-7]`.
+- **Digests.** `image_digest` is the SHA-256 digest of the image's
+  manifest as the registry stores it, in 64 lower-case hex characters
+  without the `sha256:` prefix, as in the contract's `DeployReceipt`. It is
+  the digest `docker push` prints and buildx reports as
+  `containerimage.digest`, not the local image ID. The image must be a
+  single-platform `linux/arm64` image manifest (Docker v2 schema 2 or OCI),
+  not an index: build it with `--platform linux/arm64 --provenance=false
+  --sbom=false`, so that the digest the owner approves is the digest the
+  registry and Lambda see.
+- **Times.** RFC 3339 in UTC with milliseconds and `Z`, such as
+  `2026-12-01T10:15:30.250Z`, from the hosting service's clock.
+- **Caching.** Every response carries `Cache-Control: no-store`.
+- **Errors.** Every error answers with the API's transport error shape,
+  `{"error": {"code": "<code>", "message": "<plain words>"}}`, and the
+  status [Error codes](#error-codes) gives. A client acts on the code; the
+  message is for logs and may change.
+
+## Hosts
+
+| Host | Who calls it | Authentication |
+| --- | --- | --- |
+| Control API, `https://<control host>` | The Mac helper | The owner's hosted session, [Mac calls](#mac-calls) |
+| Admin API, the admin function URL `https://<id>.lambda-url.us-east-1.on.aws` | The account service's web task role and worker role | AWS SigV4 (IAM), [Account service calls](#account-service-calls) |
+| Account service, `https://accounts.ageoflever.com` | The hosting service's own role | A signed `sts:GetCallerIdentity` request with an audience header, [Calls to the account service](#calls-to-the-account-service) |
+| Apps, `https://<name>.<apps domain>` | Visitors' browsers | The gate cookie, [The router](#the-router) |
+
+The control host, the apps domain and the admin function URL are set when
+the stacks in `infra/hosted-apps/` are made, and each side reads them as
+configuration: the Mac side through its configuration mechanism, the
+account service through its environment. None is written into the
+contract.
+
+## Mac calls
+
+The helper calls the control API with the Mac's hosted session (FR-188):
+the account service's native session token, sent as
+`Authorization: Bearer <token>`. The hosting service never stores it. On
+each call it asks the account service whether the token is a live native
+session ([Check a hosted session](#check-a-hosted-session)) and acts for
+the account it names. A token that is not a live session is refused
+`401 session_invalid`; an unverified account `403 account_unverified`; a
+locked account `403 account_locked`; an account being torn down or torn
+down `403 account_deleted`.
+
+An app belongs to one task: its key is the account, the workspace and the
+task, and the first push grant for a task makes it (HA-18, answer 14). The
+app's Deploy a live app action is recorded with it, and a later call for
+the same task naming another `action_id` is refused `409
+binding_mismatch`.
+
+### The app object
+
+The Mac calls answer with this object wherever they say `app`.
+
+```json
+{
+  "app_id": "k7q2m4x9a3bd",
+  "name": "pocket-to-do-7k2q",
+  "address": "https://pocket-to-do-7k2q.apps.example",
+  "workspace_id": "00000000-0000-4000-8000-000000000303",
+  "task_id": "00000000-0000-4000-8000-000000000302",
+  "action_id": "00000000-0000-4000-8000-000000000301",
+  "stack": "web_app",
+  "state": "live",
+  "shared": false,
+  "database_full": false,
+  "live_image_digest": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
+  "deployed_at": "2026-12-01T10:15:30.250Z"
+}
+```
+
+- `state` is one of:
+  - `reserved`: the app holds a place (HA-18) but no deploy has gone live;
+  - `live`: a version answers at the address;
+  - `removing`: Remove app, Take down or a teardown is taking it down;
+  - `removed`: nothing of it is left but its name, which is never given out
+    again (HA-26).
+- `shared` is true while Share is on (HA-14).
+- `database_full` is true while the database is over 1 GB and its login
+  may not connect (HA-12); the Live app card says "The app's database is
+  full".
+- `live_image_digest` and `deployed_at` are null until a deploy goes live.
+
+### Request a push grant
+
+`POST /v1/push-grants`
+
+Asks for a grant to push one image for one task's app (FR-177, HA-8). The
+hosting service makes the app on the task's first grant, holding a place
+under the live apps limit, makes its image repository, and returns
+registry credentials that can push only to that repository.
+
+Request:
+
+```json
+{
+  "workspace_id": "00000000-0000-4000-8000-000000000303",
+  "task_id": "00000000-0000-4000-8000-000000000302",
+  "action_id": "00000000-0000-4000-8000-000000000301",
+  "image_digest": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
+  "catalog_entry": {
+    "id": "pocket-to-do",
+    "version": 1,
+    "short_name": "pocket-to-do"
+  },
+  "manifest": {
+    "stack": "web_app",
+    "port": 8080,
+    "health_check_path": "/health",
+    "database": true
+  }
+}
+```
+
+- `catalog_entry` may be null. `short_name` matches
+  `^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$`; the app's name is it, a
+  hyphen and four random characters of `[a-z0-9]` (HA-26), or `app` and
+  the four characters when `catalog_entry` is null. `id` is at most 128
+  characters and `version` a positive integer; the admin page shows both.
+- `manifest.stack` is `web_app` or `static_site`. For `web_app`, `port` is
+  an integer from 1024 to 65535, `health_check_path` starts with `/` and
+  is at most 256 characters, and `database` is a boolean. For
+  `static_site`, the other three fields are absent.
+- For a task whose app exists, `manifest.stack` must equal the app's
+  stack, or the call is refused `409 stack_changed`.
+
+Response `201 Created`:
+
+```json
+{
+  "grant_id": "grant_abcdefghijklmnopqrstuvwxyz",
+  "image_digest": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
+  "workspace_id": "00000000-0000-4000-8000-000000000303",
+  "task_id": "00000000-0000-4000-8000-000000000302",
+  "action_id": "00000000-0000-4000-8000-000000000301",
+  "new_app": true,
+  "app": { "app_id": "k7q2m4x9a3bd", "name": "pocket-to-do-7k2q", "...": "the app object" },
+  "registry": "123456789012.dkr.ecr.us-east-1.amazonaws.com",
+  "repository": "123456789012.dkr.ecr.us-east-1.amazonaws.com/apps/k7q2m4x9a3bd",
+  "credentials": {
+    "username": "AWS",
+    "password": "<registry token>"
+  },
+  "issued_at": "2026-12-01T10:00:00.000Z",
+  "expires_at": "2026-12-01T10:15:00.000Z"
+}
+```
+
+- The helper logs in to `registry` with `credentials` (`docker login
+  --password-stdin`), tags the approved image as
+  `<repository>@sha256:<image_digest>` or with any tag, and pushes it. The
+  credentials come from a 15-minute role session allowed to push only to
+  `repository`, and expire at `expires_at`. They are a secret: the helper
+  keeps them in memory, never in a log, an event or a file other than
+  Docker's own credential store for the push.
+- The grant binds `image_digest`, `action_id`, `task_id`, `workspace_id`,
+  the account and the `manifest`. The hosting service deploys only that
+  digest (HA-7); another image pushed with the credentials runs nowhere.
+- `new_app` is true when this grant made the app and its place.
+
+Refusals, besides the session's: `403 app_limit_reached` when the task has
+no app yet and the account's apps holding a place already reach its live
+apps limit (HA-18); `409 binding_mismatch`; `409 stack_changed`; `409
+app_removed` when the task's app was taken down, whose name is never
+reused, so the task cannot deploy again; `502 account_service_unavailable`
+when the limit cannot be read.
+
+Idempotency: not idempotent. Each call issues a new grant, and a new grant
+supersedes every earlier grant of the same app: a deploy under an earlier
+grant is refused `409 grant_superseded`, and one already running stops at
+its next step with the failure `superseded`. The place is taken once per
+task, so a retried call never takes a second one. A helper whose call
+failed without an answer asks again and uses the newest grant.
+
+### Start a deploy
+
+`POST /v1/deploys`
+
+Starts the deploy of the grant's image, once the helper has announced
+Start action with the `grant_id` and pushed the image (FR-177).
+
+Request:
+
+```json
+{
+  "grant_id": "grant_abcdefghijklmnopqrstuvwxyz",
+  "image_digest": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e"
+}
+```
+
+`image_digest` must equal the grant's, or the call is refused `409
+digest_mismatch`.
+
+Response `202 Accepted` for a new deploy, `200 OK` when the grant already
+has one: [the deploy object](#the-deploy-object).
+
+Refusals, besides the session's: `404 not_found` for a grant of another
+account or none; `409 grant_expired` after the grant's `expires_at`; `409
+grant_superseded`; `409 digest_mismatch`; `409 image_not_found` when the
+app's repository has no image with the grant's digest; `409 app_removed`.
+
+Idempotency: one deploy per grant. A repeated call with the same grant
+returns that deploy, whatever its state, with `200`, and starts nothing.
+Retry deploy (FR-180) takes a new grant and so a new deploy.
+
+### Read a deploy
+
+`GET /v1/deploys/{deploy_id}`
+
+Response `200 OK`: [the deploy object](#the-deploy-object). A deploy of
+another account answers `404 not_found`. Safe to repeat; the helper reads
+it every 2 seconds while the deploy runs, which is also the progress it
+reports to the server at least every 30 seconds.
+
+#### The deploy object
+
+```json
+{
+  "deploy_id": "deploy_abcdefghijklmnopqrstuvwxyz",
+  "grant_id": "grant_abcdefghijklmnopqrstuvwxyz",
+  "image_digest": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
+  "state": "running",
+  "step": "database",
+  "step_started_at": "2026-12-01T10:05:01.000Z",
+  "started_at": "2026-12-01T10:05:00.000Z",
+  "finished_at": null,
+  "failure": null,
+  "receipt": null,
+  "app": { "app_id": "k7q2m4x9a3bd", "...": "the app object" }
+}
+```
+
+- `state` is `queued`, `running`, `succeeded` or `failed`.
+- `step` is the step running or last run, in this order:
+
+  | Step | What it does | Live app card step |
+  | --- | --- | --- |
+  | `image` | Checks the repository holds the grant's digest | Upload to Leverage |
+  | `database` | Makes or hardens the database and login (`web_app` with a database only) | Start the database |
+  | `function` | Makes or updates the function and publishes a new version beside the live one (`web_app`), or unpacks the site's files (`static_site`) | Start the database |
+  | `migrate` | Sends the new version the migrate event (`web_app` with a database only) | Check it answers |
+  | `health_check` | Calls the new version's health check path until it answers 2xx, for at most 120 seconds | Check it answers |
+  | `switch` | Points the app's route at the new version | Check it answers |
+  | `cleanup` | Deletes the previous version, then its image | Check it answers |
+  | `receipt` | Signs the receipt | Check it answers |
+
+- `failure` is null, or `{"code": "<code>", "message": "<plain words>"}`
+  once `state` is `failed`. The codes, and the cause the helper reports in
+  Report deploy failed (FR-180):
+
+  | Failure code | Meaning | Report deploy failed cause |
+  | --- | --- | --- |
+  | `image_not_found` | The repository has no image with the digest | `push_failed` |
+  | `image_invalid` | The image is not a `linux/arm64` image Lambda accepts, or a static site's image has no `/site/` folder | `push_failed` |
+  | `database_failed` | The database or login could not be made | `hosting_unreachable` |
+  | `function_failed` | The function or its version could not be made | `hosting_unreachable` |
+  | `migration_failed` | The migrate event did not answer 2xx | `health_check_failed` |
+  | `health_check_failed` | The health check did not answer 2xx within 120 seconds | `health_check_failed` |
+  | `superseded` | A newer grant for the app was issued | none: the newer grant's deploy is the one that counts |
+  | `account_locked` | The account was locked while the deploy ran | `hosting_unreachable` |
+  | `account_deleted` | The account is being torn down | `hosting_unreachable` |
+  | `app_removed` | The app was taken down while the deploy ran | `hosting_unreachable` |
+  | `internal` | Anything else | `hosting_unreachable` |
+
+- `receipt` is null until `state` is `succeeded`, and then
+  [the receipt](#the-receipt).
+
+A failed deploy changes nothing that was live: the live version, its route
+and its database stay (HA-11). A failed first deploy keeps the app
+`reserved`, holding its place, until Remove app with its grant waives it.
+
+### The receipt
+
+The receipt is the contract's `DeployReceipt` (FR-178), with exactly these
+fields:
+
+```json
+{
+  "key_id": "hosting-p256-1",
+  "grant_id": "grant_abcdefghijklmnopqrstuvwxyz",
+  "address": "https://pocket-to-do-7k2q.apps.example",
+  "image_digest": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
+  "action_id": "00000000-0000-4000-8000-000000000301",
+  "task_id": "00000000-0000-4000-8000-000000000302",
+  "workspace_id": "00000000-0000-4000-8000-000000000303",
+  "signed_at": "2026-12-01T10:05:40.125Z",
+  "signature": "MEUCIQ...base64...=="
+}
+```
+
+- `address` is `https://<name>.<apps domain>`, with no path and no
+  trailing slash.
+- `signed_at` is the hosting service's time when it signed, which is after
+  the deploy started and so after the helper's Start action. The local API
+  compares it with the time it recorded that start; a Mac clock far ahead
+  of the hosting service's can make a good receipt fail that check.
+- The signed bytes are the RFC 8785 (JCS) canonical form of the object of
+  every field but `signature`: the eight members sorted by name, no
+  whitespace, strings escaped as JCS says. All eight values are strings.
+- `signature` is ECDSA P-256 with SHA-256 over those bytes, as AWS KMS
+  returns it for `ECDSA_SHA_256`: the DER `SEQUENCE { r, s }`, in standard
+  base64 with padding. A verifier hashes the bytes with SHA-256 and checks
+  the DER signature with the public key `key_id` names.
+
+The canonical bytes of the contract's example receipt (`signed_at`
+`2026-01-01T00:00:00.000Z`) are this one line, whose SHA-256 is
+`c656357aadf26ace2fc12493f94b2097e65e82b15af149603ca690bc68ed276a`:
+
+```text
+{"action_id":"00000000-0000-4000-8000-000000000301","address":"https://pocket-to-do-7k2q.apps.example","grant_id":"example-grant","image_digest":"5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e","key_id":"example-key","signed_at":"2026-01-01T00:00:00.000Z","task_id":"00000000-0000-4000-8000-000000000302","workspace_id":"00000000-0000-4000-8000-000000000303"}
+```
+
+### Public keys
+
+`GET /v1/keys`, with no authentication.
+
+Response `200 OK`:
+
+```json
+{
+  "keys": [
+    {
+      "key_id": "hosting-p256-1",
+      "status": "current",
+      "algorithm": "ECDSA_SHA_256",
+      "curve": "P-256",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...base64 DER SubjectPublicKeyInfo..."
+    },
+    {
+      "key_id": "hosting-p256-2",
+      "status": "next",
+      "algorithm": "ECDSA_SHA_256",
+      "curve": "P-256",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."
+    }
+  ]
+}
+```
+
+`status` is `current` (the key that signs now) or `next`. The local API
+never calls this: the maintainer copies the keys into the contract at
+release (ADR 0030, Receipts), and the Mac checks receipts with no call.
+
+### Read a task's app
+
+`GET /v1/workspaces/{workspace_id}/tasks/{task_id}/app`
+
+Response `200 OK`: `{"app": <the app object>}`, so the Live app card can
+show Share, the address and a full database. A task with no app answers
+`404 not_found`. Safe to repeat.
+
+### Set share
+
+`PUT /v1/workspaces/{workspace_id}/tasks/{task_id}/app/share`
+
+Turns Share on or off (FR-187, HA-14). With Share on the router lets
+anyone in; with it off only the owner and admins, through the gate. The
+router sees the change within 60 seconds (HA-15).
+
+Request:
+
+```json
+{
+  "action_id": "00000000-0000-4000-8000-000000000301",
+  "shared": true
+}
+```
+
+Response `200 OK`: `{"app": <the app object>}`.
+
+Refusals, besides the session's: `404 not_found` when the task has no app;
+`409 binding_mismatch`; `409 app_not_live` while the app is `reserved` or
+`removing`; `409 app_removed`.
+
+Idempotency: sets the value; setting the value the app already has
+changes nothing and answers `200`.
+
+### Remove app
+
+`POST /v1/workspaces/{workspace_id}/tasks/{task_id}/app/remove`
+
+Takes the app down (Remove app, FR-187), or takes down only what one
+deploy made (Waive of a started deploy, FR-180, HA-11).
+
+Request:
+
+```json
+{
+  "action_id": "00000000-0000-4000-8000-000000000301",
+  "grant_id": null
+}
+```
+
+- With `grant_id` null, the whole app goes: route, function, database and
+  login, images and files, in that order, and its place is released. The
+  name is kept, retired.
+- With a `grant_id`, only what that grant's deploy made goes. When the app
+  is `reserved` (no deploy ever went live), that is the whole app, and its
+  place is released. When an earlier version is live, it is only the
+  version that deploy published, and its image if no live version uses
+  it; the live version, its route and its database stay.
+
+Response `202 Accepted` while the removal runs, `200 OK` once it is done:
+
+```json
+{
+  "removal": {
+    "state": "running",
+    "scope": "app"
+  },
+  "app": { "app_id": "k7q2m4x9a3bd", "state": "removing", "...": "the app object" }
+}
+```
+
+`removal.state` is `running` or `done`; `scope` is `app` or `deploy`. For
+scope `deploy` the app object shows the app as it is left, `live` or
+`removed`.
+
+Refusals, besides the session's: `404 not_found` when the task has no app,
+or `grant_id` names no grant of the app; `409 binding_mismatch`.
+
+Idempotency: safe to repeat, and the helper repeats it every 2 seconds
+until it answers `200` with `removal.state` `done`. A removal of an app
+already `removed` answers `200 done`. Each step of a removal is safe to
+repeat.
+
+## Account service calls
+
+The admin API is a Lambda function URL with IAM authentication. The
+account service signs each request with AWS SigV4 for the service `lambda`
+in `us-east-1`, with the credentials of its ECS task role. The function
+URL's resource policy allows `lambda:InvokeFunctionUrl` to two roles of the
+account service's AWS account only (ADR 0028): the web task role and the
+worker role. The hosting service reads the calling role from the request
+context and answers each call only to the role this section names for it;
+another allowed role is refused `403 forbidden`.
+
+| Call | Role |
+| --- | --- |
+| List an account's apps | web |
+| Read an app | web |
+| Find an app by host | web |
+| Make an app private | web |
+| Take an app down | web |
+| Set an account's state | worker |
+| Tear an account down | worker |
+
+### List an account's apps
+
+`GET /admin/v1/accounts/{account_id}/apps`
+
+Response `200 OK` (FR-092, AD-4):
+
+```json
+{
+  "account_id": "42",
+  "account_state": "active",
+  "apps": [
+    {
+      "app_id": "k7q2m4x9a3bd",
+      "name": "pocket-to-do-7k2q",
+      "address": "https://pocket-to-do-7k2q.apps.example",
+      "state": "live",
+      "shared": false,
+      "awake": false,
+      "views_7d": 12,
+      "last_visit_at": "2026-12-01T09:00:00.000Z",
+      "deployed_at": "2026-11-30T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+Apps `removed` are left out. An account the hosting service has never seen
+answers `200` with `account_state` `active` and no apps. `awake` is true
+when the app answered a request in the last 15 minutes.
+
+### Read an app
+
+`GET /admin/v1/apps/{app_id}`
+
+Response `200 OK` (FR-093, AD-7). Figures are as of the last hourly fold;
+`database_size_bytes` and `image_size_bytes` are null until first read.
+
+```json
+{
+  "app_id": "k7q2m4x9a3bd",
+  "account_id": "42",
+  "name": "pocket-to-do-7k2q",
+  "address": "https://pocket-to-do-7k2q.apps.example",
+  "state": "live",
+  "stack": "web_app",
+  "shared": false,
+  "shared_at": null,
+  "catalog_entry": { "id": "pocket-to-do", "version": 1 },
+  "workspace_id": "00000000-0000-4000-8000-000000000303",
+  "task_id": "00000000-0000-4000-8000-000000000302",
+  "deployed_at": "2026-11-30T10:00:00.000Z",
+  "image_digest": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
+  "image_size_bytes": 151000000,
+  "database_name": "app_k7q2m4x9a3bd",
+  "database_size_bytes": 9000000,
+  "database_full": false,
+  "figures": {
+    "as_of": "2026-12-01T10:00:00.000Z",
+    "views_7d": 12,
+    "views_all_time": 40,
+    "visitors_7d": 3,
+    "wake_ups_7d": 2,
+    "server_errors_7d": 0,
+    "last_visit_at": "2026-12-01T09:00:00.000Z",
+    "views_per_day": [
+      { "date": "2026-11-18", "views": 0 },
+      { "date": "2026-12-01", "views": 5 }
+    ]
+  }
+}
+```
+
+`views_per_day` has 14 entries, the oldest first, ending today (UTC).
+Unknown `app_id`: `404 not_found`. A `removed` app answers `404` too: its
+figures went with it (HA-20).
+
+### Find an app by host
+
+`GET /admin/v1/hosts/{host}`
+
+For the gate ([The gate](#the-gate)): which account owns the app at a
+host. `host` is the whole host name, such as
+`pocket-to-do-7k2q.apps.example`, in lower case.
+
+Response `200 OK`:
+
+```json
+{ "app_id": "k7q2m4x9a3bd", "account_id": "42", "host": "pocket-to-do-7k2q.apps.example", "state": "live" }
+```
+
+A host that names no app that is `reserved` or `live` answers `404
+not_found`.
+
+### Make an app private
+
+`POST /admin/v1/apps/{app_id}/make-private`, with an empty object as the
+body.
+
+Turns Share off and raises the app's gate generation, so every gate cookie
+issued for it stops working within 60 seconds (HA-15, AD-7). Response
+`200 OK`: `{"app_id": "...", "shared": false, "gate_generation": 4}`.
+Idempotent: each call raises the generation again, which only ends
+cookies, and Share stays off.
+
+### Take an app down
+
+`POST /admin/v1/apps/{app_id}/take-down`, with an empty object as the
+body.
+
+Removes the whole app as Remove app does with `grant_id` null. Response
+`202 Accepted` while it runs, `200 OK` once it is `removed`:
+`{"app_id": "...", "state": "removing"}`. Idempotent; the account service
+repeats it until `200`.
+
+### Set an account's state
+
+`PUT /admin/v1/accounts/{account_id}/state`
+
+Delivers Lock and Unlock (FR-184, HA-23).
+
+```json
+{ "state": "disabled", "version": 1733047200123 }
+```
+
+- `state` is `active` or `disabled`.
+- `version` is a positive integer that grows with each change of the
+  account's state in the account service, such as the change's time in
+  milliseconds. The hosting service applies a state only if its `version`
+  is greater than the last one applied, so a late retry of an older Lock
+  or Unlock never undoes a newer one.
+- `disabled` also turns Share off on every app of the account and raises
+  each app's gate generation (FR-098); `active` leaves the apps private.
+  The router refuses every request to a disabled account's apps within 60
+  seconds, whatever cookie it carries, and the hosting service refuses
+  push grants and deploys.
+
+Response `200 OK`: `{"account_id": "42", "state": "disabled", "version":
+1733047200123}`, the state now in force, which is the request's or a newer
+one. An account being torn down answers `200` with `state`
+`tearing_down` or `torn_down`, which the worker takes as delivered: no
+state follows a teardown.
+
+Idempotency: safe to repeat; the worker repeats it until it gets `200`.
+
+### Tear an account down
+
+`POST /admin/v1/accounts/{account_id}/teardown`, with an empty object as
+the body.
+
+Delivers the teardown request of an account deletion (FR-185, HA-24).
+Before it answers, the hosting service durably marks the account
+`tearing_down`, in the account record and in every name table entry of its
+apps: from then on every push grant and deploy is refused, a running
+deploy stops at its next step, and the router answers its apps' hosts
+`404`. Then, each step safe to repeat, it removes each app's route,
+function, database and login, images and repository, and files, and its
+figures, and marks the account `torn_down`.
+
+Response `202 Accepted` while apps remain, `200 OK` once nothing is left:
+
+```json
+{ "account_id": "42", "state": "tearing_down", "apps_left": 1 }
+```
+
+The worker takes either as confirmed: the mark is durable once the
+hosting service answers. Idempotent: a repeated call answers the current
+progress and restarts no finished step. An account the hosting service
+has never seen is recorded `torn_down` and answers `200`.
+
+## Calls to the account service
+
+The hosting service calls the account service for three things: checking a
+Mac's hosted session, reading an account's live apps limit, and redeeming
+a gate code (FR-183). These are new routes of the account service, under
+`/hosting/v1/`; they answer only a caller the identity check below accepts,
+and anything else `401` with `{"error": {"code": "unauthenticated",
+"message": "..."}}`.
+
+### The identity header
+
+No secret is shared (ADR 0030, Between services). With each call the
+hosting service sends the header `X-Leverage-Hosting-Identity`, the
+standard base64 of this JSON object:
+
+```json
+{
+  "method": "POST",
+  "url": "https://sts.us-east-1.amazonaws.com/",
+  "body": "Action=GetCallerIdentity&Version=2011-06-15",
+  "headers": {
+    "Authorization": "AWS4-HMAC-SHA256 Credential=ASIA.../20261201/us-east-1/sts/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token;x-leverage-audience;x-leverage-request-digest, Signature=...",
+    "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
+    "Host": "sts.us-east-1.amazonaws.com",
+    "X-Amz-Date": "20261201T100000Z",
+    "X-Amz-Security-Token": "...",
+    "X-Leverage-Audience": "leverage-accounts",
+    "X-Leverage-Request-Digest": "<hex SHA-256 of the outer request>"
+  }
+}
+```
+
+It is an `sts:GetCallerIdentity` request signed with SigV4 by the
+hosting service's role, never sent by the hosting service itself. The
+account service accepts the call only when all of these hold:
+
+1. `method` is `POST`, `url` is exactly
+   `https://sts.us-east-1.amazonaws.com/`, and `body` is exactly
+   `Action=GetCallerIdentity&Version=2011-06-15`;
+2. the credential scope in `Authorization` is `<date>/us-east-1/sts/aws4_request`;
+3. `SignedHeaders` includes `host`, `x-amz-date`, `x-leverage-audience`
+   and `x-leverage-request-digest`;
+4. `X-Leverage-Audience` is `leverage-accounts`;
+5. `X-Leverage-Request-Digest` is the lower-case hex SHA-256 of the outer
+   request's method, path with query, and body, joined by line feeds
+   (`POST\n/hosting/v1/sessions/check\n{"session":"..."}`), so a captured
+   header cannot be replayed for another call;
+6. `X-Amz-Date` is within 5 minutes of the account service's clock;
+7. it sends the request, with those headers, to
+   `https://sts.us-east-1.amazonaws.com/` (never to a host the header
+   names) and STS answers `200` with an `Arn` whose role is the hosting
+   service's role: `arn:aws:sts::<apps account>:assumed-role/<hosting role
+   name>/<any session>`, both configured in the account service.
+
+Any failure answers `401 unauthenticated`. STS unreachable answers `503
+unavailable`, which the hosting service treats as
+`account_service_unavailable`.
+
+### Check a hosted session
+
+`POST /hosting/v1/sessions/check`
+
+```json
+{ "session": "<the Mac's native session token>" }
+```
+
+Response `200 OK` for a live native session:
+
+```json
+{ "account_id": "42", "verified": true, "locked": false }
+```
+
+`404` with code `session_invalid` for a token that is not a live native
+session. The account service neither extends nor records the session
+because of this check.
+
+### Read the live apps limit
+
+`GET /hosting/v1/accounts/{account_id}/live-apps-limit`
+
+Response `200 OK`: `{"account_id": "42", "live_apps_limit": 1}` (FR-102,
+AD-16). An unknown account: `404 not_found`.
+
+### Redeem a gate code
+
+`POST /hosting/v1/gate-codes/redeem`
+
+```json
+{ "code": "<one-time code>", "host": "pocket-to-do-7k2q.apps.example" }
+```
+
+Response `200 OK`:
+
+```json
+{ "account_id": "42", "host": "pocket-to-do-7k2q.apps.example", "role": "owner" }
+```
+
+`role` is `owner` or `admin`. The code is single use, valid for at most
+30 seconds and bound to the host it was issued for; any other code, a used
+or late one, or one for another host answers `404` with code
+`code_invalid`.
+
+## The router
+
+The router answers every request to `https://<name>.<apps domain>`,
+behind CloudFront (HA-13). This part is the interface browsers and the
+account service see.
+
+### The gate
+
+A request to a private app without a valid gate cookie (HA-14):
+
+1. A `GET` or `HEAD` that looks like a page visit (`Sec-Fetch-Mode:
+   navigate`, or `Accept` naming `text/html`) is redirected `302` to
+   `https://accounts.ageoflever.com/hosting/gate?host=<host>&return=<path>`,
+   where `return` is the request's path and query, URL-encoded. Any other
+   request is answered `401` with `{"error": {"code": "gate_required",
+   "message": "..."}}`.
+2. The account service signs the visitor in if needed, asks the admin API
+   who owns the host, and, when the signed-in account owns it or is an
+   admin, issues a one-time code and redirects `302` to
+   `https://<host>/.leverage/gate?code=<code>&return=<path>`. Otherwise it
+   shows its own refusal.
+3. The router answers `/.leverage/gate` itself, never the app. It redeems
+   the code with the account service, checks that the answer names this
+   host and that `account_id` owns the app or `role` is `admin`, and
+   answers `302` to `return` (a path starting with one `/`; anything else
+   becomes `/`) with the gate cookie. A bad code answers `403` with the
+   gate page.
+
+Every path under `/.leverage/` is the router's; the app never sees one.
+
+The gate cookie:
+
+```text
+Set-Cookie: __Host-leverage-gate=<value>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=43200
+```
+
+Its value is `<payload>.<mac>`, both base64url without padding: the
+payload is the JSON `{"h": host, "a": account_id, "r": role, "g":
+gate_generation, "e": expiry in Unix seconds}`, at most 12 hours ahead,
+and the MAC is HMAC-SHA256 of the payload's base64url text with the
+router's key. The router accepts a cookie only for its host, its
+generation, before its expiry, while the account is `active`, and for the
+owner or an admin. Its format is the router's own and may change.
+
+The router removes every cookie named `__Host-leverage-gate` (names
+compared without regard to case) from the `Cookie` header before the app
+sees the request, and drops every `Set-Cookie` of that name from the
+app's answer, in its headers and in its `cookies` list.
+
+### Answers the router gives itself
+
+| Case | Answer |
+| --- | --- |
+| A host that names no app, or an app `reserved`, `removing` or `removed` | `404`, a plain page |
+| An account `disabled` | `403`, a page saying the app is not available |
+| An account `tearing_down` or `torn_down` | `404` |
+| A `GET` or `HEAD` page visit the app has not answered within 5 seconds | `503` with `Retry-After: 5`, the "Waking up" HTML page, which reloads itself (HA-17) |
+| Any other `GET` or `HEAD` not answered within 5 seconds | `503` with `Retry-After: 5`, no body |
+| Any other method not answered within 30 seconds | `503` with `Retry-After: 5`, no body |
+| A request body over 4 MB, or an app's answer over 6 MB | `413` or `502` |
+| A static file over 4 MB | `302` to an S3 address signed for 60 seconds |
+
+The "Waking up" and gate pages show the abuse address (HA-27). The
+router's answers to the app's own requests pass through unchanged but for
+the gate cookie. Responses are never cached at the edge (HA-15).
+
+## Events the hosting service sends an app
+
+The generated `web_app` stack runs behind the Lambda Web Adapter, which
+passes a non-HTTP event to the app as `POST` to its pass-through path,
+`/events` (the adapter's `AWS_LWA_PASS_THROUGH_PATH` default), with the
+event as the JSON body (FR-171, HA-2). The hosting service sends two:
+
+| Event | Body | When | The app must |
+| --- | --- | --- | --- |
+| Migrate | `{"leverage": "migrate"}` | Once per deploy, to the new version before its health check | Run its migrations and answer 2xx when they are done, non-2xx if they fail |
+| Warm | `{"leverage": "warm"}` | Once a week, to the live version | Answer 2xx without touching the database |
+
+The hosting service sets the function's environment: `PORT` and
+`AWS_LWA_PORT` to the manifest's port, `AWS_LWA_READINESS_CHECK_PATH` to
+its health check path, `AWS_LWA_PASS_THROUGH_PATH` to `/events`, and, for
+an app with a database, `DATABASE_URL` as
+`postgres://app_<app_id>:<password>@<cluster endpoint>:5432/app_<app_id>?sslmode=require`.
+A static site's image holds its files under `/site/`; the hosting service
+copies them from the image and serves them, `index.html` for a path
+ending in `/`.
+
+## Error codes
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 400 | `invalid_request` | The body is not JSON, has an unknown or missing field, or a value of the wrong shape |
+| 401 | `session_invalid` | The bearer is not a live native session of the account service |
+| 401 | `unauthenticated` | An admin API call with no usable IAM identity, or an account service call that fails the identity check |
+| 401 | `gate_required` | A non-page request to a private app without a valid gate cookie |
+| 403 | `forbidden` | The calling role may not make this admin call |
+| 403 | `account_unverified` | The account's email is not verified |
+| 403 | `account_locked` | The account is disabled (HA-23) |
+| 403 | `account_deleted` | The account is being torn down or was (HA-24) |
+| 403 | `app_limit_reached` | A new app over the account's live apps limit (HA-18) |
+| 404 | `not_found` | No such grant, deploy, app or account for this caller |
+| 409 | `binding_mismatch` | The task's app is bound to another `action_id` |
+| 409 | `stack_changed` | The manifest's stack differs from the app's |
+| 409 | `grant_expired` | The grant's `expires_at` has passed |
+| 409 | `grant_superseded` | A newer grant for the app was issued |
+| 409 | `digest_mismatch` | The digest differs from the grant's |
+| 409 | `image_not_found` | The app's repository has no image with the grant's digest |
+| 409 | `app_not_live` | Share on an app not `live` |
+| 409 | `app_removed` | The app was taken down |
+| 413 | `too_large` | The request body is over 16 KiB |
+| 429 | `rate_limited` | Too many calls; retry after `Retry-After` seconds |
+| 500 | `internal` | An error in the hosting service; the message is hidden |
+| 502 | `account_service_unavailable` | The account service could not be asked |
+| 503 | `unavailable` | The hosting service cannot serve now; retry after `Retry-After` seconds |
+
+A client retries `429`, `500`, `502` and `503` with backoff; every other
+error is final for that request.
