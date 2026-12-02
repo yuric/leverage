@@ -47,7 +47,9 @@ class StepTrackerTest < ActiveSupport::TestCase
   # whose key its events carry (milestone 4 plan RE-2, RE-3), and a
   # planner's is the result of its job (RE-6).
   def rows_for(command)
-    command.fetch("expect").fetch("events").each do |event|
+    events = command.fetch("expect").fetch("events")
+    events_by_ref = events.index_by { |event| event.fetch("ref") }
+    events.each do |event|
       case event.fetch("type")
       when "task.created"
         Task.create!(id: event.fetch("task_id"), workspace_id: @scenario.workspace_id,
@@ -60,19 +62,32 @@ class StepTrackerTest < ActiveSupport::TestCase
             position: position + 1, kind: kinds.fetch(position), text: "Made-up criterion #{position + 1}.")
         end
       when "job.queued"
-        job_row(event.fetch("subject_id"), event.dig("payload", "kind"), event)
+        kind = event.dig("payload", "kind")
+        if kind == "propose_solutions"
+          opener = events_by_ref.fetch(event.fetch("cause_id"))
+          assert_equal "inbox.opened", opener.fetch("type")
+          job_row(event.fetch("subject_id"), kind, event, inbox: opener.fetch("subject_id"))
+        else
+          job_row(event.fetch("subject_id"), kind, event)
+        end
       when "check.queued"
         job_row(event.dig("payload", "job_id"), "rule_check", event)
       end
     end
   end
 
-  def job_row(id, kind, event)
+  def job_row(id, kind, event, inbox: nil)
     return if Job.exists?(id: id)
 
+    target_kind, target_id = if inbox
+      [ "inbox_item", inbox ]
+    elsif kind == "rule_check"
+      [ "rule_check", event.fetch("subject_id") ]
+    else
+      [ "task", event.fetch("task_id") ]
+    end
     Job.create!(id: id, workspace_id: @scenario.workspace_id, kind: kind, task_id: event.fetch("task_id"),
-      target_kind: kind == "rule_check" ? "rule_check" : "task",
-      target_id: kind == "rule_check" ? event.fetch("subject_id") : event.fetch("task_id"),
+      target_kind: target_kind, target_id: target_id, item_revision: inbox && 1,
       seat_role: kind == "contract_draft" ? "planner" : "orchestrator", queued_at: Time.iso8601(event.fetch("at")),
       input: {})
   end
