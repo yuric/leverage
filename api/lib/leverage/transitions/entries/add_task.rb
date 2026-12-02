@@ -35,6 +35,7 @@ module Leverage
           @imaginarium = @params["imaginarium"]
           @project = find_project(ctx.workspace)
           @criteria = Array(@params["criteria"])
+          @tags = TaskTags::SetChange.new(ctx, nil, params["tags"], replace: true, project_id: @project&.id) if params.key?("tags")
           validate_criteria
 
           problem = LinkRules.work_reference_problem(@params["work_reference"])
@@ -43,7 +44,7 @@ module Leverage
 
         private :load_task
 
-        def refusals(_ctx) = [ state_refusal(nil, [ GUARDS.fetch(@state) ]) ].compact
+        def refusals(_ctx) = [ state_refusal(nil, [ GUARDS.fetch(@state) ]), *(@tags&.refusals) ].compact
 
         def perform(ctx)
           task = Task.create!(workspace_id: ctx.workspace.id, project_id: @project&.id, title: @params["title"],
@@ -54,6 +55,7 @@ module Leverage
           criterion_ids = @criteria.empty? ? [] : ContractDiff.write(task, @criteria, at: ctx.at).added_ids
           ctx.emit("task.created", task: task, payload: { state: @state, added_action_ids: definitions.added_ids,
             imaginarium_entry: task.imaginarium_entry_id, added_criterion_ids: criterion_ids, mention_id: nil })
+          @tags&.apply(ctx, task)
           Projects.hold_if_paused(ctx, task)
           @result = { "task_id" => task.id }
         end

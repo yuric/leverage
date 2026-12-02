@@ -46,6 +46,7 @@ module Leverage
           @params = ctx.request.params
           @task = Task.find_by(id: @params["id"], workspace_id: ctx.workspace.id) || raise(NotFound, "No such task")
 
+          @tags = TaskTags::SetChange.for_command(ctx, @task, "tags", replace: true) if @params.key?("tags")
           kinds = Array(@params["criteria"]).map { |criterion| criterion["kind"] }
           unless kinds.last == "review" && kinds.count("review") == 1
             raise Invalid, "The last criterion, and only the last, is the independent review."
@@ -55,7 +56,7 @@ module Leverage
           raise Invalid, problem if problem
         end
 
-        def refusals(_ctx) = [ state_refusal(@task.state) ].compact
+        def refusals(_ctx) = [ state_refusal(@task.state), *(@tags&.refusals) ].compact
 
         def perform(ctx)
           pending = PendingTransitions.of(@task)
@@ -77,6 +78,7 @@ module Leverage
           returned = ctx.emit("task.returned", task: @task, payload: {}) if active
           answered.each { |hold| Holds.close(ctx, hold: hold, task: @task, choice: choice_for(hold)) }
           Holds.close_seat_bound(ctx, @task, cause: returned, wait_cause: nil) if active
+          @tags&.apply(ctx, @task)
           Costs.cap_changed(ctx, @task)
           @result = nil
         end

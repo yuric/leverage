@@ -35,6 +35,7 @@ module Leverage
           @task = Task.find_by(id: @params["id"], workspace_id: ctx.workspace.id) || raise(NotFound, "No such task")
           @params = TaskText.fold_previous_goal(@params, title: @params.fetch("title", @task.title))
 
+          @tags = TaskTags::SetChange.for_command(ctx, @task, "tags", replace: true) if @params.key?("tags")
           kinds = Array(@params["criteria"]).map { |criterion| criterion["kind"] }
           unless kinds.last == "review" && kinds.count("review") == 1
             raise Invalid, "The last criterion, and only the last, is the independent review."
@@ -44,7 +45,7 @@ module Leverage
           raise Invalid, problem if problem
         end
 
-        def refusals(_ctx) = [ state_refusal(@task.state) ].compact
+        def refusals(_ctx) = [ state_refusal(@task.state), *(@tags&.refusals) ].compact
 
         def gate_request_fields(_ctx)
           super.merge(task_id: @task.id, project_id: @task.project_id, round: @task.round)
@@ -108,6 +109,7 @@ module Leverage
                        added_criterion_ids: written.added_ids, reset_criterion_ids: written.reset_ids,
                        removed_criterion_ids: written.removed_ids, added_action_ids: actions.added_ids,
                        removed_action_ids: actions.removed_ids })
+          @tags&.apply(ctx, @task)
           Costs.cap_changed(ctx, @task)
         end
       end

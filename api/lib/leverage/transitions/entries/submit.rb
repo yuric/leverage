@@ -47,6 +47,7 @@ module Leverage
           codes << { missing: "briefing_not_acknowledged", changed: "briefing_changed" }[
             Briefing.acknowledgement(@task, seat: @seat)]
           codes << "criteria_incomplete" unless criteria_complete?
+          codes << "unblock_first" if TaskTags.blockers(@task).exists?
           codes.compact
         end
 

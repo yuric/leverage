@@ -143,6 +143,10 @@ module Leverage
       end
       parts << { "kind" => "contract", "id" => task.id, "version" => task.contract_version }
       parts.concat(rule_parts(task, seat, review))
+      TaskTags.blockers(task).order(:id).pluck(:id, :revision, :target_task_id, :statement).each do |id, revision, target, statement|
+        parts << { "kind" => "blocked", "id" => id, "version" => revision, "target_task_id" => target, "statement" => statement }
+      end
+      parts
     end
 
     def rule_parts(task, seat, review)

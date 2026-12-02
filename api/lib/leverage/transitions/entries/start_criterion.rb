@@ -26,6 +26,7 @@ module Leverage
           codes = Eligibility.task_refusals(@task, @seat)
           codes << state_refusal(@task.state)
           codes << briefing_refusal
+          codes << "unblock_first" if TaskTags.blockers(@task).exists?
           codes.compact
         end
 

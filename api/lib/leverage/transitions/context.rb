@@ -51,6 +51,7 @@ module Leverage
         if %w[inbox.opened inbox.revised inbox.resolved].include?(type)
           SolutionJobs.on_item(self, event, fields[:subject], fields[:task])
         end
+        TaskTags.on_done(self, event) if type == "task.done"
         event
       end
 

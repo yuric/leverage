@@ -54,7 +54,7 @@ module Leverage
       return false if seat.paused || !idle_for_claim?(seat, at: at)
       return false if task.holder_seat_id || on_hold?(task) || PendingTransitions.of(task)
       return false if task.project_id && Project.exists?(id: task.project_id, paused: true)
-      excluded_task_ids ||= Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids
+      excluded_task_ids ||= excluded_builds(seat)
       return false if excluded_task_ids.include?(task.id)
       return false if check_give_back && give_back?(seat, task)
 
@@ -98,10 +98,15 @@ module Leverage
       task_and_skipped(seat, at: at).first
     end
 
+    def excluded_builds(seat)
+      Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids.to_set |
+        TagReleaseExclusion.where(workspace_id: seat.workspace_id, seat_id: seat.id).pluck(:task_id).to_set
+    end
+
     def task_and_skipped(seat, at: Time.current)
       return [ nil, [] ] unless may_claim?(seat, :task, at: at)
 
-      excluded = Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids
+      excluded = excluded_builds(seat)
       scope = ordered_build_tasks(seat.workspace_id)
         .where("tasks.minimum_strength_rank IS NULL OR tasks.minimum_strength_rank <= ?", seat.strength_rank)
       scope = scope.where.not(id: excluded) unless excluded.empty?

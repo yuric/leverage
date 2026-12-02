@@ -43,6 +43,7 @@ module Leverage
       return {} if seats.empty?
 
       ids = seats.map(&:id)
+      @blocked_releases = TagReleaseExclusion.where(workspace_id: @workspace_id, seat_id: ids).pluck(:seat_id, :task_id).to_set
       @failures = Rules::ClaimFilter.failed_builds(@workspace_id, ids)
       @overrides = Eligibility.overridden_builds(@workspace_id, ids)
       @give_back = Rules::Checkers::GiveBackExclusion.blocking(@workspace_id)
@@ -90,6 +91,7 @@ module Leverage
           cursor = task
           matched = remaining.reject! do |seat|
             next false if preferred && !@overrides.fetch(seat.id).include?(task.id)
+            next false if @blocked_releases.include?([ seat.id, task.id ])
             next false if @failures[seat.id]&.include?(task.id)
             next false unless Eligibility.claim_standing?(seat, task, builders: @builders, reviewed: history)
             if @releases&.include?([ seat.id, task.id ])

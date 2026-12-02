@@ -33,6 +33,7 @@ module Leverage
           codes << "on_hold" if Eligibility.on_hold?(@task)
           codes << { missing: "briefing_not_acknowledged", changed: "briefing_changed" }[
             Briefing.acknowledgement(@task, seat: @seat)]
+          codes << "unblock_first" if TaskTags.blockers(@task).exists?
           codes.compact
         end
 

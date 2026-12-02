@@ -17,7 +17,7 @@ module Leverage
 
           @work = AgentTasks.held_work(@seat, at: ctx.at)
           body = ctx.request.params
-          params = body.slice("title", "details", "priority", "project_id", "work_reference")
+          params = body.slice("title", "details", "priority", "project_id", "work_reference", "tags")
           if @work
             project_id = AgentTasks.task_of(@work)&.project_id
             if params["project_id"] && !params["project_id"].casecmp?(project_id.to_s)
