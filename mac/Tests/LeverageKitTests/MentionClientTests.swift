@@ -71,7 +71,7 @@ struct MentionClientTests {
         let client = AgentClient(baseURL: url, seatToken: "made-up-seat", session: session)
         let reply = try await client.replyToMention(
             mentionID: id, MentionReplyRequest(attemptID: id, text: "Example", mentions: [.seat(id), .alias(.owner)]), key: key)
-        let result = try #require(reply.completedResult())
+        let result = try #require(try reply.completedResult())
         #expect(result.outcomes.map(\.outcome.rawValue) == ["invalid_state", "admitted"])
         #expect(result.outcomes.map(\.mentionID) == [nil, id])
     }
