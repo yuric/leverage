@@ -1,0 +1,243 @@
+import Foundation
+import LeverageKit
+import LeverageTestSupport
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// A stand-in for the hosting service's control API (docs/hosted-apps/
+/// hosting-api.md, "Mac calls"), answering in process through
+/// `StubURLProtocol` on a host of its own. It checks the bearer, keeps one
+/// app per task, issues grants that supersede earlier ones, starts a deploy
+/// only for a digest the stand-in `docker` pushed to the grant's repository,
+/// walks a deploy through its steps one per read, and signs a made-up
+/// receipt. Every request is recorded.
+final class StandInHostingService: @unchecked Sendable {
+    static let session = "lvh_madeUpHostedSessionForTestsOnly000"
+    static let registryPassword = "madeUpRegistryPasswordForTestsOnly"
+    static let registry = "standin.registry.example"
+
+    struct Seen: Sendable {
+        let method: String
+        let path: String
+        let authorization: String?
+        let body: [String: JSONValue]?
+    }
+
+    private let lock = NSLock()
+    let host = "hosting-\(UUID().uuidString.lowercased()).example"
+    /// The stand-in docker's state folder, where its pushes are recorded.
+    let dockerState: URL
+
+    // Scripted by a test, under `lock`.
+    private var grantRefusal: (Int, String)?
+    private var deployFailure: (HostedDeploy.Step, String)?
+    private var unavailableAnswers = 0
+    private var shareRefusal: (Int, String)?
+
+    // The service's own state.
+    private var apps: [String: HostedApp] = [:]  // by task
+    private var grants: [String: (task: String, digest: String, repository: String, action: String, workspace: String)] = [:]
+    private var newestGrant: [String: String] = [:]  // by task
+    private var deploys: [String: (grant: String, steps: [HostedDeploy.Step], done: Int)] = [:]
+    private var deployByGrant: [String: String] = [:]
+    private var removalReads: [String: Int] = [:]
+    private var seen: [Seen] = []
+
+    init(dockerState: URL) { self.dockerState = dockerState }
+
+    func refuseGrants(status: Int, code: String) { lock.withLock { grantRefusal = (status, code) } }
+    func failDeploys(at step: HostedDeploy.Step, code: String) { lock.withLock { deployFailure = (step, code) } }
+    func clearFailure() { lock.withLock { deployFailure = nil } }
+    func answerUnavailable(times: Int) { lock.withLock { unavailableAnswers = times } }
+    func refuseShare(status: Int, code: String) { lock.withLock { shareRefusal = (status, code) } }
+
+    var requests: [Seen] { lock.withLock { seen } }
+    func app(task: UUID) -> HostedApp? { lock.withLock { apps[task.contractString] } }
+
+    /// A client of this service with the given hosted session.
+    func client(session: String? = StandInHostingService.session) -> HostingClient {
+        let urlSession = StubURLProtocol.session(host: host) { [self] request, body in answer(request, body) }
+        return HostingClient(baseURL: URL(string: "https://\(host)")!, session: { session }, urlSession: urlSession)
+    }
+
+    // MARK: - Answers
+
+    private func json(_ status: Int, _ object: Any) -> StubURLProtocol.Answer {
+        let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+        return StubURLProtocol.Answer(status: status, body: data, headers: ["Content-Type": "application/json"])
+    }
+
+    private func error(_ status: Int, _ code: String) -> StubURLProtocol.Answer {
+        json(status, ["error": ["code": code, "message": "stand-in"]])
+    }
+
+    private func encoded<Value: Encodable>(_ value: Value) -> Any {
+        let data = (try? JSONEncoder().encode(value)) ?? Data()
+        return (try? JSONSerialization.jsonObject(with: data)) ?? [:]
+    }
+
+    private static func id(_ prefix: String, _ length: Int) -> String {
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyz234567")
+        return prefix + String((0..<length).map { _ in alphabet.randomElement()! })
+    }
+
+    private func pushedDigests() -> [String: String] {
+        let file = dockerState.appendingPathComponent("docker-pushed.json")
+        guard let data = FileManager.default.contents(atPath: file.path),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return [:] }
+        return object
+    }
+
+    private func answer(_ request: URLRequest, _ body: Data?) -> StubURLProtocol.Answer {
+        lock.withLock {
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+            let decoded = body.flatMap { try? JSONDecoder().decode([String: JSONValue].self, from: $0) }
+            seen.append(Seen(
+                method: method, path: path, authorization: request.value(forHTTPHeaderField: "Authorization"),
+                body: decoded))
+            guard request.value(forHTTPHeaderField: "Authorization") == "Bearer \(Self.session)" else {
+                return error(401, "session_invalid")
+            }
+            if unavailableAnswers > 0 {
+                unavailableAnswers -= 1
+                return error(503, "unavailable")
+            }
+            let parts = path.split(separator: "/").map(String.init)
+            switch (method, parts) {
+            case ("POST", ["v1", "push-grants"]): return pushGrant(decoded ?? [:])
+            case ("POST", ["v1", "deploys"]): return startDeploy(decoded ?? [:])
+            case ("GET", let p) where p.count == 3 && p[1] == "deploys": return readDeploy(p[2])
+            case ("PUT", let p) where p.count == 7 && p[6] == "share": return share(p[4], decoded ?? [:])
+            case ("POST", let p) where p.count == 7 && p[6] == "remove": return remove(p[4], decoded ?? [:])
+            case ("GET", let p) where p.count == 6 && p[5] == "app":
+                guard let app = apps[p[4]] else { return error(404, "not_found") }
+                return json(200, ["app": encoded(app)])
+            default: return error(404, "not_found")
+            }
+        }
+    }
+
+    private func string(_ body: [String: JSONValue], _ key: String) -> String? {
+        if case .string(let value)? = body[key] { return value }
+        return nil
+    }
+
+    private func pushGrant(_ body: [String: JSONValue]) -> StubURLProtocol.Answer {
+        if let (status, code) = grantRefusal { return error(status, code) }
+        guard let task = string(body, "task_id"), let digest = string(body, "image_digest"),
+              let action = string(body, "action_id"), let workspace = string(body, "workspace_id"),
+              body["manifest"] != nil, body["catalog_entry"] != nil else { return error(400, "invalid_request") }
+        var newApp = false
+        if apps[task] == nil {
+            var prefix = "app"
+            if case .object(let entry)? = body["catalog_entry"], case .string(let short)? = entry["short_name"] {
+                prefix = short
+            }
+            let name = "\(prefix)-\(Self.id("", 4))"
+            apps[task] = HostedApp(
+                appID: Self.id("", 12), name: name, address: "https://\(name).apps.example", state: .reserved,
+                shared: false, databaseFull: false)
+            newApp = true
+        }
+        guard let app = apps[task] else { return error(500, "internal") }
+        if app.state == .removed { return error(409, "app_removed") }
+        let grant = Self.id("grant_", 26)
+        let repository = "\(Self.registry)/apps/\(app.appID)"
+        grants[grant] = (task, digest, repository, action, workspace)
+        newestGrant[task] = grant
+        return json(201, [
+            "grant_id": grant, "image_digest": digest, "workspace_id": workspace, "task_id": task,
+            "action_id": action, "new_app": newApp, "app": encoded(app), "registry": Self.registry,
+            "repository": repository,
+            "credentials": ["username": "AWS", "password": Self.registryPassword],
+            "issued_at": "2026-12-01T10:00:00.000Z", "expires_at": "2026-12-01T10:15:00.000Z",
+        ])
+    }
+
+    private func steps(for task: String) -> [HostedDeploy.Step] {
+        [.image, .database, .function, .migrate, .healthCheck, .switch, .cleanup, .receipt]
+    }
+
+    private func startDeploy(_ body: [String: JSONValue]) -> StubURLProtocol.Answer {
+        guard let grantID = string(body, "grant_id"), let digest = string(body, "image_digest") else {
+            return error(400, "invalid_request")
+        }
+        guard let grant = grants[grantID] else { return error(404, "not_found") }
+        if newestGrant[grant.task] != grantID { return error(409, "grant_superseded") }
+        if digest != grant.digest { return error(409, "digest_mismatch") }
+        if let existing = deployByGrant[grantID] { return json(200, deployObject(existing)) }
+        let pushed = pushedDigests().contains { $0.key.hasPrefix(grant.repository + ":") && $0.value == "sha256:" + digest }
+        guard pushed else { return error(409, "image_not_found") }
+        let deployID = Self.id("deploy_", 26)
+        deploys[deployID] = (grantID, steps(for: grant.task), 0)
+        deployByGrant[grantID] = deployID
+        return json(202, deployObject(deployID))
+    }
+
+    private func readDeploy(_ deployID: String) -> StubURLProtocol.Answer {
+        guard let deploy = deploys[deployID] else { return error(404, "not_found") }
+        deploys[deployID]?.done = min(deploy.done + 1, deploy.steps.count)
+        return json(200, deployObject(deployID))
+    }
+
+    private func deployObject(_ deployID: String) -> [String: Any] {
+        let deploy = deploys[deployID]!
+        let grant = grants[deploy.grant]!
+        var state = "running"
+        var step = deploy.steps[min(deploy.done, deploy.steps.count - 1)]
+        var failure: Any = NSNull()
+        var receipt: Any = NSNull()
+        if let (failingStep, code) = deployFailure, let index = deploy.steps.firstIndex(of: failingStep),
+           deploy.done > index {
+            state = "failed"
+            step = failingStep
+            failure = ["code": code, "message": "stand-in failure"]
+        } else if deploy.done >= deploy.steps.count {
+            state = "succeeded"
+            var app = apps[grant.task]!
+            app = HostedApp(
+                appID: app.appID, name: app.name, address: app.address, state: .live, shared: app.shared,
+                databaseFull: false, liveImageDigest: grant.digest, deployedAt: "2026-12-01T10:05:40.125Z")
+            apps[grant.task] = app
+            receipt = encoded(DeployReceipt(
+                keyID: "standin-key", grantID: deploy.grant, address: app.address, imageDigest: grant.digest,
+                actionID: grant.action, taskID: grant.task, workspaceID: grant.workspace,
+                signedAt: "2026-12-01T10:05:40.125Z", signature: "MEUCIQDstandin+signature/stand=="))
+        }
+        return [
+            "deploy_id": deployID, "grant_id": deploy.grant, "image_digest": grant.digest, "state": state,
+            "step": step.rawValue, "step_started_at": "2026-12-01T10:05:01.000Z",
+            "started_at": "2026-12-01T10:05:00.000Z", "finished_at": NSNull(), "failure": failure,
+            "receipt": receipt, "app": encoded(apps[grant.task]!),
+        ]
+    }
+
+    private func share(_ task: String, _ body: [String: JSONValue]) -> StubURLProtocol.Answer {
+        if let (status, code) = shareRefusal { return error(status, code) }
+        guard let app = apps[task] else { return error(404, "not_found") }
+        guard app.state == .live else { return error(409, "app_not_live") }
+        guard case .bool(let shared)? = body["shared"] else { return error(400, "invalid_request") }
+        let changed = HostedApp(
+            appID: app.appID, name: app.name, address: app.address, state: app.state, shared: shared,
+            databaseFull: app.databaseFull, liveImageDigest: app.liveImageDigest, deployedAt: app.deployedAt)
+        apps[task] = changed
+        return json(200, ["app": encoded(changed)])
+    }
+
+    private func remove(_ task: String, _ body: [String: JSONValue]) -> StubURLProtocol.Answer {
+        guard let app = apps[task] else { return error(404, "not_found") }
+        let reads = (removalReads[task] ?? 0) + 1
+        removalReads[task] = reads
+        let done = reads >= 2 || app.state == .removed
+        let left = HostedApp(
+            appID: app.appID, name: app.name, address: app.address, state: done ? .removed : .removing,
+            shared: false, databaseFull: false)
+        apps[task] = left
+        return json(done ? 200 : 202, [
+            "removal": ["state": done ? "done" : "running", "scope": "app"], "app": encoded(left),
+        ])
+    }
+}

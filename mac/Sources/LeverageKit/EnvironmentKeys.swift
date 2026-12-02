@@ -24,6 +24,17 @@ public enum EnvironmentKeys {
     /// The limit of one account's usage read, in seconds. Defaults to 15.
     public static let readTimeoutSeconds = "LEVERAGE_READ_TIMEOUT_SECONDS"
 
+    /// The hosting service's control API (docs/hosted-apps/hosting-api.md,
+    /// "Hosts"). Unset, Hosted apps' deploy, Share and Remove app cannot
+    /// reach it. Read by the helper and the app.
+    public static let hostingURL = "LEVERAGE_HOSTING_URL"
+    /// The account of the hosted session's Keychain item (FR-188), which
+    /// the app hands the helper; unset, the helper has no hosted session.
+    public static let hostedSessionAccount = "LEVERAGE_HOSTED_SESSION_ACCOUNT"
+    /// The `docker` program the helper builds and pushes with (FR-175); the
+    /// default searches Docker's usual folders. Tests name the stand-in.
+    public static let dockerPath = "LEVERAGE_DOCKER_PATH"
+
     // Read by the runner.
 
     /// The seat's token. Set only by the helper's launcher.

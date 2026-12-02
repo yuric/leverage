@@ -26,6 +26,22 @@ public final class FakeHelperAPI: HelperAPI, @unchecked Sendable {
             -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.reportLimit) }
         public var reportSignedOut: @Sendable (UUID, SignOutReport, IdempotencyKey) async throws
             -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.reportSignedOut) }
+        public var recordWorkSnapshot: @Sendable (UUID, RecordWorkSnapshotRequest, IdempotencyKey) async throws
+            -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.recordWorkSnapshot) }
+        public var reportSnapshotFailed: @Sendable (UUID, ReportSnapshotFailedRequest, IdempotencyKey) async throws
+            -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.reportSnapshotFailed) }
+        public var recordImageDigest: @Sendable (UUID, RecordImageDigestRequest, IdempotencyKey) async throws
+            -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.recordImageDigest) }
+        public var reportBuildUnavailable: @Sendable (UUID, ReportBuildUnavailableRequest, IdempotencyKey) async throws
+            -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.reportBuildUnavailable) }
+        public var startDeploy: @Sendable (UUID, StartDeployRequest, IdempotencyKey) async throws
+            -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.startDeploy) }
+        public var stopDeploy: @Sendable (UUID, StopDeployRequest, IdempotencyKey) async throws
+            -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.stopDeploy) }
+        public var recordDeployReceipt: @Sendable (UUID, RecordDeployReceiptRequest, IdempotencyKey) async throws
+            -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.recordDeployReceipt) }
+        public var reportDeployFailed: @Sendable (UUID, ReportDeployFailedRequest, IdempotencyKey) async throws
+            -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.reportDeployFailed) }
 
         public init() {}
     }
@@ -97,5 +113,37 @@ public final class FakeHelperAPI: HelperAPI, @unchecked Sendable {
         -> PlainOutcome {
         try await record(.reportSignedOut, Self.id(credentialID), key: key, body: report)
             .reportSignedOut(credentialID, report, key)
+    }
+
+    public func recordWorkSnapshot(taskID: UUID, _ body: RecordWorkSnapshotRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.recordWorkSnapshot, Self.id(taskID), key: key, body: body).recordWorkSnapshot(taskID, body, key)
+    }
+
+    public func reportSnapshotFailed(taskID: UUID, _ body: ReportSnapshotFailedRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.reportSnapshotFailed, Self.id(taskID), key: key, body: body).reportSnapshotFailed(taskID, body, key)
+    }
+
+    public func recordImageDigest(actionID: UUID, _ body: RecordImageDigestRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.recordImageDigest, Self.id(actionID), key: key, body: body).recordImageDigest(actionID, body, key)
+    }
+
+    public func reportBuildUnavailable(actionID: UUID, _ body: ReportBuildUnavailableRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.reportBuildUnavailable, Self.id(actionID), key: key, body: body).reportBuildUnavailable(actionID, body, key)
+    }
+
+    public func startDeploy(actionID: UUID, _ body: StartDeployRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.startDeploy, Self.id(actionID), key: key, body: body).startDeploy(actionID, body, key)
+    }
+
+    public func stopDeploy(actionID: UUID, _ body: StopDeployRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.stopDeploy, Self.id(actionID), key: key, body: body).stopDeploy(actionID, body, key)
+    }
+
+    public func recordDeployReceipt(actionID: UUID, _ body: RecordDeployReceiptRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.recordDeployReceipt, Self.id(actionID), key: key, body: body).recordDeployReceipt(actionID, body, key)
+    }
+
+    public func reportDeployFailed(actionID: UUID, _ body: ReportDeployFailedRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.reportDeployFailed, Self.id(actionID), key: key, body: body).reportDeployFailed(actionID, body, key)
     }
 }

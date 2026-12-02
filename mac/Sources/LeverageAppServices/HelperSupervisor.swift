@@ -34,6 +34,10 @@ public actor HelperSupervisor: HelperSupervising {
         /// than the helper gives its runners plus a runner's give-back.
         public var stopGracePeriod: Duration = StopTimings.helperStopGrace
         public var logLimitBytes = 5_000_000
+        /// The account of the hosted session's Keychain item, which the
+        /// helper reads for Hosted apps (FR-188); nil where there is no
+        /// hosted session.
+        public var hostedSessionAccount: String?
 
         public init(helperProgram: URL, supportFolder: URL, environment: [String: String]) {
             self.helperProgram = helperProgram
@@ -48,6 +52,7 @@ public actor HelperSupervisor: HelperSupervising {
         public static let passedNames = [
             EnvironmentKeys.home, EnvironmentKeys.path, EnvironmentKeys.tmpdir, EnvironmentKeys.lang,
             EnvironmentKeys.user, EnvironmentKeys.toolDir, EnvironmentKeys.runnerPath, EnvironmentKeys.tokenStore,
+            EnvironmentKeys.hostingURL, EnvironmentKeys.dockerPath,
         ]
     }
 
@@ -271,14 +276,14 @@ public actor HelperSupervisor: HelperSupervising {
     /// sign-in token is only in the environment.
     private func request(apiBaseURL: URL, token: String) -> SubprocessRequest {
         let logFile = prepareLog()
+        var setting = [
+            EnvironmentKeys.apiURL: apiBaseURL.absoluteString,
+            EnvironmentKeys.helperToken: token,
+            EnvironmentKeys.supportDir: configuration.supportFolder.path,
+        ]
+        setting[EnvironmentKeys.hostedSessionAccount] = configuration.hostedSessionAccount
         let environment = Subprocess.environment(
-            allowing: Configuration.passedNames,
-            from: configuration.environment,
-            setting: [
-                EnvironmentKeys.apiURL: apiBaseURL.absoluteString,
-                EnvironmentKeys.helperToken: token,
-                EnvironmentKeys.supportDir: configuration.supportFolder.path,
-            ])
+            allowing: Configuration.passedNames, from: configuration.environment, setting: setting)
         return SubprocessRequest(
             executable: "/bin/sh",
             arguments: ["-c", "exec \"$0\" >>\"$1\" 2>&1", configuration.helperProgram.path, logFile.path],

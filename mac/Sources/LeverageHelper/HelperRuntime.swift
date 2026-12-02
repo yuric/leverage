@@ -20,6 +20,7 @@ final class HelperRuntime: Sendable {
     let usageRead: UsageRead
     let installer: ToolInstaller
     let cleanup: CredentialCleanup
+    let hostedApps: HostedApps
     private let loopTask = LoopTask()
 
     init(
@@ -27,7 +28,8 @@ final class HelperRuntime: Sendable {
         prober: (any TestPrompting)? = nil, fetch: ToolInstaller.Fetch? = nil,
         pending: PendingTokens = PendingTokens(), vault: any TokenVault = MemoryTokenVault(),
         http: ProviderHTTP = ProviderHTTP(), usageReaders: @escaping UsageReaders.Lookup = UsageReaders.reader(for:),
-        testedVersions: @escaping @Sendable (Provider) -> [String] = { $0.testedToolVersions }
+        testedVersions: @escaping @Sendable (Provider) -> [String] = { $0.testedToolVersions },
+        hosting: (any HostingAPI)?? = nil, hostedTimings: HostedTimings = .standard
     ) {
         self.api = api
         self.settings = settings
@@ -45,6 +47,10 @@ final class HelperRuntime: Sendable {
             api: api, settings: settings, timings: timings, http: http, vault: vault, log: log,
             readers: usageReaders, testedVersions: testedVersions)
         installer = ToolInstaller(settings: settings, timings: timings, fetch: fetch)
+        hostedApps = HostedApps(
+            api: api,
+            hosting: hosting ?? HostedApps.hosting(settings: settings, session: HostedApps.session(settings: settings)),
+            settings: settings, timings: hostedTimings, log: log)
     }
 
     /// Does one request; nil when the helper is stopping.
@@ -65,6 +71,8 @@ final class HelperRuntime: Sendable {
         case .installTool: result = await installer.handle(request)
         case .openSignIn: result = await checks.signInAgain(request)
         case .readUsage: result = await usageRead.run(request)
+        case .snapshotWork, .buildImage, .deployApp, .setShare, .removeApp:
+            result = await hostedApps.handle(request)
         }
         if Task.isCancelled {
             // Nothing is reported for it, so nothing it saved may stay.

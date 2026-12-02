@@ -49,10 +49,17 @@ public enum SessionStoreError: Error, Equatable, Sendable {
 public final class KeychainSessionStore: SessionStoring, @unchecked Sendable {
     public let service: String
     public let account: String
+    /// When set, the programs, besides the app itself, that may read the
+    /// item without asking the owner: the hosted session's item names the
+    /// helper, so that it alone can use the session for a push grant and
+    /// an agent run in the owner's account cannot (FR-188). Each save then
+    /// writes the item anew with that access list.
+    public let alsoTrusted: [URL]?
 
-    public init(service: String = "leverage", account: String = "owner-session") {
+    public init(service: String = "leverage", account: String = "owner-session", alsoTrusted: [URL]? = nil) {
         self.service = service
         self.account = account
+        self.alsoTrusted = alsoTrusted
     }
 
     #if canImport(Security)
@@ -79,15 +86,42 @@ public final class KeychainSessionStore: SessionStoring, @unchecked Sendable {
 
     public func save(_ token: String) throws {
         let data = Data(token.utf8)
-        let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if update == errSecSuccess { return }
-        guard update == errSecItemNotFound else { throw SessionStoreError.keychain(status: update) }
         var item = query
+        if let alsoTrusted {
+            // An update keeps an item's old access list, so the item is
+            // written anew with the list of the app and its helper.
+            try clear()
+            item[kSecAttrAccess as String] = try Self.access(alsoTrusted: alsoTrusted, label: "Leverage sign-in")
+        } else {
+            let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            if update == errSecSuccess { return }
+            guard update == errSecItemNotFound else { throw SessionStoreError.keychain(status: update) }
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
+        }
         item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
         item[kSecAttrLabel as String] = "Leverage sign-in"
         let added = SecItemAdd(item as CFDictionary, nil)
         guard added == errSecSuccess else { throw SessionStoreError.keychain(status: added) }
+    }
+
+    /// An access list of the calling app and `alsoTrusted`, each named by
+    /// its code signature as the Keychain records it.
+    private static func access(alsoTrusted: [URL], label: String) throws -> SecAccess {
+        var trusted: [SecTrustedApplication] = []
+        var own: SecTrustedApplication?
+        var status = SecTrustedApplicationCreateFromPath(nil, &own)
+        guard status == errSecSuccess, let own else { throw SessionStoreError.keychain(status: status) }
+        trusted.append(own)
+        for program in alsoTrusted {
+            var application: SecTrustedApplication?
+            status = SecTrustedApplicationCreateFromPath(program.path, &application)
+            guard status == errSecSuccess, let application else { throw SessionStoreError.keychain(status: status) }
+            trusted.append(application)
+        }
+        var access: SecAccess?
+        status = SecAccessCreate(label as CFString, trusted as CFArray, &access)
+        guard status == errSecSuccess, let access else { throw SessionStoreError.keychain(status: status) }
+        return access
     }
 
     public func clear() throws {

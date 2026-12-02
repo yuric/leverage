@@ -1557,6 +1557,68 @@ class ProviderAPI(StandInTestCase):
             self.stop_api(proc)
 
 
+class StandInDocker(StandInTestCase):
+    """The stand-in `docker` of Hosted apps' build and push (docker_tool.py)."""
+
+    def docker(self, *argv, stdin=None):
+        return subprocess.run([os.path.join(self.root, "bin", "docker"), *argv], env=self.env(), cwd=self.work,
+                              input=stdin, capture_output=True, text=True, timeout=30)
+
+    def build(self, context, tag="t:1", extra=()):
+        dockerfile = os.path.join(self.tmp, "Dockerfile")
+        with open(dockerfile, "w") as handle:
+            handle.write("FROM scratch\nCOPY . /site/\n")
+        metadata = os.path.join(self.tmp, "metadata.json")
+        result = self.docker("buildx", "build", "--platform", "linux/arm64", "--provenance=false",
+                             "--sbom=false", "--load", "--file", dockerfile, "--tag", tag,
+                             "--metadata-file", metadata, *extra, context)
+        digest = None
+        if result.returncode == 0:
+            with open(metadata) as handle:
+                digest = json.load(handle)["containerimage.digest"]
+        return result, digest
+
+    def test_the_same_context_builds_the_same_digest_and_a_change_another(self):
+        with open(os.path.join(self.work, "index.html"), "w") as handle:
+            handle.write("hi")
+        first = self.build(self.work)[1]
+        self.assertEqual(self.build(self.work)[1], first)
+        with open(os.path.join(self.work, "index.html"), "w") as handle:
+            handle.write("changed")
+        self.assertNotEqual(self.build(self.work)[1], first)
+        self.assertRegex(first, r"^sha256:[0-9a-f]{64}$")
+
+    def test_a_build_without_the_single_platform_flags_fails(self):
+        result = self.docker("buildx", "build", "--platform", "linux/amd64", "--provenance=false",
+                             "--sbom=false", "--file", "x", "--tag", "t", "--metadata-file", "m", self.work)
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_push_needs_a_login_and_prints_the_digest_and_the_password_is_never_recorded(self):
+        digest = self.build(self.work)[1]
+        remote = "standin.registry.example/apps/abc:tag1"
+        self.assertEqual(self.docker("tag", "t:1", remote).returncode, 0)
+        self.assertNotEqual(self.docker("push", remote).returncode, 0)
+        self.assertEqual(self.docker("login", "--username", "AWS", "--password-stdin",
+                                     "standin.registry.example", stdin="madeUpPassword").returncode, 0)
+        pushed = self.docker("push", remote)
+        self.assertEqual(pushed.returncode, 0)
+        self.assertIn("tag1: digest: " + digest + " size:", pushed.stdout)
+        self.docker("logout", "standin.registry.example")
+        self.assertNotEqual(self.docker("push", remote).returncode, 0)
+        with open(self.state("docker-calls.jsonl")) as handle:
+            calls = handle.read()
+        self.assertNotIn("madeUpPassword", calls)
+        self.assertIn('"stdin_bytes": 14', calls)
+
+    def test_an_engine_that_is_down_fails_info(self):
+        os.makedirs(self.state(), exist_ok=True)
+        with open(self.state("docker.json"), "w") as handle:
+            json.dump({"engine": "down"}, handle)
+        result = self.docker("info", "--format", "{{.ServerVersion}}")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Cannot connect to the Docker daemon", result.stderr)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--write-archive"]:
         with open(ARCHIVE, "wb") as handle:

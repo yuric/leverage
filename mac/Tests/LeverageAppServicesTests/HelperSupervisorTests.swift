@@ -283,6 +283,29 @@ struct HelperSupervisorTests {
         await fake.expectNothingLeft()
     }
 
+    @Test("the hosting service's address, the docker program and the hosted session's Keychain account reach the helper; the session never does")
+    func passesHostedAppsConfiguration() async throws {
+        let fake = try FakeHelperProgram(exitCodes: [])
+        var environment = parentEnvironment
+        environment["LEVERAGE_HOSTING_URL"] = "https://control.example"
+        environment["LEVERAGE_DOCKER_PATH"] = "/made/up/docker"
+        var configuration = HelperSupervisor.Configuration(
+            helperProgram: fake.program, supportFolder: fake.support, environment: environment)
+        configuration.restartDelay = .zero
+        configuration.stopGracePeriod = Patience.scaled(.seconds(5))
+        configuration.hostedSessionAccount = "owner"
+        let helper = HelperSupervisor(configuration: configuration, log: Log(component: "test", write: { _ in }))
+
+        #expect(await helper.start(apiBaseURL: apiURL, issuer: issuer([])) == .running)
+        #expect(await eventually { fake.log.contains("fake helper run 1") })
+        let launched = fake.environment(ofRun: 1)
+        #expect(launched["LEVERAGE_HOSTING_URL"] == "https://control.example")
+        #expect(launched["LEVERAGE_DOCKER_PATH"] == "/made/up/docker")
+        #expect(launched["LEVERAGE_HOSTED_SESSION_ACCOUNT"] == "owner")
+        await helper.stop()
+        await fake.expectNothingLeft()
+    }
+
     @Test("the token store setting reaches the helper and the provider API override stays out")
     func passesOnlyAllowedTokenConfiguration() async throws {
         let fake = try FakeHelperProgram(exitCodes: [])

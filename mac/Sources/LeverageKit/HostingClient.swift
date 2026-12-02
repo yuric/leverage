@@ -1,0 +1,415 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+// The hosting service's control API, as docs/hosted-apps/hosting-api.md
+// gives it ("Mac calls"): push grants, deploys, a task's app, Share and
+// Remove app. Every call carries the Mac's hosted session as its bearer
+// (FR-188); the session is read for each call and never kept here.
+
+/// The app object of the hosting service (hosting-api.md, "The app object").
+public struct HostedApp: Codable, Equatable, Sendable {
+    public enum State: String, Codable, Sendable {
+        case reserved, live, removing, removed
+    }
+
+    public let appID: String
+    public let name: String
+    public let address: String
+    public let state: State
+    public let shared: Bool
+    public let databaseFull: Bool
+    public let liveImageDigest: String?
+    public let deployedAt: String?
+
+    public init(
+        appID: String, name: String, address: String, state: State, shared: Bool, databaseFull: Bool,
+        liveImageDigest: String? = nil, deployedAt: String? = nil
+    ) {
+        self.appID = appID
+        self.name = name
+        self.address = address
+        self.state = state
+        self.shared = shared
+        self.databaseFull = databaseFull
+        self.liveImageDigest = liveImageDigest
+        self.deployedAt = deployedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name, address, state, shared
+        case appID = "app_id"
+        case databaseFull = "database_full"
+        case liveImageDigest = "live_image_digest"
+        case deployedAt = "deployed_at"
+    }
+}
+
+/// The stack's manifest as a push grant names it (FR-171).
+public struct HostedManifest: Codable, Equatable, Sendable {
+    public enum Stack: String, Codable, Sendable {
+        case webApp = "web_app"
+        case staticSite = "static_site"
+    }
+
+    public let stack: Stack
+    public let port: Int?
+    public let healthCheckPath: String?
+    public let database: Bool?
+
+    public init(stack: Stack, port: Int? = nil, healthCheckPath: String? = nil, database: Bool? = nil) {
+        self.stack = stack
+        self.port = port
+        self.healthCheckPath = healthCheckPath
+        self.database = database
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case stack, port, database
+        case healthCheckPath = "health_check_path"
+    }
+
+    /// For a static site the three other fields are absent, not null.
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(stack, forKey: .stack)
+        try container.encodeIfPresent(port, forKey: .port)
+        try container.encodeIfPresent(healthCheckPath, forKey: .healthCheckPath)
+        try container.encodeIfPresent(database, forKey: .database)
+    }
+}
+
+/// `POST /v1/push-grants`'s body.
+public struct PushGrantRequest: Codable, Equatable, Sendable {
+    public let workspaceID: String
+    public let taskID: String
+    public let actionID: String
+    public let imageDigest: String
+    public let catalogEntry: HostedCatalogEntry?
+    public let manifest: HostedManifest
+
+    public init(
+        workspaceID: UUID, taskID: UUID, actionID: UUID, imageDigest: String, catalogEntry: HostedCatalogEntry?,
+        manifest: HostedManifest
+    ) {
+        self.workspaceID = workspaceID.contractString
+        self.taskID = taskID.contractString
+        self.actionID = actionID.contractString
+        self.imageDigest = imageDigest
+        self.catalogEntry = catalogEntry
+        self.manifest = manifest
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case manifest
+        case workspaceID = "workspace_id"
+        case taskID = "task_id"
+        case actionID = "action_id"
+        case imageDigest = "image_digest"
+        case catalogEntry = "catalog_entry"
+    }
+
+    /// `catalog_entry` is written as null when there is none.
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(workspaceID, forKey: .workspaceID)
+        try container.encode(taskID, forKey: .taskID)
+        try container.encode(actionID, forKey: .actionID)
+        try container.encode(imageDigest, forKey: .imageDigest)
+        try container.encode(catalogEntry, forKey: .catalogEntry)
+        try container.encode(manifest, forKey: .manifest)
+    }
+}
+
+/// Registry credentials a grant carries: a secret, kept in memory only.
+public struct RegistryCredentials: Codable, Equatable, Sendable, CustomStringConvertible,
+    CustomDebugStringConvertible {
+    public let username: String
+    public let password: String
+
+    public init(username: String, password: String) {
+        self.username = username
+        self.password = password
+    }
+
+    public var description: String { "RegistryCredentials(username: \(username), password: [removed])" }
+    public var debugDescription: String { description }
+}
+
+/// `POST /v1/push-grants`'s answer.
+public struct PushGrant: Codable, Equatable, Sendable {
+    public let grantID: String
+    public let imageDigest: String
+    public let newApp: Bool
+    public let app: HostedApp
+    public let registry: String
+    public let repository: String
+    public let credentials: RegistryCredentials
+    public let expiresAt: String
+
+    public init(
+        grantID: String, imageDigest: String, newApp: Bool, app: HostedApp, registry: String, repository: String,
+        credentials: RegistryCredentials, expiresAt: String
+    ) {
+        self.grantID = grantID
+        self.imageDigest = imageDigest
+        self.newApp = newApp
+        self.app = app
+        self.registry = registry
+        self.repository = repository
+        self.credentials = credentials
+        self.expiresAt = expiresAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case app, registry, repository, credentials
+        case grantID = "grant_id"
+        case imageDigest = "image_digest"
+        case newApp = "new_app"
+        case expiresAt = "expires_at"
+    }
+}
+
+/// The deploy object (hosting-api.md, "The deploy object").
+public struct HostedDeploy: Codable, Equatable, Sendable {
+    public enum State: String, Codable, Sendable {
+        case queued, running, succeeded, failed
+    }
+
+    /// The deploy's steps in order, which the Live app card folds into its
+    /// four (hosting-api.md's table).
+    public enum Step: String, Codable, Sendable {
+        case image, database, function, migrate
+        case healthCheck = "health_check"
+        case `switch`, cleanup, receipt
+    }
+
+    public struct Failure: Codable, Equatable, Sendable {
+        public let code: String
+        public let message: String
+
+        public init(code: String, message: String) {
+            self.code = code
+            self.message = message
+        }
+    }
+
+    public let deployID: String
+    public let grantID: String
+    public let imageDigest: String
+    public let state: State
+    public let step: Step?
+    public let failure: Failure?
+    public let receipt: DeployReceipt?
+
+    public init(
+        deployID: String, grantID: String, imageDigest: String, state: State, step: Step?, failure: Failure? = nil,
+        receipt: DeployReceipt? = nil
+    ) {
+        self.deployID = deployID
+        self.grantID = grantID
+        self.imageDigest = imageDigest
+        self.state = state
+        self.step = step
+        self.failure = failure
+        self.receipt = receipt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case state, step, failure, receipt
+        case deployID = "deploy_id"
+        case grantID = "grant_id"
+        case imageDigest = "image_digest"
+    }
+
+    /// The cause Report deploy failed gives for a failure code, or nil for
+    /// `superseded`, whose newer deploy is the one that counts
+    /// (hosting-api.md's mapping table). An unknown code is `internal`.
+    public static func failureCause(forCode code: String) -> DeployFailureCause? {
+        switch code {
+        case "image_not_found", "image_invalid": return .pushFailed
+        case "migration_failed", "health_check_failed": return .healthCheckFailed
+        case "superseded": return nil
+        default: return .hostingUnreachable
+        }
+    }
+}
+
+/// `POST …/app/remove`'s answer.
+public struct HostedRemoval: Codable, Equatable, Sendable {
+    public struct Progress: Codable, Equatable, Sendable {
+        public enum State: String, Codable, Sendable { case running, done }
+        public enum Scope: String, Codable, Sendable { case app, deploy }
+        public let state: State
+        public let scope: Scope
+
+        public init(state: State, scope: Scope) {
+            self.state = state
+            self.scope = scope
+        }
+    }
+
+    public let removal: Progress
+    public let app: HostedApp
+
+    public init(removal: Progress, app: HostedApp) {
+        self.removal = removal
+        self.app = app
+    }
+}
+
+/// Why a control API call failed.
+public enum HostingError: Error, Equatable, Sendable {
+    /// No hosted session on this Mac, or no control host configured.
+    case notSignedIn
+    case notConfigured
+    /// The hosting service answered with an error code (hosting-api.md,
+    /// "Error codes").
+    case refused(status: Int, code: String)
+    /// No answer, or one that could not be read.
+    case unreachable
+
+    /// A status a client retries with backoff: 429, 500, 502 and 503.
+    public var isWorthRetrying: Bool {
+        switch self {
+        case .refused(let status, _): return [429, 500, 502, 503].contains(status)
+        case .unreachable: return true
+        case .notSignedIn, .notConfigured: return false
+        }
+    }
+
+    public var code: String? {
+        if case .refused(_, let code) = self { return code }
+        return nil
+    }
+}
+
+/// The control API's calls, so the helper's tests can answer them in memory
+/// or through a stand-in hosting service.
+public protocol HostingAPI: Sendable {
+    func requestPushGrant(_ body: PushGrantRequest) async throws -> PushGrant
+    func startDeploy(grantID: String, imageDigest: String) async throws -> HostedDeploy
+    func readDeploy(_ deployID: String) async throws -> HostedDeploy
+    func readApp(workspaceID: UUID, taskID: UUID) async throws -> HostedApp
+    func setShare(workspaceID: UUID, taskID: UUID, actionID: UUID, shared: Bool) async throws -> HostedApp
+    func removeApp(workspaceID: UUID, taskID: UUID, actionID: UUID, grantID: String?) async throws -> HostedRemoval
+}
+
+/// `HostingAPI` over HTTP. `session` is asked for the hosted session on
+/// every call (FR-188); nil fails the call `notSignedIn`.
+public struct HostingClient: HostingAPI {
+    public let baseURL: URL
+    private let session: @Sendable () -> String?
+    private let urlSession: URLSession
+
+    public init(
+        baseURL: URL, session: @escaping @Sendable () -> String?,
+        urlSession: URLSession = HTTPTransport.uncachedSession
+    ) {
+        self.baseURL = baseURL
+        self.session = session
+        self.urlSession = urlSession
+    }
+
+    public func requestPushGrant(_ body: PushGrantRequest) async throws -> PushGrant {
+        try await send("POST", "v1/push-grants", body: body)
+    }
+
+    public func startDeploy(grantID: String, imageDigest: String) async throws -> HostedDeploy {
+        try await send("POST", "v1/deploys", body: ["grant_id": grantID, "image_digest": imageDigest])
+    }
+
+    public func readDeploy(_ deployID: String) async throws -> HostedDeploy {
+        try await send("GET", "v1/deploys/\(deployID)", body: Optional<[String: String]>.none)
+    }
+
+    public func readApp(workspaceID: UUID, taskID: UUID) async throws -> HostedApp {
+        let answer: AppAnswer = try await send(
+            "GET", Self.appPath(workspaceID, taskID), body: Optional<[String: String]>.none)
+        return answer.app
+    }
+
+    public func setShare(workspaceID: UUID, taskID: UUID, actionID: UUID, shared: Bool) async throws -> HostedApp {
+        let answer: AppAnswer = try await send(
+            "PUT", Self.appPath(workspaceID, taskID) + "/share",
+            body: ShareBody(actionID: actionID.contractString, shared: shared))
+        return answer.app
+    }
+
+    public func removeApp(workspaceID: UUID, taskID: UUID, actionID: UUID, grantID: String?) async throws
+        -> HostedRemoval {
+        try await send(
+            "POST", Self.appPath(workspaceID, taskID) + "/remove",
+            body: RemoveBody(actionID: actionID.contractString, grantID: grantID))
+    }
+
+    static func appPath(_ workspaceID: UUID, _ taskID: UUID) -> String {
+        "v1/workspaces/\(workspaceID.contractString)/tasks/\(taskID.contractString)/app"
+    }
+
+    private struct AppAnswer: Decodable { let app: HostedApp }
+
+    private struct ShareBody: Encodable {
+        let actionID: String
+        let shared: Bool
+        enum CodingKeys: String, CodingKey {
+            case shared
+            case actionID = "action_id"
+        }
+    }
+
+    private struct RemoveBody: Encodable {
+        let actionID: String
+        let grantID: String?
+        enum CodingKeys: String, CodingKey {
+            case actionID = "action_id"
+            case grantID = "grant_id"
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(actionID, forKey: .actionID)
+            try container.encode(grantID, forKey: .grantID)
+        }
+    }
+
+    private struct ErrorAnswer: Decodable {
+        struct Body: Decodable { let code: String }
+        let error: Body
+    }
+
+    private func send<Body: Encodable, Answer: Decodable>(_ method: String, _ path: String, body: Body?) async throws
+        -> Answer {
+        guard let token = session(), !token.isEmpty else { throw HostingError.notSignedIn }
+        var request = URLRequest(url: baseURL.appending(path: path))
+        request.httpMethod = method
+        request.timeoutInterval = HTTPTransport.requestTimeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.httpBody = try JSONEncoder().encode(body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        // dataTask under a continuation, as HTTPTransport, so it builds on
+        // Linux's FoundationNetworking too.
+        let (data, status): (Data, Int) = try await withCheckedThrowingContinuation { continuation in
+            urlSession.dataTask(with: request) { data, response, error in
+                guard error == nil, let status = (response as? HTTPURLResponse)?.statusCode else {
+                    continuation.resume(throwing: HostingError.unreachable)
+                    return
+                }
+                continuation.resume(returning: (data ?? Data(), status))
+            }.resume()
+        }
+        guard (200..<300).contains(status) else {
+            let code = (try? JSONDecoder().decode(ErrorAnswer.self, from: data))?.error.code ?? "internal"
+            throw HostingError.refused(status: status, code: code)
+        }
+        do {
+            return try JSONDecoder().decode(Answer.self, from: data)
+        } catch {
+            throw HostingError.unreachable
+        }
+    }
+}
