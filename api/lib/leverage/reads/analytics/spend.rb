@@ -6,15 +6,20 @@ module Leverage
       # whose budget counted it). A run on a login reports tokens and a
       # spend of 0; nothing is estimated.
       #
-      # The work a report paid for is its subject: none for building, a
-      # review, or a job by its kind. A job's spend counts on its project
-      # and on no task, as Costs counts it.
+      # The work a report paid for is its subject (WORK_OF_SUBJECT): none
+      # for building, a review, a job by its kind, or a mention attempt for
+      # replying in chat (pull request #107 adds that subject; until then no
+      # report carries it). A job's spend counts on its project and on no
+      # task, as Costs counts it.
       #
       # A report's credential is the one last recorded for its work before
       # it (docs/analytics/PRD.md, Decisions 4): task.claimed for building
       # (that task and seat), review.started for a review, job.claimed for a
       # job, or a later credential.switched naming that work, whose subject
-      # took over. A work stream's events are put in seq order and each
+      # took over. No event records a mention attempt's credential except a
+      # credential.switched naming it (mention_attempt_id), so a reply in
+      # chat counts under the agents that connect on their own unless one
+      # does. A work stream's events are put in seq order and each
       # report takes the credential of the last recording event before it,
       # in one pass of window functions. No credential recorded is an agent
       # that connects on its own; a credential whose row is gone is a
@@ -28,6 +33,10 @@ module Leverage
         BUILDING = 1
         REVIEW = 2
         JOB = 3
+        MENTION = 4
+        # cost.reported's subject kind => the work it paid for; :job is the
+        # job's kind. A test holds it to the registry's subject kinds.
+        WORK_OF_SUBJECT = { nil => "building", "review" => "reviewing", "job" => :job, "mention_attempt" => "replying" }.freeze
 
         module_function
 
@@ -56,8 +65,10 @@ module Leverage
                     WHEN e.type = 'job.claimed' THEN #{JOB}
                     WHEN e.type = 'credential.switched' THEN CASE
                       WHEN e.payload->>'job_id' IS NOT NULL THEN #{JOB} WHEN e.payload->>'review_id' IS NOT NULL THEN #{REVIEW}
+                      WHEN e.payload->>'mention_attempt_id' IS NOT NULL THEN #{MENTION}
                       ELSE #{BUILDING} END
                     WHEN e.subject_kind = 'job' THEN #{JOB} WHEN e.subject_kind = 'review' THEN #{REVIEW}
+                    WHEN e.subject_kind = 'mention_attempt' THEN #{MENTION}
                     WHEN e.subject_kind IS NULL THEN #{BUILDING}
                   END AS work_kind,
                   CASE
@@ -65,13 +76,14 @@ module Leverage
                     WHEN e.type IN ('review.started', 'job.claimed', 'cost.reported') THEN e.subject_id
                     WHEN e.payload->>'job_id' IS NOT NULL THEN CAST(e.payload->>'job_id' AS uuid)
                     WHEN e.payload->>'review_id' IS NOT NULL THEN CAST(e.payload->>'review_id' AS uuid)
+                    WHEN e.payload->>'mention_attempt_id' IS NOT NULL THEN CAST(e.payload->>'mention_attempt_id' AS uuid)
                     ELSE e.task_id
                   END AS work_id,
                   CASE
                     WHEN e.type = 'task.claimed' THEN COALESCE(CAST(e.payload->>'seat_id' AS uuid), e.actor_id)
                     WHEN e.type = 'cost.reported' AND e.subject_kind IS NULL THEN e.actor_id
                     WHEN e.type = 'credential.switched' AND e.payload->>'job_id' IS NULL AND e.payload->>'review_id' IS NULL
-                      THEN CAST(e.payload->>'seat_id' AS uuid)
+                      AND e.payload->>'mention_attempt_id' IS NULL THEN CAST(e.payload->>'seat_id' AS uuid)
                   END AS work_seat
               ) w
               WHERE e.workspace_id = :w AND e.type IN (#{types})
@@ -85,14 +97,22 @@ module Leverage
               SELECT c.id, c.task_id, c.project_id, c.subject_kind, c.actor_kind, c.actor_id, c.effective_at,
                 c.tokens, c.spend,
                 COALESCE(r.marker, 'none') AS cred,
-                CASE WHEN c.subject_kind IS NULL THEN 'building' WHEN c.subject_kind = 'review' THEN 'reviewing'
-                  WHEN c.subject_kind = 'job' THEN j.kind END AS work
+                #{work_case} AS work
               FROM carried c
               LEFT JOIN work_events r ON r.seq = c.recorded_seq
               LEFT JOIN jobs j ON c.subject_kind = 'job' AND j.id = c.subject_id
               WHERE c.type = 'cost.reported' AND c.effective_at >= #{query.ps} AND #{query.project_condition("c.project_id")}
             )
           SQL
+        end
+
+        # The SQL CASE of WORK_OF_SUBJECT over the report c and its job j.
+        def work_case
+          arms = WORK_OF_SUBJECT.map do |subject, work|
+            condition = subject.nil? ? "c.subject_kind IS NULL" : "c.subject_kind = '#{subject}'"
+            "WHEN #{condition} THEN #{work == :job ? "j.kind" : "'#{work}'"}"
+          end
+          "CASE #{arms.join(" ")} END"
         end
 
         def call(query)

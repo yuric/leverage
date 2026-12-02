@@ -47,7 +47,7 @@ struct AnalyticsModelTests {
 
     @Test("the current time zone is the one sent when none is given")
     func currentTimeZone() {
-        #expect(AnalyticsModel(api: FakeOwnerAPI()).timeZone == TimeZone.current.identifier)
+        #expect(AnalyticsModel(api: FakeOwnerAPI()).timeZone == AnalyticsModel.ianaName(of: .current))
     }
 
     @Test("changing the period or the project reads again with it; choosing the same one does not")
@@ -304,6 +304,51 @@ struct AnalyticsModelTests {
 
         await model.perform(.task(F.task))
         #expect(opened.value == [F.task, F.task])
+    }
+
+    @Test("after the pickers change and that read fails, a count still opens under what its figures were read with")
+    func drillDownKeepsTheFiguresRead() async throws {
+        let owner = FakeOwnerAPI()
+        let model = try model(owner)
+        await model.load()
+        owner.script { $0.analytics = { _, _, _ in throw URLError(.timedOut) } }
+        await model.choose(period: .allTime)
+        await model.choose(project: .none)
+        #expect(model.state == .failed(.cannotReach))
+        #expect(model.period == .allTime)
+
+        await model.show(AnalyticsDrill(.done, title: "Done"))
+        #expect(owner.calls.last?.query == [
+            "period": "last_7_days", "time_zone": "America/Los_Angeles", "figure": "done",
+        ])
+
+        let answer = try F.figures()
+        owner.script { $0.analytics = { _, _, _ in answer } }
+        await model.refresh()
+        await model.show(AnalyticsDrill(.done, title: "Done"))
+        #expect(owner.calls.last?.query == [
+            "period": "all_time", "time_zone": "America/Los_Angeles", "project_id": "none", "figure": "done",
+        ])
+    }
+
+    @Test("a time zone with no IANA name is sent as UTC, Etc/GMT at a whole hour, or a known zone at its offset")
+    func ianaTimeZone() throws {
+        let known = Set(TimeZone.knownTimeZoneIdentifiers)
+        #expect(AnalyticsModel.ianaName(of: F.losAngeles) == "America/Los_Angeles")
+        let zero = try #require(TimeZone(secondsFromGMT: 0))
+        let plusOne = try #require(TimeZone(secondsFromGMT: 3600))
+        let minusFive = try #require(TimeZone(secondsFromGMT: -5 * 3600))
+        let halfHour = try #require(TimeZone(secondsFromGMT: 19800))
+        #expect(!known.contains(plusOne.identifier))
+        #expect(AnalyticsModel.ianaName(of: zero, known: []) == "UTC")
+        #expect(AnalyticsModel.ianaName(of: plusOne) == "Etc/GMT-1")
+        #expect(AnalyticsModel.ianaName(of: minusFive) == "Etc/GMT+5")
+        let india = AnalyticsModel.ianaName(of: halfHour)
+        #expect(known.contains(india))
+        #expect(TimeZone(identifier: india)?.secondsFromGMT() == 19800)
+        #expect(AnalyticsModel.ianaName(of: halfHour, known: []) == "UTC")
+        let model = AnalyticsModel(api: FakeOwnerAPI(), timeZone: plusOne)
+        #expect(model.timeZone == "Etc/GMT-1")
     }
 
     @Test("a task list shows deleted titles and spend measures as reported, and a failed read says why")

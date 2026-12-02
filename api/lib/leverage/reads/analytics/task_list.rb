@@ -9,7 +9,9 @@ module Leverage
       # Each row has the measure the figure sorts by: count for an event
       # count, seconds for a time (for a list of Done tasks, their time to
       # Done), tokens and spend for spend; the others are null. step_kind
-      # lists a kind's whole time in the period, Time in Ideas included.
+      # lists a kind's time in the period after each task's Time in Ideas,
+      # as Where the time went's row of that kind counts it, so the list
+      # adds up to the row.
       module TaskList
         EVENT_FIGURES = {
           "added" => "task.created", "ready" => "task.ready", "done" => "task.done", "cancelled" => "task.cancelled",
@@ -39,8 +41,8 @@ module Leverage
           when "step_kind"
             <<~SQL
               WITH #{query.tasks_cte}, #{query.steps_cte}
-              SELECT task_id, sum(work_us + ideas_us) / 1000000.0 AS seconds FROM psteps WHERE kind = :value
-              GROUP BY task_id HAVING sum(work_us + ideas_us) > 0 ORDER BY seconds DESC, task_id
+              SELECT task_id, sum(work_us) / 1000000.0 AS seconds FROM psteps WHERE kind = :value
+              GROUP BY task_id HAVING sum(work_us) > 0 ORDER BY seconds DESC, task_id
             SQL
           when "time_in_ideas"
             done_sql(query, "f.in_ideas", Query.seconds("f.created_at", "f.promoted_at"))

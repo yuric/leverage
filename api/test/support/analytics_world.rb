@@ -129,4 +129,20 @@ class AnalyticsWorld
   def schema_version(type)
     type == "task.created" ? 3 : 1
   end
+
+  # Each task's whole step time by kind, Time in Ideas included, over All
+  # time at as_of: task id => { kind => seconds }. A test-only sum over the
+  # read's own psteps, to hold its step arithmetic to TaskTimeline's; the
+  # step_kind drill-down lists the part after Time in Ideas only.
+  def self.lifetime_by_kind(workspace_id, as_of:)
+    query = Leverage::Reads::Analytics::Query.new(workspace_id, period: "all_time", time_zone: "UTC", project_id: nil,
+      as_of_seq: nil, as_of: as_of)
+    query.rows(<<~SQL).each_with_object(Hash.new { |hash, key| hash[key] = {} }) do |row, sums|
+      WITH #{query.tasks_cte}, #{query.steps_cte}
+      SELECT task_id, kind, sum(work_us + ideas_us) / 1000000.0 AS seconds FROM psteps
+      GROUP BY task_id, kind HAVING sum(work_us + ideas_us) > 0
+    SQL
+      sums[row.fetch("task_id")][row.fetch("kind")] = row.fetch("seconds").to_f
+    end
+  end
 end

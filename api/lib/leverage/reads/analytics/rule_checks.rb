@@ -21,7 +21,8 @@ module Leverage
       # wait_review naming the rule as cause.
       #
       # Tokens and spend are the cost.reported events whose subject is a job
-      # of its checks, the events Spend counts (not jobs.tokens).
+      # of its checks, whenever reported (not jobs.tokens): over All time the
+      # rule_check work of Spend, which counts a report by its own time.
       module RuleChecks
         CHECK_HOLDS = RuleTiming::CHECK_HOLDS
 

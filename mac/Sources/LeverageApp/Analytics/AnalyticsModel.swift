@@ -53,6 +53,10 @@ final class AnalyticsModel {
     @ObservationIgnored private let words: AnalyticsWords
     @ObservationIgnored private let openTask: @MainActor (UUID) -> Void
     @ObservationIgnored private var generation = 0
+    /// What the figures on screen were read with: a drill-down reads the
+    /// tasks behind them under the same period, project and time zone, even
+    /// after the pickers changed and that read failed or is still running.
+    @ObservationIgnored private var figuresRead: (period: AnalyticsPeriod, project: AnalyticsProjectFilter, timeZone: String)?
     @ObservationIgnored private var listGeneration = 0
 
     init(
@@ -65,7 +69,22 @@ final class AnalyticsModel {
     }
 
     /// The Mac's time zone, by the IANA name every read sends (FR-155).
-    var timeZone: String { words.timeZone.identifier }
+    var timeZone: String { Self.ianaName(of: words.timeZone) }
+
+    /// The zone's IANA name, as the server accepts it. A zone made from an
+    /// offset alone ("GMT+0100") is not one: it becomes UTC at no offset,
+    /// Etc/GMT-1 and the like at a whole hour (the sign is POSIX's, the
+    /// reverse), else the first known zone at the same offset now, else UTC.
+    static func ianaName(of zone: TimeZone, known: Set<String> = Set(TimeZone.knownTimeZoneIdentifiers)) -> String {
+        if known.contains(zone.identifier) { return zone.identifier }
+        let offset = zone.secondsFromGMT()
+        if offset == 0 { return "UTC" }
+        let hours = offset / 3600
+        if offset % 3600 == 0, (-12...14).contains(hours) {
+            return "Etc/GMT\(hours > 0 ? "-" : "+")\(abs(hours))"
+        }
+        return known.sorted().first { TimeZone(identifier: $0)?.secondsFromGMT() == offset } ?? "UTC"
+    }
 
     func load() async {
         generation += 1
@@ -73,10 +92,12 @@ final class AnalyticsModel {
         isReading = true
         defer { if mine == generation { isReading = false } }
         if figures == nil, state != .signedOut { state = .loading }
+        let asked = (period: period, project: project, timeZone: timeZone)
         do {
-            let answer = try await api.analytics(period: period, timeZone: timeZone, project: project)
+            let answer = try await api.analytics(period: asked.period, timeZone: asked.timeZone, project: asked.project)
             guard mine == generation, !Task.isCancelled else { return }
             figures = AnalyticsFigures(answer, words: words)
+            figuresRead = asked
             readAt = AnalyticsCopy.readAt.filled(["time": words.clock(answer.meta.asOf)])
             state = .loaded
         } catch is CancellationError {
@@ -112,15 +133,17 @@ final class AnalyticsModel {
         }
     }
 
-    /// Reads the tasks behind one figure, under the period and project the
-    /// figures were read with (FR-169).
+    /// Reads the tasks behind one figure, under the period, project and time
+    /// zone the figures on screen were read with (FR-169).
     func show(_ drill: AnalyticsDrill) async {
         listGeneration += 1
         let mine = listGeneration
         list = TaskList(drill: drill)
+        let read = figuresRead ?? (period: period, project: project, timeZone: timeZone)
         do {
             let answer = try await api.analyticsTasks(
-                figure: drill.figure, value: drill.value, period: period, timeZone: timeZone, project: project)
+                figure: drill.figure, value: drill.value, period: read.period, timeZone: read.timeZone,
+                project: read.project)
             guard mine == listGeneration, !Task.isCancelled else { return }
             list?.rows = answer.tasks.map(row)
             list?.total = answer.total == 1

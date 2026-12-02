@@ -5,6 +5,8 @@ module Leverage
       # the time of the read, whatever the period, under the project filter:
       # how many have each step kind open now, and the open steps longest
       # first, at most 20, each with the time since task_steps.opened_at.
+      # Every count reads the same open steps, so the total, the counts by
+      # kind and the drill-down's list agree (a task has one open step).
       module WorkInProgress
         TOP = 20
 
@@ -29,8 +31,8 @@ module Leverage
             SELECT kind, count(*) AS n FROM open_steps GROUP BY kind
           SQL
           tasks_open = Numbers.integer(query.one(<<~SQL).fetch("n"))
-            SELECT count(*) AS n FROM tasks t
-            WHERE t.workspace_id = :w AND t.state NOT IN ('done', 'cancelled') AND #{query.project_condition("t.project_id")}
+            WITH #{open_steps_cte(query)}
+            SELECT count(DISTINCT task_id) AS n FROM open_steps
           SQL
           steps = query.rows(<<~SQL, top: TOP)
             WITH #{open_steps_cte(query)}

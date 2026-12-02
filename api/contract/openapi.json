@@ -22903,7 +22903,7 @@
       "AnalyticsRoundCount": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Tasks Done in the period in this many rounds (the round of task.done).",
+        "description": "Tasks Done in the period in this many rounds: the round of task.done + 1, at least 1.",
         "properties": {
           "round": {
             "type": "integer",
@@ -24224,7 +24224,7 @@
       "AnalyticsWorkSpend": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Reported tokens and spend by the work it paid for: building (no subject), reviewing (a review), or a job by its kind.",
+        "description": "Reported tokens and spend by the work it paid for: building (no subject), reviewing (a review), a job by its kind, or replying in chat (a mention attempt).",
         "properties": {
           "work": {
             "type": "string",
@@ -24234,7 +24234,8 @@
               "rule_check",
               "question",
               "approval",
-              "contract_draft"
+              "contract_draft",
+              "replying"
             ]
           },
           "tokens": {

@@ -32,7 +32,7 @@ module V1
         period
       end
 
-      # An IANA name TZInfo knows, so the database's cut of days is the
+      # An IANA name PostgreSQL knows, so the database's cut of days is the
       # Mac's (FR-155).
       def time_zone_param
         zone = params[:time_zone].to_s

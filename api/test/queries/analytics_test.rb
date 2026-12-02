@@ -44,6 +44,14 @@ class AnalyticsQueryTest < ActiveSupport::TestCase
     assert_equal({ count: 0, median_seconds: nil, p90_seconds: nil }, n.durations_of([]))
   end
 
+  test "a time zone is a name in PostgreSQL's pg_timezone_names, read once and kept" do
+    known = ActiveRecord::Base.lease_connection.select_values("SELECT name FROM pg_timezone_names")
+    assert_equal known.to_set, A.time_zone_names
+    assert_same A.time_zone_names, A.time_zone_names
+    %w[America/Los_Angeles UTC Asia/Kolkata].each { |zone| assert A.time_zone?(zone), zone }
+    [ "Mars/Olympus", "America/Nowhere", "+05:00", "", nil, "x" * 65 ].each { |zone| refute A.time_zone?(zone), zone.inspect }
+  end
+
   # --- periods ----------------------------------------------------------------
 
   test "Today starts at midnight in Los Angeles, Last 7 days has 7 day buckets ending today, across the change of clocks" do
@@ -100,6 +108,34 @@ class AnalyticsQueryTest < ActiveSupport::TestCase
     assert_equal [ "build", "2027-03-11T20:00:00.000000Z", 143.0 * HOUR ],
       progress.fetch(:open_steps).sole.values_at(:step_kind, :opened_at, :seconds)
     assert_equal [ task.id ], read("today", figure: "work_in_progress").fetch(:tasks).map { |row| row.dig(:task, :task_id) }
+  end
+
+  test "work in progress: the total, the counts by kind and the drill-down agree, Ideas and Backlog included" do
+    builder = world.scenario.seat(role: "builder", name: "Builder")
+    idea = world.task(at: t("2027-03-01T00:00:00Z"), state: "ideas", ideas: true)
+    world.step(idea, "idea", t("2027-03-01T00:00:00Z"), nil)
+    backlog = world.task(at: t("2027-03-02T00:00:00Z"))
+    world.step(backlog, "wait_contract", t("2027-03-02T00:00:00Z"), nil)
+    working = world.task(at: t("2027-03-03T00:00:00Z"), state: "working")
+    world.step(working, "wait_ready", t("2027-03-03T00:00:00Z"), t("2027-03-04T00:00:00Z"))
+    world.step(working, "build", t("2027-03-04T00:00:00Z"), nil, seat: builder)
+    done = world.task(at: t("2027-03-03T00:00:00Z"), state: "done")
+    world.step(done, "build", t("2027-03-03T00:00:00Z"), t("2027-03-04T00:00:00Z"), seat: builder)
+    # A task with no open step (its steps were never recorded) has no kind
+    # to count under, so it is in none of the three.
+    world.task(at: t("2027-03-01T00:00:00Z"))
+
+    progress = read("today").fetch(:work_in_progress)
+    listed = read("today", figure: "work_in_progress").fetch(:tasks).map { |row| row.dig(:task, :task_id) }
+    assert_equal 3, progress.fetch(:tasks)
+    assert_equal progress.fetch(:tasks), progress.fetch(:by_kind).sum { |row| row.fetch(:tasks) }
+    assert_equal [ idea.id, backlog.id, working.id ], listed
+    assert_equal({ "idea" => 1, "wait_contract" => 1, "build" => 1 },
+      progress.fetch(:by_kind).to_h { |row| [ row.fetch(:step_kind), row.fetch(:tasks) ] })
+    progress.fetch(:by_kind).each do |row|
+      assert_equal row.fetch(:tasks),
+        read("today", figure: "work_in_progress", value: row.fetch(:step_kind)).fetch(:tasks).size
+    end
   end
 
   test "a rule check counts by its first attempt's queued time, or its created_at with no attempt" do
@@ -212,10 +248,14 @@ class AnalyticsQueryTest < ActiveSupport::TestCase
 
     timeline = Leverage::Reads::TaskTimeline.call(world.workspace_id, task.id, as_of: AS_OF)
       .group_by { |step| step.fetch(:kind) }.transform_values { |steps| steps.sum { |step| step.fetch(:seconds) } }
-    from_analytics = timeline.keys.to_h do |kind|
-      [ kind, read(figure: "step_kind", value: kind).fetch(:tasks).sole.fetch(:seconds) ]
+    assert_equal timeline, AnalyticsWorld.lifetime_by_kind(world.workspace_id, as_of: AS_OF).fetch(task.id)
+    # The drill-down from a kind's row lists the part after Time in Ideas,
+    # as the row does: wait_owner's hour in Ideas is not in its list.
+    time.fetch(:by_kind).each do |row|
+      assert_equal row.fetch(:seconds),
+        read(figure: "step_kind", value: row.fetch(:step_kind)).fetch(:tasks).sum { |entry| entry.fetch(:seconds) }
     end
-    assert_equal timeline, from_analytics
+    assert_empty read(figure: "step_kind", value: "idea").fetch(:tasks)
     assert_equal Leverage::Reads::TaskTimeline.lifetime_seconds(Leverage::Reads::TaskTimeline.call(world.workspace_id, task.id)),
       time.fetch(:total_seconds) + time.fetch(:ideas_seconds)
 
@@ -294,6 +334,37 @@ class AnalyticsQueryTest < ActiveSupport::TestCase
     assert_equal [ { work: "building", tokens: 347, spend: 2.0 } ], spend.fetch(:by_work)
     handoff = read("last_7_days").dig(:interruptions, :handoffs).sole
     assert_equal [ first.id, second.id, 1 ], [ handoff.dig(:from, :credential_id), handoff.dig(:to, :credential_id), handoff.fetch(:count) ]
+  end
+
+  test "every subject cost.reported can carry maps to a work the contract lists" do
+    subjects = Leverage::Contract.registry.fetch("event_types").find { |type| type.fetch("type") == "cost.reported" }
+      .fetch("subject_kinds")
+    mapping = A::Spend::WORK_OF_SUBJECT
+    missing = subjects - mapping.keys
+    assert_empty missing, "cost.reported carries subject kinds Spend does not map to a work: #{missing.inspect}"
+    works = Leverage::Contract.openapi.dig("components", "schemas", "AnalyticsWorkSpend", "properties", "work", "enum")
+    job_kinds = Leverage::Contract.registry.fetch("job_kinds").map { |kind| kind.fetch("kind") }
+    mapping.each_value do |work|
+      Array(work == :job ? job_kinds : work).each { |each| assert_includes works, each }
+    end
+  end
+
+  test "a reply in chat counts as replying, on the credential a switch names for its attempt, else on the agents that connect on their own" do
+    token = world.scenario.credential(name: "Token one", kind: "api_token", provider: "openai_api")
+    seat = world.scenario.seat(role: "builder", name: "Replier")
+    first = SecureRandom.uuid
+    second = SecureRandom.uuid
+    world.cost(at: t("2027-03-12T01:00:00Z"), actor: seat, subject: [ "mention_attempt", first ], tokens: 30, spend: 0, project_id: nil)
+    world.event("credential.switched", at: t("2027-03-12T02:00:00Z"), actor: :app, subject: [ "credential", token.id ],
+      payload: { from_credential_id: nil, model: nil, seat_id: seat.id, review_id: nil, job_id: nil, mention_attempt_id: second },
+      project_id: nil)
+    world.cost(at: t("2027-03-12T03:00:00Z"), actor: seat, subject: [ "mention_attempt", second ], tokens: 70, spend: 0.25, project_id: nil)
+
+    spend = read("last_7_days").fetch(:spend)
+    assert_equal [ { work: "replying", tokens: 100, spend: 0.25 } ], spend.fetch(:by_work)
+    by = spend.fetch(:by_credential).to_h { |row| [ row.dig(:credential, :source) + ":" + row.dig(:credential, :name).to_s, row.values_at(:tokens, :spend) ] }
+    assert_equal({ "self_connected:" => [ 30, 0.0 ], "credential:Token one" => [ 70, 0.25 ] }, by)
+    assert_empty spend.fetch(:top_tasks)
   end
 
   test "a job's spend counts on its project and on no task, and a job's interruption is counted apart with no recovery time" do

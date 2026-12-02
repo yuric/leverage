@@ -1,5 +1,6 @@
 require "test_helper"
 require_relative "../support/trace_runner"
+require_relative "../support/analytics_world"
 
 # Reads::Analytics on every golden trace's log (FR-168, FR-169;
 # docs/analytics/PRD.md "Done when"): every period, every project filter and
@@ -49,20 +50,24 @@ class AnalyticsTracesTest < ActiveSupport::TestCase
     end
   end
 
-  # For each task, its time by kind over All time is its Timing section's.
+  # For each task, its time by kind over All time, Time in Ideas included,
+  # is its Timing section's; and each kind's drill-down adds up to its row
+  # in Where the time went, which leaves Time in Ideas out.
   def assert_agrees_with_timelines(workspace_id, all)
     as_of = Time.iso8601(all.dig(:meta, :as_of))
-    analytics = Hash.new { |hash, key| hash[key] = {} }
-    A::STEP_KINDS.each do |kind|
-      A.call(workspace_id, period: "all_time", time_zone: ZONE, figure: "step_kind", value: kind, as_of: as_of)
-        .fetch(:tasks).each { |row| analytics[row.dig(:task, :task_id)][kind] = row.fetch(:seconds) }
-    end
+    lifetime = AnalyticsWorld.lifetime_by_kind(workspace_id, as_of: as_of)
     Task.where(workspace_id: workspace_id).pluck(:id).each do |task_id|
       timeline = Leverage::Reads::TaskTimeline.call(workspace_id, task_id, as_of: as_of)
         .group_by { |step| step.fetch(:kind) }
         .transform_values { |steps| steps.sum { |step| step.fetch(:seconds) } }.reject { |_kind, seconds| seconds.zero? }
-      assert_equal timeline.keys.sort, analytics[task_id].keys.sort, task_id
-      timeline.each { |kind, seconds| assert_in_delta seconds, analytics[task_id].fetch(kind), 0.000_002, "#{task_id} #{kind}" }
+      assert_equal timeline.keys.sort, lifetime[task_id].keys.sort, task_id
+      timeline.each { |kind, seconds| assert_in_delta seconds, lifetime[task_id].fetch(kind), 0.000_002, "#{task_id} #{kind}" }
+    end
+    rows = all.dig(:time, :by_kind).to_h { |row| [ row.fetch(:step_kind), row.fetch(:seconds) ] }
+    A::STEP_KINDS.each do |kind|
+      listed = A.call(workspace_id, period: "all_time", time_zone: ZONE, figure: "step_kind", value: kind, as_of: as_of)
+        .fetch(:tasks).sum { |row| row.fetch(:seconds) }
+      assert_in_delta rows.fetch(kind, 0), listed, 0.000_01, kind
     end
   end
 

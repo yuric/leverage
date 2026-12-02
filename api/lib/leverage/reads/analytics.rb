@@ -12,8 +12,8 @@ module Leverage
     # the whole workspace; nothing loops per task or per check, and the
     # per-task and per-rule reads (TaskTimeline, RuleTiming, RecoveryTimes)
     # are not called. Their arithmetic is repeated in SQL where the PRD
-    # says the definitions match, and test/queries/analytics_consistency_test.rb
-    # holds the two to the same answers (FR-169).
+    # says the definitions match, and test/queries/analytics_traces_test.rb
+    # holds the two to the same answers on every golden trace (FR-169).
     #
     # How a figure counts against the period (FR-156):
     #
@@ -90,15 +90,17 @@ module Leverage
           outward_actions: OutwardActions.call(query), work_in_progress: WorkInProgress.call(query) }
       end
 
-      # Whether TZInfo knows the name: an IANA zone such as
-      # America/Los_Angeles, which PostgreSQL's zone data knows too.
+      # Whether PostgreSQL knows the name (pg_timezone_names), as the read's
+      # AT TIME ZONE needs it to: an IANA zone such as America/Los_Angeles.
+      # The names are read once per process and kept.
       def time_zone?(zone)
         return false unless zone.is_a?(String) && zone.size.between?(1, 64) && zone.match?(%r{\A[A-Za-z0-9_+\-/]+\z})
 
-        TZInfo::Timezone.get(zone)
-        true
-      rescue TZInfo::InvalidTimezoneIdentifier
-        false
+        time_zone_names.include?(zone)
+      end
+
+      def time_zone_names
+        @time_zone_names ||= ActiveRecord::Base.lease_connection.select_values("SELECT name FROM pg_timezone_names").to_set.freeze
       end
 
       # Why value does not fit figure (400 malformed), or nil when it does.

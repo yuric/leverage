@@ -49,12 +49,44 @@ public enum AnalyticsCredentialSource: String, Codable, CaseIterable, Sendable {
     case selfConnected = "self_connected"
 }
 
-/// `AnalyticsWorkSpend.work`: what a spend report paid for (FR-164).
-public enum AnalyticsWork: String, Codable, CaseIterable, Sendable {
-    case building, reviewing
-    case ruleCheck = "rule_check"
-    case question, approval
-    case contractDraft = "contract_draft"
+/// `AnalyticsWorkSpend.work`: what a spend report paid for (FR-164):
+/// building, reviewing, a job by its kind, or replying in chat. The list
+/// grows with the job kinds, so a value this build does not know decodes
+/// to `other` with its raw value rather than failing the whole read.
+public enum AnalyticsWork: Hashable, Codable, Sendable {
+    case building, reviewing, ruleCheck, question, approval, contractDraft, replying
+    case other(String)
+
+    /// The values this build knows, in the contract's order.
+    public static let known: [AnalyticsWork] = [
+        .building, .reviewing, .ruleCheck, .question, .approval, .contractDraft, .replying,
+    ]
+
+    public init(rawValue: String) {
+        self = Self.known.first { $0.rawValue == rawValue } ?? .other(rawValue)
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .building: "building"
+        case .reviewing: "reviewing"
+        case .ruleCheck: "rule_check"
+        case .question: "question"
+        case .approval: "approval"
+        case .contractDraft: "contract_draft"
+        case .replying: "replying"
+        case .other(let value): value
+        }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
 }
 
 /// `Analytics`: the figures of one read, from one snapshot (FR-168).

@@ -123,6 +123,20 @@ struct OwnerClientAnalyticsTests {
         }
     }
 
+    @Test("a work kind this build does not know decodes as other work, and the known ones round-trip")
+    func unknownWork() throws {
+        let json = Data(#"[{"work":"propose_solutions","tokens":5,"spend":0.1},{"work":"replying","tokens":1,"spend":0}]"#.utf8)
+        let rows = try LeverageJSON.decoder().decode([AnalyticsWorkSpend].self, from: json)
+        #expect(rows.map(\.work) == [.other("propose_solutions"), .replying])
+        #expect(rows.first?.work.rawValue == "propose_solutions")
+        for work in AnalyticsWork.known {
+            #expect(AnalyticsWork(rawValue: work.rawValue) == work)
+        }
+        let listed = ContractDocument.schema("AnalyticsWorkSpend")?["properties"]?["work"]?["enum"]?.arrayValue?
+            .compactMap(\.stringValue)
+        #expect(AnalyticsWork.known.map(\.rawValue) == listed)
+    }
+
     @Test("the owner fake records the query the client sends and answers what was scripted")
     func fakeRecordsQuery() async throws {
         let fake = FakeOwnerAPI()

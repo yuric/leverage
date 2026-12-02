@@ -67,7 +67,8 @@ enum AnalyticsCopy: OwnerFacingCopy {
     // Spend (FR-164).
     case spend, loginNote, chartSpendByDay, chartSpendByWeek, chartTokensByDay, chartTokensByWeek, chartSpendBar
     case byProject, topTasks, byWork, byCredential, budgets, budgetLine, noBudget, overCap
-    case workBuilding, workReviewing, workRuleCheck, workQuestion, workApproval, workContractDraft
+    case workBuilding, workReviewing, workRuleCheck, workQuestion, workApproval, workContractDraft, workReplying
+    case workOther
 
     // By agent (FR-165).
     case agents, workingTime, builtDone, reviewsEnded, firstReviewShare, onCriterionShare
@@ -126,7 +127,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .lineValue: "{label}: {value}"
         case .countsEvents: "Counts what happened in the period."
         case .countsSteps: "Counts time inside the period. Steps still open count to the time of the read."
-        case .countsChecks: "Counts each check in the period its first try was queued in."
+        case .countsChecks: "Counts each check in the period its first try was queued in, with all the spend reported for it, whenever reported."
         case .countsRecovery: "Counts each interruption in the period it started in."
         case .countsNow: "As it is now, whatever the period."
         case .countsAllTime: "For all time, not the period."
@@ -326,6 +327,8 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .workQuestion: "Answering questions"
         case .workApproval: "Approving actions"
         case .workContractDraft: "Drafting details"
+        case .workReplying: "Replying in chat"
+        case .workOther: "Other work"
 
         case .agents: "By agent"
         case .workingTime: "Working time"
@@ -506,6 +509,8 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .question: .workQuestion
         case .approval: .workApproval
         case .contractDraft: .workContractDraft
+        case .replying: .workReplying
+        case .other: .workOther
         }
     }
 

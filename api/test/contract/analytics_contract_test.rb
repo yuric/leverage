@@ -115,7 +115,7 @@ class AnalyticsContractTest < Minitest::Test
     }.each do |(component, name), expected|
       assert_equal expected, enum_of(component, name), "#{component}.#{name}"
     end
-    assert_equal %w[building reviewing] + registry.fetch("job_kinds").map { |k| k.fetch("kind") },
+    assert_equal %w[building reviewing] + registry.fetch("job_kinds").map { |k| k.fetch("kind") } + %w[replying],
       enum_of("AnalyticsWorkSpend", "work")
     # A credential is named by its id and the owner's name; the provider
     # guide's provider enums stay the six it lists.
