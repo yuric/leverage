@@ -386,13 +386,30 @@ module Leverage
     end
 
     # A set_share or remove_app request the helper fell silent on ends as
-    # failed, as if the helper had reported it so: Live app change failed
-    # opens, as the timer, and the card stops showing it as being made.
+    # failed, with no result, as if the helper had reported it so: Live app
+    # change failed opens, as the timer, and the card stops showing it as
+    # being made. Nothing else ends a set_share or remove_app request with
+    # no result (a new helper token fails its requests with one).
     def time_out_change(ctx, request, due_at)
       Timers.as_timer(ctx, "hosted_request_timeout", due_at) do |timer_ctx|
         finish(timer_ctx, request, state: "failed")
         record_change(timer_ctx, request, finished: false)
       end
+    end
+
+    # The helper may still make a change after the timer ended its request
+    # (M7). Its late done is accepted, once, so the log follows what the
+    # hosting service did: the request the timer ended, while no newer
+    # Share or Remove app of the action was asked for, whose own result then
+    # decides what the app is. A late failure changes nothing.
+    def late_change_accepted?(request)
+      CHANGE_KINDS.include?(request.kind) && request.state == "failed" && request.result.nil? &&
+        request.finished_at.present? && !newer_change?(request)
+    end
+
+    def newer_change?(request)
+      HelperRequest.where(workspace_id: request.workspace_id, kind: CHANGE_KINDS).where.not(id: request.id)
+        .where("params->>'action_id' = ?", request.params["action_id"]).where(requested_at: request.requested_at..).exists?
     end
 
     def change_items(action)
@@ -414,20 +431,27 @@ module Leverage
       BUILD => [ "finishing", %w[awaiting_build] ],
       DEPLOY_APP => [ "finishing", %w[approved started] ]
     }.freeze
+    # The task states a set_share or remove_app request waits in, those
+    # hosted_request_timeout has rows for.
+    CHANGE_STATES = %w[finishing done cancelled].freeze
 
     # The requests hosted_request_timeout is due on at at, oldest due
     # first, each as [request, task, action, due_at]: unfinished, with no
     # progress for SILENCE seconds, and either for an open deploy whose
     # task is in the state the request waits in and has no open hold, or a
-    # set_share or remove_app request, which waits in any state, held or
-    # not (gate 9).
+    # set_share or remove_app request, which waits held or not in
+    # Finishing, Done or Cancelled (gate 9). Only a deploy that started
+    # leaves an app to change, and Return for rework is refused once one
+    # has, so no such request is ever made in another state.
     def due_requests(workspace_id, at, limit:)
       HelperRequest.where(workspace_id: workspace_id, kind: TIMED_KINDS, state: UNFINISHED)
         .where(updated_at: ..(at - SILENCE)).order(:updated_at, :id).filter_map do |request|
           task = Task.find_by(workspace_id: workspace_id, id: request.params["task_id"])
           action = task && Action.find_by(workspace_id: workspace_id, id: request.params["action_id"], task_id: task.id)
           next unless action
-          unless CHANGE_KINDS.include?(request.kind)
+          if CHANGE_KINDS.include?(request.kind)
+            next unless CHANGE_STATES.include?(task.state)
+          else
             state, action_states = WAITS.fetch(request.kind)
             next unless task.state == state && action_states.include?(action.state) && !Holds.held?(task)
           end

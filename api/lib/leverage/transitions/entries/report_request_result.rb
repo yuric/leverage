@@ -20,7 +20,10 @@ module Leverage
       #                   schedule even if no process could report a stop.
       #   set_share,     Hosted apps (FR-187): finished writes app.share_set
       #   remove_app      or app.removed, failed opens App change failed
-      #                   (HostedApps.record_change).
+      #                   (HostedApps.record_change). A finished result for
+      #                   a request hosted_request_timeout ended is accepted
+      #                   once, unless a newer change of the action was
+      #                   asked for (HostedApps.late_change_accepted?, M7).
       #   others          nothing but the request's own row (read_usage
       #                   included).
       #
@@ -60,7 +63,7 @@ module Leverage
 
         def refusals(_ctx)
           causes = [ state_refusal(nil) ]
-          causes << Refusal.new(code: "invalid_state") unless UNFINISHED.include?(@request.state) || removed_request?
+          causes << Refusal.new(code: "invalid_state") unless UNFINISHED.include?(@request.state) || removed_request? || late_change_done?
           # The hosted calls answer these kinds (the re-review, N15).
           causes << Refusal.new(code: "invalid_state") if HostedApps::WORK_KINDS.include?(@request.kind)
           causes.compact
@@ -86,6 +89,11 @@ module Leverage
         end
 
         private
+
+        # A change the hosting service made after the timer gave up on it.
+        def late_change_done?
+          @report["outcome"] == "finished" && HostedApps.late_change_accepted?(@request)
+        end
 
         # Remove ends unfinished requests without a result. An ordinary
         # failed report always has a result, even if it had no checks.

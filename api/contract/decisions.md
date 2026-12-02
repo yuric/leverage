@@ -1942,8 +1942,20 @@ deploy". Each contract file is widened in place.
   timer, in place of an earlier item for the action (`inbox.resolved`).
   It is due in Finishing (guard `app_change_timed_out`), Done or
   Cancelled, held or not, because a live app's changes do not wait on the
-  task. A result the helper reports later names a request that has ended
-  and is refused `invalid_state`; the owner tries the change again.
+  task. Such a request waits only in those three states: only a deploy
+  that started leaves an app to change, and Return for rework is refused
+  once one has.
+- **A late result for a timed-out change (gate 9's review, M7, FR-187).**
+  `[shape]` The hosting service may make a change after the timer has
+  ended its request. A `finished` result the helper reports later for a
+  `set_share` or `remove_app` request the timer ended (failed, with no
+  result) is accepted once: the request becomes finished, `app.share_set`
+  or `app.removed` is written and the Live app change failed item the
+  timeout opened resolves, so the log follows what the hosting service
+  did. It is refused `invalid_state` once the owner has asked for a newer
+  Share or Remove app of the action, whose own result decides what the
+  app is. A late `failed` result changes nothing and is refused
+  `invalid_state`; the owner tries the change again from the card.
 - **Try again on a failed teardown (gate 10, FR-180, FR-187).** `[shape]`
   The `live_app` family gains `teardown_failed`: the deploy was waived or
   its task cancelled after Start action, an open Live app change failed
