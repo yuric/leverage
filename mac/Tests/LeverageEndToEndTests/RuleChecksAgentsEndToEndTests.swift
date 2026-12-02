@@ -103,8 +103,8 @@ struct ProviderRuleEndToEndTests {
             }
             #expect(opened.commandID == submitted.commandID, "opened at submit")
 
-            // The Claude reviewer keeps polling and is never offered the
-            // review: its last-polled time moves twice, and it writes nothing.
+            // The reviewer declares its capabilities on startup, then polls
+            // twice without taking the review.
             var seen: [Date] = []
             try await eventually("the Claude reviewer's last poll moved twice", deadline: ruleCheckDeadline) {
                 if let at = try await lastPolled(world, claudeReviewer), seen.last != at { seen.append(at) }
@@ -112,7 +112,11 @@ struct ProviderRuleEndToEndTests {
             }
             let log = await world.wholeLog()
             #expect(!log.contains { $0.type == .reviewStarted })
-            #expect(!log.contains { $0.actorID == claudeReviewer }, "no command by the Claude reviewer")
+            let reviewerEvents = log.filter { $0.actorID == claudeReviewer }
+            #expect(reviewerEvents.map(\.type) == [.seatCapabilitiesDeclared])
+            let declaration = try #require(reviewerEvents.first)
+            #expect(declaration.subjectID == claudeReviewer && declaration.taskID == nil)
+            #expect(declaration.payload["capabilities"] == .array([]))
 
             // A reviewer on Codex (the reference runner offers no Gemini
             // reviewer, plan §0.1 fact 27).
