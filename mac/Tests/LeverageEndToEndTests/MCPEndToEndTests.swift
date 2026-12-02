@@ -196,12 +196,12 @@ struct MCPEndToEndTests {
     }
 }
 
-private struct MCPAnswer {
+struct MCPAnswer {
     let body: [String: Any]
     let key: String?
 }
 
-private final class MCPSession {
+final class MCPSession {
     let process = Process()
     let input = Pipe()
     let output = Pipe()
@@ -209,14 +209,14 @@ private final class MCPSession {
     let client: ScriptedMCPClient
     private let exited = DispatchSemaphore(value: 0)
 
-    init(token: String) throws {
+    init(token: String, role: SeatRole = .builder) throws {
         client = ScriptedMCPClient(
             input: input.fileHandleForWriting, output: output.fileHandleForReading, timeout: Patience.scaled(.seconds(30)))
         process.executableURL = try EndToEnd.program("LeverageMCP")
         process.environment = [
             EnvironmentKeys.apiURL: EndToEnd.apiURL.absoluteString,
             EnvironmentKeys.seatToken: token,
-            EnvironmentKeys.seatRole: "builder",
+            EnvironmentKeys.seatRole: role.rawValue,
         ]
         process.standardInput = input
         process.standardOutput = output
