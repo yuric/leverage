@@ -4,7 +4,7 @@ class AdminChange < ApplicationRecord
   class Forbidden < StandardError; end
 
   PROFILE_FIELDS = %w[first_name last_name email_address password role].freeze
-  validates :field, inclusion: { in: PROFILE_FIELDS + %w[image plan lock unlock delete live_apps_per_account] }
+  validates :field, inclusion: { in: PROFILE_FIELDS + %w[image plan lock unlock delete live_apps_per_account open_app make_private take_down] }
 
   def self.record!(actor, target, field)
     create!(actor_id: actor.id, target_id: target&.id, field: field)
@@ -74,6 +74,8 @@ class AdminChange < ApplicationRecord
         unless user.disabled_at?
           user.update!(disabled_at: Time.current)
           user.end_sessions!
+          # The hosting service disables the account's apps (FR-184).
+          HostingRequest.set_state(user, "disabled")
           record!(actor, user, "lock")
         end
       end
@@ -85,6 +87,7 @@ class AdminChange < ApplicationRecord
       user.with_lock do
         if user.disabled_at?
           user.update!(disabled_at: nil)
+          HostingRequest.set_state(user, "active")
           record!(actor, user, "unlock")
         end
       end

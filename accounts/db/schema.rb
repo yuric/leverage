@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_01_000009) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -89,6 +89,35 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_000009) do
     t.datetime "available_at", null: false
     t.integer "attempts", default: 0, null: false
     t.index ["available_at"], name: "index_email_change_notices_on_available_at"
+  end
+
+  create_table "gate_codes", force: :cascade do |t|
+    t.uuid "user_id", null: false
+    t.string "token_digest", limit: 64, null: false
+    t.string "host", limit: 253, null: false
+    t.string "role", null: false
+    t.datetime "expires_at", null: false
+    t.index ["expires_at"], name: "index_gate_codes_on_expires_at"
+    t.index ["token_digest"], name: "index_gate_codes_on_token_digest", unique: true
+    t.index ["user_id"], name: "index_gate_codes_on_user_id"
+    t.check_constraint "role::text = ANY (ARRAY['owner'::character varying, 'admin'::character varying]::text[])", name: "valid_gate_code_role"
+  end
+
+  create_table "hosting_call_nonces", id: { type: :string, limit: 64 }, force: :cascade do |t|
+    t.datetime "expires_at", null: false
+    t.index ["expires_at"], name: "index_hosting_call_nonces_on_expires_at"
+  end
+
+  create_table "hosting_requests", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.string "kind", null: false
+    t.string "state"
+    t.bigint "version"
+    t.datetime "available_at", null: false
+    t.integer "attempts", default: 0, null: false
+    t.index ["account_id", "kind"], name: "index_hosting_requests_on_account_id_and_kind", unique: true
+    t.index ["available_at"], name: "index_hosting_requests_on_available_at"
+    t.check_constraint "kind::text = 'state'::text AND (state::text = ANY (ARRAY['active'::character varying, 'disabled'::character varying]::text[])) AND version > 0 OR kind::text = 'teardown'::text AND state IS NULL AND version IS NULL", name: "valid_hosting_request"
   end
 
   create_table "request_limits", id: :string, force: :cascade do |t|
@@ -173,10 +202,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_000009) do
     t.datetime "last_sign_in_at"
     t.boolean "stripe_email_pending", default: false, null: false
     t.bigint "email_revision", default: 0, null: false
+    t.bigserial "numeric_id", null: false
+    t.bigint "hosting_state_version", default: 0, null: false
     t.index "lower((first_name)::text) text_pattern_ops", name: "index_users_on_first_name_prefix"
     t.index "lower((last_name)::text) text_pattern_ops", name: "index_users_on_last_name_prefix"
     t.index ["email_address"], name: "index_users_on_email_address", unique: true
     t.index ["email_address"], name: "index_users_on_email_prefix", opclass: :text_pattern_ops
+    t.index ["numeric_id"], name: "index_users_on_numeric_id", unique: true
     t.check_constraint "role::text = ANY (ARRAY['user'::character varying, 'admin'::character varying]::text[])", name: "valid_account_role"
   end
 
@@ -193,6 +225,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_000009) do
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
   add_foreign_key "checkout_attempts", "users"
+  add_foreign_key "gate_codes", "users", on_delete: :cascade
   add_foreign_key "stripe_customers", "users"
   add_foreign_key "subscriptions", "users"
   add_foreign_key "user_sessions", "users", on_delete: :cascade

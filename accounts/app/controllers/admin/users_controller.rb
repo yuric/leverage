@@ -4,6 +4,7 @@ module Admin
     PLAN_UNAVAILABLE = "Stripe didn’t answer, so the plan is unchanged. Try again.".freeze
     before_action :find_user, except: :index
     before_action :select_plan, only: %i[review_plan change_plan]
+    before_action :load_apps, only: %i[show edit]
 
     def index
       @total_accounts = User.count
@@ -160,6 +161,16 @@ module Admin
 
     def find_user
       @user = User.find(params[:id])
+    end
+
+    # The account's apps from the hosting service's admin API (FR-092,
+    # FR-094): nil when hosted apps are not set up, :unavailable when the
+    # hosting service cannot be asked, so the profile still opens.
+    def load_apps
+      admin_api = Hosting::Admin.client
+      @apps = admin_api && admin_api.apps(@user.hosting_account_id)["apps"].to_a
+    rescue Hosting::Unavailable
+      @apps = :unavailable
     end
 
     def select_plan

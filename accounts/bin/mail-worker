@@ -10,10 +10,14 @@ until stopping
     RequestLimit.where("expires_at <= ?", Time.current).delete_all
     UserSession.where("expires_at <= ?", Time.current).delete_all
     StripeEvent.where("created_at <= ?", StripeEvent::RETENTION.ago).delete_all
+    GateCode.prune
+    HostingCallNonce.prune
     next_cleanup = 1.hour.from_now
   end
   delivered = Rails.application.executor.wrap do
-    [AccountMailRequest, AccountDeletionNotice, EmailChangeNotice].map(&:deliver_next).any?
+    # Lock, Unlock and teardown requests to the hosting service (FR-184,
+    # FR-185) are delivered as mail is, with the worker role.
+    [AccountMailRequest, AccountDeletionNotice, EmailChangeNotice, HostingRequest].map(&:deliver_next).any?
   end
   sleep 1 unless delivered
 end

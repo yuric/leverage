@@ -43,6 +43,7 @@ class AdminRaceTest < ActiveSupport::TestCase
       if admins
         AccountDeletionNotice.where(email_address: admins.map(&:email_address)).delete_all
         AdminChange.where(actor_id: admins).delete_all
+        HostingRequest.where(account_id: admins.map(&:numeric_id)).delete_all
         User.where(id: admins).destroy_all
       end
     end

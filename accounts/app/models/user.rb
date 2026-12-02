@@ -95,6 +95,9 @@ class User < ApplicationRecord
         next :subscription_running if user.billed_subscription?
 
         AccountDeletionNotice.create!(email_address: user.email_address, available_at: Time.current, by_admin: by_admin)
+        # The account's apps go too: the worker sends this teardown request
+        # until the hosting service confirms it (FR-185).
+        HostingRequest.teardown(user)
         user.destroy!
         :deleted
       end
@@ -175,6 +178,10 @@ class User < ApplicationRecord
     # Account deletion completed between the profile save and the retry.
     true
   end
+
+  # The hosted account ID the hosting service names this account by: the
+  # numeric ID as a decimal string (hosting-api.md, Conventions).
+  def hosting_account_id = numeric_id.to_s
 
   def public_identity
     { id: id, email_address: email_address, email_verified: verified_at? }

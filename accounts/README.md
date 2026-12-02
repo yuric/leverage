@@ -41,11 +41,21 @@ the deployment's secret store.
 | `STRIPE_WEBHOOK_SECRET` | Web process only. Signing secret of that environment's webhook endpoint (`whsec_`). |
 | `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | The recurring monthly Price id of each plan in that environment. Not secret. |
 | `STRIPE_PORTAL_CONFIGURATION` | Optional customer portal configuration id. Stripe's default configuration is used without it. |
+| `HOSTING_ADMIN_URL` | Web and worker. The hosting admin API's function URL, `https://<id>.lambda-url.us-east-1.on.aws`. Without it, hosted apps are off. |
+| `HOSTING_AWS_ACCOUNT_ID` | Web. The apps account whose roles call `/hosting/v1/`. Without it, no call is accepted. |
+| `HOSTING_ROLE_NAME`, `HOSTING_ROUTER_ROLE_NAME` | Web. The hosting service's calling roles. Default `leverage-hosting` and `leverage-hosting-router`. |
+| `HOSTING_APPS_DOMAIN` | Web. The apps domain; the gate sends visitors only to one label under it. |
+| `HOSTING_ABUSE_ADDRESS` | Web. The abuse address shown on the gate's refusal page (FR-186). |
 
 Billing is off until the key, the signing secret and all three Prices are set.
 The account routes keep working, `GET /subscription` answers from stored
 state without the next payment's amount, and the other subscription calls
 and the webhook answer 503.
+
+The web and worker tasks sign their calls to the hosting admin API with
+their task role's credentials (SigV4 for the service `lambda`), from the
+ECS container credentials endpoint or, elsewhere, the standard
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`.
 
 Run `bin/rails db:prepare` as a release task before starting the web process.
 The default command starts Puma on port 3000. Run `bin/mail-worker` in a second
@@ -53,7 +63,10 @@ supervised process with the same image and configuration. It reads PostgreSQL
 mail requests, notices to former addresses and account deletion confirmations,
 retries transient SMTP
 failures with backoff and prunes expired
-sessions, grants and rate counters. Monitor pending mail age, delivery errors
+sessions, grants, gate codes and rate counters. It also delivers Lock,
+Unlock and account deletion to the hosting service's admin API as account
+states and teardown requests, written in the transaction of the change,
+and retries each until the hosting service confirms it (FR-184, FR-185). Monitor pending mail age, delivery errors
 and both processes. A worker interruption immediately after SMTP acceptance
 can deliver a duplicate email.
 
@@ -94,6 +107,41 @@ The profile change or account deletion still succeeds.
 | GET | `/admin/users/:id/confirm_delete` | Open the email confirmation for Delete. |
 | DELETE | `/admin/users/:id` | Delete after checking the typed email and billing. |
 | GET, PATCH | `/admin/settings` | Read or save the live apps per account setting. |
+| GET | `/admin/apps` | Find an app by its address. |
+| GET | `/admin/apps/:app_id` | Read an app's owner and figures from the hosting service. |
+| POST | `/admin/apps/:app_id/make_private` | Turn Share off and end every gate cookie. |
+| GET, POST | `/admin/apps/:app_id/take_down` | Review and confirm Take down. |
+
+An account's profile lists its apps. The apps pages, Make private, Take
+down and the gate's lookup call the hosting admin API with the web task's
+role ([hosting-api.md](../docs/hosted-apps/hosting-api.md#account-service-calls)).
+Each change and each admin open of an app is recorded before the call.
+
+## Hosted apps routes
+
+The hosting service calls these routes
+([hosting-api.md](../docs/hosted-apps/hosting-api.md#calls-to-the-account-service)).
+Each answers only a call whose `X-Leverage-Hosting-Identity` header is a
+signed `sts:GetCallerIdentity` request for this exact call: the service
+checks the audience, the call digest, the signed headers and a five-minute
+freshness window, forwards the request to `sts.us-east-1.amazonaws.com`
+and no other host, and accepts only the route's role of the configured
+apps account. A header is good for one call.
+
+| Method | Route | Role | Use |
+| --- | --- | --- | --- |
+| POST | `/hosting/v1/sessions/check` | `leverage-hosting` | Whether a token is a live native session; neither extends nor records it. |
+| GET | `/hosting/v1/accounts/:account_id/live-apps-limit` | `leverage-hosting` | The live apps per account setting, default 1. |
+| POST | `/hosting/v1/gate-codes/redeem` | `leverage-hosting-router` | Redeems a gate code once, for its host, within 30 seconds. |
+
+`account_id` is the hosted account ID the hosting service names accounts
+by, the account's numeric ID (`users.numeric_id`) as a decimal string.
+
+`GET /hosting/gate?host=<host>&return=<path>` is the browser page the
+router sends a visitor to. A signed-in owner of the app, or an admin, goes
+back to `https://<host>/.leverage/gate` with a one-time code; anyone else
+sees a refusal with the abuse address. A visitor who is not signed in
+returns there after sign-in.
 
 Every page uses `Referrer-Policy: same-origin`, so a browser posts its
 forms with a verifiable Origin for Rails' CSRF check and sends no referrer
