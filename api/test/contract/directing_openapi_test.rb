@@ -8,6 +8,17 @@ class DirectingOpenapiTest < Minitest::Test
   def validator(name) = JSONSchemer.openapi(Leverage::Contract.openapi).ref("#/components/schemas/#{name}")
   def id(number) = format("00000000-0000-4000-8000-%012d", number)
 
+  def test_chat_posts_and_replies_bound_the_trimmed_message
+    %w[PostChatMessageRequest MentionReplyRequest ReplyToAgentMentionRequest].each do |name|
+      shape = validator(name)
+      example = schemas.fetch(name).fetch("examples").first
+      assert shape.valid?(example.merge("text" => "  #{'x' * 4000}  ")), name
+      assert shape.valid?(example.merge("text" => "\nA\nB\t")), name
+      refute shape.valid?(example.merge("text" => "  #{'x' * 4001}  ")), name
+      refute shape.valid?(example.merge("text" => " \n\t")), name
+    end
+  end
+
   def test_owner_inbox_status_and_activity_notes_are_optional_and_erased_notes_keep_their_identity
     inbox = schemas.fetch("InboxItem")
     assert_equal({ "$ref" => "#/components/schemas/AccessResponse" }, inbox.dig("properties", "latest_response", "anyOf")&.first)
