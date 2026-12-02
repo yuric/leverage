@@ -199,6 +199,7 @@ class HostedAppsTest < ActiveSupport::TestCase
     at(:approved)
     asked = request("deploy_app")
     assert_equal [ @task.id, @action.id, @workspace_id, DIGEST ], asked.params.values_at("task_id", "action_id", "workspace_id", "image_digest")
+    assert_equal HASH, asked.params["snapshot_hash"], "the helper checks the image's manifest against the recorded snapshot (FR-177)"
     assert_nil @task.reload.holder_seat_id, "no builder lease covers the deploy (FR-179)"
   end
 

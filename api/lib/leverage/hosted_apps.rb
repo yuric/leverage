@@ -140,12 +140,15 @@ module Leverage
     end
 
     # FR-177: the approved digest goes online, asked of the helper only
-    # while the task has no open hold, and never twice at once.
+    # while the task has no open hold, and never twice at once. The request
+    # names the snapshot the image was built from, whose manifest the
+    # helper reads and checks before it pushes.
     def queue_deploy(ctx, task, action)
       return if Holds.held?(task) || unfinished(task, DEPLOY_APP, action: action).exists?
 
       queue(ctx, DEPLOY_APP, { "task_id" => task.id, "action_id" => action.id, "workspace_id" => task.workspace_id,
-                               "image_digest" => action.image_digest, "catalog_entry" => catalog_entry(task) })
+                               "image_digest" => action.image_digest, "snapshot_hash" => image_snapshot_hash(action),
+                               "catalog_entry" => catalog_entry(task) })
     end
 
     # When the last hold on a task closes: an approved deploy not yet
@@ -187,6 +190,13 @@ module Leverage
     def round_review(task) = Review.find_by(workspace_id: task.workspace_id, task_id: task.id, round: task.round)
 
     def snapshot_hash(task) = round_review(task)&.snapshot_hash
+
+    # The snapshot hash Record image digest recorded with the action's
+    # current image (FR-174).
+    def image_snapshot_hash(action)
+      Event.where(workspace_id: action.workspace_id, type: "action.image_recorded", subject_id: action.id)
+        .order(:seq).last&.payload&.fetch("snapshot_hash", nil)
+    end
 
     # Whether a review is still waiting for its snapshot: the task has an
     # open deploy and the round has none recorded (FR-173).

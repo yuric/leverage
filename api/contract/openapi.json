@@ -20352,7 +20352,7 @@
               "null"
             ],
             "pattern": "^[0-9a-f]{64}$",
-            "description": "A build_image request's snapshot hash, recorded at Submit; the helper refuses to build when the snapshot's hash differs (FR-174)."
+            "description": "A build_image request's snapshot hash, recorded at Submit; the helper refuses to build when the snapshot's hash differs (FR-174). A deploy_app request's snapshot hash, the one Record image digest recorded with the approved image; the helper reads the app's manifest from that snapshot after checking its hash, and stops with manifest_invalid when it is missing and snapshot_changed when the snapshot's hash differs (FR-177)."
           },
           "image_digest": {
             "type": [

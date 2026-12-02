@@ -199,6 +199,15 @@ class HostedAppsContractTest < Minitest::Test
     refute validator("HelperRequestParams").valid?(params.merge("catalog_entry" => entry.merge("short_name" => "-bad")))
     refute validator("HelperRequestParams").valid?(params.merge("catalog_entry" => entry.merge("version" => 0)))
     refute validator("HelperRequestParams").valid?(params.merge("catalog_entry" => entry.except("short_name")))
+    assert validator("HelperRequestParams").valid?(params.merge("snapshot_hash" => DIGEST))
+  end
+
+  # A deploy_app request carries the snapshot hash recorded with the
+  # image, which the helper checks the image's manifest against before it
+  # pushes (FR-177).
+  def test_a_deploy_request_names_the_recorded_snapshot_hash
+    description = schemas.fetch("HelperRequestParams").fetch("properties").fetch("snapshot_hash").fetch("description")
+    assert_includes description, "deploy_app"
   end
 
   # The orchestrator's decision of 2026-12-01: signed_at is the hosting
