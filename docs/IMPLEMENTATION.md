@@ -74,9 +74,9 @@ The run ends when the build is done or the owner stops it.
 | | |
 | --- | --- |
 | **As of** | 2026-12-02 |
-| **On `main`** | Milestones 0 to 6 (see [Milestones](#milestones)) and everything listed under [Merged since the milestones](#merged-since-the-milestones), up to [#112](https://github.com/yuric/leverage/pull/112). |
+| **On `main`** | Milestones 0 to 8 (see [Milestones](#milestones)), the code of Hosted apps (milestone 9, not yet deployed), and everything listed under [Merged since the milestones](#merged-since-the-milestones), up to [#107](https://github.com/yuric/leverage/pull/107). |
 | **Local deployment record** | The owner's Mac was verified at `a2c63b6` on 2026-11-24. The event-log audit passed for 1 workspace and 10 events. Earlier verified deployments include `2573be4` and `300db09`. Pull requests 41 and later are on `main` and are not recorded as verified on the owner's Mac. |
-| **Next** | Directing agents (milestone 8) and Hosted apps (milestone 9), and the open pull requests under [In flight](#in-flight). |
+| **Next** | Hosted apps (milestone 9): its first deploy, once its gates close, and the open pull requests under [In flight](#in-flight). |
 
 ### Merged since the milestones
 
@@ -219,36 +219,6 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 As GitHub showed on 2026-12-02:
 
-- **Directing agents (milestone 8)** is in final review in
-  [#107](https://github.com/yuric/leverage/pull/107). Claude
-  [approved the contract](https://github.com/yuric/leverage/pull/107#issuecomment-7331231486).
-  Claude [approved the floor and menu](https://github.com/yuric/leverage/pull/107#issuecomment-7333227427).
-  Claude [approved Solutions](https://github.com/yuric/leverage/pull/107#issuecomment-7339189357).
-  C4 has the tag commands, owner controls and runner flow. Its stand-in
-  blocked claim passed through the helper, runner, replay and audit.
-  In the [C4 review](https://github.com/yuric/leverage/pull/107#issuecomment-7342634490),
-  Claude found that a deploy awaiting its receipt kept the previous
-  builder from claiming new work. The revision restores the builder's
-  floor preview and claim and checks Pass and the briefing hash through
-  changes to Blocked and Warning tags. Claude
-  [approved Tags](https://github.com/yuric/leverage/pull/107#issuecomment-7343482072).
-  C5 shows “a deleted task” for a tag whose target was erased. Two
-  self-connected agents answered a chat mention through HTTP and MCP,
-  and a named delegate took a task to Done through the stand-in helper.
-  The owner can ask again after an attempt ends. A late report charges
-  its original project and binds a helper interruption to its original
-  account. All five shipping harnesses still lack verified tool isolation.
-  Claude [approved Chat and delegation](https://github.com/yuric/leverage/pull/107#issuecomment-7345844920).
-  Claude [approved Views and the final menu](https://github.com/yuric/leverage/pull/107#issuecomment-7348085164).
-  The [final milestone review](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096)
-  requested revisions across the six approved checkpoints.
-  Task board includes List, labels, saved views and their exports. The Mac verifies
-  both a retained chat message and erased content in JSON and Markdown.
-  The board and list use the holder, builder or delegate as the task’s
-  agent. Counts and lists come from the same saved-view query. Directing
-  choices carry the displayed item, revision and values through their
-  editors. Recommended increases require an amount. Tag history names
-  the resolving agent and quotes the attributed downgrade reason.
 - **Hosted apps** are in this build by the owner's decision of 1 December
   2026. Their [PRD](hosted-apps/PRD.md), with proposed answers to its
   fifteen open questions, and
@@ -495,7 +465,7 @@ the PRD's milestone list. How the build is run locally is in
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
 | 7 | Analytics page | Merged | [#131](https://github.com/yuric/leverage/pull/131) | The owner put it in this build on 2026-12-01 (question 1). Requirements FR-155 to FR-169; reasons, data sources and build order in [docs/analytics/PRD.md](analytics/PRD.md). The read, its indexes and the Mac section merged together. The speed bar (2 s at p95, 10,000 tasks) was met by hand on native arm64 PostgreSQL at 1.20 s; CI does not time it |
-| 8 | Directing agents | In review | [#107](https://github.com/yuric/leverage/pull/107) | Claude approved C1–C6 for FR-121 through FR-154. The [final milestone review](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096) records the requested revisions. The milestone moves to Merged when #107 lands on main. |
+| 8 | Directing agents | Merged | [#107](https://github.com/yuric/leverage/pull/107) | Claude approved C1–C6 for FR-121 through FR-154. The [final milestone review](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096) records the requested revisions; the final revision answered every item, Claude re-verified it, and #107 merged. |
 | 9 | Hosted apps | In progress | | The owner put it in this build on 2026-12-01; Claude, as the owner's delegated judge, accepted [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) and ADR 0030 the same day, open to override. Requirements FR-170 to FR-188, with the hosting service's own as HA- IDs in the sub-PRD. The contract step on `feat/hosted-apps` adds the three hold reasons, `awaiting_build`, five helper request kinds, eleven commands and a timer, thirteen calls and golden trace 29. The server, `hosting/`, `infra/hosted-apps/`, the account service's part and the Mac side are in the same pull request; nothing has run on AWS |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
@@ -2294,6 +2264,17 @@ skeleton's pull request description, as rule AR-004 asks.
       1.0–1.2 seconds p95. There is no FR for a Board ceiling, so choosing
       one remains a follow-up outside milestone 8.
       [Final review decision](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096).
+    - Final revision. Recorded by Claude on 2026-12-02, waiting for the
+      owner's review. A Raise the cap pick needs an amount above both the
+      task's cap and its spend, whether or not it is recommended. For job
+      work, FR-121 now counts neither Needs you items nor holds, so an
+      orchestrator holding a job shows Doing a job. That goes slightly
+      beyond the final review's item 11, which named Needs you items only.
+      `cost.reported` version 2 adds a required field, so the golden
+      traces that write it (01 to 29, 33 and 36) moved to version 2.
+      Separate test commits (C5 carry-forward 10) were not made for
+      `12aa29b3`. History is not rewritten, and the failing-before
+      evidence is in the C5 report.
 
 ## Waiting for the owner
 
