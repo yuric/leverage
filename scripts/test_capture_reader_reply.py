@@ -131,6 +131,23 @@ class CaptureReaderReply(unittest.TestCase):
     def test_a_tool_path_must_be_absolute(self):
         self.assert_refuses(self.run_capture(tool="selected/claude"), "absolute")
 
+    def test_the_mac_version_is_read_from_where_leveragekit_declares_it(self):
+        # mac_version() reads one file by path: a moved or renamed version
+        # file fails here, not at capture time.
+        import importlib.util
+        import re
+        declared = [
+            match[1]
+            for source in sorted((ROOT / "mac" / "Sources" / "LeverageKit").rglob("*.swift"))
+            for match in re.finditer(r'^public let leverageMacVersion = "([0-9.]+)"$',
+                                     source.read_text(encoding="utf-8"), re.MULTILINE)
+        ]
+        self.assertEqual(len(declared), 1, "LeverageKit declares leverageMacVersion once")
+        spec = importlib.util.spec_from_file_location("capture_reader_reply", CAPTURE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.mac_version(), declared[0])
+
     def test_an_output_inside_the_repository_is_refused(self):
         self.assert_refuses(self.run_capture(out=ROOT / "captures-test"), "git work tree")
         fake_worktree = self.root / "a-worktree"

@@ -11,6 +11,7 @@ enum ShellCopy: OwnerFacingCopy {
     case projects, allProjects, manageProjects, manageProjectsAccessibility
     case addTask, backToBoard, signOut
     case account, accountMenu, subscription, settings
+    case updateApp, updateAppVersion, updateOpenFailed, updateNoLongerAvailable, updateBundleChanged, updateBusy
 
     // The health line at the foot of the pane (MA-23).
     case healthChecking, healthRunning, healthLate, healthAgentsStopped, healthUnreachable
@@ -64,6 +65,12 @@ enum ShellCopy: OwnerFacingCopy {
         case .addTask: "Add task"
         case .backToBoard: "Back to the task board"
         case .signOut: "Sign out"
+        case .updateApp: "Update App"
+        case .updateAppVersion: "Update Leverage to {release}"
+        case .updateOpenFailed: "Leverage could not open the update. Try again."
+        case .updateNoLongerAvailable: "This update is no longer available."
+        case .updateBundleChanged: "This copy of Leverage changed on disk. Quit and reopen Leverage before updating."
+        case .updateBusy: "An update is already open. Finish or cancel it before trying again."
         case .account: "Account"
         case .accountMenu: "Subscription, settings and sign out"
         case .subscription: "Subscription"

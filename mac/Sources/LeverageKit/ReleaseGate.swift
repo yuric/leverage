@@ -7,6 +7,24 @@ public enum ReleaseDecision: Equatable, Sendable {
     case allowed, unavailable, updateRequired(replacement: URL?)
 }
 
+public struct ReleaseUpdate: Equatable, Sendable {
+    public let buildID: String
+    public let version: String
+    public let tag: String
+    public let sequence: Int
+    public let sourceRevision: Int?
+
+    public init(buildID: String, version: String, tag: String, sequence: Int, sourceRevision: Int? = nil) {
+        self.buildID = buildID
+        self.version = version
+        self.tag = tag
+        self.sequence = sequence
+        self.sourceRevision = sourceRevision
+    }
+
+    public var downloadURL: URL { ReleaseGate.downloadURL }
+}
+
 /// The same atomic record that the Mac caches is mounted read-only by the packaged API.
 @MainActor
 public final class ReleaseGate {
@@ -58,6 +76,44 @@ public final class ReleaseGate {
         }
     }
 
+    // An in-flight download switch is relevant only to the advisory from a
+    // fresh response. The cached manifest keeps its existing shape and equality.
+    private struct ManifestResponse: Decodable {
+        private enum CodingKeys: String, CodingKey { case pending_download, builds }
+        private struct SourceBuild: Decodable {
+            let id: String
+            let source_revision: Int?
+        }
+
+        let manifest: Manifest
+        let approvedUpdate: ReleaseUpdate?
+
+        init(from decoder: any Decoder) throws {
+            manifest = try Manifest(from: decoder)
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            // The optional source revision is only meaningful online. Older
+            // apps already cached these manifests without that release metadata.
+            let latestID = manifest.latest_approved
+            let pending = try container.contains(.pending_download) && !container.decodeNil(forKey: .pending_download)
+            if !pending,
+               let row = manifest.builds.first(where: { $0.id == latestID }), let tag = row.tag {
+                // Optional updater fields cannot revoke access to a workspace
+                // whose existing release permit is otherwise valid.
+                guard let sources = try? container.decode([SourceBuild].self, forKey: .builds),
+                      let source = sources.first(where: { $0.id == row.id }),
+                      source.source_revision.map({ (1...9_007_199_254_740_991).contains($0) }) ?? true else {
+                    approvedUpdate = nil
+                    return
+                }
+                let revision = source.source_revision
+                approvedUpdate = ReleaseUpdate(buildID: row.id, version: row.version, tag: tag,
+                                               sequence: row.sequence, sourceRevision: revision)
+            } else {
+                approvedUpdate = nil
+            }
+        }
+    }
+
     private struct Record: Codable {
         let manifest: Manifest
         let build_id: String
@@ -75,7 +131,10 @@ public final class ReleaseGate {
     private let elapsed: @MainActor () -> TimeInterval
     private let boot: UUID
     private let fetch: @MainActor () async throws -> Data
+    private var fetchInProgress: Task<Result<Data, Error>, Never>?
+    private var fetchGeneration = 0
     public private(set) var deadline: Date?
+    public private(set) var availableUpdate: ReleaseUpdate?
     private var recordURL: URL { folder.appendingPathComponent("status.json") }
 
     public nonisolated convenience init(buildID: String, folder: URL) {
@@ -95,9 +154,32 @@ public final class ReleaseGate {
     }
 
     public func check(offlineDeadline: () -> Date?) async -> ReleaseDecision {
-        let result: Result<Data, Error>
-        do { result = .success(try await fetch()) } catch { result = .failure(error) }
-        guard !Task.isCancelled else { return .unavailable }
+        while !Task.isCancelled {
+            let task: Task<Result<Data, Error>, Never>
+            if let current = fetchInProgress {
+                task = current
+            } else {
+                task = Task { [fetch] in
+                    do { return .success(try await fetch()) } catch { return .failure(error) }
+                }
+                fetchGeneration += 1
+                fetchInProgress = task
+            }
+            let generation = fetchGeneration
+            let result = await task.value
+            // A newer fetch may already have started while another waiter was
+            // resuming. Join it before allowing an older result to touch the permit.
+            guard generation == fetchGeneration else { continue }
+            fetchInProgress = nil
+            guard !Task.isCancelled else { return .unavailable }
+            // Share the network response only. Each caller supplies its own
+            // deadline and the permit is evaluated under the current clock.
+            return apply(result, offlineDeadline: offlineDeadline)
+        }
+        return .unavailable
+    }
+
+    private func apply(_ result: Result<Data, Error>, offlineDeadline: () -> Date?) -> ReleaseDecision {
         let clock = HostedLeaseClock(boot: boot, wall: now(), uptime: elapsed())
         let current = clock.wall.timeIntervalSince1970
         var record: Record?
@@ -111,7 +193,8 @@ public final class ReleaseGate {
             record = nil
         }
         do {
-            let manifest = try JSONDecoder().decode(Manifest.self, from: result.get())
+            let response = try JSONDecoder().decode(ManifestResponse.self, from: result.get())
+            let manifest = response.manifest
             try manifest.validate()
             if let previous = record?.manifest {
                 guard manifest.revision >= previous.revision,
@@ -130,8 +213,15 @@ public final class ReleaseGate {
                             clock: clock, remaining: Self.lifetime,
                             permit_until: decision == .allowed ? current + Self.lifetime : 0,
                             usable_offline: decision == .allowed))
+            if decision == .allowed, let target = response.approvedUpdate,
+               let installed = manifest.builds.first(where: { $0.id == buildID }), installed.sequence < target.sequence {
+                availableUpdate = target
+            } else {
+                availableUpdate = nil
+            }
             return decision
         } catch {
+            availableUpdate = nil
             if var prior = record {
                 let known = prior.manifest.decision(for: buildID)
                 if case .updateRequired = known {
@@ -167,6 +257,30 @@ public final class ReleaseGate {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try JSONEncoder().encode(record).write(to: recordURL, options: .atomic)
         deadline = record.permit_until > 0 ? Date(timeIntervalSince1970: record.permit_until) : nil
+    }
+
+    /// Source builds only report new releases. They never write a release permit.
+    public static func sourceUpdate(version: String, revision: Int?) async -> ReleaseUpdate? {
+        try? await sourceUpdate(in: fetchManifest(), version: version, revision: revision)
+    }
+
+    static func sourceUpdate(in data: Data, version: String, revision: Int?) throws -> ReleaseUpdate? {
+        let response = try JSONDecoder().decode(ManifestResponse.self, from: data)
+        try response.manifest.validate()
+        guard let target = response.approvedUpdate else { return nil }
+        if let revision, let newer = target.sourceRevision {
+            return newer > revision ? target : nil
+        }
+        // A source archive or a legacy release can lack the main-branch
+        // revision. Only a strictly higher three-part version proves an update.
+        func components(_ text: String) -> [UInt]? {
+            let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+            let values = parts.compactMap { UInt($0) }
+            return parts.count == 3 && values.count == 3 ? values : nil
+        }
+        guard let installed = components(version), let offered = components(target.version),
+              installed.lexicographicallyPrecedes(offered) else { return nil }
+        return target
     }
 
     private static func fetchManifest() async throws -> Data {

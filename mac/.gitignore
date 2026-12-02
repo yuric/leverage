@@ -1,3 +1,4 @@
 # Swift Package Manager build output and local state
 .build/
+Package.resolved
 .swiftpm/

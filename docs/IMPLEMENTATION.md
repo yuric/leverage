@@ -66,8 +66,8 @@ The run ends when the build is done or the owner stops it.
 
 | | |
 | --- | --- |
-| **As of** | 2026-12-01 |
-| **On `main`** | Milestones 0 to 6 (see [Milestones](#milestones)) and everything listed under [Merged since the milestones](#merged-since-the-milestones), up to [#109](https://github.com/yuric/leverage/pull/109). |
+| **As of** | 2026-12-02 |
+| **On `main`** | Milestones 0 to 6 (see [Milestones](#milestones)) and everything listed under [Merged since the milestones](#merged-since-the-milestones), up to [#112](https://github.com/yuric/leverage/pull/112). |
 | **Local deployment record** | The owner's Mac was verified at `a2c63b6` on 2026-11-24. The event-log audit passed for 1 workspace and 10 events. Earlier verified deployments include `2573be4` and `300db09`. Pull requests 41 and later are on `main` and are not recorded as verified on the owner's Mac. |
 | **Next** | Directing agents (milestone 8), and the open pull requests under [In flight](#in-flight). |
 
@@ -171,7 +171,21 @@ The pull requests hold the detail; git history keeps it.
   forms' Origin fix (question 30).
   [#103](https://github.com/yuric/leverage/pull/103),
   [#105](https://github.com/yuric/leverage/pull/105),
-  [#109](https://github.com/yuric/leverage/pull/109)
+  [#109](https://github.com/yuric/leverage/pull/109).
+  Stripe test-mode acceptance passed on 2026-12-02. Codex ran it on a Stripe
+  sandbox, live billing untouched. Changing the plan moved an active
+  subscription from Plus ($20/month) to Pro ($100/month) after the admin
+  page showed $100/month; No plan left it active and Stripe cancelled it at
+  the original period end.
+- **Update App above the account menu** (FR-001,
+  [ADR 0027](adr/0027-owner-initiated-mac-updates.md)): it uses the existing
+  release channel. The owner selected in-place installation for signed
+  releases and the download for source builds.
+  [#106](https://github.com/yuric/leverage/pull/106)
+- **ARCHITECTURE.md brought in step with the code**, with a check of the ADR
+  list, and dead Mac duplicates dropped.
+  [#111](https://github.com/yuric/leverage/pull/111),
+  [#112](https://github.com/yuric/leverage/pull/112)
 - **Smaller fixes and chores**: the Markdown lint workflow, the approval
   secret scan self-test, the approval field decision, the README's
   description, `action.stopped` listing, the Privacy and Terms drafts,
@@ -196,16 +210,11 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
-As GitHub showed on 2026-12-01:
+As GitHub showed on 2026-12-02:
 
 - **Directing agents (milestone 8).** Codex is building it on
   `codex/directing-agents` in draft
   [#107](https://github.com/yuric/leverage/pull/107).
-- **In-place app updates above the account menu** (FR-001), on
-  `codex/sidebar-app-update` in
-  [#106](https://github.com/yuric/leverage/pull/106).
-- **A Stripe test-mode acceptance check of the admin page** is running
-  outside a pull request; its result is recorded here when it ends.
 - **Hosted apps** stay a proposal in
   [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) until a Lambda spike and a
   second eng review.
@@ -1847,7 +1856,9 @@ run is also listed here until the owner has read it.
 | --- | --- |
 | AI-assistance boxes on merged pull requests | Both boxes are unticked on every merged pull request until the owner reads it and ticks the second. Pull requests 3 to 7 were merged on the owner's instruction before the run started; 8 to 10 and 12 to 16 (the PRD gate, the skeleton and milestones 1 to 5) in the delegated run after an adversarial review, and pull request 9 lists the choices made for the owner in the PRD; 17 to 33 before Claude Code handed the run to Codex; 34 to 36 and 38 to 44 while Codex managed the run, whose descriptions record their review only in Codex's own words until the first independent review in [#45](https://github.com/yuric/leverage/pull/45). Pull request 37 is Dependabot's and has no AI-assistance section. |
 | ADRs added in the delegated run | The owner has not read [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) (pinned versions, test tools, code units), [ADR 0003](adr/0003-contract-format.md) (contract format, `structure.sql`, the two database roles, `json_schemer`), [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md) (one app bundle), [ADR 0005](adr/0005-code-units-of-the-core-loop.md) (the Core loop's code units and build lanes), [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) (owner sign-in and tokens), [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) (the sweep and the `leverage_api` role), [ADR 0008](adr/0008-how-a-run-moves-to-another-account.md) (how a run moves to another account), [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md) (detectors and replies), [ADR 0010](adr/0010-daily-backup-and-restore.md) (backup and restore), [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md) (the gate and the writers), [ADR 0012](adr/0012-how-task-text-reaches-a-checker.md) (how task text reaches a checker) or [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md) (eval suites). Later ADRs have rows of their own below. |
-| [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision and answers question 30. A Stripe test-mode acceptance check of the admin page is running; its result is recorded here when it ends. |
+| Signed Mac update rehearsal | On a separate Mac, install a Developer ID release into Applications and update to a newer approved build of the same marketing version. Verify normal quit during download, extraction and the ready dialog. Check that Sparkle finishes cancellation before exit. Verify confirmed replacement and relaunch, helper shutdown and workspace migration. The disposable signing test verifies the two signatures and rejects altered bytes. |
+| [ADR 0027](adr/0027-owner-initiated-mac-updates.md) | Read the implementation of the owner-selected Mac update strategy, including release signing and source ordering. |
+| [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision and answers question 30. Stripe test-mode acceptance passed on 2026-12-02. |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0024](adr/0024-tokens-through-opencode.md) | The owner chose path 2a on 2026-12-01 and delegated its decisions. Read the ADR: the per-credential harness, the token on standard input, the inline opencode configuration, the key that build commands can read, the per-run spend ceiling and its budget hold. Merging it as `Accepted` is the review |
 | A real opencode run on a real token | The maintainer's developer check: install opencode 2, add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling, connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |

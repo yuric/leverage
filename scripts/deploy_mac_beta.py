@@ -15,6 +15,9 @@ import uuid
 REPO = "yuric/leverage"
 REMOTE = f"https://github.com/{REPO}.git"
 DMG = "Leverage-macOS-arm64.dmg"
+APPCAST = "Leverage-appcast.xml"
+BASE_ASSETS = {DMG, "SHA256SUMS", "build.json"}
+APPCAST_ASSETS = BASE_ASSETS | {APPCAST}
 ROOT = Path(__file__).resolve().parents[1]
 STATE = Path.home() / "Library/Application Support/LeverageRelease"
 
@@ -142,6 +145,108 @@ def rehearsal_receipt(file, build, commit, digest):
     return receipt
 
 
+def source_revision(dmg, commit):
+    stamp = json.loads(output(sys.executable, "-I", "scripts/sparkle_appcast.py",
+                              "--probe-only", "--dmg", str(dmg)))
+    revision = stamp["source_revision"]
+    if revision is not None:
+        expected = int(output(sys.executable, "-I", "scripts/source_revision.py", str(ROOT), commit))
+        if type(revision) is not int or revision <= 0 or revision != expected or stamp.get("source_commit") != commit:
+            raise ValueError("The DMG source stamp does not match the verified main commit.")
+    return revision
+
+
+def release_assets(release_id, tag, base_hashes):
+    """Read by numeric release ID and bind the final assets to the rehearsed installer."""
+    info = github(f"releases/{release_id}")
+    if info["id"] != release_id or info["tag_name"] != tag or not info["prerelease"]:
+        raise ValueError("The release no longer identifies this beta tag.")
+    assets = {a["name"]: a for a in info["assets"]}
+    if len(assets) != len(info["assets"]) or assets.keys() not in (BASE_ASSETS, APPCAST_ASSETS):
+        raise ValueError("Expected the finalized release asset set.")
+    result = {}
+    for name, item in assets.items():
+        if type(item["id"]) is not int or item["id"] <= 0 or item.get("label"):
+            raise ValueError(f"{name} has an unexpected asset ID or recovery label.")
+        checksum = item.get("digest")
+        if name == APPCAST and item["state"] == "starter" and info["draft"] and item["size"] == 0 and not checksum:
+            result[name] = (item["id"], None)
+            continue
+        if item["state"] != "uploaded" or not re.fullmatch(r"sha256:[0-9a-f]{64}", checksum or ""):
+            raise ValueError(f"Incomplete {name} on the release.")
+        checksum = checksum.removeprefix("sha256:")
+        if name in base_hashes and checksum != base_hashes[name]:
+            raise ValueError(f"{name} differs from the rehearsed release.")
+        result[name] = (item["id"], checksum)
+    return info["draft"], result
+
+
+def stage_appcast(tag, version, commit, revision, dmg, build, digest, release_id, base_hashes):
+    """Create a missing draft feed, or attest the existing asset on a draft or published beta."""
+    draft, assets = release_assets(release_id, tag, base_hashes)
+    identity = dict(commit=commit, tag=tag, build_id=build, sha256=digest, release_id=release_id)
+    current = checkpoint(**identity)
+    feed = dmg.parent / APPCAST
+    command = [sys.executable, "-I", "scripts/sparkle_appcast.py", "--tag", tag, "--version", version,
+               "--source-commit", commit, "--source-revision", str(revision), "--dmg", str(dmg)]
+
+    feed_id, checksum = assets.get(APPCAST, (None, None))
+    if checksum is None:
+        if not draft:
+            raise ValueError("Published beta is missing its signed appcast.")
+        # Preserve the exact signed XML across a failed upload, including its publication date.
+        saved = STATE / build / APPCAST
+        if feed_id is not None and (not saved.is_file() or not current.get("appcast_sha256")):
+            raise ValueError("No signed local checkpoint for the interrupted appcast upload.")
+        if saved.exists():
+            signed = json.loads(output(*command, "--feed", str(saved), "--verify-existing"))
+        else:
+            saved.parent.mkdir(mode=0o700, exist_ok=True)
+            signed = json.loads(output(*command, "--feed", str(feed)))
+            feed.chmod(0o600)
+            feed.replace(saved)
+        checksum = hashlib.sha256(saved.read_bytes()).hexdigest()
+        if signed["sha256"] != checksum:
+            raise ValueError("Generated appcast digest differs from its signed bytes.")
+        checkpoint(**identity, appcast_sha256=checksum)
+        if release_assets(release_id, tag, base_hashes) != (True, assets):
+            raise ValueError("The finalized draft changed before the appcast upload.")
+        if feed_id is not None:
+            run("gh", "api", f"repos/{REPO}/releases/assets/{feed_id}", "-X", "DELETE", "--silent")
+        upload_url = f"https://uploads.github.com/repos/{REPO}/releases/{release_id}/assets?name={APPCAST}"
+        run("gh", "api", upload_url, "-X", "POST", "--input", str(saved),
+            "-H", "Content-Type: application/xml", "-H", f"Content-Length: {saved.stat().st_size}", "--silent")
+        uploaded_draft, uploaded = release_assets(release_id, tag, base_hashes)
+        if not uploaded_draft or any(uploaded[n] != assets[n] for n in BASE_ASSETS) \
+                or uploaded.get(APPCAST, (None, None))[1] != checksum:
+            raise ValueError("The signed appcast upload did not finish on the same finalized draft.")
+        assets = uploaded
+    asset_id, checksum = assets[APPCAST]
+    data = subprocess.check_output(["gh", "api", f"repos/{REPO}/releases/assets/{asset_id}",
+                                    "-H", "Accept: application/octet-stream"])
+    if hashlib.sha256(data).hexdigest() != checksum:
+        raise ValueError("Downloaded appcast differs from the GitHub asset digest.")
+    feed.write_bytes(data)
+    signed = json.loads(output(*command, "--feed", str(feed), "--verify-existing"))
+    if signed["sha256"] != checksum or release_assets(release_id, tag, base_hashes) != (draft, assets):
+        raise ValueError("The signed release assets changed during verification.")
+    checkpoint(**identity, appcast_sha256=checksum)
+    return assets
+
+
+def verify_public_appcast(release_id, tag, base_hashes, signed_assets):
+    expected = (False, signed_assets)
+    if release_assets(release_id, tag, base_hashes) != expected:
+        raise ValueError("Published release differs from the verified assets.")
+    url = f"https://github.com/{REPO}/releases/download/{tag}/{APPCAST}"
+    data = subprocess.check_output(["curl", "--disable", "--fail", "--location", "--silent", "--show-error",
+                                    "--proto", "=https", "--proto-redir", "=https", "--retry", "2",
+                                    "--max-time", "30", url])
+    if hashlib.sha256(data).hexdigest() != signed_assets[APPCAST][1] \
+            or release_assets(release_id, tag, base_hashes) != expected:
+        raise ValueError("Anonymous appcast bytes or published asset identities changed.")
+
+
 def verify_entry_points(commit):
     # The README link is version-independent. Confirm the live pages and their
     # button initializer match the tested checkout before declaring completion.
@@ -183,10 +288,10 @@ def deploy(commit):
     if release.returncode and "release not found" not in release.stderr.lower():
         raise ValueError(release.stderr.strip() or "Cannot read the GitHub release.")
     info = json.loads(release.stdout) if release.returncode == 0 else None
-    required = {DMG, "SHA256SUMS", "build.json"}
     if info and not info["isPrerelease"]:
         raise ValueError("Refusing to change a stable release from the beta channel.")
-    if not info or required != {asset["name"] for asset in info["assets"]}:
+    names = {asset["name"] for asset in info["assets"]} if info else set()
+    if names not in (BASE_ASSETS, APPCAST_ASSETS):
         if info and not info["isDraft"]:
             raise ValueError("Published release is incomplete. Investigate before promoting.")
         run("scripts/stage_mac_installer.sh", tag)
@@ -198,15 +303,26 @@ def deploy(commit):
         validate_build(data, version, tag, commit, file)
         build, digest = data["id"], data["sha256"]
         checkpoint(commit=commit, tag=tag, build_id=build, sha256=digest)
+        revision = source_revision(file, commit)
         selection = ["--build-id", build, "--tag", tag, "--sha256", digest]
-        run(*channel, "candidate", *selection)
+        candidate_revision = ["--source-revision", str(revision)] if revision is not None else []
+        run(*channel, "candidate", *selection, *candidate_revision)
         rehearsal = rehearsal_receipt(file, build, commit, digest)
         receipt_path = STATE / f"{build}-caio.json"
         receipt_path.write_text(json.dumps(rehearsal, indent=2) + "\n")
         require_main(commit)
-        final = json.loads(output("gh", "release", "view", tag, "-R", REPO, "--json", "assets,isDraft,isPrerelease"))
-        if {asset["name"] for asset in final["assets"]} != required or not final["isPrerelease"]:
-            raise ValueError("Unexpected or incomplete release assets. Refusing publication.")
+        final = json.loads(output("gh", "release", "view", tag, "-R", REPO,
+                                  "--json", "databaseId,assets,isDraft,isPrerelease,tagName"))
+        if final["tagName"] != tag or not final["isPrerelease"]:
+            raise ValueError("Refusing publication of an unexpected release.")
+        if revision is None:
+            if {asset["name"] for asset in final["assets"]} != BASE_ASSETS:
+                raise ValueError("Unexpected or incomplete legacy release assets.")
+        else:
+            base_hashes = {DMG: digest, "build.json": hashlib.sha256((folder / "build.json").read_bytes()).hexdigest(),
+                           "SHA256SUMS": hashlib.sha256(f"{digest}  {DMG}\n".encode()).hexdigest()}
+            signed_assets = stage_appcast(tag, version, commit, revision, file, build, digest,
+                                          final["databaseId"], base_hashes)
         if final["isDraft"]:
             run("gh", "release", "edit", tag, "-R", REPO, "--draft=false", "--prerelease", "--latest=false",
                 "--verify-tag", "--title", f"Leverage {tag} for Apple Silicon",
@@ -215,6 +331,8 @@ def deploy(commit):
                 f"Hosted signup is pending.\n\nSHA-256: `{digest}`\n\n[Installation help](https://ageoflever.com/help.html)")
         run("scripts/verify_public_mac_download.sh", tag, digest)
         verify_entry_points(commit)
+        if revision is not None:
+            verify_public_appcast(final["databaseId"], tag, base_hashes, signed_assets)
         run(*channel, "promote", *selection)
         public = json.loads(output("scripts/verify_mac_rehearsal.sh", "public", tag, digest))
         urls = {f"https://{host}/download/mac" for host in ("ageoflever.com", "www.ageoflever.com")}

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Rules in force. The Core loop, Handoff, Rule checks, Questions and approvals, and Credentials are built. The owner's Mac runs the API, the timer sweep, daily backups, the Mac app and its agents. Agents can connect directly over HTTP or through the MCP server. |
-| **Last updated** | 2026-11-24 |
+| **Last updated** | 2026-12-01 |
 
 This document describes how Leverage is built: its components, how they
 communicate, where data lives, and why the design is the way it is. It
@@ -369,11 +369,15 @@ interface, directly or through [LeverageMCP](#mcp-server-leveragemcp).
 
 ## Components
 
-Seven product units exist: the API and six Swift units.
-[ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) and
+Eight product units exist: the API, the account service and six Swift
+units. [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) and
 [ADR 0005](adr/0005-code-units-of-the-core-loop.md) record the original
 units. [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md)
-adds the MCP server.
+adds the MCP server, and
+[ADR 0020](adr/0020-hosted-leverage-accounts.md) and
+[ADR 0021](adr/0021-host-the-account-service-on-aws.md) the account
+service. The account service is the one unit that does not run on the
+owner's Mac.
 
 ### API
 
@@ -388,6 +392,12 @@ adds the MCP server.
   moves the steps in the same transaction, and stores the outcome. Reads are
   `Leverage::Reads::*`, which write nothing; the owner's reads run in one
   repeatable-read snapshot and carry the log position they saw.
+  Three writes go beside the transition function, each under the
+  workspace lock and with no event, because a read or a poll causes them:
+  `Transitions::MarkRead` (an outcome or a helper request the caller has
+  been told about), `Transitions::MarkQuestionRead` (an answer the asking
+  seat has read) and `Transitions::RecordPoll` (a seat's, the helper's or
+  the owner's last poll or use).
   `Leverage::Candidates` reads a seat's candidates in the Handoff order and
   which of them is available; `Leverage::Handoff` is what happens to a
   piece of work when its account stops or becomes available again (switch
@@ -457,8 +467,12 @@ adds the MCP server.
   the count and item. The roster read uses `RolePresence` to evaluate
   the last poll for a seat that connects on its own (FR-050).
 - **Owns:** the PostgreSQL database and the HTTP interface under `/v1`.
-- **Depends on:** PostgreSQL, and the gems in `api/Gemfile`. It depends on
-  no other component.
+- **Depends on:** PostgreSQL, and the gems in `api/Gemfile`. In an image
+  built for hosted sign-in (`/etc/leverage-owner-auth` is `hosted`),
+  `Leverage::HostedAccount` redeems a workspace grant at the account
+  service over HTTPS, at a host fixed in the image
+  ([ADR 0020](adr/0020-hosted-leverage-accounts.md)); that is its one call
+  to another component, and it imports none.
 - **Code:** `api/`, a Rails application in API mode; tests in `api/test/`.
   `api/lib/leverage/` holds the transition function (`transitions.rb`,
   `transitions/`, one entry per command in `transitions/entries/`), its
@@ -526,11 +540,19 @@ adds the MCP server.
   a task's timing are in `Models/`. The registry's list of providers that
   met both eval bars is `ContractLists.orchestratorTestedProviders`.
   The generator also writes the agent tool schemas to
-  `Generated/AgentTools.swift` from the interface contract.
-- **Owns:** every HTTP call from the Mac side to the API, and the decoding
-  of the answers.
+  `Generated/AgentTools.swift` from the interface contract, and the model
+  catalog to `Generated/ModelCatalog.swift`. The clients of the account
+  service are here too: `HostedSessionClient` (sign-in and the account
+  calls), `HostedAccountAccess` (the hosted session and its offline
+  lease in the Keychain, see [Hosted workspace access](#hosted-workspace-access))
+  and `HostedSubscriptionClient` (see
+  [The subscription service's client](#the-subscription-services-client)).
+  `ReleaseGate` reads the release record the packaged API also reads
+  ([DEPLOY.md](DEPLOY.md#release-status-and-rollback)).
+- **Owns:** every HTTP call from the Mac side to the API and to the
+  account service, and the decoding of the answers.
 - **Depends on:** Foundation (`FoundationNetworking` where it exists), the C
-  library, and the API over HTTP.
+  library, the API over HTTP and the account service over HTTPS.
 - **Code:** `mac/Sources/LeverageKit/`; tests in `mac/Tests/LeverageKitTests/`.
 
 ### Reference runner (LeverageRunner)
@@ -662,10 +684,14 @@ adds the MCP server.
   `MemorySessionStore`), `ProcessRunner` for docker's commands,
   `UserNotifier` (macOS notifications through the platform's
   `UserNotifications`), `InboxCursorStore` (the last Needs you item
-  announced) and `SetupProgressStore` (the owner's choice about first-run
-  setup). `ServerFiles` also makes the backups folder.
+  announced), `SetupProgressStore` (the owner's choice about first-run
+  setup), `SubscriptionStore` (the subscription's state as the Mac last
+  learned it), `SupportFolder` (where the support folder is) and
+  `AppLogFile` (the app's own `logs/app.log`). `ServerFiles` also makes
+  the backups folder.
 - **Owns:** the server folder, the backups folder, the inbox cursor file,
-  the setup choice file and the owner's session in the Keychain.
+  the setup choice file, `subscription.json`, `logs/app.log` and the
+  owner's session in the Keychain.
 - **Depends on:** LeverageKit and Foundation.
 - **Code:** `mac/Sources/LeverageAppServices/`; tests in
   `mac/Tests/LeverageAppServicesTests/`.
@@ -711,6 +737,39 @@ adds the MCP server.
   `mac/Tests/LeverageAppTests/`. `scripts/build_app.sh` assembles
   `dist/Leverage.app` from it, the helper, the runner, the MCP server and
   `mac/Packaging/`.
+
+### Account service (accounts)
+
+- **Responsibility:** the hosted Leverage account, shared by the web and
+  the Mac ([ADR 0020](adr/0020-hosted-leverage-accounts.md)): signup,
+  email verification, sign-in with separately revocable browser and
+  native sessions, password recovery, email change and account deletion;
+  the one-minute workspace grant that the Mac obtains with its native
+  bearer and the API redeems; the subscription service, with Stripe
+  Checkout, the customer portal and signed Stripe events
+  ([ADR 0023](adr/0023-the-subscription-service.md)); and the admin page
+  at `/admin` for verified admins
+  ([admin PRD](admin/PRD.md#what-ships-first)), whose profile images
+  Active Storage keeps in S3
+  ([ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md)).
+  A second process of the same image, `bin/mail-worker`, delivers the mail
+  outbox tables and prunes expired sessions, grants, rate counters and
+  Stripe events. It is a Rails application of its own, with its own
+  PostgreSQL database; it shares no code, table or contract file with the
+  API.
+- **Owns:** its PostgreSQL database (RDS in production), the account
+  host's HTTP interface (described by its controllers and tests, not by
+  `api/contract/`), the Stripe customer binding and the profile image
+  bucket.
+- **Depends on:** PostgreSQL, the gems in `accounts/Gemfile`, Stripe, SES
+  or an SMTP server for mail, and S3. It calls no other component.
+- **Errors:** a native caller gets `{"error": "<message>"}`, a browser an
+  HTML page (`ApplicationController#problem`).
+- **Runs on:** AWS, from the templates in `infra/accounts/`
+  ([ADR 0021](adr/0021-host-the-account-service-on-aws.md),
+  [operations](../infra/accounts/README.md)).
+- **Code:** `accounts/`; tests in `accounts/test/`, run by
+  `accounts/compose.test.yaml` ([its README](../accounts/README.md)).
 
 ### Test units
 
@@ -1389,10 +1448,10 @@ Each choice is recorded in the ADR named beside it.
 | Ruby and Rails | Ruby 4.0.10 (image `ruby:4.0.10-slim`), Rails 8.1.4.1; gem versions fixed in `api/Gemfile.lock` | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | PostgreSQL version | 17.12 (image `postgres:17.12-trixie`) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | API checks | Minitest, RuboCop (`rubocop-rails-omakase`); no security scanner (question 6 in [IMPLEMENTATION.md](IMPLEMENTATION.md#questions-for-the-owner)) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
-| Swift | Swift tools version 6.2, macOS 14 or later, no third-party packages | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
+| Swift | Swift tools version 6.2, macOS 14 or later. Public Mac builds link Sparkle 2.9.5 for owner-initiated installation ([ADR 0027](adr/0027-owner-initiated-mac-updates.md)) | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | Swift tests | Swift Testing | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) |
 | Continuous integration | GitHub Actions: `ubuntu-24.04` for the API, the import check and the `e2e` job (the whole loop, with the helper and the runner built for Linux), `macos-26` for Swift and the app bundle | [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md), [ADR 0005](adr/0005-code-units-of-the-core-loop.md) |
-| Code units | `api`, and the Swift units `LeverageKit`, `LeverageRunner`, `LeverageHelper`, `LeverageAppServices`, `LeverageApp`, with their test units, under [Components](#allowed-dependency-directions); build subsets by `LEVERAGE_ONLY` | [ADR 0005](adr/0005-code-units-of-the-core-loop.md) |
+| Code units | `api`, `accounts`, and the Swift units `LeverageKit`, `LeverageRunner`, `LeverageMCP`, `LeverageHelper`, `LeverageAppServices`, `LeverageApp`, with their test units, under [Components](#allowed-dependency-directions); build subsets by `LEVERAGE_ONLY` | [ADR 0005](adr/0005-code-units-of-the-core-loop.md), [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md), [ADR 0020](adr/0020-hosted-leverage-accounts.md) |
 | The contract | JSON data files with JSON Schema 2020-12, OpenAPI 3.1, `structure.sql`, the `leverage_app` role, `json_schemer` 2.5.0 | [ADR 0003](adr/0003-contract-format.md) |
 | Packaging | One app bundle starts the server through Docker Desktop and the helper as its child. Direct Apple Silicon distribution uses a signed disk image with the matching API image inside the app. | [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md), [ADR 0019](adr/0019-mac-release-disk-images.md) |
 | Owner sign-in and tokens | `bcrypt` 3.1.22 for the password; opaque prefixed tokens stored as SHA-256; plain HTTP on loopback | [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) |
@@ -1408,6 +1467,11 @@ Each choice is recorded in the ADR named beside it.
 | Provider API tokens | The platform's Security framework and the helper's local channel. The five provider services are catalog endpoints. | [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md) |
 | Usage readers | Bounded parsers in the helper. Login usage requires a recorded, exact tool version. | [ADR 0018](adr/0018-usage-readers-and-their-tested-versions.md) |
 | Finishing | A shared settlement path for action decisions and one scan for delayed leases | [ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md) |
+| Hosted accounts | A Rails service of its own, with its own PostgreSQL database, for web and Mac sign-in; the Mac keeps a native bearer in the Keychain and the API redeems a single-use workspace grant | [ADR 0020](adr/0020-hosted-leverage-accounts.md) |
+| Account service hosting | ECS Fargate in us-east-1, RDS PostgreSQL, SES for mail, from CloudFormation templates in `infra/accounts/` | [ADR 0021](adr/0021-host-the-account-service-on-aws.md) |
+| Subscriptions | Part of the account service; Stripe Checkout, the customer portal and signed webhooks | Proposed, not yet accepted: [ADR 0023](adr/0023-the-subscription-service.md) |
+| API tokens' runs | opencode 2, driven by the runner, for every token provider | Proposed, not yet accepted: [ADR 0024](adr/0024-tokens-through-opencode.md) |
+| Marketing beta requests | The existing AWS-hosted owner intake, with Twilio | [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) |
 | Hosted profile images | Rails Active Storage stores attachments in PostgreSQL and objects in a private S3 bucket. | [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) |
 | Overturn after action completion | A durable event on the action | [ADR 0016](adr/0016-an-overturned-approval-that-changes-nothing-is-an-event.md) |
 
@@ -1442,7 +1506,8 @@ not rewritten: only its status line changes, apart from repairs such as a
 broken link, and a later ADR supersedes it. If two open pull requests take
 the same number, the second to merge takes the next one.
 
-Recorded so far:
+Recorded so far (`scripts/check_rules.py` fails when an ADR file is
+missing from this list):
 
 - [0001. Rails API with PostgreSQL, a Mac client and a Mac helper](adr/0001-rails-api-postgresql-and-a-mac-client.md)
 - [0002. Pinned versions, test tools and code units of the skeleton](adr/0002-pinned-versions-test-tools-and-code-units.md)
@@ -1460,10 +1525,14 @@ Recorded so far:
 - [0014. The MCP server is a Swift program over standard input and output](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md)
 - [0015. One method decides what a Finishing task does next](adr/0015-one-method-decides-what-a-finishing-task-does-next.md)
 - [0016. An overturned approval that changes nothing is an event](adr/0016-an-overturned-approval-that-changes-nothing-is-an-event.md)
+- [0017. API tokens, the Keychain and the local channel](adr/0017-api-tokens-the-keychain-and-the-local-channel.md)
+- [0018. Usage readers and their tested versions](adr/0018-usage-readers-and-their-tested-versions.md)
 - [0019. Direct Mac releases on notarized disk images](adr/0019-mac-release-disk-images.md)
 - [0020. One hosted Leverage account for web and Mac](adr/0020-hosted-leverage-accounts.md)
 - [0021. Host the account service on AWS](adr/0021-host-the-account-service-on-aws.md)
 - [0022. Providers and harnesses](adr/0022-providers-and-harnesses.md)
 - [0023. The subscription service](adr/0023-the-subscription-service.md)
 - [0024. An API token carries out work through opencode](adr/0024-tokens-through-opencode.md)
+- [0025. Route marketing beta requests to owner intake](adr/0025-route-marketing-beta-requests-to-owner-intake.md)
 - [0026. Store profile images on S3 with Active Storage](adr/0026-store-profile-images-on-s3-with-active-storage.md)
+- [0027. Owner-initiated Mac updates](adr/0027-owner-initiated-mac-updates.md)

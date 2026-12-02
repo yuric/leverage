@@ -8,8 +8,78 @@ struct SidePane: View {
     let settingsAreOpen: Bool
     let signOut: @MainActor () async -> Void
     @State private var projectListAttempt = 0
+    @Environment(AppModel.self) private var app: AppModel?
+    @State private var updateNotice: ShellCopy?
+    @State private var openingUpdate = false
 
     var body: some View {
+        GeometryReader { geometry in
+            VStack(alignment: .leading, spacing: 14) {
+                if geometry.size.height >= Self.fixedNavigationMinimumHeight {
+                    VStack(alignment: .leading, spacing: 14) {
+                        navigationHeader()
+                        projects(scrolls: true)
+                            .frame(maxHeight: .infinity, alignment: .top)
+                    }
+                } else {
+                    ScrollView { navigation(scrollProjects: false) }
+                }
+
+                if SetupProgressPill.shows(context.setup) {
+                    SetupProgressPill(doneCount: context.setup.facts.doneCount) {
+                        SetupProgressPill.open(context.navigator)
+                    }
+                    .padding(.horizontal, 6)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HealthLineView(model: context.health)
+                        .padding(.horizontal, 6)
+                    Divider().padding(.horizontal, 6)
+                    if let app, let update = app.availableUpdate {
+                        UpdateAppButton(release: update.tag) {
+                            guard !openingUpdate else { return }
+                            openingUpdate = true
+                            Task {
+                                defer { openingUpdate = false }
+                                switch await app.activateUpdate(update) {
+                                case .failed: updateNotice = .updateOpenFailed
+                                case .bundleChangedOnDisk: updateNotice = .updateBundleChanged
+                                case .unavailable: updateNotice = .updateNoLongerAvailable
+                                case .busy: updateNotice = .updateBusy
+                                case .started, .downloadedInBrowser: break
+                                }
+                            }
+                        }
+                        .id(update.buildID)
+                        .disabled(openingUpdate)
+                        .padding(.horizontal, 6)
+                    }
+                    AccountMenu(context: context, settingsAreOpen: settingsAreOpen, signOut: signOut)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 12)
+        }
+        .frame(width: Tokens.sidePaneWidth)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .glass(.nav, radius: Tokens.Radius.window - Tokens.Spacing.window)
+        .alert(ShellCopy.updateApp.text, isPresented: Binding(
+            get: { updateNotice != nil }, set: { if !$0 { updateNotice = nil } }
+        )) { } message: {
+            if let updateNotice { Text(updateNotice.text) }
+        }
+        .task { await context.health.run() }
+        .task { await context.loadOwnerIdentity() }
+        .task { await context.subscription.watch() }
+        .task(id: projectListAttempt) { await context.watchProjects() }
+    }
+
+    /// This leaves room for the brand, nine tab rows, the Projects heading and
+    /// two project rows, plus the roughly 180-point setup and account footer.
+    private static let fixedNavigationMinimumHeight: CGFloat = 720
+
+    private func navigationHeader() -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 AppIconView(size: 24)
@@ -31,31 +101,14 @@ struct SidePane: View {
                 }
             }
 
-            projects
-
-            if SetupProgressPill.shows(context.setup) {
-                SetupProgressPill(doneCount: context.setup.facts.doneCount) {
-                    SetupProgressPill.open(context.navigator)
-                }
-                .padding(.horizontal, 6)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                HealthLineView(model: context.health)
-                    .padding(.horizontal, 6)
-                Divider().padding(.horizontal, 6)
-                AccountMenu(context: context, settingsAreOpen: settingsAreOpen, signOut: signOut)
-            }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 12)
-        .frame(width: Tokens.sidePaneWidth)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .glass(.nav, radius: Tokens.Radius.window - Tokens.Spacing.window)
-        .task { await context.health.run() }
-        .task { await context.loadOwnerIdentity() }
-        .task { await context.subscription.watch() }
-        .task(id: projectListAttempt) { await context.watchProjects() }
+    }
+
+    private func navigation(scrollProjects: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            navigationHeader()
+            projects(scrolls: scrollProjects)
+        }
     }
 
     /// One tab of the pane.
@@ -90,7 +143,7 @@ struct SidePane: View {
     /// The count on the Needs you tab; nil when nothing is open.
     static func badge(for count: Int) -> String? { count > 0 ? String(count) : nil }
 
-    private var projects: some View {
+    private func projects(scrolls: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(ShellCopy.projects.text)
@@ -113,16 +166,23 @@ struct SidePane: View {
                 .padding(.horizontal, 8)
             }
 
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    projectRow(ShellCopy.allProjects.text, id: nil, symbol: "square.grid.2x2")
-                    ForEach(Self.orderedProjects(context.paneProjects), id: \.id) { project in
-                        projectRow(
-                            project.name.isEmpty ? ProjectsCopy.deletedProject.text : project.name,
-                            id: project.id, symbol: "folder",
-                            tint: project.imaginarium ? Tokens.Palette.imaginariumTint : nil)
-                    }
-                }
+            if scrolls {
+                ScrollView { projectRows }
+                    .frame(minHeight: 72, idealHeight: 72, maxHeight: .infinity)
+            } else {
+                projectRows
+            }
+        }
+    }
+
+    private var projectRows: some View {
+        LazyVStack(spacing: 2) {
+            projectRow(ShellCopy.allProjects.text, id: nil, symbol: "square.grid.2x2")
+            ForEach(Self.orderedProjects(context.paneProjects), id: \.id) { project in
+                projectRow(
+                    project.name.isEmpty ? ProjectsCopy.deletedProject.text : project.name,
+                    id: project.id, symbol: "folder",
+                    tint: project.imaginarium ? Tokens.Palette.imaginariumTint : nil)
             }
         }
     }
@@ -186,6 +246,43 @@ struct SidePane: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A soft highlight passes once when a new release appears.
+struct UpdateAppButton: View {
+    let release: String
+    let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var swept = false
+
+    var body: some View {
+        Button(action: action) {
+            Label(ShellCopy.updateApp.text, systemImage: "arrow.down.circle")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(PrimaryButtonStyle())
+        .overlay {
+            GeometryReader { geometry in
+                LinearGradient(colors: [.clear, .white.opacity(0.26), .clear],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 44)
+                    .rotationEffect(.degrees(16))
+                    .offset(x: reduceMotion ? geometry.size.width * 0.72 : (swept ? geometry.size.width + 12 : -56))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.control))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .task(id: reduceMotion) {
+                if reduceMotion {
+                    swept = false
+                } else {
+                    withAnimation(.easeInOut(duration: 1.1)) { swept = true }
+                }
+            }
+        }
+        .help(ShellCopy.updateAppVersion.filled(["release": release]))
+        .accessibilityLabel(ShellCopy.updateAppVersion.filled(["release": release]))
     }
 }
 
