@@ -76,7 +76,14 @@ class TaskClaimLeaseRulesTest < ActiveSupport::TestCase
     assert_equal choices, shape.fetch(:solutions).pluck(:choice)
     job = Job.find_by!(workspace_id: task.workspace_id, target_id: item.id, kind: "propose_solutions")
     assert_equal choices - [ "other" ], job.input.dig("material", "choices").pluck("choice")
-    refute Leverage::JobResults::ProposeSolutions.acceptable?(job, { "recommended_choice" => "override_once" })
+    orchestrator = scenario.seat(role: "orchestrator")
+    assert_completed worker(orchestrator, "declare_capabilities", "capabilities" => [ "propose_solutions" ])
+    claim = worker(orchestrator, "claim_job")
+    assert_completed claim
+    assert_equal job.id, claim.result.fetch("job_id")
+    result = { "recommended_choice" => "override_once", "reason" => "There is no check to override." }
+    assert_refused "invalid_state", worker(orchestrator, "submit_job_result", "id" => job.id, "result" => result, "tokens" => 0, "spend" => 0)
+    assert_nil item.reload.recommended_choice
   end
 
   test "a connected builder refused by another claim gate does not suppress Needs you" do
