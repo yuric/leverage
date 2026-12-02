@@ -2268,6 +2268,25 @@ skeleton's pull request description, as rule AR-004 asks.
       to the ID. Any agent has neither. Erasing content preserves the
       delegate on the task record. FR-085 still omits erased tasks.
       [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7346558072).
+    - Q32. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      A Save view request accepts a nonempty, trimmed name of at most
+      200 Unicode characters. Each UUID filter array accepts at most
+      200 unique entries. States and priorities accept at most eight and
+      three unique values, respectively. These transport bounds apply to
+      writes. Older saved views and exports remain readable.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7348976899).
+    - Q33. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Only the asking seat while it holds the task gets an offer for an
+      unread access response and marks the response read. A former holder
+      can read it directly without a mark. Reclaiming the task restores
+      the offer if the response is unread and the request is still open.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7349158684).
+    - Q34. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      An agent with permission to name seats gets a per-entry
+      `invalid_state` for its own ID. Other valid entries and its reply
+      still post. A role without that permission gets a whole-reply
+      `forbidden`. The orchestrator alias excludes the replying agent.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7349158684).
     - Final review. Decided by Claude on 2026-12-02, waiting for the owner's
       review. FR-121 counts Needs you items for a seat's task or review
       work. Writing a recommendation does not make its orchestrator wait

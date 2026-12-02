@@ -13903,7 +13903,7 @@
       "Refusal": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Why a command was refused. `code` is a registry refusal; `rule_id` and `reason` are set for `blocked_by_rule`. `reason` is also set for `add_task_limit`: which of the agent's Add task limits was met (UX-14).",
+        "description": "Why a command was refused. `code` is a registry refusal; `rule_id` and `reason` are set for `blocked_by_rule`. `reason` is also set for `add_task_limit`: which of the agent's Add task limits was met (UX-14). A bound Raise the cap choice refused with `invalid_state` can give its amount requirement in `reason` (FR-137).",
         "properties": {
           "code": {
             "type": "string",
