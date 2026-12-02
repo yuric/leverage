@@ -54,8 +54,57 @@ class MentionFlowTest < ActiveSupport::TestCase
     @seat.update!(paused: true)
     assert_refused "invalid_state", seat_command(@seat, "start_mention", { "id" => id })
     @seat.update!(paused: false)
-    project.update!(paused: true)
+    assert_completed owner_command("pause_project", { "id" => project.id })
     refute_equal "mention", Leverage::Reads::NextItem.call(@seat).fetch("kind")
     assert_refused "invalid_state", seat_command(@seat, "start_mention", { "id" => id })
+  end
+
+  test "late usage charges the original project once, runs its budget policy and appears as replying in Analytics" do
+    declare(@seat)
+    project = scenario.project(budget: 1)
+    target = scenario.task(project: project)
+    working = scenario.task(state: "working", builder: @seat)
+    working.update!(budget_cap: 1)
+    lease = working.lease_due_at
+    scenario.rule(key: "project_budget_pause", origin: "shipped")
+    id = post("Please review.", @seat, task_id: target.id).result.fetch("mention_ids").sole
+    attempt = start(@seat, id)
+    assert_completed owner_command("change_task_project", { "id" => target.id, "project_id" => nil })
+    assert_completed owner_command("withdraw_mention", { "id" => id })
+    params = { "id" => id, "attempt_id" => attempt, "tokens" => 23, "spend" => 1.25 }
+    assert_refused "forbidden", seat_command(@other, "report_mention_cost", params)
+    key = new_key
+    events = events_written { assert_completed seat_command(@seat, "report_mention_cost", params, key: key) }
+    cost = events.find { |event| event.type == "cost.reported" }
+    assert_equal [ "mention_attempt", attempt, project.id, nil, nil ], cost.values_at(:subject_kind, :subject_id, :project_id, :task_id, :round)
+    assert_empty events_written { assert_completed seat_command(@seat, "report_mention_cost", params, key: key) }
+    assert_refused "invalid_state", seat_command(@seat, "report_mention_cost", params)
+    assert project.reload.paused
+    assert_equal 1.25, project.spent
+    assert_equal [ 0, lease ], working.reload.values_at(:spent, :lease_due_at)
+    assert_equal 0, target.reload.spent
+    spend = Leverage::Reads::Analytics.call(scenario.workspace_id, period: "last_7_days", time_zone: "UTC", project_id: project.id).fetch(:spend)
+    assert_equal [ { work: "replying", tokens: 23, spend: 1.25 } ], spend.fetch(:by_work)
+    assert_empty spend.fetch(:top_tasks)
+  end
+
+  test "sweep ends an attempt at its deadline and Ask again starts a separate attempt" do
+    declare(@seat)
+    id = post("Please review.", @seat).result.fetch("mention_ids").sole
+    old = MentionAttempt.find(start(@seat, id))
+    due = scenario.database_now - 1.second
+    old.update!(opened_at: due - 10.minutes, ends_at: due)
+    events = events_written { Leverage::Sweep.sweep_workspace(scenario.workspace_id) }
+    timeout = events.find { |event| event.type == "mention.attempt_ended" }
+    assert_equal [ due, nil, nil, "app" ], timeout.values_at(:effective_at, :command_id, :actor_id, :actor_kind)
+    assert_equal "timed_out", old.reload.ending
+    assert_refused "invalid_state", seat_command(@seat, "reply_to_mention", { "id" => id, "attempt_id" => old.id, "text" => "Late." })
+    refute_equal "mention", Leverage::Reads::NextItem.call(@seat).fetch("kind")
+    assert_completed owner_command("ask_mention_again", { "id" => id })
+    fresh = start(@seat, id)
+    refute_equal fresh, old.id
+    assert_completed seat_command(@seat, "report_mention_cost", { "id" => id, "attempt_id" => old.id, "spend" => 1, "tokens" => 2 })
+    assert_nil MentionAttempt.find(fresh).reported_at
+    assert_nil MentionAttempt.find(fresh).ending
   end
 end
