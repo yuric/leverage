@@ -1,6 +1,6 @@
 # 0023. The subscription service
 
-Status: Proposed
+Status: Accepted
 
 The owner delegated these decisions to the orchestrator on 2026-11-30.
 They were chosen in the first orchestrated run and are awaiting the

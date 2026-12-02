@@ -1,6 +1,6 @@
 # 0021. Host the account service on AWS
 
-Status: Accepted
+Status: Superseded by 0028
 
 ## Context
 
@@ -12,11 +12,9 @@ emails when the originating request has finished.
 ## Decision
 
 Run the existing Rails image on ECS Fargate in us-east-1. One service runs Puma
-behind a host-specific HTTPS listener and one runs the outbox worker. The
-worker's ECS task role sends mail with SES. The web task role accesses profile
-images as described in
-[ADR 0026](0026-store-profile-images-on-s3-with-active-storage.md). Each release
-uses an immutable ECR image digest. RDS PostgreSQL runs in two dedicated private
+behind a host-specific HTTPS listener and one runs the outbox worker. Only
+the worker uses an ECS task role to send mail with SES. Each release uses an
+immutable ECR image digest. RDS PostgreSQL runs in two dedicated private
 subnets with an isolated route table. A database security group allows
 connections from account tasks; Rails connects with an application database
 role over verified TLS. A separate release task prepares this role.
