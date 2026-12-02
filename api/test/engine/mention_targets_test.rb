@@ -75,7 +75,7 @@ class MentionTargetsTest < ActiveSupport::TestCase
     assert_equal first.fetch("outcomes"), displayed.fetch(:outcomes)
   end
 
-  test "an unauthorized, stale, removed or out-of-workspace direct target is refused before posting" do
+  test "wrong roles and unknown or out-of-workspace IDs refuse the whole reply" do
     author = capable_seat
     reader = own_seat
     attempt = open_from_owner(author)
@@ -86,18 +86,56 @@ class MentionTargetsTest < ActiveSupport::TestCase
 
     orchestrator = capable_seat(role: "orchestrator")
     open = open_from_owner(orchestrator)
-    disabled = own_seat
-    removed = own_seat
     foreign = Scenario.new.seat
-    assert_completed owner_command("change_seat", { "id" => disabled.id, "enabled" => false })
-    assert_completed owner_command("remove_seat", { "id" => removed.id })
-    [ target(disabled), target(removed), target(foreign), { "seat_id" => SecureRandom.uuid } ].each do |entry|
+    [ target(foreign), { "seat_id" => SecureRandom.uuid } ].each do |entry|
       written = events_written { assert_refused "invalid_state", send_reply(orchestrator, open, [ target("owner"), entry ]) }
       assert_empty written
     end
     assert_empty agent_mentions
     assert_equal "started", Mention.find(open.first).state
     assert_equal "admitted", post_reply(orchestrator, open, [ target("owner") ]).fetch("outcomes").sole.fetch("outcome")
+  end
+
+  %w[disabled removed].each do |state|
+    test "a #{state} workspace seat has a per-entry outcome and uses no quota" do
+      author = capable_seat(role: "orchestrator")
+      unavailable = own_seat
+      available = Array.new(2) { own_seat }
+      if state == "disabled"
+        assert_completed owner_command("change_seat", { "id" => unavailable.id, "enabled" => false })
+      else
+        assert_completed owner_command("remove_seat", { "id" => unavailable.id })
+      end
+      attempt = open_from_owner(author)
+      entries = [ target(unavailable), target("owner"), *available.map { |seat| target(seat) } ]
+      key = new_key
+      result = post_reply(author, attempt, entries, key: key)
+      outcomes = result.fetch("outcomes")
+
+      assert_equal entries, outcomes.pluck("target")
+      assert_equal %w[invalid_state admitted admitted admitted], outcomes.pluck("outcome")
+      assert_nil outcomes.first.fetch("mention_id")
+      assert_equal 3, agent_mentions.count
+      assert_equal "A made-up reply", ChatMessage.find(result.fetch("reply_id")).text
+      assert_matches_component("MentionReplyResult", result)
+      assert_empty events_written { assert_equal result, post_reply(author, attempt, entries, key: key) }
+
+      messages = Leverage::Reads::Chat.call(scenario.workspace_id, owner: true).fetch(:messages)
+      row = messages.find { |message| message.dig(:message, :id) == result.fetch("reply_id") }
+      assert_equal outcomes, row.fetch(:outcomes)
+    end
+  end
+
+  test "a seat disabled between reading mention material and replying does not block other entries" do
+    author = capable_seat(role: "orchestrator")
+    recipient = own_seat
+    attempt = open_from_owner(author)
+    assert_includes Leverage::Reads::MentionMaterial.call(author, *attempt).fetch(:enabled_seats).pluck(:id), recipient.id
+    assert_completed owner_command("change_seat", { "id" => recipient.id, "enabled" => false })
+
+    result = post_reply(author, attempt, [ target(recipient), target("owner") ])
+    assert_equal [ [ "invalid_state", nil ], [ "admitted", agent_mentions.sole.id ] ],
+      result.fetch("outcomes").map { |entry| entry.values_at("outcome", "mention_id") }
   end
 
   test "orchestrator routing uses role first, latest poll within a role and job standing" do
@@ -195,7 +233,11 @@ class MentionTargetsTest < ActiveSupport::TestCase
     end
     item = InboxItem.find_by!(workspace_id: scenario.workspace_id, kind: "agent_mentioned_you")
     selected = binding(item, "reply", opened.first)
-    assert_completed owner_command("remove_seat", { "id" => sender.id })
+    selected_dismiss = binding(item, "dismiss", opened.first)
+    events = events_written { assert_completed owner_command("remove_seat", { "id" => sender.id }) }
+    revision = events.select { |event| event.type == "inbox.revised" }.sole
+    assert_equal [ item.id, selected.fetch("revision") + 1, events.first.id ],
+      [ revision.subject_id, revision.payload.fetch("revision"), revision.cause_id ]
 
     fields = Leverage::InboxSolutions.new(scenario.workspace_id, [ item.reload ]).fields(item)
     assert_equal opened, fields.fetch(:mentions).pluck(:mention_id)
@@ -204,6 +246,8 @@ class MentionTargetsTest < ActiveSupport::TestCase
     written = events_written do
       assert_refused "invalid_state", owner_command("reply_to_agent_mention",
         { "id" => opened.first, "text" => "A response to the old option.", "binding" => selected })
+      assert_refused "invalid_state", owner_command("dismiss_agent_mention",
+        { "id" => opened.first, "binding" => selected_dismiss })
     end
     assert_empty written
     assert_completed owner_command("dismiss_agent_mention", { "id" => opened.first, "binding" => binding(item, "dismiss", opened.first) })
