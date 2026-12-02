@@ -2140,6 +2140,12 @@ skeleton's pull request description, as rule AR-004 asks.
       resolves its dependent Blocked tags.
       [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7340938002).
 
+    - Q23. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      A Cancelled task keeps its open Blocked tags as history. The cycle
+      check excludes edges from that task. A live task's tag naming a
+      Cancelled task still counts and stays open.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7342996043).
+
 ## Waiting for the owner
 
 Merged pull requests keep both AI-assistance boxes unticked until the owner

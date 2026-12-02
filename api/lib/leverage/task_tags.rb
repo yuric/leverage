@@ -153,7 +153,9 @@ module Leverage
         end
         frontier = ids.reject { |id| @targets[id]&.state == "done" }.uniq
         seen = Set.new
-        edges = TaskTag.where(workspace_id: @workspace.id, kind: "blocked", state: "open", removed_at: nil).where.not(target_task_id: nil)
+        cancelled = Task.where(workspace_id: @workspace.id, state: "cancelled")
+        edges = TaskTag.where(workspace_id: @workspace.id, kind: "blocked", state: "open", removed_at: nil)
+          .where.not(target_task_id: nil).where.not(task_id: cancelled.select(:id))
         until frontier.empty?
           return true if frontier.include?(@task.id)
 
