@@ -179,7 +179,7 @@ struct DockerTool: Sendable {
             ["login", "--username", grant.credentials.username, "--password-stdin", grant.registry],
             limit: timings.dockerCheck, input: Data(grant.credentials.password.utf8), adding: setting)
         guard let login, login.succeeded else { throw .pushFailed }
-        let remote = "\(grant.repository):\(String(grant.grantID.suffix(26)))"
+        let remote = "\(grant.repository):\(Self.pushTag(grant: grant, digest: digest))"
         var reported: String?
         if let tagged = try? await run(
             ["tag", Self.localTag(taskID: taskID, digest: digest), remote], limit: timings.dockerCheck,
@@ -192,6 +192,14 @@ struct DockerTool: Sendable {
         _ = try? await run(["logout", grant.registry], limit: timings.dockerCheck, adding: setting)
         guard let reported else { throw .pushFailed }
         return reported
+    }
+
+    /// The tag a push gives the image in the grant's repository, whose tags
+    /// are immutable: the grant's own characters, never issued twice, and
+    /// the digest's first 12 hex characters, so no push reuses a tag.
+    static func pushTag(grant: PushGrant, digest: String) -> String {
+        let grantPart = String(grant.grantID.suffix(26).filter { $0.isLetter || $0.isNumber })
+        return "\(grantPart)-\(digest.prefix(12))"
     }
 
     /// The engine address of the owner's current Docker context, which a

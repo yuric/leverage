@@ -1609,10 +1609,17 @@ class StandInDocker(StandInTestCase):
         self.assertEqual(pushed.returncode, 0)
         self.assertRegex(pushed.stdout, r"tag1: digest: sha256:[0-9a-f]{64} size:")
         self.assertNotIn(digest, pushed.stdout, "by default the registry reports another digest")
+        again = self.docker("push", remote)
+        self.assertNotEqual(again.returncode, 0, "tags are immutable")
+        self.assertIn("immutable", again.stderr)
         self.scenario({"push_digest": "built"})
-        self.assertIn("tag1: digest: " + digest + " size:", self.docker("push", remote).stdout)
+        second = "standin.registry.example/apps/abc:tag2"
+        self.docker("tag", "t:1", second)
+        self.assertIn("tag2: digest: " + digest + " size:", self.docker("push", second).stdout)
         self.docker("logout", "standin.registry.example")
-        self.assertNotEqual(self.docker("push", remote).returncode, 0)
+        third = "standin.registry.example/apps/abc:tag3"
+        self.docker("tag", "t:1", third)
+        self.assertNotEqual(self.docker("push", third).returncode, 0)
         with open(self.state("docker-calls.jsonl")) as handle:
             calls = handle.read()
         self.assertNotIn("madeUpPassword", calls)

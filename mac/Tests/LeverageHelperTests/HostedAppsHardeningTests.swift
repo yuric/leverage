@@ -255,6 +255,22 @@ struct HostedDockerLoginTests {
         #expect(!FileManager.default.fileExists(atPath: own.path))
     }
 
+    @Test("two pushes of the same app's image never reuse a tag: the repository's tags are immutable")
+    func uniqueTags() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        hosted.service.failDeploys(at: .healthCheck, code: "health_check_failed")
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
+        hosted.service.clearFailure()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        let pushed = hosted.dockerArguments().filter { $0.first == "push" }.map { $0[1] }
+        #expect(pushed.count == 2)
+        #expect(Set(pushed).count == 2, "a tag each")
+        let repository = try #require(pushed.first?.split(separator: ":").first)
+        #expect(pushed.allSatisfy { $0.hasPrefix(repository + ":") }, "the same app's repository")
+        #expect(pushed.allSatisfy { $0.hasSuffix("-" + digest.prefix(12)) })
+    }
+
     @Test("a deploy leaves no Docker configuration folder behind")
     func deployCleansUp() async throws {
         let hosted = try HostedRig()

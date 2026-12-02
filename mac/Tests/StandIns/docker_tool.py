@@ -30,7 +30,9 @@ files beside it, in `state/`:
   state/docker-images.json  each tag the stand-in holds, with its digest
   state/docker-contexts.json  each built tag, with the context's files the
                             build kept, after the ignore file
-  state/docker-pushed.json  each pushed reference, with its digest
+  state/docker-pushed.json  each pushed reference, with its digest; a push
+                            to a reference already there fails, as to an
+                            ECR repository with immutable tags
 
 Logins are kept as real Docker keeps them without a credential store: in
 `config.json` of the folder `DOCKER_CONFIG` names (`state/docker-config`
@@ -178,6 +180,9 @@ def push(reference, scenario):
         return fail("An image does not exist locally with the tag: " + reference)
     if registry not in load_config().get("auths", {}) or scenario.get("push") == "fail":
         return fail("denied: stand-in push refused")
+    if reference in load("docker-pushed.json", {}):
+        return fail("tag invalid: The image tag '" + reference.rsplit(":", 1)[-1]
+                    + "' already exists in the repository and cannot be overwritten because the tag is immutable.")
     digest = images[reference]
     if scenario.get("push_digest") != "built":
         digest = "sha256:" + hashlib.sha256((digest + " rewritten").encode()).hexdigest()
