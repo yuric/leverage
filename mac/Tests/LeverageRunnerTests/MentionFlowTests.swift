@@ -59,7 +59,7 @@ struct MentionFlowTests {
         #expect(Set([task.key, reply.key, harness.calls(.reportMentionCost).first?.key]).count == 3)
     }
 
-    @Test("Ask again can create the requested task after a definitive create refusal")
+    @Test("A refused task still posts its own reply, and a fresh attempt uses independent keys")
     func rearmedAfterCreateRefusal() async throws {
         let harness = try Harness()
         let creates = Counter()
@@ -104,8 +104,35 @@ struct MentionFlowTests {
         #expect(sent.first?.key?.value == "mention-task-\(first.contractString)")
         #expect(sent.last?.key?.value == "mention-task-\(fresh.contractString)")
         let replies = harness.calls(.replyToMention)
-        #expect(replies.count == 1 && replies.first?.body?["attempt_id"] == .string(fresh.contractString))
-        #expect(replies.first?.body?["new_task_id"] == .string(taskID.contractString))
+        #expect(replies.count == 2)
+        #expect(replies.first?.body?["attempt_id"] == .string(first.contractString))
+        #expect(replies.first?.body?["text"] == .string("Reply."))
+        #expect(replies.first?.body?["new_task_id"] == nil)
+        #expect(replies.last?.body?["attempt_id"] == .string(fresh.contractString))
+        #expect(replies.last?.body?["new_task_id"] == .string(taskID.contractString))
+    }
+
+    @Test("A missing or invalid proposal still posts the text and its authorized mentions", arguments: [
+        #"{"text":"Reply.","mentions":[{"alias":"owner"}]}"#,
+        #"{"text":"Reply.","mentions":[{"alias":"owner"}],"proposal":{"title":14}}"#,
+        #"{"text":"Reply.","mentions":[{"alias":"owner"}],"proposal":{"title":"Agenda","details":"Prepare it","criteria":[]}}"#
+    ])
+    func textSurvivesAnUnusableProposal(_ answer: String) async throws {
+        let harness = try Harness()
+        script(harness.api, request: .init(projectID: nil))
+        let driver = StandIn(response: answer)
+        let runner = runner(harness, driver: driver, verified: true)
+        harness.next([.init(kind: .mention, id: mentionID.contractString)], then: runner)
+        #expect(await runToEnd(runner) == 0)
+        #expect(driver.runs.value == 1)
+        #expect(harness.calls(.createTask).isEmpty)
+        let calls = harness.calls(.replyToMention)
+        let reply = try #require(calls.first)
+        #expect(calls.count == 1)
+        #expect(reply.body?["attempt_id"] == .string(attemptID.contractString))
+        #expect(reply.body?["text"] == .string("Reply."))
+        #expect(reply.body?["mentions"] == .array([.object(["alias": .string("owner")])]))
+        #expect(reply.body?["new_task_id"] == nil)
     }
 
     @Test("A pending create waits for its own receipt and retries under its original key")
@@ -218,9 +245,12 @@ struct MentionFlowTests {
         #expect(parse(#"{"text":"Valid","mentions":[{"alias":"owner","other":"ignored"}]}"#) == nil)
         #expect(parse(#"{"text":"Valid","command":"send"}"#) == nil)
         #expect(parse(validProposal) == nil)
-        #expect(parse(validReply, wantsTask: true) == nil)
+        #expect(parse(validReply, wantsTask: true)?.text == "Reply.")
         #expect(parse(validProposal, wantsTask: true) != nil)
-        #expect(parse(validProposal.replacingOccurrences(of: "review", with: "build"), wantsTask: true) == nil)
+        let unusable = try #require(parse(validProposal.replacingOccurrences(of: "review", with: "build"), wantsTask: true))
+        #expect(unusable.text == "Reply." && unusable.proposal == nil)
+        #expect(parse(#"{"text":"  ","proposal":null}"#, wantsTask: true) == nil)
+        #expect(parse(#"{"text":"Valid","mentions":[{"alias":"forbidden"}],"proposal":null}"#, wantsTask: true) == nil)
     }
 
     private var validReply: String { #"{"text":"Reply.","mentions":[{"alias":"owner"}]}"# }
