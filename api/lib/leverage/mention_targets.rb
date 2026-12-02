@@ -1,0 +1,54 @@
+module Leverage
+  # Resolve and account for typed targets under the reply's workspace lock (FR-154).
+  class MentionTargets
+    def self.can_name_seats?(seat, mention)
+      seat.role == "orchestrator" || seat.role == "general" && mention.routed_as_orchestrator
+    end
+
+    def initialize(seat, mention, entries)
+      @seat, @parent, @entries = seat, mention, entries
+      @named = Seat.where(workspace_id: seat.workspace_id, id: entries.filter_map { |e| e["seat_id"] }, enabled: true, removed_at: nil).index_by(&:id)
+    end
+
+    def refusals
+      ids = @entries.filter_map { |entry| entry["seat_id"] }
+      return [ "forbidden" ] if ids.any? && !self.class.can_name_seats?(@seat, @parent)
+      return [ "invalid_state" ] if ids.any? { |id| !@named.key?(id.downcase) }
+      []
+    end
+
+    def admit(ctx, source, posted)
+      all = Mention.where(workspace_id: @seat.workspace_id, author_kind: "seat")
+      root = @parent.slice(:owner_comment_id, :owner_chat_message_id)
+      left = [ 3 - all.where(root).count, 20 - all.where("opened_at > ?", ctx.at - 60.minutes).count ].min
+      seen = Set.new
+      @entries.map do |entry|
+        alias_name = entry["alias"]
+        target = alias_name == "orchestrator" ? orchestrator : @named[entry["seat_id"]&.downcase]
+        identity = target&.id || alias_name
+        created = nil
+        outcome = if !seen.add?(identity)
+          "duplicate"
+        elsif alias_name == "orchestrator" && !target
+          "no_orchestrator"
+        elsif left <= 0
+          "mention_limit"
+        else
+          left -= 1
+          created = Mentions.create(ctx, target&.id, source, posted, parent: @parent, routed: alias_name == "orchestrator" && target.role == "general")
+          "admitted"
+        end
+        { "target" => entry, "outcome" => outcome, "mention_id" => created&.id }
+      end
+    end
+
+    private
+
+    def orchestrator
+      Seat.where(workspace_id: @seat.workspace_id, enabled: true, removed_at: nil, paused: false, may_work: true,
+        role: Roles.roles_acting_as("orchestrator"),
+        id: SeatCapability.where(workspace_id: @seat.workspace_id, capability: "mention").select(:seat_id))
+        .order(Arel.sql("CASE WHEN role = 'orchestrator' THEN 0 ELSE 1 END, last_polled_at DESC NULLS LAST, id")).first
+    end
+  end
+end
