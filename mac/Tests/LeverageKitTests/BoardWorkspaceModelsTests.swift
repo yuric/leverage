@@ -31,6 +31,14 @@ struct BoardWorkspaceModelsTests {
         #expect(try decoder.decode(TaskPage.self, from: encoder.encode(page)).labels == [label])
     }
 
+    @Test func labelDefinitionsUseTheSameCanonicalIDsAsMemberships() throws {
+        let label = WorkspaceLabel(id: labelID, name: "Review", colour: .blue)
+        let encoded = try LeverageJSON.encoder().encode(label)
+        let decoded = try LeverageJSON.decoder().decode(JSONValue.self, from: encoded)
+        #expect(decoded["id"] == .string(labelID.contractString))
+        #expect(try LeverageJSON.decoder().decode(WorkspaceLabel.self, from: encoded) == label)
+    }
+
     @Test func savingAViewPreservesTheNullDelegateOptionAndWritesStableIDs() throws {
         let filters = ViewFilters(projectIDs: [taskID], agentIDs: [seatID], delegateSeatIDs: [nil, seatID],
                                   states: [.ready, .working], labelIDs: [labelID], priorities: [.high],
