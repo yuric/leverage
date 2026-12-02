@@ -319,6 +319,35 @@ struct AddCredentialModelTests {
         await task.value
     }
 
+    @Test("a token with opencode missing shows what will be installed and from where, like a login's tool")
+    func tokenInstallAsk() async {
+        let opencode = InstallOffer(installable: true, what: "OpenCode", sourceURL: URL(string: "https://opencode.ai/v2/install"))
+        let owner = owner(answers: [
+            Fixtures.request(
+                requestID, progress: [Fixtures.progress(.toolInstalled, .waitingForInstall, install: opencode)], updated: 1)
+        ])
+        let model = makeModel(owner)
+        await start(model, .openrouter, name: "Team")
+        model.token = Self.madeUpToken
+        let task = Task { await model.addToken() }
+        #expect(await ShellFixtures.eventually { model.installAsk != nil })
+        #expect(model.installAsk?.text == "OpenCode is not installed. Leverage can install OpenCode from https://opencode.ai/v2/install.")
+        #expect(model.installAsk?.canInstall == true)
+        model.cancel()
+        await task.value
+    }
+
+    @Test("a token whose opencode never appears says OpenCode is not installed, with Retry")
+    func tokenNotInstalledLine() async {
+        let model = makeModel(owner(answers: [failing(.toolInstalled, .notInstalled)]))
+        await start(model, .openrouter, name: "Team")
+        model.token = Self.madeUpToken
+        await model.addToken()
+        #expect(model.checks.first?.state == .failed)
+        #expect(model.failure == "OpenCode is not installed.")
+        #expect(model.canRetry)
+    }
+
     @Test("Install sends install_tool for that provider under a new key and says it is installing")
     func installSends() async {
         let owner = owner(answers: [
@@ -542,7 +571,8 @@ struct AddCredentialModelTests {
 
     private func tokenPassed() -> HelperRequestStatus {
         Fixtures.request(
-            requestID, state: .finished, progress: [Fixtures.progress(.tokenWorks, .passed)],
+            requestID, state: .finished,
+            progress: [Fixtures.progress(.toolInstalled, .passed), Fixtures.progress(.tokenWorks, .passed)],
             result: Fixtures.finished())
     }
 
@@ -615,7 +645,9 @@ struct AddCredentialModelTests {
     func tokenAdd() async throws {
         let runtime = FakeAppRuntime()
         let owner = owner(answers: [
-            Fixtures.request(requestID, progress: [Fixtures.progress(.tokenWorks, .running)], updated: 1),
+            Fixtures.request(
+                requestID, progress: [Fixtures.progress(.toolInstalled, .passed), Fixtures.progress(.tokenWorks, .running)],
+                updated: 1),
             tokenPassed(),
         ])
         let id = credentialID
@@ -633,14 +665,16 @@ struct AddCredentialModelTests {
         await start(model, .openaiApi, name: "  Team  ")
         model.token = "  " + Self.madeUpToken + "\n"
         #expect(Self.holdsToken(model))
-        #expect(model.checks.map(\.state) == [.waiting])
-        #expect(model.checks.map(\.check) == [.tokenWorks])
+        #expect(model.checks.map(\.state) == [.waiting, .waiting])
+        // A token whose provider carries out work checks opencode first, as a login checks its tool.
+        #expect(model.checks.map(\.check) == [.toolInstalled, .tokenWorks])
+        #expect(model.checks.first?.text == "OpenCode is installed")
         let sawRunning = Locked(false)
         owner.script { answers in
             let read = answers.helperRequest
             answers.helperRequest = { id, wait, after in
                 if after != nil {
-                    sawRunning.value = await MainActor.run { model.checks.map(\.state) == [.running] }
+                    sawRunning.value = await MainActor.run { model.checks.map(\.state) == [.passed, .running] }
                 }
                 return try await read(id, wait, after)
             }
@@ -649,7 +683,7 @@ struct AddCredentialModelTests {
         #expect(helperSentFirst.value)
         #expect(sawRunning.value)
         #expect(model.step == .done)
-        #expect(model.checks.map(\.state) == [.passed])
+        #expect(model.checks.map(\.state) == [.passed, .passed])
         #expect(added.value == 1)
         #expect(!Self.holdsToken(model))
         let adds = Fixtures.calls(owner, .addCredential)
@@ -792,7 +826,8 @@ struct AddCredentialModelTests {
             model.token = Self.madeUpToken
             await model.addToken()
             #expect(model.step == .checking)
-            #expect(model.checks.map(\.state) == [.failed])
+            #expect(model.checks.map(\.check) == [.toolInstalled, .tokenWorks])
+            #expect(model.checks.last?.state == .failed)
             #expect(model.failure == line, "\(failure)")
             #expect(model.canRetry)
             #expect(model.signInNote == nil)
@@ -913,7 +948,7 @@ struct AddCredentialModelTests {
         release.finish()
         await run.value
         #expect(added.value == 0)
-        #expect(model.checks.map(\.state) == [.waiting])
+        #expect(model.checks.map(\.state) == [.waiting, .waiting])
         #expect(!Self.holdsToken(model))
     }
 

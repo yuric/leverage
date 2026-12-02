@@ -235,6 +235,14 @@ final class AddCredentialModel {
         guard let provider else { checks = []; return }
         if isToken {
             checks = [CheckLine(check: .tokenWorks, state: .waiting, text: AddTokenCopy.checkWorks.text)]
+            // A token whose provider carries out work runs on opencode, which
+            // is checked first, as a login's own tool is (ADR 0024).
+            if tables.runsWork(provider) {
+                let tool = ["tool": ProviderNames.tool(provider)]
+                checks.insert(
+                    CheckLine(check: .toolInstalled, state: .waiting, text: CredentialsCopy.checkInstalled.filled(tool)),
+                    at: 0)
+            }
         } else {
             let tool = ["tool": ProviderNames.tool(provider)]
             checks = [
@@ -342,7 +350,8 @@ final class AddCredentialModel {
                 step = .done
                 onAdded()
             } else {
-                failure = isToken ? AddTokenCopy.failureLine(for: end.failedCheck?.failure, provider: providerName)
+                failure = isToken && end.failedCheck?.failure != .notInstalled
+                    ? AddTokenCopy.failureLine(for: end.failedCheck?.failure, provider: providerName)
                     : CredentialsCopy.failureLine(for: end, provider: provider)
             }
         } catch is CancellationError {
@@ -370,11 +379,12 @@ final class AddCredentialModel {
             guard let reported = request.progress.last(where: { $0.check == line.check }) else { return line }
             return CheckLine(check: line.check, state: reported.state, text: line.text)
         }
-        guard !isToken else { return }
-        let waitingForSignIn = request.progress.contains { $0.state == .waitingForSignIn }
-        signInNote = waitingForSignIn
-            ? (tables.hasSignInCommand(provider) ? CredentialsCopy.waitingSignIn : CredentialsCopy.waitingGemini).text
-            : nil
+        if !isToken {
+            let waitingForSignIn = request.progress.contains { $0.state == .waitingForSignIn }
+            signInNote = waitingForSignIn
+                ? (tables.hasSignInCommand(provider) ? CredentialsCopy.waitingSignIn : CredentialsCopy.waitingGemini).text
+                : nil
+        }
 
         if let waiting = request.progress.last(where: { $0.state == .waitingForInstall }) {
             let tool = ProviderNames.tool(provider)

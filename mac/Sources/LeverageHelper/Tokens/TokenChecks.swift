@@ -9,28 +9,45 @@ struct TokenChecks: Sendable {
 
     func run(_ provider: Provider, credentialID: UUID, adding: Bool, check: inout CheckRun) async -> HelperRequestResult {
         await check.report(HelperCheckProgress(check: .tokenWorks, state: .waiting))
+        switch await token(for: provider, credentialID: credentialID, adding: adding) {
+        case .failure(let failure):
+            return Task.isCancelled ? check.result(.failed) : await check.fail(.tokenWorks, failure.failure)
+        case .success(let token):
+            return await verify(token, credentialID: credentialID, adding: adding, check: &check)
+        }
+    }
+
+    /// A check failure, as an `Error` so that it fits a `Result`.
+    struct Failed: Error { let failure: HelperCheckFailure }
+
+    /// The token to check: the pasted one for an Add, which waits in memory
+    /// for a short time only, or the saved one for a Verify.
+    func token(for provider: Provider, credentialID: UUID, adding: Bool) async -> Result<ProviderToken, Failed> {
+        let token: ProviderToken?
+        if adding {
+            token = await pending.take(credentialID: credentialID)
+        } else {
+            do {
+                token = try vault.read(credentialID: credentialID)
+            } catch {
+                return .failure(Failed(failure: TokenVaultFailure.checkFailure(for: error)))
+            }
+        }
+        guard let token else { return .failure(Failed(failure: adding ? .timedOut : .notSignedIn)) }
+        guard token.provider == provider else { return .failure(Failed(failure: .providerMismatch)) }
+        guard !token.value.isEmpty else { return .failure(Failed(failure: .rejected)) }
+        return .success(token)
+    }
+
+    /// One small request confirms the token works; a passing Add saves it.
+    func verify(
+        _ token: ProviderToken, credentialID: UUID, adding: Bool, check: inout CheckRun
+    ) async -> HelperRequestResult {
         await check.report(HelperCheckProgress(check: .tokenWorks, state: .running))
-
         do {
-            let token: ProviderToken?
-            if adding {
-                token = await pending.take(credentialID: credentialID)
-            } else {
-                do {
-                    token = try vault.read(credentialID: credentialID)
-                } catch {
-                    return await check.fail(.tokenWorks, TokenVaultFailure.checkFailure(for: error))
-                }
-            }
             try Task.checkCancellation()
-            guard let token else {
-                return await check.fail(.tokenWorks, adding ? .timedOut : .notSignedIn)
-            }
-            guard token.provider == provider else { return await check.fail(.tokenWorks, .providerMismatch) }
-            guard !token.value.isEmpty else { return await check.fail(.tokenWorks, .rejected) }
-
             let reply = try await http.get(token.provider, token: token.value, timeout: timeout)
-            if let failure = Self.failure(of: reply, provider: provider) {
+            if let failure = Self.failure(of: reply, provider: token.provider) {
                 return await check.fail(.tokenWorks, failure)
             }
             try Task.checkCancellation()
