@@ -73,6 +73,34 @@ class WorkspaceExportTest < ActionDispatch::IntegrationTest
     assert_equal [ 0, 0 ], export.values_at("deleted_projects", "deleted_tasks")
   end
 
+  test "directing fields export retained chat, active labels, saved views and each task's delegate and tags" do
+    scope = { workspace_id: @scenario.workspace_id }
+    label = Label.create!(**scope, name: "Orchard", colour: "green")
+    Label.create!(**scope, name: "Old orchard colour", colour: "grey", removed_at: Time.current)
+    TaskLabel.create!(**scope, task_id: @task.id, label_id: label.id)
+    view = SavedView.create!(**scope, name: "Orchard work", position: 4, layout: "list", grouping: "label",
+      sorting: "spend", filters: { "label_ids" => [ label.id ] })
+    @task.update!(delegate_seat_id: @builder.id)
+    tag = TaskTag.create!(**scope, task_id: @task.id, kind: "warning", statement: "Check the orchard", added_at: Time.current,
+      added_by_kind: "owner")
+    chat = ChatMessage.create!(**scope, author_kind: "seat", author_seat_id: @builder.id, task_id: @task.id,
+      text: "Keep this orchard message", created_at: Time.current)
+    erased = ChatMessage.create!(**scope, author_kind: "owner", created_at: Time.current, deleted_at: Time.current)
+    foreign = Scenario.new
+    ChatMessage.create!(workspace_id: foreign.workspace_id, author_kind: "owner", text: "Elsewhere", created_at: Time.current)
+
+    export = read_export
+    assert_equal [ { "id" => label.id, "name" => label.name, "colour" => label.colour } ], export.fetch("labels")
+    assert_equal view.filters, export.fetch("views").find { |entry| entry.fetch("id") == view.id }.fetch("filters")
+    assert_equal [ [ chat.id, @builder.name, chat.text, @task.id ] ],
+      export.fetch("chat").map { |entry| entry.values_at("id", "author_name", "text", "task_id") }
+    task = export.fetch("tasks").sole
+    assert_equal [ @builder.id, [ label.id ] ], task.values_at("delegate_seat_id", "label_ids")
+    assert_equal [ tag.id, tag.statement ], task.fetch("tags").sole.values_at("id", "statement")
+    refute_includes JSON.generate(export), erased.id
+    refute_includes JSON.generate(export), "Old orchard colour"
+  end
+
   test "the export carries no token, session, credential or other secret" do
     text = JSON.generate(read_export)
 

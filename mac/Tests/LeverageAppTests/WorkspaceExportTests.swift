@@ -100,6 +100,48 @@ struct WorkspaceExportTests {
         #expect(text.contains("\"work_reference\" : \"~/work/made-up\""))
     }
 
+    @Test("JSON and Markdown preserve active labels, view settings, tag evidence, delegation and retained chat")
+    func directingContent() throws {
+        var object = try #require(JSONSerialization.jsonObject(with: WorkspaceExportWriter.jsonData(Self.sample)) as? [String: Any])
+        var tasks = try #require(object["tasks"] as? [[String: Any]])
+        let id = try #require(tasks.first?["id"] as? String)
+        let stamp = "2026-10-01T13:25:42.123456Z"
+        let label = "00000000-0000-4000-8000-000000000021"
+        let agent = "00000000-0000-4000-8000-000000000022"
+        tasks[0]["delegate_seat_id"] = agent
+        tasks[0]["label_ids"] = [label]
+        tasks[0]["tags"] = [[
+            "id": "00000000-0000-4000-8000-000000000023", "task_id": id, "kind": "warning",
+            "target_task_id": NSNull(), "statement": "Check the orchard", "state": "resolved", "revision": 2,
+            "resolution_source": "holder", "resolution_evidence": ["kind": "note", "value": "Orchard checked"],
+            "resolution_event_id": NSNull(), "downgrade_reason": NSNull(), "added_by_kind": "owner",
+            "added_by_seat_id": NSNull(), "added_at": stamp,
+        ]]
+        object["tasks"] = tasks
+        object["labels"] = [["id": label, "name": "Orchard", "colour": "green"]]
+        object["views"] = [[
+            "id": UUID().uuidString, "name": "Orchard work", "position": 4, "filters": ["label_ids": [label]],
+            "layout": "list", "grouping": "label", "sorting": "spend", "default_key": NSNull(),
+        ]]
+        object["chat"] = [[
+            "id": UUID().uuidString, "author_kind": "seat", "author_seat_id": agent, "author_name": "Made-up grower",
+            "created_at": stamp, "text": "Keep this orchard message", "task_id": id,
+        ]]
+        let wire = try JSONSerialization.data(withJSONObject: object)
+        let export = try LeverageJSON.decoder().decode(WorkspaceExport.self, from: wire)
+        let json = try #require(JSONSerialization.jsonObject(with: WorkspaceExportWriter.jsonData(export)) as? [String: Any])
+        let rows = try #require(json["tasks"] as? [[String: Any]])
+        let tags = try #require(rows[0]["tags"] as? [[String: Any]])
+        #expect(tags[0]["added_at"] as? String == stamp)
+        #expect(tags[0]["target_task_id"] is NSNull)
+        #expect(rows[0]["delegate_seat_id"] as? String == agent)
+        let markdown = WorkspaceExportMarkdown.render(export)
+        for value in ["Orchard", "green", "Orchard work", "Check the orchard", "Orchard checked",
+                      "Made-up grower", "Keep this orchard message", stamp] {
+            #expect(markdown.localizedCaseInsensitiveContains(value))
+        }
+    }
+
     @Test("a second export in the same minute gets its own folder")
     func distinctFolders() throws {
         let parent = try scratch()

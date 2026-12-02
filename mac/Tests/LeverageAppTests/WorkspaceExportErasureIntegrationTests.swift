@@ -67,8 +67,8 @@ struct WorkspaceExportErasureIntegrationTests {
         let job = WorkspaceExportJob(api: owner)
         let before = try await job.run(into: directories.folder("before"))
         let taskText = [taskTitle, taskDetails, workReference, taskOpening, taskReply, ordinaryComment]
-        let retainedText = [retainedTitle, retainedDetails]
-        try checkFiles(before, include: taskText + retainedText, exclude: [])
+        let retainedText = [retainedTitle, retainedDetails, retainedChat]
+        try checkFiles(before, include: taskText + retainedText + [chatOpening], exclude: [])
         let beforeJSON = try readJSON(before)
         #expect(Set(beforeJSON.tasks.map(\.id)) == [task.contractString, retained.contractString])
         #expect(beforeJSON.deletedTasks == 0)
