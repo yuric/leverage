@@ -1098,8 +1098,17 @@ class Walk
   def take_owner_offer(index, offers)
     recoveries = offers.select { |_item, choice| %w[offer_again mark_done].include?(choice) }
     item, choice = one(recoveries.any? && chance(0.75) ? recoveries : offers)
-    name, params = owner_request(item, choice)
-    command(index, :answer_needs_you, name, @owner, params)
+    # In the original coverage walks the owner's grant settled every open
+    # access request on that task. Reproduce that owner's decision with a
+    # separate, id-bound command per request. Current walks settle one.
+    picks = [ [ item, choice ] ]
+    if @historical_rule_draws && choice == "mark_access_granted"
+      picks += offers.select { |other, action| action == choice && other[:about_id] == item[:about_id] && other[:id] != item[:id] }
+    end
+    picks.each do |picked, action|
+      name, params = owner_request(picked, action)
+      command(index, :answer_needs_you, name, @owner, params)
+    end
   end
 
   def owner_request(item, choice)
