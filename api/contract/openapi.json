@@ -22681,6 +22681,10 @@
             }
           },
           "delegate_seat_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+          "delegate_name": {
+            "type": ["string", "null"],
+            "description": "The name of the task's delegate, including a removed agent. Falls back to its ID when no name is available, and is null for Any agent."
+          },
           "tags": {
             "type": "array",
             "items": {"$ref": "#/components/schemas/TaskTag"},

@@ -72,6 +72,7 @@ module Leverage
           { id: task.id, project_id: task.project_id, title: task.title.to_s, details: task.details.to_s,
             work_reference: task.work_reference.presence, state: task.state, priority: task.priority, round: task.round,
             imaginarium_entry_id: task.imaginarium_entry_id, delegate_seat_id: task.delegate_seat_id,
+            delegate_name: names.fetch(task.delegate_seat_id, task.delegate_seat_id),
             tags: tags.export(task.id), label_ids: labels.fetch(task.id, []).map(&:id),
             created_at: Shapes.time(task.created_at), updated_at: Shapes.time(task.updated_at),
             criteria: criteria.fetch(task.id, []).map { |row| criterion(row, evidence.fetch(row.id, [])) },

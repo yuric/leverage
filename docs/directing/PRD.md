@@ -238,6 +238,9 @@ transition.
   - Deleting a task's content removes its replies, its solutions and its
     notes, and they are absent from the chat, the mention material and the
     export.
+    A retained task's exported delegate has its ID and recorded name,
+    including after the agent's removal. An unavailable name falls back
+    to the ID. Any agent has a null ID and name.
 - **Replay.** Replay rebuilds the columns the main PRD lists for this
   addition.
 

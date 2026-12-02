@@ -116,6 +116,7 @@ public struct ExportTask: Codable, Equatable, Sendable {
     public let reviews: [ExportReview]
     public let timeline: [ExportEvent]
     public let delegateSeatID: String?
+    public let delegateName: String?
     public let tags: [ExportTaskTag]?
     public let labelIDs: [String]?
 
@@ -124,7 +125,7 @@ public struct ExportTask: Codable, Equatable, Sendable {
         priority: String, round: Int, imaginariumEntryID: String?, createdAt: String, updatedAt: String,
         criteria: [ExportCriterion], actions: [ExportAction], questions: [ExportQuestion],
         comments: [ExportComment], reviews: [ExportReview], timeline: [ExportEvent],
-        delegateSeatID: String? = nil, tags: [ExportTaskTag] = [], labelIDs: [String] = []
+        delegateSeatID: String? = nil, delegateName: String? = nil, tags: [ExportTaskTag] = [], labelIDs: [String] = []
     ) {
         self.id = id
         self.projectID = projectID
@@ -144,6 +145,7 @@ public struct ExportTask: Codable, Equatable, Sendable {
         self.reviews = reviews
         self.timeline = timeline
         self.delegateSeatID = delegateSeatID
+        self.delegateName = delegateName
         self.tags = tags
         self.labelIDs = labelIDs
     }
@@ -158,7 +160,7 @@ public struct ExportTask: Codable, Equatable, Sendable {
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case criteria, actions, questions, comments, reviews, timeline, tags
-        case delegateSeatID = "delegate_seat_id", labelIDs = "label_ids"
+        case delegateSeatID = "delegate_seat_id", delegateName = "delegate_name", labelIDs = "label_ids"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -181,6 +183,7 @@ public struct ExportTask: Codable, Equatable, Sendable {
         try c.encode(reviews, forKey: .reviews)
         try c.encode(timeline, forKey: .timeline)
         try c.encode(delegateSeatID, forKey: .delegateSeatID)
+        try c.encode(delegateName ?? delegateSeatID, forKey: .delegateName)
         try c.encodeIfPresent(tags, forKey: .tags)
         try c.encodeIfPresent(labelIDs, forKey: .labelIDs)
     }

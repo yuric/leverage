@@ -2259,6 +2259,13 @@ skeleton's pull request description, as rule AR-004 asks.
       IDs from another workspace keep the same whole-reply refusal.
       A role without the right to name a seat still gets `forbidden`.
       [Claude's decisions on Q27 through Q30](https://github.com/yuric/leverage/pull/107#issuecomment-7346061351).
+    - Q31. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Each retained exported task includes its delegate's ID and name.
+      When a terminal task keeps a removed agent as its delegate, the
+      export uses that agent's recorded name. A missing name falls back
+      to the ID. Any agent has neither. Erasing content preserves the
+      delegate on the task record. FR-085 still omits erased tasks.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7346558072).
 
 ## Waiting for the owner
 

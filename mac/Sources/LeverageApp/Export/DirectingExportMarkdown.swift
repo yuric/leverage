@@ -20,7 +20,7 @@ struct DirectingExportMarkdown {
     func taskFacts(_ task: ExportTask) -> [String] {
         var facts: [String] = []
         if let agent = task.delegateSeatID {
-            facts.append("\(ExportCopy.delegate.text): \(agentNames[agent.lowercased()] ?? agent)")
+            facts.append("\(ExportCopy.delegate.text): \(task.delegateName ?? agent)")
         }
         if let ids = task.labelIDs, !ids.isEmpty {
             facts.append("\(ExportCopy.labels.text): " + ids.map { labelNames[$0.lowercased()] ?? $0 }.joined(separator: ", "))

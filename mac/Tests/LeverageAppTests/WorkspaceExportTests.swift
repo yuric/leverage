@@ -138,9 +138,11 @@ struct WorkspaceExportTests {
         #expect(tags[0]["added_at"] as? String == stamp)
         #expect(tags[0]["target_task_id"] is NSNull)
         #expect(rows[0]["delegate_seat_id"] as? String == agent)
+        #expect(rows[0]["delegate_name"] as? String == agent)
+        #expect(rows[1]["delegate_name"] is NSNull)
         let markdown = WorkspaceExportMarkdown.render(export)
         for value in ["Orchard", "green", "Orchard work", "Check the orchard", "Orchard checked",
-                      "Made-up grower", "Keep this orchard message", stamp] {
+                      "Made-up grower", "Keep this orchard message", agent, stamp] {
             #expect(markdown.localizedCaseInsensitiveContains(value))
         }
     }
