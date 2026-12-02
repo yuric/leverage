@@ -9,7 +9,6 @@ module Hosting
     MAX_REQUEST_BODY = 4 * 1024 * 1024
     MAX_STATIC_BODY = 4 * 1024 * 1024
     MAX_RESPONSE_BODY = 6 * 1024 * 1024
-    PRESIGN_SECONDS = 60
     RETRY_AFTER = "5".freeze
     # Headers that are the router's and CloudFront's, never the app's.
     PRIVATE_HEADERS = %w[cookie x-leverage-origin x-leverage-host].freeze
@@ -148,9 +147,9 @@ module Hosting
       return page(404, "Not found", "There is nothing at this address.") if parts.any? { |part| part.empty? || part.start_with?(".") }
       key = entry["target"] + parts.join("/")
       size = @deps.sites.size(key) or return page(404, "Not found", "There is nothing at this address.")
-      if size > MAX_STATIC_BODY
-        return Http::Response.new(status: 302, headers: { "location" => @deps.sites.presign(key, PRESIGN_SECONDS), "cache-control" => "no-store" }, body: "")
-      end
+      # The site unpacker copies no file over this size, so every byte of a
+      # site passes the router; no file is handed out as a bucket link.
+      return page(502, "Too large", "This file is too large to serve.") if size > MAX_STATIC_BODY
       object = @deps.sites.get(key)
       Http::Response.new(status: 200, headers: { "content-type" => object[:content_type], "cache-control" => "no-store" },
                          body: request.method == "HEAD" ? "" : object[:body])

@@ -15,14 +15,10 @@ module Hosting
       "health_check" => "health_check_failed"
     }.freeze
 
-    CONTENT_TYPES = {
-      "html" => "text/html; charset=utf-8", "htm" => "text/html; charset=utf-8", "css" => "text/css; charset=utf-8",
-      "js" => "text/javascript; charset=utf-8", "mjs" => "text/javascript; charset=utf-8",
-      "json" => "application/json", "txt" => "text/plain; charset=utf-8", "svg" => "image/svg+xml",
-      "png" => "image/png", "jpg" => "image/jpeg", "jpeg" => "image/jpeg", "gif" => "image/gif",
-      "webp" => "image/webp", "ico" => "image/x-icon", "woff" => "font/woff", "woff2" => "font/woff2",
-      "webmanifest" => "application/manifest+json", "xml" => "application/xml", "pdf" => "application/pdf"
-    }.freeze
+    # The site unpacker's timeout is 600 seconds (service.yaml); the wait
+    # is a little longer, so its own answer arrives first.
+    UNPACK_WAIT = 610
+    UNPACK_FAILURES = %w[image_invalid image_not_found].freeze
 
     def initialize(deps)
       @deps = deps
@@ -216,17 +212,22 @@ module Hosting
       @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "version" => version })
     end
 
+    # The site unpacker function copies the files and checks the site's caps
+    # (SiteUnpacker); this worker never reads a layer itself.
     def unpack_site
       return if @deploy["site_prefix"]
       prefix = "sites/#{app_id}/#{@deploy["deploy_id"]}/"
-      count = 0
-      @deps.registry.site_files(app_id, digest) do |path, bytes|
-        next if path.split("/").any? { |part| part.empty? || part.start_with?(".") }
-        @deps.sites.put(prefix + path, bytes, CONTENT_TYPES.fetch(File.extname(path).delete_prefix(".").downcase, "application/octet-stream"))
-        count += 1
+      result = @deps.functions.invoke(@config.unpack_function_name, nil,
+                                      { "app_id" => app_id, "image_digest" => digest, "prefix" => prefix }, timeout: UNPACK_WAIT)
+      raise DeployFailure, "function_failed" if result[:function_error]
+      answer = JSON.parse(result[:payload].to_s)
+      if (failure = answer["failure"])
+        code = UNPACK_FAILURES.include?(failure["code"]) ? failure["code"] : "function_failed"
+        raise DeployFailure.new(code, failure["message"].to_s)
       end
-      raise DeployFailure.new("image_invalid", "the image has no files under /site/") if count.zero?
       @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "site_prefix" => prefix })
+    rescue InvokeTimeout, JSON::ParserError
+      raise DeployFailure, "function_failed"
     end
 
     def invoke(payload)

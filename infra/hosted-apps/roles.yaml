@@ -1,8 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   Hosted apps roles (ADR 0030), deployed by an IAM administrator: the app
-  execution role, the router, hosting, deploy and push roles, and one role
-  per schedule. Resource names are fixed, so this stack goes first.
+  execution role, the router, control (leverage-hosting), jobs, deploy, site
+  unpacker and push roles, and one role per schedule. Resource names are
+  fixed, so this stack goes first.
 Parameters:
   ReceiptKeyArns:
     Type: CommaDelimitedList
@@ -103,11 +104,16 @@ Resources:
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/leverage/hosting/router:log-stream:*'
+  # The control API alone, behind a public function URL: it keeps the name
+  # leverage-hosting, which the account service checks its calls against
+  # and the push role and the receipt keys' policies trust. It holds no
+  # database secret, no Data API and no invoke on app functions: nothing
+  # the control API does needs them (gate 2).
   HostingRole:
     Type: AWS::IAM::Role
     Properties:
       RoleName: leverage-hosting
-      Description: The control API, the admin API and the scheduled jobs.
+      Description: The control API only. Records, push grants, starting deploys and teardowns, public keys.
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -117,7 +123,47 @@ Resources:
             Condition:
               StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
       Policies:
-        - PolicyName: run-the-hosting-service
+        - PolicyName: run-the-control-api
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/leverage-hosting-names'
+                  - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/leverage-hosting-names/index/*'
+                  - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/leverage-hosting-records'
+                  - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/leverage-hosting-records/index/*'
+              - Effect: Allow
+                Action: sts:AssumeRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-push'
+              - Effect: Allow
+                Action: [ecr:CreateRepository, ecr:DescribeImages]
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/apps/*'
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:leverage-hosting-deploy'
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:leverage-hosting-teardown'
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-control:log-stream:*'
+  JobsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: leverage-hosting-jobs
+      Description: The admin API and the scheduled jobs.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+      Policies:
+        - PolicyName: run-the-admin-api-and-jobs
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
@@ -139,15 +185,11 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/leverage-hosting-records/index/*'
                   - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/leverage-hosting-figures'
               - Effect: Allow
-                Action: sts:AssumeRole
-                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-push'
-              - Effect: Allow
-                Action: [ecr:CreateRepository, ecr:DescribeImages, ecr:DescribeRepositories]
+                Action: [ecr:DescribeImages, ecr:DescribeRepositories]
                 Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/apps/*'
               - Effect: Allow
                 Action: lambda:InvokeFunction
                 Resource:
-                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:leverage-hosting-deploy'
                   - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:leverage-hosting-teardown'
                   - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:app-*'
               - Effect: Allow
@@ -168,7 +210,6 @@ Resources:
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource:
-                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-control:log-stream:*'
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-admin:log-stream:*'
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-warm:log-stream:*'
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-figures:log-stream:*'
@@ -219,6 +260,11 @@ Resources:
                   - lambda:InvokeFunction
                   - lambda:TagResource
                 Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:app-*'
+              # A static site's layers are unpacked by the site unpacker, with
+              # a role of its own; this role never reads a layer (gate 8).
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:leverage-hosting-site-unpack'
               - Effect: Allow
                 Action: iam:PassRole
                 Resource: !GetAtt AppExecutionRole.Arn
@@ -229,6 +275,8 @@ Resources:
               - Effect: Allow
                 Action: [ec2:DescribeSecurityGroups, ec2:DescribeSubnets, ec2:DescribeVpcs]
                 Resource: '*'
+              # BatchGetImage and GetDownloadUrlForLayer stay for Lambda's
+              # CreateFunction and UpdateFunctionCode from the app's image.
               - Effect: Allow
                 Action:
                   - ecr:BatchGetImage
@@ -249,7 +297,7 @@ Resources:
                 Action: secretsmanager:GetSecretValue
                 Resource: !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:leverage-hosting/db-admin-??????'
               - Effect: Allow
-                Action: [s3:PutObject, s3:DeleteObject]
+                Action: s3:DeleteObject
                 Resource: !Sub 'arn:${AWS::Partition}:s3:::leverage-hosting-sites-${AWS::AccountId}/*'
               - Effect: Allow
                 Action: s3:ListBucket
@@ -275,6 +323,37 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-deploy:log-stream:*'
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-teardown:log-stream:*'
+  # The site unpacker: reads an app's image layers and writes the site's
+  # files under sites/, and can do nothing else (gate 8). It holds no
+  # database secret, no signing key and no Lambda rights.
+  SiteUnpackRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: leverage-hosting-site-unpack
+      Description: The site unpacker. Reads app image layers, writes static site files.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+      Policies:
+        - PolicyName: unpack-static-sites
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/apps/*'
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::leverage-hosting-sites-${AWS::AccountId}/sites/*'
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-site-unpack:log-stream:*'
   DeploySignsReceipts:
     Type: AWS::IAM::Policy
     Condition: HasReceiptKeys
@@ -291,7 +370,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: leverage-hosting-push
-      Description: Assumed by the hosting role for push grants; each session is narrowed to one repository.
+      Description: Assumed by the control API's role for push grants; each session is narrowed to one repository.
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -402,3 +481,5 @@ Outputs:
   HostingRoleArn: {Value: !GetAtt HostingRole.Arn}
   DeployRoleArn: {Value: !GetAtt DeployRole.Arn}
   PushRoleArn: {Value: !GetAtt PushRole.Arn}
+  JobsRoleArn: {Value: !GetAtt JobsRole.Arn}
+  SiteUnpackRoleArn: {Value: !GetAtt SiteUnpackRole.Arn}
