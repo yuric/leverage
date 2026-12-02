@@ -279,12 +279,16 @@ As GitHub showed on 2026-12-02:
     is delivered since `ses:SendRawEmail` was granted on 2026-12-02;
     before that SES refused every message. The owner's account is an
     admin. Billing is off.
-  - `v0.1.0-beta.1` failed its CAIO rehearsal (no hosted sign-in) and is
-    withdrawn; it was never public. `v0.1.0-beta.2` (`10080a93`) is
-    notarized and registered as a candidate, and its rehearsal stopped
-    because CAIO no longer accepts the release Mac's SSH key. The
-    `leverage-production` Sparkle key now exists on the release Mac. No
-    Mac download is public.
+  - `v0.1.0-beta.3` (`ba239252`, build `2d72875a`) is the approved Mac
+    download since 2026-12-02. It passed the CAIO rehearsal to hosted
+    sign-in, and CAIO verified that both `/download/mac` hosts and the
+    GitHub asset serve its SHA-256 `4a6108ac…`. `v0.1.0-beta.1` and
+    `v0.1.0-beta.2` were withdrawn before promotion; neither was public.
+    The rehearsal had rejected every quarantined first launch, which runs
+    from an App Translocation copy, until
+    [#139](https://github.com/yuric/leverage/pull/139); a candidate runs
+    the rehearsal tools of its own commit, so beta-2 could not pass. The
+    `leverage-production` Sparkle key exists on the release Mac.
 
 ### Gates before the first Hosted apps deploy
 
@@ -2294,7 +2298,7 @@ run is also listed here until the owner has read it.
 | [ADR 0027](adr/0027-owner-initiated-mac-updates.md) | Read the implementation of the owner-selected Mac update strategy, including release signing and source ordering. |
 | Hosted apps (milestone 9) | Everything of Hosted apps that waits for the owner is in the one list, [Hosted apps: what waits for the owner](#hosted-apps-what-waits-for-the-owner), below this table. |
 | [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision; question 30 was answered on 2026-12-02. Stripe test-mode acceptance passed on 2026-12-02. |
-| Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Restore the release Mac's key in CAIO's `~/.ssh/authorized_keys`, then `scripts/deploy_mac_beta.py` resumes `v0.1.0-beta.2` at its rehearsal (someone may need to click Open on CAIO). Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). Name the operator, give a monitored private support address and approve the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) pages. |
+| Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). Name the operator, give a monitored private support address and approve the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) pages. |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
