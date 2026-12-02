@@ -57,6 +57,25 @@ struct MentionClientTests {
         for field in ["task_id", "review_id", "job_id"] { #expect(body[field] == nil) }
     }
 
+    @Test("An agent reply decodes a disabled target alongside an admitted mention")
+    func partialMentionOutcome() async throws {
+        let host = "mention-partial.test"
+        let url = try #require(URL(string: "http://\(host):3000"))
+        let session = StubURLProtocol.session(host: host, answer: .init(status: 200, json: """
+            {"key":"\(key.value)","command":"reply_to_mention","outcome":"completed","refusal":null,
+             "result":{"reply_id":"\(id.contractString)","outcomes":[
+              {"target":{"seat_id":"\(id.contractString)"},"outcome":"invalid_state","mention_id":null},
+              {"target":{"alias":"owner"},"outcome":"admitted","mention_id":"\(id.contractString)"}
+             ]}}
+            """))
+        let client = AgentClient(baseURL: url, seatToken: "made-up-seat", session: session)
+        let reply = try await client.replyToMention(
+            mentionID: id, MentionReplyRequest(attemptID: id, text: "Example", mentions: [.seat(id), .alias(.owner)]), key: key)
+        let result = try #require(reply.completedResult())
+        #expect(result.outcomes.map(\.outcome.rawValue) == ["invalid_state", "admitted"])
+        #expect(result.outcomes.map(\.mentionID) == [nil, id])
+    }
+
     @Test("Agent reply, cost and task creation have attempt or mention identifiers in their own requests")
     func agentBodies() throws {
         let encoder = LeverageJSON.encoder()
