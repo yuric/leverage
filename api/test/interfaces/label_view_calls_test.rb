@@ -143,8 +143,9 @@ class LabelViewCallsTest < CommittingTestCase
     no_label = scenario.task(state: "ready", project: project)
     wrong_project = scenario.task(state: "ready", project: elsewhere)
     wrong_state = scenario.task(state: "ideas", project: project)
-    [[green_only, [green]], [blue_only, [blue]], [both, [green, blue]],
-      [wrong_project, [blue]], [wrong_state, [green]]].each do |task, labels|
+    labels_by_task = { green_only => [ green ], blue_only => [ blue ], both => [ green, blue ],
+      wrong_project => [ blue ], wrong_state => [ green ] }
+    labels_by_task.each do |task, labels|
       owner("set_task_labels", id: task.id, body: { "label_ids" => labels })
     end
     view = save_view("Ready by colour", { "label_ids" => [ green, blue ], "project_ids" => [ project.id ], "states" => [ "ready" ] })
@@ -162,7 +163,7 @@ class LabelViewCallsTest < CommittingTestCase
       "layout" => "list", "grouping" => "none", "sorting" => "priority" }
     owner("save_view", body: body)
 
-    assert_no_difference ["SavedView.count", "Event.count", "Command.count"] do
+    assert_no_difference [ "SavedView.count", "Event.count", "Command.count" ] do
       owner("save_view", body: body.merge("name" => "é" * 201), status: :unprocessable_entity, check_request: false)
       %w[project_ids agent_ids delegate_seat_ids label_ids].each do |key|
         owner("save_view", body: body.merge("filters" => { key => ids }), status: :unprocessable_entity, check_request: false)

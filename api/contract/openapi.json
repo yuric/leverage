@@ -12614,7 +12614,25 @@
             "description": "Names for seats referenced by the agent or delegate filters, including silent or removed seats."
           }
         },
-        "required": ["id", "name", "position", "filters", "layout", "grouping", "sorting", "default_key", "missing_label_ids", "filter_agents"]
+        "required": ["id", "name", "position", "filters", "layout", "grouping", "sorting", "default_key", "missing_label_ids", "filter_agents"],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-000000000706",
+            "name": "Made-up agent’s work",
+            "position": 3,
+            "filters": {
+              "agent_ids": ["00000000-0000-4000-8000-000000000707"],
+              "delegate_seat_ids": [null],
+              "label_ids": ["00000000-0000-4000-8000-000000000708"]
+            },
+            "layout": "list",
+            "grouping": "agent",
+            "sorting": "priority",
+            "default_key": null,
+            "missing_label_ids": ["00000000-0000-4000-8000-000000000708"],
+            "filter_agents": [{"id": "00000000-0000-4000-8000-000000000707", "name": "Made-up agent"}]
+          }
+        ]
       },
       "ExportChatMessage": {
         "type": "object",
