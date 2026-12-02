@@ -729,6 +729,7 @@ module ExpectedSchema
     "mention_attempts" => {
       columns: OWNED.merge(
         "mention_id" => uuid,
+        "credential_id" => uuid(null: true),
         "opened_at" => time(null: false),
         "ends_at" => time(null: false),
         "ended_at" => time,

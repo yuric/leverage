@@ -195,7 +195,8 @@ module Leverage
         end
         mention[:state] = "started"
         mention[:attempt] = id
-        @attempts[id] = { mention: event.subject_id, due_at: event.at + ATTEMPT_LENGTH, ending: nil, reported: false }
+        @attempts[id] = { mention: event.subject_id, credential_id: event.payload["credential_id"],
+          due_at: event.at + ATTEMPT_LENGTH, ending: nil, reported: false }
         problems
       end
 
@@ -321,6 +322,9 @@ module Leverage
           problems << "mention interruption was not from a helper"
         end
         problems << "mention interruption did not name the mentioned seat" unless event.payload["seat_id"] == mention[:seat]
+        unless attempt[:credential_id] && event.subject_id == attempt[:credential_id]
+          problems << "mention interruption did not use the captured credential"
+        end
         problems << "mention interruption did not use the captured project" unless event.project_id == mention[:project]
         unless attempt_only?(event) && siblings.none? { |other| lease_change?(other) || other.task_id }
           problems << "mention interruption must not name a task, review, job or lease"

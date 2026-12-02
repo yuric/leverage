@@ -15,7 +15,11 @@ separate attempt under the workspace lock. The material read and reply
 both name that attempt. A partial unique index permits one open attempt
 per mention. Reply and usage use independent idempotency keys. Spending
 is recorded once per attempt against the billing project captured on the
-mention. A terminal attempt keeps its identity.
+mention. Start captures the run's credential id on the attempt and in
+`mention.started`, with null for a seat that connects on its own. The
+helper reports only for the attempt's recorded seat and credential,
+including after a rearm or a change of accounts. A terminal attempt keeps
+its identity and recorded credential after the credential is removed.
 
 Ask again re-arms the same mention. Its root, billing project and entry
 in the mention limit stay fixed. Each start gives the seat a new attempt

@@ -193,7 +193,8 @@ class BackupRestoreTest < CommittingTestCase
   end
 
   # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
-  NEWEST_MIGRATION = "20261202013647".freeze
+  NEWEST_MIGRATION = "20261202013700".freeze
+  ANALYTICS_INDEX_MIGRATION = "20261202013647".freeze
   HOSTED_APPS_MIGRATION = "20261202010000".freeze
   FLOOR_INDEX_MIGRATION = "20261201030400".freeze # IndexAgentFloorReads
   DIRECTING_VIEWS_MIGRATION = "20261201030300".freeze
@@ -253,7 +254,7 @@ class BackupRestoreTest < CommittingTestCase
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
     DELETE FROM schema_migrations WHERE version IN
-      ('#{NEWEST_MIGRATION}', '#{HOSTED_APPS_MIGRATION}', '#{FLOOR_INDEX_MIGRATION}', '#{DIRECTING_VIEWS_MIGRATION}', '#{DIRECTING_CHAT_MIGRATION}', '#{DIRECTING_SOLUTIONS_MIGRATION}', '#{DIRECTING_TASK_MIGRATION}',
+      ('#{NEWEST_MIGRATION}', '#{ANALYTICS_INDEX_MIGRATION}', '#{HOSTED_APPS_MIGRATION}', '#{FLOOR_INDEX_MIGRATION}', '#{DIRECTING_VIEWS_MIGRATION}', '#{DIRECTING_CHAT_MIGRATION}', '#{DIRECTING_SOLUTIONS_MIGRATION}', '#{DIRECTING_TASK_MIGRATION}',
        '#{RUN_SPEND_CEILING_MIGRATION}', '#{SINGLE_LOGIN_MIGRATION}', '#{IMAGINARIUM_CATALOG_MIGRATION}', '#{ADOPTION_LIMIT_MIGRATION}',
        '#{LEASE_BUDGET_MIGRATION}', '#{ADOPTION_ATTEMPTS_MIGRATION}', '#{HOSTED_LEASE_MIGRATION}',
        '#{HOSTED_BINDING_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}',
@@ -310,7 +311,8 @@ class BackupRestoreTest < CommittingTestCase
                 chat_messages mentions mention_attempts seat_capabilities labels task_labels views]
     tables.each { |table| assert db.table_exists?(table), "#{table} is missing from the restore" }
     { tasks: %w[delegate_seat_id state_changed_at], questions: %w[solutions],
-      comments: %w[content_deleted_at], jobs: %w[item_revision], mentions: %w[rearm_required], task_tags: %w[content_deleted_at],
+      comments: %w[content_deleted_at], jobs: %w[item_revision], mentions: %w[rearm_required],
+      mention_attempts: %w[credential_id], task_tags: %w[content_deleted_at],
       inbox_items: %w[revision recommended_choice recommendation_reason suggested_value content_deleted_at],
       workspaces: %w[default_views_seeded_at] }.each do |table, columns|
       columns.each { |column| assert db.column_exists?(table, column), "#{table}.#{column} is missing from the restore" }

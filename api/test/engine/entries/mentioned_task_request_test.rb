@@ -105,7 +105,7 @@ class MentionedTaskRequestTest < ActiveSupport::TestCase
         owner_chat_message_id: message.id, owner_comment_id: nil, billing_project_id: nil, routed_as_orchestrator: false })
     if state == "started"
       attempt = MentionAttempt.create!(workspace_id: scenario.workspace_id, mention_id: mention.id, opened_at: at, ends_at: at + 600)
-      scenario.append("mention.started", subject: mention, actor_kind: "seat", actor_id: seat.id, payload: { attempt_id: attempt.id })
+      scenario.append("mention.started", subject: mention, actor_kind: "seat", actor_id: seat.id, payload: { attempt_id: attempt.id, credential_id: nil })
     else
       scenario.append("mention.withdrawn", subject: mention, actor_kind: "owner", actor_id: scenario.owner.id)
     end

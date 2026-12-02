@@ -134,7 +134,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:4", "type": "mention.started", "schema_version": 1, "at": "@t:20", "effective_at": "@t:20", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": null, "command_id": "$key:start_mention_20", "payload": {"attempt_id": "$mention_attempt:first"}}
+          {"ref": "@event:4", "type": "mention.started", "schema_version": 1, "at": "@t:20", "effective_at": "@t:20", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": null, "command_id": "$key:start_mention_20", "payload": {"attempt_id": "$mention_attempt:first", "credential_id": null}}
         ],
         "steps_opened": [],
         "steps_closed": [],

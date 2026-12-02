@@ -124,7 +124,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:4", "type": "mention.started", "schema_version": 1, "at": "@t:10", "effective_at": "@t:10", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": null, "command_id": "$key:start_mention_10", "payload": {"attempt_id": "$mention_attempt:first"}}
+          {"ref": "@event:4", "type": "mention.started", "schema_version": 1, "at": "@t:10", "effective_at": "@t:10", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": null, "command_id": "$key:start_mention_10", "payload": {"attempt_id": "$mention_attempt:first", "credential_id": null}}
         ],
         "steps_opened": [],
         "steps_closed": [],
@@ -207,7 +207,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:7", "type": "mention.started", "schema_version": 1, "at": "@t:640", "effective_at": "@t:640", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": null, "command_id": "$key:start_mention_640", "payload": {"attempt_id": "$mention_attempt:second"}}
+          {"ref": "@event:7", "type": "mention.started", "schema_version": 1, "at": "@t:640", "effective_at": "@t:640", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": null, "command_id": "$key:start_mention_640", "payload": {"attempt_id": "$mention_attempt:second", "credential_id": null}}
         ],
         "steps_opened": [],
         "steps_closed": [],
@@ -313,7 +313,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:12", "type": "mention.started", "schema_version": 1, "at": "@t:680", "effective_at": "@t:680", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:deleted", "cause_id": null, "command_id": "$key:start_mention_680", "payload": {"attempt_id": "$mention_attempt:deleted"}}
+          {"ref": "@event:12", "type": "mention.started", "schema_version": 1, "at": "@t:680", "effective_at": "@t:680", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:deleted", "cause_id": null, "command_id": "$key:start_mention_680", "payload": {"attempt_id": "$mention_attempt:deleted", "credential_id": null}}
         ],
         "steps_opened": [],
         "steps_closed": [],
