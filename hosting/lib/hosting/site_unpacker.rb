@@ -7,10 +7,11 @@ module Hosting
   #
   # A site has caps, checked before any file is written, so a refused site
   # leaves nothing behind: at most MAX_FILES files and MAX_SITE_BYTES in all,
-  # each file at most MAX_FILE_BYTES, which the router serves itself in one
-  # answer. No file is ever handed out as a link to the bucket, so every
-  # byte a site sends passes the router, its concurrency and its lines
-  # (gate 1).
+  # each file at most MAX_FILE_BYTES, which the router can serve in one
+  # answer. A shared static site of an active account is served by
+  # CloudFront from the bucket through its cache (EdgeSites); every other
+  # request for a site passes the router, its concurrency and its lines
+  # (gate 1). No file is ever handed out as a link to the bucket.
   class SiteUnpacker
     MAX_FILES = 2_000
     MAX_SITE_BYTES = 100 * 1024 * 1024

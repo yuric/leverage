@@ -138,8 +138,10 @@ module Hosting
       @deps.log.call({ "event" => "edge_reconcile_failed", "error" => e.class.name })
     end
 
-    # Over 1 GB a login may not connect, its sessions end and its database
-    # is read-only; under it again, it may (HA-12).
+    # Over 1 GB a login may not connect and its sessions end; making the
+    # database read-only and revoking its writes are best effort, since the
+    # login owns it and can undo both. Under it again, it may connect
+    # (HA-12).
     def database_limit(app, bytes)
       full = bytes > AppDatabase::SIZE_LIMIT
       return {} if full == (app["database_full"] == true)

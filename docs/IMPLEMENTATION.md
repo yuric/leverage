@@ -315,7 +315,7 @@ are those of that pull request.
    (`hosting/lib/hosting/edge_sites.rb`, `router.rb`,
    `infra/hosted-apps/service.yaml`, tested in `edge_sites_test.rb`,
    `router_test.rb` and `infra/hosted-apps/test_viewer_function.mjs`,
-   which CI does not run yet). A WAFv2 web ACL rate-limits each address
+   which CI runs in the accounts job). A WAFv2 web ACL rate-limits each address
    (`WafRateLimit`, 1,000 requests in 5 minutes). `RouterConcurrency` (50)
    stays, and caps all apps' visits together. The cluster's `MaxCapacity`
    defaults to 2, allowed 1 to 2, which `check-guardrails.sh` checks; the

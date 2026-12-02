@@ -171,8 +171,10 @@ module Hosting
       return page(404, "Not found", "There is nothing at this address.") if parts.any? { |part| part.empty? || part.start_with?(".") }
       key = entry["target"] + parts.join("/")
       size = @deps.sites.size(key) or return page(404, "Not found", "There is nothing at this address.")
-      # The site unpacker copies no file over this size, so every byte of a
-      # site passes the router; no file is handed out as a bucket link.
+      # The site unpacker copies no file over this size, so the router can
+      # serve any file in one answer. A shared static site is served by
+      # CloudFront from the sites bucket instead (EdgeSites); the rest
+      # comes here. No file is handed out as a link to the bucket.
       return page(502, "Too large", "This file is too large to serve.") if size > MAX_STATIC_BODY
       object = @deps.sites.get(key)
       Http::Response.new(status: 200, headers: { "content-type" => object[:content_type], "cache-control" => "no-store" },

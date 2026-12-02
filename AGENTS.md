@@ -411,6 +411,7 @@ bash scripts/test_real_mcp_run.sh                    # the MCP check against sta
 bash scripts/test_real_approval_check.sh             # the approval check against stand-ins
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
+node --test infra/hosted-apps/test_viewer_function.mjs  # the CloudFront viewer function, from service.yaml
 bash scripts/test_deploy_marketing_page.sh           # the marketing deployment script, against stand-ins
 bash scripts/test_check_release_bundle_access.sh    # public bundle access settings, against stand-in bundles
 python3 -I scripts/test_mac_release_channel.py       # the release channel and the withdrawal drill's catalogs

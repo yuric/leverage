@@ -216,7 +216,7 @@ an empty answer. The firewall fails closed.
   entry updates the store (the control, jobs, deploy and budget stop roles
   hold `leverage-hosting-edge-writes`), and the hourly figures reconcile
   it. `infra/hosted-apps/test_viewer_function.mjs` runs the viewer
-  function's code with Node; CI does not run it yet.
+  function's code with Node; CI runs it in the accounts job.
 - The router's reserved concurrency (`RouterConcurrency`, 50) caps every
   app's visits together, not each app's: one busy app slows the others.
 - A WAFv2 web ACL, `leverage-hosting-apps`, is on the distribution, with a
@@ -230,7 +230,10 @@ an empty answer. The firewall fails closed.
   service's public keys (`HostingTokenKeys`, one, or two while the key is
   rotated) before it calls the account service, so a forged or random
   bearer costs no call, and it remembers for a minute a signed token the
-  account service called invalid.
+  account service called invalid. Without any key (`HOSTING_TOKEN_KEYS`
+  missing or empty) it answers every call that needs a token `503
+  unavailable`, not `401 session_invalid`, so a missing setting never
+  signs a Mac out.
 - The database guard runs each minute, the schedule's finest rate, and
   returns at once while the cluster is asleep. Awake, it makes four passes
   14 seconds apart in one invocation, ending statements past 30 seconds
