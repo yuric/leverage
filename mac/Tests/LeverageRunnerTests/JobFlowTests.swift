@@ -28,7 +28,7 @@ struct JobFlowTests {
         harness.next([NextItem(kind: .job)], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations == [.getNext, .claimNextJob, .submitJobResult, .getNext])
+        #expect(harness.operations == [.declareCapabilities, .getNext, .claimNextJob, .submitJobResult, .getNext])
         let submit = try #require(harness.calls(.submitJobResult).first)
         #expect(submit.id == jobID.contractString)
         #expect(submit.body?["result"]?["result"]?.stringValue == "passed")
@@ -85,7 +85,7 @@ struct JobFlowTests {
         harness.next([NextItem(kind: .job)], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations == [.getNext, .claimNextJob, .submitJobResult, .getNext])
+        #expect(harness.operations == [.declareCapabilities, .getNext, .claimNextJob, .submitJobResult, .getNext])
     }
 
     @Test("no verdict: nothing is submitted, and the job runs into its timeout")
@@ -98,7 +98,7 @@ struct JobFlowTests {
         harness.next([NextItem(kind: .job)], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations == [.getNext, .claimNextJob, .getNext])
+        #expect(harness.operations == [.declareCapabilities, .getNext, .claimNextJob, .getNext])
         #expect(driver.runs.count == 2)
     }
 
@@ -225,7 +225,7 @@ struct JobFlowTests {
         let report = try #require(loop.endReport)
         #expect(report.jobID == jobID && report.taskID == nil && report.reviewID == nil)
         #expect(harness.calls(.submitJobResult).isEmpty)
-        #expect(harness.operations == [.getNext, .claimNextJob])
+        #expect(harness.operations == [.declareCapabilities, .getNext, .claimNextJob])
     }
 
     @Test("a refused claim, or one with nothing to claim, goes back to asking what is next")
@@ -243,7 +243,7 @@ struct JobFlowTests {
         harness.next([NextItem(kind: .job), NextItem(kind: .job)], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations == [.getNext, .claimNextJob, .getNext, .claimNextJob, .getNext])
+        #expect(harness.operations == [.declareCapabilities, .getNext, .claimNextJob, .getNext, .claimNextJob, .getNext])
     }
 
     @Test("the job roles claim jobs only; a builder and a reviewer never claim one")
@@ -253,14 +253,14 @@ struct JobFlowTests {
             let loop = harness.loop(role, driver: ScriptedDriver.agreeable())
             harness.next([NextItem(kind: .task), NextItem(kind: .review)], then: loop)
             #expect(await runToEnd(loop) == 0)
-            #expect(harness.operations == [.getNext, .getNext, .getNext])
+            #expect(harness.operations == [.declareCapabilities, .getNext, .getNext, .getNext])
         }
         for role in [SeatRole.builder, .reviewer] {
             let harness = try Harness()
             let loop = harness.loop(role, driver: ScriptedDriver.agreeable())
             harness.next([NextItem(kind: .job)], then: loop)
             #expect(await runToEnd(loop) == 0)
-            #expect(harness.operations == [.getNext, .getNext])
+            #expect(harness.operations == [.declareCapabilities, .getNext, .getNext])
         }
     }
 

@@ -265,7 +265,7 @@ struct BuilderFlowTests {
         #expect(code == 0)
         let copy = copyID.contractString, layout = layoutID.contractString
         let expected: [(ContractOperation, String?)] = [
-            (.getNext, nil), (.claimNextTask, nil), (.acknowledgeTaskBriefing, nil),
+            (.declareCapabilities, nil), (.getNext, nil), (.claimNextTask, nil), (.acknowledgeTaskBriefing, nil),
             (.startCriterion, copy), (.reportCost, nil), (.passCriterion, copy),
             (.startCriterion, layout), (.reportCost, nil), (.passCriterion, layout),
             (.submitTask, nil),
@@ -278,7 +278,7 @@ struct BuilderFlowTests {
         #expect(calls.map(\.cid) == expected.map(\.1))
         // Every command has a key of its own.
         let keys = calls.compactMap(\.key)
-        #expect(keys.count == 14)
+        #expect(keys.count == 15)
         #expect(Set(keys).count == keys.count)
         let costs = harness.calls(.reportCost)
         #expect(costs.count == 3)
@@ -379,7 +379,7 @@ struct BuilderFlowTests {
 
         #expect(await runToEnd(loop) == 0)
         #expect(driver.runs.isEmpty)
-        #expect(harness.operations == [.getNext, .claimNextTask, .releaseTask, .getNext])
+        #expect(harness.operations == [.declareCapabilities, .getNext, .claimNextTask, .releaseTask, .getNext])
         #expect(harness.calls(.releaseTask).first?.body?["reason"]?.stringValue == "unable_to_continue")
     }
 
@@ -413,7 +413,7 @@ struct BuilderFlowTests {
             asked = false
         }
         let preparation: [ContractOperation] = [
-            .getNext, .claimNextTask, .acknowledgeTaskBriefing, .startCriterion, .reportCost,
+            .declareCapabilities, .getNext, .claimNextTask, .acknowledgeTaskBriefing, .startCriterion, .reportCost,
         ]
         #expect(harness.operations == preparation + (asked ? [.askQuestion] : []) + [.releaseTask, .getNext])
         #expect(harness.calls(.releaseTask).first?.body?["reason"]?.stringValue == "unable_to_continue")
@@ -432,7 +432,7 @@ struct BuilderFlowTests {
         harness.next([NextItem(kind: .task), NextItem(kind: .none)], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations == [.getNext, .claimNextTask, .getNext, .getNext])
+        #expect(harness.operations == [.declareCapabilities, .getNext, .claimNextTask, .getNext, .getNext])
     }
 
     @Test("a task claimed after a failed review is built with that review's notes (PRD L127, L493)")
@@ -763,7 +763,7 @@ extension BuilderFlowTests {
         harness.next([NextItem(kind: .task)], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations.prefix(4) == [.getNext, .claimNextTask, .getCommand, .claimNextTask])
+        #expect(harness.operations.prefix(5) == [.declareCapabilities, .getNext, .claimNextTask, .getCommand, .claimNextTask])
         #expect(harness.calls(.submitTask).count == 1)
         #expect(driver.runs.count == 2)
     }
@@ -785,7 +785,7 @@ extension BuilderFlowTests {
         harness.next([NextItem(kind: .task)], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations == [.getNext, .claimNextTask, .getCommand, .claimNextTask, .getNext])
+        #expect(harness.operations == [.declareCapabilities, .getNext, .claimNextTask, .getCommand, .claimNextTask, .getNext])
         #expect(driver.runs.isEmpty)
     }
 }

@@ -52,8 +52,8 @@ struct ContinuationTests {
         harness.next([], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(Array(harness.operations.filter { $0 != .heartbeatTask }.prefix(6)) == [
-            .getTaskBriefing, .startCriterion, .reportCost, .passCriterion, .submitTask, .getNext,
+        #expect(Array(harness.operations.filter { $0 != .heartbeatTask }.prefix(7)) == [
+            .declareCapabilities, .getTaskBriefing, .startCriterion, .reportCost, .passCriterion, .submitTask, .getNext,
         ])
         #expect(harness.calls(.getTaskBriefing).first?.id == taskID.contractString)
         #expect(harness.calls(.startCriterion).map(\.cid) == [secondID.contractString])
@@ -72,8 +72,8 @@ struct ContinuationTests {
         harness.next([], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(Array(harness.operations.filter { $0 != .heartbeatTask }.prefix(7)) == [
-            .getTaskBriefing, .startCriterion, .getTaskBriefing, .acknowledgeTaskBriefing, .startCriterion,
+        #expect(Array(harness.operations.filter { $0 != .heartbeatTask }.prefix(8)) == [
+            .declareCapabilities, .getTaskBriefing, .startCriterion, .getTaskBriefing, .acknowledgeTaskBriefing, .startCriterion,
             .reportCost, .passCriterion,
         ])
         #expect(harness.calls(.acknowledgeTaskBriefing).map { $0.body?["briefing_hash"]?.stringValue } == ["hash-held"])
@@ -88,7 +88,7 @@ struct ContinuationTests {
         harness.next([], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations.filter { $0 != .heartbeatTask } == [.getTaskBriefing, .startCriterion, .getNext])
+        #expect(harness.operations.filter { $0 != .heartbeatTask } == [.declareCapabilities, .getTaskBriefing, .startCriterion, .getNext])
         #expect(harness.calls(.releaseTask).isEmpty)
     }
 
@@ -104,7 +104,7 @@ struct ContinuationTests {
             harness.next([], then: loop)
 
             #expect(await runToEnd(loop) == 0)
-            #expect(harness.operations.filter { $0 != .heartbeatTask } == [.getTaskBriefing, .getNext])
+            #expect(harness.operations.filter { $0 != .heartbeatTask } == [.declareCapabilities, .getTaskBriefing, .getNext])
             #expect(harness.calls(.releaseTask).isEmpty)
         }
     }
@@ -166,7 +166,7 @@ struct ContinuationTests {
         harness.next([], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations.filter { $0 != .heartbeatReview } == [.getReviewBriefing, .giveVerdict, .getNext])
+        #expect(harness.operations.filter { $0 != .heartbeatReview } == [.declareCapabilities, .getReviewBriefing, .giveVerdict, .getNext])
         #expect(harness.calls(.getReviewBriefing).first?.id == reviewID.contractString)
         #expect(harness.calls(.claimNextReview).isEmpty)
     }
@@ -183,7 +183,7 @@ struct ContinuationTests {
 
         #expect(await runToEnd(loop) == 0)
         #expect(harness.operations.filter { $0 != .heartbeatReview } == [
-            .getReviewBriefing, .giveVerdict, .getReviewBriefing, .acknowledgeReviewBriefing, .giveVerdict, .getNext,
+            .declareCapabilities, .getReviewBriefing, .giveVerdict, .getReviewBriefing, .acknowledgeReviewBriefing, .giveVerdict, .getNext,
         ])
     }
 
@@ -194,7 +194,7 @@ struct ContinuationTests {
         harness.next([], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations.filter { $0 != .heartbeatReview } == [.getReviewBriefing, .giveVerdict, .getNext])
+        #expect(harness.operations.filter { $0 != .heartbeatReview } == [.declareCapabilities, .getReviewBriefing, .giveVerdict, .getNext])
         #expect(harness.calls(.releaseReview).isEmpty)
     }
 

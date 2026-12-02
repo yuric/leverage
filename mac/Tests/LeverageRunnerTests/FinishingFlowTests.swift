@@ -122,7 +122,7 @@ struct FinishingFlowTests {
 
         #expect(await runToEnd(loop) == 0)
         #expect(setup.operations == [
-            .getNext, .getTaskBriefing, .acknowledgeTaskBriefing,
+            .declareCapabilities, .getNext, .getTaskBriefing, .acknowledgeTaskBriefing,
             .startAction, .reportCost, .reportActionDone, .startAction, .reportCost, .reportActionDone, .getNext,
         ])
         #expect(setup.harness.calls(.getTaskBriefing).map(\.id) == [setup.taskID.contractString])
@@ -160,7 +160,7 @@ struct FinishingFlowTests {
 
         #expect(await runToEnd(loop) == 0)
         let afterStart: [ContractOperation] = refusal == .taskCancelled ? [.getNext] : [.releaseTask, .getNext]
-        #expect(setup.operations == [.getNext, .getTaskBriefing, .acknowledgeTaskBriefing, .startAction] + afterStart)
+        #expect(setup.operations == [.declareCapabilities, .getNext, .getTaskBriefing, .acknowledgeTaskBriefing, .startAction] + afterStart)
         setup.expectActions(.startAction, [first])
         let count = try setup.runCount
         #expect(count == 0)
@@ -177,7 +177,7 @@ struct FinishingFlowTests {
         setup.harness.next([setup.next(.action)], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(setup.operations == [.getNext, .getTaskBriefing, .acknowledgeTaskBriefing, .releaseTask, .getNext])
+        #expect(setup.operations == [.declareCapabilities, .getNext, .getTaskBriefing, .acknowledgeTaskBriefing, .releaseTask, .getNext])
         setup.expectRelease()
         let count = try setup.runCount
         #expect(count == 0)
@@ -196,7 +196,7 @@ struct FinishingFlowTests {
 
         #expect(await runToEnd(loop) == 0)
         #expect(setup.operations == [
-            .getNext, .getTaskBriefing, .acknowledgeTaskBriefing, .startAction, .reportCost, .releaseTask, .getNext,
+            .declareCapabilities, .getNext, .getTaskBriefing, .acknowledgeTaskBriefing, .startAction, .reportCost, .releaseTask, .getNext,
         ])
         setup.expectActions(.startAction, [first])
         setup.expectCosts(1)
@@ -221,7 +221,7 @@ struct FinishingFlowTests {
 
         #expect(await runToEnd(loop) == 0)
         #expect(setup.operations == [
-            .getNext, .getTaskBriefing, .acknowledgeTaskBriefing, .startAction, .reportCost, .releaseTask, .getNext,
+            .declareCapabilities, .getNext, .getTaskBriefing, .acknowledgeTaskBriefing, .startAction, .reportCost, .releaseTask, .getNext,
         ])
         setup.expectActions(.startAction, [action])
         let count = try setup.runCount
@@ -271,7 +271,7 @@ struct FinishingFlowTests {
 
         #expect(await runToEnd(loop) == 0)
         #expect(setup.operations == [
-            .getNext, .getTaskBriefing, .acknowledgeTaskBriefing, .startAction, .reportCost, .reportActionDone,
+            .declareCapabilities, .getNext, .getTaskBriefing, .acknowledgeTaskBriefing, .startAction, .reportCost, .reportActionDone,
             .startAction, .getNext, .getNext, .getTaskBriefing, .acknowledgeTaskBriefing,
             .startAction, .reportCost, .reportActionDone, .getNext,
         ])
@@ -298,7 +298,7 @@ struct FinishingFlowTests {
 
         #expect(await runToEnd(loop) == 0)
         #expect(setup.operations == [
-            .getNext, .getTaskBriefing, .acknowledgeTaskBriefing, .startCriterion,
+            .declareCapabilities, .getNext, .getTaskBriefing, .acknowledgeTaskBriefing, .startCriterion,
             .reportCost, .passCriterion, .submitTask, .getNext,
         ])
         #expect(try setup.touches().isEmpty)
@@ -314,7 +314,7 @@ struct FinishingFlowTests {
         setup.harness.next([], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(setup.operations == [.getTaskBriefing, .startAction, .reportCost, .reportActionDone, .getNext])
+        #expect(setup.operations == [.declareCapabilities, .getTaskBriefing, .startAction, .reportCost, .reportActionDone, .getNext])
         setup.expectActions(.startAction, [approved])
         setup.expectActions(.reportActionDone, [approved])
         setup.expectCosts(1)
