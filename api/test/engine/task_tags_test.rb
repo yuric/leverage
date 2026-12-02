@@ -76,10 +76,12 @@ class TaskTagsTest < ActiveSupport::TestCase
   test "a builder resolves its own open Blocked tag with evidence or downgrades it with a nonempty reason" do
     builder = own_seat
     task = scenario.task(state: "working", builder: builder)
+    other = own_seat
+    before = scenario.workspace.reload.last_seq
     blocked = tag(add(task, statement: "An account is needed"))
     evidence = { "kind" => "note", "value" => "The test report in the work folder." }
     body = { "id" => task.id, "tid" => blocked.id, "revision" => 1, "evidence" => evidence }
-    assert_refused("not_holder", seat_command(own_seat, "resolve_tag", body))
+    assert_refused("not_holder", seat_command(other, "resolve_tag", body))
     key = new_key
     assert_completed(seat_command(builder, "resolve_tag", body, key: key))
     assert_completed(seat_command(builder, "resolve_tag", body, key: key))
@@ -90,6 +92,6 @@ class TaskTagsTest < ActiveSupport::TestCase
     assert_completed(seat_command(builder, "downgrade_tag", change))
     assert_equal [ "warning", 2, change["reason"] ], second.reload.values_at(:kind, :revision, :downgrade_reason)
     assert_refused("invalid_state", seat_command(builder, "downgrade_tag", change))
-    assert_empty Leverage::LogAudit.call(scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: before)
   end
 end
