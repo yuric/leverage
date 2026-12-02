@@ -137,6 +137,17 @@ A Board | List control sits in the toolbar. The list has grouped rows and a
 column header. Views sit in the left pane above Projects, each with its count.
 Labels are small pills with a coloured dot.
 
+The three views given to each workspace open in List with no grouping.
+Waiting on you includes tasks with an open task-scoped Needs you item.
+Blocked includes tasks with an open Blocked tag. Both sort by priority.
+No change for a day shows tasks in the same state for at least 24 hours,
+leaves out Done and Cancelled, and puts the longest time in state first.
+
+Last change sorts by the recording time of the most recent event about a
+task, including comments and label changes. A task with no event uses its
+creation time. Time in state uses the database time of its last state
+transition.
+
 ## Out of scope
 
 - A sub-task screen or a plan graph. Blocked and Warning tags only.

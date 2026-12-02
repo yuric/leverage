@@ -585,6 +585,11 @@ briefing, so an agent whose briefing changed is told at its next call
 and reads it again. Then `bin/rails leverage:install_imaginarium_project`
 creates the Imaginarium project of any workspace that has none, once, and
 prints one line per workspace it wrote.
+`bin/rails leverage:install_default_views` then installs the three saved
+views for workspaces created before the Views upgrade. The workspace keeps
+an installation timestamp after the owner renames or removes a view, so
+later starts preserve those edits. New workspaces get the same views during
+sign-up.
 
 ## Publishing an Imaginarium catalog
 
