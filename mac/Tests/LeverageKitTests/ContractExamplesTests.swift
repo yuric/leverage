@@ -27,7 +27,7 @@ enum ContractDocument {
         }
     }
 
-    static let served = coreLoop + handoff + ruleChecks + questionsAndApprovals + credentials + roundTwo + ownerWorkspace + directing
+    static let served = coreLoop + handoff + ruleChecks + questionsAndApprovals + credentials + roundTwo + ownerWorkspace + hostedApps + directing
 
     // Milestone 2 (Core loop).
     static let coreLoop: [String] = [
@@ -80,6 +80,11 @@ enum ContractDocument {
     static let roundTwo = ["create_task", "report_model"]
     static let ownerWorkspace = [
         "get_owner_identity", "exchange_hosted_session", "get_imaginarium_catalog", "get_workspace_export", "get_analytics",
+    ]
+    static let hostedApps = [
+        "record_work_snapshot", "report_snapshot_failed", "record_image_digest", "report_build_unavailable",
+        "start_deploy", "stop_deploy", "record_deploy_receipt", "report_deploy_failed",
+        "retry_snapshot", "retry_build", "retry_deploy", "set_app_share", "remove_app",
     ]
     static let directing = [
         "get_agent_floor", "search_workspace", "get_access_response", "save_access_response",

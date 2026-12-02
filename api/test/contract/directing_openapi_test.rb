@@ -126,7 +126,8 @@ class DirectingOpenapiTest < Minitest::Test
       assert_equal choices, schemas.fetch(name).fetch("properties").fetch(key).fetch("enum"), name
     end
     assert_equal choices, schemas.dig("InboxItem", "properties", "recommended_choice", "anyOf", 0, "enum")
-    assert_equal items.reject { |item| item["opened_by"] == "app" }.pluck("item"), schemas.dig("SolutionsMaterial", "properties", "kind", "enum")
+    logged_items = items.filter_map { |item| item.fetch("item") unless item["opened_by"] == "app" }
+    assert_equal logged_items, schemas.dig("SolutionsMaterial", "properties", "kind", "enum")
     offered_values = items.flat_map { |item| item["choices"].flat_map { |choice| choice.fetch("values") } }
     assert_equal offered_values.uniq.sort, schemas.fetch("SolutionValues").fetch("properties").keys.sort
     assert_equal %w[item_id revision choice shown_values].sort, schemas.fetch("SolutionBinding").fetch("required").sort

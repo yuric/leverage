@@ -25,6 +25,7 @@ private enum Fixture {
     static let job = UUID(uuidString: "00000000-0000-4000-8000-0000000000A7")!
     static let rule = UUID(uuidString: "00000000-0000-4000-8000-0000000000A8")!
     static let check = UUID(uuidString: "00000000-0000-4000-8000-0000000000A9")!
+    static let action = UUID(uuidString: "00000000-0000-4000-8000-0000000000AA")!
     static let observed = Date(timeIntervalSince1970: 1_767_225_600.5)
 
     static func id(_ uuid: UUID) -> String { uuid.uuidString.lowercased() }
@@ -32,6 +33,11 @@ private enum Fixture {
 
     static func binding(_ choice: InboxChoice) -> SolutionBinding {
         SolutionBinding(itemID: request, revision: 2, choice: choice, shownValues: [:])
+    }
+
+    static func example<T: Decodable>(_ type: T.Type) throws -> T {
+        let example = try #require(ContractDocument.examples(of: String(describing: type)).first)
+        return try LeverageJSON.decoder().decode(type, from: ContractDocument.data(example))
     }
 
     static let signIn = SignInRequest(emailAddress: "owner@example.invalid", password: "made-up-password")
@@ -63,6 +69,46 @@ struct ClientPathsTests {
     private typealias F = Fixture
 
     static let calls: [String: ClientCall] = [
+        // Hosted apps
+        "record_work_snapshot": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.helper.recordWorkSnapshot(taskID: F.task, F.example(RecordWorkSnapshotRequest.self), key: F.key("record_work_snapshot"))
+        },
+        "report_snapshot_failed": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.helper.reportSnapshotFailed(taskID: F.task, F.example(ReportSnapshotFailedRequest.self), key: F.key("report_snapshot_failed"))
+        },
+        "record_image_digest": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.helper.recordImageDigest(actionID: F.action, F.example(RecordImageDigestRequest.self), key: F.key("record_image_digest"))
+        },
+        "report_build_unavailable": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.helper.reportBuildUnavailable(actionID: F.action, F.example(ReportBuildUnavailableRequest.self), key: F.key("report_build_unavailable"))
+        },
+        "start_deploy": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.helper.startDeploy(actionID: F.action, F.example(StartDeployRequest.self), key: F.key("start_deploy"))
+        },
+        "stop_deploy": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.helper.stopDeploy(actionID: F.action, F.example(StopDeployRequest.self), key: F.key("stop_deploy"))
+        },
+        "record_deploy_receipt": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.helper.recordDeployReceipt(actionID: F.action, F.example(RecordDeployReceiptRequest.self), key: F.key("record_deploy_receipt"))
+        },
+        "report_deploy_failed": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.helper.reportDeployFailed(actionID: F.action, F.example(ReportDeployFailedRequest.self), key: F.key("report_deploy_failed"))
+        },
+        "retry_snapshot": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.owner.retrySnapshot(taskID: F.task, key: F.key("retry_snapshot"))
+        },
+        "retry_build": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.owner.retryBuild(actionID: F.action, key: F.key("retry_build"))
+        },
+        "retry_deploy": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.owner.retryDeploy(actionID: F.action, key: F.key("retry_deploy"))
+        },
+        "set_app_share": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.owner.setAppShare(actionID: F.action, shared: true, key: F.key("set_app_share"))
+        },
+        "remove_app": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.owner.removeApp(actionID: F.action, key: F.key("remove_app"))
+        },
         // Agent
         "get_join": ClientCall(query: ["connection": "mcp"]) {
             _ = try await $0.agent.join(connection: .mcp)
