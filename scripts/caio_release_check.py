@@ -147,11 +147,16 @@ def launch(app, support, project, build):
         # appears, after its release gate and local Docker startup succeed.
         mark = support / 'logs/app.log'
         deadline = time.monotonic() + 390
+        # A quarantined first launch runs from an App Translocation shadow.
+        # Accept it only once it is proven to be this installed candidate.
+        accepted = executable
         while time.monotonic() < deadline:
-            _, path = lock_process(support)
-            if path and path != executable:
-                raise RuntimeError('The running app uses a different path from the installed bundle. Check App Translocation on CAIO.')
-            if (path == executable and mark.is_file()
+            pid, path = lock_process(support)
+            if path and path not in (executable, accepted):
+                if not translocated_copy(pid, path, executable, support):
+                    raise RuntimeError('The running app uses a different path from the installed bundle. Check App Translocation on CAIO.')
+                accepted = path
+            if (path and path in (executable, accepted) and mark.is_file()
                     and 'app info: Hosted sign-in screen appeared\n' in mark.read_text()):
                 actual = output(*commands, 'exec', '-T', 'api', 'cat', '/etc/leverage-release-build', '/etc/leverage-owner-auth')
                 require(actual.splitlines() == [build, 'hosted'], 'The running server does not match the hosted candidate.')

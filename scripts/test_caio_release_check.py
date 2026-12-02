@@ -47,7 +47,7 @@ class ReleaseCheckTests(unittest.TestCase):
                     check.public('v1.2.3', self.digest)
                 self.assertEqual(len(urls), index)
 
-    def test_translocation_rejects_first_launch_and_only_stops_an_owned_matching_copy(self):
+    def test_translocation_accepts_and_stops_only_an_owned_matching_copy(self):
         for case in ('matches', 'unrelated lock', 'other build', 'invalid seal'):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
                 folder = Path(temporary)
@@ -78,15 +78,19 @@ class ReleaseCheckTests(unittest.TestCase):
                     self.assertEqual(command, ['/usr/bin/codesign', '--verify', '--deep', '--strict', shadow.resolve()])
                     return subprocess.CompletedProcess(command, int(case == 'invalid seal'))
 
-                with patch.object(check, 'output', return_value=''), patch.object(check, 'run'), \
+                def report(*command, **kwargs):
+                    return 'build-for-this-test\nhosted\n' if 'exec' in command else ''
+
+                with patch.object(check, 'output', side_effect=report), patch.object(check, 'run'), \
                      patch.object(check, 'lock_process', return_value=(42, observed)), \
-                     patch.object(check, 'process_path', side_effect=[observed, observed, None]), \
+                     patch.object(check, 'process_path', side_effect=[observed, observed, observed, None]), \
                      patch.object(subprocess, 'run', side_effect=assess), patch.object(check.os, 'kill') as kill:
-                    with self.assertRaisesRegex(RuntimeError, 'different path'):
-                        check.launch(app, support, 'project-for-this-test', 'build-for-this-test')
                     if case == 'matches':
+                        check.launch(app, support, 'project-for-this-test', 'build-for-this-test')
                         kill.assert_called_once_with(42, signal.SIGTERM)
                     else:
+                        with self.assertRaisesRegex(RuntimeError, 'different path'):
+                            check.launch(app, support, 'project-for-this-test', 'build-for-this-test')
                         kill.assert_not_called()
 
     def test_another_release_host_cannot_share_the_same_rehearsal(self):
