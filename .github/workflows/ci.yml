@@ -261,6 +261,8 @@ jobs:
         run: bash scripts/test_real_mcp_run.sh
       - name: Self-test of the approval developer check
         run: bash scripts/test_real_approval_check.sh
+      - name: Self-test of the mention isolation command guard
+        run: bash scripts/test_real_mention_isolation_check.sh
       # Stand-in tools only. It builds the Swift runner lane, in a build
       # folder of its own, to run the runner's driver against them.
       - name: Self-test of the developer check with a real tool

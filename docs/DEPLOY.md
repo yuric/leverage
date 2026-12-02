@@ -965,6 +965,39 @@ because the tool is not signed in. `--evidence <file>` also writes the
 result to a file, and `--timeout` limits the tool run (300 seconds by
 default).
 
+### Check a mention's isolated invocation
+
+The maintainer runs this check separately from CI, using the installed
+tool and the same account folder the helper uses for that login.
+
+```bash
+LEVERAGE_REAL_MENTION_ISOLATION=claude scripts/real_mention_isolation_check.sh \
+  claude --tool /absolute/path/to/claude --account-folder /absolute/account/folder
+```
+
+Give the provider's id as the switch and the first argument. A tool with
+a single login for the Mac uses its ordinary settings and takes no account
+folder. The check never signs in. It may spend login quota if it can run a
+candidate. `--timeout` limits the prompt to 60 seconds by default.
+
+The check uses the runner's isolated arguments and environment. It starts
+in a fresh empty folder and uses a synthetic file, a harmless test write
+and command, and a synthetic seat token. The tool's own capability record
+must show file, shell and MCP tools, hooks and plugins disabled. An answer
+from the model and an unchanged folder alone cannot verify that. Raw tool
+output and account data are discarded. A passing result prints the
+harness and installed version for the descriptor's evidence record. The
+check does not edit the descriptor.
+
+The check exits 0 after a passing audit, 1 on failure, 2 for an invalid
+invocation or any CI environment, and 5 when isolation is unverifiable.
+The shipping harnesses have no auditable isolated invocation yet, so the
+check returns 5 before starting an installed tool. To verify a candidate,
+implement its isolated translation and add a harness-specific audit of
+its tool-issued record in the runner's test target. Keep the shipping
+descriptor disabled until the maintainer has recorded the passing
+evidence. The shell guard and the runner's offline tests use stand-ins.
+
 ### Credential reader settings
 
 | Setting | Effect |
