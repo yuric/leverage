@@ -50,6 +50,29 @@ struct BuilderFlowTests {
         }
     }
 
+    @Test("a builder that needs access opens one request with settling and non-settling options then waits")
+    func missingAccessPausesInsteadOfAskingAQuestion() async throws {
+        let harness = try Harness()
+        let driver = ScriptedDriver { _, _ in .answer("LEVERAGE-ACCESS: Share the sample folder.", tokens: 3) }
+        let loop = harness.loop(.builder, driver: driver)
+        let claim = Fixture.claim(taskID, criteria: [criteria()[0]], workReference: harness.existingWork.path)
+        scriptCommands(harness)
+        harness.api.script {
+            $0.claimNextTask = { _ in .completed(claim, key: "k", command: .claim) }
+            $0.requestAccess = { _, _, key in .completed(nil, key: key.value, command: .requestAccess) }
+        }
+        nextTaskThenNone(harness, loop: loop) {
+            !harness.calls(.requestAccess).isEmpty || !harness.calls(.releaseTask).isEmpty
+        }
+        #expect(await runToEnd(loop, deadline: .seconds(5)) == 0)
+        let request = try #require(harness.calls(.requestAccess).first)
+        #expect(harness.calls(.requestAccess).count == 1)
+        #expect(request.body?["description"] == .string("Share the sample folder."))
+        #expect(request.body?["solutions"]?.arrayValue?.compactMap { $0["settles"] } == [.bool(true), .bool(false)])
+        #expect(harness.calls(.askQuestion).isEmpty)
+        #expect(harness.calls(.passCriterion).isEmpty)
+    }
+
     @Test("a blocking question keeps the heartbeat running and resumes the same criterion with the answer")
     func cannotAsksAndResumes() async throws {
         let harness = try Harness()
@@ -60,7 +83,7 @@ struct BuilderFlowTests {
         let attempts = Counter()
         let driver = ScriptedDriver { _, _ in
             attempts.increment() == 1
-                ? .answer("LEVERAGE-CANNOT:  \(reason)  ", tokens: 10)
+                ? .answer("LEVERAGE-SOLUTION: Use the price list.\nLEVERAGE-SOLUTION: Ask the project owner for the current prices.\nLEVERAGE-CANNOT:  \(reason)  ", tokens: 10)
                 : .answer("LEVERAGE-EVIDENCE: proof.txt", tokens: 5)
         }
         let loop = harness.loop(
@@ -86,6 +109,10 @@ struct BuilderFlowTests {
         #expect(harness.calls(.askQuestion).count == 1)
         #expect(asked.id == taskID.contractString)
         #expect(asked.body?["text"] == .string(reason))
+        #expect(asked.body?["solutions"] == .array([
+            .object(["text": .string("Use the price list.")]),
+            .object(["text": .string("Ask the project owner for the current prices.")]),
+        ]))
         #expect(asked.body?["blocking"] == .bool(true))
         #expect(asked.body?["assumption"]?.stringValue != nil)
         #expect(harness.calls(.getQuestion).allSatisfy { $0.path["qid"] == questionID.contractString })

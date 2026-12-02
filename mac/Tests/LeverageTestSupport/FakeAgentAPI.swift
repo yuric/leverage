@@ -66,7 +66,13 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
         public var getQuestion: @Sendable (UUID, UUID) async throws -> Question = {
             _, _ in throw FakeAPIError.notScripted(.getQuestion)
         }
-        public var requestAccess: @Sendable (UUID, RequestAccessRequest, IdempotencyKey) async throws -> PlainOutcome = {
+        public var getAccessResponse: @Sendable (UUID, UUID) async throws -> AccessRequest = {
+            _, _ in throw FakeAPIError.notScripted(.getAccessResponse)
+        }
+        public var declareCapabilities: @Sendable (CapabilityDeclaration, IdempotencyKey) async throws -> PlainOutcome = {
+            _, key in .completed(nil, key: key.value, command: .declareCapabilities)
+        }
+        public var requestAccess: @Sendable (UUID, RequestAccessRequest, IdempotencyKey) async throws -> CommandOutcome<AccessRequested> = {
             _, _, _ in throw FakeAPIError.notScripted(.requestAccess)
         }
         public var reportCost: @Sendable (UUID, ReportCostRequest, IdempotencyKey) async throws -> PlainOutcome = {
@@ -200,8 +206,17 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
             .getQuestion(taskID, questionID)
     }
 
+    public func getAccessResponse(taskID: UUID, requestID: UUID) async throws -> AccessRequest {
+        try await record(.getAccessResponse, ["id": taskID.contractString, "rid": requestID.contractString])
+            .getAccessResponse(taskID, requestID)
+    }
+
+    public func declareCapabilities(_ request: CapabilityDeclaration, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.declareCapabilities, key: key, body: request).declareCapabilities(request, key)
+    }
+
     public func requestAccess(taskID: UUID, _ request: RequestAccessRequest, key: IdempotencyKey) async throws
-        -> PlainOutcome {
+        -> CommandOutcome<AccessRequested> {
         try await record(.requestAccess, Self.id(taskID), key: key, body: request)
             .requestAccess(taskID, request, key)
     }

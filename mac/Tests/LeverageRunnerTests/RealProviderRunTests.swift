@@ -163,6 +163,7 @@ enum RealProviderRun {
             switch AnswerParser.builder(answer.text) {
             case .evidence: result.answerLine = "evidence"
             case .cannot: result.answerLine = "cannot"
+            case .access: result.answerLine = "access"
             case .none: result.answerLine = "none"
             }
         } catch let failure as ToolFailure {

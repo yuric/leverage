@@ -230,6 +230,38 @@ struct RunnerLoopTests {
         #expect(releases.first?.id == taskID.contractString)
     }
 
+    @Test("an access answer reads the named request even with no task held, without reading a question")
+    func accessAnswerNamesItsTask() async throws {
+        let harness = try Harness()
+        let requestID = UUID()
+        let loop = harness.loop(.builder, driver: ScriptedDriver.agreeable())
+        harness.api.script {
+            $0.getAccessResponse = { task, request in
+                AccessRequest(id: request, taskID: task, askingSeatID: Fixture.seatID, holdID: UUID(),
+                              description: "Read the sample folder.", openedAt: Date())
+            }
+        }
+        harness.next([NextItem(kind: .answer, id: requestID.contractString, answerKind: .access, taskID: taskID)], then: loop)
+
+        #expect(await runToEnd(loop) == 0)
+        let calls = harness.calls(.getAccessResponse)
+        #expect(calls.count == 1)
+        #expect(calls.first?.path == ["id": taskID.contractString, "rid": requestID.contractString])
+        #expect(harness.calls(.getQuestion).isEmpty)
+    }
+
+    @Test("an app-run agent on a shipping harness replaces any prior capabilities before polling")
+    func shippingHarnessReplacesCapabilities() async throws {
+        let harness = try Harness()
+        let loop = harness.loop(.general, driver: ScriptedDriver.agreeable())
+        harness.next([NextItem(kind: .none)], then: loop)
+
+        #expect(await runToEnd(loop) == 0)
+        let calls = harness.calls(.declareCapabilities)
+        #expect(calls.count == 1)
+        #expect(calls.first?.body == .object(["capabilities": .array([])]))
+    }
+
     @Test("an answer for a known task is read once before the next poll")
     func questionAnswer() async throws {
         let harness = try Harness()

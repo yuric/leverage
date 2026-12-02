@@ -5,6 +5,7 @@ import LeverageKit
 enum BuilderAnswer: Equatable, Sendable {
     case evidence(String)
     case cannot(String)
+    case access(String)
     /// No marker line, or an evidence marker with nothing after it.
     case none
 }
@@ -29,6 +30,9 @@ enum AnswerParser {
             if let value = value(of: line, after: Prompts.evidenceMarker) {
                 return value.isEmpty ? .none : .evidence(value)
             }
+            if let access = value(of: line, after: Prompts.accessMarker, limit: nil) {
+                return access.isEmpty ? .none : .access(access)
+            }
             if let value = value(of: line, after: Prompts.cannotMarker, limit: nil) {
                 return .cannot(value)
             }
@@ -39,6 +43,14 @@ enum AnswerParser {
             }
         }
         return .none
+    }
+
+    static func questionSolutions(_ text: String) -> [QuestionSolution] {
+        let options = lines(text).compactMap { value(of: $0, after: Prompts.solutionMarker, limit: nil) }
+        guard (2...3).contains(options.count), options.allSatisfy({
+            (1...200).contains($0.unicodeScalars.count) && !$0.contains("\0")
+        }) else { return BuilderSolutionCopy.question }
+        return options.map(QuestionSolution.init(text:))
     }
 
     /// An `https` address with a host is a link; anything else is a note

@@ -11,11 +11,11 @@ struct BuilderQuestions: Sendable {
         case step(BuilderFlow.Step)
     }
 
-    func ask(_ reason: String, about target: String, questionID: inout UUID?) async throws -> BuilderFlow.Step? {
+    func ask(_ reason: String, solutions: [QuestionSolution], about target: String, questionID: inout UUID?) async throws -> BuilderFlow.Step? {
         let text = FramedOutput.limited(reason.replacingOccurrences(of: "\0", with: ""), to: 4000)
         let request = AskQuestionRequest(
             text: text.isEmpty ? "What does the builder need to continue?" : text,
-            assumption: "", blocking: true)
+            assumption: "", blocking: true, solutions: solutions)
         // The server finds the question for this target in the lease's event log
         // if a fresh runner later continues the task on another credential.
         let key = IdempotencyKey("runner-question-\(target)-\(UUID().contractString)")!
@@ -30,6 +30,18 @@ struct BuilderQuestions: Sendable {
         questionID = asked.questionID
         context.log.info("task \(taskID.contractString): asked question \(asked.questionID.contractString)")
         return nil
+    }
+
+    func requestAccess(_ description: String) async throws -> BuilderFlow.Step {
+        let trimmed = description.replacingOccurrences(of: "\0", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .end(try await context.releaseBuilderTask(taskID)) }
+        let request = RequestAccessRequest(description: String(trimmed.unicodeScalars.prefix(2000)), solutions: BuilderSolutionCopy.access)
+        let api = context.api
+        let sent = try await context.command("request_access") { key in
+            try await api.requestAccess(taskID: taskID, request, key: key)
+        }
+        if let step = try await context.builderStep(sent, taskID: taskID) { return step }
+        return .end(.paused)
     }
 
     func wait(for questionID: UUID, briefingHash: String) async throws -> Result {

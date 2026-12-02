@@ -77,7 +77,11 @@ public protocol AgentAPI: Sendable {
     func getQuestion(taskID: UUID, questionID: UUID) async throws -> Question
     /// `request_access`.
     func requestAccess(taskID: UUID, _ request: RequestAccessRequest, key: IdempotencyKey) async throws
-        -> PlainOutcome
+        -> CommandOutcome<AccessRequested>
+    /// Reads the saved access responses for the agent that asked.
+    func getAccessResponse(taskID: UUID, requestID: UUID) async throws -> AccessRequest
+    /// Replaces every capability this agent has declared.
+    func declareCapabilities(_ request: CapabilityDeclaration, key: IdempotencyKey) async throws -> PlainOutcome
     /// `report_cost`.
     func reportCost(taskID: UUID, _ request: ReportCostRequest, key: IdempotencyKey) async throws -> PlainOutcome
     /// `start_action`.
@@ -87,6 +91,14 @@ public protocol AgentAPI: Sendable {
 }
 
 extension AgentAPI {
+    public func getAccessResponse(taskID: UUID, requestID: UUID) async throws -> AccessRequest {
+        throw LeverageClientError.unsupportedOperation(.getAccessResponse)
+    }
+
+    public func declareCapabilities(_ request: CapabilityDeclaration, key: IdempotencyKey) async throws -> PlainOutcome {
+        throw LeverageClientError.unsupportedOperation(.declareCapabilities)
+    }
+
     public func addComment(taskID: UUID, _ request: AddCommentRequest, key: IdempotencyKey) async throws
         -> CommandOutcome<AddCommentResult> {
         throw LeverageClientError.unsupportedOperation(.addComment)

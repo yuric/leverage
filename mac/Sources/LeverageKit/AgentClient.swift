@@ -137,8 +137,17 @@ extension AgentClient {
             .getQuestion, path: ["id": taskID.contractString, "qid": questionID.contractString])
     }
 
+    public func getAccessResponse(taskID: UUID, requestID: UUID) async throws -> AccessRequest {
+        try await transport.read(.getAccessResponse, AccessRequest.self,
+                                 path: ["id": taskID.contractString, "rid": requestID.contractString])
+    }
+
+    public func declareCapabilities(_ request: CapabilityDeclaration, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(.declareCapabilities, body: request, key: key)
+    }
+
     public func requestAccess(taskID: UUID, _ request: RequestAccessRequest, key: IdempotencyKey) async throws
-        -> PlainOutcome {
+        -> CommandOutcome<AccessRequested> {
         try await transport.command(.requestAccess, path: ["id": taskID.contractString], body: request, key: key)
     }
 

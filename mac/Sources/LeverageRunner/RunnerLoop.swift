@@ -138,6 +138,19 @@ final class RunnerLoop: @unchecked Sendable {
 
     private func loop() async -> RunnerExit {
         let api = context.api
+        if Task.isCancelled || lock.withLock({ stopping }) { return .stopped }
+        let canIsolate = ProviderTables.generated.harness(for: context.interruption.provider)?.canDisableFileAndShellTools == true
+        let capabilities: [SeatCapability] = canIsolate && role.actsAs(.orchestrator) ? [.proposeSolutions] : []
+        do {
+            guard case .completed = try await context.command("declare_capabilities", {
+                try await api.declareCapabilities(CapabilityDeclaration(capabilities), key: $0)
+            }) else { return .configuration }
+        } catch RunnerStop.unauthenticated {
+            return .unauthenticated
+        } catch {
+            if Task.isCancelled { return .stopped }
+            return .configuration
+        }
         let builder = BuilderFlow(context: context)
         let reviewer = ReviewerFlow(
             context: context, canRunReview: role != .general || ProviderTables.generated.canReview(context.interruption.provider))
@@ -248,7 +261,14 @@ final class RunnerLoop: @unchecked Sendable {
         case .action where role.actsAs(.builder):
             guard let id = item.id.flatMap(UUID.init(uuidString:)) else { return false }
             return try await FinishingFlow(context: context).continueTask(id) != .released
-        case .answer where role.actsAs(.builder) && item.answerKind != .access:
+        case .answer where item.answerKind == .access:
+            guard let requestID = item.id.flatMap(UUID.init(uuidString:)), let taskID = item.taskID else { return false }
+            let api = context.api
+            if case .value = try await context.read("get_access_response", {
+                try await api.getAccessResponse(taskID: taskID, requestID: requestID)
+            }) { return true }
+            return false
+        case .answer where role.actsAs(.builder):
             // Older question notifications name only the question. Use the task this runner
             // is holding. Its blocking question waits inside BuilderFlow.
             guard let questionID = item.id.flatMap(UUID.init(uuidString:)),
