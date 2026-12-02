@@ -76,11 +76,16 @@ with that token, sent as `Authorization: Bearer <token>`. It keeps the
 token until a minute before it expires, mints another then, and mints
 another once and retries once when a call is refused `401
 session_invalid`. The hosting service never stores the token. On each
-call it asks the account service whether the token is a live hosting
-token ([Check a hosted session](#check-a-hosted-session)) and acts for the
-account it names. A token that is not a live hosting token is refused
-`401 session_invalid`, and the same token is refused for the next 60
-seconds without asking the account service again; an unverified account
+call it first checks the token itself, with the account service's public
+keys from its configuration: the signature, the audience
+`leverage-hosting` and the expiry. A token that fails is refused `401
+session_invalid` without any call to the account service, so a forged or
+random bearer costs nothing. Only a validly signed token is then asked
+about ([Check a hosted session](#check-a-hosted-session)): whether its
+session is still live, and for which account, for which the call acts. A
+signed token whose session is not live is refused `401 session_invalid`,
+and the same token is refused for the next 60 seconds without asking the
+account service again; an unverified account
 `403 account_unverified`; a locked account `403 account_locked`; an
 account being torn down or torn down `403 account_deleted`. A locked or
 deleted account's own token may still read a deploy, read its task's app
@@ -93,6 +98,12 @@ before anything else, so a flood of bad bearers costs no account service
 calls; the 61st call is refused `429 rate_limited` with `Retry-After`, the
 seconds to the minute's end.
 
+The hosting service accepts up to two public keys at once, so the account
+service's signing key can be rotated without a gap: the new key's public
+half is added first, the account service then signs with the new key, and
+the old one is dropped from both 15 minutes later
+([infra/accounts/README.md](../../infra/accounts/README.md#hosting-tokens)).
+
 ### Mint a hosting token
 
 `POST https://accounts.ageoflever.com/hosting_tokens`, a call to the
@@ -103,7 +114,7 @@ Response `201 Created`:
 
 ```json
 {
-  "token": "lht1.eyJhdWQiOiJsZXZlcmFnZS1ob3N0aW5nIiwi...",
+  "token": "lht2.eyJhdWQiOiJsZXZlcmFnZS1ob3N0aW5nIiwi...",
   "audience": "leverage-hosting",
   "expires_at": "2026-12-01T10:15:00Z"
 }
@@ -111,11 +122,16 @@ Response `201 Created`:
 
 The token is good for 15 minutes, for the hosting service alone, and only
 while the session it was minted from is live: signing out, deleting the
-account or a password reset ends it at once. It is `lht1.`, then
-characters of `[A-Za-z0-9_.-]`, at most 400 in all; the Mac treats it as
-opaque. The account service signs it with a key of its own and keeps
-nothing: its payload names the audience `leverage-hosting`, the session,
-the account and the expiry. A locked or unverified account still gets a
+account or a password reset ends it at once. It is `lht2.`, then
+characters of `[A-Za-z0-9_.-]`, at most 512 in all; the Mac treats it as
+opaque. The account service signs it with an ECDSA P-256 key of its own,
+whose private half only it holds, and keeps nothing. The token is
+`lht2.`, the base64url JSON payload, `.`, and the base64url DER
+ECDSA-SHA256 signature of everything before the second `.`, all without
+padding. The payload is `{"aud": "leverage-hosting", "kid": <the signing
+key's ID>, "sid": <the session>, "sub": <the account service's user>,
+"exp": <Unix seconds>}`. The hosting service checks the signature with the
+public key `kid` names. A locked or unverified account still gets a
 token, so the hosting service can report either. A bearer that is not a
 live native session is refused `401` with
 `{"error": "A valid Leverage credential is required."}`.
@@ -157,11 +173,15 @@ The Mac calls answer with this object wherever they say `app`.
 - `shared` is true while Share is on (HA-14).
 - `admin_private` is true from an admin's
   [Make private](#make-an-app-private) until an admin
-  [allows Share again](#allow-share-again); while it is true, Share on is
-  refused `409 admin_private`.
+  [allows Share again](#allow-share-again), for the app made private and
+  for every other app of its account, new ones included; while it is
+  true, Share on is refused `409 admin_private`.
 - `database_full` is true while the database is over 1 GB (HA-12): its
-  login may not connect, its open sessions were ended and its database is
-  read-only. The Live app card says "The app's database is full".
+  login's connection limit is 0 and its open sessions were ended. The
+  hosting service also tries to make the database read-only and to revoke
+  the login's privileges on it, best effort: the login owns the database
+  and can undo both with `SET` or as the owner. The Live app card says
+  "The app's database is full".
 - `live_image_digest` and `deployed_at` are null until a deploy goes live.
 
 ### Request a push grant
@@ -366,10 +386,11 @@ fails `image_invalid` before any file is written when:
 - the site has over 2,000 files, or over 100 MiB in all (a file a later
   layer replaces counts once).
 
-Files and folders whose name starts with `.` are never copied. The router
-serves every file itself, so a site's bytes all pass the router's reserved
-concurrency and its request lines; no file is handed out as a link to the
-bucket.
+Files and folders whose name starts with `.` are never copied. A private
+site's files are served by the router; a shared site's by CloudFront from
+the bucket, through its cache ([The edge](#the-edge)). No file is handed
+out as a link to the bucket. A file layers hide with OCI whiteouts
+(`.wh.<name>`, `.wh..wh..opq`) is not copied.
 
 ### The receipt
 
@@ -457,7 +478,9 @@ show Share, the address and a full database. A task with no app answers
 
 Turns Share on or off (FR-187, HA-14). With Share on the router lets
 anyone in; with it off only the owner and admins, through the gate. The
-router sees the change within 60 seconds (HA-15).
+router sees the change within 60 seconds (HA-15). A shared static site is
+also published to the edge, so CloudFront serves its files from its
+cache, and withdrawn when Share goes off ([The edge](#the-edge)).
 
 Request:
 
@@ -474,7 +497,9 @@ Refusals, besides the session's: `404 not_found` when the task has no app;
 `409 binding_mismatch`; `409 app_not_live` while the app is `reserved` or
 `removing`; `409 app_removed`; `409 admin_private` for `shared: true` while
 an admin's Make private holds (`admin_private` in the app object). Share
-off is never refused for that.
+on writes the app and its name entry each only while no admin flag is on
+it, so a Make private that lands while Share runs still wins and Share
+answers `409 admin_private`. Share off is never refused for that.
 
 Idempotency: sets the value; setting the value the app already has
 changes nothing and answers `200`.
@@ -653,10 +678,13 @@ body.
 
 Turns Share off and raises the app's gate generation, so every gate cookie
 issued for it stops working within 60 seconds (HA-15, AD-7). It also sets
-the app's `admin_private` flag, which holds until an admin clears it with
-[Allow Share again](#allow-share-again): while it is set, the owner's
-[Set share](#set-share) with `shared: true` is refused `409
-admin_private`. Response `200 OK`:
+the app's `admin_private` flag and holds its account, until an admin
+clears both with [Allow Share again](#allow-share-again): while they are
+set, the owner's [Set share](#set-share) with `shared: true` is refused
+`409 admin_private` for every app of the account, so taking the app down
+and deploying it again as a new app does not get around it. The app
+object and the admin reads show `admin_private` true for each of them.
+Response `200 OK`:
 `{"app_id": "...", "shared": false, "admin_private": true, "gate_generation": 4}`.
 Idempotent: each call raises the generation again, which only ends
 cookies, and Share stays off.
@@ -666,8 +694,10 @@ cookies, and Share stays off.
 `POST /admin/v1/apps/{app_id}/allow-share`, with an empty object as the
 body.
 
-Clears the `admin_private` flag Make private set, so the owner may turn
-Share on again. Share itself stays off until the owner does. Response
+Clears the app's `admin_private` flag and its account's hold, which Make
+private set, so the owner may turn Share on again. Another app of the
+account that was itself made private keeps its own flag. Share itself
+stays off until the owner turns it on. Response
 `200 OK`: `{"app_id": "...", "admin_private": false}`. Idempotent.
 Unknown or `removed` `app_id`: `404 not_found`.
 
@@ -828,9 +858,11 @@ Response `200 OK` for a live hosting token
 ```
 
 `404` with code `session_invalid` for anything else: a token that is not
-a hosting token, the native session's own token included, or one whose
-signature fails, whose audience is not `leverage-hosting`, whose 15
-minutes are over, or whose session has ended. The account service neither
+a hosting token, the native session's own token or an `lht1.` token
+included, or one whose signature fails, whose audience is not
+`leverage-hosting`, whose 15 minutes are over, or whose session has
+ended. The hosting service asks only about a token whose signature,
+audience and expiry it has already checked. The account service neither
 extends nor records the session because of this check.
 
 ### Read the live apps limit
@@ -936,7 +968,37 @@ app's answer, in its headers and in its `cookies` list.
 
 The "Waking up" and gate pages show the abuse address (HA-27). The
 router's answers to the app's own requests pass through unchanged but for
-the gate cookie. Responses are never cached at the edge (HA-15).
+the gate cookie and `Cache-Control`: no answer of the router may be kept
+by CloudFront (HA-15). A private app's answers, and every answer the
+router gives itself, carry `Cache-Control: no-store`. A shared app's own
+`Cache-Control` is kept for the browser, with `public`, `s-maxage` and
+`proxy-revalidate` taken out and `private` put first; an answer without
+one, or with `no-store`, carries `no-store`.
+
+### The edge
+
+CloudFront's viewer function runs before every request (HA-13). It copies
+the viewer's `Host` into `X-Leverage-Host` for the router. For a `GET` or
+`HEAD` to `<name>.<apps domain>` whose name the edge store, a CloudFront
+key value store, holds, it serves the file from the sites bucket under the
+prefix the store gives, through CloudFront's cache, with no cookie and no
+query string; a path ending in `/` gets `index.html`, and a path with an
+empty segment or one starting with `.` goes to the router. Every other
+request goes to the router with `X-Leverage-Nonce`, a value of its own,
+in its cache key, so no router request is answered from the cache or
+joined to another visitor's. The router removes that header before an
+app sees the request.
+
+The store holds an app's name only while its name entry is `live`, its
+kind static, `shared` true, its account `active` and no admin flag is on
+it, and while the budget's stop does not hold. Every write of a name entry
+updates the store at once; a withdrawal that fails fails the call, which
+is then tried again, and a publish that fails leaves the site on the
+router. The hourly figures reconcile the whole store with the name table.
+A file from the bucket carries `Cache-Control: public, max-age=60` for
+the browser. A WAF rate rule limits each address to `WafRateLimit`
+requests in 5 minutes (1,000 by default), shared static sites and the
+router alike.
 
 ## Events the hosting service sends an app
 

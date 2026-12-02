@@ -281,28 +281,52 @@ things that must be fixed before anything of Hosted apps is deployed.
 The pull request from `fix/hosted-apps-gates` closes every one, except
 what only the spike can prove. Its measurements are listed under
 [Unverified](../infra/hosted-apps/README.md#unverified), among them
-whether the administrator can revoke and grant back privileges on a
-login-owned database (measurement 4), whether the Data API runs
+what the administrator, a member of `rds_superuser`, can do to a
+login-owned database: the connection limit, ending sessions, read-only and
+the revoke (checklist item 14), whether the Data API runs
 `CREATE DATABASE` outside a transaction (measurement 4), the VPC condition
 keys the placement guard tests (measurement 7), whether apps resolve only
-the cluster endpoint (measurement 5), whether the AWS Budgets budget
-deploys in a member account, and what the Lambda Web Adapter answers to a
-pass-through event. The places cited are those of that pull request.
+the cluster endpoint (measurement 5), the edge's CloudFront Function, key
+value store, cache key and origin access control, and how fast the store
+propagates (checklist item 15), the WAF rule (item 16), the budget stop
+and whether AWS Budgets reaches its topic (item 17), whether the AWS
+Budgets budget deploys in a member account, and what the Lambda Web
+Adapter answers to a pass-through event. A second adversarial review
+reopened gates 1, 2, 4 and 6 and parts of 3, 5 and 8; Claude, as the
+owner's delegated judge, ruled on each on 2026-12-02, open to override,
+and the texts below say what the pull request now does. The places cited
+are those of that pull request.
 
-1. **Cost has no ceiling.** Closed. `infra/hosted-apps/alarms.yaml` has an
-   `AWS::Budgets` budget, `leverage-hosting-monthly`, of $50
-   (`MonthlyBudget`), emailing `AlarmEmail` at 50, 80 and 100 percent
-   spent and on a forecast over $50. The cluster's `MaxCapacity` is a
-   parameter defaulting to 2, allowed 1 to 2
-   (`infra/hosted-apps/database.yaml`), and `check-guardrails.sh` checks
-   it. The awake alarm is `leverage-hosting-cluster-awake-3h`. The site
-   unpacker refuses a static site over 2,000 files, 100 MiB or 4 MB a file
-   before writing anything (`hosting/lib/hosting/site_unpacker.rb`, tested
-   in `deployer_test.rb`). The router serves every file itself, with no
-   presigned redirect, behind its reserved concurrency
-   (`RouterConcurrency`, 50), so egress is bounded by the router rather
-   than cached at the edge (`infra/hosted-apps/README.md`, Design
-   choices).
+1. **Cost has no ceiling.** Closed, with the egress worst case stated, not
+   bounded. `infra/hosted-apps/alarms.yaml` has an `AWS::Budgets` budget,
+   `leverage-hosting-monthly`, of $50 (`MonthlyBudget`), emailing
+   `AlarmEmail` at 50, 80 and 100 percent spent and on a forecast over
+   $50. At 100 percent it also publishes to the service stack's topic
+   `leverage-hosting-budget-stop`, whose function records a stop,
+   withdraws every site from the edge and sets the router's and control's
+   reserved concurrency to 0, with alarms when it runs and when it fails;
+   the README's Budget stop says how to restore (tested in `jobs_test.rb`).
+   Shared static sites are served by CloudFront from the sites bucket,
+   behind origin access control and through its cache, chosen per app by
+   the viewer function from a key value store that holds only live,
+   shared, static sites of active accounts; every other request goes to
+   the router with a cache key of its own, and the router never sends an
+   answer CloudFront may keep, so a private app is never cached
+   (`hosting/lib/hosting/edge_sites.rb`, `router.rb`,
+   `infra/hosted-apps/service.yaml`, tested in `edge_sites_test.rb`,
+   `router_test.rb` and `infra/hosted-apps/test_viewer_function.mjs`,
+   which CI does not run yet). A WAFv2 web ACL rate-limits each address
+   (`WafRateLimit`, 1,000 requests in 5 minutes). `RouterConcurrency` (50)
+   stays, and caps all apps' visits together. The cluster's `MaxCapacity`
+   defaults to 2, allowed 1 to 2, which `check-guardrails.sh` checks; the
+   awake alarm is `leverage-hosting-cluster-awake-3h`. The site unpacker
+   refuses a static site over 2,000 files, 100 MiB or 4 MB a file. The
+   worst case, in the README's Costs: one address can draw about 50 GB an
+   hour (about $4.30) of cached files or about $6 an hour through the
+   router; addresses add up, the router path tops out near 1 TB an hour
+   for one-second answers, and the cached path has no ceiling of ours. The
+   budget stop ends both only once AWS Budgets reads the spend, hours and
+   up to about a day late.
 2. **The public control API has the database administrator's role and no
    throttle.** Closed. Control runs alone as `leverage-hosting`, narrowed
    to records, push grants, starting deploys and teardowns, and the
@@ -312,41 +336,71 @@ pass-through event. The places cited are those of that pull request.
    `ControlConcurrency`) and a control throttle alarm. With no CloudFront
    in front of control, each execution environment limits an address to
    60 calls a minute (`429 rate_limited`) before any account service
-   call. The public keys are read from KMS once per environment, and a
-   bearer called invalid is refused for 60 seconds without asking again
-   (`hosting/lib/hosting/control_api.rb`, `limits.rb`, tested in
-   `control_api_test.rb`).
+   call. The public keys are read from KMS once per environment, a
+   hosting token's signature is checked locally first (gate 3), and a
+   signed token called invalid is refused for 60 seconds without asking
+   again (`hosting/lib/hosting/control_api.rb`, `limits.rb`, tested in
+   `control_api_test.rb`). The deploy worker checks each deploy against
+   its grant and the app (digest, action, task, workspace, account, the
+   grant's one deploy and its expiry) before any step
+   (`hosting/lib/hosting/deployer.rb`, tested in `deployer_test.rb`). The
+   control role's remaining reach, its writes to the records and the name
+   table and its invoke of the deploy and teardown workers, is recorded in
+   ADR 0030, Hosting service: DynamoDB's condition keys cannot tie an item
+   to the caller's account.
 3. **The owner's session token goes to the hosting service.** Closed. The
    account service mints at `POST /hosting_tokens` a signed token for a
    native session, with audience `leverage-hosting`, a 15-minute expiry
    and the account, valid only while its session is live
-   (`accounts/app/models/hosting_token.rb`). The session check accepts
-   only such tokens. The Mac's `HostingClient` sends the hosting service
-   the token alone, never the session. hosting-api.md documents it, and
-   all three sides have tests.
-4. **One app can starve the shared database.** Closed. At the 1 GB cap the
-   login's connection limit becomes 0, its database is set
-   `default_transaction_read_only`, `CONNECT, CREATE, TEMPORARY` are
-   revoked, and its sessions are ended
-   (`hosting/lib/hosting/app_database.rb`). `statement_timeout` and
-   `idle_session_timeout` are also set on the database. The guard makes
-   four passes a minute, ending statements past 30 seconds, and closes a
-   full database within the minute (`hosting/lib/hosting/jobs.rb`, tested
-   in `jobs_test.rb`). Whether the administrator's revoke on a login-owned
-   database works waits for spike measurement 4.
+   (`accounts/app/models/hosting_token.rb`). It is signed with an ECDSA
+   P-256 key, `lht2.`, whose private half only the account service holds
+   (`HOSTING_TOKEN_SIGNING_KEY`, production fails closed without it); the
+   hosting service checks the signature, audience and expiry with the
+   public key (`HostingTokenKeys`, two during a rotation) before any
+   account service call, so only a validly signed token reaches the
+   session check, which accepts only such tokens. The Mac's
+   `HostingClient` sends the hosting service the token alone, never the
+   session. hosting-api.md and `infra/accounts/README.md` document it and
+   the key rotation; both services have tests, and a cross-check verifies
+   the account service's tokens with the hosting service's code.
+4. **One app can starve the shared database.** Closed, with known limits.
+   Closing a full database at the 1 GB cap means its login's connection
+   limit becomes 0 and then its sessions are ended; both are required.
+   Setting the database `default_transaction_read_only` and revoking
+   `CONNECT, CREATE, TEMPORARY` follow, best effort, each rescued and
+   logged, because the login owns its database and can undo both with
+   `SET` or as the owner (`hosting/lib/hosting/app_database.rb`, tested in
+   `app_database_test.rb` with a fake that raises on `ALTER DATABASE` and
+   on `REVOKE`). The timeouts are set on the login only; the deploy no
+   longer sets anything on the database, so a web app deploy never fails
+   on it. The guard returns at once while the cluster is asleep, makes
+   four passes a minute while it is awake, ending statements past 30
+   seconds, and closes each full database on its own, so one failure
+   never stops the others (`hosting/lib/hosting/jobs.rb`, tested in
+   `jobs_test.rb`). Known limits, in ADR 0030: a database can pass 1 GB
+   for up to a minute before it is closed, longer while its size cannot be
+   read, and nothing caps one app's CPU below the cluster's
+   `MaxCapacity`. What `rds_superuser` can do to a login-owned database
+   waits for checklist item 14 of the spike.
 5. **Lock then Unlock can leave apps shared (FR-098).** Closed.
    `HostingRequest.set_state` never replaces an undelivered `disabled`
    with `active`. A confirmed Lock queues the Unlock that came while it
    waited, so the hosting service always applies the Lock first. The
-   worker logs the oldest undelivered request's wait once a minute, and
+   worker logs the oldest undelivered request's wait once a minute, from
+   its `created_at`, which a newer state replacing it does not reset
+   (tested in `hosting_request_test.rb`), and
    `infra/accounts/service.yaml` alarms through a metric filter
    (`leverage-accounts-hosting-request-backlog`) at 30 minutes, or when no
    report arrives for 15.
 6. **An admin's Make private the owner can undo.** Closed. Make private
-   sets `admin_private` on the app. `set_share(true)` is refused
-   `409 admin_private` while it is set, and only the admin call
-   `POST /admin/v1/apps/{app_id}/allow-share` clears it (tested in
-   `admin_api_test.rb`, documented in hosting-api.md). The account
+   sets `admin_private` on the app and its name entry and holds the
+   account. `set_share(true)` is refused `409 admin_private` while either
+   is set, for every app of the account, new ones included, so taking the
+   app down and deploying it again does not get around it. Share writes
+   the app and the name entry each only while no admin flag is on it, so
+   a Make private that lands while Share runs wins. Only the admin call
+   `POST /admin/v1/apps/{app_id}/allow-share` clears the flag and the hold
+   (tested in `admin_api_test.rb`, documented in hosting-api.md). The account
    service's admin page offers it as Allow share on an app's page while
    `admin_private` is set, behind a confirmation, recording the change
    before the call (`accounts/app/controllers/admin/apps_controller.rb`,
@@ -362,8 +416,10 @@ pass-through event. The places cited are those of that pull request.
    file from its tar header. Extraction runs in the function
    `leverage-hosting-site-unpack`, whose role can only read the apps'
    repositories and write under `sites/`. The deploy worker invokes it and
-   no longer writes site files (tested in `layer_reader_test.rb` and
-   `deployer_test.rb`).
+   no longer writes site files. OCI whiteouts (`.wh.<name>` and
+   `.wh..wh..opq`) hide what lower layers hold, and a file an upper layer
+   replaces counts once (tested in `layer_reader_test.rb`,
+   `site_unpacker_test.rb` and `deployer_test.rb`).
 9. **Share and Remove app requests have no timeout.** Closed.
    `hosted_request_timeout` covers `set_share` and `remove_app` with the
    same 120 seconds of silence, in Finishing, Done and Cancelled. A silent
