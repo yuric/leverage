@@ -19,11 +19,12 @@ struct RosterView: View {
         }
         let floor = floorBox.model { AgentFloorModel(api: context.owner) }
         AgentFloorContent(
-            floor: floor, roster: model, selectedSeatID: context.navigator.selectedSeatID,
+            floor: floor, roster: model, needsYou: context.needsYou, selectedSeatID: context.navigator.selectedSeatID,
             connect: { isConnecting = true }, openCredentials: { context.navigator.show(.credentials) },
             openTask: { context.navigator.open(task: $0) }, openItem: { context.navigator.open(inboxItem: $0) },
             didRevealAgent: { context.navigator.clearSeatSelection($0) }
         )
+        .needsYouSolutionSheets(model: context.needsYou)
         .task { await floor.keepCurrent() }
         .setupSheetOpen(isConnecting || model.changing != nil)
         .sheet(isPresented: changing(model)) {

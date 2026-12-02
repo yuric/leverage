@@ -84,6 +84,41 @@ struct AgentFloorModelTests {
         #expect(view.progress == 2.0 / 3.0)
     }
 
+    @Test("the floor keeps the original item binding when its oldest wait changes while confirming")
+    func floorPickKeepsOriginalItem() async throws {
+        let owner = FakeOwnerAPI()
+        let needsYou = NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { _, _ in })
+        var oldest = NeedsYouFixtures.pastRound(seq: 4)
+        oldest.revision = 2
+        oldest.solutions = [
+            InboxSolution(choice: .cancel, text: "Cancel the task."),
+            InboxSolution(choice: .other, text: "Other")
+        ]
+        let floor = AgentFloorModel(api: owner)
+        let initial = try Self.floor("waiting_on_you", done: 0, oldest: oldest)
+        let replacement = try Self.floor("waiting_on_you", done: 0, oldest: NeedsYouFixtures.pastRound(seq: 5))
+        let latest = Locked(initial)
+        owner.script {
+            $0.agentFloor = { _ in latest.value }
+            $0.submitSolution = { _, key in .refused(
+                Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .cancel) }
+        }
+        await floor.load()
+        let card = try #require(floor.floor?.cards.first)
+        let options = try #require(AgentFloorCardPresentation(card: card, asOf: initial.asOf).inlineOptions(model: needsYou))
+        #expect(options.sourceID == card.id)
+        #expect(options.row.solutions.map(\.text) == ["Cancel the task.", "Other"])
+        await needsYou.pick(number: 1, on: options.row, sourceID: options.sourceID)
+        latest.value = replacement
+        await floor.load()
+        #expect(floor.floor?.cards.first?.oldestItem?.id != oldest.id)
+        await needsYou.confirmSolution()
+        let call = try #require(owner.calls.last { $0.operation == .cancelTask })
+        #expect(call.body?["binding"]?["item_id"] == .string(oldest.id.contractString))
+        #expect(call.body?["binding"]?["revision"] == .number(2))
+        #expect(needsYou.failure(for: oldest.id) != nil)
+    }
+
     @Test("waiting controls name their agent for VoiceOver")
     func waitingControlLabels() throws {
         let floor = try Self.floor("waiting_on_you", done: 0)
@@ -109,7 +144,8 @@ struct AgentFloorModelTests {
         let floor = AgentFloorModel(api: owner)
         let roster = RosterModel(api: owner, noteRead: { _ in })
         let content = AgentFloorContent(
-            floor: floor, roster: roster, connect: {}, openCredentials: {}, openTask: { _ in }, openItem: { _ in })
+            floor: floor, roster: roster, needsYou: NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { _, _ in }),
+            connect: {}, openCredentials: {}, openTask: { _ in }, openItem: { _ in })
         #expect(AgentFixtures.draws(content))
 
         let empty = try LeverageJSON.decoder().decode(AgentFloor.self, from: Data("""
@@ -163,7 +199,8 @@ struct AgentFloorModelTests {
     }
 
     nonisolated private static func floor(_ state: String, done: Int, role: SeatRole = .builder,
-                                          holdingTask: Bool? = nil) throws -> AgentFloor {
+                                          holdingTask: Bool? = nil, oldest: InboxItem? = nil) throws -> AgentFloor {
+        let item = try oldest.map { String(decoding: try LeverageJSON.encoder().encode($0), as: UTF8.self) } ?? "null"
         let task = """
             {"kind":"task","task":{"id":"00000000-0000-4000-8000-000000000002",
                     "title":"Ship the report","project_id":null,"project_name":null},
@@ -180,7 +217,7 @@ struct AgentFloorModelTests {
               "work":\((holdingTask ?? (state != "idle")) ? task : "null"),
               "next_build_task":null,"open_mention_attempt_id":null,"reply_started_at":null,
               "waiting_for_credential_id":null,"credential_name":null,"reset_at":null,
-              "wait_reason":"owner_hold","oldest_item":null,"more_items":2
+              "wait_reason":"owner_hold","oldest_item":\(item),"more_items":2
             }],"disabled_seats":[{"id":"00000000-0000-4000-8000-000000000003","name":"Turned-off agent"}],
             "counts":[{"state":"\(state)","count":1},{"state":"paused","count":0}],"reported_spend":14.62,"done":\(done),
             "as_of":"2026-12-01T08:15:00Z"}

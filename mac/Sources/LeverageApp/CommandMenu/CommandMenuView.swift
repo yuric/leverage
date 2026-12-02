@@ -103,6 +103,8 @@ struct CommandMenuView: View {
                 Spacer(minLength: 8)
                 if entry.destination == .addTask {
                     shortcut(MainWindowShortcut.addTask.label, accessibility: ShellCopy.addTask.text)
+                } else if case .solution(_, let number) = entry.destination {
+                    shortcut(String(number), accessibility: entry.title)
                 } else if isSelected {
                     shortcut("↩", accessibility: CommandMenuCopy.useReturn.text)
                 }

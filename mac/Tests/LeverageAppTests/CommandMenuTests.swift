@@ -46,6 +46,46 @@ struct CommandMenuTests {
         #expect(context.navigator.openInboxID == newer.id)
     }
 
+    @Test("a numbered menu option keeps the focused item, revision and amount after the owner changes focus")
+    func numberedMenuKeepsOriginalPick() async throws {
+        let rig = ShellRig()
+        let context = context(rig)
+        var first = NeedsYouFixtures.item(.taskBudgetReached, seq: 4)
+        first.revision = 3
+        first.solutions = [
+            InboxSolution(choice: .raiseCap, text: "Raise the cap to $12.", shownValues: ["budget_cap": .number(12)]),
+            InboxSolution(choice: .other, text: "Other")
+        ]
+        let second = NeedsYouFixtures.pastRound(seq: 5)
+        let open = Locked([first, second])
+        rig.owner.script {
+            $0.listInbox = { _, _ in InboxPage(items: open.value, nextAfterSeq: 5) }
+            $0.submitSolution = { _, key in .refused(
+                Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .changeTaskCap) }
+        }
+        context.navigator.open(inboxItem: first.id)
+        await context.needsYou.load()
+        let menu = CommandMenuModel(context: context)
+        let original = try #require(menu.entries.first { $0.title == "1. Raise the cap to $12." })
+        #expect(menu.entries.contains { $0.title == "2. Other" })
+        menu.query = "cap"
+        #expect(menu.entries.contains { $0.id == original.id })
+        context.navigator.open(inboxItem: second.id)
+        open.value = [second]
+        await context.needsYou.load()
+        await menu.perform(original)
+        #expect(context.needsYou.solutionEditor?.id == first.id)
+        context.needsYou.solutionText = "15"
+        await context.needsYou.confirmSolution()
+        let call = try #require(rig.owner.calls.last { $0.operation == .changeTaskCap })
+        #expect(call.path["id"] == first.aboutID.contractString)
+        #expect(call.body?["binding"]?["item_id"] == .string(first.id.contractString))
+        #expect(call.body?["binding"]?["revision"] == .number(3))
+        #expect(call.body?["binding"]?["shown_values"] == .object(["budget_cap": .number(12)]))
+        #expect(call.body?["budget_cap"] == .number(15))
+        #expect(context.needsYou.failure(for: first.id) != nil)
+    }
+
     @Test("search combines the visible actions and screens with server titles and caps the grouped rows")
     func search() async throws {
         let rig = ShellRig()

@@ -4,6 +4,7 @@ import SwiftUI
 struct AgentFloorContent: View {
     let floor: AgentFloorModel
     let roster: RosterModel
+    let needsYou: NeedsYouModel
     var selectedSeatID: UUID?
     let connect: () -> Void
     let openCredentials: () -> Void
@@ -88,7 +89,7 @@ struct AgentFloorContent: View {
                     ) {
                         ForEach(snapshot.cards) { card in
                             AgentFloorCardView(
-                                view: AgentFloorCardPresentation(card: card, asOf: snapshot.asOf), roster: roster,
+                                view: AgentFloorCardPresentation(card: card, asOf: snapshot.asOf), roster: roster, needsYou: needsYou,
                                 connect: connect, openTask: openTask, openItem: openItem)
                                 .id(card.id)
                         }
@@ -141,6 +142,7 @@ struct AgentFloorContent: View {
 private struct AgentFloorCardView: View {
     let view: AgentFloorCardPresentation
     let roster: RosterModel
+    let needsYou: NeedsYouModel
     let connect: () -> Void
     let openTask: (UUID) -> Void
     let openItem: (UUID) -> Void
@@ -228,7 +230,21 @@ private struct AgentFloorCardView: View {
         if let line = view.waitLine { secondary(line) }
         if let item = card.oldestItem, let title = view.oldestItemHeading {
             Text(verbatim: title).fontWeight(.medium)
-            if let detail = item.detail, !detail.isEmpty { Text(verbatim: detail) }
+            if let options = view.inlineOptions(model: needsYou) {
+                if let needed = NeedsYouCopy.needed(for: item.kind) { secondary(needed) }
+                if let tried = item.tried { Text(verbatim: tried) }
+                if let agent = item.agentName, agent != card.seat.name { secondary(agent) }
+                if let task = options.row.taskID {
+                    Button(AgentsCopy.openTask.text) { openTask(task) }
+                        .accessibilityLabel(view.actionLabel(.openTask))
+                }
+                options
+                if let failure = needsYou.failure(for: item.id) {
+                    Text(verbatim: failure).foregroundStyle(Tokens.Tone.stop.foreground)
+                }
+            } else if let detail = item.detail, !detail.isEmpty {
+                Text(verbatim: detail)
+            }
             Button(AgentsCopy.openItem.text) { openItem(item.id) }
                 .accessibilityLabel(view.actionLabel(.openItem))
             if let more = view.moreItemsLine { secondary(more) }
@@ -256,6 +272,15 @@ private struct AgentFloorCardView: View {
         case .connect: connect()
         default: break
         }
+    }
+}
+
+extension AgentFloorCardPresentation {
+    @MainActor
+    func inlineOptions(model: NeedsYouModel) -> NeedsYouOptions? {
+        guard card.state == .waitingOnYou, let item = card.oldestItem else { return nil }
+        let row = model.row(for: item)
+        return row.solutions.isEmpty ? nil : NeedsYouOptions(row: row, model: model, sourceID: card.id)
     }
 }
 

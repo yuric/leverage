@@ -40,6 +40,7 @@ struct CommandMenuEntry: Identifiable {
         case openSelectedTask
         case taskAction(TaskPageCommand)
         case taskInbox(UUID)
+        case solution(item: UUID, number: Int)
     }
 
     let destination: Destination
@@ -60,6 +61,7 @@ final class CommandMenuModel {
     }
 
     private let context: ScreenContext
+    private let focusedInbox: NeedsYouRow?
     private let task: TaskPageModel?
     private let taskWasOpen: Bool
     private let taskTitle: String?
@@ -80,6 +82,11 @@ final class CommandMenuModel {
 
     init(context: ScreenContext) {
         self.context = context
+        if context.navigator.place == .needsYou, let selected = context.navigator.selectedInboxID {
+            focusedInbox = context.needsYou.rows.first { $0.id == selected }
+        } else {
+            focusedInbox = nil
+        }
         if let id = context.focusedTaskID {
             let page = context.taskPageModel(for: id)
             self.task = page
@@ -178,6 +185,13 @@ final class CommandMenuModel {
 
     private var actionEntries: [CommandMenuEntry] {
         var actions = [CommandMenuEntry(destination: .addTask, group: .action, title: ShellCopy.addTask.text)]
+        if let row = focusedInbox {
+            actions += row.solutions.enumerated().map { index, solution in
+                let number = index + 1
+                return CommandMenuEntry(destination: .solution(item: row.id, number: number), group: .action,
+                                        title: NeedsYouCopy.numbered(number, text: solution.text), subtitle: row.heading)
+            }
+        }
         guard let task else { return actions }
         let subtitle = task.title.isEmpty ? taskTitle : task.title
         actions.append(CommandMenuEntry(destination: .openSelectedTask, group: .action,
@@ -221,6 +235,10 @@ final class CommandMenuModel {
             guard let task, task.allows(action) else { return }
             context.openTaskPage(task)
             await task.perform(action)
+        case .solution(let id, let number):
+            guard let row = focusedInbox, row.id == id else { return }
+            navigator.open(inboxItem: id)
+            await context.needsYou.pick(number: number, on: row)
         case .taskInbox(let id):
             guard task?.hasOpenInboxItem(id) == true else { return }
             navigator.open(inboxItem: id)
