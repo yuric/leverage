@@ -35,6 +35,31 @@ class AccessResponsesTest < ActionDispatch::IntegrationTest
     assert_nil AccessRequest.find(request_access.fetch("rid")).solutions
   end
 
+  test "the owner sees the latest saved response and its exact read status on the access item" do
+    ids = request_access
+    owner = @scenario.owner_token
+    command("save_access_response", owner, { "text" => "First response." }, ids: ids)
+    call("get_access_response", token: @token, ids: ids)
+    assert_response :ok
+    command("save_access_response", owner, { "text" => "Latest response." }, ids: ids)
+    call("list_inbox", token: owner)
+    assert_response_matches_contract
+    item = response.parsed_body.fetch("items").find { |row| row.dig("facts", "access_request_id") == ids["rid"] }
+    shown = item.fetch("latest_response")
+    assert_equal [ "Latest response.", nil ], shown.values_at("text", "read_at")
+    assert_equal [ @builder.id, @builder.name ], [ item.dig("facts", "asking_seat_id"), item.fetch("agent_name") ]
+    call("get_access_response", token: @token, ids: ids)
+    assert_response :ok
+    call("list_inbox", token: owner)
+    assert_response_matches_contract
+    latest = response.parsed_body.fetch("items").find { |row| row.fetch("id") == item.fetch("id") }.fetch("latest_response")
+    assert_equal shown.except("read_at"), latest.except("read_at")
+    assert latest.fetch("read_at").present?
+    call("list_inbox", token: Scenario.new.owner_token)
+    assert_response :ok
+    assert_empty response.parsed_body.fetch("items")
+  end
+
   test "a held task offers saved responses only to their asking seat, even after release" do
     ids = request_access
     %w[First Second].each { |text| command("save_access_response", @scenario.owner_token, { "text" => text }, ids: ids) }

@@ -20,6 +20,11 @@ module Leverage
           @params = ctx.request.params
           @seat = Seat.find_by(id: ctx.request.caller_id, workspace_id: ctx.workspace.id) || raise(NotFound, "No such seat")
           @task = Task.find_by(id: @params["id"], workspace_id: ctx.workspace.id) || raise(NotFound, "No such task")
+          if @params["job_id"]
+            @job = Job.find_by(workspace_id: ctx.workspace.id, task_id: @task.id, id: @params["job_id"]) || raise(NotFound, "No such job")
+            @live_job = Jobs.live_held_by(ctx.workspace.id, [ @seat.id ], ctx.at).exists?(id: @job.id)
+            return
+          end
           return if @task.holder_seat_id == @seat.id
 
           @job = Jobs.held(@seat, ctx.at)
@@ -28,6 +33,8 @@ module Leverage
         end
 
         def refusals(_ctx)
+          return [ "invalid_state" ] if @params["job_id"] && !@live_job
+
           codes = if @job then []
           elsif @review then Eligibility.review_refusals(@review, @seat)
           else Eligibility.task_refusals(@task, @seat)

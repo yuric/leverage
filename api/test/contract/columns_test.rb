@@ -35,7 +35,7 @@ class ColumnsTest < Minitest::Test
     # hold or the stopped action's approval job.
     # Needs you also joins the item’s contextual task, project and agent, attempted work,
     # options, item notes and per-agent mention entries for the owner (FR-137 to FR-141).
-    "InboxItem" => %w[opened_seq detail solutions notes needed tried task_title project_name agent_name mentions],
+    "InboxItem" => %w[opened_seq detail solutions notes latest_response needed tried task_title project_name agent_name mentions],
     # Chat resolves the author’s display name and the attached task’s title and state.
     "ChatMessage" => %w[author_name attached_task],
     # An access request joins its hold’s detail and its recorded response rows.

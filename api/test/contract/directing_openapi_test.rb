@@ -8,6 +8,21 @@ class DirectingOpenapiTest < Minitest::Test
   def validator(name) = JSONSchemer.openapi(Leverage::Contract.openapi).ref("#/components/schemas/#{name}")
   def id(number) = format("00000000-0000-4000-8000-%012d", number)
 
+  def test_owner_inbox_status_and_activity_notes_are_optional_and_erased_notes_keep_their_identity
+    inbox = schemas.fetch("InboxItem")
+    assert_equal({ "$ref" => "#/components/schemas/AccessResponse" }, inbox.dig("properties", "latest_response", "anyOf")&.first)
+    refute_includes inbox.fetch("required"), "latest_response"
+    page = schemas.fetch("EventsPage")
+    assert_equal "#/components/schemas/InboxNote", page.dig("properties", "notes", "items", "$ref")
+    refute_includes page.fetch("required"), "notes"
+    note = schemas.fetch("InboxNote").fetch("examples").first
+    assert validator("EventsPage").valid?({ "events" => [], "next_after_seq" => 0, "notes" => [ note.merge("text" => nil) ] })
+    refute validator("InboxNote").valid?(note.merge("text" => ""))
+    refute validator("InboxNote").valid?(note.except("id"))
+    refute schemas.fetch("Event").fetch("properties").key?("notes")
+    refute schemas.fetch("AccessRequest").fetch("properties").key?("notes")
+  end
+
   def test_owner_status_distinguishes_an_ended_attempt_from_the_same_mention_after_ask_again
     shape = validator("OwnerMentionStatus")
     example = schemas.fetch("OwnerMentionStatus").fetch("examples").first
@@ -19,6 +34,14 @@ class DirectingOpenapiTest < Minitest::Test
       refute shape.valid?(waiting.merge("state" => "withdrawn", "can_ask_again" => true))
     end
     refute shape.valid?(example.merge("ending" => nil, "can_ask_again" => true))
+  end
+
+  def test_cost_can_bind_the_report_to_one_claimed_job_or_use_the_existing_task_request
+    shape = validator("ReportCostRequest")
+    report = { "tokens" => 12, "spend" => 0.25 }
+    assert shape.valid?(report)
+    assert shape.valid?(report.merge("job_id" => "00000000-0000-4000-8000-000000000001"))
+    refute shape.valid?(report.merge("job_id" => "the current task"))
   end
 
   def test_blocking_questions_and_access_accept_legacy_requests_and_two_or_three_solutions

@@ -10866,7 +10866,7 @@
         "properties": {
           "id": {"type": "string", "format": "uuid"},
           "inbox_item_id": {"type": "string", "format": "uuid"},
-          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "text": {"type": ["string", "null"], "minLength": 1, "pattern": "\\S", "maxLength": 4000},
           "created_at": {"type": "string", "format": "date-time"}
         },
         "required": ["id", "inbox_item_id", "text", "created_at"],
@@ -14589,6 +14589,11 @@
             "minimum": 0,
             "maximum": 100000,
             "description": "US dollars since the last report. One report carries at most 100000; a total holds at most 99999999.999999."
+          },
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Charge this live claimed job on the named task. The authenticated seat must still hold this job. The cost goes to its project, including when the agent also holds the task."
           },
           "run_ceiling_reached": {
             "type": "boolean",
@@ -18958,6 +18963,11 @@
               "$ref": "#/components/schemas/Event"
             }
           },
+          "notes": {
+            "type": "array",
+            "description": "Owner notes named by this page's inbox.note_added events. A deleted note retains its id and time with null text.",
+            "items": {"$ref": "#/components/schemas/InboxNote"}
+          },
           "next_after_seq": {
             "type": "integer",
             "minimum": 0
@@ -19193,6 +19203,7 @@
             ]
           },
           "suggested_value": {"anyOf": [{"$ref": "#/components/schemas/SolutionValues"}, {"type": "null"}]},
+          "latest_response": {"anyOf": [{"$ref": "#/components/schemas/AccessResponse"}, {"type": "null"}]},
           "notes": {"type": "array", "items": {"$ref": "#/components/schemas/InboxNote"}},
           "needed": {
             "anyOf": [{"type": "string", "minLength": 1, "pattern": "\\S"}, {"type": "null"}]
