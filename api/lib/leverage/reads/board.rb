@@ -54,10 +54,11 @@ module Leverage
           waiting_builders = Action.where(workspace_id: workspace_id, task_id: finishing.map(&:id), state: "approved")
             .distinct.pluck(:task_id).to_set
 
+          tags = TaskTags.new(workspace_id, tasks)
           { tasks: tasks.map do |task|
               open = holds.fetch(task.id, [])
               card(task, open, item_json[task.id]&.first, waits.fetch(task.id))
-                .merge(checking: pending.key?(task.id) && open.empty?, check_reason: check_reason(open, reasons),
+                .merge(tags: tags.owner(task.id), checking: pending.key?(task.id) && open.empty?, check_reason: check_reason(open, reasons),
                   waits_for_builder: waiting_builders.include?(task.id),
                   waits_for_stronger_agent: task.state == "ready" && !task.minimum_strength_rank.nil?)
             end,

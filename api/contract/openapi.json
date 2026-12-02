@@ -12496,7 +12496,7 @@
                 }
               ]
             },
-            "maxItems": 20,
+            "maxItems": 200,
             "description": "The whole resulting tag set. Omit it to preserve existing tags. Name kept tags by id and revision."
           },
           "binding": {"$ref": "#/components/schemas/SolutionBinding"}
@@ -16029,7 +16029,7 @@
           "tags": {
             "type": "array",
             "items": {"$ref": "#/components/schemas/TagInput"},
-            "maxItems": 20
+            "maxItems": 200
           },
           "label_ids": {
             "type": "array",
@@ -24531,7 +24531,7 @@
           "tags": {
             "type": "array",
             "items": {"$ref": "#/components/schemas/TagInput"},
-            "maxItems": 20
+            "maxItems": 200
           },
           "label_names": {
             "type": "array",

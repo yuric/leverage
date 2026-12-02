@@ -68,7 +68,8 @@ module Leverage
         as_of = TaskTimeline.database_now
         steps = TaskTimeline.call(workspace_id, task.id, as_of: as_of)
 
-        { task: Shapes.task_summary(task),
+        tags = TaskTags.new(workspace_id, [ task ], inverse: true)
+        { task: Shapes.task_summary(task), tags: tags.owner(task.id), inverse_tags: tags.inverse(task.id),
           criteria: criteria.map { |criterion| Shapes.criterion(criterion, evidence.fetch(criterion.id, [])) },
           actions: actions(task, items, events),
           any_action_started: events.any? { |event| ACTION_STARTED.include?(event.type) },

@@ -54,6 +54,12 @@ module V1
       def grant_access = control("grant_access", "grant_access")
       def add_comment = control("add_task_comment", "add_comment")
 
+      def add_tag = control("add_tag", "add_tag")
+      def change_tag = tag_control("change_tag", "change_tag")
+      def remove_tag = tag_control("remove_tag", "remove_tag")
+      def resolve_tag = tag_control("resolve_task_tag", "resolve_tag")
+      def offer_blocked_again = control("offer_blocked_task_again", "offer_blocked_task_again")
+
       def save_access_response
         run_command("save_access_response", params: checked_body("save_access_response").merge("id" => uuid_param!(:id), "rid" => uuid_param!(:rid)))
       end
@@ -64,6 +70,10 @@ module V1
       end
 
       private
+
+      def tag_control(operation_id, command)
+        run_command(command, params: checked_body(operation_id).merge("id" => uuid_param!(:id), "tid" => uuid_param!(:tid)))
+      end
 
       # operation_id names the body to check, command the entry to run.
       def control(operation_id, command)

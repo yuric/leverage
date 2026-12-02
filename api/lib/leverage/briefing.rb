@@ -69,6 +69,7 @@ module Leverage
         **(work_rules ? { "work_rules" => work_rules } : {}),
         "contract" => contract(task),
         "answers" => answers(task),
+        "tags" => Reads::TaskTags.new(task.workspace_id, [ task ]).briefing(task),
         "comments" => Comments.for_task(task)
       }
     end

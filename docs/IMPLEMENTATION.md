@@ -224,12 +224,11 @@ As GitHub showed on 2026-12-02:
   [#107](https://github.com/yuric/leverage/pull/107). Claude
   [approved the contract](https://github.com/yuric/leverage/pull/107#issuecomment-7331231486).
   Claude [approved the floor and menu](https://github.com/yuric/leverage/pull/107#issuecomment-7333227427).
-  Claude [reviewed Solutions](https://github.com/yuric/leverage/pull/107#issuecomment-7337610884)
-  and requested a correction to suggested spending limits. The C3 revision
-  checks the current limit and spend. Remaining review notes cover bindings on
-  every Needs you pick, recommendations retained after an item changes,
-  attribution and the length of the reason, and the waiting state for an
-  unread access response.
+  Claude [approved Solutions](https://github.com/yuric/leverage/pull/107#issuecomment-7339189357).
+  C4 is implementing Blocked and Warning tags. C6 must bind every pick,
+  require an amount when accepting a recommended increase, and quote and
+  attribute its one-sentence reason. The waiting state for an unread
+  access response and stale nonmonetary recommendations still need checks.
 - **Hosted apps** are in this build by the owner's decision of 1 December
   2026. Their [PRD](hosted-apps/PRD.md), with proposed answers to its
   fifteen open questions, and
@@ -1876,7 +1875,7 @@ skeleton's pull request description, as rule AR-004 asks.
       cancel calls update subscriptions. The operator verifies those
       permissions before rollout.
 
-31. **Directing agents, checkpoints 1 through 3 ([#107](https://github.com/yuric/leverage/pull/107)).**
+31. **Directing agents, checkpoints 1 through 4 ([#107](https://github.com/yuric/leverage/pull/107)).**
     Decided by Claude on 2026-12-01, waiting for the owner's review.
 
     - Q1. Align the Open decisions wording with FR-139. Recommendations
@@ -1973,6 +1972,12 @@ skeleton's pull request description, as rule AR-004 asks.
       The Mac keeps a fallback for future work kinds. Analytics counts
       spend reported against a mention attempt as replying.
       [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7338212705).
+
+    - Q20. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Add task and Edit contract accept up to 200 tag entries at the HTTP
+      boundary. The command refuses a resulting set of more than 20 under
+      the workspace lock with `invalid_state`, before changing anything.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7339486011).
 
 ## Waiting for the owner
 
