@@ -32,12 +32,26 @@ enum TaskTagCopy {
     }
     static func unblocking(_ name: String) -> String { "\(name) is unblocking" }
     static func offer(_ names: String) -> String { "Offer it to \(names) again" }
-    static func history(_ tag: TaskTag) -> String? {
+    static func history(_ tag: TaskTag, events: [EventRecord], names: [LogName]) -> String? {
         switch tag.resolutionSource {
-        case .holder: return "Resolved by the agent" + (tag.resolutionEvidence.map { " · \($0.value)" } ?? "")
+        case .holder:
+            let holder = author(of: .taskTagResolved, for: tag, events: events, names: names) ?? "the agent"
+            return "Resolved by \(holder)" + (tag.resolutionEvidence.map { " · \($0.value)" } ?? "")
         case .owner: return "Resolved by you"
         case .namedTaskDone: return "Resolved when the related task reached Done"
-        case nil: return tag.downgradeReason
+        case nil:
+            guard let reason = tag.downgradeReason else { return nil }
+            let holder = author(of: .taskTagChanged, for: tag, events: events, names: names) ?? "The agent"
+            return AgentReasonCopy.attributed(reason, to: holder)
         }
+    }
+
+    private static func author(of type: EventType, for tag: TaskTag, events: [EventRecord], names: [LogName]) -> String? {
+        let actor = events.last { event in
+            event.type == type && event.actorKind == .seat && event.subjectID == tag.id
+                && event.payload["revision"]?.numberValue == Double(tag.revision)
+        }?.actorID
+        guard let actor else { return nil }
+        return names.first { $0.kind == .seat && $0.id == actor }?.name
     }
 }

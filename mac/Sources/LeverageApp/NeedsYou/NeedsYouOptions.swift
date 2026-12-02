@@ -13,7 +13,8 @@ struct NeedsYouOptions: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(row.solutions.enumerated()), id: \.offset) { index, solution in
                 let label = NeedsYouCopy.numbered(index + 1, text: solution.text)
-                if solution.choice == .reply, let entry = NumberedPick(row: row, solution: solution).mention {
+                if let entry = NumberedPick(row: row, solution: solution).mention,
+                   index == 0 || row.solutions[index - 1].shownValues["mention_id"] != solution.shownValues["mention_id"] {
                     OwnerMentionSource(entry: entry)
                 }
                 if solution.choice == .other {
@@ -26,7 +27,7 @@ struct NeedsYouOptions: View {
                     .accessibilityLabel(label)
                     if solution.recommended {
                         Text(NeedsYouCopy.recommended.text).font(.caption.bold())
-                        if let reason = solution.reason { Text(verbatim: reason).font(.caption) }
+                        if let reason = solution.attributedReason { Text(verbatim: reason).font(.caption) }
                     }
                 }
             }
@@ -177,7 +178,8 @@ private struct NumberedSolutionSheet: View {
             case .changeBudget, .raiseCap:
                 TextField(NeedsYouCopy.amount.text, text: $model.solutionText)
                     .accessibilityLabel(NeedsYouCopy.amount.text)
-                Text(NeedsYouCopy.solutionAmountHint.text).font(.caption)
+                Text((pick.solution.requiresEnteredIncrease ? NeedsYouCopy.solutionIncreaseHint : .solutionAmountHint).text)
+                    .font(.caption)
             case .returnForRework:
                 Text(NeedsYouCopy.criteriaToReopen.text)
                 ForEach(model.solutionCriteria, id: \.id) { criterion in

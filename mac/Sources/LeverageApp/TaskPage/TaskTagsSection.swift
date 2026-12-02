@@ -17,7 +17,9 @@ struct TaskTagsSection: View {
                     } else {
                         Text(verbatim: text).foregroundStyle(tone.foreground)
                     }
-                    if let history = TaskTagCopy.history(entry.tag) { Text(verbatim: history).font(.caption) }
+                    if let history = TaskTagCopy.history(entry.tag, events: page.events, names: page.names) {
+                        Text(verbatim: history).font(.caption)
+                    }
                 }
                 ForEach(page.inverseTags ?? []) { entry in
                     link(TaskTagCopy.inverse(entry), state: entry.sourceTask.state, taskID: entry.tag.taskID)

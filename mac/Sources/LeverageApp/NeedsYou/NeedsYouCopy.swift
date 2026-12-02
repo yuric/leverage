@@ -64,7 +64,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
 
     case unavailableOption, acknowledge
     case reviewCriterionLabel, minimumStrengthLabel, taskSpendingLimit
-    case solutionAmountHint, other, recommended, saveResponse, settleRequest, saveNote, addComment, addedComment
+    case solutionAmountHint, solutionIncreaseHint, other, recommended, orchestratorSource, saveResponse, settleRequest, saveNote, addComment, addedComment
     case chooseToClose, readBy, saved, tried, chooseAction
 
     var text: String {
@@ -75,6 +75,8 @@ enum NeedsYouCopy: OwnerFacingCopy {
         case .minimumStrengthLabel: "Minimum model strength"
         case .taskSpendingLimit: "Task spending limit in US dollars"
         case .solutionAmountHint: "Use up to six decimal places. Leave it empty for no limit."
+        case .solutionIncreaseHint: "Enter a higher cap, using up to six decimal places."
+        case .orchestratorSource: "The orchestrator"
         case .other: "Other"
         case .recommended: "Recommended"
         case .saveResponse: "Save response"

@@ -18,6 +18,15 @@ struct NumberedPick: Identifiable, Equatable {
     }
 }
 
+extension InboxSolution {
+    var requiresEnteredIncrease: Bool { choice == .raiseCap && recommended }
+
+    var attributedReason: String? {
+        guard recommended, let reason else { return nil }
+        return AgentReasonCopy.attributed(reason, to: NeedsYouCopy.orchestratorSource.text)
+    }
+}
+
 struct OtherSolutionDraft {
     let pick: NumberedPick
     var sourceID: UUID?
@@ -50,16 +59,7 @@ extension NeedsYouModel {
         failures[row.id] = nil
         switch binding.choice {
         case .openTask, .openAgents:
-            do {
-                let destination = try await api.inboxNavigation(binding)
-                if destination.screen == .agents { openAgents() }
-                if destination.screen == .task, let task = destination.taskID { openTask(task, false) }
-            } catch {
-                failures[row.id] = ShellCopy.sentence(for: error).text
-                if case LeverageClientError.refused(let refusal) = error, refusal.code == .invalidState {
-                    unavailableSolution = row.heading
-                }
-            }
+            await navigate(binding, from: row)
         case .editContract, .completeContract, .returnForRework:
             guard let page = await pageForEditor(pick) else { return }
             if binding.choice == .returnForRework {
@@ -176,7 +176,10 @@ extension NeedsYouModel {
         switch pick.solution.choice {
         case .reply: return !text.isEmpty && text.unicodeScalars.count <= AddCommentRequest.textLimit
         case .overrideOnce: return !text.isEmpty
-        case .raiseCap, .changeBudget: return text.isEmpty || SpendingAmount.parse(text, locale: locale, fractionDigits: 6) != nil
+        case .raiseCap, .changeBudget:
+            let amount = SpendingAmount.parse(text, locale: locale, fractionDigits: 6)
+            if pick.solution.requiresEnteredIncrease { return amount.map { $0 > 0 } ?? false }
+            return text.isEmpty || amount != nil
         default: return true
         }
     }
@@ -186,8 +189,29 @@ extension NeedsYouModel {
         await submit(pick, enteredText: solutionText.trimmingCharacters(in: .whitespacesAndNewlines), actionID: actionID)
     }
 
-    func openContextTask(_ row: NeedsYouRow) {
-        if let id = row.taskID { openTask(id, false) }
+    func openContextTask(_ row: NeedsYouRow) async {
+        guard row.taskID != nil, let revision = row.item?.revision else { return }
+        let binding = SolutionBinding(itemID: row.id, revision: revision, choice: .openTask, shownValues: [:])
+        await navigate(binding, from: row)
+    }
+
+    private func navigate(_ binding: SolutionBinding, from row: NeedsYouRow) async {
+        guard !isBusy(row.id) else { return }
+        busy.insert(row.id)
+        failures[row.id] = nil
+        defer { busy.remove(row.id) }
+        do {
+            let destination = try await api.inboxNavigation(binding)
+            switch destination.screen {
+            case .agents: openAgents()
+            case .task: if let task = destination.taskID { openTask(task, false) }
+            }
+        } catch {
+            failures[row.id] = ShellCopy.sentence(for: error).text
+            if case LeverageClientError.refused(let refusal) = error, refusal.code == .invalidState {
+                unavailableSolution = row.heading
+            }
+        }
     }
 
     private func stale(_ row: NeedsYouRow) {

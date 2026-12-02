@@ -163,7 +163,7 @@ struct NeedsYouRowView: View {
                 if let agent = item.agentName { Text(verbatim: agent) }
                 if let tried = item.tried { detail(NeedsYouCopy.tried.text, tried) }
                 if row.taskID != nil {
-                    Button(NeedsYouCopy.openTask.text) { model.openContextTask(row) }
+                    Button(NeedsYouCopy.openTask.text) { Task { await model.openContextTask(row) } }
                         .buttonStyle(.link)
                         .accessibilityLabel(NeedsYouCopy.openTask.text)
                 }
