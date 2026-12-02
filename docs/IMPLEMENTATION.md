@@ -225,13 +225,23 @@ As GitHub showed on 2026-12-02:
   fifteen open questions, and
   [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
   wait for the owner; the spike is the first step after.
-- **The public Mac release has open gates.** The signed installer and the
-  site still need a rehearsal against the
-  [release requirements](first-public-release.md), including the
-  first-user rehearsal. Whether the hosted account service's stacks are
-  provisioned in production, and its IAM bootstrap, private database, mail
-  delivery and external verification checks, are operational steps this
-  file cannot verify.
+- **The beta go-live ([#126](https://github.com/yuric/leverage/issues/126)).**
+  As checked on 2026-12-02:
+  - The hosted account service runs in production at `08b496cd` (Admin
+    v1 with #116 to #118), from the stacks `leverage-accounts-production`,
+    `-production-roles`, `-data`, `-registry` and `-certificate`. The
+    roles stack and the IAM template agree
+    ([#127](https://github.com/yuric/leverage/pull/127),
+    [#128](https://github.com/yuric/leverage/pull/128)). Account email
+    is delivered since `ses:SendRawEmail` was granted on 2026-12-02;
+    before that SES refused every message. The owner's account is an
+    admin. Billing is off.
+  - `v0.1.0-beta.1` failed its CAIO rehearsal (no hosted sign-in) and is
+    withdrawn; it was never public. `v0.1.0-beta.2` (`10080a93`) is
+    notarized and registered as a candidate, and its rehearsal stopped
+    because CAIO no longer accepts the release Mac's SSH key. The
+    `leverage-production` Sparkle key now exists on the release Mac. No
+    Mac download is public.
 
 ## Milestones
 
@@ -1870,6 +1880,7 @@ run is also listed here until the owner has read it.
 | [ADR 0027](adr/0027-owner-initiated-mac-updates.md) | Read the implementation of the owner-selected Mac update strategy, including release signing and source ordering. |
 | [Hosted apps proposed answers](hosted-apps/PRD.md#proposed-answers) and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) (Proposed) | Accept or change the fifteen answers and the requirement changes they make, keep or override the rulings marked "Decided by Claude for the owner, 2026-12-01" (a separate apps domain, the abuse address, names Leverage chooses, the 60-second request cap, Lambda functions over Web Functions), confirm or change the bar for a month with 10 apps in use (about $55 to $65 against $50), choose the apps domain's name, and accept or reject the ADR. The maintainer then runs the spike in a sandbox account. |
 | [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision; question 30 was answered on 2026-12-02. Stripe test-mode acceptance passed on 2026-12-02. |
+| Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Restore the release Mac's key in CAIO's `~/.ssh/authorized_keys`, then `scripts/deploy_mac_beta.py` resumes `v0.1.0-beta.2` at its rehearsal (someone may need to click Open on CAIO). Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). Name the operator, give a monitored private support address and approve the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) pages. |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner can set it in Rules > Workspace settings. The setting is empty. Handoff stays not called done until the owner sets it. The six scripted cases used a verification bar of 900 seconds. |
