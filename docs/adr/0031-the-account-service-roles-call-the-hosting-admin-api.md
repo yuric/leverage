@@ -6,6 +6,9 @@ Proposed on 2026-12-02 and accepted the same day by Claude as the owner's
 delegated judge, open to the owner's override. The owner has not read it
 yet.
 
+Amends [ADR 0028](0028-host-the-account-service-with-a-web-task-role.md)'s
+role scopes only; ADR 0028 stays Accepted.
+
 ## Context
 
 [ADR 0028](0028-host-the-account-service-with-a-web-task-role.md) gives
@@ -14,22 +17,16 @@ its web task role the profile-image bucket and nothing else.
 [Hosted apps](../hosted-apps/PRD.md) needs both roles to call the hosting
 service's admin API, and the account service to answer calls from the
 hosting service ([ADR 0030](0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#between-services),
-FR-182 to FR-185). ADR 0030's consequences ask for an ADR superseding ADR
-0028's role scopes when this is built. An accepted ADR is not rewritten,
-so this one states the whole current hosting decision of the account
-service and supersedes ADR 0028.
+FR-182 to FR-185). ADR 0030's consequences ask for an ADR that changes ADR
+0028's role scopes when this is built. A delegated run does not supersede
+an accepted ADR ([AGENTS.md](../../AGENTS.md#source-of-truth)), so this one
+amends ADR 0028's two task role scopes and nothing else. Everything else
+ADR 0028 decides about hosting the account service stands as written there.
 
 ## Decision
 
-Run the existing Rails image on ECS Fargate in us-east-1. One service runs
-Puma behind a host-specific HTTPS listener and one runs the outbox worker.
-Each release uses an immutable ECR image digest. RDS PostgreSQL runs in two
-dedicated private subnets with an isolated route table. A database security
-group allows connections from account tasks; Rails connects with an
-application database role over verified TLS. A separate release task
-prepares this role.
-
-The task roles, each scoped to what its process does:
+The two task roles of ADR 0028 keep what that ADR gives them and gain the
+hosting admin API. Each stays scoped to what its process does:
 
 - The **worker** role sends mail with SES from the one configured address,
   and may invoke the hosting admin API's function URL
@@ -64,10 +61,8 @@ window, so a captured header is good for one call.
 
 ## Consequences
 
-The consequences of ADR 0021 and ADR 0028 still hold: a single database
-instance and one task per service, possible sign-in interruption during
-maintenance, 14 days of encrypted automated backups, and the costs
-Leverage pays. In addition:
+The consequences of ADR 0028, and through it of ADR 0021, still hold. In
+addition:
 
 - The IAM administrator updates the IAM bootstrap stack with the apps
   account before the service stack is given the admin function URL, in

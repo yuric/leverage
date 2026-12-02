@@ -225,8 +225,15 @@ As GitHub showed on 2026-12-02:
   waits for the owner. The main PRD holds them as FR-170 to FR-188. The
   contract, the server, the hosting service with its CloudFormation, the
   account service's part and the Mac side are in one pull request from
-  `feat/hosted-apps-integrate`. Nothing has run on AWS: the spike and
-  the deploy wait for the owner's AWS sign-in. Deploys cannot succeed
+  `feat/hosted-apps-integrate`. Nothing has run on AWS, and merging
+  deploys nothing: the spike and the deploy wait for the owner's AWS
+  sign-in and for the
+  [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy).
+  On 2 December 2026 the owner decided to create the AWS Organization in
+  the shared account 138035228493, which becomes its management account,
+  and to deploy as root; [ADR 0030's amendment](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-02-the-shared-account-is-the-management-account-owners-decision) records it and its
+  guard gap: service control policies never bind the management account,
+  so it runs no Hosted apps workload. Deploys cannot succeed
   until the hosting service is deployed and its origin is compiled into
   public Mac builds and its receipt public keys are in the API's
   `LEVERAGE_HOSTING_KEYS` ([Deployment](DEPLOY.md#hosted-apps)). Until
@@ -239,6 +246,15 @@ As GitHub showed on 2026-12-02:
   version 1 enums of `hold.opened`, `hold.closed`, `inbox.opened` and
   `inbox.resolved` in place, so #107 merges main and adds its values beside
   these.
+
+  Two assertions of `api/test/contract/state_machine_test.rb` changed
+  with it, both for FR-173's Deploy a live app waived In review:
+  - the L139 lease test (`test_a_row_that_settles_an_action_applies_the_lease_rule_of_l139`)
+    skips rows from `in_review`, since no action has been requested yet
+    and no lease is due;
+  - `test_a_waive_closes_the_errored_gate_of_its_action` checks only
+    waives from `finishing`, since In review the waived deploy is still
+    contracted and has no errored gate to close.
 - **The beta go-live ([#126](https://github.com/yuric/leverage/issues/126)).**
   As checked on 2026-12-02:
   - The hosted account service runs in production at `08b496cd` (Admin
@@ -256,6 +272,84 @@ As GitHub showed on 2026-12-02:
     because CAIO no longer accepts the release Mac's SSH key. The
     `leverage-production` Sparkle key now exists on the release Mac. No
     Mac download is public.
+
+### Gates before the first Hosted apps deploy
+
+Merging Hosted apps deploys nothing in `hosting/`, `accounts/` or
+`infra/`. The final adversarial review of the pull request named eight
+things that must be fixed before anything of Hosted apps is deployed.
+Each is open until a pull request closes it; the places cited are those of
+this revision.
+
+1. **Cost has no ceiling.** Open. No `AWS::Budgets` budget or cost anomaly
+   monitor exists in `infra/hosted-apps/`. The cluster's `MaxCapacity: 4`
+   (`infra/hosted-apps/database.yaml:68`) lets one busy app cost about
+   $350 a month. The only cost alarm, `leverage-hosting-cluster-awake-24h`
+   (`infra/hosted-apps/alarms.yaml:64-80`), fires after 24 hours awake. A
+   shared static site has no total-size or file-count cap
+   (`hosting/lib/hosting/deployer.rb:219-230`), files over 4 MB are
+   redirected to presigned S3 URLs (`hosting/lib/hosting/router.rb:151-152`),
+   and CloudFront uses the CachingDisabled policy
+   (`infra/hosted-apps/service.yaml:505`), so egress has no limit. To
+   close: a $50 budget with alerts, ACU capped at 1 to 2 until the spike
+   measures real use, an alarm after a few hours awake, a cap on a site's
+   bytes and file count, and large files served through CloudFront with
+   caching.
+2. **The public control API has the database administrator's role and no
+   throttle.** Open. Its function URL is `AuthType: NONE`
+   (`infra/hosted-apps/service.yaml:191-195`) and no hosting function has
+   reserved concurrency in `service.yaml`. Any well-formed bearer makes an
+   account service call and an STS call
+   (`hosting/lib/hosting/control_api.rb:50-52`), and `GET /v1/keys` calls
+   KMS on every request (`control_api.rb:270-275`,
+   `hosting/lib/hosting/aws/services.rb:37`). Control runs as
+   `leverage-hosting` (`service.yaml:165`), which holds the database
+   administrator secret, `rds-data:ExecuteStatement` and invoke rights on
+   `app-*` (`infra/hosted-apps/roles.yaml:147-167`). To close: a narrow
+   role of control's own; CloudFront and WAF rate rules or a concurrency
+   cap in front; public keys and invalid tokens cached.
+3. **The owner's session token goes to the hosting service.** Open. The
+   helper sends the owner's full hosted account session as the hosting
+   bearer (`mac/Sources/LeverageKit/HostingClient.swift:423`), and the
+   hosting service forwards it to the account service
+   (`hosting/lib/hosting/accounts_client.rb:24-25`). To close: the account
+   service mints a short-lived token whose audience is only the hosting
+   service.
+4. **One app can starve the shared database.** Open. `statement_timeout`
+   is a role setting the app's login can override
+   (`hosting/lib/hosting/app_database.rb:12`, `:40`); the guard ends only
+   statements over 60 seconds (`app_database.rb:59-62`), once a minute
+   (`infra/hosted-apps/service.yaml:440`). At the 1 GB cap the login only
+   gets `CONNECTION LIMIT 0` (`hosting/lib/hosting/jobs.rb:91-94`,
+   `app_database.rb:50`), which leaves open sessions writing. To close: at
+   the cap, end the role's sessions and make its database read-only, and
+   tighten the guard.
+5. **Lock then Unlock can leave apps shared (FR-098).** Open.
+   `HostingRequest.set_state` (`accounts/app/models/hosting_request.rb:11-23`)
+   replaces an undelivered `disabled` with `active`, and the hosting
+   service turns Share off only on an applied `disabled`
+   (`hosting/lib/hosting/admin_api.rb:161-166`). To close: never replace
+   an undelivered `disabled`, or have Unlock also send Make private; and
+   alarm on the age of the oldest `hosting_requests` row.
+6. **An admin's Make private the owner can undo.** Open. Make private
+   (`hosting/lib/hosting/admin_api.rb:135-139`) sets no flag that
+   `set_share` (`hosting/lib/hosting/control_api.rb:240-247`) checks, so
+   the owner can share the app again at once. To close: a sticky
+   admin-private flag that `set_share` refuses with a 409.
+7. **The privacy page.** Open. [docs/admin/PRD.md](admin/PRD.md) (AD-7
+   and its privacy notice) requires the Privacy page to say that admins
+   can open private apps, and `marketing-page/privacy.html:38` still says
+   workspace files stay out of the hosted service.
+8. **Layer unpacking in the deploy worker.** Open. `read_layer`
+   (`hosting/lib/hosting/aws/registry.rb:106-118`) reads a whole layer
+   into memory, caps only its compressed size at 512 MB (`registry.rb:19`)
+   and gunzips and untars it with no limit on the decompressed size. It
+   runs in the deploy worker (`hosting/lib/hosting/deployer.rb:223`), whose
+   role `leverage-hosting-deploy` holds `lambda:CreateFunction`
+   (`infra/hosted-apps/roles.yaml:209`), the database administrator
+   secret (`roles.yaml:249-250`) and `kms:Sign` (`roles.yaml:288`). To
+   close: stream with a byte cap, and move extraction into a function that
+   can only read from ECR and write to S3.
 
 ## Milestones
 
@@ -1893,8 +1987,7 @@ run is also listed here until the owner has read it.
 | ADRs added in the delegated run | The owner has not read [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) (pinned versions, test tools, code units), [ADR 0003](adr/0003-contract-format.md) (contract format, `structure.sql`, the two database roles, `json_schemer`), [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md) (one app bundle), [ADR 0005](adr/0005-code-units-of-the-core-loop.md) (the Core loop's code units and build lanes), [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) (owner sign-in and tokens), [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) (the sweep and the `leverage_api` role), [ADR 0008](adr/0008-how-a-run-moves-to-another-account.md) (how a run moves to another account), [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md) (detectors and replies), [ADR 0010](adr/0010-daily-backup-and-restore.md) (backup and restore), [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md) (the gate and the writers), [ADR 0012](adr/0012-how-task-text-reaches-a-checker.md) (how task text reaches a checker) or [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md) (eval suites). Later ADRs have rows of their own below. |
 | Signed Mac update rehearsal | On a separate Mac, install a Developer ID release into Applications and update to a newer approved build of the same marketing version. Verify normal quit during download, extraction and the ready dialog. Check that Sparkle finishes cancellation before exit. Verify confirmed replacement and relaunch, helper shutdown and workspace migration. The disposable signing test verifies the two signatures and rejects altered bytes. |
 | [ADR 0027](adr/0027-owner-initiated-mac-updates.md) | Read the implementation of the owner-selected Mac update strategy, including release signing and source ordering. |
-| [Hosted apps](hosted-apps/PRD.md#proposed-answers) and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) | Accepted on 2026-12-01 by Claude as the owner's delegated judge, open to the owner's override, and folded into the main PRD as FR-170 to FR-188. ADR 0030's status is Accepted by Claude as the owner's delegated judge; the owner has not read it. Keep or override the fifteen answers and the rulings marked "Decided by Claude for the owner, 2026-12-01" (a separate apps domain, the abuse address, names Leverage chooses, the 60-second request cap, Lambda functions over Web Functions), and the gaps the contract step filled (the action kind `deploy`, the step kind `deploy`, the helper request kinds `deploy_app`, `set_share` and `remove_app`, the owner commands Retry snapshot, Retry build, Set app share and Remove app, the helper's failure reports, the 120-second helper request timer, and the Keychain requirement FR-188; [decisions.md](../api/contract/decisions.md#hosted-apps)). Confirm or change the bar for a month with 10 apps in use (about $55 to $65 against $50), and choose the apps domain's name. The maintainer then runs the spike in a sandbox account. |
-| [ADR 0031](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md), superseding ADR 0028 | Accepted on 2026-12-02 by Claude as the owner's delegated judge, open to the owner's override; the owner has not read it. It gives the account service's web and worker task roles the hosting admin API's function URL, for the account service's part of Hosted apps (FR-182 to FR-186) on `feat/hosted-apps-accounts`. Also read the choices made there: the hosting service names accounts by the account service's UUID (the "Hosted account ID" term); a signed random nonce on each identity header, kept in a nonce cache; and the abuse address shown on the account service's gate refusal page. |
+| Hosted apps (milestone 9) | Everything of Hosted apps that waits for the owner is in the one list, [Hosted apps: what waits for the owner](#hosted-apps-what-waits-for-the-owner), below this table. |
 | [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision; question 30 was answered on 2026-12-02. Stripe test-mode acceptance passed on 2026-12-02. |
 | Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Restore the release Mac's key in CAIO's `~/.ssh/authorized_keys`, then `scripts/deploy_mac_beta.py` resumes `v0.1.0-beta.2` at its rehearsal (someone may need to click Open on CAIO). Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). Name the operator, give a monitored private support address and approve the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) pages. |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
@@ -1941,3 +2034,67 @@ run is also listed here until the owner has read it.
 | A home-folder path in `main`'s history | `scripts/check_home_paths.py` now keeps tracked files free of a real user's home-folder path, but one remains in `main`'s history. Only a rewrite of the protected `main` removes it. |
 | The email address on commits made on GitHub | Commits on `main` made on GitHub's web pages carry the maintainer's own email address, not a noreply one, until the account's "Keep my email addresses private" setting is on. Turn it on; the commits already made keep the address. |
 | Commits without an agent trailer | Commits an agent wrote without a `Co-Authored-By` trailer (question 19) cannot be amended on the protected `main`; the list in [How the build is run](#how-the-build-is-run) is the record. The documents fix branch's own trailers name two models, and its last agent could not verify which wrote its earlier commits; they were left as written. |
+
+### Hosted apps: what waits for the owner
+
+This is the one list for Hosted apps; the pull request's description
+points here.
+
+1. **The PRD and ADR 0030.** [Hosted apps](hosted-apps/PRD.md#proposed-answers)
+   and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) were accepted on 2026-12-01 by Claude as the
+   owner's delegated judge, open to the owner's override, and folded into
+   the main PRD as FR-170 to FR-188; the owner has not read them. Keep or
+   override the fifteen answers and the rulings marked "Decided by Claude
+   for the owner, 2026-12-01" (a separate apps domain, the abuse address,
+   names Leverage chooses, the 60-second request cap, Lambda functions
+   over Web Functions), and the gaps the contract step filled (the action
+   kind `deploy`, the step kind `deploy`, the helper request kinds
+   `deploy_app`, `set_share` and `remove_app`, the owner commands Retry
+   snapshot, Retry build, Set app share and Remove app, the helper's
+   failure reports, the 120-second helper request timer, and the Keychain
+   requirement FR-188;
+   [decisions.md](../api/contract/decisions.md#hosted-apps)).
+2. **ADR 0030's amendment of 2026-12-02.** Read [the amendment](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-02-the-shared-account-is-the-management-account-owners-decision),
+   which records the owner's decision to create the AWS Organization in
+   the shared account 138035228493 as its management account and to
+   deploy as root, and states the guard gap: service control policies
+   never apply to the management account, so it runs no Hosted apps
+   workload, and the account service and the other projects there stay
+   outside the guards. The decision is the owner's; its wording is
+   Claude's.
+3. **ADR 0031 and ADR 0028's amendment line.** [ADR 0031](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md) was
+   accepted on 2026-12-02 by Claude as the owner's delegated judge, open
+   to the owner's override. It amends [ADR 0028](adr/0028-host-the-account-service-with-a-web-task-role.md)'s role scopes
+   only, giving the account service's web and worker task roles the
+   hosting admin API's function URL (FR-182 to FR-186); ADR 0028 stays
+   Accepted and gains the line "Amended by ADR 0031 (role scopes for the
+   hosting admin API)". Read both, and the choices made with them: the
+   hosting service names accounts by the account service's UUID (the
+   "Hosted account ID" term); a signed random nonce on each identity
+   header, kept in a nonce cache; and the abuse address shown on the
+   account service's gate refusal page.
+4. **The abuse email address.** Supply it. Until then the published
+   marketing pages leave out the abuse sentence, and the account
+   service's gate refusal page shows it only when `HOSTING_ABUSE_ADDRESS`
+   is set (`accounts/app/views/hosting_gates/refused.html.erb`). The
+   hosting service's own pages need it as the service stack's
+   `AbuseAddress` at deploy
+   ([provisioning step 11](../infra/hosted-apps/README.md#provisioning-order)).
+5. **The apps domain.** Choose its name and buy it; it is then submitted
+   to the Public Suffix List (ADR 0030, Domain).
+6. **The cost bar.** Confirm or change the bar for a month with 10 apps in
+   use (about $55 to $65 against $50).
+7. **Where the spike runs.** The PRD puts it in a sandbox account of a
+   sandbox organization. The shared account now manages Leverage's
+   organization and an account belongs to one organization only, so a
+   sandbox organization needs a management account of its own. Choose
+   that, or another place for the spike. The maintainer then runs it.
+8. **The AWS sign-in.** The spike and the deploy wait for it, and the
+   deploy also waits for the
+   [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy).
+9. **The final review's contract decisions.** Read
+   [The final review of Hosted apps](../api/contract/decisions.md#the-final-review-of-hosted-apps):
+   no deploy without a receipt key, Share and Remove app recorded from the
+   helper's result with the new Needs you item Live app change failed,
+   Stop in place of Waive while a deploy waits for approval, and the
+   teardowns that leave no app stranded.

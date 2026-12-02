@@ -1,10 +1,12 @@
 # Hosted apps infrastructure
 
 These templates and checks make the AWS side of
-[Hosted apps](../../docs/hosted-apps/PRD.md): a new AWS Organization, its
-apps member account, and in it the network, database, keys, data and the
-hosting service, as [ADR 0030](../../docs/adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
-decides. The hosting service's HTTP interface is in
+[Hosted apps](../../docs/hosted-apps/PRD.md): a new AWS Organization
+managed from the shared account 138035228493, its apps member account,
+and in it the network, database, keys, data and the hosting service, as
+[ADR 0030](../../docs/adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
+and [its amendment of 2026-12-02][amendment] decide. The hosting
+service's HTTP interface is in
 [the hosting API](../../docs/hosted-apps/hosting-api.md). Nothing here has
 been deployed yet.
 
@@ -17,7 +19,7 @@ Python 3.
 
 | Stack | Template | Account | Responsibility |
 | --- | --- | --- | --- |
-| `leverage-hosting-organization` | [Organization](organization.yaml) | Management | The apps member account and the service control policies at the root and on it (HA-25). |
+| `leverage-hosting-organization` | [Organization](organization.yaml) | Management (the shared account) | The apps member account and the service control policies at the root and on it (HA-25). |
 | `leverage-hosting-roles` | [Roles](roles.yaml) | Apps | An IAM administrator creates the app execution role, the router, hosting, deploy and push roles, and one role per schedule. |
 | `leverage-hosting-network` | [Network](network.yaml) | Apps | The VPC, two private subnets with only the local route, the `apps` and `db` security groups and the DNS Firewall. |
 | `leverage-hosting-data` | [Data](data.yaml) | Apps | The names, records and figures tables, the static sites bucket, the router's log group and the router's key. |
@@ -30,10 +32,15 @@ Stacks in the apps account read each other through exports named
 `LeverageHosting…`. Role, table, bucket, secret and cluster names are
 fixed, so the roles stack can name them before they exist.
 
-1. Create the Organization from a new AWS account that will be its
-   management account and hold no workloads, since service control
-   policies never apply to it. Give its root user MFA and keep it unused.
-   With an administrator of that account:
+1. Create the Organization in the shared account 138035228493, which
+   becomes its management account ([ADR 0030's amendment][amendment]).
+   The owner chose to do this, and to deploy the organization stack, as
+   that account's root user. Service control policies never apply to the
+   management account, so it runs no Hosted apps workload: every stack
+   below except the organization stack goes in the apps account. The
+   account service and the other projects already in the shared account
+   stay outside the guards, as today, and their stacks do not change. As
+   the shared account's root user:
 
    ```sh
    aws organizations create-organization --feature-set ALL
@@ -42,22 +49,24 @@ fixed, so the roles stack can name them before they exist.
      --policy-type SERVICE_CONTROL_POLICY
    ```
 
-   Invite the account service's account (138035228493) as a member
-   separately; the account service's own stacks do not change.
 2. Deploy the organization stack with `RootId`, `AppsAccountEmail`,
    `AttachRegionGuard=false` and the three network parameters left empty.
    It creates the apps account, whose `OrganizationAccountAccessRole` the
-   management account can assume, and attaches the root guard and the
-   permission guard. The region guard is made but not attached yet: it
-   would deny the next step's deletions outside us-east-1. Record the
-   `AppsAccountId` output; the checks read it as `APPS_ACCOUNT_ID`.
-3. In the apps account, as an IAM administrator, create two roles by hand:
-   the infrastructure role (`InfraRoleName`, default
+   management account's IAM principals can assume, and attaches the root
+   guard and the permission guard. The region guard is made but not
+   attached yet: it would deny the next step's deletions outside
+   us-east-1. Record the `AppsAccountId` output; the checks read it as
+   `APPS_ACCOUNT_ID`.
+3. In the apps account, as an IAM administrator, create two roles by hand.
+   The root user cannot assume a role, so this step needs an IAM principal
+   (not rechecked against AWS's pages for this change). The roles are the
+   infrastructure role (`InfraRoleName`, default
    `leverage-hosting-infra`), the CloudFormation service role every apps
    account stack is deployed with (`--role-arn`), and the break-glass role
    (`BreakGlassRoleName`, default `leverage-hosting-break-glass`), trusted
    only by the management account's administrators with MFA and otherwise
-   never used. Delete the default VPC, with its subnets and internet
+   never used; in the shared account those are all its administrators,
+   the other projects' included. Delete the default VPC, with its subnets and internet
    gateway, in every Region the account has. Then update the organization
    stack with `AttachRegionGuard=true`, which attaches the region guard;
    its `RegionGuard` output says `attached`. A default VPC found after
@@ -120,7 +129,9 @@ fixed, so the roles stack can name them before they exist.
     configuration at the `ControlUrl` output; there is no control host
     alias yet. The account service's web and worker roles also need
     `lambda:InvokeFunctionUrl` on the `AdminFunctionArn` output in their
-    own account; that change belongs to the ADR superseding ADR 0028.
+    own account, as
+    [ADR 0031](../../docs/adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)
+    amends ADR 0028's role scopes.
 
 ## Router key
 
@@ -209,9 +220,14 @@ Both find the receipt keys through the receipt key stacks' exports,
 ## The spike, as an operator checklist
 
 The spike of the [PRD](../../docs/hosted-apps/PRD.md#the-spike) runs in a
-sandbox organization, never here. The bar is a wake under 30 seconds in 5
-of 5 cold wakes and in the wake after more than 24 hours paused, with
-every wall and guard holding; otherwise the runtime is reconsidered.
+sandbox account of a sandbox organization, never in the apps account. An
+account belongs to one organization only, and the shared account now
+manages this one, so a sandbox organization needs a management account of
+its own; where the spike runs waits for the owner
+([Waiting for the owner](../../docs/IMPLEMENTATION.md#waiting-for-the-owner)).
+The bar is a wake under 30 seconds in 5 of 5 cold wakes and in the wake
+after more than 24 hours paused, with every wall and guard holding;
+otherwise the runtime is reconsidered.
 
 - [ ] 1. Five cold wakes, cluster paused and no warm function: record the
   time to the app's first byte and when "Waking up" showed. Pass: each
@@ -312,3 +328,5 @@ These stacks add nothing to it.
   scheduling its deletion needs the break-glass role.
 - To retire the account, detach the placement, permission and region
   guards, then close it from the management account.
+
+[amendment]: ../../docs/adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-02-the-shared-account-is-the-management-account-owners-decision

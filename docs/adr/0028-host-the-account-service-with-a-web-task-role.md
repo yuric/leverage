@@ -1,6 +1,9 @@
 # 0028. Host the account service on AWS, with a web task role for images
 
-Status: Superseded by 0031
+Status: Accepted
+
+Amended by [ADR 0031](0031-the-account-service-roles-call-the-hosting-admin-api.md)
+(role scopes for the hosting admin API). The rest of this decision stands.
 
 ## Context
 

@@ -1,6 +1,7 @@
 # Production Leverage accounts
 
-The canonical web host is `accounts.ageoflever.com`. The [deployment decision](../../docs/adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)
+The canonical web host is `accounts.ageoflever.com`. The [deployment decision](../../docs/adr/0028-host-the-account-service-with-a-web-task-role.md),
+with its role scopes amended by [ADR 0031](../../docs/adr/0031-the-account-service-roles-call-the-hosting-admin-api.md),
 covers hosting. The [service guide](../../accounts/README.md) lists HTTP routes
 and handling for verification, recovery, sessions and workspace grants.
 
