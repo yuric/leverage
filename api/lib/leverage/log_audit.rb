@@ -559,8 +559,19 @@ module Leverage
       return [ "orchestrator_offline" ] if recovered_check_attempts?(events)
       return [ "request_action" ] if events.any? { |event| action_request_event?(event) }
       return [ "reclaim_wait" ] if events.any? { |event| reclaim_wait_check?(event) }
+      return [ HOSTED_TIMER ] if events.any? { |event| hosted_timeout?(event) }
 
       [ credential_release(events) ].compact
+    end
+
+    HOSTED_TIMER = "hosted_request_timeout".freeze
+    # The items hosted_request_timeout opens, as the app with no key: a
+    # hosted hold's, or Live app change failed for a silent Share or Remove
+    # app (FR-173, FR-175, FR-180, FR-187).
+    HOSTED_TIMER_ITEMS = (HostedApps::HOLD_REASONS + [ HostedApps::CHANGE_FAILED ]).freeze
+
+    def hosted_timeout?(event)
+      event.type == "inbox.opened" && event.actor_kind == "app" && HOSTED_TIMER_ITEMS.include?((event.payload || {})["kind"])
     end
 
     # The orchestrator may return before its offline item was opened. Its

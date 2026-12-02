@@ -459,6 +459,34 @@ class HostedAppsContractTest < Minitest::Test
     assert_includes opened, "action.marked_done"
   end
 
+  # Gate 9: a Share or Remove app nobody finishes ends in Live app change
+  # failed, wherever the task is, through the same timer.
+  def test_share_and_remove_app_time_out_into_live_app_change_failed
+    timer = Leverage::Contract.timers.fetch("timers").find { |entry| entry["timer"] == "hosted_request_timeout" }
+    assert_includes timer.dig("due_at", "plus"), "set_share or remove_app"
+    changes = rows_of("hosted_request_timeout").select do |row|
+      row["guard"] == [ "app_change_timed_out" ] || %w[done cancelled].include?(row["from"])
+    end
+    assert_equal %w[cancelled done finishing], changes.map { |row| row["from"] }.sort
+    changes.each do |row|
+      assert_equal [ [ "inbox.opened" ], [], [ "inbox.resolved" ] ],
+        [ row["events"], row["holds_opened"], row["side_events"].map { |entry| entry["event"] } ], row["from"]
+    end
+  end
+
+  # Gate 10: Try again on a teardown after Waive or Cancel that failed runs
+  # Remove app, which takes the same teardown again in every state such a
+  # deploy's task can be in.
+  def test_a_failed_teardown_is_tried_again_through_remove_app
+    item = Leverage::Contract.needs_you.fetch("items").find { |entry| entry["item"] == "app_change_failed" }
+    assert_equal [ %w[try_again remove_app teardown_failed], [ "open_task", nil, nil ] ],
+      item["choices"].map { |choice| choice.values_at("choice", "operation_id", "when") }
+    accepted = rows_of("remove_app").select { |row| row["guard"].include?("teardown_failed") && row["refusal"].nil? }
+    assert_equal %w[cancelled done finishing], accepted.map { |row| row["from"] }.sort
+    refused = rows_of("set_app_share").select { |row| row["guard"].include?("teardown_failed") }
+    assert(refused.all? { |row| row["refusal"] == "invalid_state" })
+  end
+
   # The Mac side's requests: the snapshot's folder, the workspace of the
   # app's requests and the Live app card's read (decisions.md).
   def test_the_mac_side_reads_what_it_needs
@@ -468,7 +496,8 @@ class HostedAppsContractTest < Minitest::Test
     page = schemas.fetch("TaskPage")
     assert_includes page.fetch("required"), "live_app"
     card = schemas.fetch("LiveApp")
-    assert_equal %w[action_id address cause helper_step pending shared step workspace_id], card.fetch("required").sort
+    assert_equal %w[action_id address cause helper_step pending remove_offered share_offered shared step workspace_id],
+      card.fetch("required").sort, "the card offers what the server would accept (gate 11)"
     card.fetch("examples").each { |example| assert validator("LiveApp").valid?(example) }
   end
 

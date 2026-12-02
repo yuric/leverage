@@ -378,7 +378,8 @@ enum NeedsYouWords {
                 return NeedsYouButton(action: .startAgent, label: AgentsCopy.start.text)
             case .openAgents where kind == .agentRestartFailed:
                 return button(.openAgents, .openAgents)
-            case .tryAgain where isHosted(kind):
+            // On a failed teardown, Try again asks for it again (FR-180, FR-187).
+            case .tryAgain where isHosted(kind) || kind == .appChangeFailed:
                 return button(.tryAgain, .tryAgain)
             case .waive where isHosted(kind):
                 guard let id = item.actionID else { return nil }
@@ -596,7 +597,9 @@ enum NeedsYouWords {
         // A change this version does not know: say only what to do.
         default: nil
         }
-        let then = NeedsYouCopy.appChangeFailedThen.text
+        // Try again is on the item itself when the failed change was a teardown.
+        let then = (item.choices.contains(.tryAgain)
+            ? NeedsYouCopy.appChangeFailedThenTryAgain : NeedsYouCopy.appChangeFailedThen).text
         guard let failed else { return then }
         return failed.filled(["task": task]) + " " + then
     }
