@@ -1538,3 +1538,4 @@ missing from this list):
 - [0027. Owner-initiated Mac updates](adr/0027-owner-initiated-mac-updates.md)
 - [0028. Host the account service on AWS, with a web task role for images](adr/0028-host-the-account-service-with-a-web-task-role.md)
 - [0029. Bind a mention reply to one attempt](adr/0029-bind-a-mention-reply-to-one-attempt.md)
+- [0030. Host apps on Lambda and Aurora in a shared apps account](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)

@@ -27,7 +27,7 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
-                Action: ses:SendEmail
+                Action: [ses:SendEmail, ses:SendRawEmail]
                 Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/ageoflever.com'
                 Condition:
                   StringEquals: {'ses:FromAddress': accounts@ageoflever.com}
@@ -120,9 +120,10 @@ Resources:
             Action: [logs:CreateLogStream, logs:PutLogEvents]
             Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/leverage/accounts/production:log-stream:*'
   PassOnlyAccountsRoles:
-    Type: AWS::IAM::Policy
+    # A managed policy: the deployment user's inline policies are at IAM's size limit.
+    Type: AWS::IAM::ManagedPolicy
     Properties:
-      PolicyName: pass-leverage-accounts-roles-to-ecs
+      ManagedPolicyName: pass-leverage-accounts-roles-to-ecs
       Users: [claude-code]
       PolicyDocument:
         Version: '2012-10-17'
