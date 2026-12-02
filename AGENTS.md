@@ -96,7 +96,12 @@ the local API. The first revision has 32 illustrated prompts. The owner can
 copy a prompt, send it to Ready or save it to Ideas in that project
 ([docs/imaginarium/PRD.md](docs/imaginarium/PRD.md)). A gallery task
 records its catalog entry and version (`task.created` version 3) and shows
-an Imaginarium badge on the board.
+an Imaginarium badge on the board. The Rules tab's Analytics section shows
+throughput, where task time goes, waiting, time per criterion, reviews, rule
+checks, interruptions, spend, figures by agent, outward actions and work in
+progress for a chosen period and project, from one owner read,
+`GET /v1/owner/analytics`; each count opens the tasks behind it
+([docs/analytics/PRD.md](docs/analytics/PRD.md)).
 
 The task page opens to Comments beside Activity. The owner and agents
 can add task comments, and the owner can answer questions in the thread.
