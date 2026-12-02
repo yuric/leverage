@@ -382,7 +382,7 @@ module Leverage
     # card offers every other change again.
     def change_choices(request, action)
       teardown = request.kind == REMOVE_APP && request.params["scope"] == "deploy" && %w[waived revoked].include?(action.state)
-      teardown ? %w[try_again open_task] : %w[open_task]
+      teardown ? %w[try_again open_task other] : %w[open_task other]
     end
 
     # A set_share or remove_app request the helper fell silent on ends as

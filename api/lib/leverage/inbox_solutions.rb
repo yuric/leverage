@@ -78,6 +78,7 @@ module Leverage
         needed: question&.text || (detail if request), task_title: task&.title, project_name: @projects[task&.project_id]&.name,
         agent_name: @agents[agent_id]&.name }
       attributes[:mentions] = mention_entries(item) if item.kind == OwnerMentionGroups::KIND
+      attributes[:choices] = attributes.fetch(:solutions).pluck(:choice) if item.kind == HostedApps::CHANGE_FAILED
       if request
         latest = @latest_responses[request.id]
         attributes[:latest_response] = Reads::Shapes.access_response(latest) if latest
@@ -209,6 +210,10 @@ module Leverage
 
     def available?(item, choice)
       return false unless item.choices.include?(choice)
+      if choice == "try_again" && item.kind == HostedApps::CHANGE_FAILED
+        action = @actions[item.facts["action_id"]]
+        return item.facts["change"] == "remove" && HostedApps.app_guard(action) == "teardown_failed"
+      end
       if choice == "offer_again"
         agent = @agents[@tasks[item.about_id]&.builder_seat_id]
         return agent && agent.enabled && !agent.removed_at && Roles.roles_acting_as("builder").include?(agent.role)

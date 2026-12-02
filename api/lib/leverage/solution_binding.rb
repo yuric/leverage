@@ -34,7 +34,7 @@ module Leverage
       when "connect_seat" then id.nil?
       when "add_inbox_note" then id == item.id && item.about_kind != "task"
       when "answer_question" then id == item.facts["question_id"]
-      when "approve_action", "stop_action", "waive_action", "mark_action_done", "retry_build", "retry_deploy"
+      when "approve_action", "stop_action", "waive_action", "mark_action_done", "retry_build", "retry_deploy", "remove_app"
         [ item.facts["action_id"], *item.facts["action_ids"] ].compact.include?(id)
       when "rerun_check", "override_check" then id == item.facts["rule_check_id"]
       when "disable_rule" then id == item.facts["rule_id"]

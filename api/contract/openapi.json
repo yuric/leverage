@@ -11048,6 +11048,7 @@
             "ownerSession": []
           }
         ],
+        "requestBody": {"required": false, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}}},
         "responses": {
           "423": {
             "$ref": "#/components/responses/WorkspaceLocked"

@@ -272,7 +272,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     item = InboxItem.find_by!(workspace_id: @scenario.workspace_id, kind: "app_change_failed")
     assert_equal %w[open_task other], item.choices
 
-    item.update!(choices: ["open_task"])
+    item.update!(choices: [ "open_task" ])
     call("list_inbox", token: prepared.token)
     assert_response :ok
     assert_response_matches_contract
