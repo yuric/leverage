@@ -56,7 +56,7 @@ struct SavedViewsFlowTests {
         }
         let model = SavedViewsModel(api: owner)
         let feed = EventFeed(owner: owner)
-        let watched = Task { await model.watch(feed: feed, refreshEvery: .milliseconds(80)) }
+        let watched = Task { await model.watch(feed: feed) }
         defer { watched.cancel(); feed.stop() }
         feed.noteRead(asOfSeq: 1)
         await model.select(saved.id)
@@ -71,6 +71,14 @@ struct SavedViewsFlowTests {
         #expect(feed.revision == 1)
         #expect(model.views.first?.count == 1)
         #expect(model.selected?.tasks.count == 1)
+        watched.cancel()
+        await watched.value
+        let timingOnly = Task { await model.watch(feed: feed, refreshEvery: .milliseconds(80)) }
+        defer { timingOnly.cancel() }
+        let previousReads = owner.calls.filter { $0.operation == .getViewTasks }.count
+        try #require(await ShellFixtures.eventually {
+            owner.calls.filter { $0.operation == .getViewTasks }.count > previousReads
+        })
         count.value = 0
         let threshold = ContinuousClock.now
         while model.selected?.view.count != 0 {

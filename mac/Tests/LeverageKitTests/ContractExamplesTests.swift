@@ -195,6 +195,11 @@ struct ContractExamplesTests {
         "Health": decodes(Health.self),
         "EventsPage": decodes(EventsPage.self),
         "SearchResults": decodes(WorkspaceSearch.self),
+        "LabelsList": decodes(LabelsList.self),
+        "LabelCreatedCompleted": decodes(CommandOutcome<LabelCreated>.self),
+        "ViewsList": decodes(ViewsList.self),
+        "ViewTasks": decodes(ViewTasks.self),
+        "ViewSavedCompleted": decodes(CommandOutcome<ViewSaved>.self),
         "Board": decodes(Board.self),
         "TaskPage": decodes(TaskPage.self),
         "Analytics": decodes(Analytics.self),
@@ -245,7 +250,7 @@ struct ContractExamplesTests {
 
     @Test("every served operation is in the registry and the interface schema")
     func servedOperationsExist() {
-        #expect(ContractDocument.served.count == 159)
+        #expect(ContractDocument.served.count == 168)
         #expect(ContractDocument.handoff.first == "report_limit")
         #expect(ContractDocument.handoff.last == "change_seat")
         #expect(ContractDocument.ruleChecks.first == "claim_next_job")
@@ -289,7 +294,7 @@ struct ContractExamplesTests {
                 }
             }
         }
-        #expect(decoded == 1136)
+        #expect(decoded == 1195)
     }
 
     @Test("every reader's contract example decodes and keeps its required fields")
