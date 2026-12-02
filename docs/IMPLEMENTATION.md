@@ -3355,6 +3355,15 @@ skeleton's pull request description, as rule AR-004 asks.
       The real check uses the account configuration in a new empty folder
       and verifies file writes, shell, MCP tools and seat-token isolation.
       The maintainer runs it separately from the milestone and CI.
+    - Q11. The generic queue writer stores the recommendation's supplied
+      item revision, and requeue keeps it. Its fixture uses a qualifying
+      item, a declared orchestrator and the complete job input. Queueing
+      when an item opens, dispatch and timeout handling are C3.
+    - Q12. Directing agents retains question 31 and uses ADR 0028.
+      Main's ADR 0027 records owner-initiated Mac updates. For a later
+      ADR-number collision, take the next free number after merging main
+      and record it in the report. Ask Claude about a collision in
+      a requirement id, trace number or migration timestamp.
 
 ## Waiting for the owner
 

@@ -76,9 +76,11 @@ module Leverage
     # Returns the Job.
     def queue(ctx, kind:, task:, target:, seat_role:, input:, id: nil, attempt_number: 1, **as)
       fields = event_fields(ctx, as)
+      item_revision = input.to_h.stringify_keys.fetch("revision") if kind == "propose_solutions"
       job = Job.create!(id: id || SecureRandom.uuid, workspace_id: ctx.workspace.id, kind: kind, task_id: task&.id,
         project_id: task&.project_id, target_kind: EventLog.kind_of(target), target_id: target.id, seat_role: seat_role,
-        state: "queued", queued_at: fields[:effective_at], input: JobInputs.store(input, seat_role, kind: kind), attempt_number: attempt_number)
+        state: "queued", queued_at: fields[:effective_at], input: JobInputs.store(input, seat_role, kind: kind),
+        attempt_number: attempt_number, item_revision: item_revision)
       emit(ctx, "job.queued", job, task, fields, payload: { kind: kind })
       job
     end
@@ -185,7 +187,7 @@ module Leverage
       emit(ctx, "job.requeued", job, task_of(job), fields)
       Job.create!(workspace_id: job.workspace_id, kind: job.kind, task_id: job.task_id, project_id: job.project_id,
         target_kind: job.target_kind, target_id: job.target_id, seat_role: job.seat_role, state: "queued",
-        queued_at: fields[:effective_at], input: job.input, attempt_number: job.attempt_number + 1)
+        queued_at: fields[:effective_at], input: job.input, attempt_number: job.attempt_number + 1, item_revision: job.item_revision)
     end
 
     # The job is withdrawn: its check was withdrawn, or the contract it

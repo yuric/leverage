@@ -499,6 +499,18 @@ class Scenario
     end
   end
 
+  # Material for a recommendation on a task's budget item.
+  def solutions_input(task, item)
+    criteria = Leverage::JobInputs.live_criteria(task).map { |criterion| criterion.slice("text", "kind", "state") }
+    choices = [
+      { choice: "raise_cap", text: "Raise the cap to 3.", shown_values: { budget_cap: 3 }, recommended: false, reason: nil },
+      { choice: "cancel", text: "Cancel the task.", shown_values: {}, recommended: false, reason: nil }
+    ]
+    { inbox_item_id: item.id, revision: item.revision, task_id: task.id, project_id: task.project_id,
+      material: { kind: item.kind, detail: nil, choices: choices, contract: task.slice("title", "details").merge("criteria" => criteria),
+        role_file: Leverage::RoleFiles.text("orchestrator"), job_rules: [] } }
+  end
+
   # A job of kind on a task, in state: queued (job.queued), claimed by seat
   # (+ job.claimed), finished (+ job.finished), timed_out (+ job.timed_out,
   # claimed first when a seat is named) or withdrawn (+ job.withdrawn,

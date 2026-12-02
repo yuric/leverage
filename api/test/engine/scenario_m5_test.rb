@@ -154,14 +154,8 @@ class ScenarioM5Test < ActiveSupport::TestCase
   private
 
   def solutions_input(task, item)
-    criteria = Leverage::JobInputs.live_criteria(task).map { |criterion| criterion.slice("text", "kind", "state") }
-    choices = [
-      { choice: "raise_cap", text: "Raise the cap to 3.", shown_values: { budget_cap: 3 }, recommended: false, reason: nil },
-      { choice: "cancel", text: "Cancel the task.", shown_values: {}, recommended: false, reason: nil }
-    ]
-    assert_equal item.choices, choices.pluck(:choice)
-    { inbox_item_id: item.id, revision: item.revision, task_id: task.id, project_id: task.project_id,
-      material: { kind: item.kind, detail: nil, choices: choices, contract: task.slice("title", "details").merge("criteria" => criteria),
-        role_file: Leverage::RoleFiles.text("orchestrator"), job_rules: [] } }
+    @scenario.solutions_input(task, item).tap do |input|
+      assert_equal item.choices, input.dig(:material, :choices).pluck(:choice)
+    end
   end
 end
