@@ -119,11 +119,17 @@ public actor ServerSupervisor: ServerSupervising {
         return reached
     }
 
+    /// The health check's session: the one API transport's configuration
+    /// (no cache, cookies or stored credentials), with a 5-second limit.
+    public static func healthCheckConfiguration() -> URLSessionConfiguration {
+        let configuration = HTTPTransport.uncachedConfiguration()
+        configuration.timeoutIntervalForRequest = 5
+        return configuration
+    }
+
     /// The default health check: `GET /v1/health` answers `ok`.
     public static let apiAnswersHealth: @Sendable (URL) async -> Bool = { url in
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 5
-        let session = URLSession(configuration: configuration)
+        let session = URLSession(configuration: healthCheckConfiguration())
         defer { session.invalidateAndCancel() }
         guard let health = try? await LeverageClient(baseURL: url, session: session).health() else {
             return false
