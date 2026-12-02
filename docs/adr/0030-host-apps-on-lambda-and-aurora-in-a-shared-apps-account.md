@@ -104,14 +104,17 @@ hosting role may pass only the app execution role, to Lambda.
 ### Database
 
 One Aurora PostgreSQL Serverless v2 cluster, 17.4 or later, minimum 0 ACU,
-maximum 4 ACU, 300 seconds to auto-pause, with the Data API on. The paused
+maximum set by the database stack's `MaxCapacity`, which defaults to 2 ACU
+and allows 1 to 2, 300 seconds to auto-pause, with the Data API on. The paused
 cluster bills storage only ([Aurora auto-pause][aurora-pause]). One cluster
 for all apps: any app in use keeps it awake, at least 0.5 ACU × $0.12 × 730
 hours = $43.80 a month ([Aurora pricing][aurora-price]), but more clusters
-would each add their own cost when woken. The 4 ACU cap bounds the worst
-month at about $350; a CloudWatch alarm on `ServerlessDatabaseCapacity`
-shows when it stays above its minimum. At a 4 ACU maximum the cluster allows
-about 840 connections, and with a minimum of 0 never more than 2,000
+would each add their own cost when woken. The 2 ACU cap bounds a month
+awake at about 2 × $0.12 × 730 = $175 until the spike measures real use;
+a CloudWatch alarm on `ServerlessDatabaseCapacity` fires after 3 hours
+awake, and a monthly budget of $50 emails at 50, 80 and 100 percent spent
+and on a forecast over it. With a minimum of 0 the cluster never allows
+more than 2,000 connections, and fewer at a lower maximum
 ([Aurora capacity][aurora-capacity]).
 
 The cluster has no IAM roles, so the extensions that reach S3 or Lambda
@@ -136,15 +139,21 @@ Each login has:
   one connection per environment; reserved concurrency costs nothing but
   counts against the account's quota, of which 100 must stay unreserved
   ([reserved concurrency][lambda-reserved], [Lambda quotas][lambda-quotas]);
-- `idle_session_timeout` of 60 seconds, so a frozen, warm environment's
+- `idle_session_timeout` of 60 seconds, on the login and on its database,
+  so a frozen, warm environment's
   connection closes; Aurora does not pause while any user connection is
   open ([Aurora auto-pause][aurora-pause]);
 - `temp_file_limit` of 256 MB, which the login cannot change in its session;
-- `statement_timeout` of 25 seconds, which the login can override, so a job
-  that runs each minute only while `ServerlessDatabaseCapacity` shows the
-  cluster awake ends any app statement running over 60 seconds;
-- a size limit of 1 GB: over it, its connection limit becomes 0, with the
-  size read as in [Figures](#figures).
+- `statement_timeout` of 25 seconds, set on the login and on its
+  database, which the login can override for its session, so a guard that
+  runs each minute only while `ServerlessDatabaseCapacity` shows the
+  cluster awake, in four passes 14 seconds apart, ends any app statement
+  running over 30 seconds;
+- a size limit of 1 GB, with the size read as in [Figures](#figures): at
+  the cap its connection limit becomes 0, its database is set
+  `default_transaction_read_only`, `CONNECT, CREATE, TEMPORARY` on it are
+  revoked from the login, and the login's sessions are ended, until the
+  size is under the cap again.
 
 No RDS Proxy: it costs money idle and keeps the cluster from pausing
 ([Aurora auto-pause][aurora-pause]). The Data API is for the hosting
@@ -196,8 +205,9 @@ CloudFront's origin response timeout is 45 seconds, inside its 1 to 120
 second range ([CloudFront quotas][cf-quotas]), so CloudFront cuts a request
 only if the router itself fails (decided by Claude for the owner,
 2026-12-01, open to override). A buffered answer is at most 6 MB each way
-([Lambda quotas][lambda-quotas]), hence the 4 MB static file limit and the
-signed S3 redirect of HA-13.
+([Lambda quotas][lambda-quotas]), hence HA-13's 4 MB static file limit:
+a larger file is refused at deploy, and the router serves every file
+itself, with no redirect to S3.
 
 ### Figures
 
@@ -240,7 +250,8 @@ release without it; Mac updates are owner-initiated
 The hosting admin API is a function URL with IAM authentication whose
 policy allows only two roles of
 [ADR 0028](0028-host-the-account-service-with-a-web-task-role.md): the web
-task role, for the admin page's reads, Make private and Take down; and the
+task role, for the admin page's reads, Make private, Allow share and Take
+down; and the
 worker role, which delivers account states, Lock and Unlock, and teardown
 requests as it delivers mail requests today
 (`accounts/app/models/account_mail_request.rb`), retrying until confirmed.
@@ -250,7 +261,9 @@ databases and logins, images and files, each step safe to repeat.
 
 The other way, the hosting service signs an `sts:GetCallerIdentity` request
 with its role and sends it with each call: the code exchange, the live apps
-limit and the check of a Mac's hosted session for a push grant. The request
+limit and the check of the hosting token a Mac sends for a push grant, which
+the account service mints from the Mac's hosted session so that the session
+itself never reaches the hosting service. The request
 carries a header naming the account service as its audience, among the
 signed headers, and the account service sends it only to
 `sts.us-east-1.amazonaws.com`, with `us-east-1` in the signature's scope,
@@ -263,10 +276,15 @@ secret is stored or rotated.
 
 A new code unit, `hosting/`, in Ruby like the account service, run as
 Lambda functions outside the VPC: the control API at its own host, which
-issues push grants, runs each deploy as steps safe to repeat, signs
-receipts and serves the admin API; the router; and the scheduled jobs named
-above. Its records, the name table and the figures are DynamoDB tables in
-the apps account.
+issues push grants and starts deploys and teardowns; the deploy and
+teardown workers, which run each as steps safe to repeat and sign
+receipts; the site unpacker, which alone reads a static site's image
+layers; the admin API; the router; and the scheduled jobs named above. The
+control API's role has no Data API, no database secret and no invoke on
+app functions; the admin API and the jobs hold those under a role of their
+own. The router and the control API have reserved concurrency, and the
+control API limits each address's calls. Its records, the name table and
+the figures are DynamoDB tables in the apps account.
 
 ### Pushing and images
 
