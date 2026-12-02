@@ -32,6 +32,22 @@ class TaskTagsTest < ActiveSupport::TestCase
     assert_equal [ "warning", 1 ], warning.reload.values_at(:kind, :revision)
   end
 
+  test "a Cancelled source keeps its tag as history and cannot close a dependency cycle" do
+    history = tag(add(@task, target_task_id: @target.id))
+    assert_completed owner_command("cancel", { "id" => @task.id })
+    reverse = tag(add(@target, target_task_id: @task.id))
+
+    assert_equal [ @task.id, @target.id, "blocked", "open", 1, nil ], history.reload.values_at(:task_id, :target_task_id, :kind, :state, :revision, :removed_at)
+    assert_equal [ @target.id, @task.id, "blocked", "open" ], reverse.values_at(:task_id, :target_task_id, :kind, :state)
+    assert_empty Leverage::Replay.diff(scenario.workspace_id)
+  end
+
+  test "a live source with the same edge still refuses the reverse Blocked tag" do
+    original = tag(add(@task, target_task_id: @target.id))
+    assert_empty events_written { assert_refused "dependency_cycle", add(@target, target_task_id: @task.id) }
+    assert_equal [ original.id ], TaskTag.where(workspace_id: scenario.workspace_id).pluck(:id)
+  end
+
   test "a refused batch creates neither a task nor tags even when only its last entry is bad" do
     named = { "kind" => "warning", "target_task_id" => @target.id }
     other = Scenario.new.task
