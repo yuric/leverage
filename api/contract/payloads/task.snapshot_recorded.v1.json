@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "task.snapshot_recorded v1",
+  "description": "The helper recorded the work snapshot of a submitted task with Deploy a live app (FR-173). The snapshot's path is not in the log.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action_id": {
+      "description": "The task's Deploy a live app.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "snapshot_hash": {
+      "description": "SHA-256 of the snapshot's canonical archive, in lower-case hex.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "required": [
+    "action_id",
+    "snapshot_hash"
+  ],
+  "examples": [
+    {
+      "action_id": "a6d4f1b8-2c97-4e3d-8b50-1f7e9c2a6d35",
+      "snapshot_hash": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e"
+    }
+  ]
+}

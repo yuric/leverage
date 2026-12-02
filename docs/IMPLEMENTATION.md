@@ -218,11 +218,16 @@ As GitHub showed on 2026-12-02:
 - **Directing agents (milestone 8).** Codex is building it on
   `codex/directing-agents` in draft
   [#107](https://github.com/yuric/leverage/pull/107).
-- **Hosted apps** are in this build by the owner's decision of 1 December
-  2026. Their [PRD](hosted-apps/PRD.md), with proposed answers to its
-  fifteen open questions, and
-  [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
-  wait for the owner; the spike is the first step after.
+- **Hosted apps (milestone 9)** are in this build by the owner's decision
+  of 1 December 2026. On 1 December 2026 Claude, as the owner's delegated
+  judge, accepted their [PRD](hosted-apps/PRD.md) as revised in
+  [#125](https://github.com/yuric/leverage/pull/125), with its fifteen
+  proposed answers and
+  [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md),
+  open to the owner's override; the bar for a month with 10 apps in use
+  waits for the owner. The main PRD holds them as FR-170 to FR-186. The
+  contract step is on `feat/hosted-apps-contract`; the server's step
+  follows in the same pull request, and the spike is the maintainer's.
 - **The public Mac release has open gates.** The signed installer and the
   site still need a rehearsal against the
   [release requirements](first-public-release.md), including the
@@ -249,6 +254,7 @@ the PRD's milestone list. How the build is run locally is in
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
 | 7 | Analytics page | In progress | | The owner put it in this build on 2026-12-01 (question 1). Requirements FR-155 to FR-169; reasons, data sources and build order in [docs/analytics/PRD.md](analytics/PRD.md). No code yet |
 | 8 | Directing agents | In progress | [#107](https://github.com/yuric/leverage/pull/107) (draft) | The owner accepted six features on 2026-12-01 and kept every choice made in writing them down. Requirements FR-121 to FR-154; design and build order in [docs/directing/PRD.md](directing/PRD.md). Codex builds it |
+| 9 | Hosted apps | In progress | | The owner put it in this build on 2026-12-01; Claude, as the owner's delegated judge, accepted [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) and ADR 0030 the same day, open to override. Requirements FR-170 to FR-186, with the hosting service's own as HA- IDs in the sub-PRD. The contract step adds the three hold reasons, `awaiting_build`, the helper request kinds, nine commands and eleven calls; no server code yet |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
 `Not in this build`.
@@ -1866,7 +1872,7 @@ run is also listed here until the owner has read it.
 | ADRs added in the delegated run | The owner has not read [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) (pinned versions, test tools, code units), [ADR 0003](adr/0003-contract-format.md) (contract format, `structure.sql`, the two database roles, `json_schemer`), [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md) (one app bundle), [ADR 0005](adr/0005-code-units-of-the-core-loop.md) (the Core loop's code units and build lanes), [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) (owner sign-in and tokens), [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) (the sweep and the `leverage_api` role), [ADR 0008](adr/0008-how-a-run-moves-to-another-account.md) (how a run moves to another account), [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md) (detectors and replies), [ADR 0010](adr/0010-daily-backup-and-restore.md) (backup and restore), [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md) (the gate and the writers), [ADR 0012](adr/0012-how-task-text-reaches-a-checker.md) (how task text reaches a checker) or [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md) (eval suites). Later ADRs have rows of their own below. |
 | Signed Mac update rehearsal | On a separate Mac, install a Developer ID release into Applications and update to a newer approved build of the same marketing version. Verify normal quit during download, extraction and the ready dialog. Check that Sparkle finishes cancellation before exit. Verify confirmed replacement and relaunch, helper shutdown and workspace migration. The disposable signing test verifies the two signatures and rejects altered bytes. |
 | [ADR 0027](adr/0027-owner-initiated-mac-updates.md) | Read the implementation of the owner-selected Mac update strategy, including release signing and source ordering. |
-| [Hosted apps proposed answers](hosted-apps/PRD.md#proposed-answers) and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) (Proposed) | Accept or change the fifteen answers and the requirement changes they make, keep or override the rulings marked "Decided by Claude for the owner, 2026-12-01" (a separate apps domain, the abuse address, names Leverage chooses, the 60-second request cap, Lambda functions over Web Functions), confirm or change the bar for a month with 10 apps in use (about $55 to $65 against $50), choose the apps domain's name, and accept or reject the ADR. The maintainer then runs the spike in a sandbox account. |
+| [Hosted apps](hosted-apps/PRD.md#proposed-answers) and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) | Accepted on 2026-12-01 by Claude as the owner's delegated judge, open to the owner's override, and folded into the main PRD as FR-170 to FR-186. The owner has not read ADR 0030. Keep or override the fifteen answers and the rulings marked "Decided by Claude for the owner, 2026-12-01" (a separate apps domain, the abuse address, names Leverage chooses, the 60-second request cap, Lambda functions over Web Functions), and the gaps the contract step filled (the action kind `deploy`, the step kind `deploy`, the helper request kind `deploy_app`, the owner commands Retry snapshot and Retry build, and the helper's failure reports; [decisions.md](../api/contract/decisions.md#hosted-apps)). Confirm or change the bar for a month with 10 apps in use (about $55 to $65 against $50), and choose the apps domain's name. The maintainer then runs the spike in a sandbox account. |
 | [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision; question 30 was answered on 2026-12-02. Stripe test-mode acceptance passed on 2026-12-02. |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |

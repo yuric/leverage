@@ -1121,3 +1121,27 @@ pull requests build against; no token runs work yet (FR-071).
   `credential_signed_out` hold on a token, with Verify and Remove. An item
   may name the `credential_kind` it opens for; `account_signed_out` is the
   login's, which the hold reason's registry row names.
+
+## What Hosted apps added
+
+The contract step of Hosted apps (PRD FR-170 to FR-186) adds no server
+code; [decisions.md](decisions.md#hosted-apps) gives each choice.
+
+- `registry.json`: the hold reasons `snapshot_failed`, `build_unavailable`
+  and `deploy_failed` with their Needs you items; the event types
+  `task.snapshot_recorded`, `action.build_requested` and
+  `action.image_recorded`, and version 2 of `hold.opened`, `hold.closed`,
+  `inbox.opened` and `inbox.resolved`; the step kind `deploy`; the action
+  state `awaiting_build` and the action kind `deploy`; the helper request
+  kinds `snapshot_work`, `build_image` and `deploy_app`; the inbox choice
+  `try_again`; the lists of failure causes; nine commands and eleven
+  operations, eight of them the helper's.
+- `state_machine.json`: a group for each new lifecycle row, the guard
+  families `deploy_kind`, `snapshot_failed_hold`, `build_unavailable_hold`,
+  `deploy_failed_hold` and `receipt_check`, rows that split Start action,
+  Stop action and Report action done on a deploy, Waive In review, and the
+  action machine's moves through `awaiting_build`.
+- `openapi.json`: the eleven calls, their request bodies, `DeployReceipt`,
+  and `action_id`, `snapshot_hash` and `image_digest` in
+  `HelperRequestParams`.
+- The golden traces write the four bumped event types in version 2.

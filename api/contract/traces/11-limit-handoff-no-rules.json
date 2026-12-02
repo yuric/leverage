@@ -675,7 +675,7 @@
           {
             "ref": "@event:13",
             "type": "hold.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:900",
             "effective_at": "@t:900",
             "actor_kind": "app",
@@ -733,7 +733,7 @@
           {
             "ref": "@event:14",
             "type": "hold.closed",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:2430",
             "effective_at": "@t:2400",
             "actor_kind": "app",

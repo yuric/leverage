@@ -152,7 +152,7 @@
         "refusal": null,
         "events": [
           {"ref": "@event:6", "type": "check.finished", "schema_version": 1, "at": "@t:2420", "effective_at": "@t:2420", "actor_kind": "app", "actor_id": null, "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "rule_check", "subject_id": "$rule_check:reclaimed", "cause_id": null, "command_id": null, "payload": {"hook": "task.reclaim_wait", "rule_id": "$rule:reclaim_wait", "rule_version_id": "$rule_version:reclaim_wait_1", "result": "applied", "effect": "reclaimed_task_waiting", "wait_cause": null, "subject_kind": "event", "subject_id": "@event:5", "input_hash": "cb3e8e41fe5236dd5cf42faa73aa965800760d09c1693345dc2ebf8f727b92a4"}},
-          {"ref": "@event:7", "type": "inbox.opened", "schema_version": 1, "at": "@t:2420", "effective_at": "@t:2420", "actor_kind": "app", "actor_id": null, "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:reclaimed", "cause_id": "@event:5", "command_id": null, "payload": {"kind": "reclaimed_task_waiting"}}
+          {"ref": "@event:7", "type": "inbox.opened", "schema_version": 2, "at": "@t:2420", "effective_at": "@t:2420", "actor_kind": "app", "actor_id": null, "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:reclaimed", "cause_id": "@event:5", "command_id": null, "payload": {"kind": "reclaimed_task_waiting"}}
         ],
         "steps_opened": [],
         "steps_closed": []
@@ -187,7 +187,7 @@
         "refusal": null,
         "events": [
           {"ref": "@event:8", "type": "task.claimed", "schema_version": 1, "at": "@t:2430", "effective_at": "@t:2430", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_claim_2430", "payload": {"seat_id": "$seat:builder", "credential_id": "$credential:claude_login", "model": "claude-model-1"}},
-          {"ref": "@event:9", "type": "inbox.resolved", "schema_version": 1, "at": "@t:2430", "effective_at": "@t:2430", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:reclaimed", "cause_id": "@event:8", "command_id": "$key:t1_claim_2430", "payload": {"choice": null}}
+          {"ref": "@event:9", "type": "inbox.resolved", "schema_version": 2, "at": "@t:2430", "effective_at": "@t:2430", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "inbox_item", "subject_id": "$inbox:reclaimed", "cause_id": "@event:8", "command_id": "$key:t1_claim_2430", "payload": {"choice": null}}
         ],
         "steps_opened": [
           {"task_id": "$task:1", "kind": "briefing", "step_class": "working", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": "$seat:builder", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:8"}

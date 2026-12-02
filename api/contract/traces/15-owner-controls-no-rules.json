@@ -408,7 +408,7 @@
           {
             "ref": "@event:6",
             "type": "hold.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:40",
             "effective_at": "@t:40",
             "actor_kind": "owner",
@@ -468,7 +468,7 @@
           {
             "ref": "@event:7",
             "type": "hold.closed",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:50",
             "effective_at": "@t:50",
             "actor_kind": "owner",
@@ -720,7 +720,7 @@
           {
             "ref": "@event:12",
             "type": "hold.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:100",
             "effective_at": "@t:100",
             "actor_kind": "app",
@@ -797,7 +797,7 @@
           {
             "ref": "@event:14",
             "type": "hold.closed",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:200",
             "effective_at": "@t:200",
             "actor_kind": "owner",
@@ -2432,7 +2432,7 @@
           {
             "ref": "@event:51",
             "type": "hold.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:700",
             "effective_at": "@t:700",
             "actor_kind": "app",
@@ -2454,7 +2454,7 @@
           {
             "ref": "@event:52",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:700",
             "effective_at": "@t:700",
             "actor_kind": "app",
@@ -2576,7 +2576,7 @@
           {
             "ref": "@event:55",
             "type": "hold.closed",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:800",
             "effective_at": "@t:800",
             "actor_kind": "owner",
@@ -2599,7 +2599,7 @@
           {
             "ref": "@event:56",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:800",
             "effective_at": "@t:800",
             "actor_kind": "owner",

@@ -587,7 +587,7 @@
           {
             "ref": "@event:15",
             "type": "hold.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:60",
             "effective_at": "@t:60",
             "actor_kind": "seat",
@@ -609,7 +609,7 @@
           {
             "ref": "@event:16",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:60",
             "effective_at": "@t:60",
             "actor_kind": "app",
@@ -678,7 +678,7 @@
           {
             "ref": "@event:18",
             "type": "hold.closed",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:120",
             "effective_at": "@t:120",
             "actor_kind": "owner",
@@ -701,7 +701,7 @@
           {
             "ref": "@event:19",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:120",
             "effective_at": "@t:120",
             "actor_kind": "owner",

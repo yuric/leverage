@@ -341,6 +341,29 @@
         {"event": "hold.closed", "when": "credential_limit closes: a candidate resets, a reading shows capacity, or the seat loses the task", "source": "derived"},
         {"event": "task.cancelled", "when": "the task is cancelled (L207)", "source": "derived"}
       ]
+    },
+    {
+      "kind": "deploy",
+      "class": "working",
+      "subject_kinds": ["action"],
+      "cause_kinds": [],
+      "prd_class": "Working",
+      "prd_open_while": "Deploy a live app is being built on the owner's Mac, from `action.build_requested` until its image digest is recorded, or put online by the helper, from its approval until its receipt is recorded, while no builder is carrying out another approved action.",
+      "prd_subject": "The action",
+      "opened_by": [
+        {"event": "action.build_requested", "when": "the review passes and the task's only work that is not waiting on a decision is building Deploy a live app (FR-174)", "source": "derived"},
+        {"event": "action.approved", "when": "Deploy a live app is approved and no builder carries out another approved action, so the helper puts it online (FR-177)", "source": "derived"},
+        {"event": "hold.closed", "when": "the last open hold lifts and the task's state calls for this step (L277)", "source": "derived"}
+      ],
+      "closed_by": [
+        {"event": "check.queued", "when": "the image digest is recorded and the action's gates are queued at action.requested (FR-174)", "source": "derived"},
+        {"event": "hold.opened", "when": "a hold opens on the task, owner_approval for the requested deploy among them (FR-176)", "source": "derived"},
+        {"event": "action.reported_done", "when": "the receipt is recorded and another action is still open (FR-178)", "source": "derived"},
+        {"event": "task.done", "when": "the receipt is recorded for the last open action", "source": "derived"},
+        {"event": "action.waived", "when": "the deploy is waived", "source": "derived"},
+        {"event": "task.returned_for_rework", "when": "the owner returns the task for rework", "source": "derived"},
+        {"event": "task.cancelled", "when": "the task is cancelled (L207)", "source": "derived"}
+      ]
     }
   ]
 }

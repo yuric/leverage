@@ -1670,6 +1670,69 @@ is not deletable) and DB-56 (the shape of `task.created`).
   opens a server item with empty facts, accepting that the item's kind
   records the state.
 
+## Hosted apps
+
+The contract step of Hosted apps (PRD FR-170 to FR-186; the accepted
+[sub-PRD](../../docs/hosted-apps/PRD.md) and ADR 0030). Its list of
+changes to the main PRD named the commands, the action state, the hold
+reasons and two helper request kinds; these entries fill what it left
+open. Each is open to the owner's override with the acceptance.
+
+- **An action kind of its own (FR-170).** `[reading]` Deploy a live app
+  is the action kind `deploy`, beside publish, pay, send and delete, so
+  that the server, the helper and the approval policy can tell it apart
+  from a publish without reading its description. Only a task from a
+  deployable catalog entry may carry one, and at most one; any other is
+  refused with the interface schema's invalid-request code rather than a
+  new refusal. Alternative: kind `publish` with a flag on the action row.
+- **The helper starts and stops only a deploy (FR-177, FR-179, FR-180).**
+  `[shape]` Start action, Stop action and Report action done split on the
+  guard family `deploy_kind`. The helper reaches them through its own
+  calls, `start_deploy` and `stop_deploy`, which name the action, so the
+  agent calls keep their callers. A builder's Report action done on a
+  deploy is a refused row (`forbidden`): only Record deploy receipt
+  reports it done.
+- **Failures are reports of their own (FR-173, FR-175, FR-180).**
+  `[shape]` The proposal named Record work snapshot, Record image digest,
+  Record deploy receipt and Retry deploy. A failure needs a command too,
+  so the helper also has Report snapshot failed, Report build unavailable
+  and Report deploy failed, each with a cause from a registry list
+  (`snapshot_failure_causes`, `build_unavailable_causes`,
+  `deploy_failure_causes`), and its stop of a deploy carries one of
+  `deploy_stop_causes`. The causes go in the Needs you item's facts and
+  in no event payload.
+- **Try again on every hosted apps hold (FR-173, FR-175).** `[reading]`
+  HA-4 offers Try again for a failed snapshot and the Live app card offers
+  it when the build cannot start, so the owner has Retry snapshot and
+  Retry build beside Retry deploy. Each closes its hold and queues its
+  helper request again. The three items share the inbox choice
+  `try_again`.
+- **No helper at Submit (FR-173).** `[reading]` A snapshot cannot be
+  asked of a helper that is not running, so Submit itself opens
+  `snapshot_failed`, with cause `no_helper_running`, when no helper has
+  reported within the last 90 seconds, the window the usage reads use.
+- **A third helper request kind (FR-177).** `[reading]` The proposal
+  listed the snapshot and the build; the approved image still has to be
+  pushed after the approval, which is a request of its own,
+  `deploy_app`, carrying the approved digest.
+- **The deploy step (FR-174, FR-177).** `[reading]` The time the Mac
+  builds the image and the helper puts it online is no builder's work and
+  no wait on the owner. Rule 6 of Steps and timing needs a step for it,
+  so the step kind `deploy` (Working, subject the action) opens on
+  `action.build_requested` and on a deploy's approval when no builder
+  carries out another approved action.
+- **New payload versions (FR-173, FR-175, FR-180).** `[shape]` The three
+  hold reasons, the three items and `try_again` are in version 2 of
+  `hold.opened`, `hold.closed`, `inbox.opened` and `inbox.resolved`, so
+  that version 1 keeps the vocabulary a beta build may have written. The
+  golden traces hold the newest version of each. The snapshot's hash and
+  the image digest are lower-case SHA-256 hex in the payloads; the
+  snapshot's path and the app's address stay out of the log.
+- **The receipt keys (FR-178).** `[open]` The hosting service's current
+  and next public keys join the contract once its KMS key exists (step 2
+  of the sub-PRD's build order). Until then Record deploy receipt has no
+  key to check against, and every receipt is `receipt_invalid`.
+
 ## Coverage index
 
 Every gap ID, with the decision that settles it.

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "action.image_recorded v1",
+  "description": "The helper built Deploy a live app's image (the subject) from the work snapshot and recorded its digest (FR-174). The approval binds this digest (FR-176).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "image_digest": {
+      "description": "The image's SHA-256 digest, in lower-case hex, without the sha256: prefix.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "snapshot_hash": {
+      "description": "The hash of the snapshot it was built from, which equals the one recorded at Submit.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "required": [
+    "image_digest",
+    "snapshot_hash"
+  ],
+  "examples": [
+    {
+      "image_digest": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
+      "snapshot_hash": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e"
+    }
+  ]
+}

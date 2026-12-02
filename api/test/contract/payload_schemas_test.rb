@@ -51,6 +51,16 @@ module PayloadRules
     [ "credential.limit_reached", "window" ] => [ "lists.limit_windows", :equal ]
   }.freeze
 
+  # A released version 1 keeps the vocabulary it accepted. Hosted apps adds
+  # these names in version 2 (PRD FR-173, FR-175, FR-180); the newest
+  # version still compares against the whole registry list.
+  ADDED_AFTER_VERSION_ONE = {
+    "hold.opened" => %w[snapshot_failed build_unavailable deploy_failed],
+    "hold.closed" => %w[snapshot_failed build_unavailable deploy_failed],
+    "inbox.opened" => %w[snapshot_failed build_unavailable deploy_failed],
+    "inbox.resolved" => %w[try_again]
+  }.freeze
+
   # Every event that can open `wait_ready` carries its cause (plan SM-41;
   # PRD Steps and timing, rule 8: a step's cause is fixed when it opens,
   # and credential state is outside the replay).
@@ -211,6 +221,7 @@ module PayloadRules
 
       values = Array(sub["enum"]).compact
       expected = vocabulary(registry, vocabulary)
+      expected -= ADDED_AFTER_VERSION_ONE.fetch(type, []) if schema["title"] == "#{type} v1"
       ok = relation == :equal ? values.sort == expected.sort : values.any? && (values - expected).empty?
       ok ? [] : [ "#{property}: enum #{values.inspect} does not #{relation} #{vocabulary} #{expected.inspect}" ]
     end

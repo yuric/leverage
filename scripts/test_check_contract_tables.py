@@ -602,6 +602,11 @@ def parser_cases(module, prd):
     if offered != ["start_seat"]:
         FAILURES.append("removes is no Remove")
         print(f"FAIL \"removes the agent\" was read as a choice: {offered}")
+    offered = module.choice_operations("Try the deploy again, which deploys the same digest under the same approval,"
+                                       " or waive the action, which takes down only what that deploy created.")
+    if offered != ["retry_deploy", "waive_action"]:
+        FAILURES.append("hosted apps retry")
+        print(f"FAIL the Deploy failed item's choices were read as {offered}")
     for call in (("POST", "/v1/tasks", "creator"), ("POST", "/v1/seat/model", "any")):
         if call not in calls.values:
             FAILURES.append(f"agent call {call}")

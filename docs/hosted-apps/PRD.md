@@ -1,16 +1,19 @@
 # Hosted apps
 
-Status: Proposed on 1 December 2026 in an office hours session with the
-maintainer, for eng review. On 1 December 2026 the owner decided to include
-Hosted apps in this build. The [proposed answers](#proposed-answers) to its
-open questions, the requirement changes they make and
-[ADR 0030](../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
-are a proposal awaiting the owner's acceptance. Answers marked "Decided by
-Claude for the owner, 2026-12-01, open to override" were ruled on by the
-owner's delegated judge after an adversarial review; the owner can still
-change them. Nothing here is accepted into the [main PRD](../PRD.md) yet.
-The `HA-` IDs refer to this proposal. It needs the
-[admin page](../admin/PRD.md) first.
+Status: Accepted 2026-12-01 by Claude as the owner's delegated judge, open
+to override. Proposed on 1 December 2026 in an office hours session with
+the maintainer; the owner put Hosted apps in this build the same day. The
+acceptance covers the [proposed answers](#proposed-answers), the
+requirement changes they make and
+[ADR 0030](../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md).
+Answers marked "Decided by Claude for the owner, 2026-12-01, open to
+override" were ruled on by the owner's delegated judge after an adversarial
+review; the owner can still change them. The bar for a month with 10 apps
+in use (HA-21) waits for the owner to confirm. The requirements that change
+the server, the helper, the Mac app, the account service and the marketing
+page are in the [main PRD](../PRD.md#hosted-apps) as FR-170 to FR-186,
+which name the `HA-` requirement each comes from; the hosting service's own
+stay here as `HA-` IDs. It needs the [admin page](../admin/PRD.md) first.
 
 Hosted apps put an app an agent built on Leverage's AWS, with a database and
 an address, so its owner can use it and share it. The owner is asked first.
@@ -489,9 +492,9 @@ full.
 
 ## Changes to the main PRD at acceptance
 
-When the owner accepts this proposal, these change in the
-[main PRD](../PRD.md) and the contract's registry, in the same pull request
-as the code that needs them:
+These changed in the [main PRD](../PRD.md) and the contract when the
+proposal was accepted; the server code that needs them follows in the same
+pull request:
 
 - **FR-029 and the Imaginarium.** A deployable entry names its stack and
   the optional outward action Deploy a live app (HA-1); IM-23 likewise.

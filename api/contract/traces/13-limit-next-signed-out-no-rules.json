@@ -599,7 +599,7 @@
           {
             "ref": "@event:11",
             "type": "hold.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:600",
             "effective_at": "@t:600",
             "actor_kind": "app",
@@ -621,7 +621,7 @@
           {
             "ref": "@event:12",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:600",
             "effective_at": "@t:600",
             "actor_kind": "app",
@@ -732,7 +732,7 @@
           {
             "ref": "@event:14",
             "type": "hold.closed",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:800",
             "effective_at": "@t:800",
             "actor_kind": "app",
@@ -778,7 +778,7 @@
           {
             "ref": "@event:16",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:800",
             "effective_at": "@t:800",
             "actor_kind": "app",

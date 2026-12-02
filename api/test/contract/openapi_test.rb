@@ -462,7 +462,12 @@ class OpenapiTest < Minitest::Test
       "POST /v1/helper/requests/{id}/progress",
       "POST /v1/helper/seats/{id}/run-started", "POST /v1/helper/seats/{id}/run-stopped",
       "POST /v1/helper/credentials/{id}/limit-reached", "POST /v1/helper/credentials/{id}/signed-out",
-      "POST /v1/helper/credentials/{id}/readings"
+      "POST /v1/helper/credentials/{id}/readings",
+      # Hosted apps (PRD FR-173 to FR-180).
+      "POST /v1/helper/tasks/{id}/snapshot", "POST /v1/helper/tasks/{id}/snapshot-failed",
+      "POST /v1/helper/actions/{id}/image", "POST /v1/helper/actions/{id}/build-unavailable",
+      "POST /v1/helper/actions/{id}/start", "POST /v1/helper/actions/{id}/stop",
+      "POST /v1/helper/actions/{id}/receipt", "POST /v1/helper/actions/{id}/deploy-failed"
     ].sort, helper.sort
     assert_equal registry.dig("lists", "helper_request_kinds"), enum_of("HelperRequest", "kind")
   end
