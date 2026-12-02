@@ -23,6 +23,8 @@ final class ActivityModel {
     /// How many events precede the oldest loaded history window.
     private var historyStart = 0
     private var events: [Int: EventRecord] = [:]
+    private var notes: [UUID: InboxNote] = [:]
+    private var deletedProjects: Set<UUID> = []
     private var taskTitles: [UUID: String] = [:]
     private var deletedTasks: Set<UUID> = []
     private var agentNames: [UUID: LogName] = [:]
@@ -46,11 +48,18 @@ final class ActivityModel {
         return byTask.flatMap { taskID, events in
             let log = TaskLog.entries(events: events, names: names, criteria: [], accounts: accountNames)
             let shown = filter == .everything ? log : importantEntries(log, events: events)
-            guard let taskID else { return shown }
-            let title = title(for: taskID)
-            return shown.map {
-                LogEntry(id: $0.id, seq: $0.seq, at: $0.at,
-                         text: ActivityCopy.taskPrefix.filled(["title": title]) + " " + $0.text)
+            return shown.map { entry in
+                var text = entry.text
+                if let event = self.events[entry.seq], event.type == .inboxNoteAdded,
+                   let id = event.payload["note_id"]?.stringValue.flatMap(UUID.init(uuidString:)), let note = notes[id] {
+                    if let retained = note.text, event.projectID.map(deletedProjects.contains) != true {
+                        text = ActivityCopy.note.filled(["text": retained])
+                    } else {
+                        text = ActivityCopy.deletedNote.text
+                    }
+                }
+                if let taskID { text = ActivityCopy.taskPrefix.filled(["title": title(for: taskID)]) + " " + text }
+                return LogEntry(id: entry.id, seq: entry.seq, at: entry.at, text: text)
             }
         }.sorted { $0.seq > $1.seq }
     }
@@ -68,7 +77,8 @@ final class ActivityModel {
                 await self?.refreshNames()
             }
         }
-        subscription = feed.subscribe { [weak self] events in
+        subscription = feed.subscribe { [weak self, weak feed] events in
+            self?.remember(feed?.latestNotes ?? [], for: events)
             if self?.receive(events) == true { request.yield() }
         }
         if let anchor { feed.noteRead(asOfSeq: anchor) }
@@ -120,7 +130,9 @@ final class ActivityModel {
         try Task.checkCancellation()
         // A short window at the beginning of the log can include events
         // past its upper bound. The next window or the tail owns those.
-        for event in page.events where event.seq <= upper {
+        let window = page.events.filter { $0.seq <= upper }
+        remember(page.notes ?? [], for: window)
+        for event in window {
             store(event)
         }
         historyStart = after
@@ -144,7 +156,29 @@ final class ActivityModel {
         return namesChanged
     }
 
+    private func remember(_ rows: [InboxNote], for batch: [EventRecord]) {
+        guard !rows.isEmpty else { return }
+        let page = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { _, newest in newest })
+        for event in batch where event.type == .inboxNoteAdded {
+            guard let id = event.payload["note_id"]?.stringValue.flatMap(UUID.init(uuidString:)),
+                  let note = page[id] else { continue }
+            notes[id] = event.projectID.map(deletedProjects.contains) == true ? erased(note) : note
+        }
+    }
+
+    private func erased(_ note: InboxNote) -> InboxNote {
+        InboxNote(id: note.id, inboxItemID: note.inboxItemID, text: nil, createdAt: note.createdAt)
+    }
+
     private func store(_ event: EventRecord) {
+        if event.type == .contentDeleted, event.taskID == nil, let project = event.projectID {
+            deletedProjects.insert(project)
+            for previous in events.values where previous.projectID == project && previous.type == .inboxNoteAdded {
+                if let id = previous.payload["note_id"]?.stringValue.flatMap(UUID.init(uuidString:)), let note = notes[id] {
+                    notes[id] = erased(note)
+                }
+            }
+        }
         events[event.seq] = event
         if event.type == .contentDeleted, let taskID = event.taskID {
             deletedTasks.insert(taskID)

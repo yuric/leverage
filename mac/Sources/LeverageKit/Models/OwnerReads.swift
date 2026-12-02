@@ -185,16 +185,19 @@ public struct EventRecord: Codable, Equatable, Sendable {
 /// `EventsPage`: `GET /v1/owner/events`.
 public struct EventsPage: Codable, Equatable, Sendable {
     public let events: [EventRecord]
+    /// The owner's notes named by events on this page, including erased notes.
+    public let notes: [InboxNote]?
     /// The `after_seq` to ask with next.
     public let nextAfterSeq: Int
 
-    public init(events: [EventRecord], nextAfterSeq: Int) {
+    public init(events: [EventRecord], nextAfterSeq: Int, notes: [InboxNote]? = nil) {
         self.events = events
+        self.notes = notes
         self.nextAfterSeq = nextAfterSeq
     }
 
     enum CodingKeys: String, CodingKey {
-        case events
+        case events, notes
         case nextAfterSeq = "next_after_seq"
     }
 }

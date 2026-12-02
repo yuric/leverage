@@ -185,6 +185,33 @@ struct ActivityModelTests {
         ].map { "\(prefix) \($0)" })
     }
 
+    @Test("Activity renders the note for its own event after the item closes and erases it after project deletion")
+    func retainedOwnerNotes() async throws {
+        let project = UUID(), item = UUID(), noteID = UUID(), workspace = UUID()
+        let time = Date(timeIntervalSinceReferenceDate: 1)
+        let added = EventRecord(id: UUID(), workspaceID: workspace, seq: 1, at: time, type: .inboxNoteAdded,
+                                actorKind: .owner, projectID: project, subjectKind: .inboxItem, subjectID: item,
+                                payload: ["note_id": .string(noteID.contractString)])
+        let resolved = EventRecord(id: UUID(), workspaceID: workspace, seq: 2, at: time, type: .inboxResolved,
+                                   actorKind: .owner, projectID: project, subjectKind: .inboxItem, subjectID: item)
+        let deleted = EventRecord(id: UUID(), workspaceID: workspace, seq: 3, at: time, type: .contentDeleted,
+                                  actorKind: .owner, projectID: project)
+        for events in [[added, resolved], [added, resolved, deleted]] {
+            let server = Server(events: events)
+            var json = try #require(JSONSerialization.jsonObject(with: LeverageJSON.encoder().encode(
+                EventsPage(events: events, nextAfterSeq: events.count))) as? [String: Any])
+            json["notes"] = [["id": noteID.contractString, "inbox_item_id": item.contractString,
+                              "text": "Use the sample workspace.", "created_at": "2026-12-01T01:00:00Z"]]
+            let page = try LeverageJSON.decoder().decode(EventsPage.self, from: JSONSerialization.data(withJSONObject: json))
+            server.api.script { $0.events = { _, _, _ in page } }
+            let model = ActivityModel(api: server.api)
+            model.filter = .everything
+            await model.load()
+            let sentence = try #require(model.entries.first { $0.id == added.id }?.text)
+            #expect(sentence.contains("Use the sample workspace.") == (events.count == 2))
+        }
+    }
+
     private nonisolated static func event(
         _ seq: Int, taskID: UUID? = nil, type: EventType = .taskCreated, subjectID: UUID? = nil
     ) -> EventRecord {
