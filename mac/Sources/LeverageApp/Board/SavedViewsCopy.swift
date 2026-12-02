@@ -4,7 +4,7 @@ enum SavedViewsCopy: OwnerFacingCopy {
     case views, filters, apply, saveView, editView, name, moveUp, moveDown, remove
     case removeQuestion, loading, missingLabel, removedLabel, any, yes, no, delegates, noDelegate
     case minimumHours, waitingOnYou, openBlockedTag, stateFilters, projectFilters, agentFilters
-    case invalidHours, clearFilters
+    case invalidHours, clearFilters, nameLimit, filterLimit
 
     var text: String {
         switch self {
@@ -34,6 +34,8 @@ enum SavedViewsCopy: OwnerFacingCopy {
         case .agentFilters: "Agents"
         case .invalidHours: "Enter zero or more hours."
         case .clearFilters: "Clear filters"
+        case .nameLimit: "Use up to 200 characters for the view name."
+        case .filterLimit: "Choose up to 200 values per filter."
         }
     }
 }

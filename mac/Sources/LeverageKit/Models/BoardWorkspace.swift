@@ -217,6 +217,9 @@ public struct ViewTasks: Codable, Equatable, Sendable {
 }
 
 public struct SaveViewRequest: Codable, Equatable, Hashable, Sendable {
+    public static let nameLimit = 200
+    public static let filterIDLimit = 200
+
     public let id: UUID?
     public let name: String
     public let position: Int

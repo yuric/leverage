@@ -42,9 +42,17 @@ struct ViewEditorDraft: Identifiable {
         }
     }
 
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var nameIsTooLong: Bool { trimmedName.unicodeScalars.count > SaveViewRequest.nameLimit }
+
+    var filtersAreTooLarge: Bool {
+        [filters.projectIDs.count, filters.agentIDs.count, filters.delegateSeatIDs.count, filters.labelIDs.count]
+            .contains { $0 > SaveViewRequest.filterIDLimit }
+    }
+
     var request: SaveViewRequest? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard !trimmedName.isEmpty, !nameIsTooLong, !filtersAreTooLarge else { return nil }
         let viewID: UUID?
         let position: Int
         switch target {
@@ -52,7 +60,7 @@ struct ViewEditorDraft: Identifiable {
         case .new(let newPosition): (viewID, position) = (nil, newPosition)
         case .existing(let view): (viewID, position) = (view.id, view.position)
         }
-        return SaveViewRequest(id: viewID, name: trimmed, position: position, filters: filters,
+        return SaveViewRequest(id: viewID, name: trimmedName, position: position, filters: filters,
                                layout: layout, grouping: grouping, sorting: sorting)
     }
 }
@@ -86,9 +94,15 @@ struct SavedViewEditor: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if !draft.isFiltersOnly {
                         TextField(SavedViewsCopy.name.text, text: $draft.name).focused($nameFocused)
+                        if draft.nameIsTooLong {
+                            Text(SavedViewsCopy.nameLimit.text).foregroundStyle(Tokens.Tone.stop.foreground)
+                        }
                         presentation
                     }
                     ViewFilterFields(filters: $draft.filters, projects: projects, agents: agents, labels: labels)
+                    if draft.filtersAreTooLarge {
+                        Text(SavedViewsCopy.filterLimit.text).foregroundStyle(Tokens.Tone.stop.foreground)
+                    }
                     TextField(SavedViewsCopy.minimumHours.text, text: $hours)
                     if !allowsHours {
                         Text(SavedViewsCopy.invalidHours.text).foregroundStyle(Tokens.Tone.stop.foreground)
@@ -200,6 +214,8 @@ private struct ViewFilterFields: View {
                         }
                     })) { Text(verbatim: name) }
                     .toggleStyle(.checkbox)
+                    .disabled(!selection.wrappedValue.contains(value)
+                        && selection.wrappedValue.count >= SaveViewRequest.filterIDLimit)
                 }
             }
             .padding(.leading, 12)

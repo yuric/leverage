@@ -13361,14 +13361,31 @@
         "required": ["label_ids"],
         "examples": [{"label_ids": []}]
       },
+      "SaveViewFiltersRequest": {
+        "allOf": [
+          {"$ref": "#/components/schemas/ViewFilters"},
+          {
+            "type": "object",
+            "properties": {
+              "project_ids": {"maxItems": 200},
+              "agent_ids": {"maxItems": 200},
+              "delegate_seat_ids": {"maxItems": 200},
+              "label_ids": {"maxItems": 200},
+              "states": {"maxItems": 8},
+              "priorities": {"maxItems": 3}
+            }
+          }
+        ],
+        "examples": [{}]
+      },
       "SaveViewRequest": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "id": {"type": "string", "format": "uuid"},
-          "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+          "name": {"type": "string", "minLength": 1, "maxLength": 200, "pattern": "\\S"},
           "position": {"type": "integer", "minimum": 0},
-          "filters": {"$ref": "#/components/schemas/ViewFilters"},
+          "filters": {"$ref": "#/components/schemas/SaveViewFiltersRequest"},
           "layout": {"type": "string", "enum": ["board", "list"]},
           "grouping": {
             "type": "string",

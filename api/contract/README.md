@@ -1048,6 +1048,14 @@ Export workspace is [FR-085](../../docs/PRD.md#hosted-workspace-access).
   `format_version`. The Mac reads versions 1 and 2.
 - It adds no command, event, state table row or Needs you item.
 
+## Saving a view
+
+Save view accepts a name of up to 200 Unicode characters and stores it
+trimmed. The project, agent, delegate and label filters accept up to 200
+unique entries each. The state and priority filters accept their eight
+and three unique choices, respectively. The write bounds leave earlier
+saved views readable and exportable.
+
 ## Deleting directing content
 
 [FR-136 and FR-153](../../docs/PRD.md#directing-agents) keep the event log
