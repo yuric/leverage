@@ -40,10 +40,12 @@ public struct CreateTaskRequest: Encodable, Equatable, Sendable {
     public let priority: Priority?
     public let workReference: String?
     public let mentionID: UUID?
+    public let labelNames: [String]?
 
     public init(
         title: String, details: String? = nil, criteria: [CriterionInput],
-        projectID: UUID? = nil, priority: Priority? = nil, workReference: String? = nil, mentionID: UUID? = nil
+        projectID: UUID? = nil, priority: Priority? = nil, workReference: String? = nil, mentionID: UUID? = nil,
+        labelNames: [String]? = nil
     ) {
         self.title = title
         self.details = details
@@ -52,9 +54,11 @@ public struct CreateTaskRequest: Encodable, Equatable, Sendable {
         self.priority = priority
         self.workReference = workReference
         self.mentionID = mentionID
+        self.labelNames = labelNames
     }
 
     enum CodingKeys: String, CodingKey {
+        case labelNames = "label_names"
         case tags, title, details, criteria, priority
         case projectID = "project_id"
         case workReference = "work_reference"
@@ -71,6 +75,7 @@ public struct CreateTaskRequest: Encodable, Equatable, Sendable {
         try container.encodeIfPresent(priority, forKey: .priority)
         try container.encodeIfPresent(workReference, forKey: .workReference)
         try container.encodeIfPresent(mentionID?.contractString, forKey: .mentionID)
+        try container.encodeIfPresent(labelNames, forKey: .labelNames)
     }
 }
 
