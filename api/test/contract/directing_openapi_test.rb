@@ -8,14 +8,16 @@ class DirectingOpenapiTest < Minitest::Test
   def validator(name) = JSONSchemer.openapi(Leverage::Contract.openapi).ref("#/components/schemas/#{name}")
   def id(number) = format("00000000-0000-4000-8000-%012d", number)
 
-  def test_chat_posts_and_replies_bound_the_trimmed_message
+  def test_chat_posts_and_replies_apply_the_transport_bound_before_the_command_checks_trimmed_text
     %w[PostChatMessageRequest MentionReplyRequest ReplyToAgentMentionRequest].each do |name|
       shape = validator(name)
       example = schemas.fetch(name).fetch("examples").first
       assert shape.valid?(example.merge("text" => "  #{'x' * 4000}  ")), name
       assert shape.valid?(example.merge("text" => "\nA\nB\t")), name
-      refute shape.valid?(example.merge("text" => "  #{'x' * 4001}  ")), name
-      refute shape.valid?(example.merge("text" => " \n\t")), name
+      assert shape.valid?(example.merge("text" => "x" * 8000)), name
+      refute shape.valid?(example.merge("text" => "x" * 8001)), name
+      assert shape.valid?(example.merge("text" => " \n\t")), name
+      assert shape.valid?(example.merge("text" => "")), name
     end
   end
 

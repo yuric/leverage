@@ -29,6 +29,47 @@ class ChatCallsTest < ActionDispatch::IntegrationTest
     refute_includes response.body, "Room text"
   end
 
+  %w[post_chat_message reply_to_mention reply_to_agent_mention].each do |operation|
+    test "#{operation} checks the trimmed length in the command and hashes the original bytes" do
+      owner = @scenario.owner_token
+      ids, params, caller = {}, {}, owner
+      if operation != "post_chat_message"
+        call("declare_capabilities", token: @token, key: new_key, body: { "capabilities" => [ "mention" ] })
+        call("post_chat_message", token: owner, key: new_key, body: { "text" => "Please check.", "mentioned_seat_ids" => [ @seat.id ] })
+        id = response.parsed_body.dig("result", "mention_ids").sole
+        ids = { "id" => id }
+        call("start_mention", token: @token, key: new_key, ids: ids)
+        params = { "attempt_id" => response.parsed_body.dig("result", "attempt_id") }
+        caller = @token
+        if operation == "reply_to_agent_mention"
+          call("reply_to_mention", token: @token, key: new_key, ids: ids,
+            body: params.merge("text" => "Please advise.", "mentions" => [ { "alias" => "owner" } ]))
+          ids = { "id" => response.parsed_body.dig("result", "outcomes").sole.fetch("mention_id") }
+          params, caller = {}, owner
+        end
+      end
+      [ "", " \t\n ", "x" * 4001 ].each do |text|
+        assert_no_difference("ChatMessage.count") do
+          call(operation, token: caller, ids: ids, key: new_key, body: params.merge("text" => text), check_request: false)
+          assert_response :conflict
+          assert_response_matches_contract
+          assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+        end
+      end
+      call(operation, token: caller, ids: ids, key: new_key, body: params.merge("text" => " " * 8000 + "x"), check_request: false)
+      assert_response :unprocessable_entity
+      text = "x" * 4000
+      key = new_key
+      call(operation, token: caller, ids: ids, key: key, body: params.merge("text" => "  #{text}  "))
+      assert_response :ok
+      assert_response_matches_contract
+      assert_equal text, ChatMessage.order(:created_at).last.text
+      call(operation, token: caller, ids: ids, key: key, body: params.merge("text" => text))
+      assert_response :unprocessable_entity
+      assert_equal "key_reused", response.parsed_body.dig("error", "code")
+    end
+  end
+
   test "invalid chat cursors and missing or invalid attempt query parameters are malformed" do
     %w[get_chat get_owner_chat].zip([ @token, @scenario.owner_token ]).each do |op, token|
       call(op, token: token, query: { "before" => "wrong" })
