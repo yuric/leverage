@@ -90,6 +90,27 @@ class NeedsYouTest < Minitest::Test
     end
   end
 
+  def test_every_numbered_owner_command_accepts_the_same_displayed_option_binding
+    document = Leverage::Contract.openapi
+    operations = items.flat_map { |entry| entry.fetch("choices") }
+      .flat_map { |choice| choice.values_at("operation_id", "settle_operation_id") }.compact.uniq
+    operations.each do |id|
+      route = operation(id)
+      body = document.dig("paths", route.fetch("path"), route.fetch("method").downcase,
+        "requestBody", "content", "application/json", "schema")
+      refute_nil body, "#{id} has no request body for the option binding"
+      if body.key?("$ref")
+        component = body.fetch("$ref").split("/").last
+        body = document.dig("components", "schemas", component)
+      end
+      assert_equal({ "$ref" => "#/components/schemas/SolutionBinding" }, body.dig("properties", "binding"), id)
+    end
+
+    navigation = operation("get_inbox_navigation")
+    parameters = document.dig("paths", navigation.fetch("path"), "get", "parameters")
+    assert_equal %w[choice revision], parameters.select { |param| param["in"] == "query" && param["required"] }.map { |param| param.fetch("name") }.sort
+  end
+
   def test_a_stopped_action_offers_override_only_when_a_check_stopped_it
     refute_includes offered("stopped_action", %w[no_action_started]), "override_once"
     assert_includes offered("stopped_action", %w[no_action_started stopped_by_check]), "override_once"
