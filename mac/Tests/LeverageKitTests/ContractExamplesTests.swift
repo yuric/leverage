@@ -84,6 +84,7 @@ enum ContractDocument {
     static let directing = [
         "get_agent_floor", "search_workspace", "get_access_response", "save_access_response",
         "declare_capabilities", "add_inbox_note", "get_inbox_navigation",
+        "add_tag", "change_tag", "remove_tag", "resolve_task_tag", "resolve_tag", "downgrade_tag", "offer_blocked_task_again",
     ]
 
     /// The registry entry of one operation.
@@ -227,7 +228,7 @@ struct ContractExamplesTests {
 
     @Test("every served operation is in the registry and the interface schema")
     func servedOperationsExist() {
-        #expect(ContractDocument.served.count == 125)
+        #expect(ContractDocument.served.count == 132)
         #expect(ContractDocument.handoff.first == "report_limit")
         #expect(ContractDocument.handoff.last == "change_seat")
         #expect(ContractDocument.ruleChecks.first == "claim_next_job")
