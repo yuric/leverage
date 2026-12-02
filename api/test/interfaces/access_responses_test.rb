@@ -99,6 +99,23 @@ class AccessResponsesTest < ActionDispatch::IntegrationTest
     assert_equal "none", Leverage::Reads::NextItem.call(@builder).fetch("kind")
   end
 
+  test "a saved response is offered only while its own access hold stays open" do
+    owner = @scenario.owner_token
+    finished = request_access
+    still_waiting = request_access
+    command("save_access_response", owner, { "text" => "First reply." }, ids: finished)
+    command("save_access_response", owner, { "text" => "Second reply." }, ids: still_waiting)
+    assert_equal finished.fetch("rid"), Leverage::Reads::NextItem.call(@builder).fetch("id")
+
+    command("grant_access", owner, { "note" => "The first request is settled.", "access_request_id" => finished.fetch("rid") })
+    offer = Leverage::Reads::NextItem.call(@builder)
+    assert_equal [ "answer", still_waiting.fetch("rid") ], offer.values_at("kind", "id")
+    assert_nil AccessResponse.find_by!(access_request_id: finished.fetch("rid")).read_at
+
+    command("cancel_task", owner, {})
+    assert_equal "none", Leverage::Reads::NextItem.call(@builder).fetch("kind")
+  end
+
   test "an earlier request-access receipt with a null result remains unchanged on retry" do
     key = new_key
     body = { "description" => "Open the sample." }

@@ -188,6 +188,28 @@ class MentionTargetsTest < ActiveSupport::TestCase
     assert_equal [ "resolved", [] ], [ item.reload.state, item.facts.fetch("mention_ids") ]
   end
 
+  test "a removed sender's entries can still be dismissed and each source remains visible" do
+    sender = capable_seat
+    opened = 2.times.map do
+      post_reply(sender, open_from_owner(sender), [ target("owner") ]).fetch("outcomes").sole.fetch("mention_id")
+    end
+    item = InboxItem.find_by!(workspace_id: scenario.workspace_id, kind: "agent_mentioned_you")
+    selected = binding(item, "reply", opened.first)
+    assert_completed owner_command("remove_seat", { "id" => sender.id })
+
+    fields = Leverage::InboxSolutions.new(scenario.workspace_id, [ item.reload ]).fields(item)
+    assert_equal opened, fields.fetch(:mentions).pluck(:mention_id)
+    assert_equal %w[dismiss dismiss other], fields.fetch(:solutions).pluck(:choice)
+    assert_equal opened, fields.fetch(:solutions).filter_map { |option| option.dig(:shown_values, "mention_id") }
+    written = events_written do
+      assert_refused "invalid_state", owner_command("reply_to_agent_mention",
+        { "id" => opened.first, "text" => "A response to the old option.", "binding" => selected })
+    end
+    assert_empty written
+    assert_completed owner_command("dismiss_agent_mention", { "id" => opened.first, "binding" => binding(item, "dismiss", opened.first) })
+    assert_equal [ opened.last ], item.reload.facts.fetch("mention_ids")
+  end
+
   private
 
   def capable_seat(**columns)
