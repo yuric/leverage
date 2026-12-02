@@ -481,8 +481,11 @@ class HostedAppsContractTest < Minitest::Test
   # deploy's task can be in.
   def test_a_failed_teardown_is_tried_again_through_remove_app
     item = Leverage::Contract.needs_you.fetch("items").find { |entry| entry["item"] == "app_change_failed" }
-    assert_equal [ %w[try_again remove_app teardown_failed], [ "open_task", nil, nil ] ],
-      item["choices"].map { |choice| choice.values_at("choice", "operation_id", "when") }
+    assert_equal [
+      [ "try_again", "remove_app", "teardown_failed", [] ],
+      [ "open_task", nil, nil, [] ],
+      [ "other", "add_task_comment", nil, [ "text" ] ]
+    ], item.fetch("choices").map { |choice| choice.values_at("choice", "operation_id", "when", "values") }
     accepted = rows_of("remove_app").select { |row| row["guard"].include?("teardown_failed") && row["refusal"].nil? }
     assert_equal %w[cancelled done finishing], accepted.map { |row| row["from"] }.sort
     refused = rows_of("set_app_share").select { |row| row["guard"].include?("teardown_failed") }
