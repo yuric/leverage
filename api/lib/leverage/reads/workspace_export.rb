@@ -8,7 +8,7 @@ module Leverage
     # out and only counted.
     module WorkspaceExport
       FORMAT = "leverage-workspace-export".freeze
-      FORMAT_VERSION = 1
+      FORMAT_VERSION = 2
       OWNER = "Owner".freeze
       APP = "Leverage".freeze
 
@@ -24,12 +24,11 @@ module Leverage
 
           names = Seat.where(workspace_id: workspace_id).pluck(:id, :name).to_h
           labels = Labels.ordered(Labels.active(workspace_id))
-          views = SavedView.where(workspace_id: workspace_id).order(:position, :id)
 
           { format: FORMAT, format_version: FORMAT_VERSION, exported_at: Shapes.time(exported_at), as_of_seq: as_of_seq,
             projects: export_projects(workspace_id, kept_projects),
             tasks: export_tasks(workspace_id, kept_tasks, names),
-            labels: labels.map { |label| Shapes.workspace_label(label) }, views: views.map { |view| Shapes.saved_view(view) },
+            labels: labels.map { |label| Shapes.workspace_label(label) }, views: export_views(workspace_id, labels, names),
             chat: export_chat(workspace_id, names),
             deleted_projects: projects.size - kept_projects.size, deleted_tasks: tasks.size - kept_tasks.size }
         end
@@ -43,6 +42,15 @@ module Leverage
           { id: project.id, name: project.name.to_s, goal: project.goal.to_s, imaginarium: project.id == imaginarium_id,
             created_at: Shapes.time(project.created_at),
             brief: briefs.fetch(project.id, []).map { |entry| { kind: entry.kind, text: entry.text.to_s } } }
+        end
+      end
+
+      def export_views(workspace_id, labels, names)
+        live_labels = labels.map(&:id).to_set
+        SavedView.where(workspace_id: workspace_id).order(:position, :id).map do |view|
+          ids = view.filters.values_at("agent_ids", "delegate_seat_ids").flatten.compact.map(&:downcase).uniq
+          agents = ids.filter_map { |id| { id: id, name: names.fetch(id) } if names.key?(id) }
+          Shapes.saved_view(view).merge(missing_label_ids: SavedViews.missing_label_ids(view, live_labels), filter_agents: agents)
         end
       end
 

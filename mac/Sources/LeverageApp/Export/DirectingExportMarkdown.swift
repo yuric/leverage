@@ -45,11 +45,12 @@ struct DirectingExportMarkdown {
         }
         if let views = export.views, !views.isEmpty {
             sections.append("## " + ExportCopy.views.text)
-            for view in views {
+            for entry in views {
+                let view = entry.view
                 sections.append("### " + view.name)
                 let settings = [(ExportCopy.layout, words(view.layout.rawValue)), (.grouping, words(view.grouping.rawValue)),
                                 (.sorting, words(view.sorting.rawValue))]
-                sections.append((settings + filters(view.filters)).map { "- \($0.0.text): \($0.1)" }.joined(separator: "\n"))
+                sections.append((settings + filters(entry)).map { "- \($0.0.text): \($0.1)" }.joined(separator: "\n"))
             }
         }
         if let chat = export.chat, !chat.isEmpty {
@@ -62,12 +63,21 @@ struct DirectingExportMarkdown {
         return sections
     }
 
-    private func filters(_ filters: ViewFilters) -> [(ExportCopy, String)] {
+    private func filters(_ export: ExportSavedView) -> [(ExportCopy, String)] {
+        let filters = export.view.filters
+        let viewNames = Dictionary((export.filterAgents ?? []).map { ($0.id.lowercased(), $0.name) },
+                                   uniquingKeysWith: { first, _ in first })
+        let missingLabels = Set(export.missingLabelIDs ?? [])
+        func agent(_ id: UUID) -> String {
+            viewNames[id.contractString] ?? agentNames[id.contractString] ?? id.contractString
+        }
         let fields: [(ExportCopy, [String])] = [
             (.projects, filters.projectIDs.map { projectNames[$0.contractString] ?? $0.contractString }),
-            (.agents, filters.agentIDs.map { agentNames[$0.contractString] ?? $0.contractString }),
-            (.delegate, filters.delegateSeatIDs.map { $0.map { agentNames[$0.contractString] ?? $0.contractString } ?? ExportCopy.anyAgent.text }),
-            (.states, filters.states.map { words($0.rawValue) }), (.labels, filters.labelIDs.map { labelNames[$0.contractString] ?? $0.contractString }),
+            (.agents, filters.agentIDs.map(agent)),
+            (.delegate, filters.delegateSeatIDs.map { $0.map(agent) ?? ExportCopy.noDelegate.text }),
+            (.states, filters.states.map { words($0.rawValue) }),
+            (.labels, filters.labelIDs.filter { !missingLabels.contains($0) }.map { labelNames[$0.contractString] ?? $0.contractString }),
+            (.removedLabels, (export.missingLabelIDs ?? []).map(\.contractString)),
             (.priority, filters.priorities.map { words($0.rawValue) }),
         ]
         var result = fields.compactMap { key, values in values.isEmpty ? nil : (key, values.joined(separator: ", ")) }

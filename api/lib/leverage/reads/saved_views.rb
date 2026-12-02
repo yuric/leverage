@@ -30,12 +30,16 @@ module Leverage
       end
 
       def tasks_for(view, live_labels, at:)
-        missing = view.filters.fetch("label_ids", []).reject { |id| live_labels.include?(id.downcase) }
+        missing = missing_label_ids(view, live_labels)
         scope = BoardTasks.match(view.workspace_id, view.filters, at: at)
         [ missing.empty? ? scope : scope.none, missing ]
       end
 
-      def with_count(view, missing, count)
+      def missing_label_ids(view, live_labels)
+      view.filters.fetch("label_ids", []).reject { |id| live_labels.include?(id.downcase) }
+    end
+
+    def with_count(view, missing, count)
         { view: Shapes.saved_view(view), count: count, missing_label_ids: missing }
       end
     end

@@ -8,15 +8,17 @@ import Foundation
 
 /// `WorkspaceExport`.
 public struct WorkspaceExport: Codable, Equatable, Sendable {
+    public static let currentFormatVersion = 2
+
     public let format: String
     public let formatVersion: Int
     public let exportedAt: String
     public let asOfSeq: Int
     public let projects: [ExportProject]
     public let tasks: [ExportTask]
-    /// The three directing collections are absent in earlier version-one exports.
+    /// Version 1 predates these three collections.
     public let labels: [WorkspaceLabel]?
-    public let views: [SavedView]?
+    public let views: [ExportSavedView]?
     public let chat: [ExportChatMessage]?
     /// Projects left out because their content was deleted.
     public let deletedProjects: Int
@@ -24,9 +26,9 @@ public struct WorkspaceExport: Codable, Equatable, Sendable {
     public let deletedTasks: Int
 
     public init(
-        format: String = "leverage-workspace-export", formatVersion: Int = 1, exportedAt: String, asOfSeq: Int,
+        format: String = "leverage-workspace-export", formatVersion: Int = WorkspaceExport.currentFormatVersion, exportedAt: String, asOfSeq: Int,
         projects: [ExportProject], tasks: [ExportTask], deletedProjects: Int, deletedTasks: Int,
-        labels: [WorkspaceLabel] = [], views: [SavedView] = [], chat: [ExportChatMessage] = []
+        labels: [WorkspaceLabel] = [], views: [ExportSavedView] = [], chat: [ExportChatMessage] = []
     ) {
         self.format = format
         self.formatVersion = formatVersion
@@ -41,7 +43,33 @@ public struct WorkspaceExport: Codable, Equatable, Sendable {
         self.chat = chat
     }
 
-    /// The keys of the contract.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        format = try c.decode(String.self, forKey: .format)
+        formatVersion = try c.decode(Int.self, forKey: .formatVersion)
+        guard formatVersion == 1 || formatVersion == Self.currentFormatVersion else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .formatVersion, in: c, debugDescription: "Unsupported workspace export version.")
+        }
+
+        exportedAt = try c.decode(String.self, forKey: .exportedAt)
+        asOfSeq = try c.decode(Int.self, forKey: .asOfSeq)
+        projects = try c.decode([ExportProject].self, forKey: .projects)
+        tasks = try c.decode([ExportTask].self, forKey: .tasks)
+        deletedProjects = try c.decode(Int.self, forKey: .deletedProjects)
+        deletedTasks = try c.decode(Int.self, forKey: .deletedTasks)
+        if formatVersion == 1 {
+            labels = try c.decodeIfPresent([WorkspaceLabel].self, forKey: .labels)
+            views = try c.decodeIfPresent([ExportSavedView].self, forKey: .views)
+            chat = try c.decodeIfPresent([ExportChatMessage].self, forKey: .chat)
+        } else {
+            labels = try c.decode([WorkspaceLabel].self, forKey: .labels)
+            views = try c.decode([ExportSavedView].self, forKey: .views)
+            chat = try c.decode([ExportChatMessage].self, forKey: .chat)
+        }
+    }
+
+    /// The keys of the current contract.
     public static let contractKeys = [
         "format", "format_version", "exported_at", "as_of_seq", "projects", "tasks", "deleted_projects",
         "deleted_tasks", "labels", "views", "chat",
@@ -182,10 +210,12 @@ public struct ExportTask: Codable, Equatable, Sendable {
         try c.encode(comments, forKey: .comments)
         try c.encode(reviews, forKey: .reviews)
         try c.encode(timeline, forKey: .timeline)
-        try c.encode(delegateSeatID, forKey: .delegateSeatID)
-        try c.encode(delegateName ?? delegateSeatID, forKey: .delegateName)
-        try c.encodeIfPresent(tags, forKey: .tags)
-        try c.encodeIfPresent(labelIDs, forKey: .labelIDs)
+        if tags != nil || labelIDs != nil || delegateSeatID != nil || delegateName != nil {
+            try c.encode(delegateSeatID, forKey: .delegateSeatID)
+            try c.encode(delegateName ?? delegateSeatID, forKey: .delegateName)
+            try c.encodeIfPresent(tags, forKey: .tags)
+            try c.encodeIfPresent(labelIDs, forKey: .labelIDs)
+        }
     }
 }
 

@@ -10,7 +10,7 @@ enum ExportCopy: OwnerFacingCopy {
     case leftOutProjects, leftOutTasks
 
     case delegate, labels, views, chat, tags, deletedTask, reason, layout, grouping, sorting
-    case projects, agents, states, priority, anyAgent, blocked, waitingOnYou, hoursInState, yes, no
+    case projects, agents, states, priority, noDelegate, removedLabels, blocked, waitingOnYou, hoursInState, yes, no
 
     var text: String {
         switch self {
@@ -28,7 +28,8 @@ enum ExportCopy: OwnerFacingCopy {
         case .agents: "Agents"
         case .states: "States"
         case .priority: "Priority"
-        case .anyAgent: "Any agent"
+        case .noDelegate: "No delegate"
+        case .removedLabels: "Removed labels"
         case .blocked: "Has an open Blocked tag"
         case .waitingOnYou: "Waiting on you"
         case .hoursInState: "Minimum hours in state"

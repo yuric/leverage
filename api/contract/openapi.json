@@ -12595,6 +12595,27 @@
           }
         ]
       },
+      "ExportSavedView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/components/schemas/SavedView/properties/id"},
+          "name": {"$ref": "#/components/schemas/SavedView/properties/name"},
+          "position": {"$ref": "#/components/schemas/SavedView/properties/position"},
+          "filters": {"$ref": "#/components/schemas/ViewFilters"},
+          "layout": {"$ref": "#/components/schemas/SavedView/properties/layout"},
+          "grouping": {"$ref": "#/components/schemas/SavedView/properties/grouping"},
+          "sorting": {"$ref": "#/components/schemas/SavedView/properties/sorting"},
+          "default_key": {"$ref": "#/components/schemas/SavedView/properties/default_key"},
+          "missing_label_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "uniqueItems": true},
+          "filter_agents": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/NamedSeat"},
+            "description": "Names for seats referenced by the agent or delegate filters, including silent or removed seats."
+          }
+        },
+        "required": ["id", "name", "position", "filters", "layout", "grouping", "sorting", "default_key", "missing_label_ids", "filter_agents"]
+      },
       "ExportChatMessage": {
         "type": "object",
         "additionalProperties": false,
@@ -22343,7 +22364,7 @@
           },
           "format_version": {
             "type": "integer",
-            "const": 1
+            "const": 2
           },
           "exported_at": {
             "type": "string",
@@ -22376,7 +22397,7 @@
             "description": "Tasks left out because their content was deleted."
           },
           "labels": {"type": "array", "items": {"$ref": "#/components/schemas/WorkspaceLabel"}},
-          "views": {"type": "array", "items": {"$ref": "#/components/schemas/SavedView"}},
+          "views": {"type": "array", "items": {"$ref": "#/components/schemas/ExportSavedView"}},
           "chat": {"type": "array", "items": {"$ref": "#/components/schemas/ExportChatMessage"}}
         },
         "required": [
@@ -22387,12 +22408,15 @@
           "projects",
           "tasks",
           "deleted_projects",
-          "deleted_tasks"
+          "deleted_tasks",
+          "labels",
+          "views",
+          "chat"
         ],
         "examples": [
           {
             "format": "leverage-workspace-export",
-            "format_version": 1,
+            "format_version": 2,
             "exported_at": "2026-01-01T00:00:00Z",
             "as_of_seq": 12,
             "projects": [
@@ -22421,6 +22445,10 @@
                 "priority": "normal",
                 "round": 1,
                 "imaginarium_entry_id": null,
+                "delegate_seat_id": null,
+                "delegate_name": null,
+                "tags": [],
+                "label_ids": [],
                 "created_at": "2026-01-01T00:00:00Z",
                 "updated_at": "2026-01-01T00:00:00Z",
                 "criteria": [
@@ -22490,7 +22518,10 @@
               }
             ],
             "deleted_projects": 0,
-            "deleted_tasks": 1
+            "deleted_tasks": 1,
+            "labels": [],
+            "views": [],
+            "chat": []
           }
         ]
       },
@@ -22683,7 +22714,7 @@
           "delegate_seat_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
           "delegate_name": {
             "type": ["string", "null"],
-            "description": "The name of the task's delegate, including a removed agent. Falls back to its ID when no name is available, and is null for Any agent."
+            "description": "The name of the task's delegate, including a removed agent. Falls back to its ID when no name is available, and is null when there is no delegate."
           },
           "tags": {
             "type": "array",
@@ -22714,7 +22745,11 @@
           "questions",
           "comments",
           "reviews",
-          "timeline"
+          "timeline",
+          "delegate_seat_id",
+          "delegate_name",
+          "tags",
+          "label_ids"
         ],
         "examples": [
           {
@@ -22727,6 +22762,10 @@
             "priority": "normal",
             "round": 1,
             "imaginarium_entry_id": null,
+            "delegate_seat_id": null,
+            "delegate_name": null,
+            "tags": [],
+            "label_ids": [],
             "created_at": "2026-01-01T00:00:00Z",
             "updated_at": "2026-01-01T00:00:00Z",
             "criteria": [

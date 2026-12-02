@@ -1,5 +1,35 @@
 import Foundation
 
+/// A view and the names and missing labels its filters need in a portable export.
+public struct ExportSavedView: Codable, Equatable, Sendable {
+    public let view: SavedView
+    public let missingLabelIDs: [UUID]?
+    public let filterAgents: [Agent]?
+
+    public struct Agent: Codable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case missingLabelIDs = "missing_label_ids", filterAgents = "filter_agents"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        view = try SavedView(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        missingLabelIDs = try c.decodeIfPresent([UUID].self, forKey: .missingLabelIDs)
+        filterAgents = try c.decodeIfPresent([Agent].self, forKey: .filterAgents)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        try view.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if let missingLabelIDs { try c.encodeIDs(missingLabelIDs, forKey: .missingLabelIDs) }
+        try c.encodeIfPresent(filterAgents, forKey: .filterAgents)
+    }
+}
+
 /// A retained chat message in the portable export (FR-153).
 public struct ExportChatMessage: Codable, Equatable, Sendable {
     public let id: String
