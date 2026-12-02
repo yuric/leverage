@@ -20,7 +20,7 @@ installation, inspect replacements before updating any stateful resource.
 | `leverage-accounts-registry` | [Registry](registry.yaml) | Retained ECR image repository with scanning and immutable tags. |
 | `leverage-accounts-certificate` | [Certificate](certificate.yaml) | DNS validation for the account host in the authoritative public zone. |
 | `leverage-accounts-data` | [Data](data.yaml) | Private subnets, isolated routes, security groups, generated secrets, the protected RDS instance and the retained profile image bucket. |
-| `leverage-accounts-production` | [Service](service.yaml) | Web and worker services, database bootstrap task, HTTPS listener, host rule, conditional DNS alias and the web task's optional Stripe configuration. |
+| `leverage-accounts-production` | [Service](service.yaml) | Web and worker services, database bootstrap task, HTTPS listener, host rule, conditional DNS alias, the web task's optional Stripe configuration and, with Hosted apps, the hosting request backlog alarm. |
 
 1. Confirm `ageoflever.com` is an SES verified sender with successful DKIM and
    production access in us-east-1. The permitted From address is
@@ -192,16 +192,30 @@ wait in the database.
    (default `leverage-hosting-admin`) through its URL only. The stack
    outputs both roles' ARNs and the function's ARN.
 3. Update the service stack with `HostingAdminUrl`, `HostingAccountId`,
-   `HostingAppsDomain` and `HostingAbuseAddress`. The URL may keep the
-   trailing `/` the function URL output has. The stack refuses the URL
-   without the other three. Wait for both services to stabilize.
+   `HostingAppsDomain`, `HostingAbuseAddress` and `HostingAlarmEmail`. The
+   URL may keep the trailing `/` the function URL output has. The stack
+   refuses the URL without the other four. Confirm the alarm email's SNS
+   subscription. Wait for both services to stabilize.
 4. Open an account's profile under `/admin` and check that its Apps panel
    loads. Lock and unlock a test account and check that the worker
    delivers both states: the `hosting_requests` table empties.
 
-Monitor the age of the oldest `hosting_requests` row beside the mail
-backlog. The worker retries an unconfirmed request with backoff up to every
-15 minutes and never drops one.
+The worker retries an unconfirmed request with backoff up to every 15
+minutes and never drops one. An Unlock never replaces a Lock the hosting
+service has not confirmed: the Lock is delivered first and the Unlock
+after it. Once a minute the worker logs how long the oldest undelivered
+request has waited, and the metric filter
+`leverage-accounts-hosting-request-backlog` turns that line into
+`Leverage/Accounts` `HostingRequestOldestSeconds`. The alarm
+`leverage-accounts-hosting-request-backlog` emails `HostingAlarmEmail`
+when a request has waited 30 minutes, or when the worker has written no
+report for 15 minutes, which includes a worker scaled to zero. Find the
+request with:
+
+```sql
+SELECT account_id, kind, state, attempts, available_at
+FROM hosting_requests ORDER BY available_at;
+```
 
 ## Backup and restore verification
 
