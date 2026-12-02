@@ -35,7 +35,7 @@ class SchemaTest < ActiveSupport::TestCase
   end
 
   def parse_index(definition)
-    match = INDEX_DEF.match(definition) or flunk("unexpected index form: #{definition}")
+    match = INDEX_DEF.match(definition.squish) or flunk("unexpected index form: #{definition}")
     [ match[2].delete('"').split(", ").freeze, !match[1].nil?, match[4], !match[3].nil? ]
   end
 

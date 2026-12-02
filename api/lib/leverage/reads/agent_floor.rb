@@ -78,10 +78,11 @@ module Leverage
         @tasks = Task.where(workspace_id: @workspace_id, id: (reviews + jobs).filter_map(&:task_id)).index_by(&:id)
         @tasks.merge!(current.index_by(&:id))
         work = task_work(current)
-        starts = latest_events(Event.where(workspace_id: @workspace_id, type: "review.started", subject_id: reviews.map(&:id)), :subject_id)
+        starts = latest_events(Event.where(workspace_id: @workspace_id, type: "review.started",
+          task_id: reviews.map(&:task_id), subject_id: reviews.map(&:id)), :subject_id)
         reviews.each do |review|
           (work[review.reviewer_seat_id] ||= []) << { kind: "review", task_id: review.task_id,
-            started_at: Shapes.time(starts.fetch(review.id).effective_at) }
+            started_at: Shapes.time(starts[review.id]&.effective_at || review.created_at) }
         end
         jobs.each do |job|
           (work[job.claimed_by_seat_id] ||= []) << { kind: "job", task_id: job.task_id, job_kind: job.kind, started_at: Shapes.time(job.claimed_at) }
@@ -93,7 +94,8 @@ module Leverage
         ids = tasks.map(&:id)
         events = Event.where(workspace_id: @workspace_id, task_id: ids)
         grants = latest_events(events.where("type = ? OR payload->>'lease_seat_id' IS NOT NULL", Leases::BUILDER_GRANT), :task_id)
-        announced = latest_events(events.where(type: "criterion.started"), :task_id)
+        announced = latest_events(events.where(type: "criterion.started", actor_kind: "seat")
+          .joins("JOIN tasks ON tasks.id = events.task_id AND tasks.round = events.round AND tasks.holder_seat_id = events.actor_id"), :task_id)
         reserved = tasks.filter_map { |task| task.id if task.state == "ready" }
         pending = PendingTransition.where(workspace_id: @workspace_id, task_id: reserved, command: "claim", state: "pending").index_by(&:task_id)
         criteria = Criterion.where(workspace_id: @workspace_id, task_id: ids, kind: "build", removed_at: nil).group_by(&:task_id)
@@ -102,8 +104,11 @@ module Leverage
             work = { kind: "provisional", task_id: task.id, started_at: Shapes.time(claim.created_at) }
           else
             rows = criteria.fetch(task.id, [])
-            current = rows.find { |row| row.id == announced[task.id]&.subject_id }
-            work = { kind: "task", task_id: task.id, started_at: Shapes.time(grants.fetch(task.id).effective_at),
+            grant = grants[task.id]
+            grant = nil if grant && Leases.builder_grantee(grant) != task.holder_seat_id
+            announcement = announced[task.id]
+            current = rows.find { |row| row.id == announcement.subject_id } if grant && announcement && announcement.seq > grant.seq
+            work = { kind: "task", task_id: task.id, started_at: Shapes.time(grant&.effective_at || task.state_changed_at),
               criterion: current&.text, passed: rows.count { |row| row.state == "passed" }, total: rows.size, spent: Shapes.number(task.spent) }
           end
           [ task.holder_seat_id, [ work ] ]
@@ -120,7 +125,7 @@ module Leverage
         rows = scope.where(about_kind: "task", about_id: @tasks.keys)
           .or(scope.where(about_kind: "project", about_id: @tasks.values.filter_map(&:project_id))).order(:opened_at, :id).to_a
         @items = Board.inbox_items(@workspace_id, rows).group_by { |item| [ item[:about_kind], item[:about_id] ] }
-        @requirements = BuildPreview::Requirements.for(@workspace_id, @holds.keys) if @holds.any?
+        @requirements = BuildPreview::Requirements.new(@workspace_id, @holds.keys) if @holds.any?
       end
 
       def floor_task(task)

@@ -90,6 +90,45 @@ class AgentFloorTest < CommittingTestCase
     assert_equal [ task.title, project.id, project.name ], cards[10]["work"]["task"].values_at("title", "project_id", "project_name")
   end
 
+  test "only a criterion announced during the current grant and round appears" do
+    builder = connected
+    task = scenario.task(state: "working", builder: builder)
+    criterion = Criterion.find_by!(task_id: task.id, kind: "build")
+    announce = -> { scenario.append("criterion.started", task: task, subject: criterion, actor_kind: "seat", actor_id: builder.id) }
+    visible = -> { floor["cards"].sole.dig("work", "criterion") }
+    announce.call
+    assert_equal criterion.text, visible.call
+
+    # A builder can reclaim the same task in the same round.
+    assert command(builder, "release", "id" => task.id, "reason" => "unable_to_continue").completed?
+    assert_equal task.id, claim(builder).result.dig("task", "id")
+    assert_nil visible.call
+    announce.call
+    assert_equal criterion.text, visible.call
+    task.update!(round: task.round + 1)
+    assert_nil visible.call
+  end
+
+  test "a held task without a grant uses its state change time" do
+    agent = connected
+    task = scenario.task(state: "ready")
+    Task.transaction do
+      task.update!(state: "working", holder_seat_id: agent.id, builder_seat_id: agent.id, state_changed_at: 1.hour.ago)
+      scenario.append("criterion.started", task: task, subject: Criterion.find_by!(task_id: task.id, kind: "build"),
+        actor_kind: "seat", actor_id: agent.id)
+    end
+    assert_equal task.reload.state_changed_at.iso8601(6), floor["cards"].sole.dig("work", "started_at")
+  end
+
+  test "a held review without a start event uses its creation time" do
+    reviewer = connected(role: "reviewer")
+    task = scenario.task(state: "in_review")
+    review = Review.find_by!(task_id: task.id)
+    review.update!(reviewer_seat_id: reviewer.id)
+    card = floor["cards"].find { |row| row.dig("seat", "id") == reviewer.id }
+    assert_equal review.created_at.iso8601(6), card.dig("work", "started_at")
+  end
+
   test "preview applies an unswept lease including seat-bound holds and pending submit without touching the database" do
     former = connected
     next_builder = connected
@@ -152,6 +191,26 @@ class AgentFloorTest < CommittingTestCase
     expected = scenario.task(state: "ready")
     assert_equal({ agent.id => expected.id, other.id => reviewed.id, cannot_deliver.id => nil }, offers)
     assert_equal expected.id, claim(agent).result.dig("task", "id")
+  end
+
+  test "the next preview page reads only ranks the remaining builders can claim" do
+    strong = connected(strength_rank: 3)
+    other = connected(strength_rank: 1)
+    strong_tasks = 5.times.map do
+      task = scenario.task(state: "ready")
+      task.update!(minimum_strength_rank: 3)
+      task
+    end
+    available = scenario.task(state: "ready")
+
+    # Only these two candidates need to be instantiated across both pages.
+    rows = 0
+    subscriber = ->(*, payload) { rows += payload[:record_count] if payload[:class_name] == "Task" }
+    preview = ActiveSupport::Notifications.subscribed(subscriber, "instantiation.active_record") { offers }
+    assert_equal({ strong.id => strong_tasks.first.id, other.id => available.id }, preview)
+    assert_equal 2, rows, "the preview loaded tasks above every remaining builder's rank"
+    assert_equal available.id, claim(other).result.dig("task", "id")
+    assert_equal strong_tasks.first.id, claim(strong).result.dig("task", "id")
   end
 
   test "preview honors only a current claim override and reuses failures without running the gate" do

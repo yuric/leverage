@@ -193,7 +193,8 @@ class BackupRestoreTest < CommittingTestCase
   end
 
   # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
-  NEWEST_MIGRATION = "20261201030300".freeze # CreateDirectingViews
+  NEWEST_MIGRATION = "20261201030400".freeze # IndexAgentFloorReads
+  DIRECTING_VIEWS_MIGRATION = "20261201030300".freeze
   DIRECTING_CHAT_MIGRATION = "20261201030200".freeze
   DIRECTING_SOLUTIONS_MIGRATION = "20261201030100".freeze
   DIRECTING_TASK_MIGRATION = "20261201030000".freeze
@@ -210,6 +211,7 @@ class BackupRestoreTest < CommittingTestCase
   STEP_REPAIR_MIGRATION = "20261125190000".freeze
   IMAGINARIUM_SOURCE_MIGRATION = "20261125000100".freeze
   BEFORE_NEWEST_MIGRATION = <<~SQL.freeze
+    DROP INDEX index_tasks_ready_in_claim_order, index_events_on_workspace_id_and_type_and_subject_id;
     DROP TABLE task_labels, labels, views;
     ALTER TABLE workspaces DROP COLUMN default_views_seeded_at;
     DROP TABLE mention_attempts, mentions, chat_messages, seat_capabilities;
@@ -241,7 +243,7 @@ class BackupRestoreTest < CommittingTestCase
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
     DELETE FROM schema_migrations WHERE version IN
-      ('#{NEWEST_MIGRATION}', '#{DIRECTING_CHAT_MIGRATION}', '#{DIRECTING_SOLUTIONS_MIGRATION}', '#{DIRECTING_TASK_MIGRATION}',
+      ('#{NEWEST_MIGRATION}', '#{DIRECTING_VIEWS_MIGRATION}', '#{DIRECTING_CHAT_MIGRATION}', '#{DIRECTING_SOLUTIONS_MIGRATION}', '#{DIRECTING_TASK_MIGRATION}',
        '#{TOKEN_SPEND_MIGRATION}', '#{SINGLE_LOGIN_MIGRATION}', '#{IMAGINARIUM_CATALOG_MIGRATION}', '#{ADOPTION_LIMIT_MIGRATION}',
        '#{LEASE_BUDGET_MIGRATION}', '#{ADOPTION_ATTEMPTS_MIGRATION}', '#{HOSTED_LEASE_MIGRATION}',
        '#{HOSTED_BINDING_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}',
@@ -290,7 +292,7 @@ class BackupRestoreTest < CommittingTestCase
 
   def assert_directing_schema_restored
     db = ActiveRecord::Base.lease_connection
-    [ DIRECTING_TASK_MIGRATION, DIRECTING_SOLUTIONS_MIGRATION, DIRECTING_CHAT_MIGRATION, NEWEST_MIGRATION ].each do |version|
+    [ DIRECTING_TASK_MIGRATION, DIRECTING_SOLUTIONS_MIGRATION, DIRECTING_CHAT_MIGRATION, DIRECTING_VIEWS_MIGRATION, NEWEST_MIGRATION ].each do |version|
       assert_includes migration_versions, version
     end
     tables = %w[task_tags tag_release_exclusions access_requests access_responses inbox_notes
@@ -302,6 +304,8 @@ class BackupRestoreTest < CommittingTestCase
       workspaces: %w[default_views_seeded_at] }.each do |table, columns|
       columns.each { |column| assert db.column_exists?(table, column), "#{table}.#{column} is missing from the restore" }
     end
+    assert db.index_exists?(:events, %i[workspace_id type subject_id])
+    assert db.index_name_exists?(:tasks, "index_tasks_ready_in_claim_order")
     assert_includes triggers_on("tasks"), "tasks_date_state_change"
     assert db.index_name_exists?(:inbox_items, "index_inbox_items_open_by_subject")
     assert db.index_name_exists?(:jobs, "index_jobs_one_live_solution_per_revision")

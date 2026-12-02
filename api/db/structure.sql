@@ -1772,6 +1772,13 @@ CREATE INDEX index_events_on_workspace_id_and_task_id_and_seq ON public.events U
 
 
 --
+-- Name: index_events_on_workspace_id_and_type_and_subject_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_events_on_workspace_id_and_type_and_subject_id ON public.events USING btree (workspace_id, type, subject_id);
+
+
+--
 -- Name: index_evidence_on_attached_by_seat_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2490,6 +2497,18 @@ CREATE INDEX index_tasks_on_workspace_id ON public.tasks USING btree (workspace_
 --
 
 CREATE INDEX index_tasks_on_workspace_id_and_state_and_state_changed_at ON public.tasks USING btree (workspace_id, state, state_changed_at);
+
+
+--
+-- Name: index_tasks_ready_in_claim_order; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_tasks_ready_in_claim_order ON public.tasks USING btree (workspace_id, (
+CASE priority
+    WHEN 'high'::text THEN 0
+    WHEN 'normal'::text THEN 1
+    ELSE 2
+END), created_at, id) WHERE ((state = 'ready'::text) AND (holder_seat_id IS NULL));
 
 
 --
@@ -3651,6 +3670,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261201030400'),
 ('20261201030300'),
 ('20261201030200'),
 ('20261201030100'),

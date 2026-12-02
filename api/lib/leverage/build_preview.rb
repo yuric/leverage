@@ -3,11 +3,21 @@ module Leverage
   # The candidates are shared. Stop reading as soon as each seat has an offer.
   class BuildPreview
     PAGE = 128
-    Requirements = Data.define(:acts, :commands) do
-      def self.for(workspace_id, ids)
-        new(Action.where(workspace_id: workspace_id, task_id: ids, state: Candidates::ACTING_STATES).distinct.pluck(:task_id).to_set,
-          Criterion.where(workspace_id: workspace_id, task_id: ids, kind: "build", removed_at: nil)
-            .where.not(state: "passed").distinct.pluck(:task_id).to_set)
+    # Candidates asks for a page's actions or criteria only when the
+    # account's harness lacks that capability. Share each lookup across seats.
+    class Requirements
+      def initialize(workspace_id, ids)
+        @workspace_id = workspace_id
+        @ids = ids
+      end
+
+      def acts
+        @acts ||= Action.where(workspace_id: @workspace_id, task_id: @ids, state: Candidates::ACTING_STATES).distinct.pluck(:task_id).to_set
+      end
+
+      def commands
+        @commands ||= Criterion.where(workspace_id: @workspace_id, task_id: @ids, kind: "build", removed_at: nil)
+          .where.not(state: "passed").distinct.pluck(:task_id).to_set
       end
     end
 
@@ -44,7 +54,7 @@ module Leverage
       end
       blocked = Rules::ClaimFilter.budget_task_ids(@workspace_id, expired_task_ids: expired)
       tasks = Eligibility.ordered_build_tasks(@workspace_id, expired_task_ids: expired, withdrawn_checks: withdrawn_checks).where.not(id: blocked)
-        .select(:id, :title, :project_id, :workspace_id, :minimum_strength_rank)
+        .select(:id, :title, :project_id, :workspace_id, :minimum_strength_rank, :created_at, Eligibility::PRIORITY_ORDER.as("claim_priority"))
       offers = {}
       if @overrides.any?
         preferred = tasks.where(id: @overrides.values.flat_map(&:to_a))
@@ -60,18 +70,25 @@ module Leverage
       remaining = seats.reject { |seat| offers.key?(seat.id) || (preferred && !@overrides.key?(seat.id)) }
       return if remaining.empty?
 
-      scope = scope.where("tasks.minimum_strength_rank IS NULL OR tasks.minimum_strength_rank <= ?", remaining.map(&:strength_rank).max)
-      offset = 0
+      cursor = nil
+      limit = 1
       loop do
-        limit = offset.zero? ? 1 : PAGE
-        page = scope.limit(limit).offset(offset).to_a
+        rank = remaining.map(&:strength_rank).max
+        candidates = scope.where("tasks.minimum_strength_rank IS NULL OR tasks.minimum_strength_rank <= ?", rank)
+        if cursor
+          # Keep the claim order even when a smaller rank removes earlier rows.
+          candidates = candidates.where("(#{Eligibility::PRIORITY_ORDER}, tasks.created_at, tasks.id) > (?, ?, ?)",
+            cursor.claim_priority, cursor.created_at, cursor.id)
+        end
+        page = candidates.limit(limit).to_a
         ids = page.map(&:id)
         reviewed = Event.where(workspace_id: @workspace_id, task_id: ids, type: "review.started", actor_kind: "seat")
           .pluck(:actor_id, :task_id).to_set if remaining.any? { |seat| seat.role == "general" }
         history = ->(seat, task) { reviewed&.include?([ seat.id, task.id ]) }
-        needs = Requirements.for(@workspace_id, ids) if remaining.any?(&:credential_id)
+        needs = Requirements.new(@workspace_id, ids)
         page.each do |task|
-          remaining.reject! do |seat|
+          cursor = task
+          matched = remaining.reject! do |seat|
             next false if preferred && !@overrides.fetch(seat.id).include?(task.id)
             next false if @failures[seat.id]&.include?(task.id)
             next false unless Eligibility.claim_standing?(seat, task, builders: @builders, reviewed: history)
@@ -85,11 +102,11 @@ module Leverage
             end
             offers[seat.id] = task
           end
-          break if remaining.empty?
+          break if matched && remaining.none? { |seat| seat.strength_rank == rank }
         end
-        break if remaining.empty? || page.size < limit
+        break if remaining.empty? || page.empty? || (cursor == page.last && page.size < limit)
 
-        offset += limit
+        limit = [ limit * 2, PAGE ].min
       end
     end
   end

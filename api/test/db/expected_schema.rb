@@ -298,6 +298,8 @@ module ExpectedSchema
         idx("builder_seat_id"),
         idx("delegate_seat_id"),
         idx("workspace_id", "state", "state_changed_at"),
+        idx("workspace_id", "( CASE priority WHEN 'high'::text THEN 0 WHEN 'normal'::text THEN 1 ELSE 2 END)", "created_at", "id",
+          where: "((state = 'ready'::text) AND (holder_seat_id IS NULL))"),
         idx("workspace_id", where: "((state = 'finishing'::text) AND (holder_seat_id IS NULL))")
       ],
       foreign_keys: [
@@ -429,6 +431,7 @@ module ExpectedSchema
       indexes: [
         idx("workspace_id", "seq", unique: true),
         idx("workspace_id", "task_id", "seq"),
+        idx("workspace_id", "type", "subject_id"),
         idx("task_id", "xact_id"),
         idx("command_id"),
         idx("task_id"),
