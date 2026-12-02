@@ -46,15 +46,15 @@ module Hosting
     # The first pass also closes any database over the size cap, so a full
     # one is closed within a minute rather than at the next hourly figures.
     def database_guard
+      return 0 unless awake?
       started = @deps.now
       ended = 0
+      database = AppDatabase.new(@deps.database, log: @deps.log)
       GUARD_PASSES.times do |pass|
         if pass.positive?
           break if @deps.now - started + GUARD_PAUSE > GUARD_BUDGET
           @deps.sleeper.call(GUARD_PAUSE)
         end
-        next unless awake?
-        database = AppDatabase.new(@deps.database)
         close_full_databases(database) if pass.zero?
         ended += database.end_long_statements!
       end
@@ -77,7 +77,7 @@ module Hosting
                                    "filter ispresent(app) | stats count_distinct(visitor) as visitors, " \
                                    "max(@timestamp) as last_visit by app")
       weekly = week_rows.to_h { |row| [row["app"], row] }
-      sizes = awake? ? AppDatabase.new(@deps.database).sizes : nil
+      sizes = awake? ? AppDatabase.new(@deps.database, log: @deps.log).sizes : nil
 
       @store.all_apps.each do |app|
         next unless %w[live reserved].include?(app["state"])
@@ -112,9 +112,12 @@ module Hosting
     def database_limit(app, bytes)
       full = bytes > AppDatabase::SIZE_LIMIT
       return {} if full == (app["database_full"] == true)
-      database = AppDatabase.new(@deps.database)
+      database = AppDatabase.new(@deps.database, log: @deps.log)
       full ? database.close!(app["app_id"]) : database.open!(app["app_id"])
       { "database_full" => full }
+    rescue StandardError => e
+      @deps.log.call({ "event" => "database_close_failed", "app_id" => app["app_id"], "error" => e.class.name })
+      {}
     end
 
     # The guard's part of the cap: only closing. Opening again waits for the
@@ -124,8 +127,12 @@ module Hosting
         next unless bytes > AppDatabase::SIZE_LIMIT && Ids::APP_ID.match?(app_id)
         app = @store.app(app_id)
         next unless app && app["database_full"] != true && !%w[removing removed].include?(app["state"])
-        database.close!(app_id)
-        @store.update_app(app_id, set: { "database_full" => true })
+        begin
+          database.close!(app_id)
+          @store.update_app(app_id, set: { "database_full" => true })
+        rescue StandardError => e
+          @deps.log.call({ "event" => "database_close_failed", "app_id" => app_id, "error" => e.class.name })
+        end
       end
     end
 

@@ -70,12 +70,12 @@ class DeployerTest < Minitest::Test
       "REVOKE ALL ON DATABASE #{login} FROM PUBLIC", "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC",
       "REVOKE CONNECT ON DATABASE template1 FROM PUBLIC", "ALTER ROLE #{login} SET idle_session_timeout = '60s'",
       "ALTER ROLE #{login} SET statement_timeout = '25s'", "ALTER ROLE #{login} SET temp_file_limit = '256MB'",
-      # Gate 4: on the database too, and open while under the cap.
-      "ALTER DATABASE #{login} SET statement_timeout = '25s'", "ALTER DATABASE #{login} SET idle_session_timeout = '60s'",
+      # Gate 4: open while under the cap. No database-level setting is made.
       "GRANT CONNECT, CREATE, TEMPORARY ON DATABASE #{login} TO #{login}",
       "ALTER DATABASE #{login} RESET default_transaction_read_only"
     ]
     hardening.each { |statement| assert_includes sql, statement }
+    refute sql.any? { |statement| statement.start_with?("ALTER DATABASE") && statement.include?(" SET ") }
 
     @w.database.statements.clear
     @w.deploy!(digest: World::OTHER_DIGEST)
