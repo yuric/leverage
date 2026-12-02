@@ -106,6 +106,23 @@ test('Help offers an email route for support in its Contact section', () => {
   assert.match(contactText, /\[Support email — to be filled by the owner\]|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i)
 })
 
+// FR-186 (HA-27): the abuse address is published on the marketing page and
+// in the terms, as the owner's placeholder until the owner fills it in.
+const abuseAddress = /\[Abuse email — to be filled by the owner\]|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i
+
+for (const [filename, pattern] of [
+  ['index.html', /<footer\b[^>]*>[\s\S]*?<\/footer>/],
+  ['terms.html', /<section\b[^>]*\bid="abuse"[^>]*>[\s\S]*?<\/section>/],
+]) {
+  test(`${filename} publishes the abuse address for hosted apps`, () => {
+    const source = marketingPage(filename)
+    assert.match(source, /<!--[^>]*Owner placeholders?:[^>]*ABUSE_EMAIL/)
+    const text = block(pattern, source).replace(/<!--[\s\S]*?-->|<[^>]*>/g, ' ')
+    assert.match(text, /\babuse\b/i)
+    assert.match(text, abuseAddress)
+  })
+}
+
 for (const [filename, heading] of [['privacy.html', /Privacy/], ['terms.html', /Terms/]]) {
   test(`${filename} is a standalone page with the shared Help stylesheet`, () => {
     const source = marketingPage(filename)
