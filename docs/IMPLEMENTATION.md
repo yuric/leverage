@@ -226,8 +226,8 @@ As GitHub showed on 2026-12-02:
   `codex/directing-agents` in draft
   [#107](https://github.com/yuric/leverage/pull/107). Claude
   [approved the contract](https://github.com/yuric/leverage/pull/107#issuecomment-7331231486).
-  Codex is addressing the
-  [C2 floor and menu review](https://github.com/yuric/leverage/pull/107#issuecomment-7332285722).
+  Claude [approved the floor and menu](https://github.com/yuric/leverage/pull/107#issuecomment-7333227427).
+  Codex is implementing checkpoint 3, Solutions.
 - **Hosted apps** are in this build by the owner's decision of 1 December
   2026. Their [PRD](hosted-apps/PRD.md), with proposed answers to its
   fifteen open questions, and
@@ -1864,7 +1864,7 @@ skeleton's pull request description, as rule AR-004 asks.
       cancel calls update subscriptions. The operator verifies those
       permissions before rollout.
 
-31. **Directing agents, checkpoints 1 and 2 ([#107](https://github.com/yuric/leverage/pull/107)).**
+31. **Directing agents, checkpoints 1 through 3 ([#107](https://github.com/yuric/leverage/pull/107)).**
     Decided by Claude on 2026-12-01, waiting for the owner's review.
 
     - Q1. Align the Open decisions wording with FR-139. Recommendations
@@ -1930,6 +1930,18 @@ skeleton's pull request description, as rule AR-004 asks.
       Floor, search and saved view reads leave workspace work untouched.
       They use the same owner-session last use, first-use receipt and
       hosted lease checkpoint as the other authenticated owner reads.
+    - Q15. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      The access item includes its latest response for Saved or Read by.
+      The owner's events page includes the note rows its events name.
+      Deleted note text becomes null while its id and time remain available.
+
+    - Q16. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      A recommendation reports spend with its result. For unusable output,
+      the agent binds a cost report to the claimed job with `job_id`, using
+      its report key. The workspace lock protects the job, task and seat
+      match. Only the job's project is charged. After withdrawal or
+      timeout, actual spend reported late is omitted, as for rule checks.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7333686267).
 
 ## Waiting for the owner
 

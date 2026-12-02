@@ -5,10 +5,15 @@ in this repository. Follows the [AGENTS.md](https://agents.md) convention.
 
 ## Current state
 
-Claude approved the milestone 8 contract (FR-121 to FR-154). On the
-Directing agents branch, Agents opens a read-only floor, and Command-K
+Claude approved the milestone 8 contract and the floor and menu checkpoint. On the
+Directing agents branch, Agents opens a live floor, and Command-K
 or Command-F opens the command menu. The floor previews the next build
 task and shows reported spend since midnight on the owner’s Mac.
+Needs you and the floor show numbered solutions. The command menu offers the
+focused item's options. Access requests can be answered individually, and the
+asking agent can read a saved response while the task waits. A declared
+orchestrator can recommend a solution. The owner can use Other to answer,
+comment on the task or save a note. Subscription notes stay on the Mac.
 The menu keeps at least one result from each matching kind. Saved view
 and label results open Task board at this checkpoint.
 The six checkpoints and Claude’s decisions are in
@@ -198,7 +203,7 @@ research, and the following code and checks.
   with stand-in tools),
   `e2e_rule_checks.sh` (nine runs, including two General agents taking a
   task from the form to Done and two builders giving a task back),
-  `e2e_questions_approvals.sh` (eight stand-in cases, with MCP),
+  `e2e_questions_approvals.sh` (nine stand-in cases, including an access solution pick through MCP),
   `e2e_credentials.sh` (three stand-in cases with replay and secret scans),
   `e2e_tokens.sh` (six stand-in cases of API tokens that carry out work,
   with replay, recovery times and secret scans),
@@ -518,7 +523,7 @@ else):
 scripts/e2e_core_loop.sh                             # the whole loop, including a prompt-connected agent
 scripts/e2e_handoff.sh                               # six interrupted runs and a restart case, one compose project each
 scripts/e2e_rule_checks.sh                           # nine runs, one compose project each
-scripts/e2e_questions_approvals.sh                   # eight runs with stand-ins, including MCP
+scripts/e2e_questions_approvals.sh                   # nine runs with stand-ins, including MCP
 scripts/e2e_credentials.sh                          # three stand-in Credentials cases
 scripts/e2e_tokens.sh                                # six stand-in cases of tokens that carry out work
 scripts/restore_drill.sh                             # back up, empty the cluster, restore, replay

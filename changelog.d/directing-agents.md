@@ -5,3 +5,7 @@
   Agents now shows what each agent is doing, what needs attention and what
   it could take next. Command-K or Command-F opens workspace search and
   the actions available on the selected task.
+- Needs you, the agent floor and the command menu offer numbered solutions.
+  Agents can suggest a response and read the owner's answer to an access
+  request while the task waits. Other lets the owner answer, add a task
+  comment or keep a note on the item.
