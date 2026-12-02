@@ -84,6 +84,25 @@ struct AgentFloorModelTests {
         #expect(view.progress == 2.0 / 3.0)
     }
 
+    @Test("waiting controls name their agent for VoiceOver")
+    func waitingControlLabels() throws {
+        let floor = try Self.floor("waiting_on_you", done: 0)
+        let view = AgentFloorCardPresentation(card: try #require(floor.cards.first), asOf: floor.asOf)
+        #expect(view.actionLabel(.openItem) == "Open in Needs you for Builder")
+        #expect(view.actionLabel(.openTask) == "Open task for Builder")
+    }
+
+    @Test("an available builder's empty card shows its next build line", arguments: [
+        ("idle", true), ("paused", false), ("stopped", false),
+        ("not_connected", false), ("not_connected_yet", false)
+    ])
+    func offersNextBuild(state: String, expected: Bool) throws {
+        let floor = try Self.floor(state, done: 0, holdingTask: false)
+        let card = try #require(floor.cards.first)
+        #expect(card.work == nil)
+        #expect(AgentFloorCardPresentation(card: card, asOf: floor.asOf).showsNextTask == expected)
+    }
+
     @Test("the floor draws in both appearances and preserves the cards when a read fails")
     func renders() async throws {
         let owner = FakeOwnerAPI()
@@ -143,7 +162,8 @@ struct AgentFloorModelTests {
         #expect(owner.calls.allSatisfy { $0.key == nil })
     }
 
-    nonisolated private static func floor(_ state: String, done: Int, role: SeatRole = .builder) throws -> AgentFloor {
+    nonisolated private static func floor(_ state: String, done: Int, role: SeatRole = .builder,
+                                          holdingTask: Bool? = nil) throws -> AgentFloor {
         let task = """
             {"kind":"task","task":{"id":"00000000-0000-4000-8000-000000000002",
                     "title":"Ship the report","project_id":null,"project_name":null},
@@ -157,7 +177,7 @@ struct AgentFloorModelTests {
                       "permissions":{"work":true,"deliver":true,"create":true},
                       "last_polled_at":"2026-12-01T08:10:00Z","present":\(state != "not_connected")},
               "state":"\(state)","since":"2026-12-01T08:10:00Z",
-              "work":\(state == "idle" ? "null" : task),
+              "work":\((holdingTask ?? (state != "idle")) ? task : "null"),
               "next_build_task":null,"open_mention_attempt_id":null,"reply_started_at":null,
               "waiting_for_credential_id":null,"credential_name":null,"reset_at":null,
               "wait_reason":"owner_hold","oldest_item":null,"more_items":2

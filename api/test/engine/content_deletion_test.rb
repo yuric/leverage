@@ -73,6 +73,53 @@ class ContentDeletionTest < ActiveSupport::TestCase
     assert_equal before.slice(*unchanged), snapshot(unchanged)
   end
 
+  test "task deletion retains only references in question, access and owner mention item facts" do
+    builder = own_seat
+    task = ready_to_submit(builder)
+    task_items = InboxItem.where(workspace_id: task.workspace_id, about_kind: "task", about_id: task.id)
+
+    assert_completed owner_command("add_comment", { id: task.id, text: "Which report should we use?" })
+    source = Comment.where(task_id: task.id).sole
+    assert_completed command("add_comment", builder, { "id" => task.id, "text" => "Use the draft report." })
+    reply = Comment.find_by!(task_id: task.id, author_seat_id: builder.id)
+
+    assert_completed command("ask_question", builder, { "id" => task.id, "text" => "Which figures are final?",
+      "assumption" => "The December figures.", "blocking" => true })
+    question = Question.where(task_id: task.id).sole
+    question_item = task_items.find_by!(kind: "question_passed_on")
+    assert_completed owner_command("answer_question", { id: question.id, answer: "Use the audited figures." })
+    assert_completed command("request_access", builder, { "id" => task.id, "description" => "Read the draft report." })
+    access_item = task_items.find_by!(kind: "access_request")
+    hold = Hold.find(access_item.hold_id)
+
+    # C5 supplies the agent's reply call. Persist its owner-targeted group
+    # and source here to exercise deletion against the existing schema.
+    mention = Mention.create!(workspace_id: task.workspace_id, task_id: task.id, author_kind: "seat",
+      author_seat_id: builder.id, owner_comment_id: source.id, source_comment_id: reply.id,
+      state: "withdrawn", opened_at: scenario.database_now, closed_at: scenario.database_now)
+    group = InboxItem.create!(workspace_id: task.workspace_id, kind: "agent_mentioned_you", about_kind: "seat",
+      about_id: builder.id, facts: { seat_id: builder.id, mention_ids: [ mention.id ] },
+      choices: %w[reply dismiss other], opened_at: scenario.database_now, state: "resolved")
+
+    assert_equal [ "Which figures are final?", "The December figures.", "Use the audited figures." ],
+      question.reload.attributes.values_at("text", "assumption", "answer")
+    assert_equal [ "Read the draft report.", "Which report should we use?", "Use the draft report." ],
+      [ hold.detail, source.text, reply.text ]
+    facts = { question_item => { "question_id" => question.id }, access_item => {},
+      group => { "seat_id" => builder.id, "mention_ids" => [ mention.id ] } }
+    facts.each { |item, references| assert_equal references, item.reload.facts }
+
+    assert_completed owner_command("cancel", { id: task.id })
+    assert_completed owner_command("delete_content", { task_id: task.id })
+
+    facts.each { |item, references| assert_equal references, item.reload.facts }
+    assert_equal [ nil, nil, nil ], question.reload.attributes.values_at("text", "assumption", "answer")
+    assert_nil hold.reload.detail
+    assert_nil source.reload.text
+    assert_nil reply.reload.text
+    assert_equal [ source.id, reply.id ], mention.reload.attributes.values_at("owner_comment_id", "source_comment_id")
+  end
+
   test "task content deletion erases directing text while retaining mention and response references" do
     task = scenario.task(state: "cancelled")
     workspace_id = scenario.workspace_id
@@ -94,7 +141,7 @@ class ContentDeletionTest < ActiveSupport::TestCase
     response = AccessResponse.create!(workspace_id: workspace_id, access_request_id: request.id, text: "A made-up response",
       settles: true, created_at: at, read_at: at)
     item = InboxItem.create!(workspace_id: workspace_id, kind: "access_request", about_kind: "task", about_id: task.id, choices: [],
-      facts: {}, opened_at: at, state: "resolved", recommended_choice: "mark_access_granted",
+      facts: { access_request_id: request.id, asking_seat_id: seat.id }, opened_at: at, state: "resolved", recommended_choice: "mark_access_granted",
       recommendation_reason: "A made-up recommendation", suggested_value: { text: "A made-up value" })
     note = InboxNote.create!(workspace_id: workspace_id, inbox_item_id: item.id, text: "A made-up note", created_at: at)
     question = Question.create!(workspace_id: workspace_id, task_id: task.id, asking_seat_id: seat.id, text: "A made-up question",
@@ -111,6 +158,7 @@ class ContentDeletionTest < ActiveSupport::TestCase
     assert_equal [ nil, nil, nil, deleted_at ], tag.reload.attributes.values_at("statement", "resolution_evidence", "downgrade_reason", "content_deleted_at")
     assert_equal [ "mark_access_granted", nil, nil, deleted_at ],
       item.reload.attributes.values_at("recommended_choice", "recommendation_reason", "suggested_value", "content_deleted_at")
+    assert_equal({ "access_request_id" => request.id, "asking_seat_id" => seat.id }, item.facts)
     assert_nil request.reload.solutions
     assert_nil question.reload.solutions
     assert_nil note.reload.text

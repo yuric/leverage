@@ -115,8 +115,13 @@ struct AgentFloorCardPresentation {
         return AgentsCopy.reportedSpend.filled(["amount": AgentsCopy.dollars(spent)])
     }
 
+    func actionLabel(_ action: AgentsCopy) -> String {
+        AgentsCopy.agentAction.filled(["action": action.text, "agent": card.seat.name])
+    }
+
     var showsNextTask: Bool {
-        card.work == nil && card.seat.permissions.work && card.seat.permissions.deliver &&
+        guard card.state == .idle || card.state == .replyingInChat else { return false }
+        return card.work == nil && card.seat.permissions.work && card.seat.permissions.deliver &&
             (card.seat.role == .builder || card.seat.role == .general)
     }
 

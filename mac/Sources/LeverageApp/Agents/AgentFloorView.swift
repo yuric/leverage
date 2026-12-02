@@ -230,13 +230,13 @@ private struct AgentFloorCardView: View {
             Text(verbatim: title).fontWeight(.medium)
             if let detail = item.detail, !detail.isEmpty { Text(verbatim: detail) }
             Button(AgentsCopy.openItem.text) { openItem(item.id) }
-                .accessibilityLabel(AgentsCopy.openItem.text)
+                .accessibilityLabel(view.actionLabel(.openItem))
             if let more = view.moreItemsLine { secondary(more) }
         } else {
             secondary(view.waitReasonLine)
             if let task = view.workTask {
                 Button(AgentsCopy.openTask.text) { openTask(task.id) }
-                    .accessibilityLabel(AgentsCopy.openTask.text)
+                    .accessibilityLabel(view.actionLabel(.openTask))
             }
         }
     }
