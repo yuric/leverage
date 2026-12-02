@@ -29,12 +29,14 @@ unverified is a spike measurement or a check at build.
 
 ### Accounts
 
-A new AWS Organization whose management account holds no workloads, since
-service control policies do not apply to it
-([Organizations][orgs-mgmt]). The account service's account joins as a
-member, and a new member account, the apps account, holds everything
-below, in us-east-1. (Amended on 2026-12-02: the shared account is the
-management account; see [the amendment][amendment].) Policies at the root
+As amended on 2026-12-02 ([the amendment][amendment]): the AWS
+Organization is created in the shared account where the account service
+and other projects already run, which becomes its management account.
+Service control policies never apply to a management account
+([Organizations][orgs-mgmt]), so it runs no Hosted apps workload. A new
+member account, the apps account, holds everything below, in us-east-1.
+As first proposed, the management account was a new one with no workloads
+and the account service's account joined as a member. Policies at the root
 deny leaving the organization and closing accounts. Policies on the apps
 account deny other Regions, creating internet gateways, NAT gateways and
 VPC endpoints except by the infrastructure role, and the guards of

@@ -276,7 +276,7 @@ As GitHub showed on 2026-12-02:
 ### Gates before the first Hosted apps deploy
 
 Merging Hosted apps deploys nothing in `hosting/`, `accounts/` or
-`infra/`. The final adversarial review of the pull request named eight
+`infra/`. The final adversarial review of the pull request named twelve
 things that must be fixed before anything of Hosted apps is deployed.
 Each is open until a pull request closes it; the places cited are those of
 this revision.
@@ -350,6 +350,27 @@ this revision.
    secret (`roles.yaml:249-250`) and `kms:Sign` (`roles.yaml:288`). To
    close: stream with a byte cap, and move extraction into a function that
    can only read from ECR and write to S3.
+9. **Share and Remove app requests have no timeout.** Open. `set_share`
+   and `remove_app` are not covered by `hosted_request_timeout`, so a
+   request no helper ever finishes leaves the Live app card pending for
+   good. To close: give both the same silence timeout as the other hosted
+   requests, ending in Live app change failed.
+10. **A failed teardown after Waive or Cancel opens an item that never
+    closes.** Open. When the scoped teardown a Waive or a Cancel queues
+    fails, Live app change failed opens, but the task is no longer in a
+    state where Share or Remove app is offered, so nothing resolves it. To
+    close: offer Try again on that item for a scoped teardown, and resolve
+    it when the teardown succeeds.
+11. **The card and the server disagree on when Remove app is offered.**
+    Open. The Mac's Live app card and the server's `remove_app` guards
+    (`live_app?`, `app_unrecorded`) use different conditions, so the card
+    can offer Remove app the server refuses, or hide it when the server
+    would accept it. To close: drive the card's offer from the owner read
+    rather than a Mac-side rule.
+12. **No API test for Stop on a requested deploy.** Open. The card now
+    offers Stop while a deploy waits for approval (FR-181), but no server
+    test covers Stop on a deploy in that state. To close: add the API test
+    and the refusal cases.
 
 ## Milestones
 
