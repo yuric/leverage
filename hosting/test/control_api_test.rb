@@ -239,6 +239,39 @@ class ControlApiTest < Minitest::Test
     assert_equal [World::TOKEN], @w.accounts.checks
   end
 
+  # Only the canonical base64url of a signature verifies, as on the account
+  # service: a spelling that differs only in the last character's unused
+  # bits is refused.
+  def test_a_signature_spelled_other_than_canonically_is_refused
+    keys = Hosting::HostingToken.public_keys([World.token_key_entry])
+    now = @w.time
+    token = (1..200).lazy.map { |sid| World.mint(World::TOKEN, now: now, claims: { "sid" => sid }) }
+                    .find { |minted| (minted.split(".").last.length % 4).nonzero? }
+    refute_nil token, "a signature whose length leaves unused bits"
+    assert Hosting::HostingToken.verify(token, keys: keys, now: now)
+    alphabet = [*"A".."Z", *"a".."z", *"0".."9", "-", "_"]
+    last = alphabet.index(token[-1])
+    respelled = "#{token[0...-1]}#{alphabet[last ^ 1]}"
+    refute_equal token, respelled
+    assert_nil Hosting::HostingToken.verify(respelled, keys: keys, now: now)
+    assert_equal ["session_invalid", 401], refusal(@w.grant(token: respelled))
+    assert_empty @w.accounts.checks
+  end
+
+  # With no hosting token key configured, no token can be checked: every
+  # call that needs one answers 503 unavailable, never session_invalid,
+  # and nothing reaches the account service.
+  def test_no_hosting_token_keys_is_unavailable_not_session_invalid
+    @w.deps.config.hosting_token_keys = []
+    control = Hosting::ControlApi.new(@w.deps)
+    response = control.call(@w.request("GET", app_path, token: World.mint(World::TOKEN, now: @w.time)))
+    assert_equal 503, response.status
+    assert_equal "unavailable", JSON.parse(response.body).dig("error", "code")
+    assert_equal "60", response.headers["retry-after"]
+    assert_equal 200, control.call(@w.request("GET", "/v1/keys", token: nil)).status, "the public keys need no token"
+    assert_empty @w.accounts.checks
+  end
+
   # M4: two public keys are accepted, so the account service's key can be
   # rotated without a gap; a third is a bad setting.
   def test_two_public_keys_are_accepted_for_a_rotation

@@ -52,7 +52,10 @@ module Hosting
       claims = JSON.parse(decode(match[1]))
       return nil unless claims.is_a?(Hash)
       key = keys[claims["kid"]] if claims["kid"].is_a?(String)
-      return nil unless key && key.verify("SHA256", decode(match[2]), "#{PREFIX}#{match[1]}")
+      signature = decode(match[2])
+      # Only the canonical spelling of a signature, as the account service
+      # checks it, so no other string verifies.
+      return nil unless key && encode(signature) == match[2] && key.verify("SHA256", signature, "#{PREFIX}#{match[1]}")
       return nil unless claims["aud"] == AUDIENCE && claims["sid"].is_a?(Integer) && claims["sub"].is_a?(String)
       expiry = claims["exp"]
       return nil unless expiry.is_a?(Integer) && expiry > now.to_i && expiry <= now.to_i + LIFETIME + SKEW
@@ -63,6 +66,10 @@ module Hosting
 
     def decode(text)
       Base64.urlsafe_decode64(text + ("=" * ((4 - (text.length % 4)) % 4)))
+    end
+
+    def encode(bytes)
+      Base64.urlsafe_encode64(bytes, padding: false)
     end
   end
 end

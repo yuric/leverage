@@ -35,6 +35,33 @@ class AdaptersTest < Minitest::Test
     request = client.api_requests.last[:params]
     assert_equal "r", request[:table_name]
     assert_equal "ALL_NEW", request[:return_values]
+    client.stub_responses(:update_item, { attributes: { "name" => "x", "shared" => true } })
+    assert_equal({ "name" => "x", "shared" => true }, kv.update(:names, { "name" => "x" }, set: { "shared" => false }, returning: :old))
+    assert_equal "ALL_OLD", client.api_requests.last[:params][:return_values]
+  end
+
+  # Share's write of the app and the check that its account is not held
+  # are one transaction; a failed check is ConditionFailed.
+  def test_a_checked_update_is_one_transaction
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" })
+    kv.update_checked(:records, { "pk" => "APP#a", "sk" => "APP" }, set: { "shared" => true },
+                                                                   condition: { not_in: { "admin_private" => [true] } },
+                                                                   checks: [[:records, { "pk" => "ACCOUNT#b", "sk" => "ACCOUNT" },
+                                                                             { not_in: { "admin_hold" => [true] } }]])
+    check, update = client.api_requests.last[:params][:transact_items]
+    assert_equal "r", check[:condition_check][:table_name]
+    assert_equal({ "pk" => { s: "ACCOUNT#b" }, "sk" => { s: "ACCOUNT" } }, check[:condition_check][:key])
+    assert_equal "(attribute_not_exists(#c1) OR NOT #c1 IN (:c2))", check[:condition_check][:condition_expression]
+    assert_equal({ "#c1" => "admin_hold" }, check[:condition_check][:expression_attribute_names])
+    assert_equal "SET #s0 = :s0", update[:update][:update_expression]
+    assert_includes update[:update][:condition_expression], "NOT"
+
+    client.stub_responses(:transact_write_items, Aws::DynamoDB::Errors::TransactionCanceledException.new(
+      nil, "cancelled", cancellation_reasons: [Aws::DynamoDB::Types::CancellationReason.new(code: "ConditionalCheckFailed"),
+                                                Aws::DynamoDB::Types::CancellationReason.new(code: "None")]
+    ))
+    assert_raises(Hosting::ConditionFailed) { kv.update_checked(:records, { "pk" => "a", "sk" => "b" }, checks: []) }
   end
 
   # HA-25: every change of an app function carries the whole VpcConfig.

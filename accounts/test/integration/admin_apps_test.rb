@@ -136,6 +136,12 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(state: "removing", admin_private: true))
     get "/admin/apps/#{APP_ID}"
     assert_select "a", text: "Allow share", count: 0
+
+    # A removed app that was made private still holds its account, so it
+    # is still read and can still be allowed.
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(state: "removed", admin_private: true))
+    get "/admin/apps/#{APP_ID}"
+    assert_select "a[href=?]", "/admin/apps/#{APP_ID}/allow_share", text: "Allow share"
   end
 
   test "Allow share asks for confirmation, then is recorded and sent" do

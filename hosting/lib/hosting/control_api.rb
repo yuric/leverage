@@ -10,6 +10,8 @@ module Hosting
     GRANT_SECONDS = 15 * 60
     NAME_ATTEMPTS = 8
     BEARER = /\ABearer ([A-Za-z0-9_.-]{20,512})\z/
+    # Seconds to wait before a call again while no token key is set.
+    UNAVAILABLE_RETRY = "60".freeze
 
     def initialize(deps, limiter: RateLimiter.new, invalid: RecentSet.new)
       @deps = deps
@@ -64,6 +66,12 @@ module Hosting
     # minute without asking again. Reads stay open to a locked account's own
     # token, so the helper can see a deploy end; changes are refused.
     def account_for!(request, read: false)
+      # With no public key configured no token can be checked: that is this
+      # service's fault, not the caller's, so it is never a session_invalid
+      # that would sign the Mac out.
+      if @token_keys.empty?
+        raise Error.new(503, "unavailable", "HOSTING_TOKEN_KEYS is not set", headers: { "retry-after" => UNAVAILABLE_RETRY })
+      end
       token = BEARER.match(request.header("authorization").to_s)&.[](1)
       raise Error.new(401, "session_invalid") unless token && HostingToken.verify(token, keys: @token_keys, now: @deps.now)
       raise Error.new(401, "session_invalid") if @invalid.include?(token, @deps.now)
@@ -256,8 +264,10 @@ module Hosting
     # An admin's Make private holds until an admin clears it (AD-7): the
     # app's flag, or its account's hold, which covers every app of the
     # account, a new one included. Share on writes the app, then the name
-    # entry, each only while no admin flag is on it, so a Make private that
-    # lands in between still wins. Share off writes the name entry first,
+    # entry, each only while no admin flag is on it; the app's write is one
+    # transaction with a check that the account is not held. So a Make
+    # private of this app or of another app of the account that lands after
+    # the first check still wins. Share off writes the name entry first,
     # which is what the router and the edge read.
     def set_share(app, shared)
       raise Error.new(409, "app_not_live") unless app["state"] == "live"
@@ -265,8 +275,8 @@ module Hosting
       unless app["shared"] == shared
         if shared
           unflagged = { not_in: { "admin_private" => [true] } }
-          app = @store.update_app(app["app_id"], set: { "shared" => true, "shared_at" => Time3339.format(@deps.now) },
-                                                 condition: unflagged)
+          app = @store.update_app_unless_held(app, set: { "shared" => true, "shared_at" => Time3339.format(@deps.now) },
+                                                   condition: unflagged)
           @store.update_name(app["name"], set: { "shared" => true }, condition: unflagged)
         else
           @store.update_name(app["name"], set: { "shared" => false })

@@ -24,7 +24,7 @@ module Fakes
       nil
     end
 
-    def update(table, key, set: {}, add: {}, remove: [], condition: nil)
+    def update(table, key, set: {}, add: {}, remove: [], condition: nil, returning: :new)
       current = @tables[table][key_of(table, key)]
       check!(current, condition)
       item = Fakes.copy(current || key)
@@ -32,7 +32,13 @@ module Fakes
       add.each { |attr, n| item[attr] = item[attr].to_i + n }
       remove.each { |attr| item.delete(attr) }
       @tables[table][key_of(table, key)] = item
-      Fakes.copy(item)
+      Fakes.copy(returning == :old ? current : item)
+    end
+
+    def update_checked(table, key, set: {}, condition: nil, checks: [])
+      checks.each { |check_table, check_key, check_condition| check!(@tables[check_table][key_of(check_table, check_key)], check_condition) }
+      update(table, key, set: set, condition: condition)
+      nil
     end
 
     def delete(table, key, condition: nil)

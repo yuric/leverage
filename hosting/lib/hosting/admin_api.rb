@@ -77,16 +77,22 @@ module Hosting
       raise Error.new(403, "forbidden") unless role == wanted
     end
 
-    def app!(app_id)
+    # flagged_removed: a removed app that still carries an admin's Make
+    # private is found too, since it still holds its account.
+    def app!(app_id, flagged_removed: false)
       app = Ids::APP_ID.match?(app_id) && @store.app(app_id)
-      raise Error.new(404, "not_found") unless app && app["state"] != "removed"
+      raise Error.new(404, "not_found") unless app && (app["state"] != "removed" || (flagged_removed && flagged?(app)))
       app
+    end
+
+    def flagged?(app)
+      app["admin_private"] == true
     end
 
     def list_apps(account_id)
       account = @store.account(account_id)
       held = account["admin_hold"] == true
-      apps = @store.apps_for_account(account_id).reject { |app| app["state"] == "removed" }.map do |app|
+      apps = @store.apps_for_account(account_id).reject { |app| app["state"] == "removed" && !flagged?(app) }.map do |app|
         figures = app["figures"] || {}
         {
           "app_id" => app["app_id"], "name" => app["name"], "address" => @deps.config.address(app["name"]),
@@ -105,7 +111,7 @@ module Hosting
     end
 
     def read_app(app_id)
-      app = app!(app_id)
+      app = app!(app_id, flagged_removed: true)
       figures = app["figures"] || {}
       days = @store.days(app_id).to_h { |item| [item["day"], item] }
       today = @deps.now.utc.to_date
@@ -154,15 +160,32 @@ module Hosting
                        "gate_generation" => entry["gate_generation"] })
     end
 
-    # Clears an admin's Make private of the app and the account's hold, so
-    # the owner may share again. Share itself stays off until the owner
-    # turns it on.
+    # Clears an admin's Make private of the app, and the account's hold
+    # once no app of the account, a removed one included, still carries its
+    # own flag; so each app an admin made private is allowed on its own. A
+    # removed app that still carries the flag can be allowed too. Share
+    # itself stays off until the owner turns it on.
+    #
+    # Make private sets the app's flag before the hold, so a hold cleared
+    # here while another Make private runs is set again: either the check
+    # after the clear sees that app's flag, or its hold lands after the
+    # clear.
     def allow_share(app_id)
-      app = app!(app_id)
+      app = app!(app_id, flagged_removed: true)
+      account_id = app["account_id"]
       @store.update_app(app_id, set: { "admin_private" => false })
       @store.update_name(app["name"], set: { "admin_private" => false })
-      @store.set_admin_hold(app["account_id"], false)
-      Http.json(200, { "app_id" => app_id, "admin_private" => false })
+      held = flagged_app?(account_id)
+      unless held
+        @store.set_admin_hold(account_id, false)
+        held = flagged_app?(account_id)
+        @store.set_admin_hold(account_id, true) if held
+      end
+      Http.json(200, { "app_id" => app_id, "admin_private" => false, "account_held" => held })
+    end
+
+    def flagged_app?(account_id)
+      @store.apps_for_account(account_id).any? { |item| flagged?(item) }
     end
 
     # The app's own flag or its account's hold.

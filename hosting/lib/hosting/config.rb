@@ -23,7 +23,8 @@ module Hosting
         accounts_web_role_arn: env["ACCOUNTS_WEB_ROLE_ARN"],
         accounts_worker_role_arn: env["ACCOUNTS_WORKER_ROLE_ARN"],
         # The account service's hosting token public keys, at most two
-        # (hosting-api.md, "Mac calls"). None refuses every token.
+        # (hosting-api.md, "Mac calls"). With none, every call that needs a
+        # token answers 503 unavailable.
         hosting_token_keys: env["HOSTING_TOKEN_KEYS"] ? JSON.parse(env["HOSTING_TOKEN_KEYS"]) : []
       )
     end

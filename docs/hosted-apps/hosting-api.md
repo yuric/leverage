@@ -89,7 +89,10 @@ account service again; an unverified account
 `403 account_unverified`; a locked account `403 account_locked`; an
 account being torn down or torn down `403 account_deleted`. A locked or
 deleted account's own token may still read a deploy, read its task's app
-and remove it.
+and remove it. While the hosting service has no public key configured
+(`HOSTING_TOKEN_KEYS` missing or empty), no token can be checked, so every
+call that needs one answers `503 unavailable` with `Retry-After: 60`,
+never `401 session_invalid`.
 
 The control API's function URL is public, with no CloudFront in front of
 it. Its reserved concurrency caps the calls it runs at once, and each
@@ -603,10 +606,11 @@ Response `200 OK` (FR-092, AD-4):
 }
 ```
 
-Apps `removed` are left out. An account the hosting service has never seen
-answers `200` with `account_state` `active` and no apps. `awake` is true
-when the app's last visit was in the 15 minutes before the last hourly
-fold of its figures.
+Apps `removed` are left out, except one an admin made private and has not
+yet allowed, which still holds the account. An account the hosting
+service has never seen answers `200` with `account_state` `active` and no
+apps. `awake` is true when the app's last visit was in the 15 minutes
+before the last hourly fold of its figures.
 
 ### Read an app
 
@@ -653,7 +657,10 @@ Response `200 OK` (FR-093, AD-7). Figures are as of the last hourly fold;
 
 `views_per_day` has 14 entries, the oldest first, ending today (UTC).
 Unknown `app_id`: `404 not_found`. A `removed` app answers `404` too: its
-figures went with it (HA-20).
+figures went with it (HA-20). The one exception is a `removed` app that
+an admin made private and has not yet allowed: it still holds its account
+([Allow Share again](#allow-share-again)), so it is read, with no figures,
+until it is allowed.
 
 ### Find an app by host
 
@@ -695,12 +702,16 @@ cookies, and Share stays off.
 `POST /admin/v1/apps/{app_id}/allow-share`, with an empty object as the
 body.
 
-Clears the app's `admin_private` flag and its account's hold, which Make
-private set, so the owner may turn Share on again. Another app of the
-account that was itself made private keeps its own flag. Share itself
-stays off until the owner turns it on. Response
-`200 OK`: `{"app_id": "...", "admin_private": false}`. Idempotent.
-Unknown or `removed` `app_id`: `404 not_found`.
+Clears the app's `admin_private` flag, which Make private set, and its
+account's hold once no app of the account, a `removed` one included,
+still carries its own flag: each app an admin made private is allowed on
+its own. While the hold remains, the owner's Share stays refused for
+every app of the account. Share itself stays off until the owner turns it
+on. Response `200 OK`:
+`{"app_id": "...", "admin_private": false, "account_held": false}`, where
+`account_held` is true while another app's flag keeps the account held.
+Idempotent. Unknown `app_id`, or a `removed` one that no longer carries
+the flag: `404 not_found`.
 
 ### Take an app down
 

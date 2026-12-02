@@ -105,6 +105,62 @@ class EdgeSitesTest < Minitest::Test
     assert_equal({ app["name"] => prefix_of(app) }, @w.edge.entries, "a missed publish is made good too")
   end
 
+  # A Share on that publishes the live prefix can race a redeploy that
+  # switches it: when Share's publish of the old prefix lands after the
+  # redeploy's publish of the new one, Share reads the entry again and
+  # publishes the new prefix, so no stale target stays at the edge.
+  def test_a_share_whose_old_prefix_lands_after_a_redeploy_switch_publishes_the_new_one
+    app = static_app
+    first = prefix_of(app)
+    world = @w
+    put = @w.edge.method(:put)
+    raced = false
+    @w.edge.define_singleton_method(:put) do |name, prefix|
+      unless raced
+        raced = true
+        world.deploy!(manifest: STATIC, digest: World::OTHER_DIGEST)
+      end
+      put.call(name, prefix)
+    end
+    assert_equal 200, share(true).first
+    second = prefix_of(app)
+    refute_equal first, second
+    assert_equal second, @w.store.name(app["name"])["target"]
+    puts_of = @w.journal.select { |step| step[0] == :edge_put }
+    assert_equal [second, first, second], puts_of.map(&:last), "the old prefix landed last, then the new one again"
+    assert_equal({ app["name"] => second }, @w.edge.entries)
+  end
+
+  # Only a write that can have changed the edge calls the key value store:
+  # a private static deploy, Lock and Make private of an app that was never
+  # published make no call.
+  def test_a_write_that_changes_nothing_at_the_edge_makes_no_call
+    app = static_app
+    @w.admin_call("PUT", "/admin/v1/accounts/#{World::ACCOUNT}/state", { "state" => "disabled", "version" => 5 }, role: World::WORKER_ROLE)
+    @w.admin_call("PUT", "/admin/v1/accounts/#{World::ACCOUNT}/state", { "state" => "active", "version" => 6 }, role: World::WORKER_ROLE)
+    @w.admin_call("POST", "/admin/v1/apps/#{app["app_id"]}/make-private", {})
+    @w.deploy!(manifest: STATIC, digest: World::OTHER_DIGEST)
+    assert_empty(@w.journal.select { |step| %i[edge_put edge_delete].include?(step[0]) })
+  end
+
+  # A withdrawal that failed marks the entry, so the retried call withdraws
+  # the site though the entry was already private, and the mark goes.
+  def test_a_retried_make_private_withdraws_what_a_failed_withdrawal_left
+    app = static_app
+    share(true)
+    @w.edge.down = true
+    assert_equal 500, @w.admin_call("POST", "/admin/v1/apps/#{app["app_id"]}/make-private", {}).first
+    assert_equal true, @w.store.name(app["name"])[Hosting::EdgeSites::STALE]
+    @w.edge.down = false
+    refute_empty @w.edge.entries
+    assert_equal 200, @w.admin_call("POST", "/admin/v1/apps/#{app["app_id"]}/make-private", {}).first
+    assert_empty @w.edge.entries
+    refute @w.store.name(app["name"]).key?(Hosting::EdgeSites::STALE)
+    @w.journal.clear
+    @w.admin_call("POST", "/admin/v1/apps/#{app["app_id"]}/make-private", {})
+    assert_empty(@w.journal.select { |step| step[0] == :edge_delete }, "nothing left to withdraw")
+  end
+
   # A publish that fails leaves the site on the router, uncached: the call
   # still succeeds.
   def test_a_failed_publish_leaves_the_site_on_the_router

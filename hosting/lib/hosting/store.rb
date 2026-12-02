@@ -63,6 +63,11 @@ module Hosting
       @kv.update(:records, account_key(account_id), set: { "account_id" => account_id, "admin_hold" => held })
     end
 
+    # The condition, on the account record, that no admin hold is set.
+    def unheld(account_id)
+      [:records, account_key(account_id), { not_in: { "admin_hold" => [true] } }]
+    end
+
     def admin_hold?(account_id)
       account(account_id)["admin_hold"] == true
     end
@@ -107,6 +112,14 @@ module Hosting
       @kv.update(:records, { "pk" => "APP##{app_id}", "sk" => "APP" }, set: set, remove: remove, condition: condition)
     end
 
+    # Writes the app only while its condition holds and its account is not
+    # held by an admin, in one transaction. Returns the app as it now is.
+    def update_app_unless_held(app, set:, condition:)
+      @kv.update_checked(:records, { "pk" => "APP##{app["app_id"]}", "sk" => "APP" }, set: set, condition: condition,
+                                                                                    checks: [unheld(app["account_id"])])
+      app(app["app_id"])
+    end
+
     # --- Names (HA-26) -----------------------------------------------------
 
     def claim_name(entry)
@@ -120,11 +133,33 @@ module Hosting
       @kv.get(:names, { "name" => name })
     end
 
-    # Every write of an entry syncs the edge from it (EdgeSites).
+    # Every write of an entry syncs the edge from the entry as it was and
+    # as written (EdgeSites). The write returns the entry as it was; the
+    # entry as written is that with the write applied, as the table applies
+    # it, so knowing both costs no read.
     def update_name(name, set: {}, add: {}, condition: nil)
-      entry = @kv.update(:names, { "name" => name }, set: set, add: add, condition: condition)
-      EdgeSites.sync(@edge, entry, reread: -> { @kv.get(:names, { "name" => name }) }, stopped: -> { stopped? }, log: @log)
+      key = { "name" => name }
+      old = @kv.update(:names, key, set: set, add: add, condition: condition, returning: :old)
+      entry = Store.applied(old || key, set: set, add: add)
+      EdgeSites.sync(@edge, old, entry, reread: -> { @kv.get(:names, key) }, stopped: -> { stopped? },
+                                        mark: ->(on) { mark_edge_stale(name, on) }, log: @log)
       entry
+    end
+
+    # An update's SET and ADD on an item, as DynamoDB applies them: ADD to
+    # a missing number starts from 0.
+    def self.applied(item, set:, add:)
+      result = item.merge(set)
+      add.each { |attr, n| result[attr] = (result[attr] || 0) + n }
+      result
+    end
+
+    # Sets or clears EdgeSites::STALE, with no sync of its own.
+    def mark_edge_stale(name, on)
+      change = on ? { set: { EdgeSites::STALE => true } } : { remove: [EdgeSites::STALE] }
+      @kv.update(:names, { "name" => name }, **change, condition: { exists: true })
+    rescue ConditionFailed
+      nil
     end
 
     def names_for_account(account_id)

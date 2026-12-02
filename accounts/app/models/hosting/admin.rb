@@ -40,7 +40,8 @@ module Hosting
       body
     end
 
-    # GET /admin/v1/apps/{app_id}, or nil for an unknown or removed app.
+    # GET /admin/v1/apps/{app_id}, or nil for an unknown app or a removed
+    # one that no longer holds its account.
     def app(app_id)
       return unless APP_ID.match?(app_id.to_s)
 

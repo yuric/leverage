@@ -111,7 +111,7 @@ class AdminApiTest < Minitest::Test
     assert_equal ["invalid_request", 400], refusal(@w.admin_call("POST", "/admin/v1/apps/#{app_id}/allow-share", { "x" => 1 }))
     assert_equal ["not_found", 404], refusal(@w.admin_call("POST", "/admin/v1/apps/aaaaaaaaaaaa/allow-share", {}))
     status, body = @w.admin_call("POST", "/admin/v1/apps/#{app_id}/allow-share", {})
-    assert_equal [200, { "app_id" => app_id, "admin_private" => false }], [status, body]
+    assert_equal [200, { "app_id" => app_id, "admin_private" => false, "account_held" => false }], [status, body]
     refute @w.store.name(deploy["app"]["name"])["shared"], "allowing Share does not share the app"
     status, body = share.call(true)
     assert_equal [200, true, false], [status, body["app"]["shared"], body["app"]["admin_private"]]
@@ -146,17 +146,110 @@ class AdminApiTest < Minitest::Test
     assert_equal ["admin_private", 409], refusal(share.call(third_task, third_action, true))
     refute @w.store.name(third["app"]["name"])["shared"]
 
-    # Allow share on any app of the account clears the hold.
-    assert_equal 200, @w.admin_call("POST", "/admin/v1/apps/#{third["app"]["app_id"]}/allow-share", {}).first
+    # Allow share on an app that was never made private leaves the hold:
+    # the removed app still carries its flag.
+    status, body = @w.admin_call("POST", "/admin/v1/apps/#{third["app"]["app_id"]}/allow-share", {})
+    assert_equal [200, true], [status, body["account_held"]]
+    assert_equal ["admin_private", 409], refusal(share.call(third_task, third_action, true))
+
+    # The removed app is still listed and readable while it holds the
+    # account, and Allow share on it clears the hold.
+    listed = @w.admin_call("GET", "/admin/v1/accounts/#{World::ACCOUNT}/apps").last["apps"]
+    assert_equal "removed", listed.find { |app| app["app_id"] == first["app"]["app_id"] }["state"]
+    assert_equal 200, @w.admin_call("GET", "/admin/v1/apps/#{first["app"]["app_id"]}").first
+    status, body = @w.admin_call("POST", "/admin/v1/apps/#{first["app"]["app_id"]}/allow-share", {})
+    assert_equal [200, false], [status, body["account_held"]]
     assert_equal 200, share.call(third_task, third_action, true).first
     assert_equal 200, share.call(other_task, other_action, true).first
+    listed = @w.admin_call("GET", "/admin/v1/accounts/#{World::ACCOUNT}/apps").last["apps"]
+    refute(listed.any? { |app| app["app_id"] == first["app"]["app_id"] }, "a removed app no longer held is left out")
+    assert_equal 404, @w.admin_call("GET", "/admin/v1/apps/#{first["app"]["app_id"]}").first
+  end
+
+  # Allow share on one of two apps made private keeps the account held: the
+  # other still carries its flag, so Share stays refused for every app, and
+  # a redeploy of it stays private, until it too is allowed.
+  def test_allow_share_on_one_of_two_private_apps_keeps_the_hold
+    @w.accounts.limits[World::ACCOUNT] = 3
+    first = @w.deploy!
+    other_task = "00000000-0000-4000-8000-000000000402"
+    other_action = "00000000-0000-4000-8000-000000000401"
+    second = @w.deploy!(task: other_task, action: other_action)
+    share = lambda do |task, action, on|
+      @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{task}/app/share", { "action_id" => action, "shared" => on })
+    end
+    [first, second].each { |deploy| assert_equal 200, @w.admin_call("POST", "/admin/v1/apps/#{deploy["app"]["app_id"]}/make-private", {}).first }
+
+    status, body = @w.admin_call("POST", "/admin/v1/apps/#{second["app"]["app_id"]}/allow-share", {})
+    assert_equal [200, false, true], [status, body["admin_private"], body["account_held"]]
+    assert @w.store.admin_hold?(World::ACCOUNT)
+    assert_equal ["admin_private", 409], refusal(share.call(other_task, other_action, true)), "the hold remains"
+    assert_equal ["admin_private", 409], refusal(share.call(World::TASK, World::ACTION, true))
+
+    redeploy = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal "succeeded", redeploy["state"]
+    assert_equal true, redeploy["app"]["admin_private"]
+    assert_equal true, @w.store.app(first["app"]["app_id"])["admin_private"]
+    assert_equal true, @w.store.name(first["app"]["name"])["admin_private"]
+    assert_equal ["admin_private", 409], refusal(share.call(World::TASK, World::ACTION, true)), "the redeploy stays private"
+
+    status, body = @w.admin_call("POST", "/admin/v1/apps/#{first["app"]["app_id"]}/allow-share", {})
+    assert_equal [200, false], [status, body["account_held"]]
+    refute @w.store.admin_hold?(World::ACCOUNT)
+    assert_equal 200, share.call(World::TASK, World::ACTION, true).first
+    assert_equal 200, share.call(other_task, other_action, true).first
+  end
+
+  # A Make private of another app that sets its flag while Allow share
+  # clears the hold leaves the account held.
+  def test_a_make_private_racing_allow_share_keeps_the_hold
+    @w.accounts.limits[World::ACCOUNT] = 3
+    first = @w.deploy!
+    other_task = "00000000-0000-4000-8000-000000000402"
+    second = @w.deploy!(task: other_task, action: "00000000-0000-4000-8000-000000000401")
+    @w.admin_call("POST", "/admin/v1/apps/#{first["app"]["app_id"]}/make-private", {})
+    original = @w.store.method(:set_admin_hold)
+    world = @w
+    raced = false
+    @w.store.define_singleton_method(:set_admin_hold) do |account_id, held|
+      original.call(account_id, held)
+      next if held || raced
+
+      raced = true
+      # The other Make private's flag lands after the check, its hold
+      # before this clear's recheck.
+      world.store.update_app(second["app"]["app_id"], set: { "admin_private" => true })
+    end
+    status, body = @w.admin_call("POST", "/admin/v1/apps/#{first["app"]["app_id"]}/allow-share", {})
+    assert_equal [200, true], [status, body["account_held"]]
+    assert @w.store.admin_hold?(World::ACCOUNT)
+  end
+
+  # The account's hold is part of Share's conditional write: a Make private
+  # of another app of the account that lands after Share's first check, and
+  # before its write, still wins.
+  def test_a_hold_set_while_share_runs_wins
+    @w.accounts.limits[World::ACCOUNT] = 3
+    deploy = @w.deploy!
+    other = @w.deploy!(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")
+    world = @w
+    original = @w.store.kv.method(:update_checked)
+    @w.store.kv.define_singleton_method(:update_checked) do |*args, **options|
+      world.admin_call("POST", "/admin/v1/apps/#{other["app"]["app_id"]}/make-private", {})
+      original.call(*args, **options)
+    end
+    status, body = @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share",
+                           { "action_id" => World::ACTION, "shared" => true })
+    assert_equal [409, "admin_private"], [status, body.dig("error", "code")]
+    refute @w.store.app(deploy["app"]["app_id"])["shared"]
+    refute @w.store.name(deploy["app"]["name"])["shared"]
   end
 
   # M6: Share and Make private are conditional writes, so a Make private
   # that lands while Share runs always wins, before or after Share's own
   # write of the app.
   def test_a_make_private_that_lands_while_share_runs_wins
-    %i[update_app update_name].each do |write|
+    %i[update_app_unless_held update_name].each do |write|
       @w = World.new
       deploy = @w.deploy!
       app_id = deploy["app"]["app_id"]
