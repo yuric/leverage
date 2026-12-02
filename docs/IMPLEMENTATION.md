@@ -231,8 +231,15 @@ As GitHub showed on 2026-12-02:
   Claude found that a deploy awaiting its receipt kept the previous
   builder from claiming new work. The revision restores the builder's
   floor preview and claim and checks Pass and the briefing hash through
-  changes to Blocked and Warning tags. C5 must handle a tag whose target
-  has deleted content. C6 must name the agent who resolved a tag and
+  changes to Blocked and Warning tags. Claude
+  [approved Tags](https://github.com/yuric/leverage/pull/107#issuecomment-7343482072).
+  C5 shows “a deleted task” for a tag whose target was erased. Two
+  self-connected agents answered a chat mention through HTTP and MCP,
+  and a named delegate took a task to Done through the stand-in helper.
+  The owner can ask again after an attempt ends. A late report charges
+  its original project and binds a helper interruption to its original
+  account. All five shipping harnesses still lack verified tool isolation.
+  C6 must name the agent who resolved a tag and
   attribute and quote the downgrade reason.
   C6 must bind every pick,
   require an amount when accepting a recommended increase, and quote and
@@ -2024,7 +2031,7 @@ skeleton's pull request description, as rule AR-004 asks.
       cancel calls update subscriptions. The operator verifies those
       permissions before rollout.
 
-31. **Directing agents, checkpoints 1 through 4 ([#107](https://github.com/yuric/leverage/pull/107)).**
+31. **Directing agents, checkpoints 1 through 5 ([#107](https://github.com/yuric/leverage/pull/107)).**
     Decided by Claude on 2026-12-01, waiting for the owner's review.
 
     - Q1. Align the Open decisions wording with FR-139. Recommendations
@@ -2145,6 +2152,23 @@ skeleton's pull request description, as rule AR-004 asks.
       check excludes edges from that task. A live task's tag naming a
       Cancelled task still counts and stays open.
       [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7342996043).
+    - Q24. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Start records the run credential on the attempt and in its event,
+      or null for a Prompt agent. Replay rebuilds the credential. A late
+      helper report can mark only the account and agent of that attempt.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7343956617).
+    - Q25. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Owner mention status identifies the latest attempt for Ask again.
+      Only the recipient of the owner's chat mention may recover the task
+      already created from its New task request. A new attempt can retry
+      a creation that was definitively refused.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7344101767).
+    - Q26. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Chat posts and mention replies accept up to 8,000 raw characters
+      over HTTP. The command trims surrounding whitespace and refuses
+      blank text or more than 4,000 remaining characters with
+      `invalid_state`. Retries compare the original request bytes.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7344420301).
 
 ## Waiting for the owner
 

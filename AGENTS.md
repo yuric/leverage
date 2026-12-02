@@ -5,7 +5,7 @@ in this repository. Follows the [AGENTS.md](https://agents.md) convention.
 
 ## Current state
 
-Claude approved the milestone 8 contract, floor and menu, and Solutions. On the
+Claude approved the milestone 8 contract, floor and menu, Solutions and Tags. On the
 Directing agents branch, Agents opens a live floor, and Command-K
 or Command-F opens the command menu. The floor previews the next build
 task and shows reported spend since midnight on the owner’s Mac.
@@ -18,6 +18,11 @@ The owner can add Blocked and Warning tags from a task, its contract form or
 the command menu. The runner works on open blockers before criteria. The task
 page shows related tasks and how a blocker was resolved. A valid deploy
 receipt that finishes the named task also resolves its dependents.
+Chat shows the workspace conversation. The owner can mention agents there
+or in task comments, delegate a task, and ask an agent to create one.
+Mentions keep their own attempts and charges. Agents that connect through
+MCP can reply. All five shipping harnesses still lack verified isolation
+for an app-run reply. The delegating owner can choose Any agent again.
 The menu keeps at least one result from each matching kind. Saved view
 and label results open Task board at this checkpoint.
 The six checkpoints and Claude’s decisions are in
@@ -421,6 +426,7 @@ python3 -I scripts/test_check_evals.py               # self-test of that check
 python3 -I scripts/test_eval_score.py                # self-test of the eval scorer
 bash scripts/test_eval_rule.sh                       # the eval script's refusals and plumbing, stand-in tools
 bash scripts/test_real_rule_check.sh                 # the real rule check's refusals and plumbing
+bash scripts/test_real_mention_isolation_check.sh    # the isolated invocation guard, using stand-ins
 bash scripts/test_real_mcp_run.sh                    # the MCP check against stand-ins
 bash scripts/test_real_approval_check.sh             # the approval check against stand-ins
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
@@ -548,7 +554,8 @@ The whole product, from the repository root (Docker and Swift, nothing
 else):
 
 ```bash
-scripts/e2e_core_loop.sh                             # the whole loop, including a prompt-connected agent
+scripts/e2e_core_loop.sh                             # 11 cases including mentions over HTTP and MCP and a delegated claim
+scripts/e2e_workspace_export_erasure.sh              # Mac only: erase content and inspect both real export files
 scripts/e2e_handoff.sh                               # six interrupted runs and a restart case, one compose project each
 scripts/e2e_rule_checks.sh                           # nine runs, one compose project each
 scripts/e2e_questions_approvals.sh                   # nine runs with stand-ins, including MCP

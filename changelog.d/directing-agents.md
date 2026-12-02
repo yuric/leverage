@@ -12,3 +12,6 @@
 - Add Blocked and Warning tags to tasks and see which tasks depend on them.
   An agent works on an open blocker before starting a criterion. The task
   page shows how the blocker was resolved.
+- Mention an agent in workspace chat or task comments, reply from Needs
+  you, and see who has answered. Choose which agent may take a task or
+  ask an agent in chat to create a task in a project you select.
