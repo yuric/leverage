@@ -30,21 +30,27 @@ struct SavedViewsRefreshIntegrationTests {
         let feed = EventFeed(owner: owner)
         await model.refresh()
         await model.select(labelView)
-        #expect(model.selected?.tasks.isEmpty == true)
+        let initialLabelRead = try #require(model.selected)
+        #expect(initialLabelRead.tasks.isEmpty)
         #expect(model.views.first { $0.id == labelView }?.count == 0)
         let watcher = Task { await model.watch(feed: feed) }
         defer { watcher.cancel(); feed.stop() }
         feed.noteRead(asOfSeq: cursor)
+        let watcherHasRead = try await wait(for: .seconds(5), since: .now) {
+            model.selected.map { $0.asOf > initialLabelRead.asOf } == true
+        }
+        try #require(watcherHasRead)
 
         let eventStart = ContinuousClock.now
         _ = try await owner.setTaskLabels(taskID: task, labelIDs: [label], key: IdempotencyKey()).completedResult()
         let matchedLabel = try await wait(for: .seconds(5), since: eventStart) {
-            model.selected?.tasks.map(\.task.id) == [task] && model.views.first { $0.id == labelView }?.count == 1
+            model.selected?.tasks.map(\.task.id) == [task]
+                && model.views.first { $0.id == labelView }?.count == 1
+                && feed.latestEvents.contains { $0.type == .taskLabelsChanged && $0.taskID == task }
         }
-        #expect(matchedLabel)
+        try #require(matchedLabel)
         let eventElapsed = ContinuousClock.now - eventStart
         #expect(eventElapsed <= .seconds(5))
-        #expect(feed.latestEvents.contains { $0.type == .taskLabelsChanged && $0.taskID == task })
         print("Saved view event refresh took \(eventElapsed)")
 
         let lastWrite = try await owner.board().asOfSeq
