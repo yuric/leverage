@@ -57,22 +57,26 @@ module Leverage
     #
     # Returns the first Event.
     def interrupt(ctx, credential:, seat:, kind:, task: nil, review: nil, job: nil, window: nil, reset_at: nil,
-                  observed_at: nil)
-      on = task || work_task(review || job)
-      payload = { seat_id: seat.id, review_id: review&.id, job_id: job&.id, mention_attempt_id: nil }
+                  observed_at: nil, mention_attempt: nil, project_id: nil)
+      on = task || (work_task(review || job) if review || job)
+      payload = { seat_id: seat.id, review_id: review&.id, job_id: job&.id, mention_attempt_id: mention_attempt&.id }
       if kind == "limit"
         reset = reset_at if window != SPEND && plausible_reset?(window, reset_at, observed_at)
         stored = credential.limited_until
         since = credential.limited?(ctx.at) ? credential.limited_since : ctx.at
         until_at = reset && stored && stored > reset ? stored : reset
         credential.update!(limited_since: since, limited_until: (until_at unless window == SPEND))
-        first = ctx.emit("credential.limit_reached", task: on, subject: credential,
+        first = ctx.emit("credential.limit_reached", task: on, project_id: on&.project_id || project_id, subject: credential,
           payload: payload.merge(window: window, reset_at: reset&.utc&.iso8601(6)))
       else
         credential.update!(state: "signed_out")
-        first = ctx.emit("credential.signed_out", task: on, subject: credential, payload: payload)
+        first = ctx.emit("credential.signed_out", task: on, project_id: on&.project_id || project_id, subject: credential, payload: payload)
       end
-      SeatRuns.ended_by_interruption(seat, kind)
+      # The helper watched this process exit. A delayed attempt report
+      # may still mark its account after a new process has started.
+      if !mention_attempt || seat.run_credential_id == credential.id && (!seat.run_started_at || seat.run_started_at <= mention_attempt.opened_at)
+        SeatRuns.ended_by_interruption(seat, kind)
+      end
       first
     end
 

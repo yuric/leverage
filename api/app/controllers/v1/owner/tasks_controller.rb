@@ -56,6 +56,9 @@ module V1
       def grant_access = control("grant_access", "grant_access")
       def add_comment = control("add_task_comment", "add_comment")
 
+      def set_delegate = control("set_delegate", "set_delegate")
+      def clear_delegate = control("clear_delegate", "clear_delegate")
+
       def add_tag = control("add_tag", "add_tag")
       def change_tag = tag_control("change_tag", "change_tag")
       def remove_tag = tag_control("remove_tag", "remove_tag")

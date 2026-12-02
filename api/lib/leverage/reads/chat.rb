@@ -5,8 +5,11 @@ module Leverage
     class Chat
       PAGE = 50
 
-      def self.call(workspace_id, before: nil, owner: false)
+      def self.call(workspace_id, before: nil, owner: false, seat: nil)
         Snapshot.call(workspace_id) do
+          if seat && !Seat.exists?(workspace_id: workspace_id, id: seat.id, enabled: true, removed_at: nil)
+            next Transitions::Refusal.new(code: "forbidden")
+          end
           messages = ChatMessage.where(workspace_id: workspace_id)
           cursor = messages.find_by(id: before) if before
           next { messages: [], before: nil } if before && !cursor

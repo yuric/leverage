@@ -27,6 +27,7 @@ module Leverage
     #                     not acknowledged its briefing under that lease.
     #   rework            a failed review or the owner sent the task back
     #                     under a fresh lease it has not acknowledged.
+    #   mention           the seat has a waiting, armed mention it may start.
     #   job               Jobs has a job the seat may claim or already
     #                     holds (L527): the one claim-next would give it.
     #   review, task      Eligibility has a review or a task for a seat that
@@ -36,7 +37,7 @@ module Leverage
     #   none              nothing above is true.
     #
     # While a hold is open on the seat's task the answer is none (EN-13),
-    # unless a command outcome or access response waits. A past-due lease counts as
+    # unless a command outcome, access response or mention waits. A past-due lease counts as
     # ended, with nothing written (EN-14).
     #
     # What a seat may claim is Eligibility's and Jobs', and what the
@@ -73,7 +74,10 @@ module Leverage
 
           access = unread_access(seat)
           return access if access
-          return item || NONE.dup if task || review
+          return item if item
+          mention = Mentions.offer(seat)
+          return item("mention", mention) if mention
+          return NONE.dup if task || review
 
           waiting(seat) || NONE.dup
         end

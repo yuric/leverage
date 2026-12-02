@@ -68,7 +68,8 @@ module Leverage
       Idempotency.forget_task_claims(task)
       task.update_columns(**TASK_COLUMNS, content_deleted_at: ctx.at)
       InboxItems.cancel_for_task(ctx, task)
-      ctx.emit("content.deleted", task: task)
+      deleted = ctx.emit("content.deleted", task: task)
+      Mentions.withdraw_all(ctx, Mentions.on_task(task), cause: deleted)
     end
 
     def erase_inbox_content(ctx, workspace_id:, about_kind:, about_id:)

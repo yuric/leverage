@@ -17,7 +17,7 @@ module Leverage
         builder_lease_expiry review_lease_expiry command_key_retention credential_hold_release seat_run_placement
         check_queue_timeout check_run_timeout contract_draft_job_queue_timeout contract_draft_job_run_timeout
         orchestrator_offline reviewer_eligibility question_job_queue_timeout question_job_run_timeout reclaim_wait usage_read_due agent_restart
-        hosted_request_timeout
+        hosted_request_timeout mention_attempt_expiry
       ].freeze
       SIGN_IN = %w[create_owner sign_in sign_out issue_seat_token issue_landing_prompt].freeze
       ACCOUNTS = %w[
@@ -42,6 +42,8 @@ module Leverage
       CREDENTIALS = %w[
         rename_credential set_spend_ceiling remove_credential reorder_credentials refresh_usage report_reading
       ].freeze
+      CHAT = %w[post_chat_message start_mention reply_to_mention report_mention_cost delete_chat_message withdraw_mention ask_mention_again
+        reply_to_agent_mention dismiss_agent_mention set_delegate clear_delegate report_mention_limit report_mention_signed_out].freeze
       TAGS = %w[add_tag change_tag remove_tag resolve_tag downgrade_tag offer_blocked_task_again].freeze
       # Hosted apps (PRD FR-170 to FR-188): the helper's reports and the
       # owner's answers and controls; its timer is among TIMERS.
@@ -50,7 +52,7 @@ module Leverage
         retry_build record_deploy_receipt report_deploy_failed retry_deploy set_app_share remove_app
       ].freeze
       COMMANDS = (TASK_LOOP + TIMERS + SIGN_IN + ACCOUNTS + HANDOFF + OWNER_CONTROLS + RULES + CHECKS + JOBS +
-        FINISHING + QUESTIONS + PROJECTS + WORKSPACE + CREDENTIALS + HOSTED_APPS + TAGS).freeze
+        FINISHING + QUESTIONS + PROJECTS + WORKSPACE + CREDENTIALS + HOSTED_APPS + TAGS + CHAT).freeze
 
       @overrides = {}
 

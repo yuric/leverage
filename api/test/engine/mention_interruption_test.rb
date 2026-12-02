@@ -37,8 +37,9 @@ class MentionInterruptionTest < ActiveSupport::TestCase
     assert written.all? { |event| event.task_id.nil? && event.round.nil? }
     assert_equal "interrupted", MentionAttempt.find(first).ending
     assert_equal @lease, @task.reload.lease_due_at
-    assert_equal "running", @seat.reload.run_state
-    @seat.update!(run_credential_id: @other.id)
+    assert_equal [ "stopped", "limit", nil ], @seat.reload.values_at(:run_state, :run_stop_reason, :run_credential_id)
+    scenario.run(@seat, on: @other)
+    @seat.update!(run_started_at: scenario.database_now)
     assert_completed owner_command("ask_mention_again", { "id" => id })
     second = start(@seat, id)
     assert_equal @other.id, MentionAttempt.find(second).credential_id
@@ -51,6 +52,15 @@ class MentionInterruptionTest < ActiveSupport::TestCase
     assert_equal [ @seat.id, @lease ], @task.reload.values_at(:holder_seat_id, :lease_due_at)
     assert_equal [ "running", @other.id ], @seat.reload.values_at(:run_state, :run_credential_id)
     assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: @begin_seq)
+  end
+
+  test "a late report cannot stop a newer process that uses the same credential" do
+    id, first = open_attempt
+    assert_completed owner_command("withdraw_mention", { "id" => id })
+    @seat.update!(run_started_at: scenario.database_now)
+    assert_completed report("report_mention_signed_out", first)
+    assert_equal [ "running", @account.id ], @seat.reload.values_at(:run_state, :run_credential_id)
+    assert_equal @lease, @task.reload.lease_due_at
   end
 
   test "unrelated seats and accounts and a Prompt attempt cannot mark a credential" do

@@ -129,6 +129,7 @@ module Leverage
           standing_changes = @values.slice(*STANDING_FIELDS).any? { |column, value| @seat.public_send(column) != value }
           changed = apply_changes(ctx, **(turning_off ? { wanted_running: false } : {}))
           Delegations.seat_changed(ctx, @seat, cause: changed) if turning_off || standing_changes
+          Mentions.withdraw_all(ctx, Mention.where(seat_id: @seat.id), cause: changed) if turning_off
           if turning_deliver_off && !turning_off
             SeatRuns.release_working_task(ctx, @seat, reason: "deliver_turned_off", cause: changed)
           end

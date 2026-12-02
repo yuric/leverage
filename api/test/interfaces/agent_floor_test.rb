@@ -26,7 +26,7 @@ class AgentFloorTest < CommittingTestCase
     item
   end
 
-  test "the floor orders all checkpoint two states, carries work and counts enabled seats" do
+  test "the floor orders every state, carries work and counts enabled seats" do
     project = scenario.project
     worker = connected
     reviewed = scenario.task(state: "in_review", builder: worker)
@@ -62,16 +62,22 @@ class AgentFloorTest < CommittingTestCase
       wanted_running: true, run_restart_due_at: scenario.database_now)
     never = scenario.seat
     offline = scenario.seat(last_polled_at: scenario.database_now - 90)
+    replier = connected
+    assert command(replier, "declare_capabilities", "capabilities" => [ "mention" ]).completed?
+    mention = command(scenario.owner, "post_chat_message", "text" => "Please check.", "mentioned_seat_ids" => [ replier.id ]).result.fetch("mention_ids").sole
+    attempt = command(replier, "start_mention", "id" => mention).result.fetch("attempt_id")
     idle = connected
     disabled = scenario.seat(enabled: false)
     scenario.remove(scenario.seat)
     data = floor
     cards = data.fetch("cards")
     expected = %w[waiting_on_you waiting_on_you waiting_for_an_account paused stopped not_connected_yet
-                  not_connected starting_a_task doing_a_job reviewing working idle]
+                  not_connected starting_a_task doing_a_job reviewing working replying_in_chat idle]
     assert_equal expected, cards.pluck("state")
-    assert_equal [ old, newer, limited, paused, stopped, never, offline, reserved, job_seat, reviewer, worker, idle ].map(&:id),
+    assert_equal [ old, newer, limited, paused, stopped, never, offline, reserved, job_seat, reviewer, worker, replier, idle ].map(&:id),
       cards.map { |card| card.dig("seat", "id") }
+    assert_equal Leverage::Contract.list("floor_states"), expected.uniq
+    assert_equal attempt, cards[-2].fetch("open_mention_attempt_id")
     assert_equal expected.tally, data["counts"].to_h { |count| count.values_at("state", "count") }
     assert_equal [ { "id" => disabled.id, "name" => disabled.name } ], data["disabled_seats"]
     assert_nil cards.first["oldest_item"]

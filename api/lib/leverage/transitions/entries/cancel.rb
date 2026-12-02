@@ -45,7 +45,8 @@ module Leverage
             review.update!(reviewer_seat_id: nil)
           end
           @task.update!(state: "cancelled", holder_seat_id: nil, builder_seat_id: nil, resume_pending_since: nil)
-          ctx.emit("task.cancelled", task: @task, payload: {})
+          cancelled = ctx.emit("task.cancelled", task: @task, payload: {})
+          Mentions.withdraw_all(ctx, Mentions.on_task(@task), cause: cancelled)
           Actions.revoke_open(ctx, @task)
           Holds.open_holds(@task).each { |hold| Holds.close(ctx, hold: hold, task: @task, choice: "cancel") }
           InboxItems.cancel_for_task(ctx, @task)

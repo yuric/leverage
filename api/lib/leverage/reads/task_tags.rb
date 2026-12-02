@@ -51,7 +51,7 @@ module Leverage
       end
 
       def summary(task)
-        { "title" => task.title.to_s, "state" => task.state } if task
+        { "title" => (task.content_deleted_at ? "a deleted task" : task.title.to_s), "state" => task.state } if task
       end
 
       def shape(row)

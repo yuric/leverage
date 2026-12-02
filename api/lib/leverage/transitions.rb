@@ -142,7 +142,7 @@ module Leverage
             refusal = Precedence.first(refusals(ctx, entry))
             entry.refused(ctx, refusal) if refusal
             outcome = refusal ? Outcome.refused(refusal) : gated(ctx, entry, timing)
-            Finishing.after_command(ctx) unless entry.command == "add_comment" || credential_bookkeeping?(entry, ctx)
+            Finishing.after_command(ctx) unless independent_of_finishing?(entry, ctx)
             AgentTasks.after_command(ctx, outcome)
           else
             outcome = Outcome.refused(Refusal.new(code: "invalid_state"))
@@ -181,6 +181,13 @@ module Leverage
         return if Tokens.current_seat_token?(request.caller_id, workspace_id: request.workspace_id, token_hash: request.seat_token_hash)
 
         raise Unauthenticated, "Sign in with a valid bearer token"
+      end
+
+      # A conversation never grants an action lease on unrelated work (FR-128/129).
+      def independent_of_finishing?(entry, ctx)
+        %w[add_comment post_chat_message start_mention reply_to_mention report_mention_cost withdraw_mention ask_mention_again
+          reply_to_agent_mention dismiss_agent_mention delete_chat_message mention_attempt_expiry report_mention_signed_out
+          report_mention_limit].include?(entry.command) || credential_bookkeeping?(entry, ctx)
       end
 
       def credential_bookkeeping?(entry, ctx)
