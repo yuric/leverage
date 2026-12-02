@@ -227,7 +227,7 @@ struct HostingClientTests {
         """
 
     /// The account service's `POST /hosting_tokens` on a host of its own:
-    /// it numbers the tokens it mints (`lht1.minted1`, …), each valid for
+    /// it numbers the tokens it mints (`lht2.minted1`, …), each valid for
     /// `lifetime` seconds.
     private final class Accounts: @unchecked Sendable {
         let host = "accounts-\(UUID().uuidString.lowercased()).example"
@@ -245,7 +245,7 @@ struct HostingClientTests {
                     return minted
                 }
                 let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(lifetime))
-                return .init(status: 201, json: #"{"token": "lht1.minted\#(n)", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#)
+                return .init(status: 201, json: #"{"token": "lht2.minted\#(n)", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#)
             }
         }
     }
@@ -289,7 +289,7 @@ struct HostingClientTests {
         let seen = try #require(StubURLProtocol.requests(host: host).last)
         #expect(seen.method == "PUT")
         #expect(seen.url?.path == "/v1/workspaces/\(workspace.contractString)/tasks/\(task.contractString)/app/share")
-        #expect(seen.header("Authorization") == "Bearer lht1.minted1")
+        #expect(seen.header("Authorization") == "Bearer lht2.minted1")
         for request in StubURLProtocol.requests(host: host) {
             let headers = (request.request.allHTTPHeaderFields ?? [:]).values.joined()
             #expect(!headers.contains("madeUpSession"))
@@ -308,7 +308,7 @@ struct HostingClientTests {
         _ = try await client.readApp(workspaceID: workspace, taskID: task)
         #expect(accounts.mints == 1)
         #expect(StubURLProtocol.requests(host: host).map { $0.header("Authorization") }
-            == ["Bearer lht1.minted1", "Bearer lht1.minted1"])
+            == ["Bearer lht2.minted1", "Bearer lht2.minted1"])
     }
 
     @Test("a token within 60 seconds of its expiry is minted anew")
@@ -320,7 +320,7 @@ struct HostingClientTests {
         _ = try await client.readApp(workspaceID: workspace, taskID: task)
         #expect(accounts.mints == 2)
         #expect(StubURLProtocol.requests(host: host).map { $0.header("Authorization") }
-            == ["Bearer lht1.minted1", "Bearer lht1.minted2"])
+            == ["Bearer lht2.minted1", "Bearer lht2.minted2"])
     }
 
     @Test("a changed session mints anew")
@@ -346,7 +346,7 @@ struct HostingClientTests {
         _ = try await client.readApp(workspaceID: workspace, taskID: task)
         #expect(accounts.mints == 2)
         #expect(StubURLProtocol.requests(host: host).map { $0.header("Authorization") }
-            == ["Bearer lht1.minted1", "Bearer lht1.minted2"])
+            == ["Bearer lht2.minted1", "Bearer lht2.minted2"])
 
         let otherHost = newHost()
         let always = makeClient(Accounts(), hosting: otherHost, session: { "s1" }, hostingAnswers: [invalid])
@@ -392,24 +392,64 @@ struct HostingClientTests {
     @Test("a minted token with a bad shape, audience, expiry or the session itself is refused and nothing reaches the hosting service")
     func badMintAnswers() async throws {
         let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(900))
-        let tooLong = "lht1." + String(repeating: "a", count: 400)
+        let tooLong = "lht2." + String(repeating: "a", count: HostingClient.maxTokenLength - 4)
         let answers: [String] = [
-            #"{"token": "lht1.ok", "audience": "other", "expires_at": "\#(expires)"}"#,
-            #"{"token": "xyz.ok", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#,
-            #"{"token": "lht1.has space", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#,
+            #"{"token": "lht2.ok", "audience": "other", "expires_at": "\#(expires)"}"#,
+            #"{"token": "", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#,
+            #"{"token": "lht2.has space", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#,
             #"{"token": "\#(tooLong)", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#,
-            #"{"token": "lht1.session", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#,
-            #"{"token": "lht1.ok", "audience": "leverage-hosting", "expires_at": "tomorrow"}"#,
+            #"{"token": "lht2.session", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#,
+            #"{"token": "lht2.ok", "audience": "leverage-hosting", "expires_at": "tomorrow"}"#,
         ]
         for json in answers {
             let host = newHost()
             let client = makeClient(
-                Accounts(), hosting: host, session: { "lht1.session" }, hostingAnswers: [appAnswer()],
+                Accounts(), hosting: host, session: { "lht2.session" }, hostingAnswers: [appAnswer()],
                 accountsAnswer: .init(status: 201, json: json))
             await #expect(throws: HostingError.unreachable) {
                 try await client.readApp(workspaceID: workspace, taskID: task)
             }
             #expect(StubURLProtocol.requests(host: host).isEmpty)
+        }
+    }
+
+    /// base64url without padding, as the account service writes each part
+    /// of a hosting token.
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    /// A hosting token shaped as the account service mints it
+    /// (accounts/app/models/hosting_token.rb): "lht2.", the base64url JSON
+    /// payload, ".", and a base64url DER ECDSA P-256 signature, here 72
+    /// made-up bytes, the longest such a signature runs. The key ID is the
+    /// longest the service allows.
+    private static func accountServiceToken() -> String {
+        let kid = String(repeating: "k", count: 32)
+        let payload = #"{"aud":"leverage-hosting","kid":"\#(kid)","sid":9007199254740991,"sub":"3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18","exp":1796119200}"#
+        let signature = Data([0x30, 0x46, 0x02, 0x21] + Array(repeating: UInt8(0xA7), count: 68))
+        return "lht2." + base64URL(Data(payload.utf8)) + "." + base64URL(signature)
+    }
+
+    @Test("a minted token is opaque: the account service's lht2 shape, an unknown prefix and one of exactly the cap are all sent as minted")
+    func opaqueMintedTokens() async throws {
+        let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(900))
+        let realistic = Self.accountServiceToken()
+        #expect(realistic.hasPrefix("lht2.") && realistic.utf8.count > 200)
+        #expect(realistic.utf8.count <= HostingClient.maxTokenLength)
+        let atCap = "lht2." + String(repeating: "b", count: HostingClient.maxTokenLength - 5)
+        for token in [realistic, "lht9.someFutureShape", "opaque-token_without.a.known.prefix", atCap] {
+            let host = newHost()
+            let client = makeClient(
+                Accounts(), hosting: host, session: { "madeUpSession" }, hostingAnswers: [appAnswer()],
+                accountsAnswer: .init(
+                    status: 201,
+                    json: #"{"token": "\#(token)", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#))
+            let app = try await client.readApp(workspaceID: workspace, taskID: task)
+            #expect(app.name == "pocket-to-do-7k2q")
+            let seen = try #require(StubURLProtocol.requests(host: host).last)
+            #expect(seen.header("Authorization") == "Bearer \(token)")
         }
     }
 

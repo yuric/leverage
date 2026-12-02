@@ -123,8 +123,9 @@ Response `201 Created`:
 The token is good for 15 minutes, for the hosting service alone, and only
 while the session it was minted from is live: signing out, deleting the
 account or a password reset ends it at once. It is `lht2.`, then
-characters of `[A-Za-z0-9_.-]`, at most 512 in all; the Mac treats it as
-opaque. The account service signs it with an ECDSA P-256 key of its own,
+characters of `[A-Za-z0-9_.-]`, at most 512 in all. The Mac treats it as
+opaque: it checks no prefix or inner shape, only that the token is not
+empty, is of those characters and is at most 512 long. The account service signs it with an ECDSA P-256 key of its own,
 whose private half only it holds, and keeps nothing. The token is
 `lht2.`, the base64url JSON payload, `.`, and the base64url DER
 ECDSA-SHA256 signature of everything before the second `.`, all without

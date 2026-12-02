@@ -516,6 +516,11 @@ public struct HostingClient: HostingAPI {
         }
     }
 
+    /// The longest hosting token the Mac accepts (hosting-api.md, "Mint a
+    /// hosting token"). The token is otherwise opaque: no prefix or inner
+    /// shape is checked, only that it is safe to send as a bearer.
+    public static let maxTokenLength = 512
+
     private static func isTokenCharacter(_ byte: UInt8) -> Bool {
         (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte)
             || byte == 45 || byte == 95 || byte == 46
@@ -549,7 +554,7 @@ public struct HostingClient: HostingAPI {
         }
         guard let answer = try? JSONDecoder().decode(MintAnswer.self, from: data),
               answer.audience == "leverage-hosting", answer.token != sessionToken,
-              answer.token.hasPrefix("lht1."), answer.token.utf8.count <= 400,
+              !answer.token.isEmpty, answer.token.utf8.count <= Self.maxTokenLength,
               answer.token.utf8.allSatisfy(Self.isTokenCharacter),
               let expiresAt = Self.date(answer.expiresAt)
         else { throw HostingError.unreachable }

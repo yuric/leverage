@@ -105,7 +105,7 @@ final class StandInHostingService: @unchecked Sendable {
                   authorization == "Bearer \(Self.session)" else {
                 return json(401, ["error": "A valid Leverage credential is required."])
             }
-            let token = "lht1." + Self.id("standin", 20)
+            let token = "lht2." + Self.id("standin", 20)
             mintedTokens.insert(token)
             return json(201, [
                 "token": token, "audience": "leverage-hosting",

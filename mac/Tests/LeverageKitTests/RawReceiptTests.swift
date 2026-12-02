@@ -41,7 +41,7 @@ struct RawReceiptTests {
         let accountsHost = "accounts-raw-\(UUID().uuidString.lowercased()).test"
         let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(900))
         _ = StubURLProtocol.session(host: accountsHost, answer: .init(
-            status: 201, json: #"{"token": "lht1.madeUp", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#))
+            status: 201, json: #"{"token": "lht2.madeUp", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#))
         let hosting = HostingClient(
             baseURL: URL(string: "https://\(hostingHost)")!, session: { "lvh_madeUp" }, urlSession: hostingSession,
             accountsURL: URL(string: "https://\(accountsHost)")!)
