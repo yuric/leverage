@@ -1949,6 +1949,12 @@ skeleton's pull request description, as rule AR-004 asks.
       existing server checks. An explicit job id still requires the live
       claim on that task by that agent.
 
+    - Q18. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Deleting project content closes its open budget item with no choice
+      and withdraws any live recommendation. The note keeps its id and time.
+      Its text is erased and the item refuses further notes.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7333946708).
+
 ## Waiting for the owner
 
 Merged pull requests keep both AI-assistance boxes unticked until the owner

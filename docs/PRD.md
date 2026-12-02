@@ -237,7 +237,7 @@ Every Needs you item has choices that work, or has none and says what closes it.
 | Check could not run | Task | `check_error` | Run it again, override it once, or turn the rule off. Other adds a task comment. |
 | Access request | Task | `access` | Mark the access granted with a note, save a response and leave the request open, or cancel the task. Other saves a response or settles this request. |
 | Task budget reached | Task | `budget` | Raise the cap, or cancel. Other adds a task comment. |
-| Project budget reached | Project | `project_paused` | Change the budget, or resume the project. Other saves a note. |
+| Project budget reached | Project | `project_paused` | Change the budget, or resume the project. Other saves a note. The item closes when the project resumes or the project’s content is deleted. |
 | Account signed out | Task | `credential_signed_out` | Sign in again. It opens the provider's own sign-in window. Other adds a task comment. |
 | Token stopped working | Task | `credential_signed_out` | Verify the token, or remove it. It closes when the token is verified or removed. Other adds a task comment. |
 | Limit with no reset time | Task | `credential_limit` | It closes when a reading shows capacity. Other adds a task comment. |

@@ -79,6 +79,9 @@ module Leverage
     end
 
     def options(item)
+      # Older workspaces can retain an open budget item after project erasure.
+      return [] if item.content_deleted_at || (item.about_kind == "project" && @projects[item.about_id]&.content_deleted_at)
+
       definition = self.class.definition(item.kind)
       choices = definition.fetch("choices")
       entries = case item.kind

@@ -190,6 +190,6 @@ module Leverage
     end
 
     private_class_method :brief_rows, :compare_brief, :project_tasks, :each_task, :open_holds, :open_hold, :budget_items,
-      :open_budget_item, :resolve_budget_item
+      :open_budget_item
   end
 end

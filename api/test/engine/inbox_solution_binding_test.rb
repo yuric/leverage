@@ -110,6 +110,55 @@ class InboxSolutionBindingTest < ActiveSupport::TestCase
     assert_empty events_written { assert_completed(owner_command("add_inbox_note", params, key: key)) }
   end
 
+  test "deleting a paused project's content prevents an old budget note draft from reintroducing its text" do
+    scenario.with_shipped_rules
+    project = scenario.project(budget: 1)
+    agent = own_seat
+    task = scenario.task(state: "working", project: project, builder: agent)
+    assert_completed(seat_command(agent, "report_cost", { "id" => task.id, "tokens" => 40, "spend" => 2 }))
+    item = InboxItem.find_by!(workspace_id: scenario.workspace_id, about_id: project.id, kind: "project_budget_reached")
+    text = "Keep this project note private."
+    params = { "id" => item.id, "text" => text, "binding" => binding("other", item, shown: { "text" => text }) }
+    added = events_written { assert_completed(owner_command("add_inbox_note", params)) }.first
+    note = InboxNote.find_by!(inbox_item_id: item.id)
+    stored_time = note.created_at
+    pending = params.merge("binding" => params.fetch("binding").merge("revision" => item.reload.revision))
+
+    assert_completed(owner_command("cancel", { "id" => task.id }))
+    assert_empty Job.where(workspace_id: scenario.workspace_id, target_id: item.id)
+    # A retained job naming this item must finish even though this kind cannot enqueue one.
+    retained = scenario.job(kind: "propose_solutions", task: task, target: item, input: { "revision" => item.revision })
+    deleted = events_written { assert_completed(owner_command("delete_content", { "project_id" => project.id })) }
+    assert_equal %w[inbox.resolved job.withdrawn content.deleted content.deleted], types(deleted)
+    resolved, withdrawn, project_erasure, task_erasure = deleted
+    assert_equal [ item.id, project.id, "owner", scenario.owner.id, { "choice" => nil } ],
+      [ resolved.subject_id, resolved.project_id, resolved.actor_kind, resolved.actor_id, resolved.payload ]
+    assert_equal [ retained.id, resolved.id, "withdrawn" ], [ withdrawn.subject_id, withdrawn.cause_id, retained.reload.state ]
+    assert_equal [ project.id, nil, task.id ], [ project_erasure.project_id, project_erasure.task_id, task_erasure.task_id ]
+    assert_equal [ "resolved", resolved.at ], [ item.reload.state, item.resolved_at ]
+    assert_empty events_written {
+      assert_refused("invalid_state", owner_command("add_inbox_note", pending))
+      fresh = pending.merge("text" => "New draft.", "binding" => binding("other", item, shown: { "text" => "New draft." }).merge("revision" => item.revision))
+      assert_refused("invalid_state", owner_command("add_inbox_note", fresh))
+    }
+    assert_equal [ [ note.id, stored_time, nil ] ], InboxNote.where(inbox_item_id: item.id).pluck(:id, :created_at, :text)
+    tail = Leverage::Reads::EventsTail.call(scenario.workspace_id, after_seq: added.seq - 1, limit: 1)
+    assert_equal [ { id: note.id, inbox_item_id: item.id, text: nil, created_at: Leverage::Reads::Shapes.time(stored_time) } ], tail.fetch(:notes)
+    refute_includes Leverage::Reads::Inbox.call(scenario.workspace_id).fetch(:items).pluck(:id), item.id
+  end
+
+  test "an open budget item retained from before the upgrade refuses notes on an already erased project" do
+    project = scenario.project
+    project.update!(name: nil, goal: nil, content_deleted_at: scenario.database_now)
+    item = InboxItem.create!(workspace_id: scenario.workspace_id, about_kind: "project", about_id: project.id,
+      kind: "project_budget_reached", choices: %w[change_budget resume_project], facts: {}, opened_at: scenario.database_now)
+    assert_empty Leverage::InboxSolutions.options(item)
+    text = "A fresh draft for erased content."
+    params = { "id" => item.id, "text" => text, "binding" => binding("other", item, shown: { "text" => text }) }
+    assert_empty events_written { assert_refused("invalid_state", owner_command("add_inbox_note", params)) }
+    assert_empty InboxNote.where(inbox_item_id: item.id)
+  end
+
   test "a cap change only revises a still-open item when the displayed amount changes" do
     @task.update!(budget_cap: 10, spent: 20)
     other = scenario.task(state: "working", builder: own_seat)

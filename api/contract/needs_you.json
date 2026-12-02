@@ -176,14 +176,14 @@
       "prd_item": "Project budget reached",
       "about": "project",
       "hold_reason": "project_paused",
-      "prd_choices": "Change the budget, or resume the project. Other saves a note.",
+      "prd_choices": "Change the budget, or resume the project. Other saves a note. The item closes when the project resumes or the project’s content is deleted.",
       "choices": [
         {"choice": "change_budget", "operation_id": "change_budget", "when": null, "solution": "Change the project budget to {budget}.", "values": ["budget"]},
         {"choice": "resume_project", "operation_id": "resume_project", "when": null, "solution": "Resume this project.", "values": []},
         {"choice": "other", "operation_id": "add_inbox_note", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
-      "closes": null,
+      "closes": "The item closes when the project resumes or the project’s content is deleted.",
       "initial_revision": 1,
       "revision_bumped_by": ["add_inbox_note", "change_budget"]
     },

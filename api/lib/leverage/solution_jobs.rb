@@ -8,11 +8,13 @@ module Leverage
     module_function
 
     def on_item(ctx, event, item, task)
-      return unless item&.about_kind == DEFINITION.fetch("about")
-      return if DEFINITION.fetch("excluded_items").include?(item.kind)
+      return unless item
 
       fields = { effective_at: event.effective_at, actor_kind: "app", actor_id: nil, cause_id: event.id, command_id: event.command_id }
       if event.type == DEFINITION.fetch("queued_on")
+        return unless item.about_kind == DEFINITION.fetch("about")
+        return if DEFINITION.fetch("excluded_items").include?(item.kind)
+
         task ||= Task.find_by!(workspace_id: ctx.workspace.id, id: item.about_id)
         input = self.input(item, task)
         return unless input

@@ -38,6 +38,7 @@ module Leverage
         project.update_columns(name: nil, goal: nil, content_deleted_at: ctx.at)
         BriefEntry.where(workspace_id: project.workspace_id, project_id: project.id).update_all(text: nil)
         erase_inbox_content(ctx, workspace_id: project.workspace_id, about_kind: "project", about_id: project.id)
+        Projects.resolve_budget_item(ctx, project, nil)
         Idempotency.forget_project_claims(project)
         ctx.emit("content.deleted", project_id: project.id)
         tasks_in(project).where(content_deleted_at: nil).find_each { |member| delete_task(ctx, member) }
