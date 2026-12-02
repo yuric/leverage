@@ -22,9 +22,15 @@ module Leverage
           kept_tasks = tasks.select { |task| task.content_deleted_at.nil? }
           exported_at = TaskTimeline.database_now
 
+          names = Seat.where(workspace_id: workspace_id).pluck(:id, :name).to_h
+          labels = Labels.ordered(Labels.active(workspace_id))
+          views = SavedView.where(workspace_id: workspace_id).order(:position, :id)
+
           { format: FORMAT, format_version: FORMAT_VERSION, exported_at: Shapes.time(exported_at), as_of_seq: as_of_seq,
             projects: export_projects(workspace_id, kept_projects),
-            tasks: export_tasks(workspace_id, kept_tasks),
+            tasks: export_tasks(workspace_id, kept_tasks, names),
+            labels: labels.map { |label| Shapes.workspace_label(label) }, views: views.map { |view| Shapes.saved_view(view) },
+            chat: export_chat(workspace_id, names),
             deleted_projects: projects.size - kept_projects.size, deleted_tasks: tasks.size - kept_tasks.size }
         end
       end
@@ -40,7 +46,15 @@ module Leverage
         end
       end
 
-      def export_tasks(workspace_id, tasks)
+      def export_chat(workspace_id, names)
+        ChatMessage.where(workspace_id: workspace_id, deleted_at: nil).order(:created_at, :id).map do |row|
+          { id: row.id, author_kind: row.author_kind, author_seat_id: row.author_seat_id,
+            author_name: Chat.author_name(row.author_kind, names[row.author_seat_id]),
+            created_at: Shapes.time(row.created_at), text: row.text, task_id: row.task_id }
+        end
+      end
+
+      def export_tasks(workspace_id, tasks, names)
         ids = tasks.map(&:id)
         scope = { workspace_id: workspace_id, task_id: ids }
         criteria = Criterion.where(scope).where(removed_at: nil).order(:position, :id).group_by(&:task_id)
@@ -51,12 +65,14 @@ module Leverage
         comments = Comment.with_content.where(scope).order(:created_at, :id).group_by(&:task_id)
         reviews = Review.where(scope).order(:round, :created_at, :id).group_by(&:task_id)
         events = Event.where(scope).order(:seq).group_by(&:task_id)
-        names = Seat.where(workspace_id: workspace_id).pluck(:id, :name).to_h
+        labels = Labels.by_task(workspace_id, ids)
+        tags = TaskTags.new(workspace_id, tasks)
 
         tasks.map do |task|
           { id: task.id, project_id: task.project_id, title: task.title.to_s, details: task.details.to_s,
             work_reference: task.work_reference.presence, state: task.state, priority: task.priority, round: task.round,
-            imaginarium_entry_id: task.imaginarium_entry_id,
+            imaginarium_entry_id: task.imaginarium_entry_id, delegate_seat_id: task.delegate_seat_id,
+            tags: tags.export(task.id), label_ids: labels.fetch(task.id, []).map(&:id),
             created_at: Shapes.time(task.created_at), updated_at: Shapes.time(task.updated_at),
             criteria: criteria.fetch(task.id, []).map { |row| criterion(row, evidence.fetch(row.id, [])) },
             actions: actions.fetch(task.id, []).map { |row| action(row) },

@@ -21,6 +21,7 @@ module Leverage
       end
 
       def owner(task_id) = @outgoing.fetch(task_id, []).map { |row| owner_tag(row) }
+      def export(task_id) = @outgoing.fetch(task_id, []).map { |row| shape(row) }
       def inverse(task_id) = @incoming.fetch(task_id, []).map { |row| owner_tag(row) }
 
       def briefing(task)

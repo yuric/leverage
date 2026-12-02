@@ -14,6 +14,10 @@ public struct WorkspaceExport: Codable, Equatable, Sendable {
     public let asOfSeq: Int
     public let projects: [ExportProject]
     public let tasks: [ExportTask]
+    /// The three directing collections are absent in earlier version-one exports.
+    public let labels: [WorkspaceLabel]?
+    public let views: [SavedView]?
+    public let chat: [ExportChatMessage]?
     /// Projects left out because their content was deleted.
     public let deletedProjects: Int
     /// Tasks left out because their content was deleted.
@@ -21,7 +25,8 @@ public struct WorkspaceExport: Codable, Equatable, Sendable {
 
     public init(
         format: String = "leverage-workspace-export", formatVersion: Int = 1, exportedAt: String, asOfSeq: Int,
-        projects: [ExportProject], tasks: [ExportTask], deletedProjects: Int, deletedTasks: Int
+        projects: [ExportProject], tasks: [ExportTask], deletedProjects: Int, deletedTasks: Int,
+        labels: [WorkspaceLabel] = [], views: [SavedView] = [], chat: [ExportChatMessage] = []
     ) {
         self.format = format
         self.formatVersion = formatVersion
@@ -31,12 +36,15 @@ public struct WorkspaceExport: Codable, Equatable, Sendable {
         self.tasks = tasks
         self.deletedProjects = deletedProjects
         self.deletedTasks = deletedTasks
+        self.labels = labels
+        self.views = views
+        self.chat = chat
     }
 
     /// The keys of the contract.
     public static let contractKeys = [
         "format", "format_version", "exported_at", "as_of_seq", "projects", "tasks", "deleted_projects",
-        "deleted_tasks",
+        "deleted_tasks", "labels", "views", "chat",
     ]
 
     enum CodingKeys: String, CodingKey {
@@ -44,7 +52,7 @@ public struct WorkspaceExport: Codable, Equatable, Sendable {
         case formatVersion = "format_version"
         case exportedAt = "exported_at"
         case asOfSeq = "as_of_seq"
-        case projects, tasks
+        case projects, tasks, labels, views, chat
         case deletedProjects = "deleted_projects"
         case deletedTasks = "deleted_tasks"
     }
@@ -107,12 +115,16 @@ public struct ExportTask: Codable, Equatable, Sendable {
     public let comments: [ExportComment]
     public let reviews: [ExportReview]
     public let timeline: [ExportEvent]
+    public let delegateSeatID: String?
+    public let tags: [ExportTaskTag]?
+    public let labelIDs: [String]?
 
     public init(
         id: String, projectID: String?, title: String, details: String, workReference: String?, state: String,
         priority: String, round: Int, imaginariumEntryID: String?, createdAt: String, updatedAt: String,
         criteria: [ExportCriterion], actions: [ExportAction], questions: [ExportQuestion],
-        comments: [ExportComment], reviews: [ExportReview], timeline: [ExportEvent]
+        comments: [ExportComment], reviews: [ExportReview], timeline: [ExportEvent],
+        delegateSeatID: String? = nil, tags: [ExportTaskTag] = [], labelIDs: [String] = []
     ) {
         self.id = id
         self.projectID = projectID
@@ -131,6 +143,9 @@ public struct ExportTask: Codable, Equatable, Sendable {
         self.comments = comments
         self.reviews = reviews
         self.timeline = timeline
+        self.delegateSeatID = delegateSeatID
+        self.tags = tags
+        self.labelIDs = labelIDs
     }
 
     enum CodingKeys: String, CodingKey {
@@ -142,7 +157,8 @@ public struct ExportTask: Codable, Equatable, Sendable {
         case imaginariumEntryID = "imaginarium_entry_id"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
-        case criteria, actions, questions, comments, reviews, timeline
+        case criteria, actions, questions, comments, reviews, timeline, tags
+        case delegateSeatID = "delegate_seat_id", labelIDs = "label_ids"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -164,6 +180,9 @@ public struct ExportTask: Codable, Equatable, Sendable {
         try c.encode(comments, forKey: .comments)
         try c.encode(reviews, forKey: .reviews)
         try c.encode(timeline, forKey: .timeline)
+        try c.encode(delegateSeatID, forKey: .delegateSeatID)
+        try c.encodeIfPresent(tags, forKey: .tags)
+        try c.encodeIfPresent(labelIDs, forKey: .labelIDs)
     }
 }
 
