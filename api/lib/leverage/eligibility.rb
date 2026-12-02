@@ -47,6 +47,12 @@ module Leverage
       builder_at_rank?(seat, rank) && !reviewed?(seat, task)
     end
 
+    # FR-133 excludes a General seat that reviewed, even when it would
+    # qualify by the ordinary claim fallback.
+    def delegate_standing?(seat, task)
+      builder_at_rank?(seat, task.minimum_strength_rank) && (seat.role != "general" || !reviewed?(seat, task))
+    end
+
     # A claim also needs the seat and the task to be free now. The gating
     # filter includes projects that reached their budget while the rule is on.
     def momentary?(seat, task, at:, excluded_task_ids: nil, check_give_back: true)
@@ -63,7 +69,7 @@ module Leverage
 
     def claim_standing?(seat, task, builders: nil, reviewed: nil)
       rank = task.minimum_strength_rank
-      return false unless builder_at_rank?(seat, rank)
+      return false unless Delegations.admits?(task, seat) && builder_at_rank?(seat, rank)
       reviewed ||= ->(builder, work) { reviewed?(builder, work) }
       return true unless seat.role == "general" && reviewed.call(seat, task)
 
@@ -108,6 +114,7 @@ module Leverage
 
       excluded = excluded_builds(seat)
       scope = ordered_build_tasks(seat.workspace_id)
+        .where(delegate_seat_id: [ nil, seat.id ])
         .where("tasks.minimum_strength_rank IS NULL OR tasks.minimum_strength_rank <= ?", seat.strength_rank)
       scope = scope.where.not(id: excluded) unless excluded.empty?
       tasks = scope.to_a
@@ -263,7 +270,7 @@ module Leverage
     end
 
     def rework_free?(seat, task, at:)
-      seat && Permissions.builds?(seat) && builder_free?(seat, task, at: at)
+      seat && Delegations.admits?(task, seat) && Permissions.builds?(seat) && builder_free?(seat, task, at: at)
     end
 
     # Whether a task or an open review row names the seat, whatever its

@@ -102,15 +102,17 @@ module Leverage
         def change_contract(ctx, state:)
           written = ContractDiff.write(@task, Array(@params["criteria"]), at: ctx.at)
           actions = Actions.create_for(@task, Array(@params["actions"]))
+          clears_delegate = Delegations.escalates?(@task, @params["minimum_strength_rank"])
           @task.update!(title: @params.fetch("title", @task.title),
             details: @params["details"], work_reference: @params["work_reference"].presence,
             minimum_strength_rank: @params["minimum_strength_rank"], budget_cap: @params["budget_cap"],
             contract_version: @task.contract_version + 1, state: state)
-          ctx.emit("task.contract_changed", task: @task,
+          changed = ctx.emit("task.contract_changed", task: @task,
             payload: { contract_version: @task.contract_version, minimum_strength_rank: @task.minimum_strength_rank,
                        added_criterion_ids: written.added_ids, reset_criterion_ids: written.reset_ids,
                        removed_criterion_ids: written.removed_ids, added_action_ids: actions.added_ids,
                        removed_action_ids: actions.removed_ids })
+          Delegations.clear(ctx, @task, reason: "escalated", cause: changed) if clears_delegate
           @tags&.apply(ctx, @task)
           Costs.cap_changed(ctx, @task)
         end

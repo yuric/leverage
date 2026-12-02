@@ -15,10 +15,12 @@ module Leverage
 
           return unless creator?
 
-          @work = AgentTasks.held_work(@seat, at: ctx.at)
           body = ctx.request.params
           params = body.slice("title", "details", "priority", "project_id", "work_reference", "tags")
-          if @work
+          if body.key?("mention_id")
+            load_request(ctx, body["mention_id"], params)
+            return if @invalid_request
+          elsif (@work = AgentTasks.held_work(@seat, at: ctx.at))
             project_id = AgentTasks.task_of(@work)&.project_id
             if params["project_id"] && !params["project_id"].casecmp?(project_id.to_s)
               raise Invalid, "A task you add while you work goes into the project of that work."
@@ -32,7 +34,9 @@ module Leverage
         def refusals(ctx)
           return [ "forbidden" ] unless creator?
 
-          reason = AgentTasks.limit(@seat, @work, at: ctx.at)
+          return [ "invalid_state" ] if @invalid_request
+
+          reason = AgentTasks.limit(@seat, @work, at: ctx.at, requested: @task_request.present?)
           return [ Refusal.new(code: "add_task_limit", reason: reason) ] if reason
 
           super
@@ -41,6 +45,11 @@ module Leverage
         def perform(ctx)
           super
           id = @result.fetch("task_id")
+          if @task_request
+            @task_request.update!(requested_task_id: id)
+            task = Task.find(id)
+            Delegations.set(ctx, task, @seat) if Eligibility.delegate_standing?(@seat, task)
+          end
           outcome = Transitions.run_as(ctx, "complete_contract", requester: @seat, key: ctx.request.key, params: @contract.merge("id" => id))
           raise Invalid, "The new task's contract could not be completed." if outcome == :refused
 
@@ -48,6 +57,19 @@ module Leverage
         end
 
         private
+
+        def load_request(ctx, mention_id, params)
+          @mention = Mention.find_by(id: mention_id, workspace_id: ctx.workspace.id, seat_id: @seat.id, closed_at: nil)
+          @task_request = TaskRequests.source(@mention)
+          unless TaskRequests.available?(@task_request)
+            @invalid_request = true
+            return
+          end
+
+          project = @task_request.requested_project_id
+          @invalid_request = params.key?("project_id") && params["project_id"]&.downcase != project
+          params["project_id"] = project
+        end
 
         def creator? = @seat.enabled && Permissions.creates?(@seat)
       end

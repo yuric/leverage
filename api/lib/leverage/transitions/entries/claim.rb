@@ -90,7 +90,7 @@ module Leverage
           @seat.reload
           @seat.enabled && Permissions.builds?(@seat) && !@seat.paused && @seat.removed_at.nil? &&
             Finishing.waiting_for(@seat).empty? && Eligibility.placed_for?(@seat, @task, ctx.at) &&
-            (@seat.role != "general" || Eligibility.claim_standing?(@seat, @task)) &&
+            Eligibility.claim_standing?(@seat, @task) &&
             !Eligibility.give_back?(@seat, @task)
         end
 

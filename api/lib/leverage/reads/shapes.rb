@@ -34,6 +34,7 @@ module Leverage
           minimum_strength_rank: task.minimum_strength_rank, contract_version: task.contract_version,
           budget_cap: number(task.budget_cap), spent: number(task.spent), work_reference: task.work_reference,
           priority: task.priority }
+        row[:delegate_seat_id] = task.delegate_seat_id if task.delegate_seat_id
         if task.imaginarium_entry_id
           row[:imaginarium_entry_id] = task.imaginarium_entry_id
           row[:imaginarium_catalog_version] = task.imaginarium_catalog_version

@@ -1925,7 +1925,7 @@
       "post": {
         "operationId": "create_task",
         "summary": "Adds a task to the Backlog and completes its contract, as the Add task form does.",
-        "description": "For an enabled seat whose permissions include Create tasks (caller `creator`; otherwise `forbidden`, also for a seat the owner has turned off, UX-13c; a paused seat may call it). Runs Add task, then Complete contract with the seat as caller, so `task.created`, `task.contract_changed` and `task.ready` name the seat as actor and `task.before_ready` runs unchanged (UX-11). Answers AgentTaskCreated with `ready` or `backlog` once the check answers; a model check answers 202 pending, and `GET /v1/commands/{key}` then answers the same result. A refusal in the first answer means nothing was created. After a 202 the task already exists. A later `task_cancelled` means the owner ended it, while `invalid_state` can mean the owner edited its contract. Leave the existing task with the owner after either refusal. Refused `add_task_limit` at 20 tasks added by the seat in a rolling hour, when the seat's origin task was itself added by a seat, or at 50 open tasks agents added in the workspace (UX-14). 422 `invalid` for a project the seat may not name (UX-11c).",
+        "description": "For an enabled seat whose permissions include Create tasks (caller `creator`; otherwise `forbidden`, also for a seat the owner has turned off, UX-13c; a paused seat may call it). Runs Add task, then Complete contract with the seat as caller, so `task.created`, `task.contract_changed` and `task.ready` name the seat as actor and `task.before_ready` runs unchanged (UX-11). Answers AgentTaskCreated with `ready` or `backlog` once the check answers; a model check answers 202 pending, and `GET /v1/commands/{key}` then answers the same result. A refusal in the first answer means nothing was created. After a 202 the task already exists. A later `task_cancelled` means the owner ended it, while `invalid_state` can mean the owner edited its contract. Leave the existing task with the owner after either refusal. Refused `add_task_limit` at 20 tasks added by the seat in a rolling hour, when the seat's origin task was itself added by a seat, or at 50 open tasks agents added in the workspace (UX-14). 422 `invalid` for a project the seat may not name (UX-11c). With mention_id, the owner’s New task request selects the project. The request is consumed once and waives the origin-task clause of add_task_limit. A conflicting project_id or an unavailable request is refused invalid_state (FR-135).",
         "tags": [
           "agent"
         ],
@@ -11531,6 +11531,25 @@
         "required": ["id", "name"],
         "examples": [{"id": "00000000-0000-4000-8000-000000000001", "name": "Example"}]
       },
+      "TaskDelegation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "seat": {"anyOf": [{"$ref": "#/components/schemas/NamedSeat"}, {"type": "null"}]},
+          "waiting": {
+            "type": "boolean",
+            "description": "A Ready task whose delegate is busy, paused or without an available account."
+          },
+          "can_clear": {"type": "boolean"},
+          "choices": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/NamedSeat"},
+            "description": "On the task page when a delegate can be set, the agents with standing to build the task."
+          }
+        },
+        "required": ["seat", "waiting", "can_clear"],
+        "examples": [{"seat": null, "waiting": false, "can_clear": false, "choices": []}]
+      },
       "MentionTaskContent": {
         "type": "object",
         "additionalProperties": false,
@@ -20641,6 +20660,7 @@
           "task": {
             "$ref": "#/components/schemas/TaskSummary"
           },
+          "delegation": {"$ref": "#/components/schemas/TaskDelegation"},
           "reviewer_seat_exists": {
             "type": "boolean",
             "description": "For a task waiting for a reviewer in a workspace with a General seat, whether any enabled and unpaused seat may review that task independently, before temporary account waits."
@@ -21570,6 +21590,7 @@
           "task": {
             "$ref": "#/components/schemas/TaskSummary"
           },
+          "delegation": {"$ref": "#/components/schemas/TaskDelegation"},
           "criteria": {
             "type": "array",
             "items": {

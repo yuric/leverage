@@ -69,7 +69,9 @@ module Leverage
         steps = TaskTimeline.call(workspace_id, task.id, as_of: as_of)
 
         tags = TaskTags.new(workspace_id, [ task ], inverse: true)
-        { task: Shapes.task_summary(task), tags: tags.owner(task.id), inverse_tags: tags.inverse(task.id),
+        transition = Board.pending_transitions(workspace_id, [ task.id ])[task.id]
+        delegation = TaskDelegations.new(workspace_id, [ task ], at: as_of).shape(task, pending: transition, choices: true)
+        { task: Shapes.task_summary(task), delegation: delegation, tags: tags.owner(task.id), inverse_tags: tags.inverse(task.id),
           blocked_release_seat_ids: TagReleaseExclusion.where(workspace_id: workspace_id, task_id: task.id).order(:seat_id).pluck(:seat_id),
           criteria: criteria.map { |criterion| Shapes.criterion(criterion, evidence.fetch(criterion.id, [])) },
           actions: actions(task, items, events),
@@ -86,7 +88,7 @@ module Leverage
           as_of_seq: as_of_seq,
           steps: steps, lifetime_seconds: TaskTimeline.lifetime_seconds(steps), as_of: Shapes.time(as_of),
           rule_checks: rule_checks(task, holds),
-          pending: pending(Board.pending_transitions(workspace_id, [ task.id ])[task.id]),
+          pending: pending(transition),
           draft: draft(task),
           live_app: HostedApps.card(task) }
       end
@@ -163,7 +165,7 @@ module Leverage
       # reviews carry, each with the name its log shows (IN-35). A removed
       # seat keeps its name.
       def names(workspace_id, task, reviews, events)
-        seat_ids = [ task.holder_seat_id, task.builder_seat_id, *reviews.map(&:reviewer_seat_id) ]
+        seat_ids = [ task.holder_seat_id, task.builder_seat_id, task.delegate_seat_id, *reviews.map(&:reviewer_seat_id) ]
         credential_ids = [ task.credential_id, *reviews.map(&:credential_id) ]
         events.each do |event|
           seat_ids << event.actor_id if event.actor_kind == "seat"

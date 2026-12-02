@@ -55,12 +55,17 @@ module Leverage
             .distinct.pluck(:task_id).to_set
 
           tags = TaskTags.new(workspace_id, tasks)
+          delegations = TaskDelegations.new(workspace_id, tasks, at: TaskTimeline.database_now)
           { tasks: tasks.map do |task|
               open = holds.fetch(task.id, [])
-              card(task, open, item_json[task.id]&.first, waits.fetch(task.id))
+              row = card(task, open, item_json[task.id]&.first, waits.fetch(task.id))
                 .merge(tags: tags.owner(task.id), checking: pending.key?(task.id) && open.empty?, check_reason: check_reason(open, reasons),
                   waits_for_builder: waiting_builders.include?(task.id),
-                  waits_for_stronger_agent: task.state == "ready" && !task.minimum_strength_rank.nil?)
+                  waits_for_stronger_agent: task.state == "ready" && !task.minimum_strength_rank.nil?,
+                  agent_id: task.holder_seat_id || task.builder_seat_id || task.delegate_seat_id)
+              delegation = delegations.shape(task, pending: pending[task.id])
+              row[:delegation] = delegation if delegation
+              row
             end,
             as_of_seq: as_of_seq, reviewer_seat_exists: reviewer_seat?(workspace_id) }
         end

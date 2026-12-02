@@ -64,6 +64,7 @@ module Leverage
         end
 
         def builder_availability(at)
+          return "builder_busy" unless Delegations.admits?(@task, @builder)
           return "builder_holds_task" if @builder && Permissions.builds?(@builder) && Finishing.builder_holds_task?(@task)
           return "builder_free" if Finishing.builder_free?(@task, lease: :task, at: at)
 

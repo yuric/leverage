@@ -22,12 +22,14 @@ module Leverage
       Task.find_by(id: work.task_id, workspace_id: work.workspace_id) if work&.task_id
     end
 
-    def limit(seat, work, at:)
+    def limit(seat, work, at:, requested: false)
       created = creations(seat.workspace_id)
       return CAP_REASON if at_cap?(seat.workspace_id)
       if created.where(actor_id: seat.id).where("at > ?", at - 1.hour).limit(RATE).count >= RATE
         return "This seat has added #{RATE} tasks in the last hour."
       end
+
+      return if requested
 
       origin = if work
         task_of(work)&.id

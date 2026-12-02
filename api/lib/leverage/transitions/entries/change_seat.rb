@@ -49,6 +49,7 @@ module Leverage
       # Params: id (the seat), and the ChangeSeatRequest body.
       class ChangeSeat < Entry
         MODEL_FIELDS = %w[effort model].freeze
+        STANDING_FIELDS = %i[role strength_rank may_work may_deliver].freeze
 
         def load(ctx)
           @params = ctx.request.params
@@ -125,7 +126,9 @@ module Leverage
           turning_deliver_off = @values[:may_deliver] == false && @seat.may_deliver
           login_changes = @login && @login.id != @seat.credential_id
           old_role = @seat.role
+          standing_changes = @values.slice(*STANDING_FIELDS).any? { |column, value| @seat.public_send(column) != value }
           changed = apply_changes(ctx, **(turning_off ? { wanted_running: false } : {}))
+          Delegations.seat_changed(ctx, @seat, cause: changed) if turning_off || standing_changes
           if turning_deliver_off && !turning_off
             SeatRuns.release_working_task(ctx, @seat, reason: "deliver_turned_off", cause: changed)
           end

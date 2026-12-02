@@ -55,7 +55,7 @@ module Leverage
       end
       blocked = Rules::ClaimFilter.budget_task_ids(@workspace_id, expired_task_ids: expired)
       tasks = Eligibility.ordered_build_tasks(@workspace_id, expired_task_ids: expired, withdrawn_checks: withdrawn_checks).where.not(id: blocked)
-        .select(:id, :title, :project_id, :workspace_id, :minimum_strength_rank, :created_at, Eligibility::PRIORITY_ORDER.as("claim_priority"))
+        .select(:id, :title, :project_id, :workspace_id, :minimum_strength_rank, :delegate_seat_id, :created_at, Eligibility::PRIORITY_ORDER.as("claim_priority"))
       offers = {}
       if @overrides.any?
         preferred = tasks.where(id: @overrides.values.flat_map(&:to_a))
@@ -75,7 +75,8 @@ module Leverage
       limit = 1
       loop do
         rank = remaining.map(&:strength_rank).max
-        candidates = scope.where("tasks.minimum_strength_rank IS NULL OR tasks.minimum_strength_rank <= ?", rank)
+        candidates = scope.where(delegate_seat_id: [ nil, *remaining.map(&:id) ])
+          .where("tasks.minimum_strength_rank IS NULL OR tasks.minimum_strength_rank <= ?", rank)
         if cursor
           # Keep the claim order even when a smaller rank removes earlier rows.
           candidates = candidates.where("(#{Eligibility::PRIORITY_ORDER}, tasks.created_at, tasks.id) > (?, ?, ?)",

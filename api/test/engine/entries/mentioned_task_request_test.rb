@@ -74,12 +74,23 @@ class MentionedTaskRequestTest < ActiveSupport::TestCase
   def task_request(seat, project: nil, state: "started", deleted: false)
     at = scenario.database_now
     message = ChatMessage.create!(workspace_id: scenario.workspace_id, author_kind: "owner", created_at: at,
-      text: (unless deleted then "Add a made-up task" end), deleted_at: (at if deleted),
+      text: (deleted ? nil : "Add a made-up task"), deleted_at: (at if deleted),
       task_requested: true, requested_project_id: project&.id)
+    posted = scenario.append("chat.message_posted", subject: message, actor_kind: "owner", actor_id: scenario.owner.id,
+      at: at, payload: { task_id: nil, reply_to_mention_id: nil })
     mention = Mention.create!(workspace_id: scenario.workspace_id, author_kind: "owner", seat_id: seat.id, state: state,
       owner_chat_message_id: message.id, source_chat_message_id: message.id, opened_at: at,
       closed_at: (at if state == "withdrawn"))
-    MentionAttempt.create!(workspace_id: scenario.workspace_id, mention_id: mention.id, opened_at: at, ends_at: at + 600) if state == "started"
+    scenario.append("mention.created", subject: mention, actor_kind: "owner", actor_id: scenario.owner.id, cause_id: posted.id,
+      payload: { seat_id: seat.id, source_chat_message_id: message.id, source_comment_id: nil,
+        owner_chat_message_id: message.id, owner_comment_id: nil, billing_project_id: nil, routed_as_orchestrator: false })
+    if state == "started"
+      attempt = MentionAttempt.create!(workspace_id: scenario.workspace_id, mention_id: mention.id, opened_at: at, ends_at: at + 600)
+      scenario.append("mention.started", subject: mention, actor_kind: "seat", actor_id: seat.id, payload: { attempt_id: attempt.id })
+    else
+      scenario.append("mention.withdrawn", subject: mention, actor_kind: "owner", actor_id: scenario.owner.id)
+    end
+    scenario.append("chat.message_deleted", subject: message, actor_kind: "owner", actor_id: scenario.owner.id) if deleted
     [ message, mention ]
   end
 end
