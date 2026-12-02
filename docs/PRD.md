@@ -1437,7 +1437,7 @@ Constraints the database enforces, not the application code alone:
 Replaying the log into empty tables must reproduce exactly these columns:
 
 - `tasks`: state, round, holder, builder, minimum strength rank, contract version, and Imaginarium entry id. The holder is set by `task.claimed` and by the event that gives a builder a fresh lease (after a failed review, an approved action, or the owner offering the task again), and by `action.lease_granted` when an approved action waited for a builder that held something else. It is cleared by `task.submitted`, `task.released`, `task.lease_expired`, `task.returned` and `task.cancelled`. The builder is set by `task.claimed` and cleared when the task returns to Ready or Backlog or is cancelled.
-- `criteria`: state. `reviews`: verdict. `actions`: state.
+- `criteria`: state. `reviews`: verdict. `actions`: state, and for Deploy a live app its image digest (from `action.image_recorded`) and the push grant of its last start (from `action.started`).
 - `holds`: the open set with reasons.
 - `comments`: id, task, author kind, author seat id and creation time for comments on tasks with retained content.
 - An adopted owner's hosted account ID, as recorded by

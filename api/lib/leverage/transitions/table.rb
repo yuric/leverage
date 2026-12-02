@@ -17,6 +17,7 @@ module Leverage
         builder_lease_expiry review_lease_expiry command_key_retention credential_hold_release seat_run_placement
         check_queue_timeout check_run_timeout contract_draft_job_queue_timeout contract_draft_job_run_timeout
         orchestrator_offline reviewer_eligibility question_job_queue_timeout question_job_run_timeout reclaim_wait usage_read_due agent_restart
+        hosted_request_timeout
       ].freeze
       SIGN_IN = %w[create_owner sign_in sign_out issue_seat_token issue_landing_prompt].freeze
       ACCOUNTS = %w[
@@ -41,8 +42,14 @@ module Leverage
       CREDENTIALS = %w[
         rename_credential set_spend_ceiling remove_credential reorder_credentials refresh_usage report_reading
       ].freeze
+      # Hosted apps (PRD FR-170 to FR-188): the helper's reports and the
+      # owner's answers and controls; its timer is among TIMERS.
+      HOSTED_APPS = %w[
+        record_work_snapshot report_snapshot_failed retry_snapshot record_image_digest report_build_unavailable
+        retry_build record_deploy_receipt report_deploy_failed retry_deploy set_app_share remove_app
+      ].freeze
       COMMANDS = (TASK_LOOP + TIMERS + SIGN_IN + ACCOUNTS + HANDOFF + OWNER_CONTROLS + RULES + CHECKS + JOBS +
-        FINISHING + QUESTIONS + PROJECTS + WORKSPACE + CREDENTIALS).freeze
+        FINISHING + QUESTIONS + PROJECTS + WORKSPACE + CREDENTIALS + HOSTED_APPS).freeze
 
       @overrides = {}
 

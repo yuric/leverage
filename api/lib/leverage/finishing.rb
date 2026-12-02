@@ -10,6 +10,10 @@ module Leverage
       return unless task.state == "finishing" && Actions.approvals_complete?(task)
 
       unless Actions.first_approved_open(task)
+        # Deploy a live app is the helper's: the task waits for its receipt
+        # (FR-177, FR-179).
+        return if HostedApps.open_deploy(task)
+
         Leases.end_lease(ctx, task)
         task.update!(state: "done", holder_seat_id: nil, resume_pending_since: nil)
         done = ctx.emit("task.done", task: task, payload: {})
@@ -58,13 +62,26 @@ module Leverage
       end
     end
 
-    def builder_free?(task, lease: :action, at: Time.current)
+    # For an action lease, also whether the task would leave its builder an
+    # approved action that is not Deploy a live app (FR-179): approving
+    # names the action being approved.
+    def builder_free?(task, lease: :action, at: Time.current, approving: nil)
+      return false if lease == :action && approving && !lease_work?(task, approving)
+
       seat = builder(task)
       case lease
       when :task then Eligibility.rework_free?(seat, task, at: at)
       when :action then Eligibility.builder_free?(seat, task, at: at)
       else raise ArgumentError, "Unknown lease kind #{lease.inspect}"
       end
+    end
+
+    # Whether a builder lease would have work: an approved or started
+    # action that is not Deploy a live app, counting the one being approved.
+    def lease_work?(task, approving = nil)
+      return true if approving && !HostedApps.deploy?(approving)
+
+      Actions.first_approved_open(task).present?
     end
 
     def builder_holds_task?(task)
@@ -77,7 +94,7 @@ module Leverage
     end
 
     def lose_builder(ctx, task, cause:)
-      actions = Actions.for_task(task).where(state: Actions::OPEN).to_a
+      actions = Actions.for_task(task).where(state: Actions::OPEN).where.not(kind: HostedApps::DEPLOY).to_a
       first = actions.first
       return if !first || Holds.open_holds(task).any? { |hold| hold.reason == "action_unconfirmed" }
 
@@ -88,11 +105,15 @@ module Leverage
                  approved_by_id: first.approved_by_id, builder_announced_start: announced || actions.any? { |action| action.state == "started" } })
     end
 
+    # The owner_approval hold of a requested action. The helper's Record
+    # image digest opens it as the app the helper is (trace 29); any other
+    # command as the app.
     def open_owner_approval(ctx, action, check: nil, cause: nil)
       return if action.state != "requested" || Actions.owner_approval_holds(action).any?
 
+      as = ctx.request.caller_kind == "helper" ? { actor_kind: "app", actor_id: ctx.request.caller_id } : {}
       Holds.open(ctx, task: builder_task(action), reason: "owner_approval", action_id: action.id, rule_id: check&.rule_id,
-        rule_check_id: check&.id, cause_id: cause&.id, facts: { action_id: action.id })
+        rule_check_id: check&.id, cause_id: cause&.id, facts: { action_id: action.id }, **as)
     end
 
     def prepare_lease(ctx, task, except_holds: [])

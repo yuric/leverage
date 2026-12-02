@@ -14,7 +14,13 @@ module Leverage
         def refusals(_ctx)
           @last = Actions.last_open?(@action)
           codes = Eligibility.task_refusals(@task, @seat)
-          codes << state_refusal(@task.state, [ @last ? "last_open_action" : "not_last_open_action" ])
+          # FR-178, FR-179: only a receipt reports Deploy a live app done.
+          guards = if HostedApps.deploy?(@action)
+            [ "deploy_action" ]
+          else
+            [ "not_deploy_action", @last ? "last_open_action" : "not_last_open_action" ]
+          end
+          codes << state_refusal(@task.state, guards)
           codes << "invalid_state" unless Actions.allows?(@action, command)
           codes << "on_hold" if Eligibility.on_hold?(@task)
           codes << { missing: "briefing_not_acknowledged", changed: "briefing_changed" }[

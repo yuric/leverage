@@ -3,7 +3,16 @@ module Leverage
     module Entries
       # The action writer withdraws the action's checks and approval job.
       # The entry resolves the holds the waive answers (SM-10 and SM-11).
+      #
+      # Deploy a live app (FR-173, FR-175, FR-180): In review, Waive answers
+      # only Work snapshot failed, and the review goes on with the work
+      # folder. In Finishing, waiving a deploy also closes its
+      # build_unavailable or deploy_failed hold and fails its unfinished
+      # requests; waiving a started one asks the helper to take down only
+      # what that deploy created (remove_app, scope deploy, its last grant).
       class WaiveAction < Entry
+        HOLDS = (%w[action_stopped action_unconfirmed] + HostedApps::HOLD_REASONS).freeze
+
         def load(ctx)
           @action = Action.find_by(id: ctx.request.params["id"], workspace_id: ctx.workspace.id) ||
             raise(NotFound, "No such action")
@@ -15,6 +24,8 @@ module Leverage
         end
 
         def refusals(_ctx)
+          return [ state_refusal(@task.state, in_review_guards) ].compact if @task.state == "in_review"
+
           guards = if Actions.owner_approval_holds(@action).any?
             [ "held_owner_approval" ]
           elsif waivable?
@@ -26,16 +37,34 @@ module Leverage
         end
 
         def perform(ctx)
+          @result = nil
+          return waive_in_review(ctx) if @task.state == "in_review"
+
           last = Actions.last_open?(@action)
+          started = @action.state == "started"
+          HostedApps.withdraw(ctx, @task, [ HostedApps::BUILD, HostedApps::DEPLOY_APP ], action: @action) if HostedApps.deploy?(@action)
           waived = Actions.waive(ctx, @action)
           Finishing.settle(ctx, @task, by: waived) if last
           answered_holds.each { |hold| Holds.close(ctx, hold: hold, task: @task, choice: "waive") }
           Actions.action_check_error_holds(@action).each { |hold| Holds.close(ctx, hold: hold, task: @task) }
           Finishing.settle(ctx, @task, by: waived) unless last
-          @result = nil
+          HostedApps.queue_removal(ctx, @task, @action, scope: "deploy", grant_id: @action.grant_id) if started && HostedApps.deploy?(@action)
         end
 
         private
+
+        def in_review_guards
+          held = HostedApps.open_hold(@task, "snapshot_failed")
+          return [ "not_held_snapshot_failed" ] unless held
+
+          [ "held_snapshot_failed", HostedApps.deploy?(@action) && @action.state == "contracted" ? "deploy_action" : "not_deploy_action" ]
+        end
+
+        def waive_in_review(ctx)
+          HostedApps.withdraw(ctx, @task, HostedApps::SNAPSHOT)
+          Actions.waive(ctx, @action)
+          Holds.close(ctx, hold: HostedApps.open_hold(@task, "snapshot_failed"), task: @task, choice: "waive")
+        end
 
         def waivable?
           Contract.state_machine.dig("action_machine", "transitions").any? do |move|
@@ -44,7 +73,7 @@ module Leverage
         end
 
         def answered_holds
-          open = Holds.open_holds(@task).select { |hold| %w[action_stopped action_unconfirmed].include?(hold.reason) }
+          open = Holds.open_holds(@task).select { |hold| HOLDS.include?(hold.reason) }
           facts = InboxItem.where(workspace_id: @task.workspace_id, hold_id: open.map(&:id), state: "open").pluck(:hold_id, :facts).to_h
           open.select do |hold|
             item = facts.fetch(hold.id, {})

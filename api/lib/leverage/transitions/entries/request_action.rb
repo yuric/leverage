@@ -11,7 +11,8 @@ module Leverage
         def refusals(ctx)
           return [ "forbidden" ] unless ctx.request.by_app?
 
-          [ state_refusal(@task.state), ("invalid_state" unless @action.state == "requested") ].compact
+          kind = HostedApps.deploy?(@action) ? "deploy_action" : "not_deploy_action"
+          [ state_refusal(@task.state, [ kind ]), ("invalid_state" unless @action.state == "requested") ].compact
         end
 
         # This hook plans checks for an action already requested by the

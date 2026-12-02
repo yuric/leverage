@@ -24,6 +24,8 @@ module Leverage
       #
       # Returns :covers, :checker_decides or :not_covered.
       def coverage(version, task, inputs = nil, project_id: task&.project_id)
+        return :not_covered if deploy_approval?(version, inputs)
+
         values = Array(version.scope_values)
         case version.scope_kind
         when "all_tasks" then :covers
@@ -46,7 +48,14 @@ module Leverage
         Action.where(workspace_id: task.workspace_id, task_id: task.id).where.not(state: GONE).pluck(:kind)
       end
 
-      private_class_method :action_kinds
+      # FR-176: the approval policy never runs for Deploy a live app, which
+      # always waits for the owner.
+      def deploy_approval?(version, inputs)
+        version.hook == "action.requested" && version.kind == "policy" && inputs.is_a?(Hash) &&
+          inputs["action_kind"] == HostedApps::DEPLOY
+      end
+
+      private_class_method :action_kinds, :deploy_approval?
     end
   end
 end

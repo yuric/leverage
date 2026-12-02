@@ -15,6 +15,7 @@ require_relative "state_table_finishing_owner_test"
 require_relative "state_table_questions_test"
 require_relative "state_table_projects_test"
 require_relative "state_table_workspace_test"
+require_relative "state_table_hosted_apps_test"
 
 # Test 3 (PRD L836) over the whole of Transitions::Table (milestone 2 plan
 # EN-2, WP17; milestone 3 plan HT-2, HS-3; milestone 4 plan RT-5, WP13).
@@ -22,7 +23,7 @@ require_relative "state_table_workspace_test"
 # invalid_state pair for its commands; this file proves that together they
 # leave nothing out:
 #
-# - the fourteen groups are the whole Table of 109, each command in exactly one;
+# - the fifteen groups are the whole Table of 121, each command in exactly one;
 # - the state-table test classes cover the Table, each command in exactly one;
 # - the commands the served operations run (Http::RouteTable, the
 #   registry's commands of each operation) are exactly the Table's
@@ -33,7 +34,7 @@ class StateTableAllTest < ActiveSupport::TestCase
   T = Leverage::Transitions
 
   TABLE_GROUPS = %i[TASK_LOOP TIMERS SIGN_IN ACCOUNTS HANDOFF OWNER_CONTROLS RULES CHECKS JOBS FINISHING
-                    QUESTIONS PROJECTS WORKSPACE CREDENTIALS].freeze
+                    QUESTIONS PROJECTS WORKSPACE CREDENTIALS HOSTED_APPS].freeze
 
   CLASSES = {
     StateTableTest => T::Table::TASK_LOOP,
@@ -52,19 +53,20 @@ class StateTableAllTest < ActiveSupport::TestCase
     StateTableFinishingOwnerTest => %w[waive_action mark_action_done offer_task_again return_for_rework overturn_approval],
     StateTableQuestionsTest => %w[ask_question request_access answer_question overturn_answer grant_access],
     StateTableProjectsTest => StateTableProjectsTest::COMMANDS,
-    StateTableWorkspaceTest => %w[delete_content change_workspace_settings]
+    StateTableWorkspaceTest => %w[delete_content change_workspace_settings],
+    StateTableHostedAppsTest => StateTableHostedAppsTest::COMMANDS
   }.freeze
 
   # The commands whose every state_machine.json row is the app's: no
   # operation runs them.
   def app_only = T::Table::COMMANDS.select { |command| StateTableCases.rows(command).all? { |row| row.fetch("who") == %w[app] } }
 
-  test "the fourteen groups are the whole Table of 109, each command in exactly one" do
-    assert_equal 109, T::Table::COMMANDS.size
+  test "the fifteen groups are the whole Table of 121, each command in exactly one" do
+    assert_equal 121, T::Table::COMMANDS.size
     commands = TABLE_GROUPS.flat_map { |group| T::Table.const_get(group) }
     assert_equal commands.uniq, commands, "a command is in two groups"
     assert_equal T::Table::COMMANDS.sort, commands.sort
-    assert_equal 109, commands.size
+    assert_equal 121, commands.size
   end
 
   test "the state-table test classes cover the Table, each command in exactly one" do

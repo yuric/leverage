@@ -42,6 +42,8 @@ module Leverage
 
           problem = LinkRules.work_reference_problem(@params["work_reference"])
           raise Invalid, problem if problem
+
+          HostedApps.check_actions!(@params["actions"], imaginarium: @task.imaginarium_entry_id.present?)
         end
 
         def refusals(_ctx) = [ state_refusal(@task.state) ].compact

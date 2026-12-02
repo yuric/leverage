@@ -33,6 +33,7 @@ module Leverage
           raise Invalid, "A task is added to Ideas or the Backlog." unless GUARDS.key?(@state)
 
           @imaginarium = @params["imaginarium"]
+          HostedApps.check_actions!(@params["actions"], imaginarium: @imaginarium.present?)
           @project = find_project(ctx.workspace)
           @criteria = Array(@params["criteria"])
           validate_criteria

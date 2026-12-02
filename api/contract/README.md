@@ -1159,8 +1159,7 @@ gives each choice.
 The re-review of the contract step (decisions.md, The re-review of
 Hosted apps) added the guard families `hosted_request` and `live_app`,
 the guards `deploy_not_approved` and `receipt_stale`, the events
-`app.share_set` and `app.removed`, an optional `grant_id` in
+`app.share_set` and `app.removed`, `grant_id` (null but for a deploy) in
 `action.started` version 1, `helper_request_id` in the helper's failure
 reports and its stop, `grant_id` and `scope` in `HelperRequestParams`,
-`HostedRequestProgress` and `RequestProgress` for the progress call, and
-made `image_digest` optional in `action.approved` version 1.
+and `HostedRequestProgress` and `RequestProgress` for the progress call.
