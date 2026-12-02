@@ -32,7 +32,7 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
   # The calls about a task the builder holds, and about a review the
   # reviewer holds: what each sends besides the path's id.
   BUILDER_CALLS = %w[acknowledge_task_briefing heartbeat_task start_criterion pass_criterion submit_task release_task
-                     ask_question request_access].freeze
+                     ask_question request_access resolve_tag downgrade_tag].freeze
   # Report cost also accepts the reviewer or the agent holding a job on this task.
   TASK_CALLS = (BUILDER_CALLS + %w[report_cost]).freeze
   ACTION_CALLS = { "start_action" => "approved", "report_action_done" => "started" }.freeze
@@ -396,7 +396,12 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
   def criterion(task) = Criterion.where(task_id: task.id, kind: "build").order(:position).first
 
   def task_ids(operation_id, task)
-    %w[start_criterion pass_criterion].include?(operation_id) ? { "id" => task.id, "cid" => criterion(task).id } : { "id" => task.id }
+    ids = { "id" => task.id }
+    case operation_id
+    when "start_criterion", "pass_criterion" then ids.merge("cid" => criterion(task).id)
+    when "resolve_tag", "downgrade_tag" then ids.merge("tid" => @scenario.blocked_tag(task).id)
+    else ids
+    end
   end
 
   def finishing_ids(seat, action_state)
@@ -409,6 +414,8 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
     case operation_id
     when "acknowledge_task_briefing" then { "briefing_hash" => Leverage::Briefing.hash_for(task, @builder) }
     when "pass_criterion" then { "evidence" => { "kind" => "link", "value" => "https://example.test/made-up" } }
+    when "resolve_tag" then { "revision" => 1, "evidence" => { "kind" => "note", "value" => "The example works." } }
+    when "downgrade_tag" then { "revision" => 1, "reason" => "The example works." }
     when "submit_task" then { "handoff_note" => "Made-up note.", "work_reference" => "~/work/made-up" }
     when "release_task" then { "reason" => "unable_to_continue" }
     when "ask_question" then { "text" => "What should I use?", "assumption" => "Use the sample.", "blocking" => true }

@@ -163,6 +163,11 @@ class Scenario
     end
   end
 
+  def blocked_tag(task)
+    TaskTag.create!(workspace_id: workspace_id, task_id: task.id, kind: "blocked",
+      statement: "The example needs access.", added_by_kind: "owner", added_at: database_now)
+  end
+
   # A task in the given state, with the events that brought it there:
   #
   #   backlog, ideas  task.created

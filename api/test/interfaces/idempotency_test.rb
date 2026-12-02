@@ -37,7 +37,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   TABLES = [
     Event, Command, Task, Criterion, Evidence, Review, TaskStep, Hold, BriefingAcknowledgement, Seat, Credential,
     HelperRequest, Helper, Session, User, Workspace, InboxItem, Rule, RuleVersion, RuleCheck, RuleCheckAttempt, Job,
-    PendingTransition, Action, Question, AccessRequest, AccessResponse, InboxNote, SeatCapability, Comment, Project, BriefEntry, CredentialReading
+    PendingTransition, Action, Question, AccessRequest, AccessResponse, InboxNote, SeatCapability, TaskTag, TagReleaseExclusion, Comment, Project, BriefEntry, CredentialReading
   ].freeze
 
   # One call: who sends it and with what. Each case below returns one.
@@ -50,6 +50,13 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     "create_task" => :create_task,
     "report_model" => :report_model,
     "add_comment" => :add_comment,
+    "add_tag" => :add_tag,
+    "change_tag" => :change_tag,
+    "remove_tag" => :remove_tag,
+    "resolve_task_tag" => :resolve_task_tag,
+    "offer_blocked_task_again" => :offer_blocked_task_again,
+    "resolve_tag" => :resolve_tag,
+    "downgrade_tag" => :downgrade_tag,
     "add_task_comment" => :add_task_comment,
     "claim_next_task" => :claim_next_task,
     "acknowledge_task_briefing" => :acknowledge_task_briefing,
@@ -356,6 +363,30 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
 
   def add_task_comment
     owner_call(ids: { "id" => @scenario.task.id }, body: { "text" => "A made-up owner comment." })
+  end
+
+  def add_tag
+    owner_call(ids: { "id" => @scenario.task.id }, body: { "kind" => "blocked", "statement" => "Waiting for an example." })
+  end
+
+  def tag_call(fields, holder: false)
+    task = working_task
+    tag = @scenario.blocked_tag(task)
+    Call.new(token: holder ? token(builder_seat) : @scenario.owner_token, ids: { "id" => task.id, "tid" => tag.id },
+      body: fields.merge("revision" => tag.revision))
+  end
+
+  def change_tag = tag_call({ "kind" => "warning" })
+  def remove_tag = tag_call({})
+  def resolve_task_tag = tag_call({})
+  def resolve_tag = tag_call({ "evidence" => { "kind" => "note", "value" => "The example worked." } }, holder: true)
+  def downgrade_tag = tag_call({ "reason" => "Work can proceed." }, holder: true)
+
+  def offer_blocked_task_again
+    task = working_task
+    @scenario.blocked_tag(task)
+    engine("release", builder_seat, { "id" => task.id, "reason" => "blocked" })
+    owner_call(ids: { "id" => task.id }, body: { "seat_ids" => [ builder_seat.id ] })
   end
 
   # --- state ---------------------------------------------------------------
