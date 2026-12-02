@@ -485,7 +485,6 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal "failed", share.reload.state
     assert_equal [ { "action_id" => @action.id, "change" => "share_on" } ], change_items.map(&:facts)
     assert_equal [ "live", false, nil ], card.values_at(:step, :shared, :pending)
-    assert_equal "invalid_state", refused(finish(share)), "a late result names a request that has ended"
     assert_equal [], timer.result.fetch("timed_out_request_ids"), "it times out once"
 
     assert apply("remove_app", @owner, { "id" => @action.id }).completed?
@@ -497,6 +496,80 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal [ "live", nil ], card.values_at(:step, :pending)
     assert_empty Leverage::Replay.diff(@workspace_id)
     assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  # --- a result reported after the timer ended the request (M7) -----------------
+
+  def timed_out(command, params, kind)
+    at(:done)
+    assert apply(command, @owner, { "id" => @action.id }.merge(params)).completed?
+    asked = request(kind)
+    silent(asked)
+    assert_equal [ asked.id ], timer.result.fetch("timed_out_request_ids")
+    [ asked, change_items.sole ]
+  end
+
+  test "a late Share on reported done after the timeout records the app shared and closes the item" do
+    share, item = timed_out("set_app_share", { "shared" => true }, "set_share")
+    assert_equal [ "failed", false ], [ share.reload.state, card[:shared] ]
+    before = last_seq
+    assert finish(share).completed?
+    events = events_since(before)
+    assert_equal %w[app.share_set inbox.resolved], events.map(&:type)
+    assert_equal [ { "shared" => true }, "app" ], events.first.values_at(:payload, :actor_kind)
+    assert_equal [ "finished", "resolved" ], [ share.reload.state, item.reload.state ]
+    assert_equal [ "live", true, nil, true ], card.values_at(:step, :shared, :pending, :share_offered)
+    before = last_seq
+    assert_equal "invalid_state", refused(finish(share)), "a result is applied once"
+    assert_equal "invalid_state", refused(finish(share, "failed"))
+    assert_equal [], events_since(before).map(&:type)
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "a late Remove app reported done after the timeout records the app removed and closes the item" do
+    removal, item = timed_out("remove_app", {}, "remove_app")
+    before = last_seq
+    assert finish(removal).completed?
+    assert_equal %w[app.removed inbox.resolved], events_since(before).map(&:type)
+    assert_equal "resolved", item.reload.state
+    assert_equal [ "removed", false, false ], card.values_at(:step, :share_offered, :remove_offered)
+    assert_equal "invalid_state", refused(finish(removal)), "a result is applied once"
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "a late failure after the timeout changes nothing" do
+    share, item = timed_out("set_app_share", { "shared" => true }, "set_share")
+    before = last_seq
+    assert_equal "invalid_state", refused(finish(share, "failed"))
+    assert_equal [], events_since(before).map(&:type)
+    assert_equal [ "failed", nil, "open" ], [ share.reload.state, share.result, item.reload.state ]
+    assert_equal [ "live", false ], card.values_at(:step, :shared)
+  end
+
+  test "a late result is refused once the owner has asked for another change of the app" do
+    share, item = timed_out("set_app_share", { "shared" => true }, "set_share")
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
+    newer = request("set_share")
+    before = last_seq
+    assert_equal "invalid_state", refused(finish(share)), "the newer change decides what the app is"
+    assert_equal [], events_since(before).map(&:type)
+    assert_equal "open", item.reload.state
+    assert finish(newer).completed?
+    assert_equal [ false, "resolved" ], [ card[:shared], item.reload.state ]
+  end
+
+  test "a Share or Remove app request waits only in Finishing, Done or Cancelled, where its timer has rows" do
+    at(:done)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    silent(request("set_share"))
+    %w[ready working in_review].each do |state|
+      @task.update_columns(state: state)
+      assert_equal [], timer.result.fetch("timed_out_request_ids"), state
+    end
+    @task.update_columns(state: "done")
+    assert_equal 1, timer.result.fetch("timed_out_request_ids").size
   end
 
   test "the progress the helper reports on a Share keeps it from timing out" do

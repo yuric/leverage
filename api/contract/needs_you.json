@@ -329,7 +329,7 @@
         {"choice": "open_task", "operation_id": null, "when": null}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}, "change": {"type": "string", "enum": ["share_on", "share_off", "remove"], "description": "The change the helper could not make."}}, "required": ["action_id", "change"]},
-      "closes": "When the helper reports a later Share on or Share off for the action done (for a share change), or a later Remove app done (for any change, Try again's teardown included), writing app.share_set or app.removed. Try again leaves it open until that result. A newer failure for the action, or a set_share or remove_app request with no progress for 120 seconds (hosted_request_timeout), replaces it (FR-180, FR-187)."
+      "closes": "When the helper reports a later Share on or Share off for the action done (for a share change), or a later Remove app done (for any change, Try again's teardown included), writing app.share_set or app.removed, including the done result of the request that timed out, reported late. Try again leaves it open until that result. A newer failure for the action, or a set_share or remove_app request with no progress for 120 seconds (hosted_request_timeout), replaces it (FR-180, FR-187)."
     }
   ]
 }

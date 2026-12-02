@@ -7789,7 +7789,7 @@
       "post": {
         "operationId": "report_request_result",
         "summary": "Reports the result of a request.",
-        "description": "The outcome of a request. A snapshot_work, build_image or deploy_app request is answered by its own hosted calls, and its result here is refused invalid_state (FR-173 to FR-180).",
+        "description": "The outcome of a request. A snapshot_work, build_image or deploy_app request is answered by its own hosted calls, and its result here is refused invalid_state (FR-173 to FR-180). A request that has ended is refused invalid_state, except a set_share or remove_app request hosted_request_timeout ended: its finished result is accepted once, while no newer set_share or remove_app request of the action was asked for (FR-187).",
         "tags": [
           "helper"
         ],
