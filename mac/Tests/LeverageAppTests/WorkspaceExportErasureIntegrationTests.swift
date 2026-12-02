@@ -5,24 +5,13 @@ import Testing
 
 @testable import LeverageApp
 
-private enum ExportErasureFixture {
-    static let enabled = ProcessInfo.processInfo.environment["LEVERAGE_E2E_EXPORT_ERASURE"] == "1"
-
-    static func apiURL() throws -> URL {
-        let source = try #require(ProcessInfo.processInfo.environment[EnvironmentKeys.apiURL])
-        let parts = try #require(URLComponents(string: source))
-        try #require(parts.scheme == "http" && parts.host == "127.0.0.1" && parts.port != nil)
-        try #require(parts.user == nil && parts.password == nil && parts.path.isEmpty && parts.query == nil && parts.fragment == nil)
-        return try #require(parts.url)
-    }
-}
-
-@Suite("Workspace export erasure against the API", .enabled(if: ExportErasureFixture.enabled))
+@Suite("Workspace export erasure against the API", .enabled(
+    if: ProcessInfo.processInfo.environment["LEVERAGE_E2E_EXPORT_ERASURE"] == "1"))
 struct WorkspaceExportErasureIntegrationTests {
     @Test("FR-136 erases task and chat content from the real workspace and both written exports")
     func workspaceExportErasure() async throws {
-        let baseURL = try ExportErasureFixture.apiURL()
-        let owner = try await freshOwner(at: baseURL)
+        let baseURL = try OwnerAppIntegrationFixture.apiURL()
+        let owner = try await OwnerAppIntegrationFixture.freshOwner(email: "export-erasure@example.invalid")
         let agent = try await promptAgent(owner: owner, at: baseURL)
         let taskTitle = "Erase the lantern fixture"
         let taskDetails = "Private lantern fixture details"
@@ -96,18 +85,6 @@ struct WorkspaceExportErasureIntegrationTests {
         #expect(afterJSON.deletedTasks == 1)
     }
 
-    private func freshOwner(at url: URL) async throws -> OwnerClient {
-        let anonymous = OwnerClient(baseURL: url, sessionToken: nil)
-        // The test never signs into a workspace that already has an owner.
-        try #require(try await anonymous.setupState().ownerExists == false)
-        let request = SignInRequest(emailAddress: "export-erasure@example.invalid", password: UUID().uuidString)
-        let outcome = try await anonymous.createOwner(request, key: IdempotencyKey())
-        guard case .shown(let owner)? = try outcome.completedResult() else {
-            throw FixtureError.missingOwnerSession
-        }
-        return anonymous.signedIn(sessionToken: owner.sessionToken)
-    }
-
     private func promptAgent(owner: OwnerClient, at url: URL) async throws -> (id: UUID, client: AgentClient) {
         let seat = try await owner.connectSeat(
             ConnectSeatRequest(name: "Export erasure fixture builder", role: .builder, provider: .claude),
@@ -143,5 +120,5 @@ struct WorkspaceExportErasureIntegrationTests {
         return try JSONDecoder().decode(WorkspaceExport.self, from: data)
     }
 
-    private enum FixtureError: Error { case missingOwnerSession, missingPrompt }
+    private enum FixtureError: Error { case missingPrompt }
 }

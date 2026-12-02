@@ -78,7 +78,7 @@ struct BoardModelTests {
         let seats = SeatsList(seats: Fixtures.seats().seats + [general, planner, orchestrator], asOfSeq: 10)
         let model = makeModel(Fixtures.owner(board: Fixtures.board([]), seats: seats))
         await model.load()
-        #expect(Set(model.agents.map(\.id)).isSuperset(of: [Fixtures.builderID, Fixtures.reviewerID, general.id]))
+        #expect(model.agents.map(\.id) == seats.seats.map(\.id))
     }
 
     @Test("a card carries the task's id so a click can open its page")

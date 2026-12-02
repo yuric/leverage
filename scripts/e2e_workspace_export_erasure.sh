@@ -1,17 +1,34 @@
 #!/usr/bin/env bash
-# Check FR-136 against the Mac app and a disposable API database.
+# Check FR-136 or FR-153 against the Mac app and a disposable API database.
 set -euo pipefail
 
+case "${1:-}" in
+    "")
+        test_filter=WorkspaceExportErasureIntegrationTests
+        project_prefix=leverage-export-erasure
+        export LEVERAGE_E2E_EXPORT_ERASURE=1
+        ;;
+    --saved-view-refresh)
+        test_filter=SavedViewsRefreshIntegrationTests
+        project_prefix=leverage-saved-view-refresh
+        export LEVERAGE_E2E_SAVED_VIEW_REFRESH=1
+        ;;
+    *)
+        printf '%s\n' 'Run without arguments for export erasure or pass --saved-view-refresh.' >&2
+        exit 2
+        ;;
+esac
+
 if [[ $(uname -s) != Darwin ]]; then
-    printf '%s\n' 'The Workspace Export erasure test needs the macOS app lane.' >&2
+    printf '%s\n' 'These integration checks need the macOS app lane.' >&2
     exit 2
 fi
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
-export COMPOSE_PROJECT_NAME="leverage-export-erasure-$$"
+export COMPOSE_PROJECT_NAME="$project_prefix-$$"
 export API_IMAGE_TAG="$COMPOSE_PROJECT_NAME"
-scratch=${LEVERAGE_EXPORT_ERASURE_SCRATCH:-"$root/mac/.build"}
+scratch=${LEVERAGE_OWNER_APP_SCRATCH:-${LEVERAGE_EXPORT_ERASURE_SCRATCH:-"$root/mac/.build"}}
 
 compose() { docker compose -f compose.yaml -f compose.test.yaml "$@"; }
 cleanup() {
@@ -28,8 +45,7 @@ if [[ ! -f .env ]]; then python3 -I scripts/make_env.py >/dev/null; fi
 compose up -d --build --wait --wait-timeout 300 db api
 port=$(compose port api 3000 | sed 's/.*://')
 export LEVERAGE_API_URL="http://127.0.0.1:$port"
-export LEVERAGE_E2E_EXPORT_ERASURE=1
 export LEVERAGE_ONLY=app
 
-swift test --package-path mac --scratch-path "$scratch" --filter WorkspaceExportErasureIntegrationTests
+swift test --package-path mac --scratch-path "$scratch" --filter "$test_filter"
 compose exec -T api bin/rails leverage:verify_log

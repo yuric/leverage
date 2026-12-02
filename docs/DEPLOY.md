@@ -947,6 +947,10 @@ and runs the app's export writer before and after deleting a task and a chat
 message (FR-136). It checks both files, the surviving task, the chat tombstones
 and the event log. A Prompt seat sends a fixed reply over HTTP. The regular
 Swift suite builds this case and skips its API run unless the script enables it.
+Run `scripts/e2e_workspace_export_erasure.sh --saved-view-refresh` on macOS
+to measure how long the app takes to update an open view and its sidebar count
+after a label change and after a time-in-state threshold passes without an
+event (FR-153). The case uses the normal timer in a workspace of its own.
 `scripts/restore_drill.sh` alone fills a project of its own with a seeded
 log, dumps it, removes the volume and restores into the new cluster.
 `scripts/smoke_app.sh` opens the built app with a support folder and a
