@@ -507,7 +507,8 @@ Response `200 OK` (FR-092, AD-4):
 
 Apps `removed` are left out. An account the hosting service has never seen
 answers `200` with `account_state` `active` and no apps. `awake` is true
-when the app answered a request in the last 15 minutes.
+when the app's last visit was in the 15 minutes before the last hourly
+fold of its figures.
 
 ### Read an app
 
@@ -698,9 +699,13 @@ account service accepts the call only when all of these hold:
 6. `X-Amz-Date` is within 5 minutes of the account service's clock;
 7. it sends the request, with those headers, to
    `https://sts.us-east-1.amazonaws.com/` (never to a host the header
-   names) and STS answers `200` with an `Arn` whose role is the hosting
-   service's role: `arn:aws:sts::<apps account>:assumed-role/<hosting role
-   name>/<any session>`, both configured in the account service.
+   names) and STS answers `200` with an `Arn` whose role is one of the
+   hosting service's two calling roles,
+   `arn:aws:sts::<apps account>:assumed-role/<role name>/<any session>`:
+   `leverage-hosting`, for the session check and the limit, and
+   `leverage-hosting-router`, for the gate code only. The account and both
+   names are configured in the account service, and it answers each route
+   below only to the role named for it.
 
 Any failure answers `401 unauthenticated`. STS unreachable answers `503
 unavailable`, which the hosting service treats as
@@ -708,7 +713,7 @@ unavailable`, which the hosting service treats as
 
 ### Check a hosted session
 
-`POST /hosting/v1/sessions/check`
+`POST /hosting/v1/sessions/check`, from `leverage-hosting`.
 
 ```json
 { "session": "<the Mac's native session token>" }
@@ -726,14 +731,15 @@ because of this check.
 
 ### Read the live apps limit
 
-`GET /hosting/v1/accounts/{account_id}/live-apps-limit`
+`GET /hosting/v1/accounts/{account_id}/live-apps-limit`, from
+`leverage-hosting`.
 
 Response `200 OK`: `{"account_id": "42", "live_apps_limit": 1}` (FR-102,
 AD-16). An unknown account: `404 not_found`.
 
 ### Redeem a gate code
 
-`POST /hosting/v1/gate-codes/redeem`
+`POST /hosting/v1/gate-codes/redeem`, from `leverage-hosting-router`.
 
 ```json
 { "code": "<one-time code>", "host": "pocket-to-do-7k2q.apps.example" }
