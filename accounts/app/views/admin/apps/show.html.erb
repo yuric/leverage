@@ -20,7 +20,7 @@
     <% if address %>
       <%= link_to "Open", address, class: "button", rel: "noopener noreferrer", target: "_blank" %>
     <% end %>
-    <% if @app["shared"] %>
+    <% if @app["state"] == "live" %>
       <%= button_to "Make private", make_private_admin_app_path(@app["app_id"]), method: :post, class: "button" %>
     <% end %>
     <% unless @app["state"] == "removing" %>

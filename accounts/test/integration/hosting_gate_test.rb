@@ -53,15 +53,57 @@ class HostingGateTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "an admin opens a private app as admin, and the open is recorded" do
+  test "an admin opens a private app as admin after confirming, and the open is recorded" do
+    admin = account("operator@example.test", role: "admin")
+    stub_host(@owner.id)
+    sign_in(admin)
+    # A GET, which any page can cause, only asks: nothing is recorded and no
+    # code is issued until the admin confirms with a POST.
+    get "/hosting/gate", params: { host: HOST, return: "/lists" }
+    assert_response :success
+    assert_select "form[action=?][method=post]", "/hosting/gate"
+    assert_empty AdminChange.all
+    assert_empty GateCode.all
+
+    confirm_open
+    assert_equal "/lists", gate_redirect["return"]
+    assert_equal "admin", GateCode.sole.role
+    change = AdminChange.sole
+    assert_equal [admin.id, @owner.id, "open_app"], [change.actor_id, change.target_id, change.field]
+  end
+
+  test "the admin's confirmation needs the form's token" do
+    admin = account("operator@example.test", role: "admin")
+    stub_host(@owner.id)
+    sign_in(admin)
+    post "/hosting/gate", params: { host: HOST, return: "/" }
+    assert_response :unprocessable_content
+    assert_empty AdminChange.all
+    assert_empty GateCode.all
+  end
+
+  test "a confirmation is checked again: an admin who lost the role is refused" do
     admin = account("operator@example.test", role: "admin")
     stub_host(@owner.id)
     sign_in(admin)
     get "/hosting/gate", params: { host: HOST, return: "/" }
-    gate_redirect
-    assert_equal "admin", GateCode.sole.role
-    change = AdminChange.sole
-    assert_equal [admin.id, @owner.id, "open_app"], [change.actor_id, change.target_id, change.field]
+    assert_response :success
+    admin.update_column(:role, "user")
+    confirm_open
+    assert_response :forbidden
+    assert_empty AdminChange.all
+    assert_empty GateCode.all
+  end
+
+  test "a visit to a private app is remembered across sign-in for 5 minutes only" do
+    stub_host(@owner.id)
+    get "/hosting/gate", params: { host: HOST, return: "/lists" }
+    assert_redirected_to new_session_path
+    travel 6.minutes do
+      submit_form "/session/new", "/session", session: { email_address: @owner.email_address, password: AdminBrowser::PASSWORD }
+      assert_redirected_to account_path
+    end
+    assert_empty GateCode.all
   end
 
   test "an admin who owns the app opens it as its owner" do
@@ -109,6 +151,13 @@ class HostingGateTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  # Posts the gate's confirmation form as the page renders it.
+  def confirm_open
+    form = Nokogiri::HTML(response.body).css("form").find { |f| f["action"] == "/hosting/gate" }
+    assert form, "expected the gate's confirmation form"
+    post "/hosting/gate", params: form.css("input[name]").to_h { |input| [ input["name"], input["value"] ] }
+  end
 
   def sign_in_and_follow
     submit_form "/session/new", "/session", session: { email_address: @owner.email_address, password: AdminBrowser::PASSWORD }

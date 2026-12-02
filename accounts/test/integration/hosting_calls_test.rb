@@ -110,10 +110,46 @@ class HostingCallsTest < ActionDispatch::IntegrationTest
     hosting_call("GET", "/hosting/v1/accounts/#{SecureRandom.uuid}/live-apps-limit")
     assert_response :not_found
     assert_equal "not_found", error_code
-    hosting_call("GET", "/hosting/v1/accounts/42/live-apps-limit")
-    assert_response :not_found
-    hosting_call("GET", "/hosting/v1/accounts/#{@owner.id.upcase}/live-apps-limit")
-    assert_response :not_found
+  end
+
+  test "a malformed account ID is an invalid request" do
+    [ "42", @owner.id.upcase, "#{@owner.id}0", "not-an-id" ].each do |account_id|
+      hosting_call("GET", "/hosting/v1/accounts/#{account_id}/live-apps-limit")
+      assert_response :bad_request, account_id
+      assert_equal "invalid_request", error_code
+    end
+  end
+
+  # Each call with an identity header costs an STS call; an address whose
+  # headers keep being refused is answered 429 without asking STS.
+  test "refused identities are limited per address before STS is asked" do
+    @sts.status = 403
+    HostingCallsController::MAX_REFUSALS.times do
+      hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token })
+      assert_response :unauthorized
+    end
+    asked = @sts.calls.size
+    @sts.status = 200
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token })
+    assert_response :too_many_requests
+    assert_equal "rate_limited", error_code
+    assert_equal RequestLimit::WINDOW.to_i.to_s, response.headers["Retry-After"]
+    assert_equal asked, @sts.calls.size
+
+    # Another address is not held back, and the window ends the limit.
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token }, headers: { "REMOTE_ADDR" => "192.0.2.7" })
+    assert_response :ok
+    travel RequestLimit::WINDOW + 1.second do
+      hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token })
+      assert_response :ok
+    end
+  end
+
+  test "accepted calls are not limited" do
+    (HostingCallsController::MAX_REFUSALS + 5).times do
+      hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token })
+      assert_response :ok
+    end
   end
 
   test "a gate code redeems once, for its host, from the router role only" do

@@ -3,6 +3,12 @@
 # identity header proves the route's role of the hosting service's account.
 class HostingCallsController < ActionController::API
   MAX_BODY = 16.kilobytes
+  # Every identity header costs a call to STS. An address whose headers STS
+  # or the checks refused this many times in RequestLimit::WINDOW is
+  # answered 429 without asking STS until the window ends; accepted calls
+  # are never counted, so the hosting service's own traffic is not held back.
+  MAX_REFUSALS = 20
+  REFUSALS = "hosting/identity-refused".freeze
   ROUTES = { check_session: :hosting, live_apps_limit: :hosting, redeem_gate_code: :router }.freeze
 
   class InvalidRequest < StandardError; end
@@ -29,7 +35,11 @@ class HostingCallsController < ActionController::API
   # GET /hosting/v1/accounts/{account_id}/live-apps-limit (FR-102, HA-18).
   def live_apps_limit
     account_id = request.path_parameters[:account_id].to_s
-    user = Hosting::ACCOUNT_ID.match?(account_id) && User.find_by(id: account_id)
+    unless Hosting::ACCOUNT_ID.match?(account_id)
+      return error(:bad_request, "invalid_request", "The account ID is not a hosted account ID.")
+    end
+
+    user = User.find_by(id: account_id)
     return error(:not_found, "not_found", "No such account.") unless user
 
     render json: { account_id: user.hosting_account_id, live_apps_limit: Setting.live_apps_per_account }
@@ -51,10 +61,16 @@ class HostingCallsController < ActionController::API
     body = request.raw_post.to_s if length <= MAX_BODY
     return error(:content_too_large, "too_large", "The request body is over 16 KiB.") if body.nil? || body.bytesize > MAX_BODY
 
+    if RequestLimit.exhausted?(REFUSALS, request.remote_ip, MAX_REFUSALS)
+      response.set_header("Retry-After", RequestLimit::WINDOW.to_i.to_s)
+      return error(:too_many_requests, "rate_limited", "Too many refused calls from this address.")
+    end
+
     Hosting::Identity.new.verify!(request.headers[Hosting::Identity::HEADER], route: ROUTES.fetch(action_name.to_sym),
       method: request.request_method, path: request.fullpath, body: body)
   rescue Hosting::Identity::Refused => refusal
     Rails.logger.info("Hosting call refused (#{refusal.message})")
+    RequestLimit.count!(REFUSALS, request.remote_ip)
     error(:unauthorized, "unauthenticated", "The caller's identity was not accepted.")
   rescue Hosting::Unavailable
     response.set_header("Retry-After", "5")

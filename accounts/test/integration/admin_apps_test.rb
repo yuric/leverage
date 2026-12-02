@@ -72,6 +72,21 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     assert_select "a[href=?]", "https://#{HOST}", text: "Open"
   end
 
+  # FR-093 offers Make private on an app's page: a private live app too, where
+  # it ends every earlier gate cookie, but not one being taken down.
+  test "Make private is offered for a live app, shared or not, and not while it is removed" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(shared: false, shared_at: nil))
+    get "/admin/apps/#{APP_ID}"
+    assert_select "button", text: "Make private"
+    assert_select ".locked-tag", text: "Private"
+
+    %w[removing removed].each do |state|
+      stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(state: state))
+      get "/admin/apps/#{APP_ID}"
+      assert_select "button", text: "Make private", count: 0
+    end
+  end
+
   test "an unknown app is not found" do
     stub_admin(:get, "/admin/v1/apps/#{APP_ID}", { error: { code: "not_found", message: "No app" } }, status: 404)
     get "/admin/apps/#{APP_ID}"

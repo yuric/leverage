@@ -94,10 +94,10 @@ module HostingStub
   end
 
   # A call from the hosting service to the account service.
-  def hosting_call(method, path, object = nil, role: "leverage-hosting", **identity)
+  def hosting_call(method, path, object = nil, role: "leverage-hosting", headers: {}, **identity)
     body = object.nil? ? "" : JSON.generate(object)
     headers = { "X-Leverage-Hosting-Identity" => identity_header(method, path, body, role: role, **identity),
-                "Content-Type" => "application/json", "Accept" => "application/json" }
+                "Content-Type" => "application/json", "Accept" => "application/json" }.merge(headers)
     process(method.downcase.to_sym, path, params: object.nil? ? nil : body, headers: headers)
   end
 

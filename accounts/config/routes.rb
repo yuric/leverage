@@ -27,6 +27,7 @@ Rails.application.routes.draw do
   post "/stripe/webhook", to: "stripe_webhooks#create"
   # Hosted apps (FR-182, FR-183; docs/hosted-apps/hosting-api.md).
   get "/hosting/gate", to: "hosting_gates#show", as: :hosting_gate
+  post "/hosting/gate", to: "hosting_gates#create"
   post "/hosting/v1/sessions/check", to: "hosting_calls#check_session"
   get "/hosting/v1/accounts/:account_id/live-apps-limit", to: "hosting_calls#live_apps_limit", constraints: { account_id: /[^\/]+/ }
   post "/hosting/v1/gate-codes/redeem", to: "hosting_calls#redeem_gate_code"

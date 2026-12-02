@@ -13,7 +13,8 @@ services:
       - /var/lib/postgresql/data
   test:
     build: .
-    image: leverage-accounts:identity-test
+    # A tag of its own per checkout, so parallel worktrees do not collide.
+    image: ${ACCOUNTS_TEST_IMAGE:-leverage-accounts:identity-test}
     environment:
       RAILS_ENV: test
       DATABASE_URL: postgres://postgres@db/leverage_accounts_test
