@@ -241,7 +241,7 @@ struct QuestionEndToEndTests {
     }
 
     private func expectQuestionNotice(_ builder: AgentClient, _ question: UUID) async throws {
-        #expect(try await builder.next(wait: 0) == NextItem(kind: .answer, id: question.contractString))
+        #expect(try await builder.next(wait: 0) == NextItem(kind: .answer, id: question.contractString, answerKind: .question))
     }
 
     private func verifyQuestionJob(
