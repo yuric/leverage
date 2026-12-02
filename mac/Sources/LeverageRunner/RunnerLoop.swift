@@ -152,7 +152,9 @@ final class RunnerLoop: @unchecked Sendable {
             if let exit = settled { return exit }
         }
         while true {
-            if Task.isCancelled { return .stopped }
+            // `stopping` too: a stop before `run()` records the task has
+            // nothing to cancel yet.
+            if Task.isCancelled || lock.withLock({ stopping }) { return .stopped }
             let item: NextItem
             let asked = ContinuousClock.now
             do {
