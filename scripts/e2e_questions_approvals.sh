@@ -27,6 +27,7 @@ tests=(
   "QuestionEndToEndTests/testManagedBuilderAsksAndResumes"
   "BudgetEndToEndTests/testProjectPausesAtItsBudget"
   "MCPEndToEndTests/testBuilderThroughMCPReachesDone"
+  "MCPEndToEndTests/testBoundSolutionAnswersAccessThroughMCP"
 )
 replies="$root/mac/Tests/StandIns/replies"
 

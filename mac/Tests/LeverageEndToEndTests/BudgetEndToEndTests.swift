@@ -64,7 +64,7 @@ struct BudgetEndToEndTests {
             #expect(item.id == opened.subjectID)
             #expect(item.aboutID == project)
             #expect(item.aboutKind == .project)
-            #expect(item.choices == [.changeBudget, .resumeProject])
+            #expect(item.choices == [.changeBudget, .resumeProject, .other])
             let firstHold = try await openProjectHold(task, world: world)
             let secondHold = try await openProjectHold(otherTask, world: world)
             #expect(firstHold.projectID == project && secondHold.projectID == project)

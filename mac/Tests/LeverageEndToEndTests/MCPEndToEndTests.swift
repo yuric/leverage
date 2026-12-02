@@ -55,6 +55,68 @@ struct MCPEndToEndTests {
         }
     }
 
+    @Test func testBoundSolutionAnswersAccessThroughMCP() async throws {
+        try await withQuestionsApprovalsWorld("access-solutions-mcp") { world in
+            let builder = try await world.manualBuilder(connection: .mcp)
+            let task = try await world.addTask(title: "Read the approved sample").task
+            _ = try await claimManualTask(task, seat: builder.seat, builder: builder.client, world: world)
+            let session = try MCPSession(token: builder.token)
+            defer { session.cleanUp() }
+            _ = try session.client.initialize()
+            let saved = "The sample key for \(world.marker("answer")) is on its way."
+            let settled = "The sample key is ready."
+            let request = try session.call("request_access", [
+                "id": task.contractString, "description": "I need the sample for \(world.marker("access")).",
+                "solutions": [["text": saved, "settles": false], ["text": settled, "settles": true]]
+            ])
+            let result = try #require(request.body["result"] as? [String: Any])
+            let id = try #require((result["access_request_id"] as? String).flatMap(UUID.init(uuidString:)))
+            func item() async throws -> InboxItem {
+                let inbox = try await world.owner.listInbox(afterSeq: nil, wait: nil)
+                return try #require(inbox.items.first { $0.facts["access_request_id"] == .string(id.contractString) })
+            }
+            let first = try await item()
+            let floor = try await world.owner.agentFloor(since: Calendar.current.startOfDay(for: Date()))
+            let floorItem = try #require(floor.cards.first { $0.id == builder.seat }?.oldestItem)
+            #expect(floorItem == first)
+            let pageItem = try #require(try await world.owner.task(id: task).inboxItems.first { $0.id == first.id })
+            #expect(pageItem == first)
+            let options = try #require(first.solutions)
+            #expect(options.map(\.choice) == [.saveResponse, .markAccessGranted, .cancel, .other])
+            let binding = SolutionBinding(itemID: first.id, revision: try #require(first.revision),
+                                          choice: options[0].choice, shownValues: options[0].shownValues)
+            let pick = InboxSolutionCommand(.saveAccessResponse, id: task, requestID: id,
+                                            fields: ["text": .string(saved)], binding: binding)
+            let key = IdempotencyKey()
+            for _ in 0..<2 {
+                _ = try await world.owner.submitSolution(pick, key: key).completedResult()
+            }
+            let waiting = try await item()
+            #expect(waiting.latestResponse?.text == saved && waiting.latestResponse?.readAt == nil)
+            let next = try session.call("get_next", ["wait": 0]).body
+            #expect(next["kind"] as? String == "answer" && next["answer_kind"] as? String == "access")
+            #expect(next["task_id"] as? String == task.contractString && next["id"] as? String == id.contractString)
+            let read = try session.call("get_access_response", ["id": task.contractString, "rid": id.contractString])
+            let responses = try #require(read.body["responses"] as? [[String: Any]])
+            #expect(responses.count == 1 && responses.first?["text"] as? String == saved)
+            let after = try await item()
+            #expect(after.latestResponse?.readAt != nil && after.agentName == "Builder")
+            let stale = try await world.owner.submitSolution(pick, key: IdempotencyKey())
+            #expect(stale.refusal?.code == .invalidState)
+            let close = SolutionBinding(itemID: first.id, revision: try #require(after.revision),
+                                        choice: options[1].choice, shownValues: options[1].shownValues)
+            _ = try await world.owner.submitSolution(InboxSolutionCommand(.grantAccess, id: task, fields: [
+                "access_request_id": .string(id.contractString), "note": .string(settled)
+            ], binding: close), key: IdempotencyKey()).completedResult()
+            let page = try await world.owner.task(id: task)
+            #expect(page.inboxItems.allSatisfy { $0.id != first.id })
+            #expect(page.events.filter { $0.type == .accessResponseSaved && $0.commandID == key.value }.count == 1)
+            #expect(page.events.filter { $0.type == .accessResponseRead && $0.subjectID == id }.count == 1)
+            try await resumeManualTask(task, builder: builder.client, world: world)
+            try await finishManualTask(task, builder: builder.client, world: world)
+        }
+    }
+
     private func runBuilder(
         _ session: MCPSession, task: UUID, world: QuestionsApprovalsWorld
     ) throws -> [EventType: String] {

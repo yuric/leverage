@@ -103,7 +103,7 @@ struct QuestionEndToEndTests {
             #expect(item.kind == .questionPassedOn)
             #expect(item.aboutKind == .task)
             #expect(item.questionID == question)
-            #expect(item.choices == [.answer])
+            #expect(item.choices == [.answer, .other])
 
             let page = try await world.owner.task(id: task)
             let hold = try #require(page.holds.only)
@@ -195,7 +195,7 @@ struct QuestionEndToEndTests {
             #expect(item.kind == .questionPassedOn)
             #expect(item.questionID == question.id)
             #expect(item.holdID == hold.id)
-            #expect(item.choices == [.answer])
+            #expect(item.choices == [.answer, .other])
 
             let answerKey = IdempotencyKey()
             _ = try await world.owner.answerQuestion(
