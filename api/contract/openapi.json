@@ -9659,7 +9659,7 @@
           "423": {"$ref": "#/components/responses/WorkspaceLocked"},
           "200": {
             "description": "The answer.",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LabelsList"}}}
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LabelsList"}, "example": {"labels": [{"id": "00000000-0000-4000-8000-000000000001", "name": "Needs design", "colour": "blue"}]}}}
           },
           "401": {"$ref": "#/components/responses/Unauthenticated"},
           "409": {
@@ -9677,7 +9677,7 @@
         "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}],
         "requestBody": {
           "required": true,
-          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LabelRequest"}}}
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LabelRequest"}, "example": {"name": "Needs design", "colour": "blue"}}}
         },
         "security": [{"ownerSession": []}],
         "responses": {
@@ -9685,7 +9685,7 @@
           "200": {
             "description": "The command completed.",
             "content": {
-              "application/json": {"schema": {"$ref": "#/components/schemas/LabelCreatedCompleted"}}
+              "application/json": {"schema": {"$ref": "#/components/schemas/LabelCreatedCompleted"}, "example": {"key": "example", "command": "create_label", "outcome": "completed", "result": {"label_id": "00000000-0000-4000-8000-000000000001"}, "refusal": null}}
             }
           },
           "202": {
@@ -9719,7 +9719,7 @@
         ],
         "requestBody": {
           "required": true,
-          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LabelRequest"}}}
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LabelRequest"}, "example": {"name": "Needs review", "colour": "purple"}}}
         },
         "security": [{"ownerSession": []}],
         "responses": {
@@ -9727,7 +9727,7 @@
           "200": {
             "description": "The command completed.",
             "content": {
-              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}, "example": {"key": "example", "command": "change_label", "outcome": "completed", "result": null, "refusal": null}}
             }
           },
           "202": {
@@ -9766,7 +9766,7 @@
           "200": {
             "description": "The command completed.",
             "content": {
-              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}, "example": {"key": "example", "command": "remove_label", "outcome": "completed", "result": null, "refusal": null}}
             }
           },
           "202": {
@@ -9802,7 +9802,7 @@
         "requestBody": {
           "required": true,
           "content": {
-            "application/json": {"schema": {"$ref": "#/components/schemas/SetTaskLabelsRequest"}}
+            "application/json": {"schema": {"$ref": "#/components/schemas/SetTaskLabelsRequest"}, "example": {"label_ids": ["00000000-0000-4000-8000-000000000001"]}}
           }
         },
         "security": [{"ownerSession": []}],
@@ -9811,7 +9811,7 @@
           "200": {
             "description": "The command completed.",
             "content": {
-              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}, "example": {"key": "example", "command": "set_task_labels", "outcome": "completed", "result": null, "refusal": null}}
             }
           },
           "202": {
@@ -9846,7 +9846,7 @@
           "423": {"$ref": "#/components/responses/WorkspaceLocked"},
           "200": {
             "description": "The answer.",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ViewsList"}}}
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ViewsList"}, "example": {"views": [{"view": {"id": "00000000-0000-4000-8000-000000000002", "name": "Design work", "position": 0, "filters": {"label_ids": ["00000000-0000-4000-8000-000000000001"]}, "layout": "list", "grouping": "label", "sorting": "priority", "default_key": null}, "count": 1, "missing_label_ids": []}]}}}
           },
           "401": {"$ref": "#/components/responses/Unauthenticated"},
           "409": {
@@ -9864,7 +9864,7 @@
         "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}],
         "requestBody": {
           "required": true,
-          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SaveViewRequest"}}}
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SaveViewRequest"}, "example": {"name": "Design work", "position": 0, "filters": {"label_ids": ["00000000-0000-4000-8000-000000000001"]}, "layout": "list", "grouping": "label", "sorting": "priority"}}}
         },
         "security": [{"ownerSession": []}],
         "responses": {
@@ -9872,7 +9872,7 @@
           "200": {
             "description": "The command completed.",
             "content": {
-              "application/json": {"schema": {"$ref": "#/components/schemas/ViewSavedCompleted"}}
+              "application/json": {"schema": {"$ref": "#/components/schemas/ViewSavedCompleted"}, "example": {"key": "example", "command": "save_view", "outcome": "completed", "result": {"view_id": "00000000-0000-4000-8000-000000000002"}, "refusal": null}}
             }
           },
           "202": {
@@ -9906,7 +9906,69 @@
           "423": {"$ref": "#/components/responses/WorkspaceLocked"},
           "200": {
             "description": "The answer.",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ViewTasks"}}}
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ViewTasks"}, "example": {
+                  "view": {
+                    "view": {
+                      "id": "00000000-0000-4000-8000-000000000002",
+                      "name": "Design work",
+                      "position": 0,
+                      "filters": {
+                        "label_ids": [
+                          "00000000-0000-4000-8000-000000000001"
+                        ]
+                      },
+                      "layout": "list",
+                      "grouping": "label",
+                      "sorting": "priority",
+                      "default_key": null
+                    },
+                    "count": 1,
+                    "missing_label_ids": []
+                  },
+                  "tasks": [
+                    {
+                      "task": {
+                        "id": "00000000-0000-4000-8000-000000000195",
+                        "project_id": null,
+                        "title": "Review the navigation",
+                        "details": null,
+                        "state": "ready",
+                        "round": 1,
+                        "holder_seat_id": null,
+                        "builder_seat_id": null,
+                        "lease_due_at": null,
+                        "lease_time_left_while_paused": null,
+                        "minimum_strength_rank": null,
+                        "contract_version": 1,
+                        "budget_cap": null,
+                        "spent": 0.0,
+                        "work_reference": null,
+                        "priority": "normal",
+                        "delegate_seat_id": null,
+                        "state_changed_at": "2026-01-01T00:00:00Z"
+                      },
+                      "blocked": false,
+                      "hold_reasons": [],
+                      "waiting_for_credential_id": null,
+                      "waiting_until": null,
+                      "inbox_item": null,
+                      "checking": false,
+                      "check_reason": null,
+                      "waits_for_builder": false,
+                      "waits_for_stronger_agent": false,
+                      "labels": [
+                        {
+                          "id": "00000000-0000-4000-8000-000000000001",
+                          "name": "Needs design",
+                          "colour": "blue"
+                        }
+                      ],
+                      "agent_id": null,
+                      "last_changed_at": "2026-01-01T00:30:00Z"
+                    }
+                  ],
+                  "as_of": "2026-01-01T01:00:00Z"
+                }}}
           },
           "401": {"$ref": "#/components/responses/Unauthenticated"},
           "404": {"$ref": "#/components/responses/NotFound"},
@@ -9934,7 +9996,7 @@
           "200": {
             "description": "The command completed.",
             "content": {
-              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}, "example": {"key": "example", "command": "remove_view", "outcome": "completed", "result": null, "refusal": null}}
             }
           },
           "202": {
@@ -13253,7 +13315,7 @@
           "label_ids": {
             "type": "array",
             "items": {"type": "string", "format": "uuid"},
-            "maxItems": 10,
+            "maxItems": 200, "description": "The command refuses more than ten labels with invalid_state.",
             "uniqueItems": true
           }
         },
@@ -17150,7 +17212,7 @@
           "label_ids": {
             "type": "array",
             "items": {"type": "string", "format": "uuid"},
-            "maxItems": 10,
+            "maxItems": 200, "description": "The command refuses more than ten labels with invalid_state.",
             "uniqueItems": true
           }
         },
@@ -20669,6 +20731,11 @@
         "additionalProperties": false,
         "description": "Provisional (IF-18).",
         "properties": {
+          "last_changed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The recording time of the latest event about the task, or its creation time."
+          },
           "task": {
             "$ref": "#/components/schemas/TaskSummary"
           },
@@ -21044,6 +21111,7 @@
               "$ref": "#/components/schemas/BoardTask"
             }
           },
+          "as_of": {"type": "string", "format": "date-time", "description": "Database time inside the board snapshot."},
           "as_of_seq": {
             "type": "integer",
             "minimum": 0,
@@ -25801,7 +25869,7 @@
           "label_names": {
             "type": "array",
             "items": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 32},
-            "maxItems": 10,
+            "maxItems": 200, "description": "The command refuses more than ten labels with invalid_state.",
             "uniqueItems": true
           }
         },
