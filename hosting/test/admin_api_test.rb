@@ -200,6 +200,44 @@ class AdminApiTest < Minitest::Test
     assert_equal 200, share.call(other_task, other_action, true).first
   end
 
+  # The by-account index is eventually consistent. Allow share uses it only
+  # to list the account's apps and reads each app itself, so a stale index
+  # neither keeps a cleared hold (fail closed) nor drops one an app still
+  # needs (fail open).
+  def stale_index_from_now
+    snapshot = @w.store.kv.scan(:records)
+    @w.store.kv.define_singleton_method(:query) do |table, index:, key:|
+      attr, value = key.first
+      raise "only the by-account index is stubbed" unless table == :records && index == "by-account" && attr == "gsi1pk"
+
+      snapshot.select { |item| item["gsi1pk"] == value }.map { |item| Fakes.copy(item) }
+    end
+  end
+
+  def test_a_stale_index_that_still_shows_the_cleared_flag_does_not_keep_the_hold
+    deploy = @w.deploy!
+    app_id = deploy["app"]["app_id"]
+    @w.admin_call("POST", "/admin/v1/apps/#{app_id}/make-private", {})
+    stale_index_from_now
+    status, body = @w.admin_call("POST", "/admin/v1/apps/#{app_id}/allow-share", {})
+    assert_equal [200, false], [status, body["account_held"]]
+    refute @w.store.admin_hold?(World::ACCOUNT)
+  end
+
+  def test_a_stale_index_that_misses_a_new_flag_does_not_drop_the_hold
+    @w.accounts.limits[World::ACCOUNT] = 3
+    first = @w.deploy!
+    second = @w.deploy!(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")
+    # The index lags behind both Make private calls: it shows no app
+    # flagged, while the second app's flag still needs the hold.
+    stale_index_from_now
+    @w.admin_call("POST", "/admin/v1/apps/#{first["app"]["app_id"]}/make-private", {})
+    @w.admin_call("POST", "/admin/v1/apps/#{second["app"]["app_id"]}/make-private", {})
+    status, body = @w.admin_call("POST", "/admin/v1/apps/#{first["app"]["app_id"]}/allow-share", {})
+    assert_equal [200, true], [status, body["account_held"]]
+    assert @w.store.admin_hold?(World::ACCOUNT)
+  end
+
   # A Make private of another app that sets its flag while Allow share
   # clears the hold leaves the account held.
   def test_a_make_private_racing_allow_share_keeps_the_hold

@@ -258,6 +258,20 @@ class ControlApiTest < Minitest::Test
     assert_empty @w.accounts.checks
   end
 
+  # A Share on whose transaction met another on the same items is worth
+  # trying again: 503 unavailable with Retry-After, not a 500, and nothing
+  # is shared.
+  def test_a_share_whose_transaction_conflicts_is_unavailable
+    deploy = @w.deploy!
+    @w.store.kv.define_singleton_method(:update_checked) { |*_args, **_options| raise Hosting::Busy }
+    response = @w.control.call(@w.request("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share",
+                                          { "action_id" => World::ACTION, "shared" => true }))
+    assert_equal [503, "unavailable"], [response.status, JSON.parse(response.body).dig("error", "code")]
+    assert_equal Hosting::ControlApi::BUSY_RETRY, response.headers["retry-after"]
+    refute @w.store.app(deploy["app"]["app_id"])["shared"]
+    refute @w.store.name(deploy["app"]["name"])["shared"]
+  end
+
   # With no hosting token key configured, no token can be checked: every
   # call that needs one answers 503 unavailable, never session_invalid,
   # and nothing reaches the account service.

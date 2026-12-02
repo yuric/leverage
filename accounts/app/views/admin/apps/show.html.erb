@@ -26,7 +26,7 @@
     <% if @app["admin_private"] && @app["state"] != "removing" %>
       <%= link_to "Allow share", allow_share_admin_app_path(@app["app_id"]), class: "button" %>
     <% end %>
-    <% unless @app["state"] == "removing" %>
+    <% unless %w[removing removed].include?(@app["state"]) %>
       <%= link_to "Take down", take_down_admin_app_path(@app["app_id"]), class: "button button-danger" %>
     <% end %>
   </div>

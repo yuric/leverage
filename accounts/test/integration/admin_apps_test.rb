@@ -87,6 +87,19 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # A removed app is still read while an admin's Make private holds its
+  # account, but there is nothing left to take down.
+  test "Take down is offered until the app is removing or removed" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
+    get "/admin/apps/#{APP_ID}"
+    assert_select "a", text: "Take down"
+    %w[removing removed].each do |state|
+      stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(state: state, admin_private: true))
+      get "/admin/apps/#{APP_ID}"
+      assert_select "a", text: "Take down", count: 0
+    end
+  end
+
   test "an unknown app is not found" do
     stub_admin(:get, "/admin/v1/apps/#{APP_ID}", { error: { code: "not_found", message: "No app" } }, status: 404)
     get "/admin/apps/#{APP_ID}"

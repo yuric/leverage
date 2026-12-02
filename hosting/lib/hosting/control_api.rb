@@ -12,6 +12,8 @@ module Hosting
     BEARER = /\ABearer ([A-Za-z0-9_.-]{20,512})\z/
     # Seconds to wait before a call again while no token key is set.
     UNAVAILABLE_RETRY = "60".freeze
+    # Seconds to wait before a Share again whose transaction met another.
+    BUSY_RETRY = "1".freeze
 
     def initialize(deps, limiter: RateLimiter.new, invalid: RecentSet.new)
       @deps = deps
@@ -286,6 +288,8 @@ module Hosting
       Http.json(200, { "app" => view(app) })
     rescue ConditionFailed
       raise Error.new(409, "admin_private")
+    rescue Busy
+      raise Error.new(503, "unavailable", "another write of the app ran at once", headers: { "retry-after" => BUSY_RETRY })
     end
 
     def view(app)

@@ -48,7 +48,9 @@ module Hosting
         @client.transact_write_items(transact_items: items + [{ update: update }])
         nil
       rescue ::Aws::DynamoDB::Errors::TransactionCanceledException => e
-        raise ConditionFailed if Array(e.cancellation_reasons).any? { |reason| reason.code == "ConditionalCheckFailed" }
+        codes = Array(e.cancellation_reasons).map(&:code)
+        raise ConditionFailed if codes.include?("ConditionalCheckFailed")
+        raise Busy if codes.include?("TransactionConflict")
         raise
       end
 

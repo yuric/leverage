@@ -62,6 +62,13 @@ class AdaptersTest < Minitest::Test
                                                 Aws::DynamoDB::Types::CancellationReason.new(code: "None")]
     ))
     assert_raises(Hosting::ConditionFailed) { kv.update_checked(:records, { "pk" => "a", "sk" => "b" }, checks: []) }
+
+    # Another transaction on the same items: worth trying again.
+    client.stub_responses(:transact_write_items, Aws::DynamoDB::Errors::TransactionCanceledException.new(
+      nil, "cancelled", cancellation_reasons: [Aws::DynamoDB::Types::CancellationReason.new(code: "TransactionConflict"),
+                                                Aws::DynamoDB::Types::CancellationReason.new(code: "None")]
+    ))
+    assert_raises(Hosting::Busy) { kv.update_checked(:records, { "pk" => "a", "sk" => "b" }, checks: []) }
   end
 
   # HA-25: every change of an app function carries the whole VpcConfig.

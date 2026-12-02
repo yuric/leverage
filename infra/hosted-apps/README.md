@@ -217,6 +217,10 @@ an empty answer. The firewall fails closed.
   hold `leverage-hosting-edge-writes`), and the hourly figures reconcile
   it. `infra/hosted-apps/test_viewer_function.mjs` runs the viewer
   function's code with Node; CI runs it in the accounts job.
+- The edge store can keep a site that is no longer shared until the
+  hourly reconcile in two cases: when both the store's delete and the
+  name entry's withdrawal-pending mark fail, or when the read of the
+  entry after a successful publish fails.
 - The router's reserved concurrency (`RouterConcurrency`, 50) caps every
   app's visits together, not each app's: one busy app slows the others.
 - A WAFv2 web ACL, `leverage-hosting-apps`, is on the distribution, with a

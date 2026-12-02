@@ -73,7 +73,11 @@ module Hosting
     end
 
     # stale: the entry carries STALE, which a withdrawal that succeeds
-    # clears.
+    # clears. Two failures are left to the hourly reconcile: when both the
+    # delete and the mark fail, a retried call no longer knows the name may
+    # be at the edge; and when the read after a successful publish raises,
+    # a Make private that landed meanwhile is not followed by a withdrawal.
+    # Either way the site can stay at the edge until that reconcile.
     def withdraw(edge, name, stale, mark:)
       begin
         edge.delete(name)

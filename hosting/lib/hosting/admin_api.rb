@@ -184,8 +184,14 @@ module Hosting
       Http.json(200, { "app_id" => app_id, "admin_private" => false, "account_held" => held })
     end
 
+    # The by-account index is eventually consistent, so it only names the
+    # account's apps; each is then read with a consistent read, so a stale
+    # flag in the index neither keeps nor drops the hold. An app made so
+    # recently that the index does not list it yet is not seen: a Make
+    # private of it racing this Allow share could leave the account
+    # unheld, though that app's own flag still refuses its Share.
     def flagged_app?(account_id)
-      @store.apps_for_account(account_id).any? { |item| flagged?(item) }
+      @store.apps_for_account(account_id).any? { |item| (app = @store.app(item["app_id"])) && flagged?(app) }
     end
 
     # The app's own flag or its account's hold.

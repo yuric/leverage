@@ -503,7 +503,10 @@ Refusals, besides the session's: `404 not_found` when the task has no app;
 an admin's Make private holds (`admin_private` in the app object). Share
 on writes the app and its name entry each only while no admin flag is on
 it, so a Make private that lands while Share runs still wins and Share
-answers `409 admin_private`. Share off is never refused for that.
+answers `409 admin_private`. Share off is never refused for that. Share
+on writes the app in one transaction with a check that the account is
+not held; when that transaction meets another write of the same items it
+answers `503 unavailable` with `Retry-After: 1`, and nothing changed.
 
 Idempotency: sets the value; setting the value the app already has
 changes nothing and answers `200`.
