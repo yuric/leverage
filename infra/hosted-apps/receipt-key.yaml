@@ -1,0 +1,69 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  One Hosted apps receipt key (ADR 0030, Receipts): a P-256 signing key in
+  KMS that only the deploy role may sign with. One stack per key number.
+Parameters:
+  KeyNumber:
+    Type: Number
+    MinValue: 1
+    Description: The N of key_id hosting-p256-N. Never reused.
+  KeyStatus:
+    Type: String
+    AllowedValues: [current, next, retired]
+    Description: >-
+      What this key is in the rotation. A label only: the service stack's
+      CurrentReceiptKey and NextReceiptKey decide which key signs.
+Rules:
+  UsEast1:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', us-east-1]
+        AssertDescription: Hosted apps run in us-east-1 only.
+Resources:
+  Key:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub 'Hosted apps receipt key hosting-p256-${KeyNumber}'
+      KeySpec: ECC_NIST_P256
+      KeyUsage: SIGN_VERIFY
+      PendingWindowInDays: 30
+      Tags:
+        - {Key: leverage:key-id, Value: !Sub 'hosting-p256-${KeyNumber}'}
+        - {Key: leverage:status, Value: !Ref KeyStatus}
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministers
+            Effect: Allow
+            Principal: {AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'}
+            Action: 'kms:*'
+            Resource: '*'
+          - Sid: OnlyTheDeployRoleSigns
+            Effect: Deny
+            Principal: '*'
+            Action: kms:Sign
+            Resource: '*'
+            Condition:
+              ArnNotEquals: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-deploy'}
+          - Sid: DeployRoleSigns
+            Effect: Allow
+            Principal: {AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-deploy'}
+            Action: [kms:Sign, kms:GetPublicKey, kms:DescribeKey]
+            Resource: '*'
+            Condition:
+              StringEquals: {'kms:SigningAlgorithm': ECDSA_SHA_256}
+          - Sid: HostingRoleReadsThePublicKey
+            Effect: Allow
+            Principal: {AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting'}
+            Action: [kms:GetPublicKey, kms:DescribeKey]
+            Resource: '*'
+  Alias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub 'alias/leverage-hosting-receipt-${KeyNumber}'
+      TargetKeyId: !Ref Key
+Outputs:
+  KeyArn: {Value: !GetAtt Key.Arn, Export: {Name: !Sub 'LeverageHostingReceiptKey${KeyNumber}Arn'}}
+  KeyIdInReceipts: {Value: !Sub 'hosting-p256-${KeyNumber}'}
+  Alias: {Value: !Ref Alias}

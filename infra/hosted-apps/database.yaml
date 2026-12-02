@@ -1,0 +1,92 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Hosted apps database (ADR 0030, HA-12): one Aurora PostgreSQL Serverless v2
+  cluster for every app, 0 to 4 ACU, pausing after 300 seconds, with the Data
+  API on, no IAM roles and four allowed extensions.
+Parameters:
+  EngineVersion:
+    Type: String
+    AllowedPattern: '(17\.([4-9]|[1-9][0-9])|(1[89]|[2-9][0-9])\.[0-9]+)'
+    Description: Aurora PostgreSQL 17.4 or later, verified orderable with auto-pause and the Data API in us-east-1.
+  ParameterGroupFamily:
+    Type: String
+    Default: aurora-postgresql17
+    AllowedPattern: 'aurora-postgresql[0-9]+'
+    Description: The family matching EngineVersion's major version.
+Rules:
+  UsEast1:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', us-east-1]
+        AssertDescription: Hosted apps run in us-east-1 only.
+Resources:
+  # {"username","password"} as the Data API needs; named so that the roles
+  # stack can grant it before it exists.
+  AdminSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: leverage-hosting/db-admin
+      Description: Administrator login of the shared apps cluster, for the hosting service's Data API statements.
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"leverage_admin"}'
+        GenerateStringKey: password
+        PasswordLength: 48
+        ExcludePunctuation: true
+  DatabaseNetwork:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupName: leverage-hosting-apps
+      DBSubnetGroupDescription: The two private apps subnets
+      SubnetIds: [!ImportValue LeverageHostingSubnetA, !ImportValue LeverageHostingSubnetB]
+  ClusterSettings:
+    Type: AWS::RDS::DBClusterParameterGroup
+    Properties:
+      DBClusterParameterGroupName: leverage-hosting-apps
+      Description: Hosted apps cluster settings
+      Family: !Ref ParameterGroupFamily
+      Parameters:
+        rds.allowed_extensions: 'plpgsql,pgcrypto,citext,uuid-ossp'
+        password_encryption: scram-sha-256
+        rds.force_ssl: '1'
+  Cluster:
+    Type: AWS::RDS::DBCluster
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DBClusterIdentifier: leverage-hosting-apps
+      Engine: aurora-postgresql
+      EngineVersion: !Ref EngineVersion
+      Port: 5432
+      MasterUsername: !Sub '{{resolve:secretsmanager:${AdminSecret}:SecretString:username}}'
+      MasterUserPassword: !Sub '{{resolve:secretsmanager:${AdminSecret}:SecretString:password}}'
+      DBClusterParameterGroupName: !Ref ClusterSettings
+      DBSubnetGroupName: !Ref DatabaseNetwork
+      VpcSecurityGroupIds: [!ImportValue LeverageHostingDbGroup]
+      ServerlessV2ScalingConfiguration:
+        MinCapacity: 0
+        MaxCapacity: 4
+        SecondsUntilAutoPause: 300
+      EnableHttpEndpoint: true
+      EnableIAMDatabaseAuthentication: false
+      StorageEncrypted: true
+      DeletionProtection: true
+      BackupRetentionPeriod: 7
+      CopyTagsToSnapshot: true
+  Writer:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      DBInstanceIdentifier: leverage-hosting-apps-writer
+      DBClusterIdentifier: !Ref Cluster
+      Engine: aurora-postgresql
+      DBInstanceClass: db.serverless
+      PubliclyAccessible: false
+      AutoMinorVersionUpgrade: true
+Outputs:
+  ClusterArn: {Value: !GetAtt Cluster.DBClusterArn, Export: {Name: LeverageHostingClusterArn}}
+  ClusterId: {Value: !Ref Cluster, Export: {Name: LeverageHostingClusterId}}
+  ClusterEndpoint: {Value: !GetAtt Cluster.Endpoint.Address, Export: {Name: LeverageHostingClusterEndpoint}}
+  WriterEndpoint: {Value: !GetAtt Writer.Endpoint.Address}
+  AdminSecretArn: {Value: !Ref AdminSecret, Export: {Name: LeverageHostingClusterSecret}}
