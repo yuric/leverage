@@ -88,7 +88,41 @@ class MentionedTaskRequestTest < ActiveSupport::TestCase
     assert_refused "invalid_state", seat_command(seat, "add_task", body)
   end
 
+  test "task creation requires a started mention and an attempt whose deadline has not passed" do
+    posted = assert_completed(owner_command("post_chat_message",
+      { "text" => "Add a task", "mentioned_seat_ids" => [ @seat.id ], "new_task_request" => { "project_id" => nil } })).result
+    mention = posted.fetch("mention_ids").sole
+    message = ChatMessage.find(posted.fetch("message_id"))
+    body = @body.merge("mention_id" => mention)
+    assert_completed seat_command(@seat, "declare_capabilities", { "capabilities" => [ "mention" ] })
+    assert_no_difference "Task.count" do
+      assert_refused "invalid_state", seat_command(@seat, "add_task", body)
+      attempt = assert_completed(seat_command(@seat, "start_mention", { "id" => mention })).result.fetch("attempt_id")
+      deadline = MentionAttempt.find(attempt).ends_at
+      with_workspace_clock(deadline + 1.second) do
+        assert_refused "invalid_state", seat_command(@seat, "add_task", body)
+        assert_completed timer("mention_attempt_expiry")
+        assert Mention.find(mention).rearm_required
+        assert_refused "invalid_state", seat_command(@seat, "add_task", body)
+        assert_completed owner_command("ask_mention_again", { "id" => mention })
+        assert_refused "invalid_state", seat_command(@seat, "add_task", body)
+      end
+    end
+    assert_nil message.reload.requested_task_id
+    assert_completed seat_command(@seat, "start_mention", { "id" => mention })
+    task_id = assert_completed(seat_command(@seat, "add_task", body)).result.fetch("task_id")
+    assert_equal task_id, message.reload.requested_task_id
+  end
+
   private
+
+  def with_workspace_clock(at)
+    clock = Leverage::WorkspaceLock.method(:clock)
+    Leverage::WorkspaceLock.define_singleton_method(:clock) { at }
+    yield
+  ensure
+    Leverage::WorkspaceLock.define_singleton_method(:clock, clock)
+  end
 
   def task_request(seat, project: nil, state: "started", deleted: false)
     at = scenario.database_now

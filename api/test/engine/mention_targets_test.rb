@@ -164,6 +164,23 @@ class MentionTargetsTest < ActiveSupport::TestCase
     assert_nil none.fetch("outcomes").first.fetch("mention_id")
   end
 
+  test "an orchestrator cannot name itself by ID or receive its own alias" do
+    time = scenario.database_now
+    author = capable_seat(role: "orchestrator", last_polled_at: time)
+    backup = capable_seat(role: "general", last_polled_at: time - 10.seconds)
+    attempt = open_from_owner(author)
+    material = Leverage::Reads::MentionMaterial.call(author, *attempt)
+    refute_includes material.fetch(:enabled_seats).pluck(:id), author.id
+    assert_empty events_written { assert_refused "invalid_state", send_reply(author, attempt, [ target(author), target("owner") ]) }
+    assert_empty agent_mentions
+
+    result = post_reply(author, attempt, [ target("orchestrator") ])
+    assert_equal backup.id, Mention.find(result.fetch("outcomes").sole.fetch("mention_id")).seat_id
+    assert_completed owner_command("remove_seat", { "id" => backup.id })
+    alone = post_reply(author, open_from_owner(author), [ target("orchestrator"), target("owner") ])
+    assert_equal %w[no_orchestrator admitted], alone.fetch("outcomes").pluck("outcome")
+  end
+
   test "a General seat can name an agent only on the attempt routed as orchestrator" do
     author = capable_seat
     general = capable_seat(role: "general")

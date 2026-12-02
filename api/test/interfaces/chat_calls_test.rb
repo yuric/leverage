@@ -82,6 +82,22 @@ class ChatCallsTest < ActionDispatch::IntegrationTest
     assert_nil task.reload.delegate_seat_id
   end
 
+  test "a deleted project refuses a New task request without posting the message" do
+    project = @scenario.project
+    call("delete_project_content", token: @scenario.owner_token, ids: { "id" => project.id }, key: new_key)
+    assert_response :ok
+    assert project.reload.content_deleted_at
+
+    assert_no_difference [ "ChatMessage.count", "Mention.count", "Event.count" ] do
+      call("post_chat_message", token: @scenario.owner_token, key: new_key,
+        body: { "text" => "Please add a task", "mentioned_seat_ids" => [ @seat.id ],
+          "new_task_request" => { "project_id" => project.id } })
+      assert_response :conflict
+      assert_response_matches_contract
+      assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+    end
+  end
+
   test "invalid chat cursors and missing or invalid attempt query parameters are malformed" do
     %w[get_chat get_owner_chat].zip([ @token, @scenario.owner_token ]).each do |op, token|
       call(op, token: token, query: { "before" => "wrong" })

@@ -203,6 +203,27 @@ class AnalyticsQueryTest < ActiveSupport::TestCase
     assert_nil today.fetch(:ceiling_seconds)
   end
 
+  test "a mention interruption follows its billing project and has no recovery time" do
+    billing_project = world.scenario.project(name: "Billing project")
+    different_project = world.scenario.project(name: "Other project")
+    login = world.scenario.credential(name: "Login")
+    seat = world.scenario.seat(credential: login)
+    world.event("credential.limit_reached", at: t("2027-03-12T01:00:00Z"), actor: :app,
+      subject: [ "credential", login.id ], project_id: billing_project.id,
+      payload: { seat_id: seat.id, review_id: nil, job_id: nil, mention_attempt_id: SecureRandom.uuid,
+        window: "five_hour", reset_at: nil })
+    world.event("credential.signed_out", at: t("2027-03-12T02:00:00Z"), actor: :app,
+      subject: [ "credential", login.id ], project_id: nil,
+      payload: { seat_id: seat.id, review_id: nil, job_id: nil, mention_attempt_id: SecureRandom.uuid })
+
+    selected = read("last_7_days", project_id: billing_project.id).fetch(:interruptions)
+    assert_equal 1, selected.fetch(:total)
+    assert_equal [ 1, 0 ], selected.fetch(:by_credential).sole.values_at(:limits, :sign_outs)
+    assert_equal [ 0, 0, 0, 0 ], selected.fetch(:recovery).values_at(:by_handoff, :by_agent, :by_task_ending, :still_open)
+    assert_equal 0, read("last_7_days", project_id: different_project.id).dig(:interruptions, :total)
+    assert_equal 2, read("last_7_days").dig(:interruptions, :total)
+  end
+
   test "a period starting before the workspace's first cost.reported says Not recorded before that event's time" do
     task = world.task(at: t("2027-03-01T00:00:00Z"))
     world.cost(at: t("2027-03-12T00:00:00Z"), task: task, tokens: 10, spend: 0)

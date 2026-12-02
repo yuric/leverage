@@ -37,7 +37,9 @@ class MentionInterruptionTest < ActiveSupport::TestCase
     assert written.all? { |event| event.task_id.nil? && event.round.nil? }
     assert_equal "interrupted", MentionAttempt.find(first).ending
     assert_equal @lease, @task.reload.lease_due_at
-    assert_equal [ "stopped", "limit", nil ], @seat.reload.values_at(:run_state, :run_stop_reason, :run_credential_id)
+    assert @account.reload.limited_since
+    assert_equal [ @seat.id, @lease ], @task.reload.values_at(:holder_seat_id, :lease_due_at)
+    assert_equal [ "running", nil, @account.id ], @seat.reload.values_at(:run_state, :run_stop_reason, :run_credential_id)
     scenario.run(@seat, on: @other)
     @seat.update!(run_started_at: scenario.database_now)
     assert_completed owner_command("ask_mention_again", { "id" => id })
@@ -52,6 +54,17 @@ class MentionInterruptionTest < ActiveSupport::TestCase
     assert_equal [ @seat.id, @lease ], @task.reload.values_at(:holder_seat_id, :lease_due_at)
     assert_equal [ "running", @other.id ], @seat.reload.values_at(:run_state, :run_credential_id)
     assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: @begin_seq)
+  end
+
+  test "a sign-out during a reply leaves the seat running and the original task lease intact" do
+    _, attempt = open_attempt
+    running_before = @seat.reload.values_at(:run_state, :run_started_at, :run_stop_reason, :run_credential_id)
+    events = events_written { assert_completed report("report_mention_signed_out", attempt) }
+    assert_equal %w[credential.signed_out mention.attempt_ended], events.map(&:type)
+    assert_equal "signed_out", @account.reload.state
+    assert_equal "interrupted", MentionAttempt.find(attempt).ending
+    assert_equal running_before, @seat.reload.values_at(:run_state, :run_started_at, :run_stop_reason, :run_credential_id)
+    assert_equal [ "working", @seat.id, @lease ], @task.reload.values_at(:state, :holder_seat_id, :lease_due_at)
   end
 
   test "a late report cannot stop a newer process that uses the same credential" do

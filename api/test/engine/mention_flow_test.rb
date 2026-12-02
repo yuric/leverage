@@ -108,6 +108,48 @@ class MentionFlowTest < ActiveSupport::TestCase
     assert_nil MentionAttempt.find(fresh).ending
   end
 
+  test "withdrawing an elapsed attempt records its timer deadline before the owner withdrawal" do
+    declare(@seat)
+    id = post("Please check the example.", @seat).result.fetch("mention_ids").sole
+    attempt = MentionAttempt.find(start(@seat, id))
+    deadline = attempt.ends_at
+    clock = Leverage::WorkspaceLock.method(:clock)
+    Leverage::WorkspaceLock.define_singleton_method(:clock) { deadline + 1.second }
+    key = new_key
+    written = events_written { assert_completed owner_command("withdraw_mention", { "id" => id }, key: key) }
+    assert_equal %w[mention.attempt_ended mention.withdrawn], written.map(&:type)
+    assert_equal [ "timed_out", deadline ], attempt.reload.values_at(:ending, :ended_at)
+    assert_equal [ deadline, "app", nil, nil ], written.first.values_at(:effective_at, :actor_kind, :actor_id, :command_id)
+    assert_equal [ "owner", key ], written.last.values_at(:actor_kind, :command_id)
+    assert_equal [ "withdrawn", false ], Mention.find(id).values_at(:state, :rearm_required)
+    assert_empty Leverage::Replay.diff(scenario.workspace_id)
+  ensure
+    Leverage::WorkspaceLock.define_singleton_method(:clock, clock) if clock
+  end
+
+  test "a reply's run ceiling is recorded on one attempt and never opens a task budget hold" do
+    declare(@seat)
+    task = scenario.task(state: "working", builder: @seat)
+    lease = task.lease_due_at
+    id = post("Please check the example.", @seat, task_id: task.id).result.fetch("mention_ids").sole
+    attempt = start(@seat, id)
+    assert_completed owner_command("withdraw_mention", { "id" => id })
+    params = { "id" => id, "attempt_id" => attempt, "tokens" => 2, "spend" => 0.25, "run_ceiling_reached" => true }
+    key = new_key
+    written = events_written { assert_completed seat_command(@seat, "report_mention_cost", params, key: key) }
+    assert_equal %w[cost.reported], written.map(&:type)
+    event = written.sole
+    assert_equal [ 2, { "tokens" => 2, "spend" => 0.25, "run_ceiling_reached" => true } ], [ event.schema_version, event.payload ]
+    assert MentionAttempt.find(attempt).run_ceiling_reached
+    assert_equal [ @seat.id, lease, 0 ], task.reload.values_at(:holder_seat_id, :lease_due_at, :spent)
+    assert_empty Hold.where(task_id: task.id)
+    assert_empty events_written { assert_completed seat_command(@seat, "report_mention_cost", params, key: key) }
+    assert_empty Leverage::Replay.diff(scenario.workspace_id)
+    MentionAttempt.find(attempt).update!(run_ceiling_reached: false)
+    assert Leverage::Replay.diff(scenario.workspace_id).any? { |difference| difference.include?("run_ceiling_reached") }
+    assert Leverage::LogAudit.call(scenario.workspace_id, after_seq: event.seq - 1).any? { |finding| finding.include?("run ceiling") }
+  end
+
   %w[change_seat remove_seat cancel delete_content delete_chat_message].each do |operation|
     test "#{operation} withdraws waiting and started mentions together and preserves posted replies" do
       declare(@seat)

@@ -472,6 +472,17 @@ class PayloadSchemasTest < Minitest::Test
     end
   end
 
+  def test_mention_cost_keeps_the_released_payload_and_accepts_a_boolean_in_version_two
+    report = { "tokens" => 7, "spend" => 0.1 }
+    assert_empty Leverage::Contract.validate_payload("cost.reported", 1, report)
+    refute_empty Leverage::Contract.validate_payload("cost.reported", 1, report.merge("run_ceiling_reached" => true))
+    assert_empty Leverage::Contract.validate_payload("cost.reported", 2, report)
+    [ true, false ].each do |flag|
+      assert_empty Leverage::Contract.validate_payload("cost.reported", 2, report.merge("run_ceiling_reached" => flag))
+    end
+    refute_empty Leverage::Contract.validate_payload("cost.reported", 2, report.merge("run_ceiling_reached" => "true"))
+  end
+
   def test_check_finished_and_task_released_carry_codes_only
     %w[check.finished task.released].each do |type|
       schema = schema_for(type, 1)
