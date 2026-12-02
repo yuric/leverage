@@ -52,6 +52,19 @@ struct RoundTwoClientTests {
         #expect(body == ["model": .null, "effort": .null])
     }
 
+    @Test("Create task sends existing label names only when the caller supplies them")
+    func createTaskWithLabels() throws {
+        let encoder = LeverageJSON.encoder()
+        let decoder = LeverageJSON.decoder()
+        let labelled = CreateTaskRequest(title: "Check invoices", criteria: [], labelNames: ["Urgent", "Books"])
+        let plain = CreateTaskRequest(title: "Check invoices", criteria: [])
+        let fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(labelled))
+        let earlierFields = try decoder.decode([String: JSONValue].self, from: encoder.encode(plain))
+        #expect(fields["label_names"] == .array([.string("Urgent"), .string("Books")]))
+        #expect(earlierFields["label_names"] == nil)
+        #expect(fields["label_ids"] == nil)
+    }
+
     @Test("An agent posts only its Add task fields and reads where the task stands")
     func createTask() async throws {
         let host = "create-task.round-two.test"
