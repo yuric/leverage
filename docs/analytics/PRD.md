@@ -173,8 +173,10 @@ part, and a median with nothing to measure shows a dash.
   - Over All time, each rule's attempts, times, results and overrides
     equal `RuleTiming`, and the recovery times of interruptions that name
     no job equal `RecoveryTimes` after its fix.
-  - A rule's spend in Rule checks equals the spend of its check jobs in
-    Spend.
+  - Over All time, a rule's spend in Rule checks equals the spend of its
+    check jobs in Spend. Over a shorter period they can differ: Rule
+    checks counts every report of a check in the period, whenever
+    reported, and Spend counts a report by its own time.
   - Medians: a set of 1, 2, 3 and 10 values gives the nearest-rank median
     and 90th percentile, and an empty set gives a dash.
 - **Periods.**
@@ -214,7 +216,11 @@ part, and a median with nothing to measure shows a dash.
     none.
 - **No side effects.** Opening the section and every read write no event,
   no command row and no step.
-- **Speed.** The read meets FR-168's bar on the seed below.
+- **Speed.** The read meets FR-168's bar on the seed below. Measured by
+  hand with `LEVERAGE_ANALYTICS_SPEED=1` on the 10,000-task seed: p95
+  1.20 s on a native arm64 PostgreSQL. CI does not time it: without that
+  switch the test seeds 200 tasks and times nothing, so a slower read
+  would pass CI unnoticed.
 
 ### Speed seed
 

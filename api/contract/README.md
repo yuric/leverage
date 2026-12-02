@@ -1121,3 +1121,36 @@ pull requests build against; no token runs work yet (FR-071).
   `credential_signed_out` hold on a token, with Verify and Remove. An item
   may name the `credential_kind` it opens for; `account_signed_out` is the
   login's, which the hold reason's registry row names.
+
+## What Analytics added
+
+Analytics is [FR-155 to FR-169](../../docs/PRD.md#analytics); its build
+order is in [docs/analytics/PRD.md](../../docs/analytics/PRD.md#build-order).
+
+- The registry and `openapi.json` gain the owner read `get_analytics`
+  (`GET /v1/owner/analytics`, caller `owner`, command `read`, tag `owner`,
+  security `ownerSession`). It is final, not `x-provisional`. Its query is
+  `period`, `time_zone` (an IANA name), and `project_id`: a project's id,
+  `none` for No project, or nothing for All projects. A bad value is 400
+  `malformed`, as for the events tail's query; another workspace's project
+  is 404 `not_found`.
+- It answers `Analytics`: `meta` (the period, its bounds, `as_of`,
+  `as_of_seq` and the day or week bucket) and one section per figure group,
+  each made of `Analytics*` components with every field required. A section
+  read over a period carries `not_recorded_before`. The names it returns
+  are the owner's names for seats, credentials, rules and projects, task
+  titles and a criterion's text, null when that content was deleted; never
+  a payload, a prompt, notes or an account email.
+- The tasks behind a count are not in `Analytics`. With `figure` (and,
+  for some figures, `value`) the same operation answers `AnalyticsTaskList`
+  instead: every task of that figure under the same period and project.
+  So the figures' size does not grow with the number of tasks. Lists that
+  are part of a figure (the top criteria, the top tasks by spend, the open
+  steps of work in progress) hold at most 20.
+- The generator writes `AnalyticsPeriod` and `AnalyticsFigure` into
+  `Contract.swift`.
+- Migration `20261202013647_add_analytics_indexes` indexes `events` on
+  `(workspace_id, type, effective_at)`, `task_steps` on
+  `(workspace_id, opened_at)` and `(workspace_id, closed_at)`, and
+  `inbox_items` on `(workspace_id, opened_at)`. It adds no table, event,
+  step kind, hold reason, command or Needs you item.
