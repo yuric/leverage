@@ -676,12 +676,13 @@ standard base64 of this JSON object:
   "url": "https://sts.us-east-1.amazonaws.com/",
   "body": "Action=GetCallerIdentity&Version=2011-06-15",
   "headers": {
-    "Authorization": "AWS4-HMAC-SHA256 Credential=ASIA.../20261201/us-east-1/sts/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token;x-leverage-audience;x-leverage-request-digest, Signature=...",
+    "Authorization": "AWS4-HMAC-SHA256 Credential=ASIA.../20261201/us-east-1/sts/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token;x-leverage-audience;x-leverage-nonce;x-leverage-request-digest, Signature=...",
     "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
     "Host": "sts.us-east-1.amazonaws.com",
     "X-Amz-Date": "20261201T100000Z",
     "X-Amz-Security-Token": "...",
     "X-Leverage-Audience": "leverage-accounts",
+    "X-Leverage-Nonce": "<22 characters of base64url>",
     "X-Leverage-Request-Digest": "<hex SHA-256 of the outer request>"
   }
 }
@@ -695,15 +696,21 @@ account service accepts the call only when all of these hold:
    `https://sts.us-east-1.amazonaws.com/`, and `body` is exactly
    `Action=GetCallerIdentity&Version=2011-06-15`;
 2. the credential scope in `Authorization` is `<date>/us-east-1/sts/aws4_request`;
-3. `SignedHeaders` includes `host`, `x-amz-date`, `x-leverage-audience`
-   and `x-leverage-request-digest`;
+3. `SignedHeaders` includes `host`, `x-amz-date`, `x-leverage-audience`,
+   `x-leverage-nonce` and `x-leverage-request-digest`;
 4. `X-Leverage-Audience` is `leverage-accounts`;
-5. `X-Leverage-Request-Digest` is the lower-case hex SHA-256 of the outer
+5. `X-Leverage-Nonce` is 128 random bits the hosting service draws for
+   each call, in base64url without padding (22 characters), and no header
+   with the same nonce has been accepted within the last 5 minutes. The
+   account service keeps each accepted nonce for that window, so a
+   captured header is good for one call, while two identical calls in the
+   same second, each with its own nonce, both pass;
+6. `X-Leverage-Request-Digest` is the lower-case hex SHA-256 of the outer
    request's method, path with query, and body, joined by line feeds
    (`POST\n/hosting/v1/sessions/check\n{"session":"..."}`), so a captured
    header cannot be replayed for another call;
-6. `X-Amz-Date` is within 5 minutes of the account service's clock;
-7. it sends the request, with those headers, to
+7. `X-Amz-Date` is within 5 minutes of the account service's clock;
+8. it sends the request, with those headers, to
    `https://sts.us-east-1.amazonaws.com/` (never to a host the header
    names) and STS answers `200` with an `Arn` whose role is one of the
    hosting service's two calling roles,

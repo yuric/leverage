@@ -17,6 +17,10 @@ services:
     environment:
       RAILS_ENV: test
       DATABASE_URL: postgres://postgres@db/leverage_accounts_test
+      # The hosting service's signer, for the identity cross-check test.
+      HOSTING_LIB: /hosting-lib
+    volumes:
+      - ../hosting/lib:/hosting-lib:ro
     depends_on:
       db:
         condition: service_healthy

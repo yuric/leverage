@@ -26,7 +26,34 @@ class HostingIdentityTest < ActiveSupport::TestCase
     assert_includes names, "authorization"
     assert_includes names, "x-leverage-audience"
     assert_includes names, "x-leverage-request-digest"
+    assert_includes names, "x-leverage-nonce"
     assert_includes names, "x-amz-security-token"
+  end
+
+  test "two identical calls in the same second both succeed" do
+    time = Time.current.change(usec: 0)
+    first = identity_header("POST", PATH, BODY, time: time)
+    second = identity_header("POST", PATH, BODY, time: time)
+    assert verify(first)
+    assert verify(second)
+    assert_equal 2, @sts.calls.size
+  end
+
+  test "the nonce must be present, signed and 128 bits of base64url" do
+    refused(identity_header("POST", PATH, BODY, nonce: nil))
+    refused(identity_header("POST", PATH, BODY, unsigned: ["X-Leverage-Nonce"]))
+    refused(identity_header("POST", PATH, BODY, nonce: "short"))
+    refused(identity_header("POST", PATH, BODY, nonce: "#{"A" * 21}+"))
+    refused(identity_header("POST", PATH, BODY, nonce: "A" * 23))
+    assert_empty @sts.calls
+    assert verify(identity_header("POST", PATH, BODY, nonce: "#{"A" * 20}-_"))
+  end
+
+  test "a nonce already accepted is refused, even under a fresh signature" do
+    nonce = SecureRandom.urlsafe_base64(16)
+    assert verify(identity_header("POST", PATH, BODY, nonce: nonce, time: 2.seconds.ago.change(usec: 0)))
+    refused(identity_header("POST", PATH, BODY, nonce: nonce))
+    assert_equal 1, @sts.calls.size
   end
 
   test "each route answers only its own role, of the configured apps account" do

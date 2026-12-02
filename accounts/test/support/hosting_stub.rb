@@ -69,22 +69,22 @@ module HostingStub
   # The identity header the hosting service sends (hosting-api.md, "The
   # identity header"), signed with made-up credentials as its StsIdentity
   # adapter signs it. Each option breaks one of the checks.
-  # The hosting service signs each call afresh; X-Amz-Date has whole seconds,
-  # so a test's headers step back one second each to stay distinct.
+  # Each header carries a fresh random nonce, as the hosting service's do,
+  # so headers signed in the same second are distinct; nonce: nil leaves it
+  # out.
   def identity_header(method, path, body, role: "leverage-hosting", time: nil, audience: "leverage-accounts",
     digest: nil, region: "us-east-1", url: Hosting::Identity::STS_URL, sts_body: Hosting::Identity::STS_BODY,
-    unsigned: [], extra: {})
-    @signed_headers = (@signed_headers || 0) + 1
-    @first_signed_at ||= Time.current.change(usec: 0)
-    time ||= @first_signed_at - @signed_headers.seconds
+    nonce: SecureRandom.urlsafe_base64(16), unsigned: [], extra: {})
+    time ||= Time.current.change(usec: 0)
     @sts.arn = HostingStub.role_arn(role)
     headers = {
       "Content-Type" => "application/x-www-form-urlencoded; charset=utf-8",
       "Host" => "sts.#{region}.amazonaws.com",
       "X-Leverage-Audience" => audience,
+      "X-Leverage-Nonce" => nonce,
       "X-Leverage-Request-Digest" => digest || OpenSSL::Digest::SHA256.hexdigest("#{method}\n#{path}\n#{body}"),
       "X-Amz-Date" => time.utc.strftime("%Y%m%dT%H%M%SZ")
-    }
+    }.compact
     signed = headers.reject { |name, _| unsigned.include?(name) }
     signer = Aws::Sigv4::Signer.new(service: "sts", region: region, access_key_id: "ASIAEXAMPLEHOSTING",
       secret_access_key: "synthetic", session_token: "synthetic-session", apply_checksum_header: false)

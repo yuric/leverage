@@ -90,6 +90,20 @@ class AdaptersTest < Minitest::Test
     authorization = headers["Authorization"]
     assert_match %r{\AAWS4-HMAC-SHA256 Credential=ASIAEXAMPLEEXAMPLE/20261201/us-east-1/sts/aws4_request, }, authorization
     signed = authorization[/SignedHeaders=([^,]+)/, 1].split(";")
-    %w[host x-amz-date x-leverage-audience x-leverage-request-digest].each { |name| assert_includes signed, name }
+    %w[host x-amz-date x-leverage-audience x-leverage-nonce x-leverage-request-digest].each { |name| assert_includes signed, name }
+  end
+
+  # Each header carries a signed random nonce of 128 bits, base64url without
+  # padding, so two identical calls in the same second are two distinct
+  # headers, and neither is taken for a replay of the other.
+  def test_each_identity_header_carries_a_fresh_signed_nonce
+    credentials = Aws::Credentials.new("ASIAEXAMPLEEXAMPLE", "made-up-secret", "made-up-session-token")
+    identity = Hosting::AwsAdapters::StsIdentity.new(credentials_provider: credentials, clock: -> { Time.utc(2026, 12, 1, 10) })
+    headers = Array.new(2) { JSON.parse(identity.call("GET", "/hosting/v1/accounts/x/live-apps-limit", "").unpack1("m0"))["headers"] }
+    nonces = headers.map { |each| each["X-Leverage-Nonce"] }
+    nonces.each { |nonce| assert_match(/\A[A-Za-z0-9_-]{22}\z/, nonce) }
+    refute_equal(*nonces)
+    refute_equal(*headers.map { |each| each["Authorization"] })
+    assert_equal(*headers.map { |each| each["X-Amz-Date"] })
   end
 end

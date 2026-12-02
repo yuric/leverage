@@ -123,10 +123,12 @@ The hosting service calls these routes
 ([hosting-api.md](../docs/hosted-apps/hosting-api.md#calls-to-the-account-service)).
 Each answers only a call whose `X-Leverage-Hosting-Identity` header is a
 signed `sts:GetCallerIdentity` request for this exact call: the service
-checks the audience, the call digest, the signed headers and a five-minute
-freshness window, forwards the request to `sts.us-east-1.amazonaws.com`
-and no other host, and accepts only the route's role of the configured
-apps account. A header is good for one call.
+checks the audience, the call digest, the signed headers, a signed
+random nonce and a five-minute freshness window, forwards the request
+to `sts.us-east-1.amazonaws.com` and no other host, and accepts only the
+route's role of the configured apps account. A header is good for one
+call: its nonce is kept for the freshness window, and a second header with
+the same nonce is refused.
 
 | Method | Route | Role | Use |
 | --- | --- | --- | --- |

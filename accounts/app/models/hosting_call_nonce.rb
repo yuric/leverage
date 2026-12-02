@@ -1,18 +1,19 @@
-# The signatures of identity headers the account service has accepted, kept
-# for the header's freshness window, so a captured header is good for one
-# call (hosting-api.md, "The identity header").
+# The signed nonces of identity headers the account service has accepted,
+# kept for the header's freshness window, so a captured header is good for
+# one call while two identical calls in the same second, each with its own
+# nonce, both pass (hosting-api.md, "The identity header").
 class HostingCallNonce < ApplicationRecord
-  # True when this signature was not used before. Only a digest is kept.
-  def self.claim!(signature, expires_at)
-    insert_all([{ id: key(signature), expires_at: expires_at }], unique_by: :id).rows.any?
+  # True when this nonce was not used before. Only a digest is kept.
+  def self.claim!(nonce, expires_at)
+    insert_all([{ id: key(nonce), expires_at: expires_at }], unique_by: :id).rows.any?
   end
 
   # A quick refusal before STS is asked; claim! still decides.
-  def self.used?(signature)
-    exists?(id: key(signature))
+  def self.used?(nonce)
+    exists?(id: key(nonce))
   end
 
-  def self.key(signature) = OpenSSL::Digest::SHA256.hexdigest(signature)
+  def self.key(nonce) = OpenSSL::Digest::SHA256.hexdigest(nonce)
   private_class_method :key
 
   def self.prune
