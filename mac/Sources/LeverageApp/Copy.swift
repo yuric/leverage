@@ -18,7 +18,7 @@ enum CopyCatalogs {
         ShellCopy.self,
         CommandMenuCopy.self,
         SignInCopy.self,
-        BoardCopy.self,
+        BoardCopy.self, BoardListCopy.self, WorkspaceLabelCopy.self, SavedViewsCopy.self,
         AddTaskCopy.self,
         TaskPageCopy.self,
         AgentsCopy.self,

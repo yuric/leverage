@@ -223,10 +223,13 @@ final class CommandMenuModel {
         if entry.destination != .addTask { context.setup.skipAssistant() }
         switch entry.destination {
         case .inbox(let id): navigator.open(inboxItem: id)
-        case .screen(let place): navigator.show(place)
+        case .screen(let place):
+            if place == .board { navigator.selectBoard() }
+            else { navigator.show(place) }
         case .task(let id): navigator.open(task: id)
         case .project(let id): navigator.showProjectAlone(id)
-        case .view, .label: navigator.show(.board)
+        case .view(let id): navigator.selectSavedView(id)
+        case .label(let id): navigator.selectLabel(id)
         case .agent(let id): navigator.open(seat: id)
         case .addTask: navigator.presentAddTask()
         case .openSelectedTask:

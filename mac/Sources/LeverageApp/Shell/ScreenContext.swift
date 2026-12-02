@@ -19,7 +19,52 @@ final class Navigator {
     var boardLayout: ViewLayout = .board
     var boardGrouping: ViewGrouping = .none
     var boardSorting: ViewSorting = .priority
+    private(set) var savedViewID: UUID?
+    @ObservationIgnored private var appliedSavedView: SavedView?
+    @ObservationIgnored private var previousBoardPresentation: (ViewLayout, ViewGrouping, ViewSorting)?
     var selectedListRowID: BoardListGroup.Row.ID?
+
+    func selectSavedView(_ id: UUID) {
+        if savedViewID != id {
+            if savedViewID == nil { previousBoardPresentation = (boardLayout, boardGrouping, boardSorting) }
+            savedViewID = id
+            appliedSavedView = nil
+            (boardLayout, boardGrouping, boardSorting) = (.list, .none, .priority)
+            selectListRow(nil)
+        }
+        show(.board)
+    }
+
+    func adopt(_ view: SavedView) {
+        guard view.id == savedViewID, view != appliedSavedView else { return }
+        appliedSavedView = view
+        (boardLayout, boardGrouping, boardSorting) = (view.layout, view.grouping, view.sorting)
+    }
+
+    private func leaveSavedView() {
+        savedViewID = nil
+        appliedSavedView = nil
+        if let previousBoardPresentation {
+            (boardLayout, boardGrouping, boardSorting) = previousBoardPresentation
+            self.previousBoardPresentation = nil
+        }
+    }
+
+    func selectBoard() {
+        if savedViewID != nil {
+            leaveSavedView()
+            selectListRow(nil)
+        }
+        show(.board)
+    }
+
+    func selectLabel(_ id: UUID) {
+        leaveSavedView()
+        boardFilter = BoardFilter()
+        boardFilter.options.labelIDs = [id]
+        selectListRow(nil)
+        show(.board)
+    }
 
     func selectListRow(_ id: BoardListGroup.Row.ID?) {
         selectedListRowID = id
@@ -71,6 +116,7 @@ final class Navigator {
 
     /// Opens the Board scoped to this project, or to All projects for nil.
     func selectProject(_ id: UUID?) {
+        leaveSavedView()
         boardFilter.projectID = id
         selectListRow(nil)
         show(.board)
@@ -79,7 +125,7 @@ final class Navigator {
     /// Opens the Board on this project with no agent filter, so a task just
     /// saved into it shows (the Imaginarium's See it on the board, FR-040).
     func showProjectAlone(_ id: UUID?) {
-        boardFilter.agentID = nil
+        boardFilter = BoardFilter(projectID: id)
         selectProject(id)
     }
 
@@ -171,6 +217,7 @@ final class ScreenContext {
     let runtime: any AppRuntime
     let board: BoardModel
     let workspaceLabels: WorkspaceLabelsModel
+    let savedViews: SavedViewsModel
     @ObservationIgnored private var selectedTaskPage: TaskPageModel?
     @ObservationIgnored lazy var chat = ChatModel(api: owner)
     @ObservationIgnored lazy var needsYou = NeedsYouModel(
@@ -208,6 +255,7 @@ final class ScreenContext {
         self.runtime = runtime
         self.board = BoardModel(api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) })
         self.workspaceLabels = WorkspaceLabelsModel(api: owner)
+        self.savedViews = SavedViewsModel(api: owner)
         self.inbox = InboxWatcher(
             owner: owner, notifier: runtime.notifier, cursor: runtime.inboxCursor,
             select: { [navigator] in navigator.show(.needsYou) })
@@ -232,15 +280,18 @@ final class ScreenContext {
     }
 
     func taskPageModel(for presentation: Navigator.TaskPresentation) -> TaskPageModel {
-        if let model = presentation.model { return model }
+        if let model = presentation.model {
+            if selectedTaskPage === model { selectedTaskPage = nil }
+            return model
+        }
         let editing = presentation === navigator.taskPresentation && navigator.takeEditRequest(for: presentation.taskID)
         let model: TaskPageModel
         if !editing, let selectedTaskPage, selectedTaskPage.taskID == presentation.taskID {
             model = selectedTaskPage
         } else {
             model = makeTaskPageModel(for: presentation.taskID, editing: editing)
-            selectedTaskPage = model
         }
+        selectedTaskPage = nil
         presentation.model = model
         return model
     }
@@ -265,14 +316,41 @@ final class ScreenContext {
         return id
     }
 
+    var activeSavedView: ViewWithCount? {
+        guard let id = navigator.savedViewID else { return nil }
+        return savedViews.selected?.view.id == id ? savedViews.selected?.view : savedViews.views.first { $0.id == id }
+    }
+
+    var activeSavedRead: ViewTasks? {
+        guard let read = savedViews.selected, read.view.id == navigator.savedViewID else { return nil }
+        return read
+    }
+
+    var boardLanes: [LaneContent] {
+        if navigator.savedViewID == nil { return board.lanes(matching: navigator.boardFilter) }
+        return board.lanes(cards: activeSavedRead.map(board.cards) ?? [],
+                           includingCancelled: activeSavedView?.view.filters.states.contains(.cancelled) == true)
+    }
+
     var boardListGroups: [BoardListGroup] {
-        BoardListGroup.make(cards: board.matchingCards(navigator.boardFilter), grouping: navigator.boardGrouping,
-                            sorting: navigator.boardSorting, projects: paneProjects)
+        let cards = if navigator.savedViewID == nil { board.matchingCards(navigator.boardFilter) }
+        else { activeSavedRead.map(board.cards) ?? [] }
+        return BoardListGroup.make(cards: cards, grouping: navigator.boardGrouping,
+                                   sorting: navigator.boardSorting, projects: paneProjects)
     }
 
     private var boardTaskIDs: [UUID] {
         if navigator.boardLayout == .list { return boardListGroups.flatMap(\.rows).map(\.id.task) }
-        return board.visibleTaskIDs(matching: navigator.boardFilter)
+        return boardLanes.flatMap(\.cards).map(\.id)
+    }
+
+    func watchSavedViews() async {
+        let subscription = feed.subscribe { [weak self] events in
+            guard events.contains(where: { [.labelCreated, .labelChanged, .labelRemoved].contains($0.type) }) else { return }
+            Task { await self?.workspaceLabels.load() }
+        }
+        defer { subscription.cancel() }
+        await savedViews.watch(feed: feed)
     }
 
     /// The Needs you tab's count: the server's open items and the app's own.

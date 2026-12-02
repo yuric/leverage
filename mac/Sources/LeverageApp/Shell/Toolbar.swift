@@ -16,7 +16,7 @@ struct Toolbar: View {
                 .buttonStyle(.link)
                 .font(.system(size: Tokens.FontSize.body, weight: .semibold))
             }
-            Text(title.text)
+            Text(verbatim: context.navigator.place == .board ? (context.activeSavedView?.view.name ?? title.text) : title.text)
                 .font(.system(size: Tokens.FontSize.head, weight: .semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(ShellCopy.addTask.text) {

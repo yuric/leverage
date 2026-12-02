@@ -107,7 +107,7 @@ extension ScreenContext {
                 }
                 return true
             }
-            let ids = board.visibleTaskIDs(matching: navigator.boardFilter)
+            let ids = boardLanes.flatMap(\.cards).map(\.id)
             if movement == 0 {
                 guard let id = navigator.selectedBoardTaskID, ids.contains(id) else { return false }
                 navigator.open(task: id)

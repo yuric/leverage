@@ -290,20 +290,24 @@ final class BoardModel {
     }
 
     func matchingCards(_ filter: BoardFilter) -> [BoardCard] {
-        cards.filter { card in
-            (showCancelled || card.state != .cancelled)
-                && (filter.projectID == nil || filter.projectID == card.projectID)
-                && (filter.agentID == nil || filter.agentID == card.agentID)
-        }
+        cards.filter { filter.matches($0, showCancelled: showCancelled, asOf: asOf) }
     }
 
     func lanes(matching filter: BoardFilter) -> [LaneContent] {
-        lanes(cards: matchingCards(filter), includingCancelled: showCancelled)
+        lanes(cards: matchingCards(filter), includingCancelled: filter.includesCancelled(showCancelled: showCancelled))
     }
 
     func lanes(cards: [BoardCard], includingCancelled: Bool) -> [LaneContent] {
         let shown = includingCancelled ? BoardLane.standard + [.cancelled] : BoardLane.standard
         return shown.map { lane in LaneContent(lane: lane, cards: cards.filter { $0.lane == lane }) }
+    }
+
+    func cards(from view: ViewTasks) -> [BoardCard] {
+        let names = Dictionary(agents.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return view.tasks.map {
+            BoardCard(task: $0, seatNames: names, reviewerSeatExists: $0.reviewerSeatExists == true, accounts: accounts,
+                      clock: clock)
+        }
     }
 
     func visibleTaskIDs(matching filter: BoardFilter) -> [UUID] {

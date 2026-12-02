@@ -35,6 +35,16 @@ struct BoardView: View {
         .task {
             model.attach(to: context.feed)
             await model.load()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: SavedViewsModel.refreshEvery) } catch { return }
+                await model.load()
+            }
+        }
+        .task(id: context.navigator.savedViewID) {
+            await context.savedViews.select(context.navigator.savedViewID)
+        }
+        .onChange(of: context.activeSavedView?.view, initial: true) { _, view in
+            if let view { context.navigator.adopt(view) }
         }
         .onDisappear { model.detach() }
     }
@@ -49,6 +59,7 @@ struct BoardContent: View {
     @Environment(ScreenContext.self) private var context: ScreenContext?
     @State private var isManagingLabels = false
     @State private var labelTask: TaskPageModel?
+    @State private var viewDraft: ViewEditorDraft?
 
     /// The finished task's card, while the setup checklist shows.
     private var litCardID: UUID? {
@@ -57,26 +68,33 @@ struct BoardContent: View {
     }
 
     private var listGroups: [BoardListGroup] {
-        BoardListGroup.make(cards: model.matchingCards(navigator.boardFilter), grouping: navigator.boardGrouping,
-                            sorting: navigator.boardSorting, projects: projects)
+        guard navigator.boardLayout == .list else { return [] }
+        return context?.boardListGroups ?? BoardListGroup.make(
+            cards: model.matchingCards(navigator.boardFilter), grouping: navigator.boardGrouping,
+            sorting: navigator.boardSorting, projects: projects)
     }
+
+    private var lanes: [LaneContent] { context?.boardLanes ?? model.lanes(matching: navigator.boardFilter) }
+
+    private var isSavedView: Bool { navigator.savedViewID != nil }
 
     private var visibleIDs: [UUID] {
         if navigator.boardLayout == .list { return listGroups.flatMap(\.rows).map(\.id.task) }
-        return model.visibleTaskIDs(matching: navigator.boardFilter)
+        return lanes.flatMap(\.cards).map(\.id)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             controls
             if navigator.boardLayout == .list { listControls }
-            if model.state == .loading {
+            if model.state == .loading && !isSavedView {
                 Text(BoardCopy.loading.text)
                     .font(.system(size: Tokens.FontSize.body))
                     .foregroundStyle(Tokens.Palette.text2)
             }
-            scrollingCards
+            viewContents
         }
+        .sheet(item: $viewDraft, content: viewEditor)
         .sheet(isPresented: $isManagingLabels, content: labelsManager)
         .sheet(isPresented: Binding(get: { labelTask != nil }, set: { if !$0 { labelTask = nil } }),
                content: labelsEditor)
@@ -101,16 +119,71 @@ struct BoardContent: View {
                     .font(.system(size: Tokens.FontSize.body, weight: .medium))
                     .foregroundStyle(Tokens.Tone.stop.foreground)
             }
-            projectPicker
-            agentPicker
+            if !isSavedView {
+                if navigator.boardFilter.options.projectIDs.count <= 1 { projectPicker }
+                if navigator.boardFilter.options.agentIDs.count <= 1 { agentPicker }
+            }
             Spacer(minLength: 0)
             layoutPicker
-            if context != nil {
-                Button(WorkspaceLabelCopy.manage.text) { isManagingLabels = true }
+            if !isSavedView, navigator.boardFilter.options.states.isEmpty {
+                Toggle(BoardCopy.showCancelled.text, isOn: $model.showCancelled)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: Tokens.FontSize.small))
             }
-            Toggle(BoardCopy.showCancelled.text, isOn: $model.showCancelled)
-                .toggleStyle(.checkbox)
-                .font(.system(size: Tokens.FontSize.small))
+            if context != nil { boardMenu }
+        }
+    }
+
+    private var boardMenu: some View {
+        Menu(SavedViewsCopy.views.text) {
+            if let view = context?.activeSavedView?.view {
+                Button(SavedViewsCopy.editView.text) {
+                    viewDraft = ViewEditorDraft(target: .existing(view), filters: view.filters, layout: navigator.boardLayout,
+                                               grouping: navigator.boardGrouping, sorting: navigator.boardSorting)
+                }
+            } else if !isSavedView {
+                Button(SavedViewsCopy.filters.text) {
+                    viewDraft = ViewEditorDraft(target: .filters, filters: navigator.boardFilter.options,
+                                               layout: navigator.boardLayout, grouping: navigator.boardGrouping,
+                                               sorting: navigator.boardSorting)
+                }
+                Button(SavedViewsCopy.saveView.text) {
+                    let position = (context?.savedViews.views.map(\.view.position).max() ?? -1) + 1
+                    viewDraft = draft(.new(position: position))
+                }
+            }
+            Button(WorkspaceLabelCopy.manage.text) { isManagingLabels = true }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    @ViewBuilder private var viewContents: some View {
+        if isSavedView, let failure = context?.savedViews.selectionFailure {
+            VStack(alignment: .leading) {
+                Text(failure.text).foregroundStyle(Tokens.Tone.stop.foreground)
+                Button(ShellCopy.tryAgain.text) { Task { await context?.savedViews.refresh() } }
+            }
+        }
+        if isSavedView, let view = context?.activeSavedView, !view.missingLabelIDs.isEmpty {
+            Text(SavedViewsCopy.missingLabel.text).foregroundStyle(Tokens.Tone.wait.foreground)
+        } else if isSavedView, context?.activeSavedRead == nil {
+            if context?.savedViews.selectionFailure == nil { ProgressView(SavedViewsCopy.loading.text) }
+        } else {
+            scrollingCards
+        }
+    }
+
+    private func draft(_ target: ViewEditorDraft.Target) -> ViewEditorDraft {
+        .init(target: target, filters: navigator.boardFilter.saved(showCancelled: model.showCancelled),
+              layout: navigator.boardLayout, grouping: navigator.boardGrouping, sorting: navigator.boardSorting)
+    }
+
+    @ViewBuilder private func viewEditor(_ draft: ViewEditorDraft) -> some View {
+        if let context {
+            SavedViewEditor(draft: draft, projects: projects, agents: model.agents,
+                            labels: context.workspaceLabels, model: context.savedViews,
+                            applyFilters: { navigator.boardFilter.options = $0 },
+                            openSavedView: navigator.selectSavedView, dismiss: { viewDraft = nil })
         }
     }
 
@@ -139,11 +212,11 @@ struct BoardContent: View {
 
     @ViewBuilder private var cards: some View {
         if navigator.boardLayout == .list {
-            BoardListRows(groups: listGroups, projects: projects, asOf: model.asOf,
+            BoardListRows(groups: listGroups, projects: projects, asOf: context?.activeSavedRead?.asOf ?? model.asOf,
                           selected: navigator.selectedListRowID, select: navigator.selectListRow, open: open,
                           setLabels: { id in beginSettingLabels(id) })
         } else {
-            BoardLanes(lanes: model.lanes(matching: navigator.boardFilter),
+            BoardLanes(lanes: lanes,
                        open: open, selected: navigator.selectedBoardTaskID)
                 .padding(.bottom, 8)
         }
