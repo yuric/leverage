@@ -116,6 +116,11 @@ class AccessResponsesTest < ActionDispatch::IntegrationTest
     assert_equal revision, item.reload.revision
     refute_equal "answer", Leverage::Reads::NextItem.call(@builder).fetch("kind")
 
+    other = @scenario.task(state: "working", builder: @builder)
+    refute_equal "answer", Leverage::Reads::NextItem.call(@builder).fetch("kind")
+    command("release_task", @token, { "reason" => "stopping" }, ids: { "id" => other.id })
+    command("cancel_task", @scenario.owner_token, {}, ids: { "id" => other.id })
+
     command("grant_access", @scenario.owner_token, { "access_request_id" => access.id })
     call("claim_next_task", token: @token, key: new_key)
     assert_response :ok

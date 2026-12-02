@@ -22,7 +22,8 @@ module Leverage
     #                     (tasks.resume_pending_since, DB-35).
     #   answer            an unread answer, or overturn, to a question this
     #                     seat asked on a task it still holds, or an unread
-    #                     response to one of its access requests (FR-138).
+    #                     response to its open access request on that task
+    #                     (FR-138).
     #   action            the builder has a fresh Finishing lease and has
     #                     not acknowledged its briefing under that lease.
     #   rework            a failed review or the owner sent the task back
@@ -72,7 +73,7 @@ module Leverage
           item = (task && task_item(seat, task)) || (review && review_item(seat, review))
           return item if item && !%w[action rework].include?(item.fetch("kind"))
 
-          access = unread_access(seat)
+          access = unread_access(seat, task) if task
           return access if access
           return item if item
           mention = Mentions.offer(seat)
@@ -146,15 +147,16 @@ module Leverage
           id && item("answer", id).merge("answer_kind" => "question")
         end
 
-        def unread_access(seat)
+        def unread_access(seat, task)
           return unless Roles.acts_as?(seat.role, "builder")
 
-          open_holds = Hold.where(workspace_id: seat.workspace_id, reason: "access", closed_at: nil).select(:id)
-          pair = AccessResponse.joins(:access_request)
+          open_holds = Hold.where(workspace_id: seat.workspace_id, task_id: task.id, reason: "access", closed_at: nil).select(:id)
+          id = AccessResponse.joins(:access_request)
             .where(workspace_id: seat.workspace_id, read_at: nil,
-              access_requests: { workspace_id: seat.workspace_id, asking_seat_id: seat.id, hold_id: open_holds })
-            .where.not(text: nil).order(:created_at, :id).pick(:access_request_id, "access_requests.task_id")
-          pair && item("answer", pair.first).merge("answer_kind" => "access", "task_id" => pair.last)
+              access_requests: { workspace_id: seat.workspace_id, task_id: task.id,
+                asking_seat_id: seat.id, hold_id: open_holds })
+            .where.not(text: nil).order(:created_at, :id).pick(:access_request_id)
+          id && item("answer", id).merge("answer_kind" => "access", "task_id" => task.id)
         end
 
         def review_item(seat, review)
