@@ -3,10 +3,9 @@ import SwiftUI
 
 struct ChatView: View {
     @Environment(ScreenContext.self) private var context
-    @State private var state = ScreenModelBox<ChatModel>()
 
     var body: some View {
-        ChatContent(model: state.model { ChatModel(api: context.owner) }, context: context)
+        ChatContent(model: context.chat, context: context)
     }
 }
 
@@ -14,6 +13,7 @@ struct ChatContent: View {
     @Bindable var model: ChatModel
     let context: ScreenContext
     @State private var askingAnotherThan: UUID?
+    @State private var visibleMessageID: UUID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -51,13 +51,9 @@ struct ChatContent: View {
         }
     }
 
-    private struct ScrollTarget: Equatable {
-        let linked: UUID?
-        let newest: UUID?
-    }
-
     private var thread: some View {
-        ScrollViewReader { reader in
+        let sourceID = model.loadedSource(context.navigator.chatMessageID)
+        return ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if model.before != nil {
@@ -73,15 +69,17 @@ struct ChatContent: View {
                         bubble(row).id(row.message.id)
                     }
                 }
+                .scrollTargetLayout()
             }
             .defaultScrollAnchor(.bottom)
-            .task(id: ScrollTarget(linked: context.navigator.chatMessageID, newest: model.messages.last?.id)) {
-                if let target = context.navigator.chatMessageID,
-                   model.messages.contains(where: { $0.message.id == target }) {
-                    reader.scrollTo(target, anchor: .center)
-                } else if let last = model.messages.last?.message.id {
-                    reader.scrollTo(last, anchor: .bottom)
+            .scrollPosition(id: $visibleMessageID, anchor: .bottom)
+            .onChange(of: model.messages.last?.id, initial: true) { previous, newest in
+                if context.navigator.chatMessageID == nil && (visibleMessageID == nil || visibleMessageID == previous) {
+                    visibleMessageID = newest
                 }
+            }
+            .task(id: sourceID) {
+                if let sourceID { reader.scrollTo(sourceID, anchor: .center) }
             }
         }
         .frame(maxHeight: .infinity)

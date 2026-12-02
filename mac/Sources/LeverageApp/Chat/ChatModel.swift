@@ -23,6 +23,11 @@ final class ChatModel {
 
     init(api: any OwnerAPI) { self.api = api }
 
+    func loadedSource(_ id: UUID?) -> UUID? {
+        guard let id, messages.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
+
     func follow(revealing messageID: UUID? = nil, every interval: Duration = .seconds(4)) async {
         var reveal = messageID
         while !Task.isCancelled {
@@ -42,9 +47,8 @@ final class ChatModel {
             var remaining = Set([messages.first?.id, messageID].compactMap { $0 })
             repeat {
                 let page = try await api.ownerChat(before: cursor)
-                // Each page arrives newest first. Prepend older pages after
-                // reversing their server order, which also breaks timestamp ties.
-                collected.insert(contentsOf: page.messages.reversed(), at: 0)
+                // The server orders each page oldest first, including timestamp ties.
+                collected.insert(contentsOf: page.messages, at: 0)
                 let previousCursor = cursor
                 cursor = page.before
                 if previousCursor == cursor { cursor = nil }
@@ -68,7 +72,7 @@ final class ChatModel {
         do {
             let page = try await api.ownerChat(before: before)
             try Task.checkCancellation()
-            messages.insert(contentsOf: page.messages.reversed(), at: 0)
+            messages.insert(contentsOf: page.messages, at: 0)
             self.before = page.before == before ? nil : page.before
             readFailure = nil
             await readNames()

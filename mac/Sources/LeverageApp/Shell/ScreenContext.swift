@@ -161,6 +161,7 @@ final class ScreenContext {
     let navigator: Navigator
     let runtime: any AppRuntime
     let board: BoardModel
+    @ObservationIgnored lazy var chat = ChatModel(api: owner)
     @ObservationIgnored lazy var needsYou = NeedsYouModel(
         api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) },
         openTask: { [navigator] task, editing in navigator.open(task: task, editing: editing) },

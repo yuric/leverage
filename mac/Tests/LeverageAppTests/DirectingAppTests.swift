@@ -8,14 +8,15 @@ import Testing
 @MainActor
 @Suite("Directing agents in the app")
 struct DirectingAppTests {
-    @Test("FR-125 and FR-127 reverse paged messages and display the workspace notice")
+    @Test("FR-125 and FR-127 preserve the server's oldest-first order across cursor pages")
     func chatOrder() async {
         let owner = FakeOwnerAPI()
-        let older = message("First"), boundary = message("Second"), newest = message("Third")
+        let oldest = message("First"), older = message("Second")
+        let boundary = message("Third"), newest = message("Fourth")
         owner.script {
             $0.ownerChat = { before in
-                if before == boundary.id { return OwnerChatPage(messages: [older]) }
-                return OwnerChatPage(messages: [newest, boundary], before: boundary.id)
+                if before == boundary.id { return OwnerChatPage(messages: [oldest, older]) }
+                return OwnerChatPage(messages: [boundary, newest], before: boundary.id)
             }
         }
         let model = ChatModel(api: owner)
@@ -23,10 +24,28 @@ struct DirectingAppTests {
         #expect(model.messages.map(\.id) == [boundary.id, newest.id])
         #expect(model.before == boundary.id)
         await model.loadEarlier()
-        #expect(model.messages.map(\.id) == [older.id, boundary.id, newest.id])
+        #expect(model.messages.map(\.id) == [oldest.id, older.id, boundary.id, newest.id])
         #expect(model.before == nil)
         #expect(owner.calls.last(where: { $0.operation == .getOwnerChat })?.query["before"] == boundary.id.contractString)
         #expect(ChatCopy.notice.text == "Every connected agent can read this chat.")
+    }
+
+    @Test("FR-154 reveals a linked older message once its page arrives while the newest message stays the same")
+    func revealsRetainedChatSource() async {
+        let owner = FakeOwnerAPI()
+        let older = message("Older source"), newest = message("Latest")
+        owner.script {
+            $0.ownerChat = { before in
+                if before == newest.id { return OwnerChatPage(messages: [older]) }
+                return OwnerChatPage(messages: [newest], before: newest.id)
+            }
+        }
+        let model = ChatModel(api: owner)
+        await model.load()
+        #expect(model.loadedSource(older.id) == nil)
+        await model.load(revealing: older.id)
+        #expect(model.messages.last?.id == newest.id)
+        #expect(model.loadedSource(older.id) == older.id)
     }
 
     @Test("FR-126, FR-133 and FR-135 send text, seat, task, delegation and No project in one post")
@@ -64,6 +83,37 @@ struct DirectingAppTests {
             "new_task_request": .object(["project_id": .null])
         ]))
         #expect(model.draft == MentionDraft())
+    }
+
+    @Test("FR-126 preserves an ambiguous send and its key when the owner leaves Chat and returns")
+    func retriesAcrossNavigation() async throws {
+        let rig = ShellRig()
+        let context = ScreenContext(owner: rig.owner, feed: EventFeed(owner: rig.owner),
+                                    health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper), runtime: rig.runtime)
+        rig.owner.script {
+            $0.postChatMessage = { _, _ in throw URLError(.timedOut) }
+            $0.ownerChat = { _ in OwnerChatPage(messages: []) }
+        }
+        context.navigator.show(.chat)
+        let chat = context.chat
+        chat.draft.text = "Please check this."
+        chat.draft.pickAgent(id: UUID(), name: "Claude")
+        await chat.send()
+
+        context.navigator.show(.needsYou)
+        context.navigator.show(.chat)
+        #expect(context.chat === chat)
+        #expect(context.chat.draft.text == "Please check this.")
+        rig.owner.script {
+            $0.postChatMessage = { _, key in
+                .completed(ChatPosted(messageID: UUID(), mentionIDs: [UUID()]), key: key.value, command: .postChatMessage)
+            }
+        }
+        await context.chat.send()
+        let writes = rig.owner.calls.filter { $0.operation == .postChatMessage }
+        try #require(writes.count == 2)
+        #expect(writes[0].key == writes[1].key)
+        #expect(writes[0].body == writes[1].body)
     }
 
     @Test("FR-130 and FR-136 send distinct commands for Ask again, withdrawal and deletion")
