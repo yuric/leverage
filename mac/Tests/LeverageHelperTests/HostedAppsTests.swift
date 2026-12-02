@@ -31,7 +31,13 @@ final class HostedRig: @unchecked Sendable {
         let manifest = #"{"stack": "web_app", "port": 8080, "health_check_path": "/health", "database": true}"#
         try write(manifest + "\n", to: work.appendingPathComponent(AppManifest.fileName))
         try write("console.log('hi')\n", to: work.appendingPathComponent("server.js"))
+        try scenario("{}")
     }
+
+    /// What every scenario of the stand-in docker starts from: an engine
+    /// with the containerd image store, whose push reports the digest the
+    /// build made.
+    static let baseScenario: [String: JSONValue] = ["push_digest": .string("built")]
 
     private let hostedSession: String?
     private let hasHosting: Bool
@@ -46,9 +52,12 @@ final class HostedRig: @unchecked Sendable {
             timings: fastHosted, log: quietLog)
     }
 
-    func scenario(_ json: String) throws {
+    /// The stand-in docker's scenario: `json`'s keys over `baseScenario`'s.
+    func scenario(_ json: String, base: [String: JSONValue] = HostedRig.baseScenario) throws {
+        let given = try JSONDecoder().decode([String: JSONValue].self, from: Data(json.utf8))
+        let merged = base.merging(given) { _, new in new }
         try FileManager.default.createDirectory(at: rig.tools.state, withIntermediateDirectories: true)
-        try Data(json.utf8).write(to: rig.tools.state.appendingPathComponent("docker.json"))
+        try JSONEncoder().encode(merged).write(to: rig.tools.state.appendingPathComponent("docker.json"))
     }
 
     /// Each line of the stand-in docker's call log.
@@ -73,8 +82,11 @@ final class HostedRig: @unchecked Sendable {
         _ kind: HelperRequestKind, snapshotHash: String? = nil, digest: String? = nil, shared: Bool? = nil,
         scope: RemoveAppScope? = nil, grantID: String? = nil
     ) -> HelperRequest {
-        helperRequest(kind, params: HelperRequestParams(
-            taskID: task, actionID: action, snapshotHash: snapshotHash, imageDigest: digest,
+        // A deploy names the approved snapshot, as the server sends it.
+        let hash = snapshotHash
+            ?? (kind == .deployApp ? body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self)?.snapshotHash : nil)
+        return helperRequest(kind, params: HelperRequestParams(
+            taskID: task, actionID: action, snapshotHash: hash, imageDigest: digest,
             workspaceID: kind == .snapshotWork || kind == .buildImage ? nil : workspace, shared: shared,
             catalogEntry: kind == .buildImage || kind == .deployApp ? catalogEntry : nil,
             grantID: grantID, scope: kind == .removeApp ? (scope ?? .app) : nil,
@@ -283,9 +295,10 @@ struct HostedDeployTests {
     @Test("a deploy with no catalog entry still names it null")
     func noCatalogEntry() async throws {
         let hosted = try HostedRig()
-        let (_, digest) = try await hosted.snapshotAndBuild()
+        let (hash, digest) = try await hosted.snapshotAndBuild()
         let request = helperRequest(.deployApp, params: HelperRequestParams(
-            taskID: hosted.task, actionID: hosted.action, imageDigest: digest, workspaceID: hosted.workspace))
+            taskID: hosted.task, actionID: hosted.action, snapshotHash: hash, imageDigest: digest,
+            workspaceID: hosted.workspace))
         #expect(await hosted.hosted.perform(request))
         let grantBody = try #require(hosted.service.requests.first { $0.path == "/v1/push-grants" }?.body)
         #expect(grantBody["catalog_entry"] == .null)
@@ -315,7 +328,7 @@ struct HostedDeployTests {
     }
 
     @Test("a push that fails, or reports another digest, is a failed deploy after Start action",
-          arguments: [#"{"push": "fail"}"#, #"{"push": "other_digest"}"#, #"{"login": "fail"}"#])
+          arguments: [#"{"push": "fail"}"#, #"{"push_digest": "other"}"#, #"{"login": "fail"}"#])
     func pushFails(scenario: String) async throws {
         let hosted = try HostedRig()
         let (_, digest) = try await hosted.snapshotAndBuild()

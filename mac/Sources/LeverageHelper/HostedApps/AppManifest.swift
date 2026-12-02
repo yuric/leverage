@@ -18,35 +18,53 @@ enum AppManifest {
         case invalid
     }
 
-    private struct File: Decodable {
-        let stack: String
-        let port: Int?
-        let healthCheckPath: String?
-        let database: Bool?
+    /// The ports a web app may name. The events front listens on the port
+    /// and runs the app on the next one, so 65535 is not among them.
+    static let ports = 1024...65534
 
-        enum CodingKeys: String, CodingKey {
-            case stack, port, database
-            case healthCheckPath = "health_check_path"
-        }
-    }
+    /// The characters a health check path may hold: those of a URL path,
+    /// without `$`, quotes, a backslash, spaces or control characters, so
+    /// that it reads the same in the generated Dockerfile's `ENV` line.
+    static let pathCharacters = Set(
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-._~%!*+,;=:@&?")
 
-    /// Reads and checks the manifest of a snapshot.
+    /// Reads and checks the manifest of a snapshot, strictly: a JSON object
+    /// with exactly the fields of its stack, `stack` one of the two stacks,
+    /// a web app's `port` from 1024 to 65534, its `health_check_path` a
+    /// path of at most 256 of `pathCharacters` beginning with `/`, and its
+    /// `database` true or false.
     static func read(snapshot: URL) throws(Failure) -> HostedManifest {
         let url = snapshot.appendingPathComponent(fileName)
         guard let data = FileManager.default.contents(atPath: url.path) else { throw .missing }
-        guard let file = try? JSONDecoder().decode(File.self, from: data) else { throw .invalid }
-        switch file.stack {
-        case "static_site":
-            guard file.port == nil, file.healthCheckPath == nil, file.database == nil else { throw .invalid }
+        guard data.count <= 4096,
+              let object = try? JSONDecoder().decode([String: JSONValue].self, from: data),
+              case .string(let stack)? = object["stack"] else { throw .invalid }
+        switch stack {
+        case HostedManifest.Stack.staticSite.rawValue:
+            guard Set(object.keys) == ["stack"] else { throw .invalid }
             return HostedManifest(stack: .staticSite)
-        case "web_app":
-            guard let port = file.port, (1024...65535).contains(port),
-                  let path = file.healthCheckPath, path.hasPrefix("/"), path.count <= 256,
-                  let database = file.database else { throw .invalid }
+        case HostedManifest.Stack.webApp.rawValue:
+            guard Set(object.keys) == ["stack", "port", "health_check_path", "database"],
+                  case .number(let number)? = object["port"], number.rounded() == number,
+                  let port = Int(exactly: number), ports.contains(port),
+                  case .string(let path)? = object["health_check_path"], path.hasPrefix("/"), path.utf8.count <= 256,
+                  path.allSatisfy(pathCharacters.contains),
+                  case .bool(let database)? = object["database"] else { throw .invalid }
             return HostedManifest(stack: .webApp, port: port, healthCheckPath: path, database: database)
         default:
             throw .invalid
         }
+    }
+
+    /// The ignore file the build gives with each generated Dockerfile
+    /// (`<Dockerfile>.dockerignore`, beside it, which BuildKit takes in
+    /// place of any `.dockerignore` of the context): what a snapshot never
+    /// holds (`WorkSnapshot.isExcluded`), and for a static site every
+    /// dot-file and dot-folder, so its image never holds one.
+    static func dockerignore(for manifest: HostedManifest) -> String {
+        var lines = ["**/.git", "**/node_modules", "**/.env", "**/.env.*", "**/.DS_Store", "**/.leverage-snapshot"]
+        if manifest.stack == .staticSite { lines.append("**/.*") }
+        return lines.joined(separator: "\n") + "\n"
     }
 
     /// The images the generated Dockerfiles start from, each pinned to a

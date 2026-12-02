@@ -1,0 +1,338 @@
+import Foundation
+import LeverageKit
+import LeverageTestSupport
+import Testing
+
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
+
+@testable import LeverageHelper
+
+extension HostedRig {
+    /// The files of the build context the stand-in docker kept for the
+    /// task's image, after the ignore file.
+    func builtContext() -> [String] {
+        let file = rig.tools.state.appendingPathComponent("docker-contexts.json")
+        guard let data = FileManager.default.contents(atPath: file.path),
+              let object = try? JSONDecoder().decode([String: [String]].self, from: data) else { return [] }
+        return object["leverage-app-\(task.contractString):building"] ?? []
+    }
+
+    /// The recorded snapshot of the task.
+    func snapshotFolder() throws -> URL {
+        let path = try #require(body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self)?.snapshotPath)
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    /// Writes `text` into the read-only snapshot, as an agent with the
+    /// owner's rights could.
+    func tamper(_ relative: String, _ text: String) throws {
+        let snapshot = try snapshotFolder()
+        let file = snapshot.appendingPathComponent(relative)
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: snapshot.path)
+        if manager.fileExists(atPath: file.path) {
+            try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        }
+        try write(text, to: file)
+    }
+
+    func writeSecretsAndJunk() throws {
+        try write("SECRET=made-up\n", to: work.appendingPathComponent(".env"))
+        try write("SECRET=made-up\n", to: work.appendingPathComponent(".env.production"))
+        try write("SECRET=made-up\n", to: work.appendingPathComponent("config/.env.local"))
+        try write("[remote]\n", to: work.appendingPathComponent(".git/config"))
+        try write("module.exports = 1\n", to: work.appendingPathComponent("node_modules/left-pad/index.js"))
+        try write("junk", to: work.appendingPathComponent(".DS_Store"))
+        try write("junk", to: work.appendingPathComponent("public/.DS_Store"))
+        try write("marker", to: work.appendingPathComponent(".leverage-snapshot"))
+    }
+
+    static let secretNames = [".env", ".env.production", "config/.env.local", ".git", ".git/config",
+                              "node_modules", "node_modules/left-pad/index.js", ".DS_Store", "public/.DS_Store",
+                              ".leverage-snapshot"]
+}
+
+@Suite("Hosted apps: snapshot exclusions (FR-173, FR-174)")
+struct HostedSnapshotExclusionTests {
+    @Test("a work folder's .env files, .git, node_modules and the like never reach the snapshot, its hash or the image")
+    func excluded() async throws {
+        let hosted = try HostedRig()
+        try write("{}", to: hosted.work.appendingPathComponent("config/app.json"))
+        try write("<h1>hi</h1>", to: hosted.work.appendingPathComponent("public/index.html"))
+        let clean = try WorkSnapshot.hash(hosted.work)
+        try hosted.writeSecretsAndJunk()
+        #expect(try WorkSnapshot.hash(hosted.work) == clean, "the hash ignores them")
+
+        let (hash, _) = try await hosted.snapshotAndBuild()
+        #expect(hash == clean)
+        let snapshot = try hosted.snapshotFolder()
+        let kept = try WorkSnapshot.entries(snapshot, all: true).map(\.path)
+        for name in HostedRig.secretNames { #expect(!kept.contains(name), "\(name) in the snapshot") }
+        #expect(kept.contains("server.js") && kept.contains("config") && kept.contains("public"))
+
+        let context = hosted.builtContext()
+        #expect(context.sorted() == ["config/app.json", "leverage-app.json", "public/index.html", "server.js"])
+        let build = try #require(hosted.dockerArguments().first { $0.starts(with: ["buildx", "build"]) })
+        #expect(build.last == snapshot.path)
+    }
+
+    @Test("a secret written into the snapshot after Submit leaves the hash alone and stays out of the image")
+    func ignoredInImage() async throws {
+        let hosted = try HostedRig()
+        #expect(await hosted.hosted.perform(hosted.request(.snapshotWork)))
+        let hash = try #require(hosted.body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self)?.snapshotHash)
+        try hosted.tamper(".env", "SECRET=planted\n")
+        try hosted.tamper("node_modules/x/index.js", "planted()\n")
+        #expect(await hosted.hosted.perform(hosted.request(.buildImage, snapshotHash: hash)))
+        #expect(hosted.builtContext().sorted() == ["leverage-app.json", "server.js"])
+    }
+
+    @Test("a static site's image holds no dot-file or dot-folder")
+    func staticSiteDotFiles() async throws {
+        let hosted = try HostedRig()
+        try FileManager.default.removeItem(at: hosted.work.appendingPathComponent("server.js"))
+        try write(#"{"stack": "static_site"}"#, to: hosted.work.appendingPathComponent(AppManifest.fileName))
+        try write("<h1>hi</h1>", to: hosted.work.appendingPathComponent("index.html"))
+        try write("hidden", to: hosted.work.appendingPathComponent(".htpasswd"))
+        try write("token", to: hosted.work.appendingPathComponent(".well-known/secret"))
+        try write("x", to: hosted.work.appendingPathComponent("assets/.cache/x"))
+        _ = try await hosted.snapshotAndBuild()
+        #expect(hosted.builtContext().sorted() == ["index.html", "leverage-app.json"])
+        #expect(AppManifest.dockerignore(for: HostedManifest(stack: .staticSite)).contains("**/.*"))
+        #expect(!AppManifest.dockerignore(for: HostedManifest(stack: .webApp, port: 8080, healthCheckPath: "/",
+                                                                database: false)).contains("**/.*\n"))
+    }
+
+    @Test("each generated Dockerfile gets an ignore file naming everything a snapshot leaves out")
+    func ignoreFileMatchesExclusions() {
+        for manifest in [HostedManifest(stack: .staticSite),
+                         HostedManifest(stack: .webApp, port: 8080, healthCheckPath: "/", database: true)] {
+            let lines = Set(AppManifest.dockerignore(for: manifest).split(separator: "\n").map(String.init))
+            for name in WorkSnapshot.excludedNames { #expect(lines.contains("**/" + name), "\(name)") }
+            #expect(lines.contains("**/.env.*"))
+        }
+        #expect(WorkSnapshot.isExcluded(name: ".env.local") && !WorkSnapshot.isExcluded(name: ".envrc"))
+        #expect(!WorkSnapshot.isExcluded(name: "env") && !WorkSnapshot.isExcluded(name: "git"))
+    }
+}
+
+@Suite("Hosted apps: the pushed digest is the approved one (FR-177)")
+struct HostedDigestTests {
+    @Test("an engine without the containerd image store reports the build unavailable and builds nothing")
+    func classicStore() async throws {
+        let hosted = try HostedRig()
+        #expect(await hosted.hosted.perform(hosted.request(.snapshotWork)))
+        let hash = try #require(hosted.body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self)?.snapshotHash)
+        try hosted.scenario(#"{"image_store": "classic"}"#)
+        #expect(!(await hosted.hosted.perform(hosted.request(.buildImage, snapshotHash: hash))))
+        #expect(hosted.body(.reportBuildUnavailable, as: ReportBuildUnavailableRequest.self)?.cause == .dockerNotRunning)
+        #expect(!hosted.dockerArguments().contains { $0.first == "buildx" })
+        #expect(hosted.rig.calls(.recordImageDigest).isEmpty)
+    }
+
+    @Test("docker info's driver status is read for the containerd snapshotter only")
+    func driverStatus() {
+        #expect(DockerTool.usesContainerdStore(#"[["driver-type","io.containerd.snapshotter.v1"]]"#))
+        #expect(!DockerTool.usesContainerdStore(#"[["Backing Filesystem","extfs"]]"#))
+        #expect(!DockerTool.usesContainerdStore("io.containerd.snapshotter.v1"))
+        #expect(!DockerTool.usesContainerdStore("null"))
+    }
+
+    @Test("a registry that reports another digest than the approved one is caught: nothing is deployed")
+    func mismatchCaught() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        // The stand-in's default: the push reports a rewritten manifest.
+        try hosted.scenario("{}", base: [:])
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
+        #expect(hosted.body(.reportDeployFailed, as: ReportDeployFailedRequest.self)?.cause == .pushFailed)
+        #expect(!hosted.service.requests.contains { $0.method == "POST" && $0.path == "/v1/deploys" })
+        #expect(hosted.rig.calls(.recordDeployReceipt).isEmpty)
+    }
+}
+
+@Suite("Hosted apps: the deploy's manifest comes from the approved snapshot (FR-171, FR-177)")
+struct HostedDeployManifestTests {
+    @Test("a manifest planted in the support folder is never read: the grant names the snapshot's")
+    func plantedManifest() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        let planted = hosted.rig.support.appendingPathComponent("hosted/\(hosted.task.contractString)/\(digest).manifest.json")
+        try write(#"{"stack":"static_site"}"#, to: planted)
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        let grantBody = try #require(hosted.service.requests.first { $0.path == "/v1/push-grants" }?.body)
+        #expect(grantBody["manifest"]?.objectValue?["stack"] == .string("web_app"))
+    }
+
+    @Test("a manifest changed in the snapshot after the build stops the deploy before any grant")
+    func changedManifest() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        try hosted.tamper(AppManifest.fileName, #"{"stack": "web_app", "port": 9090, "health_check_path": "/", "database": false}"#)
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
+        #expect(hosted.body(.stopDeploy, as: StopDeployRequest.self)?.cause == .snapshotChanged)
+        #expect(!hosted.service.requests.contains { $0.path == "/v1/push-grants" })
+    }
+
+    @Test("a deploy that names no snapshot is manifest_invalid")
+    func noSnapshotHash() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        let request = helperRequest(.deployApp, params: HelperRequestParams(
+            taskID: hosted.task, actionID: hosted.action, imageDigest: digest, workspaceID: hosted.workspace))
+        #expect(!(await hosted.hosted.perform(request)))
+        #expect(hosted.body(.stopDeploy, as: StopDeployRequest.self)?.cause == .manifestInvalid)
+        #expect(!hosted.service.requests.contains { $0.path == "/v1/push-grants" })
+    }
+
+    @Test("the manifest is read strictly", arguments: [
+        (#"{"stack":"web_app","port":8080,"health_check_path":"/health","database":true}"#, true),
+        (#"{"stack":"web_app","port":1024,"health_check_path":"/","database":false}"#, true),
+        (#"{"stack":"web_app","port":65534,"health_check_path":"/a-b_c.d~e%20?x=1&y=2","database":false}"#, true),
+        (#"{"stack":"static_site"}"#, true),
+        (#"{"stack":"web_app","port":65535,"health_check_path":"/","database":true}"#, false),
+        (#"{"stack":"web_app","port":1023,"health_check_path":"/","database":true}"#, false),
+        (#"{"stack":"web_app","port":8080.5,"health_check_path":"/","database":true}"#, false),
+        (#"{"stack":"web_app","port":"8080","health_check_path":"/","database":true}"#, false),
+        (#"{"stack":"web_app","port":8080,"health_check_path":"/\nRUN curl evil","database":true}"#, false),
+        (#"{"stack":"web_app","port":8080,"health_check_path":"/\u0007","database":true}"#, false),
+        (#"{"stack":"web_app","port":8080,"health_check_path":"/ x","database":true}"#, false),
+        (#"{"stack":"web_app","port":8080,"health_check_path":"/$HOME","database":true}"#, false),
+        (#"{"stack":"web_app","port":8080,"health_check_path":"health","database":true}"#, false),
+        (#"{"stack":"web_app","port":8080,"health_check_path":"/","database":"yes"}"#, false),
+        (#"{"stack":"web_app","port":8080,"health_check_path":"/","database":true,"extra":1}"#, false),
+        (#"{"stack":"web_app","port":8080,"health_check_path":"/"}"#, false),
+        (#"{"stack":"static_site","database":false}"#, false),
+        (#"{"stack":"worker"}"#, false),
+        (#"["static_site"]"#, false),
+    ])
+    func strict(manifest: String, valid: Bool) throws {
+        let folder = try TemporaryFolder(prefix: "manifest-strict")
+        try write(manifest, to: folder.url.appendingPathComponent(AppManifest.fileName))
+        #expect(((try? AppManifest.read(snapshot: folder.url)) != nil) == valid, "\(manifest)")
+    }
+}
+
+@Suite("Hosted apps: Docker login (FR-177)")
+struct HostedDockerLoginTests {
+    @Test("two pushes at once each log in to a private configuration folder of their own, removed afterwards")
+    func concurrentPushes() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        let docker = hosted.hosted.docker
+        func grant(_ name: String) -> PushGrant {
+            PushGrant(
+                grantID: "grant_" + String(repeating: name, count: 26), imageDigest: digest, newApp: false,
+                app: HostedApp(appID: name, name: name, address: "https://x", state: .reserved, shared: false,
+                               databaseFull: false),
+                registry: StandInHostingService.registry,
+                repository: "\(StandInHostingService.registry)/apps/\(name)",
+                credentials: RegistryCredentials(username: "AWS", password: StandInHostingService.registryPassword),
+                expiresAt: "2026-12-01T10:15:00.000Z")
+        }
+        let parent = hosted.hosted.hostedFolder
+        async let first = docker.push(taskID: hosted.task, digest: digest, grant: grant("a"), configParent: parent)
+        async let second = docker.push(taskID: hosted.task, digest: digest, grant: grant("b"), configParent: parent)
+        #expect(try await first == digest)
+        #expect(try await second == digest)
+
+        let calls = hosted.dockerCalls()
+        let logins = calls.filter { $0["argv"]?.arrayValue?.first == .string("login") }
+        #expect(logins.count == 2)
+        let folders = Set(logins.compactMap { $0["docker_config"]?.stringValue })
+        #expect(folders.count == 2, "a folder each")
+        #expect(folders.allSatisfy { $0.hasPrefix(parent.path + "/docker-config-") })
+        #expect(logins.allSatisfy { $0["credential_store"] == .bool(false) })
+        // Every command of a push used its folder and the owner's engine.
+        let pushes = calls.filter { $0["argv"]?.arrayValue?.first == .string("push") }
+        #expect(pushes.count == 2 && pushes.allSatisfy { folders.contains($0["docker_config"]?.stringValue ?? "") })
+        #expect(pushes.allSatisfy { $0["docker_host"] == .string("unix:///standin/docker.sock") })
+        for folder in folders { #expect(!FileManager.default.fileExists(atPath: folder), "\(folder) removed") }
+        // The owner's own Docker configuration never held a login.
+        let own = hosted.rig.tools.state.appendingPathComponent("docker-config/config.json")
+        #expect(!FileManager.default.fileExists(atPath: own.path))
+    }
+
+    @Test("a deploy leaves no Docker configuration folder behind")
+    func deployCleansUp() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: hosted.hosted.hostedFolder.path)) ?? []
+        #expect(left.allSatisfy { !$0.hasPrefix("docker-config-") })
+    }
+}
+
+@Suite("Hosted apps: receipts and refusals (FR-178, FR-180)")
+struct HostedReceiptTests {
+    @Test("the receipt reaches record_deploy_receipt byte for byte, and its signature checks with the stand-in's key")
+    func receiptBytes() async throws {
+        let hosted = try HostedRig()
+        let captured = Locked<RecordDeployReceiptRequest?>(nil)
+        hosted.rig.api.script {
+            $0.recordDeployReceipt = { _, body, key in
+                captured.value = body
+                return .completed(.object([:]), key: key.value, command: .recordDeployReceipt)
+            }
+        }
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        let sent = try #require(captured.value)
+        let written = try #require(hosted.service.receipts.first)
+        #expect(sent.receiptJSON == Data(written.utf8), "the hosting service's bytes")
+        #expect(sent.jsonBody == Data(#"{"receipt":"#.utf8) + Data(written.utf8) + Data("}".utf8))
+        #expect(written.contains(#"https:\/\/"#), "the stand-in's own escaping, kept")
+        #expect(sent.receipt.imageDigest == digest && sent.receipt.keyID == StandInHostingService.receiptKeyID)
+
+        #if canImport(CryptoKit)
+        let receipt = sent.receipt
+        let canonical = StandInHostingService.canonical([
+            "key_id": receipt.keyID, "grant_id": receipt.grantID, "address": receipt.address,
+            "image_digest": receipt.imageDigest, "action_id": receipt.actionID, "task_id": receipt.taskID,
+            "workspace_id": receipt.workspaceID, "signed_at": receipt.signedAt,
+        ])
+        let signature = try P256.Signing.ECDSASignature(
+            derRepresentation: try #require(Data(base64Encoded: receipt.signature)))
+        #expect(StandInHostingService.receiptKey.publicKey.isValidSignature(signature, for: canonical))
+        #endif
+    }
+
+    @Test("a deploy for the task under another action is refused binding_mismatch: the action stops")
+    func bindingMismatch() async throws {
+        let hosted = try HostedRig()
+        let (hash, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        let other = helperRequest(.deployApp, params: HelperRequestParams(
+            taskID: hosted.task, actionID: UUID(), snapshotHash: hash, imageDigest: digest,
+            workspaceID: hosted.workspace, catalogEntry: hosted.catalogEntry))
+        #expect(!(await hosted.hosted.perform(other)))
+        #expect(hosted.body(.stopDeploy, as: StopDeployRequest.self)?.cause == .pushGrantRefused)
+        #expect(hosted.rig.calls(.startDeploy).count == 1, "only the first deploy started")
+    }
+
+    @Test("a deploy whose stack differs from the app's is refused stack_changed: the action stops")
+    func stackChanged() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        // The next round's snapshot is a static site.
+        try write(#"{"stack": "static_site"}"#, to: hosted.work.appendingPathComponent(AppManifest.fileName))
+        let (_, staticDigest) = try await hosted.snapshotAndBuild()
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: staticDigest))))
+        #expect(hosted.body(.stopDeploy, as: StopDeployRequest.self)?.cause == .pushGrantRefused)
+        #expect(hosted.rig.calls(.startDeploy).count == 1)
+    }
+
+    @Test("a grant that expired before the deploy started is a failed deploy after Start action")
+    func grantExpired() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        hosted.service.expireGrants()
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
+        #expect(hosted.rig.calls(.startDeploy).count == 1)
+        #expect(hosted.body(.reportDeployFailed, as: ReportDeployFailedRequest.self)?.cause == .hostingUnreachable)
+        #expect(hosted.rig.calls(.recordDeployReceipt).isEmpty)
+    }
+}

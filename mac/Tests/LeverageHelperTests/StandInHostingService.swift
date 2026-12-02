@@ -5,14 +5,20 @@ import LeverageTestSupport
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 /// A stand-in for the hosting service's control API (docs/hosted-apps/
 /// hosting-api.md, "Mac calls"), answering in process through
 /// `StubURLProtocol` on a host of its own. It checks the bearer, keeps one
 /// app per task, issues grants that supersede earlier ones, starts a deploy
 /// only for a digest the stand-in `docker` pushed to the grant's repository,
-/// walks a deploy through its steps one per read, and signs a made-up
-/// receipt. Every request is recorded.
+/// walks a deploy through its steps one per read, and signs its receipt
+/// with a made-up P-256 key over the receipt's canonical bytes. It refuses
+/// `binding_mismatch` and `stack_changed` as the hosting service does, and
+/// `grant_expired` once a test expires the grants. Every request is
+/// recorded.
 final class StandInHostingService: @unchecked Sendable {
     static let session = "lvh_madeUpHostedSessionForTestsOnly000"
     static let registryPassword = "madeUpRegistryPasswordForTestsOnly"
@@ -35,9 +41,15 @@ final class StandInHostingService: @unchecked Sendable {
     private var deployFailure: (HostedDeploy.Step, String)?
     private var unavailableAnswers = 0
     private var shareRefusal: (Int, String)?
+    private var grantsExpired = false
 
     // The service's own state.
     private var apps: [String: HostedApp] = [:]  // by task
+    /// The action and stack each task's app was made for (hosting-api.md:
+    /// `binding_mismatch`, `stack_changed`).
+    private var bindings: [String: (action: String, stack: String)] = [:]  // by task
+    /// The receipts' text as the stand-in wrote it, by deploy.
+    private var receiptTexts: [String: String] = [:]
     private var grants: [String: (task: String, digest: String, repository: String, action: String, workspace: String)] = [:]
     private var newestGrant: [String: String] = [:]  // by task
     private var deploys: [String: (grant: String, steps: [HostedDeploy.Step], done: Int)] = [:]
@@ -52,6 +64,11 @@ final class StandInHostingService: @unchecked Sendable {
     func clearFailure() { lock.withLock { deployFailure = nil } }
     func answerUnavailable(times: Int) { lock.withLock { unavailableAnswers = times } }
     func refuseShare(status: Int, code: String) { lock.withLock { shareRefusal = (status, code) } }
+    /// Every grant's `expires_at` has passed: a deploy is refused `409
+    /// grant_expired`.
+    func expireGrants() { lock.withLock { grantsExpired = true } }
+    /// The text of every receipt the stand-in signed, in order.
+    var receipts: [String] { lock.withLock { Array(receiptTexts.values) } }
 
     var requests: [Seen] { lock.withLock { seen } }
     func app(task: UUID) -> HostedApp? { lock.withLock { apps[task.contractString] } }
@@ -129,7 +146,12 @@ final class StandInHostingService: @unchecked Sendable {
         if let (status, code) = grantRefusal { return error(status, code) }
         guard let task = string(body, "task_id"), let digest = string(body, "image_digest"),
               let action = string(body, "action_id"), let workspace = string(body, "workspace_id"),
-              body["manifest"] != nil, body["catalog_entry"] != nil else { return error(400, "invalid_request") }
+              case .object(let manifest)? = body["manifest"], case .string(let stack)? = manifest["stack"],
+              body["catalog_entry"] != nil else { return error(400, "invalid_request") }
+        if let bound = bindings[task] {
+            if bound.action != action { return error(409, "binding_mismatch") }
+            if bound.stack != stack { return error(409, "stack_changed") }
+        }
         var newApp = false
         if apps[task] == nil {
             var prefix = "app"
@@ -140,6 +162,7 @@ final class StandInHostingService: @unchecked Sendable {
             apps[task] = HostedApp(
                 appID: Self.id("", 12), name: name, address: "https://\(name).apps.example", state: .reserved,
                 shared: false, databaseFull: false)
+            bindings[task] = (action, stack)
             newApp = true
         }
         guard let app = apps[task] else { return error(500, "internal") }
@@ -166,21 +189,73 @@ final class StandInHostingService: @unchecked Sendable {
             return error(400, "invalid_request")
         }
         guard let grant = grants[grantID] else { return error(404, "not_found") }
+        if grantsExpired { return error(409, "grant_expired") }
         if newestGrant[grant.task] != grantID { return error(409, "grant_superseded") }
         if digest != grant.digest { return error(409, "digest_mismatch") }
-        if let existing = deployByGrant[grantID] { return json(200, deployObject(existing)) }
+        if let existing = deployByGrant[grantID] { return deployAnswer(200, existing) }
         let pushed = pushedDigests().contains { $0.key.hasPrefix(grant.repository + ":") && $0.value == "sha256:" + digest }
         guard pushed else { return error(409, "image_not_found") }
         let deployID = Self.id("deploy_", 26)
         deploys[deployID] = (grantID, steps(for: grant.task), 0)
         deployByGrant[grantID] = deployID
-        return json(202, deployObject(deployID))
+        return deployAnswer(202, deployID)
     }
 
     private func readDeploy(_ deployID: String) -> StubURLProtocol.Answer {
         guard let deploy = deploys[deployID] else { return error(404, "not_found") }
         deploys[deployID]?.done = min(deploy.done + 1, deploy.steps.count)
-        return json(200, deployObject(deployID))
+        return deployAnswer(200, deployID)
+    }
+
+    /// The deploy object, its receipt written in as the stand-in's own
+    /// text: members out of order, spaces and an escaped slash, so that
+    /// only the same bytes, not a decoded and encoded copy, match it.
+    private func deployAnswer(_ status: Int, _ deployID: String) -> StubURLProtocol.Answer {
+        var object = deployObject(deployID)
+        guard let text = receiptTexts[deployID] else { return json(status, object) }
+        object["receipt"] = "__STANDIN_RECEIPT__"
+        let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+        let written = String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: #""__STANDIN_RECEIPT__""#, with: text)
+        return StubURLProtocol.Answer(
+            status: status, body: Data(written.utf8), headers: ["Content-Type": "application/json"])
+    }
+
+    // MARK: - Receipts
+
+    /// The stand-in's receipt key: a made-up P-256 key for tests only.
+    static let receiptKeyID = "standin-p256-1"
+
+    #if canImport(CryptoKit)
+    static let receiptKey = try! P256.Signing.PrivateKey(rawRepresentation: Data(repeating: 0x2A, count: 32))
+    #endif
+
+    /// The receipt's signed bytes (hosting-api.md, "The receipt"): its
+    /// members but `signature`, sorted, with no whitespace, as RFC 8785
+    /// writes these all-ASCII strings.
+    static func canonical(_ fields: [String: String]) -> Data {
+        (try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
+    }
+
+    /// A signed receipt's text, written the stand-in's own way.
+    private func signReceipt(_ fields: [String: String]) -> String {
+        var signature = "MEUCIQDstandin+signature/stand=="
+        #if canImport(CryptoKit)
+        if let signed = try? Self.receiptKey.signature(for: Self.canonical(fields)) {
+            signature = signed.derRepresentation.base64EncodedString()
+        }
+        #endif
+        func value(_ text: String) -> String {
+            let data = (try? JSONSerialization.data(withJSONObject: [text], options: [])) ?? Data()
+            return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
+        }
+        // Not sorted, with spaces; JSONSerialization escapes the slashes.
+        let order = ["signature", "address", "key_id", "grant_id", "image_digest", "action_id", "task_id",
+                     "workspace_id", "signed_at"]
+        let members = order.map { name in
+            "\"\(name)\" : \(value(name == "signature" ? signature : fields[name] ?? ""))"
+        }
+        return "{ " + members.joined(separator: ", ") + " }"
     }
 
     private func deployObject(_ deployID: String) -> [String: Any] {
@@ -202,10 +277,14 @@ final class StandInHostingService: @unchecked Sendable {
                 appID: app.appID, name: app.name, address: app.address, state: .live, shared: app.shared,
                 databaseFull: false, liveImageDigest: grant.digest, deployedAt: "2026-12-01T10:05:40.125Z")
             apps[grant.task] = app
-            receipt = encoded(DeployReceipt(
-                keyID: "standin-key", grantID: deploy.grant, address: app.address, imageDigest: grant.digest,
-                actionID: grant.action, taskID: grant.task, workspaceID: grant.workspace,
-                signedAt: "2026-12-01T10:05:40.125Z", signature: "MEUCIQDstandin+signature/stand=="))
+            if receiptTexts[deployID] == nil {
+                receiptTexts[deployID] = signReceipt([
+                    "key_id": Self.receiptKeyID, "grant_id": deploy.grant, "address": app.address,
+                    "image_digest": grant.digest, "action_id": grant.action, "task_id": grant.task,
+                    "workspace_id": grant.workspace, "signed_at": "2026-12-01T10:05:40.125Z",
+                ])
+            }
+            receipt = "written by deployAnswer"
         }
         return [
             "deploy_id": deployID, "grant_id": deploy.grant, "image_digest": grant.digest, "state": state,

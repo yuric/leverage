@@ -49,11 +49,13 @@ struct DockerTool: Sendable {
         ]
     }
 
-    private func run(_ arguments: [String], limit: Duration, input: Data? = nil) async throws(Failure)
-        -> SubprocessResult {
+    private func run(
+        _ arguments: [String], limit: Duration, input: Data? = nil, adding extra: [String: String] = [:]
+    ) async throws(Failure) -> SubprocessResult {
         guard let program else { throw .notInstalled }
         let request = SubprocessRequest(
-            executable: program.path, arguments: arguments, environment: environment(program), timeLimit: limit)
+            executable: program.path, arguments: arguments,
+            environment: environment(program).merging(extra) { _, added in added }, timeLimit: limit)
         do {
             if let input {
                 let child = try await Subprocess.start(request, input: input)
@@ -65,12 +67,30 @@ struct DockerTool: Sendable {
         }
     }
 
-    /// Nil when the engine answers; else why the build cannot start.
+    /// The snapshotter of Docker's containerd image store, as `docker info`
+    /// names it in `DriverStatus`.
+    static let containerdSnapshotter = "io.containerd.snapshotter.v1"
+
+    /// Nil when the engine answers and keeps images in the containerd image
+    /// store; else why the build cannot start. Only that store keeps the
+    /// manifest buildx made through `--load` and the push, so only there is
+    /// the pushed digest the approved one (FR-177). An engine without it is
+    /// reported `docker_not_running`, the contract's nearest cause.
     func unavailable() async -> BuildUnavailableCause? {
         guard program != nil else { return .dockerNotInstalled }
-        guard let result = try? await run(["info", "--format", "{{.ServerVersion}}"], limit: timings.dockerCheck),
+        guard let result = try? await run(["info", "--format", "{{json .DriverStatus}}"], limit: timings.dockerCheck),
               result.succeeded else { return .dockerNotRunning }
+        guard Self.usesContainerdStore(String(decoding: result.standardOutput, as: UTF8.self)) else {
+            return .dockerNotRunning
+        }
         return nil
+    }
+
+    /// Whether `docker info`'s `DriverStatus`, as JSON, names the containerd
+    /// snapshotter as its driver type.
+    static func usesContainerdStore(_ driverStatus: String) -> Bool {
+        guard let rows = try? JSONDecoder().decode([[String]].self, from: Data(driverStatus.utf8)) else { return false }
+        return rows.contains { $0.count == 2 && $0[0] == "driver-type" && $0[1] == containerdSnapshotter }
     }
 
     /// The local tag of a task's image with this digest, which the deploy
@@ -83,7 +103,12 @@ struct DockerTool: Sendable {
     /// the generated Dockerfile, and answers its manifest digest as buildx
     /// reports it (`containerimage.digest`), never the local image ID. The
     /// image is then tagged with that digest for the push.
-    func build(snapshot: URL, dockerfile: String, taskID: UUID, scratch: URL) async throws(Failure) -> String {
+    ///
+    /// `dockerignore` goes beside the Dockerfile as `Dockerfile.dockerignore`,
+    /// which BuildKit reads in place of any ignore file of the context.
+    func build(
+        snapshot: URL, dockerfile: String, dockerignore: String, taskID: UUID, scratch: URL
+    ) async throws(Failure) -> String {
         let manager = FileManager.default
         do {
             try manager.createDirectory(
@@ -96,6 +121,7 @@ struct DockerTool: Sendable {
         let metadata = scratch.appendingPathComponent("metadata.json")
         do {
             try Data(dockerfile.utf8).write(to: dockerfileURL)
+            try Data(dockerignore.utf8).write(to: scratch.appendingPathComponent("Dockerfile.dockerignore"))
         } catch {
             throw .buildFailed
         }
@@ -129,23 +155,71 @@ struct DockerTool: Sendable {
     /// Logs in to the grant's registry, pushes the image with the approved
     /// digest to the grant's repository, logs out, and answers the digest
     /// the registry reported for the push.
-    func push(taskID: UUID, digest: String, grant: PushGrant) async throws(Failure) -> String {
+    ///
+    /// Each push has a Docker configuration folder of its own, made under
+    /// `configParent` with mode 0700 and removed when the push ends: its
+    /// `config.json` names no credential store or helper, so the grant's
+    /// password is written nowhere but that folder, never in the owner's
+    /// Docker configuration or a store another push shares. The engine is
+    /// the one the owner's current Docker context names.
+    func push(taskID: UUID, digest: String, grant: PushGrant, configParent: URL) async throws(Failure) -> String {
+        let engine = await currentEngine()
+        let config = configParent.appendingPathComponent(
+            "docker-config-\(UUID().uuidString.lowercased())", isDirectory: true)
+        do {
+            try Self.makePrivateConfig(config)
+        } catch {
+            throw .pushFailed
+        }
+        defer { try? FileManager.default.removeItem(at: config) }
+        var setting = ["DOCKER_CONFIG": config.path]
+        if let engine { setting["DOCKER_HOST"] = engine }
+
         let login = try? await run(
             ["login", "--username", grant.credentials.username, "--password-stdin", grant.registry],
-            limit: timings.dockerCheck, input: Data(grant.credentials.password.utf8))
+            limit: timings.dockerCheck, input: Data(grant.credentials.password.utf8), adding: setting)
         guard let login, login.succeeded else { throw .pushFailed }
         let remote = "\(grant.repository):\(String(grant.grantID.suffix(26)))"
         var reported: String?
         if let tagged = try? await run(
-            ["tag", Self.localTag(taskID: taskID, digest: digest), remote], limit: timings.dockerCheck),
+            ["tag", Self.localTag(taskID: taskID, digest: digest), remote], limit: timings.dockerCheck,
+            adding: setting),
            tagged.succeeded,
-           let pushed = try? await run(["push", remote], limit: timings.pushLimit), pushed.succeeded {
+           let pushed = try? await run(["push", remote], limit: timings.pushLimit, adding: setting),
+           pushed.succeeded {
             reported = Self.pushedDigest(String(decoding: pushed.standardOutput, as: UTF8.self))
         }
-        // The grant's credentials leave Docker's store as soon as the push ends.
-        _ = try? await run(["logout", grant.registry], limit: timings.dockerCheck)
+        _ = try? await run(["logout", grant.registry], limit: timings.dockerCheck, adding: setting)
         guard let reported else { throw .pushFailed }
         return reported
+    }
+
+    /// The engine address of the owner's current Docker context, which a
+    /// push with a configuration folder of its own would otherwise not find
+    /// (Docker Desktop keeps it in the owner's configuration); nil leaves
+    /// Docker's default.
+    func currentEngine() async -> String? {
+        guard let result = try? await run(
+            ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], limit: timings.dockerCheck),
+            result.succeeded else { return nil }
+        let host = String(decoding: result.standardOutput, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard host.hasPrefix("unix://") || host.hasPrefix("tcp://") || host.hasPrefix("ssh://"),
+              !host.contains("\n") else { return nil }
+        return host
+    }
+
+    /// A configuration folder with mode 0700 whose `config.json` names no
+    /// credential store and no credential helpers.
+    static func makePrivateConfig(_ folder: URL) throws {
+        let manager = FileManager.default
+        try manager.createDirectory(
+            at: folder.deletingLastPathComponent(), withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let file = folder.appendingPathComponent("config.json")
+        guard manager.createFile(atPath: file.path, contents: Data(#"{"auths":{}}"#.utf8),
+                                 attributes: [.posixPermissions: 0o600]) else { throw Failure.pushFailed }
     }
 
     /// The digest of `docker push`'s last line naming one:

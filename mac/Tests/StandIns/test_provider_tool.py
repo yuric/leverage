@@ -1593,7 +1593,12 @@ class StandInDocker(StandInTestCase):
                              "--sbom=false", "--file", "x", "--tag", "t", "--metadata-file", "m", self.work)
         self.assertNotEqual(result.returncode, 0)
 
-    def test_push_needs_a_login_and_prints_the_digest_and_the_password_is_never_recorded(self):
+    def scenario(self, value):
+        os.makedirs(self.state(), exist_ok=True)
+        with open(self.state("docker.json"), "w") as handle:
+            json.dump(value, handle)
+
+    def test_push_needs_a_login_and_prints_the_built_digest_only_when_asked_and_the_password_is_never_recorded(self):
         digest = self.build(self.work)[1]
         remote = "standin.registry.example/apps/abc:tag1"
         self.assertEqual(self.docker("tag", "t:1", remote).returncode, 0)
@@ -1602,13 +1607,59 @@ class StandInDocker(StandInTestCase):
                                      "standin.registry.example", stdin="madeUpPassword").returncode, 0)
         pushed = self.docker("push", remote)
         self.assertEqual(pushed.returncode, 0)
-        self.assertIn("tag1: digest: " + digest + " size:", pushed.stdout)
+        self.assertRegex(pushed.stdout, r"tag1: digest: sha256:[0-9a-f]{64} size:")
+        self.assertNotIn(digest, pushed.stdout, "by default the registry reports another digest")
+        self.scenario({"push_digest": "built"})
+        self.assertIn("tag1: digest: " + digest + " size:", self.docker("push", remote).stdout)
         self.docker("logout", "standin.registry.example")
         self.assertNotEqual(self.docker("push", remote).returncode, 0)
         with open(self.state("docker-calls.jsonl")) as handle:
             calls = handle.read()
         self.assertNotIn("madeUpPassword", calls)
         self.assertIn('"stdin_bytes": 14', calls)
+
+    def test_a_login_lives_in_the_docker_config_folder_of_its_run(self):
+        self.build(self.work)
+        remote = "standin.registry.example/apps/abc:tag1"
+        self.docker("tag", "t:1", remote)
+        own = os.path.join(self.tmp, "own-config")
+        os.makedirs(own)
+        with open(os.path.join(own, "config.json"), "w") as handle:
+            handle.write('{"auths":{}}')
+        env = dict(self.env(), DOCKER_CONFIG=own)
+        login = subprocess.run([os.path.join(self.root, "bin", "docker"), "login", "--username", "AWS",
+                                "--password-stdin", "standin.registry.example"], env=env, input="madeUp",
+                               capture_output=True, text=True, timeout=30)
+        self.assertEqual(login.returncode, 0)
+        self.assertNotEqual(self.docker("push", remote).returncode, 0, "the default folder has no login")
+        pushed = subprocess.run([os.path.join(self.root, "bin", "docker"), "push", remote], env=env,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(pushed.returncode, 0)
+        with open(self.state("docker-calls.jsonl")) as handle:
+            calls = [json.loads(line) for line in handle]
+        logins = [call for call in calls if call["argv"][0] == "login"]
+        self.assertEqual(logins[0]["docker_config"], own)
+        self.assertFalse(logins[0]["credential_store"])
+
+    def test_info_names_the_image_store(self):
+        result = self.docker("info", "--format", "{{json .DriverStatus}}")
+        self.assertIn("io.containerd.snapshotter.v1", result.stdout)
+        self.scenario({"image_store": "classic"})
+        result = self.docker("info", "--format", "{{json .DriverStatus}}")
+        self.assertEqual(result.returncode, 0)
+        self.assertNotIn("containerd", result.stdout)
+
+    def test_the_build_leaves_out_what_the_dockerfile_ignore_file_names(self):
+        for name in ("index.html", ".env", "sub/.env.local", ".git/config", "node_modules/x/i.js", "sub/keep.txt"):
+            path = os.path.join(self.work, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as handle:
+                handle.write(name)
+        with open(os.path.join(self.tmp, "Dockerfile.dockerignore"), "w") as handle:
+            handle.write("**/.git\n**/node_modules\n**/.env\n**/.env.*\n")
+        self.build(self.work)
+        with open(self.state("docker-contexts.json")) as handle:
+            self.assertEqual(json.load(handle)["t:1"], ["index.html", "sub/keep.txt"])
 
     def test_an_engine_that_is_down_fails_info(self):
         os.makedirs(self.state(), exist_ok=True)
