@@ -35,7 +35,7 @@ struct BudgetEndToEndTests {
             }
             #expect(try await otherBuilder.next(wait: 0).kind == .task)
 
-            try await requestAndGrantAccess(task, builder: builder, world: world)
+            try await requestAndGrantAccess(task, seat: seat, builder: builder, world: world)
             let firstCostKey = IdempotencyKey()
             _ = try await builder.reportCost(
                 taskID: task, ReportCostRequest(tokens: 60, spend: Decimal(6) / 10), key: firstCostKey).completedResult()
@@ -142,12 +142,14 @@ struct BudgetEndToEndTests {
     }
 
     private func requestAndGrantAccess(
-        _ task: UUID, builder: AgentClient, world: QuestionsApprovalsWorld
+        _ task: UUID, seat: UUID, builder: AgentClient, world: QuestionsApprovalsWorld
     ) async throws {
         let description = "Please grant access to \(world.marker("access"))."
         let accessKey = IdempotencyKey()
-        _ = try await builder.requestAccess(
-            taskID: task, RequestAccessRequest(description: description), key: accessKey).completedResult()
+        let outcome = try await builder.requestAccess(
+            taskID: task, RequestAccessRequest(description: description), key: accessKey)
+        let request = try #require(try outcome.completedResult())
+        #expect(request.askingSeatID == seat)
         let opened = try await world.waitFor("the access request in Needs you", task: task) {
             $0.type == .inboxOpened && $0.taskID == task && $0.commandID == accessKey.value
         }
@@ -157,8 +159,12 @@ struct BudgetEndToEndTests {
         }
         #expect(item.kind == .accessRequest)
         #expect(item.aboutID == task)
-        let hasNoFacts = item.facts.isEmpty
-        #expect(hasNoFacts, "the access item contains no facts")
+        #expect(item.holdID == request.holdID)
+        let expectedFacts: [String: JSONValue] = [
+            "access_request_id": .string(request.accessRequestID.contractString),
+            "asking_seat_id": .string(seat.contractString)
+        ]
+        #expect(item.facts == expectedFacts)
         let expectedDetail = item.detail == description
         #expect(expectedDetail, "Needs you returned the access request")
         let grantKey = IdempotencyKey()
