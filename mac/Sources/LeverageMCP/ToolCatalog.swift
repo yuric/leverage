@@ -14,10 +14,9 @@ struct ToolDefinition: Sendable {
 
 struct ToolCatalog: Sendable {
     let tools: [ToolDefinition]
-    let capabilities: [SeatCapability]
+    let capabilities: [SeatCapability] = [.mention, .proposeSolutions]
 
     init(role: SeatRole? = nil) {
-        capabilities = role?.actsAs(.orchestrator) == false ? [.mention] : [.mention, .proposeSolutions]
         if let role {
             tools = Self.all.filter { $0.roles.contains(role) }.map(\.definition)
         } else {

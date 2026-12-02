@@ -268,10 +268,14 @@ actor ToolCaller {
                 guard let string = value.stringValue else {
                     throw InvalidArgument(message: "The \(name) argument must be a string.")
                 }
-                if properties[name]?["format"] == .string("uuid"), UUID(uuidString: string) == nil {
-                    throw InvalidArgument(message: "The \(name) argument must be a UUID.")
+                if properties[name]?["format"] == .string("uuid") {
+                    guard let id = UUID(uuidString: string) else {
+                        throw InvalidArgument(message: "The \(name) argument must be a UUID.")
+                    }
+                    request.query.append(URLQueryItem(name: name, value: id.contractString))
+                } else {
+                    request.query.append(URLQueryItem(name: name, value: string))
                 }
-                request.query.append(URLQueryItem(name: name, value: string))
             }
         }
         if operation.method == .get, !body.isEmpty {

@@ -44,6 +44,10 @@ struct ToolCatalogTests {
         #expect(catalog.tools.map(\.name) == names)
         if role == .builder { #expect(names.count == 29) }
         #expect((catalog.tool(named: "add_comment") != nil) == [.builder, .reviewer, .general].contains(role))
+        #expect(catalog.capabilities == [.mention, .proposeSolutions])
+        for name in ["get_chat", "start_mention", "get_mention", "reply_to_mention", "report_mention_cost"] {
+            #expect(catalog.tool(named: name) != nil)
+        }
         for tool in AgentTools.all {
             #expect((catalog.tool(named: tool.id) != nil) == names.contains(tool.id))
         }

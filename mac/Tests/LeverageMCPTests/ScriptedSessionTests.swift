@@ -53,6 +53,54 @@ struct ScriptedSessionTests {
         #expect(requests.map(\.wait) == [nil, 0])
     }
 
+    @Test("Two seat sessions read the same owner chat and answer independent attempts")
+    func twoSeatsAnswerOneMessage() async throws {
+        let message = "00000000-0000-4000-8000-0000000000AA"
+        for (role, suffix) in [(SeatRole.builder, "B1"), (.reviewer, "B2")] {
+            let mention = "00000000-0000-4000-8000-0000000000" + suffix
+            let attempt = "00000000-0000-4000-8000-0000000000C" + String(suffix.suffix(1))
+            let replyID = "00000000-0000-4000-8000-0000000000D" + String(suffix.suffix(1))
+            let requests = RecordingTransport([
+                completed(),
+                ToolResponse(status: 200, body: .object(["messages": .array([
+                    .object(["id": .string(message.lowercased()), "text": .string("Owner message")])
+                ]), "before": .null])),
+                completed(.object(["attempt_id": .string(attempt.lowercased())])),
+                ToolResponse(status: 200, body: .object(["opening_message": .object(["id": .string(message.lowercased())])])),
+                completed(.object(["reply_id": .string(replyID.lowercased()), "outcomes": .array([])]))
+            ])
+            try await withSession(transport: requests.send, role: role) { client in
+                _ = try client.initialize()
+                let chat = try toolBody(client.call(name: "get_chat", arguments: ["before": message]))
+                #expect(chat["messages"]?[0]?["id"] == .string(message.lowercased()))
+                let start = try toolBody(client.call(name: "start_mention", arguments: ["id": mention]))
+                #expect(start["result"]?["attempt_id"] == .string(attempt.lowercased()))
+                let material = try toolBody(client.call(name: "get_mention", arguments: ["id": mention, "attempt": attempt]))
+                #expect(material["opening_message"]?["id"] == .string(message.lowercased()))
+                let reply = try toolBody(client.call(name: "reply_to_mention", arguments: [
+                    "id": mention, "attempt_id": attempt.lowercased(), "text": "Reply " + suffix,
+                    "idempotency_key": "reply-" + suffix
+                ]))
+                #expect(reply["result"]?["reply_id"] == .string(replyID.lowercased()))
+            }
+            let seen = await requests.requests
+            #expect(seen.map(\.operation) == [.declareCapabilities, .getChat, .startMention, .getMention, .replyToMention])
+            #expect(seen[0].body == ["capabilities": .array([.string("mention"), .string("propose_solutions")])])
+            #expect(seen[1].query == [URLQueryItem(name: "before", value: message.lowercased())])
+            #expect(seen[3].path == ["id": mention.lowercased()])
+            #expect(seen[3].query == [URLQueryItem(name: "attempt", value: attempt.lowercased())])
+            #expect(seen[4].key?.value == "reply-" + suffix)
+        }
+    }
+
+    private func toolBody(_ response: [String: Any]) throws -> JSONValue {
+        #expect(response["isError"] as? Bool != true)
+        let content = try #require(response["content"] as? [[String: Any]])
+        let text = try #require(content.first?["text"] as? String)
+        let payload = try LeverageJSON.decoder().decode(JSONValue.self, from: Data(text.utf8))
+        return try #require(payload["body"])
+    }
+
     @Test func mixedBatchRepliesOnlyToRequests() async throws {
         try await withSession { client in
             _ = try client.initialize(protocolVersion: "2025-06-18")
@@ -167,6 +215,7 @@ struct ScriptedSessionTests {
         },
         caller: ToolCaller? = nil,
         token: String = "fixture-seat-value",
+        role: SeatRole? = nil,
         _ check: (ScriptedMCPClient) throws -> Void
     ) async throws {
         let input = Pipe()
@@ -179,7 +228,7 @@ struct ScriptedSessionTests {
                 input: input.fileHandleForReading,
                 output: output.fileHandleForWriting,
                 caller: caller ?? ToolCaller(transport: transport),
-                catalog: ToolCatalog(),
+                catalog: ToolCatalog(role: role),
                 log: Log(component: "mcp", write: { _ in }),
                 token: token
             )
