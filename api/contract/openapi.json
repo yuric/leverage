@@ -11683,10 +11683,10 @@
           "can_reply",
           "can_ask_again"
         ],
-        "allOf": [{
-          "if": {"properties": {"can_ask_again": {"const": true}}},
-          "then": {"properties": {"state": {"const": "waiting"}, "ending": {"enum": ["interrupted", "timed_out"]}}}
-        }],
+        "oneOf": [
+          {"properties": {"can_ask_again": {"const": false}}},
+          {"properties": {"can_ask_again": {"const": true}, "state": {"const": "waiting"}, "ending": {"enum": ["interrupted", "timed_out"]}}}
+        ],
         "examples": [
           {
             "id": "00000000-0000-4000-8000-000000000001",
