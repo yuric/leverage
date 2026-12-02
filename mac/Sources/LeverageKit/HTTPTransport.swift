@@ -79,6 +79,12 @@ public struct HTTPTransport: Sendable {
                       workspaceLockRetry: workspaceLockRetry)
     }
 
+    /// A caller that retains its key between user requests can retry on the
+    /// next request instead of blocking tool discovery or the first read.
+    public func retryingTransientRequests(_ policy: RetryPolicy) -> HTTPTransport {
+        HTTPTransport(baseURL: baseURL, token: token, session: session, retry: policy, workspaceLockRetry: workspaceLockRetry)
+    }
+
     func retryingWorkspaceLocks(_ policy: RetryPolicy) -> HTTPTransport {
         HTTPTransport(baseURL: baseURL, token: token, session: session, retry: retry, workspaceLockRetry: policy)
     }

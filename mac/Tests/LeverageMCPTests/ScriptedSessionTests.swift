@@ -48,8 +48,9 @@ struct ScriptedSessionTests {
             #expect(payload["body"] as? [String: String] == ["kind": "none"])
         }
         let requests = await api.requests
-        #expect(requests.map(\.operation) == [.getNext])
-        #expect(requests.map(\.wait) == [0])
+        #expect(requests.map(\.operation) == [.declareCapabilities, .getNext])
+        #expect(requests.first?.body == ["capabilities": .array([.string("mention"), .string("propose_solutions")])])
+        #expect(requests.map(\.wait) == [nil, 0])
     }
 
     @Test func mixedBatchRepliesOnlyToRequests() async throws {
@@ -85,7 +86,8 @@ struct ScriptedSessionTests {
             #expect(second["result"] is [String: Any])
         }
         let requests = await api.requests
-        #expect(requests.map(\.wait) == [1, 2])
+        #expect(requests.map(\.operation) == [.declareCapabilities, .getNext, .getNext])
+        #expect(requests.map(\.wait) == [nil, 1, 2])
         #expect(await api.peakInFlight == 1)
     }
 
@@ -117,8 +119,9 @@ struct ScriptedSessionTests {
 
     @Test func apiResponseCannotEchoTheConfiguredSeatToken() async throws {
         let token = "fixture-secret-\(UUID().uuidString)"
-        try await withSession(transport: { _ in
-            ToolResponse(status: 200, body: .object([
+        try await withSession(transport: { request in
+            if request.operation == .declareCapabilities { return completed() }
+            return ToolResponse(status: 200, body: .object([
                 "records": .array([.object(["label": .string("prefix-\(token)-suffix")])]),
                 token: .bool(true), "kind": .string("none")
             ]))
@@ -137,7 +140,7 @@ struct ScriptedSessionTests {
 
     @Test func pingInitializationAndListingDoNotRenewActivity() async throws {
         let clock = ManualMCPClock()
-        let api = RecordingTransport([claim(taskID)])
+        let api = RecordingTransport([completed(), claim(taskID)])
         let caller = ToolCaller(transport: api.send, now: clock.now)
         try await withSession(caller: caller) { client in
             _ = try client.initialize()
@@ -150,7 +153,7 @@ struct ScriptedSessionTests {
             _ = try #require(try client.receive() as? [String: Any])
         }
         await caller.heartbeat()
-        #expect(await api.requests.map(\.operation) == [.claimNextTask])
+        #expect(await api.requests.map(\.operation) == [.declareCapabilities, .claimNextTask])
     }
 
     private func request(_ method: String, id: Int, params: [String: Any] = [:]) -> [String: Any] {
@@ -213,6 +216,7 @@ private actor ScriptedSessionAPI {
         if requests.count == 1, let firstCallDelay {
             try await Task.sleep(for: firstCallDelay)
         }
+        if request.operation == .declareCapabilities { return completed() }
         return ToolResponse(status: 200, body: .object(["kind": .string("none")]))
     }
 }

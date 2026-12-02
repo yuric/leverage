@@ -29,6 +29,8 @@ actor ToolCaller {
     private var window = ActivityWindow()
     private var held = HeldWork()
     private var sending = false
+    private let declarationKey = IdempotencyKey()
+    private var hasDeclared = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     // Retrying an accepted report must still work after the last action
     // closes the task and clears the current lease.
@@ -50,9 +52,9 @@ actor ToolCaller {
         window.recordCall(at: now())
     }
 
-    func call(_ tool: ToolDefinition, arguments: [String: JSONValue]) async -> ToolResult {
+    func call(_ tool: ToolDefinition, arguments: [String: JSONValue], capabilities: [SeatCapability]? = nil) async -> ToolResult {
         recordActivity()
-        let request: ToolRequest
+        var request: ToolRequest
         do {
             request = try Self.request(for: tool, arguments: arguments)
         } catch let error as InvalidArgument {
@@ -63,6 +65,26 @@ actor ToolCaller {
         await waitForTurn()
         defer { finishTurn() }
 
+        // Local initialization and tool discovery also work offline. Register
+        // before the session's first authenticated call, before it can claim
+        // any work. Keep the key across a lost reply.
+        if let capabilities {
+            let body: [String: JSONValue] = ["capabilities": .array(capabilities.map { .string($0.rawValue) })]
+            if request.operation == .declareCapabilities {
+                request.body = body
+                let result = await send(request)
+                hasDeclared = !result.isError && result.response?.body["outcome"]?.stringValue == "completed"
+                return result
+            }
+            if !hasDeclared {
+                let declaration = await send(ToolRequest(operation: .declareCapabilities, body: body, key: declarationKey))
+                guard !declaration.isError, declaration.response?.body["outcome"]?.stringValue == "completed" else {
+                    return ToolResult(response: declaration.response, isError: true, key: request.key,
+                                      problem: "Could not register the session’s capabilities. Retry the tool call.")
+                }
+                hasDeclared = true
+            }
+        }
         return await perform(request, suppliedKey: arguments["idempotency_key"] != nil)
     }
 

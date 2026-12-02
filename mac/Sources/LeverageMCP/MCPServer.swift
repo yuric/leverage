@@ -76,7 +76,7 @@ struct MCPServer: Sendable {
                 await caller.recordActivity()
                 return JSONRPC.error(.invalidParams, id: id)
             }
-            let result = await caller.call(tool, arguments: arguments)
+            let result = await caller.call(tool, arguments: arguments, capabilities: catalog.capabilities)
             guard let payload = try? LeverageJSON.encoder().encode(result.payload.removingToken(token)) else {
                 return JSONRPC.error(.internalError, id: id)
             }

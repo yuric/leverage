@@ -44,7 +44,8 @@ struct MCPHTTPClient: Sendable {
                 return ToolResponse(status: 200, body: value)
             case .post:
                 guard let key = request.key else { throw LeverageClientError.invalidBody }
-                let outcome = try await transport.command(
+                let sender = request.operation == .declareCapabilities ? transport.retryingTransientRequests(.none) : transport
+                let outcome = try await sender.command(
                     request.operation, JSONValue.self, path: request.path,
                     body: JSONValue.object(request.body ?? [:]), key: key)
                 let status: Int
