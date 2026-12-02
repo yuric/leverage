@@ -1,6 +1,6 @@
 # Production Leverage accounts
 
-The canonical web host is `accounts.ageoflever.com`. The [deployment decision](../../docs/adr/0021-host-the-account-service-on-aws.md)
+The canonical web host is `accounts.ageoflever.com`. The [deployment decision](../../docs/adr/0028-host-the-account-service-with-a-web-task-role.md)
 covers hosting. The [service guide](../../accounts/README.md) lists HTTP routes
 and handling for verification, recovery, sessions and workspace grants.
 
@@ -15,7 +15,7 @@ installation, inspect replacements before updating any stateful resource.
 
 | Stack | Template | Responsibility |
 | --- | --- | --- |
-| `leverage-accounts-iam-bootstrap` | [IAM bootstrap](iam-bootstrap.yaml) | An IAM administrator creates four dedicated roles and authorizes the bot to pass them to ECS tasks. |
+| `leverage-accounts-production-roles` | [IAM bootstrap](iam-bootstrap.yaml) | An IAM administrator creates four dedicated roles and a managed policy that lets the bot pass them to ECS tasks. |
 | `leverage-accounts-registry` | [Registry](registry.yaml) | Retained ECR image repository with scanning and immutable tags. |
 | `leverage-accounts-certificate` | [Certificate](certificate.yaml) | DNS validation for the account host in the authoritative public zone. |
 | `leverage-accounts-data` | [Data](data.yaml) | Private subnets, isolated routes, security groups, generated secrets, the protected RDS instance and the retained profile image bucket. |
