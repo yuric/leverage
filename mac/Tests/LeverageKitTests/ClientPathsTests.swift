@@ -224,6 +224,32 @@ struct ClientPathsTests {
         "search_workspace": ClientCall(query: ["q": "C++ & Swift"]) {
             _ = try await $0.owner.searchWorkspace(query: "C++ & Swift")
         },
+        "list_labels": ClientCall { _ = try await $0.owner.labels() },
+        "create_label": ClientCall {
+            _ = try await $0.owner.createLabel(LabelRequest(name: "Needs design", colour: .blue), key: F.key("create_label"))
+        },
+        "change_label": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.changeLabel(id: F.request, LabelRequest(name: "In design", colour: .purple), key: F.key("change_label"))
+        },
+        "remove_label": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.removeLabel(id: F.request, key: F.key("remove_label"))
+        },
+        "set_task_labels": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.owner.setTaskLabels(taskID: F.task, labelIDs: [F.request], key: F.key("set_task_labels"))
+        },
+        "list_views": ClientCall { _ = try await $0.owner.views() },
+        "get_view_tasks": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.viewTasks(id: F.request)
+        },
+        "save_view": ClientCall {
+            let filters = ViewFilters(agentIDs: [F.seat], delegateSeatIDs: [F.seat, nil], states: [.ready], minimumHoursInState: 24)
+            let request = SaveViewRequest(id: F.request, name: "Ready tasks", position: 1, filters: filters,
+                                          layout: .list, grouping: .agent, sorting: .timeInState)
+            _ = try await $0.owner.saveView(request, key: F.key("save_view"))
+        },
+        "remove_view": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.removeView(id: F.request, key: F.key("remove_view"))
+        },
         "get_owner_chat": ClientCall(query: ["before": F.id(F.request)]) {
             _ = try await $0.owner.ownerChat(before: F.request)
         },
