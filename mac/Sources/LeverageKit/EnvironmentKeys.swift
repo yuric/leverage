@@ -26,13 +26,14 @@ public enum EnvironmentKeys {
 
     /// The hosting service's control API (docs/hosted-apps/hosting-api.md,
     /// "Hosts"). Unset, Hosted apps' deploy, Share and Remove app cannot
-    /// reach it. Read by the helper and the app.
+    /// reach it. Read by the helper and the app, except in a public build,
+    /// which has the address compiled in (`HostedEndpoints`). The hosted
+    /// session itself is never in an environment: the app gives it to the
+    /// helper it launched over the helper's standard input (FR-188).
     public static let hostingURL = "LEVERAGE_HOSTING_URL"
-    /// The account of the hosted session's Keychain item (FR-188), which
-    /// the app hands the helper; unset, the helper has no hosted session.
-    public static let hostedSessionAccount = "LEVERAGE_HOSTED_SESSION_ACCOUNT"
     /// The `docker` program the helper builds and pushes with (FR-175); the
-    /// default searches Docker's usual folders. Tests name the stand-in.
+    /// default searches Docker's usual folders. Tests name the stand-in. A
+    /// public build ignores it.
     public static let dockerPath = "LEVERAGE_DOCKER_PATH"
 
     // Read by the runner.

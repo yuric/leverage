@@ -145,14 +145,14 @@ enum Live {
             apiImageArchive: settings.apiImageArchive), log: log)
         var helperConfiguration = HelperSupervisor.Configuration(
             helperProgram: settings.helperProgram, supportFolder: support, environment: environment)
-        helperConfiguration.hostedSessionAccount = nil
         #if LEVERAGE_PUBLIC_RELEASE
         let releaseGate: ReleaseGate? = ReleaseGate(buildID: settings.buildID, folder: support.appendingPathComponent("server/release-status"))
         let accountKey = SupportFolder(environment: environment, home: home).isolationSuffix ?? "owner"
-        // The hosted session's item: the app and its helper only (FR-188).
+        // The hosted session's item: the app alone reads it, and gives the
+        // session to the helper it launches on its standard input (FR-188).
         let hostedSessions = KeychainSessionStore(
-            service: "com.ageoflever.accounts", account: accountKey, alsoTrusted: [settings.helperProgram])
-        helperConfiguration.hostedSessionAccount = accountKey
+            service: "com.ageoflever.accounts", account: accountKey, appOnly: true)
+        helperConfiguration.hostedSession = { try? hostedSessions.load() }
         let hostedAccount: HostedAccountAccess? = HostedAccountAccess(
             sessions: hostedSessions,
             leases: KeychainSessionStore(service: "com.ageoflever.workspaces", account: accountKey))
@@ -160,9 +160,8 @@ enum Live {
         // The subscription service, with the hosted session's bearer (ADR 0023).
         let subscriptionService: any SubscriptionServiceClient = HostedSubscriptionClient(sessions: hostedSessions)
         // The hosting service's control API, with the same hosted session,
-        // read for each call (FR-181, FR-188); none without a control host.
-        let hosting: (any HostingAPI)? = environment[EnvironmentKeys.hostingURL]
-            .flatMap { URL(string: $0) }
+        // read for each call (FR-181, FR-188), at the compiled-in control host.
+        let hosting: (any HostingAPI)? = HostedEndpoints.hostingURL(environment: environment)
             .map { url in HostingClient(baseURL: url, session: { try? hostedSessions.load() }) }
         #else
         let releaseGate: ReleaseGate? = nil

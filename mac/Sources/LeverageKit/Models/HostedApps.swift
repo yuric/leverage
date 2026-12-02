@@ -194,11 +194,40 @@ public enum RemoveAppScope: String, Codable, Sendable {
     case app
 }
 
-/// `RecordDeployReceiptRequest` (FR-178).
-public struct RecordDeployReceiptRequest: Codable, Equatable, Sendable {
+/// `RecordDeployReceiptRequest` (FR-178). The receipt goes to the server as
+/// the hosting service wrote it, byte for byte: `receiptJSON` is that JSON
+/// object's text, and the body is `{"receipt":` it `}`.
+public struct RecordDeployReceiptRequest: Codable, Equatable, Sendable, PreencodedJSONBody {
     public let receipt: DeployReceipt
+    /// The receipt object's text as the hosting service wrote it.
+    public let receiptJSON: Data
 
-    public init(receipt: DeployReceipt) { self.receipt = receipt }
+    /// From the hosting service's text of the receipt object; it must read
+    /// as a `DeployReceipt`.
+    public init(receiptJSON: Data) throws {
+        receipt = try JSONDecoder().decode(DeployReceipt.self, from: receiptJSON)
+        self.receiptJSON = receiptJSON
+    }
+
+    /// From a receipt with no text of its own: its encoding is its text.
+    public init(receipt: DeployReceipt) {
+        self.receipt = receipt
+        receiptJSON = (try? JSONEncoder().encode(receipt)) ?? Data()
+    }
+
+    public var jsonBody: Data { Data(#"{"receipt":"#.utf8) + receiptJSON + Data("}".utf8) }
+
+    enum CodingKeys: String, CodingKey { case receipt }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(receipt: try container.decode(DeployReceipt.self, forKey: .receipt))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(receipt, forKey: .receipt)
+    }
 }
 
 /// `ReportDeployFailedRequest`: a failure after Start action (FR-180).

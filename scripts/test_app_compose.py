@@ -34,6 +34,20 @@ DOCKERFILE = ROOT / "api" / "Dockerfile"
 VERBOSE = "-v" in sys.argv[1:]
 PULL = "pull_policy: never"
 SERVICES = ("api", "sweep", "backup")
+HOSTING = "LEVERAGE_HOSTING_KEYS: ${LEVERAGE_HOSTING_KEYS:-}"
+
+
+def anchor_block(text):
+    """The stripped lines of the shared API environment's anchor block."""
+    lines = text.splitlines()
+    if "x-api-environment: &api-environment" not in lines:
+        return []
+    block = []
+    for line in lines[lines.index("x-api-environment: &api-environment") + 1:]:
+        if line and not line.startswith(" "):
+            break
+        block.append(line.strip())
+    return block
 
 
 def run(text, *arguments, to_file=True):
@@ -146,10 +160,14 @@ def main():
     build_lines = [line for line in before if line.strip().startswith("build:")]
     cases.check("the repository's compose.yaml has exactly one build line", len(build_lines) == 1, build_lines)
     cases.check("only the build line is removed", removed == build_lines, removed)
-    cases.check("only one pull_policy line per service of the API image is added",
-                [line.strip() for line in added] == [PULL] * len(SERVICES), added)
+    hosting_added = [] if HOSTING in [line.strip() for line in before] else [HOSTING]
+    cases.check("only one pull_policy line per service of the API image is added, and the hosting keys if missing",
+                sorted(line.strip() for line in added) == sorted([PULL] * len(SERVICES) + hosting_added), added)
     cases.check("every other line is kept, in order",
-                [line for line in after if line.strip() != PULL] == [line for line in before if line not in build_lines])
+                [line for line in after if line.strip() not in (PULL, HOSTING)]
+                == [line for line in before if line not in build_lines and line.strip() != HOSTING])
+    cases.check("the bundle passes LEVERAGE_HOSTING_KEYS through the shared API environment once, empty by default",
+                anchor_block(made).count(HOSTING) == 1, anchor_block(made))
     cases.check("no build line is left", not any(line.strip().startswith("build:") for line in after))
 
     for name in SERVICES:
@@ -268,6 +286,18 @@ def main():
                 code == 0 and public.count("./release-status:/run/leverage-release:ro") == 3
                 and public.count("${LEVERAGE_BACKUP_DIR:-./backups}:/backups") == 1
                 and "release-status" not in made, messages)
+
+    without = "".join(line for line in original.splitlines(keepends=True) if line.strip() != HOSTING)
+    with_line = without.replace("  DB_POOL: ${DB_POOL:-32}\n", "  DB_POOL: ${DB_POOL:-32}\n  " + HOSTING + "\n", 1)
+    for label, text in (("without", without), ("with", with_line)):
+        code, messages, output = run(text)
+        cases.check(f"a compose file {label} the hosting keys line gives exactly one in the shared environment",
+                    code == 0 and output is not None and anchor_block(output).count(HOSTING) == 1
+                    and sum(line.strip().startswith("LEVERAGE_HOSTING_KEYS:") for line in output.splitlines()) == 1, messages)
+    other = with_line.replace(HOSTING, "LEVERAGE_HOSTING_KEYS: made-up", 1)
+    code, messages, output = run(other)
+    cases.check("a hosting keys line that is not the pass-through fails and says so",
+                code != 0 and output is None and "LEVERAGE_HOSTING_KEYS" in messages, messages)
 
     code, messages, _ = run(original, "--unknown")
     cases.check("an unknown argument fails", code != 0, messages)

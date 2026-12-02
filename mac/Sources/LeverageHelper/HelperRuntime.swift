@@ -21,6 +21,9 @@ final class HelperRuntime: Sendable {
     let installer: ToolInstaller
     let cleanup: CredentialCleanup
     let hostedApps: HostedApps
+    /// The hosted session the app sends on the local channel; none until
+    /// it does (FR-188).
+    let hostedSession: PipedHostedSession
     private let loopTask = LoopTask()
 
     init(
@@ -47,9 +50,11 @@ final class HelperRuntime: Sendable {
             api: api, settings: settings, timings: timings, http: http, vault: vault, log: log,
             readers: usageReaders, testedVersions: testedVersions)
         installer = ToolInstaller(settings: settings, timings: timings, fetch: fetch)
+        let session = PipedHostedSession()
+        hostedSession = session
         hostedApps = HostedApps(
             api: api,
-            hosting: hosting ?? HostedApps.hosting(settings: settings, session: HostedApps.session(settings: settings)),
+            hosting: hosting ?? HostedApps.hosting(settings: settings, session: session),
             settings: settings, timings: hostedTimings, log: log)
     }
 
@@ -184,6 +189,9 @@ enum HelperMain {
         } catch HelperConfiguration.Failure.missingHelperToken {
             log.error("no helper token in the environment; the helper does not start")
             return HelperExitCode.configuration
+        } catch HelperConfiguration.Failure.apiAddressRefused {
+            log.error("the local API's address is not this build's; the helper does not start")
+            return HelperExitCode.configuration
         } catch {
             log.error("provider API override refused; the helper does not start")
             return HelperExitCode.configuration
@@ -218,7 +226,7 @@ enum HelperMain {
         }
 
         log.info("started, version \(leverageMacVersion)")
-        let channel = LocalChannel(cleanup: runtime.cleanup, log: log)
+        let channel = LocalChannel(cleanup: runtime.cleanup, hostedSession: runtime.hostedSession, log: log)
         let input = Task { await channel.run(input: .standardInput) }
         let code = await runtime.run()
         input.cancel()

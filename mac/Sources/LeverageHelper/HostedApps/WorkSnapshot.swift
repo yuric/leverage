@@ -29,6 +29,12 @@ import Glibc
 /// folder it came from hash the same; neither do times, owners or extended
 /// attributes. Sockets, pipes and devices are not copied, so they are not
 /// hashed.
+///
+/// Some entries are never copied or hashed, at any depth, with everything
+/// under them (`isExcluded`): `.git`, `node_modules`, `.env` and every
+/// `.env.<anything>`, `.DS_Store` and `.leverage-snapshot`. A work folder's
+/// secrets, history and installed packages so never reach a snapshot or an
+/// image.
 struct WorkSnapshot: Sendable {
     enum Failure: Error, Equatable, Sendable {
         case notAFolder
@@ -130,12 +136,22 @@ struct WorkSnapshot: Sendable {
         let kind: Kind
     }
 
-    /// Every entry under `folder`, sorted by the UTF-8 bytes of its path.
-    static func entries(_ folder: URL) throws -> [Entry] {
+    /// Whether an entry with this name is left out of every snapshot and its
+    /// hash, with everything under it.
+    static func isExcluded(name: String) -> Bool {
+        excludedNames.contains(name) || name.hasPrefix(".env.")
+    }
+
+    static let excludedNames: Set<String> = [".git", "node_modules", ".env", ".DS_Store", ".leverage-snapshot"]
+
+    /// Every entry under `folder`, sorted by the UTF-8 bytes of its path,
+    /// without the excluded ones unless `all`.
+    static func entries(_ folder: URL, all: Bool = false) throws -> [Entry] {
         var found: [Entry] = []
         func walk(_ relative: String) throws {
             let absolute = relative.isEmpty ? folder.path : folder.path + "/" + relative
             for name in try FileManager.default.contentsOfDirectory(atPath: absolute) {
+                if !all && isExcluded(name: name) { continue }
                 let path = relative.isEmpty ? name : relative + "/" + name
                 let full = folder.path + "/" + path
                 var info = stat()
@@ -199,7 +215,7 @@ struct WorkSnapshot: Sendable {
     /// the deepest up, then the root.
     static func makeReadOnly(_ folder: URL) throws {
         let manager = FileManager.default
-        let all = try entries(folder)
+        let all = try entries(folder, all: true)
         for entry in all {
             if case .file(let executable) = entry.kind {
                 try manager.setAttributes(
@@ -220,7 +236,7 @@ struct WorkSnapshot: Sendable {
         let manager = FileManager.default
         guard manager.fileExists(atPath: folder.path) else { return }
         try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-        if let all = try? entries(folder) {
+        if let all = try? entries(folder, all: true) {
             for entry in all where entry.kind == .folder {
                 try? manager.setAttributes(
                     [.posixPermissions: 0o700], ofItemAtPath: folder.appendingPathComponent(entry.path).path)

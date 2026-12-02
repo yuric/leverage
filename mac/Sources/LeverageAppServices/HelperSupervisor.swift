@@ -34,10 +34,12 @@ public actor HelperSupervisor: HelperSupervising {
         /// than the helper gives its runners plus a runner's give-back.
         public var stopGracePeriod: Duration = StopTimings.helperStopGrace
         public var logLimitBytes = 5_000_000
-        /// The account of the hosted session's Keychain item, which the
-        /// helper reads for Hosted apps (FR-188); nil where there is no
-        /// hosted session.
-        public var hostedSessionAccount: String?
+        /// Reads the Mac's hosted session for each helper this supervisor
+        /// launches, which gets it on its standard input at its start
+        /// (FR-188): the helper never reads the Keychain item and finds
+        /// nothing of the session in its environment. Nil where there is
+        /// no hosted session.
+        public var hostedSession: (@Sendable () -> String?)?
 
         public init(helperProgram: URL, supportFolder: URL, environment: [String: String]) {
             self.helperProgram = helperProgram
@@ -203,6 +205,15 @@ public actor HelperSupervisor: HelperSupervising {
             let result = await started.wait()
             await self?.ended(result, generation: mine)
         }
+        // The hosted session first, so it is there before the helper's
+        // first Hosted apps request can need it (FR-188).
+        if let token = configuration.hostedSession?(), !token.isEmpty {
+            do {
+                try await write(.hostedSession(token: token), to: started)
+            } catch {
+                log.warning("could not give the helper the hosted session")
+            }
+        }
         do {
             for id in try removals.pending() {
                 guard generation == mine else { break }
@@ -276,12 +287,11 @@ public actor HelperSupervisor: HelperSupervising {
     /// sign-in token is only in the environment.
     private func request(apiBaseURL: URL, token: String) -> SubprocessRequest {
         let logFile = prepareLog()
-        var setting = [
+        let setting = [
             EnvironmentKeys.apiURL: apiBaseURL.absoluteString,
             EnvironmentKeys.helperToken: token,
             EnvironmentKeys.supportDir: configuration.supportFolder.path,
         ]
-        setting[EnvironmentKeys.hostedSessionAccount] = configuration.hostedSessionAccount
         let environment = Subprocess.environment(
             allowing: Configuration.passedNames, from: configuration.environment, setting: setting)
         return SubprocessRequest(

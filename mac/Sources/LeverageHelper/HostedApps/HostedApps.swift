@@ -26,16 +26,10 @@ struct HostedTimings: Sendable {
     static let standard = HostedTimings()
 }
 
-/// Where the helper finds the Mac's hosted session (FR-188): read when a
-/// call needs it, never kept.
+/// Where the helper finds the Mac's hosted session (FR-188): asked when a
+/// call needs it.
 protocol HostedSessionSource: Sendable {
     func current() -> String?
-}
-
-/// No hosted session: a build without one, or a helper not given its
-/// Keychain item.
-struct NoHostedSession: HostedSessionSource {
-    func current() -> String? { nil }
 }
 
 /// The helper's part of Hosted apps (FR-173 to FR-180, FR-187): the
@@ -144,13 +138,9 @@ struct HostedApps: Sendable {
 
     // MARK: - build_image (FR-174, FR-175)
 
-    /// Where the build keeps the manifest it built with, by image digest,
-    /// for the deploy's push grant.
-    func builtManifest(taskID: UUID, digest: String) -> URL {
-        settings.supportFolder.appendingPathComponent("hosted", isDirectory: true)
-            .appendingPathComponent(taskID.contractString, isDirectory: true)
-            .appendingPathComponent("\(digest).manifest.json")
-    }
+    /// `<support folder>/hosted`: the build's scratch folders and each
+    /// push's Docker configuration folder, each removed when it ends.
+    var hostedFolder: URL { settings.supportFolder.appendingPathComponent("hosted", isDirectory: true) }
 
     func build(_ request: HelperRequest) async -> Bool {
         guard let actionID = request.params.actionID, let taskID = request.params.taskID,
@@ -187,18 +177,16 @@ struct HostedApps: Sendable {
         }
         let digest: String
         do {
-            let scratch = settings.supportFolder.appendingPathComponent("hosted", isDirectory: true)
-                .appendingPathComponent("build-\(request.id.contractString)", isDirectory: true)
+            let scratch = hostedFolder.appendingPathComponent("build-\(request.id.contractString)", isDirectory: true)
             digest = try await withHeartbeat(request, .build) {
                 try await docker.build(
-                    snapshot: snapshot, dockerfile: AppManifest.dockerfile(for: manifest), taskID: taskID,
-                    scratch: scratch)
+                    snapshot: snapshot, dockerfile: AppManifest.dockerfile(for: manifest),
+                    dockerignore: AppManifest.dockerignore(for: manifest), taskID: taskID, scratch: scratch)
             }
         } catch {
             log.warning("the image of task \(taskID.contractString) did not build")
             return await stop(request, actionID, .buildFailed)
         }
-        keep(manifest, at: builtManifest(taskID: taskID, digest: digest))
         log.info("image of task \(taskID.contractString) built")
         return await send("record_image_digest") { key in
             try await api.recordImageDigest(
@@ -208,15 +196,27 @@ struct HostedApps: Sendable {
         }
     }
 
-    private func keep(_ manifest: HostedManifest, at url: URL) {
-        let manager = FileManager.default
-        try? manager.createDirectory(
-            at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        if let data = try? JSONEncoder().encode(manifest) { try? data.write(to: url) }
+    // MARK: - deploy_app (FR-177 to FR-180)
+
+    /// The manifest of the approved snapshot, read again from it at deploy
+    /// time once its hash is still the one the request names; nothing the
+    /// build left behind is read. A snapshot whose hash changed is
+    /// `snapshot_changed`; a missing hash or a manifest that is missing or
+    /// fails `AppManifest.read`'s checks is `manifest_invalid`.
+    func approvedManifest(_ request: HelperRequest, taskID: UUID) -> ApprovedManifest {
+        guard let hash = request.params.snapshotHash else { return .refused(.manifestInvalid) }
+        let snapshot = snapshots.location(taskID: taskID, hash: hash)
+        guard WorkSnapshot.isFolder(snapshot), (try? WorkSnapshot.hash(snapshot)) == hash else {
+            return .refused(.snapshotChanged)
+        }
+        guard let manifest = try? AppManifest.read(snapshot: snapshot) else { return .refused(.manifestInvalid) }
+        return .read(manifest)
     }
 
-    // MARK: - deploy_app (FR-177 to FR-180)
+    enum ApprovedManifest: Equatable {
+        case read(HostedManifest)
+        case refused(DeployStopCause)
+    }
 
     func deploy(_ request: HelperRequest) async -> Bool {
         let params = request.params
@@ -227,10 +227,12 @@ struct HostedApps: Sendable {
         }
         // Before Start action every failure stops the action (FR-180).
         await progress(request, .upload)
-        guard let data = FileManager.default.contents(atPath: builtManifest(taskID: taskID, digest: digest).path),
-              let manifest = try? JSONDecoder().decode(HostedManifest.self, from: data) else {
-            log.warning("no manifest was kept for the approved image of task \(taskID.contractString)")
-            return await stop(request, actionID, .manifestInvalid)
+        let manifest: HostedManifest
+        switch approvedManifest(request, taskID: taskID) {
+        case .read(let read): manifest = read
+        case .refused(let cause):
+            log.warning("the approved snapshot of task \(taskID.contractString) gives no manifest: \(cause.rawValue)")
+            return await stop(request, actionID, cause)
         }
         guard let hosting else { return await stop(request, actionID, .pushGrantRefused) }
         let grant: PushGrant
@@ -257,7 +259,7 @@ struct HostedApps: Sendable {
         // After Start action every failure is Report deploy failed (FR-180).
         do {
             let pushed = try await withHeartbeat(request, .upload) {
-                try await docker.push(taskID: taskID, digest: digest, grant: grant)
+                try await docker.push(taskID: taskID, digest: digest, grant: grant, configParent: hostedFolder)
             }
             guard pushed == digest else {
                 log.warning("the registry reported another digest for task \(taskID.contractString)")
@@ -305,12 +307,14 @@ struct HostedApps: Sendable {
             guard let cause = HostedDeploy.failureCause(forCode: code) else { return false }
             return await failed(request, actionID, cause)
         }
-        guard let receipt = deploy.receipt else { return await failed(request, actionID, .receiptInvalid) }
+        guard let text = deploy.receiptJSON, let receipt = try? RecordDeployReceiptRequest(receiptJSON: text) else {
+            return await failed(request, actionID, .receiptInvalid)
+        }
         log.info("task \(taskID.contractString) is live")
-        // The receipt goes to the server as the hosting service wrote it;
-        // the server checks it (FR-178).
+        // The receipt goes to the server byte for byte as the hosting
+        // service wrote it; the server checks it (FR-178).
         return await send("record_deploy_receipt") { key in
-            try await api.recordDeployReceipt(actionID: actionID, RecordDeployReceiptRequest(receipt: receipt), key: key)
+            try await api.recordDeployReceipt(actionID: actionID, receipt, key: key)
         }
     }
 

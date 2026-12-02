@@ -6,27 +6,52 @@ the StandIns folder to a temporary folder of its own and names the copy's
 files beside it, in `state/`:
 
   state/docker.json         written by the test, every key optional:
-                              {"engine": "down"}        every command but a
-                                                        usage error fails as
-                                                        with no engine
-                              {"build": "fail"}         `buildx build` fails
-                              {"login": "fail"}         `login` fails
-                              {"push": "fail"}          `push` fails
-                              {"push": "other_digest"}  `push` reports
-                                                        another digest
-  state/docker-calls.jsonl  one line per run: argv, and for `login` the
-                            length of its standard input (never the bytes)
+                              {"engine": "down"}         every command but a
+                                                         usage error fails as
+                                                         with no engine
+                              {"image_store": "classic"} `docker info` names
+                                                         no containerd image
+                                                         store
+                              {"build": "fail"}          `buildx build` fails
+                              {"login": "fail"}          `login` fails
+                              {"push": "fail"}           `push` fails
+                              {"push_digest": "built"}   `push` reports the
+                                                         digest the build
+                                                         made; without it,
+                                                         another one, as an
+                                                         engine whose image
+                                                         store rewrites the
+                                                         manifest would
+  state/docker-calls.jsonl  one line per run: argv, `DOCKER_CONFIG` and
+                            `DOCKER_HOST` as the run had them, for `login`
+                            the length of its standard input (never the
+                            bytes) and whether the configuration names a
+                            credential store or helpers
   state/docker-images.json  each tag the stand-in holds, with its digest
-  state/docker-pushed.json  each pushed reference, with its digest
-  state/docker-logins.json  the registries logged in to now
+  state/docker-contexts.json  each built tag, with the context's files the
+                            build kept, after the ignore file
+  state/docker-pushed.json  each pushed reference, with its digest; a push
+                            to a reference already there fails, as to an
+                            ECR repository with immutable tags
+
+Logins are kept as real Docker keeps them without a credential store: in
+`config.json` of the folder `DOCKER_CONFIG` names (`state/docker-config`
+when unset), under `auths`, so a push needs a login in its own folder.
 
 The build's digest is the SHA-256 of the Dockerfile and of every file of
-the build context, by path, so the same context gives the same digest and a
-changed one another. A build without `--platform linux/arm64`,
-`--provenance=false` and `--sbom=false` fails, as the hosting service would
-refuse its image. Standard library only.
+the build context the ignore file leaves, by path, so the same context
+gives the same digest and a changed one another. The ignore file is
+`<Dockerfile>.dockerignore` beside the Dockerfile, else the context's
+`.dockerignore`; the stand-in reads lines of the form `**/<name glob>`,
+which leave out every entry with a matching name at any depth. A build
+without `--platform linux/arm64`, `--provenance=false` and `--sbom=false`
+fails, as the hosting service would refuse its image. Standard library
+only.
 """
 
+import base64
+import fcntl
+import fnmatch
 import hashlib
 import json
 import os
@@ -35,6 +60,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
 NO_ENGINE = "Cannot connect to the Docker daemon. Is the docker daemon running?"
+CONTAINERD = [["driver-type", "io.containerd.snapshotter.v1"]]
+CLASSIC = [["Backing Filesystem", "extfs"], ["Supports d_type", "true"], ["Using metacopy", "false"]]
 
 
 def load(name, default):
@@ -66,18 +93,54 @@ def option(argv, name):
     return None
 
 
-def context_digest(dockerfile, context):
+def config_folder():
+    return os.environ.get("DOCKER_CONFIG") or os.path.join(STATE, "docker-config")
+
+
+def load_config():
+    try:
+        with open(os.path.join(config_folder(), "config.json")) as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_config(config):
+    os.makedirs(config_folder(), exist_ok=True)
+    with open(os.path.join(config_folder(), "config.json"), "w") as handle:
+        json.dump(config, handle, sort_keys=True)
+
+
+def ignore_globs(dockerfile, context):
+    for path in (dockerfile + ".dockerignore", os.path.join(context, ".dockerignore")):
+        if os.path.isfile(path):
+            with open(path) as handle:
+                lines = [line.strip() for line in handle]
+            return [line[3:] for line in lines if line.startswith("**/") and "/" not in line[3:]]
+    return []
+
+
+def kept_files(context, globs):
+    kept = []
+    for folder, folders, files in os.walk(context):
+        folders[:] = sorted(name for name in folders if not any(fnmatch.fnmatchcase(name, g) for g in globs))
+        for name in sorted(files):
+            if any(fnmatch.fnmatchcase(name, glob) for glob in globs):
+                continue
+            kept.append(os.path.relpath(os.path.join(folder, name), context))
+    return kept
+
+
+def context_digest(dockerfile, context, files):
     digest = hashlib.sha256()
     with open(dockerfile, "rb") as handle:
         digest.update(handle.read())
-    for folder, folders, files in os.walk(context):
-        folders.sort()
-        for name in sorted(files):
-            path = os.path.join(folder, name)
-            digest.update(os.path.relpath(path, context).encode() + b"\0")
-            if not os.path.islink(path):
-                with open(path, "rb") as handle:
-                    digest.update(handle.read())
+    for relative in files:
+        path = os.path.join(context, relative)
+        digest.update(relative.encode() + b"\0")
+        if not os.path.islink(path):
+            with open(path, "rb") as handle:
+                digest.update(handle.read())
     return digest.hexdigest()
 
 
@@ -96,10 +159,14 @@ def build(rest, scenario):
     context = rest[-1]
     if not (dockerfile and tag and metadata and os.path.isdir(context)):
         return fail("stand-in: missing --file, --tag, --metadata-file or context")
-    digest = "sha256:" + context_digest(dockerfile, context)
+    files = kept_files(context, ignore_globs(dockerfile, context))
+    digest = "sha256:" + context_digest(dockerfile, context, files)
     images = load("docker-images.json", {})
     images[tag] = digest
     save("docker-images.json", images)
+    contexts = load("docker-contexts.json", {})
+    contexts[tag] = files
+    save("docker-contexts.json", contexts)
     with open(metadata, "w") as handle:
         json.dump({"containerimage.config.digest": "sha256:" + "0" * 64,
                    "containerimage.digest": digest}, handle)
@@ -111,11 +178,14 @@ def push(reference, scenario):
     registry = reference.split("/", 1)[0]
     if reference not in images:
         return fail("An image does not exist locally with the tag: " + reference)
-    if registry not in load("docker-logins.json", []) or scenario.get("push") == "fail":
+    if registry not in load_config().get("auths", {}) or scenario.get("push") == "fail":
         return fail("denied: stand-in push refused")
+    if reference in load("docker-pushed.json", {}):
+        return fail("tag invalid: The image tag '" + reference.rsplit(":", 1)[-1]
+                    + "' already exists in the repository and cannot be overwritten because the tag is immutable.")
     digest = images[reference]
-    if scenario.get("push") == "other_digest":
-        digest = "sha256:" + "f" * 64
+    if scenario.get("push_digest") != "built":
+        digest = "sha256:" + hashlib.sha256((digest + " rewritten").encode()).hexdigest()
     pushed = load("docker-pushed.json", {})
     pushed[reference] = digest
     save("docker-pushed.json", pushed)
@@ -124,11 +194,27 @@ def push(reference, scenario):
     return 0
 
 
+def login(argv, scenario, password):
+    if scenario.get("login") == "fail" or not password:
+        return fail("Error response from daemon: login attempt failed")
+    config = load_config()
+    auth = base64.b64encode((option(argv, "--username") or "").encode() + b":" + password).decode()
+    config.setdefault("auths", {})[argv[-1]] = {"auth": auth}
+    save_config(config)
+    print("Login Succeeded")
+    return 0
+
+
 def main(argv):
     scenario = load("docker.json", {})
-    entry = {"argv": argv}
+    entry = {"argv": argv, "docker_config": os.environ.get("DOCKER_CONFIG"),
+             "docker_host": os.environ.get("DOCKER_HOST")}
+    password = b""
     if argv[:1] == ["login"]:
-        entry["stdin_bytes"] = len(sys.stdin.buffer.read())
+        password = sys.stdin.buffer.read()
+        entry["stdin_bytes"] = len(password)
+        config = load_config()
+        entry["credential_store"] = "credsStore" in config or "credHelpers" in config
     record(entry)
     if not argv:
         return fail("usage: docker COMMAND")
@@ -136,7 +222,13 @@ def main(argv):
         return fail(NO_ENGINE)
     command = argv[0]
     if command == "info":
-        print("27.0.0-standin")
+        if "DriverStatus" in (option(argv, "--format") or ""):
+            print(json.dumps(CLASSIC if scenario.get("image_store") == "classic" else CONTAINERD))
+        else:
+            print("27.0.0-standin")
+        return 0
+    if argv[:2] == ["context", "inspect"]:
+        print("unix:///standin/docker.sock")
         return 0
     if argv[:2] == ["buildx", "build"]:
         return build(argv[2:], scenario)
@@ -148,18 +240,24 @@ def main(argv):
         save("docker-images.json", images)
         return 0
     if command == "login":
-        if scenario.get("login") == "fail" or entry.get("stdin_bytes", 0) == 0:
-            return fail("Error response from daemon: login attempt failed")
-        save("docker-logins.json", sorted(set(load("docker-logins.json", []) + [argv[-1]])))
-        print("Login Succeeded")
-        return 0
+        return login(argv, scenario, password)
     if command == "logout":
-        save("docker-logins.json", [r for r in load("docker-logins.json", []) if r != argv[-1]])
+        config = load_config()
+        config.get("auths", {}).pop(argv[-1], None)
+        save_config(config)
         return 0
     if command == "push" and len(argv) == 2:
         return push(argv[1], scenario)
     return fail("stand-in docker: unknown command " + " ".join(argv[:2]))
 
 
+def locked_main(argv):
+    """Runs one command at a time, so that runs at once keep the state whole."""
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, ".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return main(argv)
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(locked_main(sys.argv[1:]))

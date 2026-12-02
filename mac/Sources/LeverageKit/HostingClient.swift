@@ -202,10 +202,13 @@ public struct HostedDeploy: Codable, Equatable, Sendable {
     public let step: Step?
     public let failure: Failure?
     public let receipt: DeployReceipt?
+    /// The receipt object's text as the hosting service wrote it, which
+    /// goes to the server byte for byte (FR-178); set by `HostingClient`.
+    public var receiptJSON: Data?
 
     public init(
         deployID: String, grantID: String, imageDigest: String, state: State, step: Step?, failure: Failure? = nil,
-        receipt: DeployReceipt? = nil
+        receipt: DeployReceipt? = nil, receiptJSON: Data? = nil
     ) {
         self.deployID = deployID
         self.grantID = grantID
@@ -214,6 +217,19 @@ public struct HostedDeploy: Codable, Equatable, Sendable {
         self.step = step
         self.failure = failure
         self.receipt = receipt
+        self.receiptJSON = receiptJSON
+    }
+
+    /// The deploy as `data` gives it, with its receipt's text. A receipt
+    /// whose text cannot be found alone in the answer makes the answer
+    /// unreadable.
+    static func read(_ data: Data) throws -> HostedDeploy {
+        var deploy = try JSONDecoder().decode(HostedDeploy.self, from: data)
+        if deploy.receipt != nil {
+            guard let text = RawJSON.member("receipt", in: data) else { throw HostingError.unreachable }
+            deploy.receiptJSON = text
+        }
+        return deploy
     }
 
     enum CodingKeys: String, CodingKey {
@@ -317,11 +333,19 @@ public struct HostingClient: HostingAPI {
     }
 
     public func startDeploy(grantID: String, imageDigest: String) async throws -> HostedDeploy {
-        try await send("POST", "v1/deploys", body: ["grant_id": grantID, "image_digest": imageDigest])
+        try deploy(try await sendForData("POST", "v1/deploys", body: ["grant_id": grantID, "image_digest": imageDigest]))
     }
 
     public func readDeploy(_ deployID: String) async throws -> HostedDeploy {
-        try await send("GET", "v1/deploys/\(deployID)", body: Optional<[String: String]>.none)
+        try deploy(try await sendForData("GET", "v1/deploys/\(deployID)", body: Optional<[String: String]>.none))
+    }
+
+    private func deploy(_ data: Data) throws -> HostedDeploy {
+        do {
+            return try HostedDeploy.read(data)
+        } catch {
+            throw HostingError.unreachable
+        }
     }
 
     public func readApp(workspaceID: UUID, taskID: UUID) async throws -> HostedApp {
@@ -381,6 +405,16 @@ public struct HostingClient: HostingAPI {
 
     private func send<Body: Encodable, Answer: Decodable>(_ method: String, _ path: String, body: Body?) async throws
         -> Answer {
+        let data = try await sendForData(method, path, body: body)
+        do {
+            return try JSONDecoder().decode(Answer.self, from: data)
+        } catch {
+            throw HostingError.unreachable
+        }
+    }
+
+    /// The body of a 2xx answer; any other status throws its error code.
+    private func sendForData<Body: Encodable>(_ method: String, _ path: String, body: Body?) async throws -> Data {
         guard let token = session(), !token.isEmpty else { throw HostingError.notSignedIn }
         var request = URLRequest(url: baseURL.appending(path: path))
         request.httpMethod = method
@@ -406,10 +440,6 @@ public struct HostingClient: HostingAPI {
             let code = (try? JSONDecoder().decode(ErrorAnswer.self, from: data))?.error.code ?? "internal"
             throw HostingError.refused(status: status, code: code)
         }
-        do {
-            return try JSONDecoder().decode(Answer.self, from: data)
-        } catch {
-            throw HostingError.unreachable
-        }
+        return data
     }
 }

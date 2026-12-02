@@ -283,26 +283,58 @@ struct HelperSupervisorTests {
         await fake.expectNothingLeft()
     }
 
-    @Test("the hosting service's address, the docker program and the hosted session's Keychain account reach the helper; the session never does")
-    func passesHostedAppsConfiguration() async throws {
-        let fake = try FakeHelperProgram(exitCodes: [])
+    @Test("the hosted session goes on each launched helper's standard input, first, and never in its environment or arguments")
+    func passesHostedSessionOnInput() async throws {
+        let fake = try FakeHelperProgram(exitCodes: [], input: .recorded)
         var environment = parentEnvironment
         environment["LEVERAGE_HOSTING_URL"] = "https://control.example"
         environment["LEVERAGE_DOCKER_PATH"] = "/made/up/docker"
+        environment["LEVERAGE_HOSTED_SESSION_ACCOUNT"] = "owner"
         var configuration = HelperSupervisor.Configuration(
             helperProgram: fake.program, supportFolder: fake.support, environment: environment)
         configuration.restartDelay = .zero
         configuration.stopGracePeriod = Patience.scaled(.seconds(5))
-        configuration.hostedSessionAccount = "owner"
+        let session = "lvh_madeUpHostedSessionForSupervisorTest"
+        configuration.hostedSession = { session }
         let helper = HelperSupervisor(configuration: configuration, log: Log(component: "test", write: { _ in }))
 
+        // Each launch gets it: a second start after a stop too.
+        #expect(await helper.start(apiBaseURL: apiURL, issuer: issuer([])) == .running)
+        #expect(await eventually { fake.inputLines(ofRun: 1).count == 1 })
+        await helper.stop()
+        #expect(await helper.start(apiBaseURL: apiURL, issuer: issuer([])) == .running)
+        #expect(await eventually { fake.inputLines(ofRun: 2).count == 1 })
+        for run in 1...2 {
+            let first = fake.inputLines(ofRun: run).first.flatMap { try? LocalHelperMessage.decodeLine($0) }
+            if case .hostedSession(let token)? = first {
+                #expect(token == session)
+            } else {
+                Issue.record("run \(run) was not given the hosted session first")
+            }
+            let launched = fake.environment(ofRun: run)
+            #expect(launched["LEVERAGE_HOSTING_URL"] == "https://control.example")
+            #expect(launched["LEVERAGE_DOCKER_PATH"] == "/made/up/docker")
+            #expect(launched["LEVERAGE_HOSTED_SESSION_ACCOUNT"] == nil)
+            #expect(!launched.values.contains { $0.contains(session) })
+            #expect(!fake.arguments(ofRun: run).contains(session))
+        }
+        await helper.stop()
+        await fake.expectNothingLeft()
+    }
+
+    @Test("with no hosted session nothing about one reaches the helper")
+    func noHostedSession() async throws {
+        let fake = try FakeHelperProgram(exitCodes: [], input: .recorded)
+        var configuration = HelperSupervisor.Configuration(
+            helperProgram: fake.program, supportFolder: fake.support, environment: parentEnvironment)
+        configuration.restartDelay = .zero
+        configuration.stopGracePeriod = Patience.scaled(.seconds(5))
+        configuration.hostedSession = { nil }
+        let helper = HelperSupervisor(configuration: configuration, log: Log(component: "test", write: { _ in }))
         #expect(await helper.start(apiBaseURL: apiURL, issuer: issuer([])) == .running)
         #expect(await eventually { fake.log.contains("fake helper run 1") })
-        let launched = fake.environment(ofRun: 1)
-        #expect(launched["LEVERAGE_HOSTING_URL"] == "https://control.example")
-        #expect(launched["LEVERAGE_DOCKER_PATH"] == "/made/up/docker")
-        #expect(launched["LEVERAGE_HOSTED_SESSION_ACCOUNT"] == "owner")
         await helper.stop()
+        #expect(fake.inputLines(ofRun: 1).isEmpty)
         await fake.expectNothingLeft()
     }
 
