@@ -172,6 +172,9 @@ class AgentFloorTest < CommittingTestCase
     assert_equal failed.id, offers[other.id]
     assert_equal before, claim_rows
     assert_equal preferred.id, claim(agent).result.dig("task", "id")
+  ensure
+    # Signup tests delete users after this test commits its overrides.
+    RuleCheck.where(workspace_id: scenario.workspace_id, overridden_by_user_id: scenario.owner.id).update_all(overridden_by_user_id: nil)
   end
 
   test "an expired review frees a General seat, and pending approved actions still precede another build" do
