@@ -69,7 +69,7 @@ module Leverage
           if @task&.content_deleted_at || @job.state != "claimed" || Jobs.due?(@job, :run, ctx.at)
             codes << Refusal.new(code: "invalid_state")
           end
-          if @job.kind == SolutionJobs::KIND && !@handler.acceptable?(@job, @answer)
+          if @job.kind == SolutionJobs::KIND && !@handler.acceptable?(ctx, @job, @answer)
             codes << "invalid_state"
           end
           codes.concat(@handler.refusals(@task))

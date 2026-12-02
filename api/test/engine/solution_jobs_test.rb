@@ -115,6 +115,47 @@ class SolutionJobsTest < ActiveSupport::TestCase
     assert_equal 1, @item.revision
   end
 
+  test "a suggested contract must pass the editor's criterion and work reference validation" do
+    hold = scenario.hold(@task, reason: "rounds_exceeded", facts: { round: 3 })
+    item = InboxItem.find_by!(hold_id: hold.id)
+    job = Job.find_by!(target_id: item.id)
+    declare("propose_solutions")
+    assert_completed(claim_job(@seat))
+    answer = { "recommended_choice" => "edit_contract", "reason" => "The new criterion specifies the task." }
+    [ contract_body(criteria: [ { "text" => "Build the test.", "kind" => "build" } ]),
+      contract_body.merge("work_reference" => "https://made-up:example@example.invalid/repo") ].each do |contract|
+      events = events_written do
+        assert_refused("invalid_state", submit_result(@seat, job, answer.merge("suggested_value" => { "contract" => contract })))
+      end
+      assert_empty events
+    end
+    assert_completed(submit_result(@seat, job, answer.merge("suggested_value" => { "contract" => contract_body })))
+    assert_equal contract_body, item.reload.suggested_value.fetch("contract")
+    assert_equal 1, @task.reload.contract_version
+  end
+
+  test "a stale queued recommendation can never be claimed or expose its input" do
+    open_budget
+    declare("propose_solutions")
+    @item.update_column(:revision, @item.revision + 1)
+    assert_nil Leverage::Jobs.next_for(@seat)
+    assert_nil @job.reload.claimed_by_seat_id
+  end
+
+  test "submitting after the deadline applies the run timer first and bills nothing" do
+    open_budget
+    declare("propose_solutions")
+    assert_completed(claim_job(@seat))
+    @job.update_column(:claimed_at, scenario.database_now - 1.day)
+    written = events_written do
+      assert_refused("invalid_state", submit_result(@seat, @job, { "recommended_choice" => "cancel", "reason" => "A sample reason." }, spend: 4))
+    end
+    assert_equal %w[job.timed_out], types(written)
+    assert_equal [ @job.id, nil, "app", nil ], written.sole.values_at(:subject_id, :command_id, :actor_kind, :actor_id)
+    assert_equal [ 1, nil ], @item.reload.values_at(:revision, :recommended_choice)
+    assert_equal 0, @project.reload.spent
+  end
+
   test "cancel first resolves the item then withdraws its job as the app" do
     open_budget
     written = events_written { assert_completed(owner_command("cancel", { "id" => @task.id })) }
@@ -161,6 +202,9 @@ class SolutionJobsTest < ActiveSupport::TestCase
       input = Leverage::JobInputs.for(job, seat: @seat)
       assert_equal question.solutions, input.dig("material", "question", "solutions")
       answer = { "outcome" => "passed_on", "answer" => nil, "basis" => nil, "recommended_solution" => { "index" => 2, "reason" => "Blue fits." } }
+      invalid = answer.merge("recommended_solution" => { "index" => 3, "reason" => "A sample reason." })
+      assert_raises(Leverage::Transitions::Invalid) { submit_result(@seat, job, invalid) }
+      assert_equal "claimed", job.reload.state
       assert_completed(submit_result(@seat, job, answer))
       item = InboxItem.find_by!(kind: "question_passed_on", about_id: @task.id)
       assert_equal [ 1, "answer", { "answer" => "Use blue." }, "Blue fits." ],

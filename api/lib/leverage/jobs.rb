@@ -253,7 +253,9 @@ module Leverage
       candidates = queued.where.not(task_id: built_by(seat)).where.not(task_id: unavailable_tasks(seat.workspace_id))
         .or(queued.where(task_id: nil)).where.not(kind: "question", task_id: ended_tasks(seat.workspace_id))
         .order(:queued_at, Arel.sql(ACTION_QUEUE_ORDER), Arel.sql(QUEUE_EVENT_ORDER), :id)
-      eligible = ->(job) { !due?(job, :queue, at) && !own_draft_check?(job, seat) }
+      eligible = lambda do |job|
+        !due?(job, :queue, at) && !own_draft_check?(job, seat) && (job.kind != SolutionJobs::KIND || SolutionJobs.current_item(job))
+      end
       first = candidates.find(&eligible)
       return first unless first&.kind == SolutionJobs::KIND
 
