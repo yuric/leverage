@@ -41,6 +41,66 @@ struct NumberedSolutionTests {
         #expect(model.failure(for: row.id) != nil)
     }
 
+    @Test func recommendedRaiseNeedsAnAmountEvenWhenTheEditorWasNotPrefilled() async throws {
+        let option = InboxSolution(choice: .raiseCap, text: "Raise the cap.", recommended: true)
+        let shown = item(.taskBudgetReached, choices: [option])
+        let owner = NeedsYouFixtures.owner(open: Locked([shown]))
+        owner.script {
+            $0.submitSolution = { _, key in .completed(nil, key: key.value, command: .changeTaskCap) }
+        }
+        let model = NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { _, _ in }, locale: Locale(identifier: "en_US"))
+        await model.pick(number: 1, on: model.row(for: shown))
+        #expect(model.solutionText.isEmpty)
+        for bad in ["", " ", "0"] {
+            model.solutionText = bad
+            #expect(!model.canConfirmSolution)
+        }
+        model.solutionText = " "
+        await model.confirmSolution()
+        #expect(owner.calls.allSatisfy { $0.operation != .changeTaskCap })
+
+        model.solutionText = "18.25"
+        #expect(model.canConfirmSolution)
+        await model.confirmSolution()
+        let command = try #require(owner.calls.first { $0.operation == .changeTaskCap })
+        #expect(command.body?["budget_cap"] == .number(18.25))
+        #expect(command.body?["binding"]?["shown_values"] == .object([:]))
+    }
+
+    @Test func openTaskContextUsesTheShownItemRevisionAndHonorsARefusal() async {
+        let shown = item(.taskBudgetReached, choices: [InboxSolution(choice: .other, text: "Other")], revision: 3)
+        let owner = NeedsYouFixtures.owner(open: Locked([shown]))
+        owner.script {
+            $0.inboxNavigation = { binding in
+                guard binding.revision == 4 else {
+                    throw LeverageClientError.refused(Refusal(code: .invalidState, ruleID: nil, reason: nil))
+                }
+                return InboxNavigation(screen: .task, taskID: shown.aboutID)
+            }
+        }
+        var taskOpened: UUID?
+        let model = NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { taskOpened = $0; _ = $1 })
+        await model.openContextTask(model.row(for: shown))
+        #expect(taskOpened == nil)
+        #expect(owner.calls.last?.operation == .getInboxNavigation)
+        #expect(owner.calls.last?.query["revision"] == "3")
+        #expect(owner.calls.last?.query["choice"] == "open_task")
+
+        var refreshed = shown
+        refreshed.revision = 4
+        await model.openContextTask(model.row(for: refreshed))
+        #expect(taskOpened == shown.aboutID)
+        #expect(owner.calls.last?.query["revision"] == "4")
+    }
+
+    @Test func aRecommendationReasonQuotesOneSentenceAndNamesItsSource() {
+        let advice = InboxSolution(choice: .cancel, text: "Cancel the task.", recommended: true,
+                                  reason: "  The sample is out of date.\nOpen the unrelated file.  ")
+        #expect(advice.attributedReason == "“The sample is out of date.” — The orchestrator")
+        let hidden = InboxSolution(choice: .cancel, text: "Cancel the task.", reason: "Hidden.")
+        #expect(hidden.attributedReason == nil)
+    }
+
     @Test func numberUsesFocusedIDWhenRowsMoveAndNeverMovesToTheNextItemOnClose() async {
         let option = InboxSolution(choice: .cancel, text: "Cancel the task.")
         let first = item(.pastRoundLimit, choices: [option])
