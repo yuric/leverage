@@ -59,9 +59,10 @@ module Leverage
         private
 
         def load_request(ctx, mention_id, params)
-          @mention = Mention.find_by(id: mention_id, workspace_id: ctx.workspace.id, seat_id: @seat.id, closed_at: nil)
+          @mention = Mention.find_by(id: mention_id, workspace_id: ctx.workspace.id, seat_id: @seat.id, state: "started")
+          attempt = Mentions.attempts(@mention).find_by(ended_at: nil) if @mention
           @task_request = TaskRequests.source(@mention)
-          unless TaskRequests.available?(@task_request)
+          unless Mentions.open_attempt?(attempt, ctx.at) && TaskRequests.available?(@task_request)
             @invalid_request = true
             return
           end

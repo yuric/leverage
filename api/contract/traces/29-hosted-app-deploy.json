@@ -718,7 +718,7 @@
           {
             "ref": "@event:14",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:200",
             "effective_at": "@t:200",
             "actor_kind": "seat",
@@ -732,7 +732,8 @@
             "command_id": "$key:t1_verdict",
             "payload": {
               "tokens": 900,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           }
         ],

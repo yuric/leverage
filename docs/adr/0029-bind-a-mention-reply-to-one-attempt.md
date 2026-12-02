@@ -20,6 +20,11 @@ mention. Start captures the run's credential id on the attempt and in
 helper reports only for the attempt's recorded seat and credential,
 including after a rearm or a change of accounts. A terminal attempt keeps
 its identity and recorded credential after the credential is removed.
+A provider limit or sign-out marks the credential and ends the attempt.
+The seat's run and leases continue to be recorded independently.
+`cost.reported` version 2 records whether the reply reached its
+credential's run ceiling. Version 1 remains readable and has no ceiling
+flag.
 
 Ask again re-arms the same mention. Its root, billing project and entry
 in the mention limit stay fixed. Each start gives the seat a new attempt

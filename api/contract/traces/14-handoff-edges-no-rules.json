@@ -3170,7 +3170,7 @@
           {
             "ref": "@event:65",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:3900",
             "effective_at": "@t:3900",
             "actor_kind": "seat",
@@ -3184,7 +3184,8 @@
             "command_id": "$key:t2_verdict_3900",
             "payload": {
               "tokens": 1200,
-              "spend": 0.42
+              "spend": 0.42,
+              "run_ceiling_reached": false
             }
           }
         ],
@@ -3362,7 +3363,7 @@
           {
             "ref": "@event:70",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:4200",
             "effective_at": "@t:4200",
             "actor_kind": "seat",
@@ -3376,7 +3377,8 @@
             "command_id": "$key:t3_verdict_4200",
             "payload": {
               "tokens": 1200,
-              "spend": 0.42
+              "spend": 0.42,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -3760,7 +3762,7 @@
           {
             "ref": "@event:80",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:4400",
             "effective_at": "@t:4400",
             "actor_kind": "seat",
@@ -3774,7 +3776,8 @@
             "command_id": "$key:t3_verdict_4400",
             "payload": {
               "tokens": 1200,
-              "spend": 0.42
+              "spend": 0.42,
+              "run_ceiling_reached": false
             }
           }
         ],

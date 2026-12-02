@@ -671,7 +671,7 @@
           {
             "ref": "@event:13",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:80",
             "effective_at": "@t:80",
             "actor_kind": "seat",
@@ -685,7 +685,8 @@
             "command_id": "$key:submit_job_result_9",
             "payload": {
               "tokens": 60,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -882,7 +883,7 @@
           {
             "ref": "@event:20",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:110",
             "effective_at": "@t:110",
             "actor_kind": "seat",
@@ -896,7 +897,8 @@
             "command_id": "$key:submit_job_result_12",
             "payload": {
               "tokens": 60,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -1093,7 +1095,7 @@
           {
             "ref": "@event:27",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:140",
             "effective_at": "@t:140",
             "actor_kind": "seat",
@@ -1107,7 +1109,8 @@
             "command_id": "$key:submit_job_result_15",
             "payload": {
               "tokens": 60,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -2395,7 +2398,7 @@
           {
             "ref": "@event:64",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:740",
             "effective_at": "@t:740",
             "actor_kind": "seat",
@@ -2409,7 +2412,8 @@
             "command_id": "$key:pass_review_34",
             "payload": {
               "tokens": 0,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           }
         ],

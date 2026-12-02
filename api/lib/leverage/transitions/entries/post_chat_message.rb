@@ -9,12 +9,13 @@ module Leverage
           @task = Task.find_by!(workspace_id: ctx.workspace.id, id: params["task_id"]) if params["task_id"]
           @delegate = params["delegate"]
           @request = params["new_task_request"]
-          Project.find_by!(workspace_id: ctx.workspace.id, id: @request["project_id"], content_deleted_at: nil) if @request && @request["project_id"]
+          @requested_project = Project.find_by!(workspace_id: ctx.workspace.id, id: @request["project_id"]) if @request && @request["project_id"]
         end
 
         def refusals(_ctx)
           return [ "invalid_state" ] if !@text || @targets.any?(&:nil?) || (@delegate || @request) && @targets.size != 1
           return [ "invalid_state" ] if @targets.any? && (@task&.state == "cancelled" || @task&.content_deleted_at)
+          return [ "invalid_state" ] if @requested_project&.content_deleted_at
           return [] unless @delegate
           return [ "invalid_state" ] unless @task
           Delegations.set_refusals(@task, @targets.sole)

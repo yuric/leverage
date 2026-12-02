@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cost.reported v2",
+  "description": "Tokens and spend since the last report, and whether the run reached its spend ceiling.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "tokens": {
+      "description": "Tokens used.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "spend": {
+      "description": "Spend in US dollars, as reported, at most six decimal places.",
+      "type": "number",
+      "minimum": 0
+    },
+    "run_ceiling_reached": {
+      "description": "True when the caller reports reaching the credential's per-run spend ceiling; otherwise false.",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "tokens",
+    "spend",
+    "run_ceiling_reached"
+  ],
+  "examples": [
+    {
+      "tokens": 18250,
+      "spend": 0.4125,
+      "run_ceiling_reached": false
+    },
+    {
+      "tokens": 7,
+      "spend": 0.25,
+      "run_ceiling_reached": true
+    }
+  ]
+}

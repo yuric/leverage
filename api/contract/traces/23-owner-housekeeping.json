@@ -1342,7 +1342,7 @@
           {
             "ref": "@event:27",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:445",
             "effective_at": "@t:445",
             "actor_kind": "seat",
@@ -1356,7 +1356,8 @@
             "command_id": "$key:pass_review_21",
             "payload": {
               "tokens": 0,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           }
         ],

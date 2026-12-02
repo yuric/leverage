@@ -1643,7 +1643,7 @@
           {
             "ref": "@event:32",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:500",
             "effective_at": "@t:500",
             "actor_kind": "seat",
@@ -1657,7 +1657,8 @@
             "command_id": "$key:t1_verdict_500",
             "payload": {
               "tokens": 1200,
-              "spend": 0.42
+              "spend": 0.42,
+              "run_ceiling_reached": false
             }
           }
         ],
@@ -2027,7 +2028,7 @@
           {
             "ref": "@event:41",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:600",
             "effective_at": "@t:600",
             "actor_kind": "seat",
@@ -2041,7 +2042,8 @@
             "command_id": "$key:t1_verdict_600",
             "payload": {
               "tokens": 1200,
-              "spend": 0.42
+              "spend": 0.42,
+              "run_ceiling_reached": false
             }
           }
         ],
@@ -2411,7 +2413,7 @@
           {
             "ref": "@event:50",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:700",
             "effective_at": "@t:700",
             "actor_kind": "seat",
@@ -2425,7 +2427,8 @@
             "command_id": "$key:t1_verdict_700",
             "payload": {
               "tokens": 1200,
-              "spend": 0.42
+              "spend": 0.42,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -3247,7 +3250,7 @@
           {
             "ref": "@event:71",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1000",
             "effective_at": "@t:1000",
             "actor_kind": "seat",
@@ -3261,7 +3264,8 @@
             "command_id": "$key:t1_verdict_1000",
             "payload": {
               "tokens": 1200,
-              "spend": 0.42
+              "spend": 0.42,
+              "run_ceiling_reached": false
             }
           }
         ],
@@ -4154,7 +4158,7 @@
           {
             "ref": "@event:90",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1500",
             "effective_at": "@t:1500",
             "actor_kind": "seat",
@@ -4168,7 +4172,8 @@
             "command_id": "$key:t2_verdict_1500",
             "payload": {
               "tokens": 1200,
-              "spend": 0.42
+              "spend": 0.42,
+              "run_ceiling_reached": false
             }
           }
         ],

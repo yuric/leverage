@@ -2,7 +2,7 @@ module Leverage
   module Transitions
     module Entries
       # A helper may report a late interruption only for the seat and account
-      # that ran this attempt. Its report can never stop that seat's later run.
+      # that ran this attempt. It leaves the seat's run and work alone.
       class ReportMentionLimit < ReportLimit
         def load(ctx)
           @params = ctx.request.params
@@ -20,11 +20,7 @@ module Leverage
         end
 
         def perform(ctx)
-          if @attempt.ended_at.nil? && @attempt.ends_at <= ctx.at
-            Timers.as_timer(ctx, "mention_attempt_expiry", @attempt.ends_at) do |timer|
-              Mentions.end_attempt(timer, @mention, @attempt, "timed_out", on_task: nil)
-            end
-          end
+          Mentions.expire_if_due(ctx, @mention, @attempt)
           cause = Handoff.interrupt(ctx, credential: @credential, seat: @seat, kind: kind,
             mention_attempt: @attempt, project_id: @mention.billing_project_id, **limit_report)
           Mentions.end_attempt(ctx, @mention, @attempt, "interrupted", cause: cause, on_task: nil) unless @attempt.ended_at

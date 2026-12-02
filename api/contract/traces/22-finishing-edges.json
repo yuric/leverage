@@ -777,7 +777,7 @@
           {
             "ref": "@event:15",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:90",
             "effective_at": "@t:90",
             "actor_kind": "seat",
@@ -791,7 +791,8 @@
             "command_id": "$key:pass_review_10",
             "payload": {
               "tokens": 0,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -1040,7 +1041,7 @@
           {
             "ref": "@event:24",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:110",
             "effective_at": "@t:110",
             "actor_kind": "seat",
@@ -1054,7 +1055,8 @@
             "command_id": "$key:submit_job_result_12",
             "payload": {
               "tokens": 50,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -1381,7 +1383,7 @@
           {
             "ref": "@event:36",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:140",
             "effective_at": "@t:140",
             "actor_kind": "seat",
@@ -1395,7 +1397,8 @@
             "command_id": "$key:submit_job_result_15",
             "payload": {
               "tokens": 50,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -3395,7 +3398,7 @@
           {
             "ref": "@event:92",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:715",
             "effective_at": "@t:715",
             "actor_kind": "seat",
@@ -3409,7 +3412,8 @@
             "command_id": "$key:pass_review_43",
             "payload": {
               "tokens": 0,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -3707,7 +3711,7 @@
           {
             "ref": "@event:103",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:735",
             "effective_at": "@t:735",
             "actor_kind": "seat",
@@ -3721,7 +3725,8 @@
             "command_id": "$key:submit_job_result_45",
             "payload": {
               "tokens": 50,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -3891,7 +3896,7 @@
           {
             "ref": "@event:109",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:755",
             "effective_at": "@t:755",
             "actor_kind": "seat",
@@ -3905,7 +3910,8 @@
             "command_id": "$key:submit_job_result_47",
             "payload": {
               "tokens": 50,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -4075,7 +4081,7 @@
           {
             "ref": "@event:115",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:775",
             "effective_at": "@t:775",
             "actor_kind": "seat",
@@ -4089,7 +4095,8 @@
             "command_id": "$key:submit_job_result_49",
             "payload": {
               "tokens": 50,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -5325,7 +5332,7 @@
           {
             "ref": "@event:149",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:935",
             "effective_at": "@t:935",
             "actor_kind": "seat",
@@ -5339,7 +5346,8 @@
             "command_id": "$key:pass_review_65",
             "payload": {
               "tokens": 0,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -5539,7 +5547,7 @@
           {
             "ref": "@event:156",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:955",
             "effective_at": "@t:955",
             "actor_kind": "seat",
@@ -5553,7 +5561,8 @@
             "command_id": "$key:submit_job_result_67",
             "payload": {
               "tokens": 50,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -6274,7 +6283,7 @@
           {
             "ref": "@event:178",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1045",
             "effective_at": "@t:1045",
             "actor_kind": "seat",
@@ -6288,7 +6297,8 @@
             "command_id": "$key:pass_review_76",
             "payload": {
               "tokens": 0,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -7618,7 +7628,7 @@
           {
             "ref": "@event:216",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1425",
             "effective_at": "@t:1425",
             "actor_kind": "seat",
@@ -7632,7 +7642,8 @@
             "command_id": "$key:pass_review_92",
             "payload": {
               "tokens": 0,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -7832,7 +7843,7 @@
           {
             "ref": "@event:223",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1445",
             "effective_at": "@t:1445",
             "actor_kind": "seat",
@@ -7846,7 +7857,8 @@
             "command_id": "$key:submit_job_result_94",
             "payload": {
               "tokens": 50,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -9144,7 +9156,7 @@
           {
             "ref": "@event:255",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1635",
             "effective_at": "@t:1635",
             "actor_kind": "seat",
@@ -9158,7 +9170,8 @@
             "command_id": "$key:pass_review_113",
             "payload": {
               "tokens": 0,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -9358,7 +9371,7 @@
           {
             "ref": "@event:262",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1655",
             "effective_at": "@t:1655",
             "actor_kind": "seat",
@@ -9372,7 +9385,8 @@
             "command_id": "$key:submit_job_result_115",
             "payload": {
               "tokens": 50,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {

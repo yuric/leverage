@@ -46,9 +46,10 @@ module Leverage
         def hook = nil
 
         def perform(ctx)
+          ceiling_reached = @params["run_ceiling_reached"] == true
           reported = Costs.report(ctx, task: @task, subject: @job || @review, tokens: @params.fetch("tokens"),
-            spend: @params.fetch("spend"))
-          Costs.run_ceiling_reached(ctx, @task.reload, cause: reported) if @params["run_ceiling_reached"] == true
+            spend: @params.fetch("spend"), run_ceiling_reached: ceiling_reached)
+          Costs.run_ceiling_reached(ctx, @task.reload, cause: reported) if ceiling_reached
         end
       end
     end

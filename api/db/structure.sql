@@ -206,7 +206,7 @@ CREATE TABLE public.chat_messages (
     CONSTRAINT chat_messages_author CHECK ((((author_kind = 'owner'::text) AND (author_seat_id IS NULL)) OR ((author_kind = 'seat'::text) AND (author_seat_id IS NOT NULL)))),
     CONSTRAINT chat_messages_deleted_text CHECK (((text IS NULL) = (deleted_at IS NOT NULL))),
     CONSTRAINT chat_messages_task_request CHECK (((task_requested AND (author_kind = 'owner'::text) AND (num_nonnulls(requested_task_id, request_lapsed_at) <= 1)) OR ((NOT task_requested) AND (num_nonnulls(requested_project_id, requested_task_id, request_lapsed_at) = 0)))),
-    CONSTRAINT chat_messages_trimmed_text CHECK ((((char_length(text) >= 1) AND (char_length(text) <= 4000)) AND (text !~ '^[[:space:]]|[[:space:]]$'::text)))
+    CONSTRAINT chat_messages_trimmed_text CHECK (((char_length(text) >= 1) AND (char_length(text) <= 4000) AND (text !~ '^[[:space:]]|[[:space:]]$'::text)))
 );
 
 
@@ -573,9 +573,11 @@ CREATE TABLE public.mention_attempts (
     spend numeric(14,6),
     reported_at timestamp with time zone,
     credential_id uuid,
+    run_ceiling_reached boolean DEFAULT false NOT NULL,
     CONSTRAINT mention_attempts_ending CHECK (((ends_at > opened_at) AND ((ended_at IS NULL) OR (ended_at >= opened_at)) AND ((ending IS NULL) = (ended_at IS NULL)))),
     CONSTRAINT mention_attempts_ending_kind CHECK ((ending = ANY (ARRAY['replied'::text, 'timed_out'::text, 'interrupted'::text]))),
-    CONSTRAINT mention_attempts_report CHECK (((num_nonnulls(tokens, spend, reported_at) = ANY (ARRAY[0, 3])) AND (tokens >= 0) AND (spend >= (0)::numeric)))
+    CONSTRAINT mention_attempts_report CHECK (((num_nonnulls(tokens, spend, reported_at) = ANY (ARRAY[0, 3])) AND (tokens >= 0) AND (spend >= (0)::numeric))),
+    CONSTRAINT mention_attempts_run_ceiling_requires_report CHECK (((NOT run_ceiling_reached) OR (reported_at IS NOT NULL)))
 );
 
 
@@ -3716,6 +3718,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261202013800'),
 ('20261202013700'),
 ('20261202013647'),
 ('20261202010000'),

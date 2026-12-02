@@ -159,7 +159,7 @@ module Leverage
         comments: rows(scope.call(Comment).with_content, %w[task_id author_kind author_seat_id created_at]),
         chat_messages: rows(scope.call(ChatMessage).where(deleted_at: nil), %w[author_kind author_seat_id created_at]),
         mentions: rows(scope.call(Mention), %w[state rearm_required]),
-        mention_attempts: rows(scope.call(MentionAttempt), %w[mention_id ending credential_id]),
+        mention_attempts: rows(scope.call(MentionAttempt), %w[mention_id ending credential_id run_ceiling_reached]),
         task_tags: rows(scope.call(TaskTag).where(removed_at: nil), %w[task_id kind state revision]),
         tag_release_exclusions: scope.call(TagReleaseExclusion).pluck(:task_id, :seat_id, :tag_revisions).to_h do |task_id, seat_id, revisions|
           [ [ task_id, seat_id ], { "tag_revisions" => revisions } ]
@@ -313,8 +313,12 @@ module Leverage
       when "mention.started"
         projection[:mentions][id] = { "state" => "started", "rearm_required" => false }
         projection[:mention_attempts][payload.fetch("attempt_id")] = {
-          "mention_id" => id, "ending" => nil, "credential_id" => payload["credential_id"]
+          "mention_id" => id, "ending" => nil, "credential_id" => payload["credential_id"], "run_ceiling_reached" => false
         }
+      when "cost.reported"
+        if event.subject_kind == "mention_attempt" && (attempt = projection[:mention_attempts][id])
+          attempt["run_ceiling_reached"] = payload["run_ceiling_reached"] == true
+        end
       when "mention.attempt_ended"
         projection[:mention_attempts].fetch(payload.fetch("attempt_id"))["ending"] = payload.fetch("ending")
         mention = projection[:mentions].fetch(id)

@@ -62,7 +62,7 @@
     {"type": "job.timed_out", "group": "Jobs", "subject_kinds": ["job"], "schema_versions": [1], "written_as_side_event": true},
     {"type": "job.requeued", "group": "Jobs", "subject_kinds": ["job"], "schema_versions": [1], "written_as_side_event": true},
     {"type": "job.withdrawn", "group": "Jobs", "subject_kinds": ["job"], "schema_versions": [1], "written_as_side_event": true},
-    {"type": "cost.reported", "group": "Money", "subject_kinds": ["job", "review", null, "mention_attempt"], "schema_versions": [1], "written_as_side_event": false},
+    {"type": "cost.reported", "group": "Money", "subject_kinds": ["job", "review", null, "mention_attempt"], "schema_versions": [1, 2], "written_as_side_event": false},
     {"type": "project.budget_changed", "group": "Money", "subject_kinds": [null], "schema_versions": [1], "written_as_side_event": false},
     {"type": "project.created", "group": "Projects and seats", "subject_kinds": [null], "schema_versions": [1], "written_as_side_event": false},
     {"type": "project.paused", "group": "Projects and seats", "subject_kinds": [null], "schema_versions": [1], "written_as_side_event": false},

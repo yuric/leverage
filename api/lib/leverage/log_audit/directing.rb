@@ -3,6 +3,7 @@ module Leverage
     # The event history binds a reply to its current attempt and a cost
     # report to that attempt's original seat and project. None of these
     # decisions use the mutable state of a mention or the seat's current work.
+    # For stored attempts, the recorded ceiling must also match the report.
     class Directing
       CREDENTIAL_REPORTS = %w[credential.limit_reached credential.signed_out].freeze
       ATTEMPT_LENGTH = 10.minutes
@@ -306,8 +307,16 @@ module Leverage
         problems << "mention cost did not use the captured project" unless event.project_id == mention[:project]
         problems << "mention cost must not name a task or lease" unless attempt_only?(event)
         problems << "mention cost for this attempt was already reported" if attempt[:reported]
+        recorded = stored_ceilings[event.subject_id]
+        if !attempt[:reported] && !recorded.nil? && recorded != (event.payload["run_ceiling_reached"] == true)
+          problems << "mention run ceiling does not match the stored attempt"
+        end
         attempt[:reported] = true
         problems
+      end
+
+      def stored_ceilings
+        @stored_ceilings ||= MentionAttempt.where(workspace_id: @workspace_id).pluck(:id, :run_ceiling_reached).to_h
       end
 
       def interruption(event, siblings)

@@ -47,7 +47,7 @@ module Leverage
     # spend, ADR 0024 item 12) never has one, even over a stored reset: the
     # credential stays limited until a Verify passes (HE-2) or a reading
     # shows room in the spend window. A sign-out: state signed_out. The
-    # seat's run is recorded as ended (HD-10).
+    # seat's run is recorded as ended (HD-10) except for a mention attempt.
     #
     # kind        - "limit" or "signed_out".
     # task:, review:, job: - the work the run was doing: the task, the
@@ -72,11 +72,8 @@ module Leverage
         credential.update!(state: "signed_out")
         first = ctx.emit("credential.signed_out", task: on, project_id: on&.project_id || project_id, subject: credential, payload: payload)
       end
-      # The helper watched this process exit. A delayed attempt report
-      # may still mark its account after a new process has started.
-      if !mention_attempt || seat.run_credential_id == credential.id && (!seat.run_started_at || seat.run_started_at <= mention_attempt.opened_at)
-        SeatRuns.ended_by_interruption(seat, kind)
-      end
+      # A reply's isolated run is separate from the seat and its held work.
+      SeatRuns.ended_by_interruption(seat, kind) unless mention_attempt
       first
     end
 

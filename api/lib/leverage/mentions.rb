@@ -64,10 +64,20 @@ module Leverage
         cause_id: cause&.id, effective_at: ended, payload: { attempt_id: attempt.id, ending: ending }, **fields)
     end
 
+    def expire_if_due(ctx, mention, attempt)
+      return if attempt.ended_at || attempt.ends_at > ctx.at
+
+      Timers.as_timer(ctx, "mention_attempt_expiry", attempt.ends_at) do |timer|
+        end_attempt(timer, mention, attempt, "timed_out", on_task: nil)
+      end
+    end
+
     def withdraw(ctx, mention, cause: nil, app: false)
       fields = app ? { actor_kind: "app", actor_id: nil } : {}
       if mention.state == "started"
-        end_attempt(ctx, mention, attempts(mention).find_by!(ended_at: nil), "interrupted", cause: cause, **fields)
+        attempt = attempts(mention).find_by!(ended_at: nil)
+        expire_if_due(ctx, mention, attempt)
+        end_attempt(ctx, mention, attempt, "interrupted", cause: cause, **fields) unless attempt.ended_at
       end
       mention.update!(state: "withdrawn", closed_at: ctx.at, rearm_required: false)
       TaskRequests.lapse(ctx, mention)
