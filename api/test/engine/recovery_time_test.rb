@@ -276,6 +276,29 @@ class RecoveryTimeTest < ActiveSupport::TestCase
     refute passed, out
   end
 
+  # FR-163 (docs/analytics/PRD.md, "Known differences"): an interruption of
+  # a job on a task is counted on its own, with no recovery time. It is not
+  # the task's build work, so the builder's next event does not end it.
+  test "an interruption of a job on a task has no recovery time; the builder's own interruption keeps one" do
+    scenario = Scenario.new
+    login = scenario.credential
+    builder = scenario.seat(role: "builder", credential: login)
+    orchestrator = scenario.orchestrator(credential: scenario.credential)
+    task = scenario.task(state: "working", builder: builder)
+    job = scenario.job(kind: "rule_check", task: task, state: "claimed", seat: orchestrator)
+    scenario.append("credential.limit_reached", task: task, subject: Credential.find(orchestrator.credential_id),
+      payload: { seat_id: orchestrator.id, review_id: nil, job_id: job.id, window: "five_hour", reset_at: nil })
+    scenario.append("credential.limit_reached", task: task, subject: login,
+      payload: { seat_id: builder.id, review_id: nil, job_id: nil, window: "five_hour", reset_at: nil })
+    criterion = Criterion.where(task_id: task.id).order(:position).first
+    scenario.append("criterion.started", task: task, subject: criterion, actor_kind: "seat", actor_id: builder.id)
+
+    list = Leverage::Reads::RecoveryTimes.call(scenario.workspace_id)
+
+    assert_equal [ login.id ], list.map { |item| item.fetch("credential_id") }
+    assert_equal "seat_event", list.sole.fetch("ended_by")
+  end
+
   test "an unknown workspace fails" do
     out, passed = recovery_times(SecureRandom.uuid)
     refute passed

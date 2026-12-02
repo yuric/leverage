@@ -132,7 +132,9 @@ module Leverage
         # General role and landing prompt.
         "report_model" => "v1/agent/seats#report_model",
         "get_join" => "v1/agent/join#show",
-        "issue_landing_prompt" => "v1/owner/seats#issue_landing_prompt"
+        "issue_landing_prompt" => "v1/owner/seats#issue_landing_prompt",
+        # Milestone 7, Analytics (FR-155 to FR-169).
+        "get_analytics" => "v1/owner/analytics#show"
       }.freeze
 
       # One served operation as routes.rb draws it: verb is "get" or "post",

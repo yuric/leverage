@@ -7,7 +7,8 @@ module Leverage
     #
     # A start is a credential.limit_reached, or a credential.signed_out
     # whose payload names a seat (a sign-out found by Verify starts
-    # nothing), on a task. Its work is the review its payload names, or else
+    # nothing), on a task, that names no job (a job's interruption has no
+    # recovery time, FR-163). Its work is the review its payload names, or else
     # the task's build work. Each start is paired on its own, so two starts
     # may share one end:
     #
@@ -68,9 +69,15 @@ module Leverage
         end
       end
 
+      # An interruption of a job (its payload names job_id) is counted on
+      # its own, with no recovery time (FR-163): it is not the task's build
+      # work, so it is no start here.
       def start?(event)
         kind = STARTS[event.type]
-        kind == "limit" || (kind == "signed_out" && (event.payload || {})["seat_id"].present?)
+        payload = event.payload || {}
+        return false if payload["job_id"].present?
+
+        kind == "limit" || (kind == "signed_out" && payload["seat_id"].present?)
       end
 
       def interval(start, later, now)
