@@ -20,15 +20,22 @@ module Leverage
     # items 7 and 17).
     #
     # With work, keep only the candidates allowed by rule 3.
-    def for(seat, work: nil)
+    def for(seat, work: nil, credentials: nil)
       return [] unless seat&.credential_id
 
-      own = Credential.find_by(id: seat.credential_id, workspace_id: seat.workspace_id)
+      own = credentials ? credentials.find { |row| row.id == seat.credential_id } :
+        Credential.find_by(id: seat.credential_id, workspace_id: seat.workspace_id)
       return [] unless own
 
-      candidates = Credential.added.where(workspace_id: seat.workspace_id, provider: Providers.runnable)
-        .where(position: own.position..)
-        .order(:position, :id).to_a.select(&:runnable_token_settings?)
+      candidates = if credentials
+        credentials.select do |candidate|
+          candidate.position >= own.position && candidate.last_verified_at &&
+            Providers.runnable.include?(candidate.provider) && candidate.runnable_token_settings?
+        end
+      else
+        Credential.added.where(workspace_id: seat.workspace_id, provider: Providers.runnable)
+          .where(position: own.position..).order(:position, :id).select(&:runnable_token_settings?)
+      end
       work ? candidates.select { |credential| passes_for_work?(seat, credential, work) } : candidates
     end
 
@@ -192,14 +199,14 @@ module Leverage
     # task, one whose harness cannot act while the task has an approved
     # outward action, and one whose harness cannot run commands while the
     # task has a build criterion still to pass (FR-072).
-    def passes_for_work?(seat, credential, work)
+    def passes_for_work?(seat, credential, work, requirements: nil)
       return true unless work
 
       task = task_of(work)
       minimum = task.minimum_strength_rank
       rank = credential.strength_rank
       return false if minimum && rank && rank < minimum && !same_group?(seat, credential)
-      return harness_does?(credential, task) unless work.is_a?(Review)
+      return harness_does?(credential, task, requirements) unless work.is_a?(Review)
 
       return false if seat.role == "general" && Providers.cannot_review?(credential.provider)
 
@@ -213,10 +220,13 @@ module Leverage
     # FR-072: whether the credential's harness can do what the task needs
     # of its builder: act for an approved outward action, and run commands
     # for a build criterion that has not passed.
-    def harness_does?(credential, task)
+    def harness_does?(credential, task, requirements)
       acts = Providers.acts?(credential.provider)
       runs_commands = Providers.runs_commands?(credential.provider)
       return true if acts && runs_commands
+      if requirements
+        return (acts || !requirements.acts.include?(task.id)) && (runs_commands || !requirements.commands.include?(task.id))
+      end
       return false if !acts && Action.where(workspace_id: task.workspace_id, task_id: task.id, state: ACTING_STATES).exists?
 
       runs_commands || !Criterion.where(workspace_id: task.workspace_id, task_id: task.id, kind: "build", removed_at: nil)
@@ -241,7 +251,7 @@ module Leverage
       !Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids.include?(task.id)
     end
 
-    private_class_method :usable?, :passes_for_work?, :keeps_seat_choices?, :harness_does?, :task_of, :last_effective_at,
+    private_class_method :usable?, :keeps_seat_choices?, :harness_does?, :task_of, :last_effective_at,
       :eligible_but_for_accounts?
   end
 end

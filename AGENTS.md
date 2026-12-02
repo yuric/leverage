@@ -5,8 +5,11 @@ in this repository. Follows the [AGENTS.md](https://agents.md) convention.
 
 ## Current state
 
-The Directing agents pull request is building the milestone 8 contract
-(FR-121 to FR-154). Its six checkpoints and Claude's decisions are in
+Claude approved the milestone 8 contract (FR-121 to FR-154). On the
+Directing agents branch, Agents opens a read-only floor, and Command-K
+or Command-F opens the command menu. The floor previews the next build
+task and shows reported spend since midnight on the owner’s Mac.
+The six checkpoints and Claude’s decisions are in
 [the implementation record](docs/IMPLEMENTATION.md#in-flight).
 
 Leverage has its contract, Core loop, Handoff, Rule checks and Questions
@@ -449,6 +452,7 @@ The API (`api/`):
 ```bash
 docker compose build api                             # build the API image
 docker compose run --rm api bin/rails test           # tests, against PostgreSQL
+docker compose run --rm api bin/rails test test/performance/directing_reads.rb  # 100 reads each with 50 agents and 10,000 tasks
 docker compose run --rm api bin/rails zeitwerk:check # autoloading
 docker compose run --rm -e SEED=1 -e WALKS=1000 api bin/rails test test/engine/step_partition_test.rb  # 1000 random walks
 docker compose run --rm --no-deps api bin/rubocop    # style

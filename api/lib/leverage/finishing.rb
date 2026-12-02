@@ -133,13 +133,19 @@ module Leverage
     end
 
     def waiting_tasks(scope)
-      scope.where(state: "finishing", holder_seat_id: nil).filter_map do |task|
-        next if Holds.held?(task) || !Actions.approvals_complete?(task) || !Actions.first_approved_open(task)
-
+      waiting_scope(scope).map do |task|
         approval = Event.where(workspace_id: task.workspace_id, task_id: task.id, round: task.round,
           type: %w[action.approved action.waived]).order(:seq).last
         [ approval&.effective_at || task.updated_at, task.id, task ]
       end.sort_by { |at, id, _task| [ at, id ] }.map(&:last)
+    end
+
+    def waiting_scope(scope)
+      # A previous builder cannot claim while an approved action waits for it.
+      scope.where(state: "finishing", holder_seat_id: nil)
+        .where.not(id: Hold.where(closed_at: nil).select(:task_id))
+        .where(id: Action.where(state: Actions::OPEN).select(:task_id))
+        .where.not(id: Action.where.not(state: Actions::OPEN + Actions::RESOLVED).select(:task_id))
     end
 
     def builder(task)

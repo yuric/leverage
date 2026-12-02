@@ -132,9 +132,20 @@ module Leverage
     # The job the seat holds now: claimed by it and its run time not over,
     # or nil.
     def held(seat, at = Time.current)
-      Job.where(workspace_id: seat.workspace_id, claimed_by_seat_id: seat.id, state: "claimed")
-        .where.not(kind: "question", task_id: ended_tasks(seat.workspace_id))
-        .order(:claimed_at, :id).find { |job| !due?(job, :run, at) }
+      live_held_by(seat.workspace_id, [ seat.id ], at).first
+    end
+
+    # The same run deadline as Timers.job_due_at, for a set of floor seats.
+    def live_held_by(workspace_id, seat_ids, at)
+      scope = Job.where(workspace_id: workspace_id, claimed_by_seat_id: seat_ids, state: "claimed")
+        .where.not(kind: "question", task_id: ended_tasks(workspace_id))
+        .joins("JOIN workspaces ON workspaces.id = jobs.workspace_id",
+          "LEFT JOIN rule_check_attempts ON rule_check_attempts.job_id = jobs.id",
+          "LEFT JOIN rule_checks ON rule_checks.id = rule_check_attempts.rule_check_id",
+          "LEFT JOIN rule_versions ON rule_versions.id = rule_checks.rule_version_id")
+      deadline = "CASE WHEN rule_check_attempts.id IS NULL THEN #{Timers::WORKSPACE_JOB_DUE_SQL.fetch(:run)} " \
+        "ELSE #{Timers::CHECK_DUE_SQL.fetch(:run)} END"
+      scope.where("(#{deadline}) IS NULL OR (#{deadline}) > ?", at).order(:claimed_at, :id)
     end
 
     # seat claims job: the job records the seat, the time and the

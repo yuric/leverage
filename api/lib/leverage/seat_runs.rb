@@ -60,7 +60,7 @@ module Leverage
       task = Task.where(workspace_id: seat.workspace_id, holder_seat_id: seat.id, state: %w[working finishing])
         .order(:created_at, :id).first
       if task
-        return Placement.new(credential: nil, work: task) if credential_hold?(task)
+        return Placement.new(credential: nil, work: task) if credential_holds(seat.workspace_id).exists?(task_id: task.id)
 
         return Placement.new(credential: recorded(seat, task.credential_id) || own, work: task)
       end
@@ -345,9 +345,8 @@ module Leverage
       HelperRequest.where(seat_id: seat.id, kind: "start_seat", state: UNFINISHED).exists?
     end
 
-    # Whether a credential hold is open on the task.
-    def credential_hold?(task)
-      Hold.where(workspace_id: task.workspace_id, task_id: task.id, closed_at: nil, reason: Holds::CREDENTIAL).exists?
+    def credential_holds(workspace_id)
+      Hold.where(workspace_id: workspace_id, closed_at: nil, reason: Holds::CREDENTIAL)
     end
 
     # The credential of a seat's workspace an id names, or nil.

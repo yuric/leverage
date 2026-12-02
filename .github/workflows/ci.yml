@@ -87,6 +87,9 @@ jobs:
         run: python3 -I scripts/make_env.py
       - name: Build the API image
         run: docker compose build
+      # Measure authenticated reads without concurrent test workers competing for the database.
+      - name: Measure agent floor and command menu search
+        run: docker compose run --rm api bin/rails test test/performance/directing_reads.rb
       - name: Run the API tests against PostgreSQL
         run: docker compose run --rm api bin/rails test
       # An empty database migrated from zero must dump exactly the committed

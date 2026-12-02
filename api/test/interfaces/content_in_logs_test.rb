@@ -67,6 +67,15 @@ class ContentInLogsTest < ActionDispatch::IntegrationTest
 
   def text_probes_for(component) = enum_for(:text_probes, schemas.fetch(component)).to_a
 
+  test "a menu search is content even when its query looks like a UUID" do
+    [ MARKER, ID ].each do |query|
+      request = ActionDispatch::Request.new(Rack::MockRequest.env_for("/v1/owner/search?q=#{query}"))
+      request.set_header("action_dispatch.parameter_filter", Rails.application.config.filter_parameters)
+      assert_equal "/v1/owner/search?q=[FILTERED]", request.filtered_path
+      assert_equal({ "q" => "[FILTERED]" }, request.filtered_parameters)
+    end
+  end
+
   test "comment text that looks like an ID is still filtered" do
     assert_equal({ "id" => ID, "text" => "[FILTERED]" }, filter.filter({ "id" => ID, "text" => ID }))
   end

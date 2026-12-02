@@ -174,7 +174,8 @@ module Leverage
       return false if needs_owner
       return unless wanted?(seat) && !seat.paused && (seat.run_restart_due_at || seat.run_restart_request_id)
 
-      true if SeatRuns.placement(seat, at: at).credential
+      placed = block_given? ? yield : SeatRuns.placement(seat, at: at).credential
+      true if placed
     end
   end
 end

@@ -221,8 +221,9 @@ As GitHub showed on 2026-12-02:
 
 - **Directing agents (milestone 8).** Codex is building it on
   `codex/directing-agents` in draft
-  [#107](https://github.com/yuric/leverage/pull/107). Claude reviews the
-  contract checkpoint for FR-121 to FR-154.
+  [#107](https://github.com/yuric/leverage/pull/107). Claude
+  [approved the contract](https://github.com/yuric/leverage/pull/107#issuecomment-7331231486).
+  Codex is building the floor and command menu at C2.
 - **Hosted apps** stay a proposal in
   [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) until a Lambda spike and a
   second eng review.
@@ -1855,7 +1856,7 @@ skeleton's pull request description, as rule AR-004 asks.
       cancel calls update subscriptions. The operator verifies those
       permissions before rollout.
 
-31. **Directing agents, checkpoint 1 ([#107](https://github.com/yuric/leverage/pull/107)).**
+31. **Directing agents, checkpoints 1 and 2 ([#107](https://github.com/yuric/leverage/pull/107)).**
     Decided by Claude on 2026-12-01, waiting for the owner's review.
 
     - Q1. Align the Open decisions wording with FR-139. Recommendations
@@ -1912,6 +1913,15 @@ skeleton's pull request description, as rule AR-004 asks.
       ADR-number collision, take the next free number after merging main
       and record it in the report. Ask Claude about a collision in
       a requirement id, trace number or migration timestamp.
+    - Q13. Decided by Claude on 2026-12-01, waiting for the owner's review.
+      Search on the server covers persisted task, project, agent, label
+      and saved view titles or names. The Mac matches screens and actions
+      using their buttons’ copy and eligibility. It keeps server order
+      when combining the groups and shows up to twenty results in all.
+    - Q14. Decided by Claude on 2026-12-01, waiting for the owner's review.
+      Floor, search and saved view reads leave workspace work untouched.
+      They use the same owner-session last use, first-use receipt and
+      hosted lease checkpoint as the other authenticated owner reads.
 
 ## Waiting for the owner
 

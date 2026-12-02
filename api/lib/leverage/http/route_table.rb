@@ -37,6 +37,8 @@ module Leverage
         "sign_out_owner" => "v1/owner/sessions#sign_out",
         "get_owner_command" => "v1/owner/commands#show",
         "list_events" => "v1/owner/events#index",
+        "get_agent_floor" => "v1/owner/direction#floor",
+        "search_workspace" => "v1/owner/direction#search",
         "get_board" => "v1/owner/board#show",
         "get_imaginarium_catalog" => "v1/owner/imaginarium_catalogs#show",
         "get_task" => "v1/owner/tasks#show",
