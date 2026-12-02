@@ -268,120 +268,41 @@ a day. Delete the stacks, the repositories and the secret afterwards.
 
 ## Proposed answers
 
-Each question keeps its text. The answer gives the choice, why, the cost or
-risk, and what would make it wrong. Prices are us-east-1 list prices read
-on 1 December 2026. A fact marked unverified was not confirmed on an AWS
-page and is a spike measurement or a check at build.
+Each question keeps its text. Where the answer is a design choice, the
+choice and its reasons, costs, risks and sources live in
+[ADR 0030][adr] and the answer links to it; answers 5, 6, 10 and 11, which
+are about the product, the cost bar and the task flow, are given here in
+full.
 
 1. **How the walls of HA-22 are built**: network placement of the app
    functions without a NAT gateway, and how each app's database login is
    created and limited.
 
-   **Answer.** Network: all app functions attach to two private subnets of
-   one VPC that has no internet gateway, NAT gateway or VPC endpoint, with
-   one shared security group whose only outbound rule is TCP 5432 to the
-   cluster's security group. A function attached to a VPC reaches only what
-   the VPC reaches ([Lambda VPC][lambda-vpc]), so this gives no outbound
-   internet and no route to any AWS API. One shared group also means one
-   network interface per subnet for all apps, since Lambda shares them by
-   subnet and group ([Lambda VPC][lambda-vpc]). A Route 53 Resolver DNS
-   Firewall rule group allows only the cluster's endpoint names, which
-   closes DNS lookups as a way out. Apps have no function URL; only the
-   router's role may invoke them.
-
-   Permissions: the apps share one execution role. It has no logs
-   permission, so apps write no logs in version 1, and it has an explicit
-   deny on every action when `lambda:SourceFunctionArn` is present, which
-   Lambda adds to calls from function code and to its log writes
-   ([source function ARN][lambda-source-arn]). It keeps only the network
-   interface actions, which Lambda uses without that key. Credentials read
-   from the function's environment are therefore useless; spike
-   measurement 6 checks it from outside AWS. The guards of HA-25 are an
-   organization policy on the apps account, so that even the hosting
-   service's own role cannot place an app outside the network: Lambda's
-   `lambda:VpcIds`, `lambda:SubnetIds` and `lambda:SecurityGroupIds`
-   condition keys refuse `CreateFunction` and `UpdateFunctionConfiguration`
-   on `app-` functions outside them ([Lambda VPC][lambda-vpc]); function
-   URL actions are refused except on the hosting service's own functions,
-   the router, the control API and the admin API, which need them;
-   `AddPermission` is refused on `app-` functions; and `iam:PassRole` for
-   the hosting role names only the app execution role, passed to Lambda.
-   Spike measurement 7 tries each guard.
-
-   Database: each login is made by the hosting service through the RDS
-   Data API with the cluster's administrator secret. The hosting service
-   computes a SCRAM-SHA-256 verifier and sends only that, so no plain
-   password is in any statement; the plain password goes only into the
-   function's encrypted environment. Every deploy, before the function is
-   made or changed, re-runs the whole grant script, each statement safe to
-   repeat: `CREATE ROLE app_<id> LOGIN PASSWORD 'SCRAM-SHA-256$...'
-   CONNECTION LIMIT 5` if absent, `CREATE DATABASE app_<id> OWNER
-   app_<id>` if absent, `REVOKE ALL ON DATABASE app_<id> FROM PUBLIC`,
-   `REVOKE CONNECT` on `postgres` and `template1` from `PUBLIC`, and the
-   settings of answers 2 and 10. The login is not a member of
-   `rds_superuser` and has no `CREATEDB` or `CREATEROLE`. The cluster has
-   no IAM roles, so the extensions that reach S3 or Lambda have nothing to
-   act with, and its parameter `rds.allowed_extensions` lists only
-   `plpgsql`, `pgcrypto`, `citext` and `uuid-ossp`, which keeps out
-   `dblink` and `postgres_fdw`, the extensions that open connections from
-   the database.
-
-   Cost and risk: DNS Firewall is about $0.60 per million queries (from a
-   re:Post answer, unverified on the price page); idle apps make none.
-   Every login can still read the names of other databases and roles in
-   the shared catalogs, and `pg_stat_activity` shows every session's role,
-   database and state, though not another role's query text, so names carry
-   an opaque ID and nothing about the owner. Whether the Data API runs
-   `CREATE DATABASE` outside a transaction is unverified (spike measurement
-   4). An app that needs its logs to find a bug has none. Wrong if: an app
-   ever needs to call a service outside AWS or an AWS API, which version 1
-   excludes.
+   **Answer.** A sealed network, an execution role that denies function
+   code every action, the organization-policy guards of HA-25, and
+   per-app logins made and hardened through the Data API: [ADR 0030,
+   Network and permissions][adr-net] and [Database][adr-db]. What the owner
+   notices: apps write no logs in version 1. Wrong if: an app ever needs to
+   call a service outside AWS or an AWS API, which version 1 excludes.
 
 2. **Database connections from Lambda** within the cost bar: a connection
    limit on each app's database login, or another Postgres-protocol option.
    The RDS Data API would change the stack and break parity with the Mac.
 
-   **Answer.** Plain Postgres connections, bounded at three levels. Each app
-   function has a reserved concurrency of 2, which caps it at two
-   environments and costs nothing ([reserved concurrency][lambda-reserved]);
-   the generated stack opens one connection per environment, and only when
-   a request first needs it (HA-2); and the login has `CONNECTION LIMIT 5`,
-   which leaves room for environments being replaced. The login also has
-   `idle_session_timeout` set to 60 seconds, so the server closes a
-   connection held by a frozen, warm environment: while any user connection
-   is open, Aurora does not pause ([Aurora auto-pause][aurora-pause]). The
-   generated stack reconnects on its next request. RDS Proxy is ruled out
-   twice: it costs money while idle and it keeps the cluster from pausing
-   ([Aurora auto-pause][aurora-pause]). The Data API stays for the hosting
-   service's own statements only.
-
-   Cost and risk: reserved concurrency counts against the account's
-   concurrency quota, 1,000 by default and lower for new accounts, and 100
-   must stay unreserved ([Lambda quotas][lambda-quotas],
-   [reserved concurrency][lambda-reserved]). 1,000 apps need a quota of
-   about 2,200, raised before launch. With a maximum of 4 ACU the cluster
-   allows about 840 connections, and with a minimum of 0 never more than
-   2,000 ([Aurora capacity][aurora-capacity]); at 5 per login, 168 apps
-   can be busy at once before the cluster refuses connections. An app
-   whose two environments are busy answers its third visitor with a
-   throttle. Wrong if: shared apps draw real traffic, when the reservation
-   per app becomes a setting.
+   **Answer.** Plain Postgres, bounded by reserved concurrency of 2, one
+   lazy connection per environment, a connection limit of 5 per login and a
+   60-second idle session timeout; no RDS Proxy: [ADR 0030,
+   Database][adr-db]. The apps account's concurrency quota is raised before
+   launch (build order step 2). Wrong if: shared apps draw real traffic,
+   when the reservation per app becomes a setting.
 
 3. **The shared cluster wakes for everyone.** Any active app keeps it awake,
    about $44 a month while it is. Accept, or split it.
 
-   **Answer.** Accept one cluster. While any app is in use the cluster costs
-   at least 0.5 ACU × $0.12 × 730 hours = $43.80 a month ([Aurora
-   pricing][aurora-price]), which confirms the figure; answer 10 prices the
-   month in which apps are actually used. Splitting does not lower that
-   cost: each extra cluster that wakes adds its own. A maximum of 4 ACU
-   bounds the worst month at about $350, and a CloudWatch alarm on
-   `ServerlessDatabaseCapacity` tells the maintainer when the cluster stays
-   above its minimum. A busy app slows the others; the limits of answers 2
-   and 10 keep one app from taking all connections, disk or time. Wrong if:
-   one app keeps the cluster busy for days, when it moves to a cluster of
-   its own, or more than a few thousand databases make one cluster slow to
-   resume (unverified, not measured).
+   **Answer.** Accept one cluster, capped at 4 ACU: [ADR 0030,
+   Database][adr-db]. The figure of about $44 holds; answer 10 prices the
+   month in which apps are used. Wrong if: one app keeps the cluster busy
+   for days, when it moves to a cluster of its own.
 
 4. **Cookies before the Public Suffix List entry ships.** Until browsers
    carry it, an app can set cookies for `.apps.ageoflever.com` and
@@ -391,25 +312,9 @@ page and is a spike measurement or a check at build.
 
    **Answer.** Decided by Claude for the owner, 2026-12-01, open to
    override: a separate domain bought for apps alone, `<name>.<apps
-   domain>`, submitted to the list instead. Four reasons. The list may
-   never carry the entry: its maintainers say small projects are "quite
-   likely to be declined", ask for more than two years of registration
-   left, and say there is "no way to expedite" ([PSL guidelines][psl]).
-   Without the entry, one app can set large cookies on `.ageoflever.com`
-   that every visitor then sends to `accounts.ageoflever.com`, which can
-   make sign-in fail for them until they clear cookies; the accounts
-   session cookie is a `__Host-` cookie (`accounts/config/application.rb`),
-   so it cannot be overwritten, but it can be crowded out. A harmful shared
-   app would be blocked by browser safe-browsing lists under the domain the
-   account service and the site use. And an app under `ageoflever.com` is
-   same-site with the account service, so browsers send the account
-   service's cookies on requests an app's page starts, which leaves the
-   account service relying on its own CSRF checks alone; on another domain
-   those requests are cross-site. Between apps on the new domain, one app
-   can still set cookies that another receives until the entry ships; the
-   gate's `__Host-` cookie is safe from that, and the router strips it in
-   both directions (HA-14). Cost: a domain's yearly fee. The domain's name
-   is the owner's to choose.
+   domain>`, submitted to the list instead; the four reasons are in
+   [ADR 0030, Domain][adr-domain]. The domain's name is the owner's to
+   choose. HA-13, HA-14 and the decision "Where it runs" name it.
 
 5. **Abuse.** Is an abuse report channel needed at launch?
 
@@ -446,97 +351,43 @@ page and is a spike measurement or a check at build.
 7. **Analytics.** Whether views come from CloudFront logs or the router,
    and how long they are kept.
 
-   **Answer.** From the router, which already sees every request and knows
-   what CloudFront logs cannot: which app answered, and when a request woke
-   an app. The router writes one line per request to CloudWatch Logs with
-   the app, the status, whether it was a page view, whether it woke the
-   app, and a visitor key: the hash of the address and browser with a salt
-   that changes weekly, so no address is kept and a visitor counts once a
-   week. An hourly job of the hosting service runs a Logs Insights query
-   and writes each app's figures. Against [AD-7](../admin/PRD.md#requirements):
-   views in the last 7 days, all time and per day for 14 days, wake-ups and
-   server errors in the last 7 days, and the last visit come from the
-   lines; visitors in the last 7 days are the distinct keys of those days,
-   so a visitor whose visits straddle the weekly change counts twice; the
-   image's size comes from ECR; and the database's size is read with
-   `pg_database_size` only when `ServerlessDatabaseCapacity` shows the
-   cluster already awake, never waking it to read. Lines are kept 14 days;
-   the figures until the app is taken down. Cost: at about 200 bytes a
-   line, a million requests make 0.2 GB of logs, cents a month (unverified
-   on the CloudWatch price page). Wrong if: the admin page needs live
+   **Answer.** From the router, folded hourly; visitors counted with a
+   weekly salt; database size read only while the cluster is already awake:
+   [ADR 0030, Figures][adr-figures]. Lines are kept 14 days and the figures
+   until the app is taken down (HA-20). Wrong if: the admin page needs live
    figures, which an hourly fold cannot give.
 
 8. **The routing mechanism** (a CloudFront Function with a key-value store,
    or a router function) and its quotas.
 
-   **Answer.** A router function: one Lambda function outside the VPC,
-   behind the one CloudFront distribution, reading the name table in
-   DynamoDB with a 60-second cache in memory. A CloudFront Function cannot
-   do two things the requirements ask for. It can make at most one network
-   call, of at most 1 second and 10 KB ([CloudFront quotas][cf-quotas]), too
-   little for HA-14's code exchange, and it cannot wait 5 seconds and then
-   answer "Waking up" for HA-17. The router can, and the same code checks
-   the gate and the account's state (HA-23) and writes the lines of answer
-   7, so routing has one mechanism. CloudFront cannot sign POST requests to
-   a function URL with origin access control unless the browser sends the
-   body's hash ([Lambda origin access][cf-oac-lambda]), which browsers do
-   not, so the router's function URL is public and refuses any request
-   without a secret header that CloudFront adds. The name table is DynamoDB
-   rather than a database on the shared cluster, so that serving a page,
-   even a static one, never wakes the cluster.
-
-   Timeouts, decided by Claude for the owner, 2026-12-01, open to override:
-   requests are capped at 60 seconds, the app function's timeout. The
-   router answers every request within 30 seconds, HA-17's longest wait;
-   CloudFront's origin response timeout is pinned at 45 seconds, above that
-   wait and inside its 1 to 120 second range ([CloudFront
-   quotas][cf-quotas]), so CloudFront cuts a request only if the router
-   itself fails. An app's work goes on after the router answers, up to the
-   60 seconds. Other quotas: a buffered answer is at most 6 MB each way
-   ([Lambda quotas][lambda-quotas]), hence the 4 MB static file limit and
-   the signed redirect in HA-13. The router adds its own cold start to a
-   first visit (unverified, spike measurement 1). Wrong if: apps need
-   answers over 6 MB, when the router streams them.
+   **Answer.** A router function behind one CloudFront distribution, with
+   the name table in DynamoDB; requests capped at 60 seconds, the router
+   answering within 30 and CloudFront's origin response timeout at 45
+   (decided by Claude for the owner, 2026-12-01, open to override): [ADR
+   0030, Routing and the gate][adr-routing]. Wrong if: apps need answers
+   over 6 MB, when the router streams them.
 
 9. **The receipt's signing key**: how the local API gets and rotates the
    hosting service's public key.
 
-   **Answer.** The hosting service signs receipts with an asymmetric P-256
-   key in AWS KMS whose private half never leaves KMS. Its public key, and
-   the public key of the next one, are shipped in the contract, so the
-   local API checks a receipt with no call outside the Mac; its one outside
-   call stays the workspace grant
-   ([Architecture](../ARCHITECTURE.md#api)). Each receipt names its key's
-   ID and binds the app's address, the digest, and the action, task and
-   workspace IDs that the push grant was asked for, so a receipt for one
-   deploy cannot finish another (HA-9). Rotation is planned: a release
-   already carries the next key, the hosting service switches to it, and a
-   later release adds a new next key. A receipt is checked once, when it is
-   recorded, so old receipts need no old keys.
-
-   Threat model: the private key cannot leak, so the threats are the
-   service's own. Anyone allowed `kms:Sign` on the key can sign a false
-   receipt; the key policy allows `kms:Sign` only to the hosting service's
-   deploy role, and CloudTrail records every signature, which a monthly
-   check compares with the deploys. Anyone allowed to disable the key or
-   schedule its deletion stops every deploy from finishing; the
-   organization policy refuses `kms:DisableKey` and
-   `kms:ScheduleKeyDeletion` on it except to the break-glass role. If
-   `kms:Sign` is misused, the response is to retire the key: the hosting
-   service moves to the next key and a release drops the old one, so false
-   receipts stay checkable until owners install it, and Mac updates are
-   owner-initiated ([ADR 0027](../adr/0027-owner-initiated-mac-updates.md)).
-   Cost: $1 a month for each key and $0.15 per 10,000 signatures ([KMS
-   pricing][kms-price]). Wrong if: that window is unacceptable, when the
-   keys are fetched from the account service at a host fixed in the image,
-   a second outside call for the local API.
+   **Answer.** A P-256 key in KMS, with the current and next public keys
+   shipped in the contract, receipts bound to the action, task and
+   workspace, and the threat model of misused Sign permission and a
+   disabled key: [ADR 0030, Receipts][adr-receipts]. Wrong if: the time until
+   owners install a release without a retired key is unacceptable, when the
+   keys are fetched from the account service, a second outside call for the
+   local API.
 
 10. **Prices and wake time.** The costs above are estimates to check against
     AWS's price pages; AWS documents a database resume of up to 15 seconds,
     and others report 30 seconds or more.
 
     **Answer.** The idle bar holds; the month with apps in use does not
-    stay under $50, and that bar is the owner's to confirm.
+    stay under $50, and that bar is the owner's to confirm. The wake times,
+    the daily wake if the spike needs it, the weekly warm invokes and the
+    limits per login are in [ADR 0030, Waking and warm invokes][adr-wake]
+    and [Database][adr-db]; the spike measures the wake after more than 24
+    hours (Done when 3).
 
     The priced model, per month. Lambda, CloudFront, the router and
     DynamoDB cost nothing idle; Lambda bills requests and duration
@@ -566,45 +417,6 @@ page and is a spike measurement or a check at build.
     given scripted visits 12 hours a day, from which the cluster's awake
     hours and average ACU replace the model's guesses.
 
-    Limits per login, so that one app cannot take the cluster's disk or
-    time: a database over 1 GB stops accepting its login's connections
-    (`CONNECTION LIMIT 0`) until the owner removes the app or an admin
-    raises it, with the size read as answer 7 says, so a database can pass
-    1 GB until the next reading; `temp_file_limit` is 256 MB, a setting the
-    login cannot change in its own session (whether a role setting of it
-    can be made through the Data API is spike measurement 4); and
-    `statement_timeout` is 25 seconds, which the login can override, so the
-    hosting service also ends any of an app's statements still running
-    after 60 seconds, from a job that runs each minute only while
-    `ServerlessDatabaseCapacity` shows the cluster awake.
-
-    On wake time, AWS's page says the resume "might be approximately 15
-    seconds", and after more than 24 hours paused the instance can be in "a
-    deeper sleep" taking "30 seconds or longer" ([Aurora
-    auto-pause][aurora-pause]). Few apps means the cluster often sleeps that
-    long, so Done when 3 names that case and the spike measures it. If the
-    deep wake misses the bar, the hosting service connects to the cluster
-    once a day, which costs about $1 a month (unverified until the spike
-    shows how long a wake stays up).
-
-    A second risk is Lambda's: a VPC function idle long enough becomes
-    Inactive, its next invocation fails, and it can take minutes to come
-    back ([Lambda VPC][lambda-vpc], [function states][lambda-states]).
-    Whether that still happens when other functions share its network
-    interface is unverified and cannot be measured in a day. The hosting
-    service therefore invokes every app once a week, all in one window of
-    an hour, with an event that the Web Adapter passes to the app's events
-    path ([Lambda Web Adapter][lwa]). The generated stack answers that path
-    without touching the database, and connects to its database only when a
-    request first needs it and never migrates when it starts (HA-2), so
-    neither the start nor the invoke wakes the cluster. The earlier answer
-    relied on the adapter's readiness check alone, which only covers the
-    start; spike measurement 12 checks the whole invoke. For other methods,
-    HA-17 waits 30 seconds before answering 503, so that a slow write is not
-    reported failed while it may still finish. Wrong if: the spike's five
-    cold wakes miss 30 seconds, which reopens the runtime as the build order
-    says.
-
 11. **Binding Submit to the reviewed work.** Builders submit through the API
     and MCP, so the Mac app may not see Submit; an immutable snapshot of the
     folder should be bound to the accepted submission and built from.
@@ -632,42 +444,23 @@ page and is a spike measurement or a check at build.
     existing gate cookie; hosting needs an account-level disabled state,
     checked on access and on deploy.
 
-    **Answer.** Yes, HA-23. The account's state is copied into every name
-    table entry of its apps, so the router checks it on each request at no
-    extra cost, within the 60-second cache of HA-15. Lock sets it to
-    disabled through the admin API, besides turning Share off as AD-12
-    says; the gate cookie lasts at most 12 hours and carries the app's gate
-    generation, which the hosting service raises on Make private and on
-    Lock to end every cookie for that app at once. The app never sees the
-    gate cookie and cannot set one of that name (HA-14). Push grants, and
-    each deploy step, check the state. Cost: one admin API call per Lock and
-    Unlock. Wrong if: other account states, such as an unpaid plan, must
-    close apps; the limit is the same for every account today, so none
-    does.
+    **Answer.** Yes, HA-23: the account's state is in every name table
+    entry, checked on each request and each deploy step, and the gate
+    cookie's generation ends existing cookies on Make private and Lock:
+    [ADR 0030, Routing and the gate][adr-routing]. Lock and Unlock reach the
+    hosting service through the account service's worker (answer 13). Wrong
+    if: other account states, such as an unpaid plan, must close apps.
 
 13. **Deletion and teardown order.** Account deletion needs a durable
     teardown request that survives a hosting outage and fences late deploys.
 
-    **Answer.** HA-24. The account service writes a teardown request row in
-    the deletion's transaction and its worker delivers it, as it delivers
-    mail requests today (`accounts/app/models/account_mail_request.rb`),
-    retrying until the hosting service answers that it has the request.
-    Lock and Unlock reach the hosting service the same way, so a hosting
-    outage delays them but does not lose them. The hosting service marks
-    the account as being torn down before anything else, so a push grant
-    issued earlier is refused at its next step and no receipt is signed.
-    Then it removes each app's route first, so nothing is served, then the
-    function, database and login, image and files, each step safe to repeat.
-
-    Roles: the web task role of
-    [ADR 0028](../adr/0028-host-the-account-service-with-a-web-task-role.md)
-    gains the right to call the hosting admin API for the admin page's
-    reads, Make private and Take down; the worker role gains the right to
-    call it for account states and teardowns. ADR 0028 says the worker's
-    role sends mail and nothing else and the web role reaches only the
-    profile-image bucket, so both scopes change, which needs an ADR
-    superseding ADR 0028 at build. Wrong if: deletion must be confirmed to
-    the owner only after the apps are gone, which today it is not.
+    **Answer.** HA-24: a teardown request written in the deletion's
+    transaction and delivered by the account service's worker until
+    confirmed; the account marked first, then routes removed before anything
+    else: [ADR 0030, Between services][adr-between], which also names the two
+    roles of ADR 0028 whose scopes change. Wrong if: deletion must be
+    confirmed to the owner only after the apps are gone, which today it is
+    not.
 
 14. **Updating an app at the limit.** The limit should reserve capacity by
     app, so an owner at 1 can deploy a new version, and a failed update must
@@ -675,45 +468,24 @@ page and is a spike measurement or a check at build.
 
     **Answer.** Yes, HA-18 and HA-11. An app belongs to the task that first
     deployed it, and a later deploy of the same task, after Return for
-    rework or Retry deploy, updates it without another place. A new version
-    runs as a new function version beside the live one, and the router moves
-    to it only after its health check passes, so a failed update leaves the
-    live version serving. Each app has one ECR repository of its own, which
-    keeps the live digest and, while a new version runs beside it, the
-    previous one: deleting an image that a function version uses makes that
-    function Inactive ([function states][lambda-states]), so the hosting
-    service deletes the previous version first and its image after. Waive
-    removes only what that deploy created; the database stays. A different
-    task makes a new app and needs a place. Risk: a migration that the new
-    version ran before failing stays applied, and the live version may not
-    read the changed schema; the deployable prompts ask for migrations that
-    only add. Wrong if: an owner needs to update an app from a new task,
-    which needs a way to name the app and is not in version 1.
+    rework or Retry deploy, updates it without another place; a different
+    task makes a new app and needs one. A failed update leaves the live
+    version and its database in place; how versions and images sit side by
+    side is in [ADR 0030, Pushing and images][adr-push]. Risk: a migration
+    that the new version ran before failing stays applied; the deployable
+    prompts ask for migrations that only add. Wrong if: an owner needs to
+    update an app from a new task, which is not in version 1.
 
 15. **Service credential** between the account service and the hosting
     service across the two AWS accounts.
 
-    **Answer.** AWS roles, no shared secret. The hosting admin API is a
-    function URL with IAM authentication whose policy allows only the
-    account service's web task role and worker role (answer 13), which sign
-    their calls with Signature Version 4. The other way, the hosting service
-    signs an `sts:GetCallerIdentity` request with its own role and sends it
-    with each call; the account service sends it on to AWS STS and accepts
-    the call only if the role named in the answer is the hosting service's,
-    the pattern HashiCorp Vault's AWS authentication uses ([Vault AWS
-    auth][vault-aws], not reread for this answer). Two bindings keep the
-    signed request from being replayed elsewhere: it includes a header
-    naming the account service as its audience, among the signed headers,
-    which the account service requires; and the account service sends it
-    only to the pinned regional endpoint `sts.us-east-1.amazonaws.com`, with
-    `us-east-1` in the signature's scope, never to a host or region the
-    request names. Those calls are the code exchange of HA-14, the limit,
-    and the check of a hosted session that a Mac presents for a push grant.
-    Cost: no secret to store or rotate; a few lines in each service. Risk:
-    an STS outage stops those calls. Wrong if: the account service cannot
-    reach STS from its network, when a secret in Secrets Manager, readable
-    across the two accounts through a customer-managed KMS key ($1 a month),
-    takes its place.
+    **Answer.** AWS roles both ways, no shared secret: an IAM-authenticated
+    admin API for two named roles of the account service, and a signed
+    `sts:GetCallerIdentity` request with an audience header, checked only at
+    the pinned STS endpoint: [ADR 0030, Between services][adr-between].
+    Wrong if: the account service cannot reach STS, when a secret in Secrets
+    Manager, readable across the two accounts through a customer-managed KMS
+    key, takes its place.
 
 ## Changes to the main PRD at acceptance
 
@@ -747,23 +519,22 @@ as the code that needs them:
 
 ## Sources
 
-Read on 1 December 2026.
+Read on 1 December 2026. The ADR holds the sources of the design.
 
+[adr]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md
+[adr-net]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#network-and-permissions
+[adr-db]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#database
+[adr-domain]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#domain
+[adr-figures]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#figures
+[adr-routing]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#routing-and-the-gate
+[adr-receipts]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#receipts
+[adr-wake]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#waking-and-warm-invokes
+[adr-between]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#between-services
+[adr-push]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#pushing-and-images
 [aurora-pause]: https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html
-[aurora-capacity]: https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.setting-capacity.html
 [aurora-price]: https://aws.amazon.com/rds/aurora/pricing/
-[lambda-vpc]: https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html
-[lambda-source-arn]: https://docs.aws.amazon.com/lambda/latest/dg/permissions-source-function-arn.html
-[lambda-reserved]: https://docs.aws.amazon.com/lambda/latest/dg/configuration-concurrency.html
-[lambda-quotas]: https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html
 [lambda-states]: https://docs.aws.amazon.com/lambda/latest/dg/functions-states.html
 [lambda-price]: https://aws.amazon.com/lambda/pricing/
-[lwa]: https://github.com/awslabs/aws-lambda-web-adapter
-[cf-quotas]: https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-limits.html
-[cf-oac-lambda]: https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-lambda.html
 [cf-oac-lambda-web]: https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-lambda-web.html
 [ecr-price]: https://aws.amazon.com/ecr/pricing/
-[kms-price]: https://aws.amazon.com/kms/pricing/
-[psl]: https://github.com/publicsuffix/list/wiki/Guidelines
 [aws-aup]: https://aws.amazon.com/aup/
-[vault-aws]: https://developer.hashicorp.com/vault/docs/auth/aws

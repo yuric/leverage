@@ -10,123 +10,337 @@ it. The session of 1 December 2026 decided the runtime (one Lambda function
 per app with the Lambda Web Adapter, one database per app on Aurora
 Serverless v2 PostgreSQL scaling to 0), one shared member account for every
 owner's apps in a new AWS Organization, and four walls between apps
-(HA-22). The cost bar is 1,000 idle apps under $50 a month (HA-21). The
-proposed answers in that document choose how, and some were decided by
-Claude for the owner on 2026-12-01, open to override; this record states
-the hosting service those answers add up to.
+(HA-22). The cost bar is 1,000 idle apps under $50 a month (HA-21). This
+record holds the hosting service's design and its reasons; the PRD's
+[proposed answers](../hosted-apps/PRD.md#proposed-answers) link here.
+Choices marked "decided by Claude for the owner, 2026-12-01, open to
+override" were ruled on by the owner's delegated judge after an adversarial
+review. Facts were read from AWS's pages on 1 December 2026; a fact marked
+unverified is a spike measurement or a check at build.
 
 ## Decision
 
-**Accounts.** A new AWS Organization whose management account holds no
-workloads, since service control policies do not apply to it. The account
-service's account joins as a member, and a new member account, the apps
-account, holds everything below, in us-east-1. Policies at the root deny
-leaving the organization and closing accounts. Policies on the apps account
-deny other Regions; creating internet gateways, NAT gateways and VPC
-endpoints except by the infrastructure role; making or changing an `app-`
-function outside the apps' VPC, subnets and security group; function URLs
-except on the hosting service's own functions; granting anyone the right to
-invoke an `app-` function; and disabling or deleting the receipt keys
-except by the break-glass role. The hosting service's role may pass only
-the app execution role.
+### Accounts
 
-**Domain.** Apps live at `<name>.<apps domain>`, a domain bought for apps
-alone, not under `ageoflever.com`, submitted to the Public Suffix List.
-Leverage chooses each name: the catalog entry's short name and four random
-characters, never reused.
+A new AWS Organization whose management account holds no workloads, since
+service control policies do not apply to it
+([Organizations][orgs-mgmt]). The account service's account joins as a
+member, and a new member account, the apps account, holds everything
+below, in us-east-1. Policies at the root deny leaving the organization and
+closing accounts. Policies on the apps account deny other Regions, creating
+internet gateways, NAT gateways and VPC endpoints except by the
+infrastructure role, and the guards of
+[Network and permissions](#network-and-permissions) and
+[Receipts](#receipts).
 
-**Apps.** Each web app is a Lambda function (arm64) named `app-<id>`, from
-an ECR repository of its own, which keeps the live digest and, while a new
-version runs beside it, the previous one. Its functions attach to two
-private subnets of a VPC with no way out but TCP 5432 to the cluster, with
-one shared security group and a DNS Firewall rule group that resolves only
-the cluster's names. They share an execution role with no logs permission
-and an explicit deny on every action from function code, keeping only the
-network interface actions Lambda needs; apps write no logs. Each has
-reserved concurrency 2, a 60-second timeout and no function URL. The
-generated stacks connect lazily, never migrate at start, and answer the
-adapter's events path without touching the database. A static site is
-files in one S3 bucket under the app's prefix.
+### Domain
 
-**Database.** One Aurora PostgreSQL Serverless v2 cluster, minimum 0 ACU,
-maximum 4 ACU, with the Data API on, no IAM roles, and
-`rds.allowed_extensions` limited to `plpgsql`, `pgcrypto`, `citext` and
-`uuid-ossp`. The hosting service makes each app's database and login
-through the Data API with the administrator secret, sending a SCRAM
-verifier rather than a password, and re-runs the grant script before every
-function change. The login owns only its database, with a connection limit
-of 5, a 60-second idle session timeout, a 256 MB temporary file limit, a
-25-second statement timeout backed by a job that ends statements over 60
-seconds, and a 1 GB size limit. No RDS Proxy.
+Apps live at `<name>.<apps domain>`, a domain bought for apps alone and
+submitted to the Public Suffix List, not under `ageoflever.com` (decided by
+Claude for the owner, 2026-12-01, open to override). Four reasons:
 
-**Hosting service.** A new code unit, `hosting/`, in Ruby like the account
-service, run as Lambda functions outside the VPC: the control API at its own
-host, which issues push grants, runs each deploy as steps safe to repeat,
-signs receipts with a P-256 key in KMS and serves the admin API; the router;
-and scheduled jobs for the hourly figures, the weekly invoke of every app in
-one window that keeps functions active, the minute job that runs only while
-the cluster is awake and, if the spike needs it, a daily database wake. Its
-records, the name table and the figures are in DynamoDB tables in the apps
-account, so that no request wakes the cluster to be routed.
+- The list may never carry an entry for `apps.ageoflever.com`: its
+  maintainers say small projects are "quite likely to be declined", ask for
+  more than two years of registration left, and say there is "no way to
+  expedite" ([PSL guidelines][psl]).
+- Without the entry, one app can set large cookies on `.ageoflever.com`
+  that every visitor then sends to `accounts.ageoflever.com`, which can
+  make sign-in fail until they clear cookies. The accounts session cookie
+  is a `__Host-` cookie (`accounts/config/application.rb`), so it cannot be
+  overwritten, but it can be crowded out.
+- A harmful shared app would be blocked by browser safe-browsing lists
+  under the domain the account service and the site use.
+- An app under `ageoflever.com` is same-site with the account service, so
+  browsers send the account service's cookies on requests an app's page
+  starts, leaving the account service to its own CSRF checks alone.
 
-**Edge.** One CloudFront distribution with a wildcard certificate, with no
-caching for apps and a 45-second origin response timeout, in front of the
-router's function URL, which refuses any request without a secret header
-CloudFront adds. The router finds the app by host with a 60-second cache,
-checks the account's state, the gate cookie or Share, answers the reserved
-gate path itself, strips the gate cookie in both directions, and invokes
-the app or answers from S3, always within 30 seconds.
+Until the new domain's entry ships, apps can still set cookies that other
+apps receive; the gate's `__Host-` cookie is safe from that, and the router
+strips it both ways ([Routing and the gate](#routing-and-the-gate)).
 
-**Between services.** The account service's web task role calls the
-hosting admin API for the admin page, and its worker role delivers account
-states and teardowns, both over IAM-authenticated function URLs. The
-hosting service calls the account service with a signed
-`sts:GetCallerIdentity` request carrying a signed audience header, which
-the account service checks only at `sts.us-east-1.amazonaws.com`. The local
-API checks receipts, bound to the action, task and workspace, against public
-keys shipped in the contract.
+### Network and permissions
 
-**Pushing.** For a push grant the hosting service takes a 15-minute role
-session limited to pushing to the one app's repository, and gives the
-helper an ECR global token from it with a 15-minute lifetime; a global
-token can be as short as 5 minutes, where a regional one lasts 12 hours
-([ECR authentication](https://docs.aws.amazon.com/AmazonECR/latest/userguide/registry_auth.html)).
-The hosting service deploys only the approved digest, so any other image
-pushed with the token changes nothing that runs.
+App functions, named `app-<id>`, attach to two private subnets of one VPC
+with no internet gateway, NAT gateway or VPC endpoint, and one shared
+security group whose only outbound rule is TCP 5432 to the cluster's group.
+A function attached to a VPC reaches only what the VPC reaches, and Lambda
+shares one network interface per subnet and group across functions
+([Lambda VPC][lambda-vpc]), so all apps use two interfaces and have no
+internet and no route to an AWS API. A Route 53 Resolver DNS Firewall rule
+group allows only the cluster's endpoint names, which closes DNS lookups as
+a way out; it costs $0.60 per million queries and $0.0005 per listed domain
+a month ([Route 53 pricing][r53-price]). Apps have no function URL; only
+the router's role may invoke them.
+
+The apps share one execution role with no logs permission, so apps write no
+logs, and an explicit deny on every action when `lambda:SourceFunctionArn`
+is present, which Lambda adds to calls from function code and to its own
+log writes ([source function ARN][lambda-source-arn]). It keeps only the
+network interface actions, which Lambda makes without that key. Credentials
+read from the function's environment are therefore useless; whether the key
+still applies when they are used outside AWS is unverified (spike
+measurement 6).
+
+Organization policies on the apps account guard the placement, so that even
+the hosting service's own role cannot put an app outside the network
+(HA-25): Lambda's `lambda:VpcIds`, `lambda:SubnetIds` and
+`lambda:SecurityGroupIds` condition keys ([Lambda VPC][lambda-vpc]) refuse
+`CreateFunction` and `UpdateFunctionConfiguration` on `app-` functions
+outside the apps' VPC, subnets and group; function URL actions are refused
+except on the hosting service's own functions (the router, the control API
+and the admin API); `AddPermission` is refused on `app-` functions; and the
+hosting role may pass only the app execution role, to Lambda.
+
+### Database
+
+One Aurora PostgreSQL Serverless v2 cluster, 17.4 or later, minimum 0 ACU,
+maximum 4 ACU, 300 seconds to auto-pause, with the Data API on. The paused
+cluster bills storage only ([Aurora auto-pause][aurora-pause]). One cluster
+for all apps: any app in use keeps it awake, at least 0.5 ACU × $0.12 × 730
+hours = $43.80 a month ([Aurora pricing][aurora-price]), but more clusters
+would each add their own cost when woken. The 4 ACU cap bounds the worst
+month at about $350; a CloudWatch alarm on `ServerlessDatabaseCapacity`
+shows when it stays above its minimum. At a 4 ACU maximum the cluster allows
+about 840 connections, and with a minimum of 0 never more than 2,000
+([Aurora capacity][aurora-capacity]).
+
+The cluster has no IAM roles, so the extensions that reach S3 or Lambda
+have nothing to act with, and `rds.allowed_extensions` lists only
+`plpgsql`, `pgcrypto`, `citext` and `uuid-ossp`, keeping out `dblink` and
+`postgres_fdw`, which open connections from the database.
+
+The hosting service makes each app's database and login through the RDS
+Data API with the administrator secret. It computes a SCRAM-SHA-256
+verifier and sends only that; the plain password goes only into the
+function's encrypted environment. Every deploy, before the function is made
+or changed, re-runs the whole grant script, each statement safe to repeat:
+the role and database if absent, `REVOKE ALL ON DATABASE app_<id> FROM
+PUBLIC`, `REVOKE CONNECT` on `postgres` and `template1` from `PUBLIC`, and
+the settings below. The login is not in `rds_superuser` and has no
+`CREATEDB` or `CREATEROLE`. Whether the Data API runs `CREATE DATABASE`
+outside a transaction is unverified (spike measurement 4).
+
+Each login has:
+
+- `CONNECTION LIMIT 5`, with the function's reserved concurrency of 2 and
+  one connection per environment; reserved concurrency costs nothing but
+  counts against the account's quota, of which 100 must stay unreserved
+  ([reserved concurrency][lambda-reserved], [Lambda quotas][lambda-quotas]);
+- `idle_session_timeout` of 60 seconds, so a frozen, warm environment's
+  connection closes; Aurora does not pause while any user connection is
+  open ([Aurora auto-pause][aurora-pause]);
+- `temp_file_limit` of 256 MB, which the login cannot change in its session;
+- `statement_timeout` of 25 seconds, which the login can override, so a job
+  that runs each minute only while `ServerlessDatabaseCapacity` shows the
+  cluster awake ends any app statement running over 60 seconds;
+- a size limit of 1 GB: over it, its connection limit becomes 0, with the
+  size read as in [Figures](#figures).
+
+No RDS Proxy: it costs money idle and keeps the cluster from pausing
+([Aurora auto-pause][aurora-pause]). The Data API is for the hosting
+service's own statements; apps keep plain Postgres, as on the Mac.
+
+### Waking and warm invokes
+
+AWS says a resume "might be approximately 15 seconds", and an instance
+paused more than 24 hours can be in "a deeper sleep" taking "30 seconds or
+longer" ([Aurora auto-pause][aurora-pause]). If the spike's deep wake misses
+the 30-second bar, the hosting service connects to the cluster once a day,
+about $1 a month (unverified until the spike shows how long a wake lasts).
+
+A VPC function idle long enough becomes Inactive; its next invocation fails
+and it can take minutes to come back ([Lambda VPC][lambda-vpc], [function
+states][lambda-states]). Whether that happens when other functions share its
+network interface is unverified. The hosting service therefore invokes every
+app once a week, all in one hour, with an event the Web Adapter passes to
+the app's events path ([Lambda Web Adapter][lwa]). The generated stacks
+answer that path without the database, connect only when a request first
+needs it, and run migrations only on the hosting service's migrate event
+(HA-2), so neither a start nor a warm invoke wakes the cluster.
+
+### Routing and the gate
+
+A router function, one Lambda function outside the VPC, behind one
+CloudFront distribution with a wildcard certificate and no caching for apps,
+reads the name table in DynamoDB with a 60-second cache. Each name table
+entry carries its account's state, so the router checks a lock on every
+request at no extra cost. The router answers the reserved path
+`/.leverage/gate` itself, exchanges the code there, removes the gate cookie
+from every request before the app sees it, and drops any `Set-Cookie` of
+that name from the app's answers. The gate cookie lasts at most 12 hours and
+carries the app's gate generation, which Make private and Lock raise.
+
+A CloudFront Function could not do this: it can make at most one network
+call, of at most 1 second and 10 KB ([CloudFront quotas][cf-quotas]), too
+little for the code exchange, and it cannot wait 5 seconds and then answer
+"Waking up". CloudFront cannot sign POST requests to a Lambda function URL
+with origin access control unless the browser sends the body's hash
+([Lambda origin access][cf-oac-lambda]), which browsers do not, so the
+router's function URL is public and refuses any request without a secret
+header that CloudFront adds. The name table is in DynamoDB, not on the
+shared cluster, so serving a page never wakes the cluster.
+
+Requests are capped at 60 seconds, the app function's timeout; the router
+answers every request within 30 seconds, HA-17's longest wait; and
+CloudFront's origin response timeout is 45 seconds, inside its 1 to 120
+second range ([CloudFront quotas][cf-quotas]), so CloudFront cuts a request
+only if the router itself fails (decided by Claude for the owner,
+2026-12-01, open to override). A buffered answer is at most 6 MB each way
+([Lambda quotas][lambda-quotas]), hence the 4 MB static file limit and the
+signed S3 redirect of HA-13.
+
+### Figures
+
+The router writes one line per request to CloudWatch Logs with the app, the
+status, whether it was a page view or woke the app, and a visitor key: the
+hash of the address and browser with a salt that changes weekly, so no
+address is kept. An hourly job runs a Logs Insights query and writes each
+app's figures for AD-7: views, wake-ups, server errors and the last visit
+from the lines; visitors in the last 7 days as distinct keys, so a visitor
+whose visits straddle the weekly change counts twice; the image's size from
+ECR; the database's size with `pg_database_size` only while
+`ServerlessDatabaseCapacity` shows the cluster already awake. CloudFront's
+logs could not tell which app answered or that a request woke it.
+
+### Receipts
+
+The hosting service signs receipts with an asymmetric P-256 key in AWS KMS
+whose private half never leaves KMS; $1 a month per key and $0.15 per
+10,000 signatures ([KMS pricing][kms-price]). The current and the next
+public keys are shipped in the contract, so the local API checks a receipt
+with no call outside the Mac, whose one outside call stays the workspace
+grant ([Architecture](../ARCHITECTURE.md#api)). A receipt names its key and
+binds the app's address, the digest, and the action, task and workspace IDs
+of the push grant. Rotation: a release carries the next key, the hosting
+service switches to it, and a later release adds a new next key; a receipt
+is checked once, when recorded.
+
+The private key cannot leak, so the threats are the service's own. Anyone
+allowed `kms:Sign` can sign a false receipt: the key policy allows it only
+to the deploy role, and a monthly check compares CloudTrail's signatures
+with the deploys. Anyone allowed to disable the key or schedule its deletion
+stops every deploy from finishing: an organization policy refuses both
+except to the break-glass role. After misuse the key is retired as in a
+rotation, and false receipts stay checkable until owners install the
+release without it; Mac updates are owner-initiated
+([ADR 0027](0027-owner-initiated-mac-updates.md)).
+
+### Between services
+
+The hosting admin API is a function URL with IAM authentication whose
+policy allows only two roles of
+[ADR 0028](0028-host-the-account-service-with-a-web-task-role.md): the web
+task role, for the admin page's reads, Make private and Take down; and the
+worker role, which delivers account states, Lock and Unlock, and teardown
+requests as it delivers mail requests today
+(`accounts/app/models/account_mail_request.rb`), retrying until confirmed.
+On a teardown the hosting service marks the account first, so an earlier
+push grant is refused at its next step, then removes routes, functions,
+databases and logins, images and files, each step safe to repeat.
+
+The other way, the hosting service signs an `sts:GetCallerIdentity` request
+with its role and sends it with each call: the code exchange, the live apps
+limit and the check of a Mac's hosted session for a push grant. The request
+carries a header naming the account service as its audience, among the
+signed headers, and the account service sends it only to
+`sts.us-east-1.amazonaws.com`, with `us-east-1` in the signature's scope,
+never to a host the request names, and accepts the call only if STS answers
+with the hosting service's role. This is the pattern of HashiCorp Vault's
+AWS authentication ([Vault AWS auth][vault-aws], not reread). No shared
+secret is stored or rotated.
+
+### Hosting service
+
+A new code unit, `hosting/`, in Ruby like the account service, run as
+Lambda functions outside the VPC: the control API at its own host, which
+issues push grants, runs each deploy as steps safe to repeat, signs
+receipts and serves the admin API; the router; and the scheduled jobs named
+above. Its records, the name table and the figures are DynamoDB tables in
+the apps account.
+
+### Pushing and images
+
+Each app has an ECR repository of its own, so a push grant reaches one
+app's images. For a grant, the hosting service takes a 15-minute role
+session limited to pushing to that repository and gives the helper an ECR
+global token from it with a 15-minute lifetime; a global token can be as
+short as 5 minutes, where a regional one lasts 12 hours
+([ECR authentication][ecr-auth]). It deploys only the approved digest, so
+another image pushed with the token runs nowhere. A new version runs as a
+new function version beside the live one, and the router moves to it only
+after its health check passes. The repository keeps the live digest and,
+during that time, the previous one: deleting an image a function version
+uses makes the function Inactive ([function states][lambda-states]), so the
+old version is deleted before its image. Images cost 10 cents per GB-month
+in ECR ([ECR pricing][ecr-price]).
 
 ## Alternatives considered
 
-A Fargate service per app was costed in the session at about $270 a month
-for 1,000 idle apps and rejected. Lambda Web Functions, launched in October
-2026, run an HTTP server without the adapter, but each environment is
-billed for its memory for as long as it runs, between requests included,
-and they need their own origin access setup in CloudFront. The per-app
-Lambda function stays, decided by Claude for the owner on 2026-12-01, open
-to override; the spike's optional measurement 13 compares a Web Function's
-idle billing and its handling of a POST through CloudFront, so the choice
-can be revisited on evidence. A CloudFront Function with a key-value store
-cannot exchange the gate's code or wait 5 seconds for a wake. RDS Proxy
-costs money idle and keeps the cluster from pausing. VPC interface endpoints
-or a NAT gateway would give apps a way out and cost money idle. A database
-per app as its own cluster would multiply the cost of waking. The hosting
-service's records on the shared cluster would wake it for every page. One
-shared ECR repository for all apps would make a push grant reach every
-app's images. `ageoflever.com` for apps would put their cookies, reputation
-and requests on the account service's site.
+- **A Fargate service per app**, costed in the session at about $270 a month
+  for 1,000 idle apps, mostly load balancers and their addresses.
+- **Lambda Web Functions**, launched in October 2026, run an HTTP server
+  without the adapter. They are billed for memory while an environment runs,
+  between requests included ([Lambda pricing][lambda-price]); but an idle
+  Web Function may have no environment at all and then cost nothing, which
+  is not documented either way. CloudFront has a separate origin access
+  setup for Web Function origins ([Web Function origins][cf-oac-lambda-web]),
+  which may not need the body hash that rules out origin access control for
+  a function URL. Either fact could remove a reason for the router's secret
+  header or for Lambda functions over Web Functions. Spike measurement 13
+  measures both, and decides it; until then the per-app Lambda function
+  stays (decided by Claude for the owner, 2026-12-01, open to override).
+- **A CloudFront Function with a key-value store** as the router, ruled out
+  in [Routing and the gate](#routing-and-the-gate).
+- **RDS Proxy**, ruled out in [Database](#database).
+- **VPC interface endpoints or a NAT gateway**, which would give apps a way
+  out and cost money idle.
+- **A cluster per app**, which would multiply the cost of waking.
+- **The hosting service's records on the shared cluster**, which would wake
+  it for every page.
+- **One ECR repository for all apps**, which would let a push grant reach
+  every app's images.
+- **Apps under `apps.ageoflever.com`**, ruled out in [Domain](#domain).
 
 ## Consequences
 
-Leverage pays for ECR storage of each live image, about $15 a month for
-1,000 apps of 150 MB, and for the cluster at 0.5 ACU or more while any app
-is in use. A month with 10 of 1,000 apps used 12 hours a day costs about
-$55 to $65, above the $50 idle bar; the owner confirms that bar. The Lambda
-concurrency quota of the apps account has to be raised to about 2,200
-before 1,000 apps. One busy app slows the others' database. Requests last
-at most 60 seconds and answers at most 6 MB. Apps have no logs to debug
-with. Misuse of the receipt key's Sign permission stays checkable until
-owners install a release without the key. The web task role and the worker
-role of [ADR 0028](0028-host-the-account-service-with-a-web-task-role.md)
-each gain calls to the hosting admin API, which changes their scopes and
-needs an ADR superseding ADR 0028 when it is built. The new code unit
-`hosting/` is added to the allowed dependency directions when it is built.
-The spike in the Hosted apps document can still reject the runtime.
+The cost of 1,000 idle apps, and of a month with 10 of them in use, which
+is above $50 and the owner's to confirm, is priced in
+[answer 10 of the PRD](../hosted-apps/PRD.md#proposed-answers). The apps
+account's Lambda concurrency quota must be raised to about 2,200 before
+1,000 apps. One busy app slows the others' database; 168 apps at 5
+connections can be busy at once. Requests last at most 60 seconds and
+answers at most 6 MB. Apps have no logs to debug with. Every login can read
+the names of other databases and roles in the shared catalogs, and
+`pg_stat_activity` shows every session's role, database and state, though
+not another role's query text, so names carry an opaque ID and nothing
+about the owner.
+
+The web task role and the worker role of ADR 0028 each gain calls to the
+hosting admin API, which changes their scopes and needs an ADR superseding
+ADR 0028 when it is built. Three more things are declared at build:
+DynamoDB, a new persistence mechanism, in the cross-cutting mechanisms
+table (AR-006); the Lambda Web Adapter's pinned version and its license in
+the dependencies (AR-004); and `hosting/` in the allowed dependency
+directions (AR-005). The spike in the Hosted apps document can still reject
+the runtime.
+
+[orgs-mgmt]: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_best-practices_mgmt-acct.html
+[psl]: https://github.com/publicsuffix/list/wiki/Guidelines
+[lambda-vpc]: https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html
+[r53-price]: https://aws.amazon.com/route53/pricing/
+[lambda-source-arn]: https://docs.aws.amazon.com/lambda/latest/dg/permissions-source-function-arn.html
+[aurora-pause]: https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html
+[aurora-price]: https://aws.amazon.com/rds/aurora/pricing/
+[aurora-capacity]: https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.setting-capacity.html
+[lambda-reserved]: https://docs.aws.amazon.com/lambda/latest/dg/configuration-concurrency.html
+[lambda-quotas]: https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html
+[lambda-states]: https://docs.aws.amazon.com/lambda/latest/dg/functions-states.html
+[lwa]: https://github.com/awslabs/aws-lambda-web-adapter
+[cf-quotas]: https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-limits.html
+[cf-oac-lambda]: https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-lambda.html
+[cf-oac-lambda-web]: https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-lambda-web.html
+[kms-price]: https://aws.amazon.com/kms/pricing/
+[vault-aws]: https://developer.hashicorp.com/vault/docs/auth/aws
+[ecr-auth]: https://docs.aws.amazon.com/AmazonECR/latest/userguide/registry_auth.html
+[ecr-price]: https://aws.amazon.com/ecr/pricing/
+[lambda-price]: https://aws.amazon.com/lambda/pricing/
