@@ -149,8 +149,10 @@ module Leverage
         def unread_access(seat)
           return unless Roles.acts_as?(seat.role, "builder")
 
+          open_holds = Hold.where(workspace_id: seat.workspace_id, reason: "access", closed_at: nil).select(:id)
           pair = AccessResponse.joins(:access_request)
-            .where(workspace_id: seat.workspace_id, read_at: nil, access_requests: { workspace_id: seat.workspace_id, asking_seat_id: seat.id })
+            .where(workspace_id: seat.workspace_id, read_at: nil,
+              access_requests: { workspace_id: seat.workspace_id, asking_seat_id: seat.id, hold_id: open_holds })
             .where.not(text: nil).order(:created_at, :id).pick(:access_request_id, "access_requests.task_id")
           pair && item("answer", pair.first).merge("answer_kind" => "access", "task_id" => pair.last)
         end

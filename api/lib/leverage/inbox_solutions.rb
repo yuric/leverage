@@ -126,9 +126,10 @@ module Leverage
       when OwnerMentionGroups::KIND
         mention_entries(item).flat_map do |entry|
           choices.filter_map do |choice|
-            next if choice.fetch("choice") == "other"
+            name = choice.fetch("choice")
+            next if name == "other" || (name == "reply" && !mention_reply_available?(item))
 
-            option(choice.fetch("choice"), choice.fetch("solution"), "mention_id" => entry.fetch(:mention_id))
+            option(name, choice.fetch("solution"), "mention_id" => entry.fetch(:mention_id))
           end
         end
       else
@@ -192,6 +193,11 @@ module Leverage
       entries = choices.map { |s| option(s.fetch("settles") ? "mark_access_granted" : "save_response", s.fetch("text"), s.slice("text", "settles")) }
       cancel = definition.fetch("choices").find { |entry| entry.fetch("choice") == "cancel" }
       entries << option("cancel", cancel.fetch("solution"))
+    end
+
+    def mention_reply_available?(item)
+      sender = @agents[item.about_id]
+      sender&.enabled && !sender.removed_at
     end
 
     def mention_entries(item)
