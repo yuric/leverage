@@ -49,7 +49,11 @@ case "$*" in
   *" port api 3000"*) echo "127.0.0.1:40001"; exit 0 ;;
   *"pg_dump"*)
     printf '%s\\n' 'COPY public.credentials (id, plan, account_email) FROM stdin;'
-    if [ "${LEVERAGE_E2E_ONLY:-}" != promptReportsModel ] || [ -n "${FAKE_LEAK_ACCOUNT_EMAIL:-}" ]; then
+    case "${LEVERAGE_E2E_ONLY:-}" in
+      promptReportsModel|standInChatHTTP|standInChatMCP) has_login="" ;;
+      *) has_login=1 ;;
+    esac
+    if [ -n "$has_login${FAKE_LEAK_ACCOUNT_EMAIL:-}" ]; then
       printf '1\\t\\\\N\\t%s\\n' 'standin.owner@example.invalid'
     fi
     printf '%s\\n' '\\.'
@@ -62,16 +66,19 @@ FAKE_SWIFT = """#!/bin/sh
 case "$1" in
   build) exit 0 ;;
   test)
-    names="CoreLoop BlockedClaim StoppedReviewer PromptJoin ReportModel CreateTask DeliverOffOffer DeliverOffRelease"
+    names="CoreLoop BlockedClaim StoppedReviewer PromptJoin ReportModel CreateTask DeliverOffOffer DeliverOffRelease DelegatedClaim ChatHTTP ChatMCP"
     case "$*" in *"--filter LeverageEndToEnd.*PromptJoinEndToEndTests"*) names="PromptJoin" ;; esac
     case "$*" in *"--filter LeverageEndToEnd.*promptReportsModel"*) names="ReportModel" ;; esac
+    case "$*" in *"--filter LeverageEndToEnd.*delegatedClaim"*) names="DelegatedClaim" ;; esac
+    case "$*" in *"--filter LeverageEndToEnd.*standInChatHTTP"*) names="ChatHTTP" ;; esac
+    case "$*" in *"--filter LeverageEndToEnd.*standInChatMCP"*) names="ChatMCP" ;; esac
     for name in $names; do
       if [ "$name" = "${FAKE_OMIT_CASE:-}" ]; then continue; fi
       folder="$LEVERAGE_E2E_DIR/$name"
       mkdir -p "$folder"
       printf '%s\\n' "$FAKE_SECRET" >"$folder/secrets.txt"
       case "$name" in
-        CoreLoop|StoppedReviewer|PromptJoin)
+        CoreLoop|StoppedReviewer|PromptJoin|DelegatedClaim)
           mkdir -p "$folder/support/logs" "$folder/StandIns/state"
           echo "helper info: nothing to see" >"$folder/support/logs/helper.log"
           printf '{"tool": "claude", "env": {"MADE_UP": "%s"}}\\n' "$FAKE_CALL_VALUE" >"$folder/StandIns/state/calls.jsonl"
@@ -150,17 +157,24 @@ class EndToEndScriptTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertIn("no secret found", output)
 
-    def test_the_full_run_requires_the_prompt_join_and_deliver_off_release_cases(self):
-        for case in ("PromptJoin", "DeliverOffRelease"):
+    def test_the_full_run_requires_the_prompt_join_deliver_off_release_and_directing_cases(self):
+        for case in ("PromptJoin", "DeliverOffRelease", "DelegatedClaim", "ChatHTTP", "ChatMCP"):
             with self.subTest(case=case):
                 code, output = self.run_.run(FAKE_OMIT_CASE=case)
                 self.assertEqual(code, 1, output)
-                self.assertIn("expected all 8 end-to-end tests to run", output)
+                self.assertIn("expected all 11 end-to-end tests to run", output)
 
     def test_the_prompt_join_case_can_run_on_its_own(self):
         code, output = self.run_.run(LEVERAGE_E2E_ONLY="PromptJoinEndToEndTests")
         self.assertEqual(code, 0, output)
         self.assertIn("running 1 end-to-end test", output)
+
+    def test_each_directing_case_can_run_on_its_own(self):
+        for test in ("delegatedClaim", "standInChatHTTP", "standInChatMCP"):
+            with self.subTest(test=test):
+                code, output = self.run_.run(LEVERAGE_E2E_ONLY=test)
+                self.assertEqual(code, 0, output)
+                self.assertIn(f"running 1 end-to-end test matching {test}", output)
 
     def test_a_prompt_only_case_passes_with_no_helper_log(self):
         code, output = self.run_.run(LEVERAGE_E2E_ONLY="promptReportsModel")

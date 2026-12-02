@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The core loop, reviewer handoff and short-prompt agent (TS-9, GA-12–GA-17):
+# The core loop, reviewer handoff, short-prompt agent, chat and delegation:
 # the real API, its sweep and PostgreSQL in containers of a project of its own,
 # the real helper and runner built from mac/, every provider's tool a stand-in.
 # It needs Docker and Swift and nothing else, and is the same on the Mac and
@@ -84,7 +84,7 @@ say "building the e2e lane in $scratch"
 # 3. The tests: each writes its folder (support folder, logs, the secrets it
 # used) under LEVERAGE_E2E_DIR.
 filter=LeverageEndToEnd
-expected=8
+expected=11
 if [ -n "${LEVERAGE_E2E_ONLY:-}" ]; then
   filter="$filter.*$LEVERAGE_E2E_ONLY"
   expected=1
