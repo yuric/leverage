@@ -82,11 +82,22 @@ class BriefingTest < ActiveSupport::TestCase
     rework = seat_command(seat, "ask_question", params.merge("blocking" => false),
       key: "runner-question-rework-#{SecureRandom.uuid}")
     assert_completed rework
+    tag = @scenario.blocked_tag(task)
+    scope = "tag-#{tag.id}-#{tag.revision}"
+    tag_question = seat_command(seat, "ask_question", params.merge("blocking" => false),
+      key: "runner-question-#{scope}-#{SecureRandom.uuid}")
+    assert_completed tag_question
+    access_scope = "tag-#{@scenario.blocked_tag(task).id}-2"
+    access = seat_command(seat, "request_access", { "id" => task.id, "description" => "Share the example." },
+      key: "runner-access-#{access_scope}-#{SecureRandom.uuid}")
+    assert_completed access
     ordinary = seat_command(seat, "ask_question", params.merge("blocking" => false),
       key: "ordinary-#{SecureRandom.uuid}")
     assert_completed ordinary
     expected = { criterion_id => question_id, "rework" => rework.result.fetch("question_id") }
+    expected[scope] = tag_question.result.fetch("question_id")
     held = B.response(task.reload, seat: seat).fetch("briefing")
+    assert_equal [ access_scope ], held["builder_tag_access"]
     assert_equal expected, held["builder_questions"]
     assert_matches_component("Briefing", held)
     refute B.for(task, seat: @reviewer).key?("builder_questions")
