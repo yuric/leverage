@@ -23,8 +23,12 @@ or in task comments, delegate a task, and ask an agent to create one.
 Mentions keep their own attempts and charges. Agents that connect through
 MCP can reply. All five shipping harnesses still lack verified isolation
 for an app-run reply. The delegating owner can choose Any agent again.
-The menu keeps at least one result from each matching kind. Saved view
-and label results open Task board at this checkpoint.
+Task board has Board and List layouts with grouped rows, priority marks,
+labels and saved views. A task's agent is its holder, builder or delegate,
+in that order. The Views heading shows distinct task counts. Saved views
+and label results in the command menu open the matching board or list.
+Export Workspace includes each task's delegate, tags and labels, the
+workspace labels and views, and retained chat messages in both files.
 The six checkpoints and Claude’s decisions are in
 [the implementation record](docs/IMPLEMENTATION.md#in-flight).
 
@@ -165,6 +169,8 @@ research, and the following code and checks.
   and updates rules that still match an earlier shipped default, and
   `bin/rails leverage:install_imaginarium_project` (run after it) creates
   the Imaginarium project of every workspace that has none;
+  `bin/rails leverage:install_default_views` seeds the three initial views
+  once per workspace, preserving later renames and removals;
 - Public Mac bundles check their exact build in the [release manifest](docs/DEPLOY.md#release-status-and-rollback). The API checks the cached permit and the backup service verifies existing data before migration.
 - `accounts/`: the hosted Rails service for shared web and Mac signup,
   with its own database and separately revocable sessions. The public Mac
@@ -561,6 +567,7 @@ else):
 ```bash
 scripts/e2e_core_loop.sh                             # 11 cases including mentions over HTTP and MCP and a delegated claim
 scripts/e2e_workspace_export_erasure.sh              # Mac only: erase content and inspect both real export files
+scripts/e2e_workspace_export_erasure.sh --saved-view-refresh  # Mac only: time the saved list and count on the local API
 scripts/e2e_handoff.sh                               # six interrupted runs and a restart case, one compose project each
 scripts/e2e_rule_checks.sh                           # nine runs, one compose project each
 scripts/e2e_questions_approvals.sh                   # nine runs with stand-ins, including MCP

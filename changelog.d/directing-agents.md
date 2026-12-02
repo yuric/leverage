@@ -15,3 +15,7 @@
 - Mention an agent in workspace chat or task comments, reply from Needs
   you, and see who has answered. Choose which agent may take a task or
   ask an agent in chat to create a task in a project you select.
+- Switch between Board and List, group and sort tasks, set workspace labels
+  and save the filters you use. Views show the number of matching tasks.
+  Export Workspace includes delegates, tags, labels, saved views and the
+  chat messages you kept.

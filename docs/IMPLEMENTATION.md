@@ -240,14 +240,13 @@ As GitHub showed on 2026-12-02:
   its original project and binds a helper interruption to its original
   account. All five shipping harnesses still lack verified tool isolation.
   Claude [approved Chat and delegation](https://github.com/yuric/leverage/pull/107#issuecomment-7345844920).
-  C6 is building the board's List layout, workspace labels, saved views
-  and their exports. Its review also covers the outstanding items below.
-  C6 must name the agent who resolved a tag and
-  attribute and quote the downgrade reason.
-  C6 must bind every pick,
-  require an amount when accepting a recommended increase, and quote and
-  attribute its one-sentence reason. The waiting state for an unread
-  access response and stale nonmonetary recommendations still need checks.
+  C6 adds List, labels, saved views and their exports. The Mac verifies
+  both a retained chat message and erased content in JSON and Markdown.
+  The board and list use the holder, builder or delegate as the task’s
+  agent. Counts and lists come from the same saved-view query. Directing
+  choices carry the displayed item, revision and values through their
+  editors. Recommended increases require an amount. Tag history names
+  the resolving agent and quotes the attributed downgrade reason.
 - **Hosted apps** are in this build by the owner's decision of 1 December
   2026. Their [PRD](hosted-apps/PRD.md), with proposed answers to its
   fifteen open questions, and
