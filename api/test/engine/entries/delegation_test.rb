@@ -1,0 +1,171 @@
+require "test_helper"
+require_relative "gated_flow_support"
+
+class DelegationTest < ActiveSupport::TestCase
+  include GatedFlowSupport
+
+  setup do
+    use_scenario
+    @builder = own_seat
+    @other = own_seat
+    @task = scenario.task(state: "ready")
+  end
+
+  test "the delegate alone gets the offer and claim even after the lease expires" do
+    set_delegate(@task, @builder)
+    assert_equal @task.id, Leverage::Reads::NextItem.call(@builder).fetch("id")
+    assert_equal "none", Leverage::Reads::NextItem.call(@other).fetch("kind")
+    assert_refused "not_eligible", seat_command(@other, "claim")
+    assert_completed seat_command(@builder, "claim")
+    @task.update!(lease_due_at: scenario.database_now - 1)
+
+    assert_refused "not_eligible", seat_command(@other, "claim")
+    assert_equal [ "ready", @builder.id ], @task.reload.attributes.values_at("state", "delegate_seat_id")
+    assert_completed seat_command(@builder, "claim")
+  end
+
+  test "owner clearing a working task keeps its current lease" do
+    set_delegate(@task, @builder)
+    assert_completed seat_command(@builder, "claim")
+    before = @task.reload.attributes.values_at("state", "holder_seat_id", "lease_due_at")
+    events = events_written { assert_completed owner_command("clear_delegate", { "id" => @task.id }) }
+
+    assert_equal before, @task.reload.attributes.values_at("state", "holder_seat_id", "lease_due_at")
+    assert_nil @task.delegate_seat_id
+    assert_equal [ "task.delegation_cleared", { "delegate_seat_id" => @builder.id, "reason" => "owner_cleared" } ],
+      [ events.sole.type, events.sole.payload ]
+    assert_refused "invalid_state", owner_command("set_delegate", { "id" => @task.id, "delegate_seat_id" => @other.id })
+  end
+
+  test "standing for delegates requires strength, Work on tasks and Deliver tasks" do
+    assert_completed owner_command("edit_contract", contract_body.merge("id" => @task.id, "minimum_strength_rank" => 2))
+    low_rank = own_seat(strength_rank: 1)
+    no_work = own_seat(strength_rank: 2, may_work: false)
+    no_delivery = own_seat(strength_rank: 2, may_deliver: false)
+    reviewer = own_seat(role: "reviewer", strength_rank: 2)
+    disabled = own_seat(enabled: false, strength_rank: 2)
+    [ low_rank, no_work, no_delivery, reviewer, disabled ].each do |seat|
+      assert_refused "not_eligible", owner_command("set_delegate", { "id" => @task.id, "delegate_seat_id" => seat.id })
+    end
+    assert_nil @task.reload.delegate_seat_id
+  end
+
+  test "a General agent that reviewed can claim by the ordinary fallback but cannot be named" do
+    previous = own_seat
+    general = own_seat(role: "general")
+    task = scenario.task(state: "in_review", builder: previous)
+    scenario.review(task, reviewer: general)
+    assert_completed owner_command("edit_contract", contract_body.merge("id" => task.id))
+    assert_completed owner_command("complete_contract", contract_body.merge("id" => task.id))
+    [ @builder, @other, previous ].each do |seat|
+      assert_completed owner_command("change_seat", { "id" => seat.id, "enabled" => false })
+    end
+
+    assert Leverage::Eligibility.claim_standing?(general, task.reload)
+    assert_refused "not_eligible", owner_command("set_delegate", { "id" => task.id, "delegate_seat_id" => general.id })
+  end
+
+  test "neither set nor clear can change a provisional claim" do
+    online_orchestrator
+    scenario.rule(hook: "task.before_claim", checker: "model", checker_function: "prompt",
+      parameters: { "prompt" => "Check the made-up task." })
+    set_delegate(@task, @builder)
+    assert_equal :pending, seat_command(@builder, "claim").outcome
+
+    assert_refused "invalid_state", owner_command("clear_delegate", { "id" => @task.id })
+    assert_refused "invalid_state", owner_command("set_delegate", { "id" => @task.id, "delegate_seat_id" => @other.id })
+    assert_equal @builder.id, @task.reload.delegate_seat_id
+  end
+
+  test "a failed review returns a busy delegate's task to Ready without offering it to another builder" do
+    set_delegate(@task, @builder)
+    assert_completed seat_command(@builder, "claim")
+    acknowledge(@builder, @task)
+    criterion = Criterion.find_by!(task_id: @task.id, kind: "build")
+    assert_completed seat_command(@builder, "pass_criterion", { "id" => @task.id, "cid" => criterion.id,
+      "evidence" => { "kind" => "link", "value" => "https://example.test/made-up-proof" } })
+    assert_completed seat_command(@builder, "submit", submit_body(@task))
+    reviewer = own_seat(role: "reviewer")
+    review = scenario.review(@task.reload, reviewer: reviewer)
+    assert_completed seat_command(reviewer, "acknowledge_review_briefing", { "id" => review.id,
+      "briefing_hash" => Leverage::Briefing.hash_for(@task, seat: reviewer, review: review) })
+    scenario.task(state: "working", builder: @builder)
+
+    assert_completed seat_command(reviewer, "fail_review", pass_body(review).merge("verdict" => "failed", "failed_criteria" => [ criterion.id ]))
+    assert_equal [ "ready", @builder.id ], @task.reload.attributes.values_at("state", "delegate_seat_id")
+    assert_refused "not_eligible", seat_command(@other, "claim")
+  end
+
+  test "disabling, changing permissions, or removing the seat clears live delegates with the exact reason" do
+    remedies = [
+      [ "change_seat", { "enabled" => false }, "seat_disabled" ],
+      [ "change_seat", { "permissions" => { "work" => true, "deliver" => false, "create" => true } }, "cannot_build" ],
+      [ "remove_seat", {}, "seat_removed" ]
+    ]
+    remedies.each do |command, attributes, reason|
+      seat = own_seat
+      live = scenario.task
+      history = scenario.task
+      set_delegate(live, seat)
+      set_delegate(history, seat)
+      assert_completed owner_command("cancel", { "id" => history.id })
+
+      events = events_written { assert_completed owner_command(command, attributes.merge("id" => seat.id)) }
+      cleared = events.find { |event| event.type == "task.delegation_cleared" }
+      assert_equal [ live.id, events.first.id, { "delegate_seat_id" => seat.id, "reason" => reason } ],
+        [ cleared&.task_id, cleared&.cause_id, cleared&.payload ]
+      assert_nil live.reload.delegate_seat_id
+      assert_equal seat.id, history.reload.delegate_seat_id
+      assert_includes Leverage::Reads::TaskPage.call(scenario.workspace_id, history.id).fetch(:names),
+        { kind: "seat", id: seat.id, name: seat.name }
+    end
+  end
+
+  test "raising a task's minimum through Complete or Edit contract clears the delegate" do
+    %w[complete_contract edit_contract].each do |command|
+      task = scenario.task
+      set_delegate(task, @builder)
+      events = events_written do
+        assert_completed owner_command(command, contract_body.merge("id" => task.id, "minimum_strength_rank" => 2))
+      end
+
+      changed = events.find { |event| event.type == "task.contract_changed" }
+      cleared = events.find { |event| event.type == "task.delegation_cleared" }
+      assert_equal [ changed.id, { "delegate_seat_id" => @builder.id, "reason" => "escalated" } ],
+        [ cleared&.cause_id, cleared&.payload ]
+      assert_nil task.reload.delegate_seat_id
+    end
+  end
+
+  test "the board shows a Ready task waiting for a paused, busy or out-of-accounts delegate" do
+    set_delegate(@task, @builder)
+    refute card(@task).fetch(:waits_for_delegate)
+    assert_equal @builder.id, card(@task).fetch(:agent_id)
+    assert_equal @builder.id, card(@task).fetch(:task).fetch(:delegate_seat_id)
+    offers = Leverage::BuildPreview.new(scenario.workspace_id, scenario.database_now, [ @builder, @other ], []).call(
+      occupied: [], expired: [], withdrawn_checks: [])
+    assert_equal({ @builder.id => @task.id }, offers.transform_values(&:id))
+
+    assert_completed owner_command("pause_seat", { "id" => @builder.id })
+    assert card(@task).fetch(:waits_for_delegate)
+    assert_completed owner_command("resume_seat", { "id" => @builder.id })
+    scenario.task(state: "working", builder: @builder)
+    assert card(@task).fetch(:waits_for_delegate)
+
+    credential = scenario.credential
+    app_seat = scenario.seat(credential: credential)
+    set_delegate(@task, app_seat)
+    scenario.limit_credential(credential, reset_at: scenario.database_now + 3600)
+    assert card(@task).fetch(:waits_for_delegate)
+  end
+
+  private
+
+  def set_delegate(task, seat)
+    assert_completed owner_command("set_delegate", { "id" => task.id, "delegate_seat_id" => seat.id })
+  end
+
+  def card(task)
+    Leverage::Reads::Board.call(scenario.workspace_id).fetch(:tasks).find { |entry| entry.dig(:task, :id) == task.id }
+  end
+end
