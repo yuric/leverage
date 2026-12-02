@@ -33,14 +33,6 @@ module Leverage
     # The helper request states of a request still to be finished.
     UNFINISHED = %w[queued picked_up].freeze
 
-    # The hold reasons that wait for an account to come back (L692-L699).
-    CREDENTIAL_REASONS = %w[credential_limit credential_signed_out].freeze
-
-    # The holds bound to the seat that holds the task (SM-15): they close
-    # when the seat loses the task (state_machine.json, remove_seat's
-    # holds_closed).
-    SEAT_BOUND_REASONS = (%w[seat_paused] + CREDENTIAL_REASONS).freeze
-
     # The run ends that seat_run_placement starts a wanted seat again
     # after (HD-4). Error stops have their own workspace timer.
     INTERRUPTIONS = %w[limit signed_out].freeze
@@ -274,7 +266,7 @@ module Leverage
       return nil unless task && lease_live?(ctx, task)
 
       cancel_pending(ctx, task)
-      bound = Hold.where(workspace_id: task.workspace_id, task_id: task.id, closed_at: nil, reason: SEAT_BOUND_REASONS)
+      bound = Hold.where(workspace_id: task.workspace_id, task_id: task.id, closed_at: nil, reason: Holds::SEAT_BOUND)
         .exists?
       task.update!(state: "ready", holder_seat_id: nil, builder_seat_id: nil, resume_pending_since: nil, lease_due_at: nil,
         lease_time_left_while_paused: nil)
@@ -355,7 +347,7 @@ module Leverage
 
     # Whether a credential hold is open on the task.
     def credential_hold?(task)
-      Hold.where(workspace_id: task.workspace_id, task_id: task.id, closed_at: nil, reason: CREDENTIAL_REASONS).exists?
+      Hold.where(workspace_id: task.workspace_id, task_id: task.id, closed_at: nil, reason: Holds::CREDENTIAL).exists?
     end
 
     # The credential of a seat's workspace an id names, or nil.

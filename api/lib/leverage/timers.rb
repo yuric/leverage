@@ -27,10 +27,6 @@ module Leverage
     CREDENTIAL_HOLD = "credential_hold_release".freeze
     # The workspace timer the sweep fires on every run (HD-4).
     SEAT_RUN_PLACEMENT = "seat_run_placement".freeze
-    # The hold reasons the credential timer closes (state_machine.json,
-    # credential_hold_release's holds_closed).
-    CREDENTIAL_REASONS = %w[credential_limit credential_signed_out].freeze
-
     # The params a path or a body names a task or a review by: /v1/tasks/{id}
     # and /v1/owner/tasks/{id} name a task, /v1/reviews/{id} a review.
     TARGET_PARAMS = %w[id task_id review_id].freeze
@@ -465,7 +461,7 @@ module Leverage
     # The task's oldest open credential hold (credential_limit or
     # credential_signed_out), or nil.
     def credential_hold(task)
-      Holds.open_holds(task).find { |hold| CREDENTIAL_REASONS.include?(hold.reason) }
+      Holds.open_holds(task).find { |hold| Holds::CREDENTIAL.include?(hold.reason) }
     end
 
     # Rule 8 (HE-23): the due time of the task's credential hold, or nil
@@ -518,7 +514,7 @@ module Leverage
     # earlier than its hold is left to the lease timer, which closes the
     # hold. Read in batches; the due time is computed for each.
     def due_credential_holds(workspace_id, at, from_states, limit:)
-      held = Hold.where(workspace_id: workspace_id, closed_at: nil, reason: CREDENTIAL_REASONS).select(:task_id)
+      held = Hold.where(workspace_id: workspace_id, closed_at: nil, reason: Holds::CREDENTIAL).select(:task_id)
       due = []
       Task.where(workspace_id: workspace_id, state: from_states, id: held).find_each(batch_size: 100) do |task|
         due << [ credential_hold_due_at(task), task ] if credential_hold_first?(task, at)
