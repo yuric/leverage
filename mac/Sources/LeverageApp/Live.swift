@@ -143,18 +143,27 @@ enum Live {
             composeProject: ServerSupervisor.Configuration.composeProject(environment: environment, home: home),
             mcpProgram: settings.mcpProgram,
             apiImageArchive: settings.apiImageArchive), log: log)
-        let helper = HelperSupervisor(configuration: .init(
-            helperProgram: settings.helperProgram, supportFolder: support, environment: environment), log: log)
+        var helperConfiguration = HelperSupervisor.Configuration(
+            helperProgram: settings.helperProgram, supportFolder: support, environment: environment)
+        helperConfiguration.hostedSessionAccount = nil
         #if LEVERAGE_PUBLIC_RELEASE
         let releaseGate: ReleaseGate? = ReleaseGate(buildID: settings.buildID, folder: support.appendingPathComponent("server/release-status"))
         let accountKey = SupportFolder(environment: environment, home: home).isolationSuffix ?? "owner"
-        let hostedSessions = KeychainSessionStore(service: "com.ageoflever.accounts", account: accountKey)
+        // The hosted session's item: the app and its helper only (FR-188).
+        let hostedSessions = KeychainSessionStore(
+            service: "com.ageoflever.accounts", account: accountKey, alsoTrusted: [settings.helperProgram])
+        helperConfiguration.hostedSessionAccount = accountKey
         let hostedAccount: HostedAccountAccess? = HostedAccountAccess(
             sessions: hostedSessions,
             leases: KeychainSessionStore(service: "com.ageoflever.workspaces", account: accountKey))
         let sessions: any SessionStoring = MemorySessionStore()
         // The subscription service, with the hosted session's bearer (ADR 0023).
         let subscriptionService: any SubscriptionServiceClient = HostedSubscriptionClient(sessions: hostedSessions)
+        // The hosting service's control API, with the same hosted session,
+        // read for each call (FR-181, FR-188); none without a control host.
+        let hosting: (any HostingAPI)? = environment[EnvironmentKeys.hostingURL]
+            .flatMap { URL(string: $0) }
+            .map { url in HostingClient(baseURL: url, session: { try? hostedSessions.load() }) }
         #else
         let releaseGate: ReleaseGate? = nil
         let hostedAccount: HostedAccountAccess? = nil
@@ -162,13 +171,17 @@ enum Live {
         // No hosted session, so no subscription service: no subscription,
         // and the page says subscriptions are not available.
         let subscriptionService: any SubscriptionServiceClient = NoSubscriptionService()
+        // No hosted session, so no live app is read: the Live app card shows
+        // every state but the app's address, Share and the QR code.
+        let hosting: (any HostingAPI)? = nil
         #endif
+        let helper = HelperSupervisor(configuration: helperConfiguration, log: log)
         return LiveRuntime(
             releaseGate: releaseGate, hostedAccount: hostedAccount, server: server, helper: helper, sessions: sessions,
             notifier: UserNotifier.make(bundleURL: settings.bundleURL, environment: environment),
             inboxCursor: InboxCursorStore(folder: support), setupProgress: SetupProgressStore(folder: support),
             subscriptionStore: SubscriptionStore(folder: support), subscriptionService: subscriptionService,
-            lock: lock)
+            hosting: hosting, lock: lock)
         #else
         return UnavailableRuntime()
         #endif
@@ -209,6 +222,8 @@ private struct LiveRuntime: AppRuntime {
     /// the hosted session is (ADR 0023).
     let subscriptionStore: any SubscriptionStoring
     let subscriptionService: any SubscriptionServiceClient
+    /// The hosting service, in the public build only (FR-181).
+    let hosting: (any HostingAPI)?
     let lock: AppLock
 }
 #endif

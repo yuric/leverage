@@ -126,6 +126,8 @@ struct NeedsYouButton: Identifiable, Equatable, Sendable {
         case grantAccess, raiseCap, changeBudget, resumeProject
         case updatePaymentMethod, openSubscription
         case verify, remove
+        /// Retry snapshot, Retry build or Retry deploy, by the item's kind (FR-173, FR-175, FR-180).
+        case tryAgain
     }
 
     let action: Action
@@ -151,6 +153,8 @@ enum NeedsYouWords {
         case .subscriptionPaymentFailed: false
         // A token that stopped working during a run (FR-065, ADR 0024 item 13).
         case .tokenStopped: true
+        // Hosted apps (FR-173, FR-175, FR-180).
+        case .snapshotFailed, .buildUnavailable, .deployFailed: true
         }
     }
 
@@ -211,6 +215,7 @@ enum NeedsYouWords {
         case .reclaimedTaskWaiting: return NeedsYouCopy.reclaimedTaskWaitingHeading.text
         case .subscriptionPaymentFailed: return SubscriptionCopy.paymentFailedHeading.text
         case .tokenStopped: return NeedsYouCopy.tokenStoppedHeading.filled(["account": account])
+        case .snapshotFailed, .buildUnavailable, .deployFailed: return settledHeading(kind: item.kind)
         case .questionPassedOn:
             let page = names.page(for: item)
             let agent = agentName(question(in: item, page: page)?.askingSeatID, page: page, names: names)
@@ -260,6 +265,8 @@ enum NeedsYouWords {
         case .tokenStopped:
             let provider = names.provider(of: credential).map(ProviderNames.name) ?? NeedsYouCopy.itsProvider.text
             return NeedsYouCopy.tokenStoppedBody.filled(["task": task, "account": account, "provider": provider])
+        case .snapshotFailed, .buildUnavailable, .deployFailed:
+            return hostedBody(for: item, task: task)
         case .reclaimedTaskWaiting:
             let seat = item.facts["seat_id"]?.stringValue.flatMap(UUID.init(uuidString:))
             let agent = agentName(seat, page: names.page(for: item), names: names)
@@ -297,6 +304,11 @@ enum NeedsYouWords {
         case .approval:
             guard let action = action(in: item, page: names.page(for: item)) else {
                 return NeedsYouCopy.detailsUnavailable.text
+            }
+            if action.kind == .deploy, let page = names.page(for: item) {
+                // The approval binds the digest the owner sees (FR-176).
+                let digest = LiveAppCard.digest(of: action.id, in: page) ?? NeedsYouCopy.detailsUnavailable.text
+                return NeedsYouCopy.deployApprovalBody.filled(["task": task, "description": digest])
             }
             return NeedsYouCopy.approvalBody.filled(["task": task, "action": activity(action.kind)])
         case .stoppedAction:
@@ -361,6 +373,11 @@ enum NeedsYouWords {
                 return NeedsYouButton(action: .startAgent, label: AgentsCopy.start.text)
             case .openAgents where kind == .agentRestartFailed:
                 return button(.openAgents, .openAgents)
+            case .tryAgain where isHosted(kind):
+                return button(.tryAgain, .tryAgain)
+            case .waive where isHosted(kind):
+                guard let id = item.actionID else { return nil }
+                return button(.waive(id), .waiveDeploy)
             default: return nil
             }
         }
@@ -380,7 +397,7 @@ enum NeedsYouWords {
                 let different = button(.answerDifferently, .answerDifferently)
                 return question.assumption.isEmpty ? [different] : [button(.keepAssumption, .keepAssumption), different]
             case (.approval, .approve) where action?.state == .requested:
-                return [button(.approve, .approve)]
+                return [button(.approve, action?.kind == .deploy ? .approveDeploy : .approve)]
             case (.approval, .stop):
                 guard let action, action.state == .requested else { return [] }
                 return [NeedsYouButton(action: .stop, label: NeedsYouCopy.stop.filled([
@@ -514,6 +531,7 @@ enum NeedsYouWords {
         case .pay: NeedsYouCopy.pay.text
         case .send: NeedsYouCopy.send.text
         case .delete: NeedsYouCopy.delete.text
+        case .deploy: NeedsYouCopy.deploy.text
         }
     }
 
@@ -523,7 +541,34 @@ enum NeedsYouWords {
         case .pay: NeedsYouCopy.paying.text
         case .send: NeedsYouCopy.sending.text
         case .delete: NeedsYouCopy.deleting.text
+        case .deploy: NeedsYouCopy.deploying.text
         }
+    }
+
+    /// The three items of Hosted apps, which Try again and Waive answer.
+    static func isHosted(_ kind: NeedsYouItem) -> Bool {
+        [.snapshotFailed, .buildUnavailable, .deployFailed].contains(kind)
+    }
+
+    /// What stops the task and what Try again and Waive do, from the cause
+    /// the item's facts name, in the Live app card's words (FR-181).
+    private static func hostedBody(for item: InboxItem, task: String) -> String {
+        let cause = item.facts["cause"]?.stringValue
+        let reason: String
+        let then: NeedsYouCopy
+        switch item.kind {
+        case .snapshotFailed:
+            reason = LiveAppWords.snapshotFailure(cause.flatMap(SnapshotFailureCause.init(rawValue:)))
+            then = .snapshotFailedBody
+        case .buildUnavailable:
+            reason = LiveAppWords.buildUnavailable(cause.flatMap(BuildUnavailableCause.init(rawValue:)))
+            then = .buildUnavailableBody
+        default:
+            let failure = cause.flatMap(DeployFailureCause.init(rawValue:))
+            reason = LiveAppWords.failure(step: LiveAppCard.step(for: failure), cause: failure)
+            then = .deployFailedBody
+        }
+        return [NeedsYouCopy.hostedCannotGoOn.filled(["task": task]), reason, then.text].joined(separator: " ")
     }
 
     /// The heading of a notification sent from an event alone, when the item
@@ -545,6 +590,9 @@ enum NeedsYouWords {
         case .reclaimedTaskWaiting: NeedsYouCopy.reclaimedTaskWaitingHeading.text
         case .subscriptionPaymentFailed: SubscriptionCopy.paymentFailedHeading.text
         case .tokenStopped: NeedsYouCopy.kindTokenStopped.text
+        case .snapshotFailed: NeedsYouCopy.snapshotFailedHeading.text
+        case .buildUnavailable: NeedsYouCopy.buildUnavailableHeading.text
+        case .deployFailed: NeedsYouCopy.deployFailedHeading.text
         case .questionPassedOn: NeedsYouCopy.kindQuestion.text
         case .approval: NeedsYouCopy.kindApproval.text
         case .stoppedAction: NeedsYouCopy.kindStopped.text

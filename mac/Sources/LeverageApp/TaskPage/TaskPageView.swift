@@ -1,3 +1,4 @@
+import AppKit
 import LeverageKit
 import SwiftUI
 
@@ -27,7 +28,8 @@ private struct TaskPageHost: View {
         let model = box.model {
             TaskPageModel(
                 taskID: taskID, api: context.owner, noteRead: { [feed = context.feed] in feed.noteRead(asOfSeq: $0) },
-                editOnOpen: context.navigator.takeEditRequest(for: taskID))
+                editOnOpen: context.navigator.takeEditRequest(for: taskID), hosting: context.runtime.hosting,
+                copy: { Pasteboard.copy($0) }, openURL: { NSWorkspace.shared.open($0) })
         }
         TaskPageContent(model: model, projects: context.paneProjects.filter { $0.contentDeletedAt == nil })
             .task {
@@ -146,6 +148,7 @@ struct TaskPageBody: View {
                 if model.showsContractForm { contractForm } else { contract }
                 criteria
                 if !model.actions.isEmpty { ActionsSection(rows: model.actions) }
+                if model.liveApp.card != nil { LiveAppCardView(model: model.liveApp) }
                 if !model.checks.isEmpty { RuleChecklist(model: model) }
                 work
             }

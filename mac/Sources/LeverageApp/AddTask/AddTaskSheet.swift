@@ -175,7 +175,7 @@ struct AddTaskFields: View {
                     ForEach($model.actions) { $action in
                         HStack {
                             Picker(AddTaskCopy.actionKindLabel.text, selection: $action.kind) {
-                                ForEach(ActionKind.allCases, id: \.self) { kind in
+                                ForEach(AddTaskModel.offeredKinds(keeping: action.kind), id: \.self) { kind in
                                     Text(AddTaskCopy.actionKind(kind).text).tag(kind)
                                 }
                             }

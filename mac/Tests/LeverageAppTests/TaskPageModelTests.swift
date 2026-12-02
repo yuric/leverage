@@ -698,7 +698,7 @@ struct TaskPageModelTests {
             .check: "Being checked", .waitReady: "Waiting for an agent", .briefing: "Reading the task",
             .build: "Building", .finish: "Carrying out what goes out", .waitReview: "Waiting for a reviewer", .review: "Reviewing",
             .waitBuilder: "Waiting for its agent", .rework: "Fixing after review", .waitOwner: "Waiting for you",
-            .waitSeat: "Agent paused", .waitLimit: "Waiting for an account",
+            .waitSeat: "Agent paused", .waitLimit: "Waiting for an account", .deploy: "Putting the app online",
         ]
         #expect(Set(expected.keys) == Set(StepKind.allCases))
         for kind in StepKind.allCases {

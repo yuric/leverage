@@ -28,7 +28,11 @@ enum NeedsYouCopy: OwnerFacingCopy {
     case questionHeading, questionAssuming, questionWaiting, questionAssumption, keepAssumption, answerDifferently
     case answerTitle, sendAnswer, closeSheet
     case approvalHeading, approvalBody, approve, stop
-    case publish, pay, send, delete, publishing, paying, sending, deleting
+    case publish, pay, send, delete, deploy, publishing, paying, sending, deleting, deploying
+    // Hosted apps: the three items and the approval of Deploy a live app (FR-173 to FR-180).
+    case snapshotFailedHeading, buildUnavailableHeading, deployFailedHeading
+    case hostedCannotGoOn, snapshotFailedBody, buildUnavailableBody, deployFailedBody
+    case tryAgain, waiveDeploy, approveDeploy, deployApprovalBody
     case stoppedHeading, stoppedBody, ruleStoppedAction, ownerStoppedAction, agentStoppedAction
     case startedWarning, waive, returnForRework, criteriaToReopen
     case unconfirmedHeading, unconfirmedBody, unconfirmedBeforeStart, unconfirmedAfterStart, unconfirmedStartUnknown
@@ -142,6 +146,22 @@ enum NeedsYouCopy: OwnerFacingCopy {
         case .paying: "Paying"
         case .sending: "Sending"
         case .deleting: "Deleting"
+        case .deploy: "Deploy"
+        case .deploying: "Putting the app online"
+        case .snapshotFailedHeading: "Work snapshot failed"
+        case .buildUnavailableHeading: "Build not possible"
+        case .deployFailedHeading: "Deploy failed"
+        case .hostedCannotGoOn: "{task} can't go on yet."
+        case .snapshotFailedBody:
+            "Try again, or waive Deploy a live app and the review goes on with the work folder."
+        case .buildUnavailableBody: "It is built as soon as Docker is open."
+        case .deployFailedBody:
+            "Try again puts the same approved build online. Waive takes down only what this deploy made."
+        case .tryAgain: "Try again"
+        case .waiveDeploy: "Waive"
+        case .approveDeploy: "Approve deploy"
+        case .deployApprovalBody:
+            "{task} passed its review and was built on this Mac. Approve deploy puts this build online: {description}."
         case .stoppedHeading: "{verb} was stopped"
         case .stoppedBody: "The task is waiting for you to choose what happens next."
         case .ruleStoppedAction: "A rule stopped this action."

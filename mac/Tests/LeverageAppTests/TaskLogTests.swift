@@ -785,4 +785,54 @@ extension TaskLogTests {
         let log = TaskLog.entries(events: events, names: names, criteria: criteria)
         #expect(log.last?.text == "Builder One was not allowed to hand tasks in any more, so the task went back to Ready.")
     }
+
+    @Test("Deploy a live app's events read as plain sentences, with Leverage as the one that acts (FR-173 to FR-178)")
+    func hostedAppsEvents() {
+        #expect(sentence(event(.taskSnapshotRecorded, actorKind: .app)) == "Leverage copied the work for its review.")
+        #expect(sentence(event(.actionBuildRequested, actorKind: .app)) == "Leverage asked this Mac to build the app.")
+        #expect(sentence(event(.actionImageRecorded, actorKind: .app)) == "The app was built on this Mac.")
+        #expect(sentence(event(.actionStarted, actorKind: .app)) == "Leverage started putting the app online.")
+        #expect(sentence(event(.actionReportedDone, actorKind: .app)) == "The app is online.")
+        let action = UUID()
+        let built = Fixtures.event(.actionBuildRequested, seq: 1, taskID: taskID, actorKind: .app, subjectKind: .action, subjectID: action)
+        let stopped = Fixtures.event(.actionStopped, seq: 2, taskID: taskID, actorKind: .app, subjectKind: .action, subjectID: action)
+        #expect(TaskLog.entries(events: [built, stopped], names: names, criteria: criteria).last?.text
+            == "Leverage stopped putting the app online.")
+        // Another action a check stopped reads as before.
+        #expect(sentence(event(.actionStopped, subject: UUID(), kind: .action, actorKind: .app)) == "The action was stopped.")
+        #expect(sentence(event(.holdOpened, actorKind: .app, payload: ["reason": .string("snapshot_failed")]))
+            == "The work could not be copied for its review, so the task waits for you.")
+        #expect(sentence(event(.holdOpened, actorKind: .app, payload: ["reason": .string("build_unavailable")]))
+            == "The app could not be built on this Mac, so the task waits for you.")
+        #expect(sentence(event(.holdOpened, actorKind: .app, payload: ["reason": .string("deploy_failed")]))
+            == "The app could not be put online, so the task waits for you.")
+        for kind in [NeedsYouItem.snapshotFailed, .buildUnavailable, .deployFailed] {
+            let line = sentence(event(.inboxOpened, actorKind: .app, payload: ["kind": .string(kind.rawValue)]))
+            #expect(line == NeedsYouWords.settledHeading(kind: kind) + ". This needs you.", "\(kind)")
+        }
+        #expect(sentence(event(.inboxResolved, actorKind: .owner, payload: ["choice": .string("try_again")]))
+            == "You tried it again.")
+    }
+
+    @Test("Deploy a live app and its states have names on the task page, the board and Decided for you")
+    func hostedAppsNames() {
+        #expect(TaskPageCopy.actionKind(.deploy).text == "Deploy a live app")
+        #expect(TaskPageCopy.actionState(.awaitingBuild).text == "Waiting for the build")
+        #expect(TaskPageCopy.stepName(.deploy).text == "Putting the app online")
+        #expect(AddTaskCopy.actionKind(.deploy).text == "Deploy a live app")
+        #expect(BoardCopy.chip(for: .snapshotFailed)?.text == "Work snapshot failed")
+        #expect(BoardCopy.chip(for: .buildUnavailable)?.text == "Build not possible")
+        #expect(BoardCopy.chip(for: .deployFailed)?.text == "Deploy failed")
+        #expect(DecidedCopy.recordedEffect(summary: "Deploy a live app")
+            == "Recorded. Putting the app online had already happened, so nothing changed.")
+    }
+
+    @Test("Add task never offers Deploy a live app, which only a deployable Imaginarium entry adds (FR-170)")
+    func deployNotOffered() {
+        #expect(AddTaskModel.offeredKinds(keeping: .publish) == [.publish, .pay, .send, .delete])
+        // An action already in the contract keeps its kind when the contract is edited.
+        #expect(AddTaskModel.offeredKinds(keeping: .deploy) == [.publish, .pay, .send, .delete, .deploy])
+        // A rule's scope never names it either (FR-176).
+        #expect(RuleEditorModel.offeredActionKinds == [.publish, .pay, .send, .delete])
+    }
 }

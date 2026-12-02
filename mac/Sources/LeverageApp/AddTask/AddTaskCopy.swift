@@ -10,7 +10,7 @@ enum AddTaskCopy: OwnerFacingCopy {
     case detailsLabel, detailsPlaceholder
     case projectLabel, noProject, actionsLabel
     case actionKindLabel, actionDescription, actionDescriptionHint, addAction, removeAction
-    case actionPublish, actionPay, actionSend, actionDelete
+    case actionPublish, actionPay, actionSend, actionDelete, actionDeploy
     case priorityLabel, priorityLow, priorityNormal, priorityHigh
     case workLabel, workPlaceholder, workHint
     case pasteWorkLink, chooseWorkFolder, chooseFolderPrompt, noClipboardReference, workLinkSignInDetails
@@ -28,6 +28,7 @@ enum AddTaskCopy: OwnerFacingCopy {
         case .pay: .actionPay
         case .send: .actionSend
         case .delete: .actionDelete
+        case .deploy: .actionDeploy
         }
     }
 
@@ -54,6 +55,7 @@ enum AddTaskCopy: OwnerFacingCopy {
         case .actionPay: "Pay"
         case .actionSend: "Send"
         case .actionDelete: "Delete"
+        case .actionDeploy: "Deploy a live app"
         case .priorityLabel: "Priority"
         case .priorityLow: "Low"
         case .priorityNormal: "Normal"

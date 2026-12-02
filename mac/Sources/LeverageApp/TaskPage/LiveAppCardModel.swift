@@ -1,0 +1,134 @@
+import Foundation
+import LeverageKit
+import Observation
+
+/// The Live app card of one task page (FR-181, FR-187): the card made from
+/// each read of the page, the hosted app read with the Mac's hosted session
+/// when there is one, and the owner command of each button.
+///
+/// The hosted app is read only once the deploy can have made one. A read
+/// that cannot reach the hosting service keeps what was known, so a waking
+/// app is never shown as anything it was not; a read that says there is no
+/// app, or that cannot be made at all, leaves the card with no address.
+@MainActor
+@Observable
+final class LiveAppCardModel {
+    private(set) var card: LiveAppCard?
+    private(set) var isBusy = false
+    /// Why the last button did not work.
+    private(set) var failure: ShellCopy?
+    /// Remove app waits for the owner's answer.
+    private(set) var isConfirmingRemove = false
+
+    /// Read again after a command worked: the task page sets it.
+    @ObservationIgnored var onChanged: @MainActor () async -> Void
+    @ObservationIgnored private let api: any OwnerAPI
+    @ObservationIgnored private let hosting: (any HostingAPI)?
+    @ObservationIgnored private let copy: @MainActor (String) -> Void
+    @ObservationIgnored private let openURL: @MainActor (URL) -> Void
+    @ObservationIgnored private var page: TaskPage?
+    @ObservationIgnored private var app: HostedApp?
+    /// The key of each command sent, kept until the server has answered it.
+    @ObservationIgnored private var keys: [String: IdempotencyKey] = [:]
+
+    init(
+        api: any OwnerAPI, hosting: (any HostingAPI)?, copy: @escaping @MainActor (String) -> Void = { _ in },
+        openURL: @escaping @MainActor (URL) -> Void = { _ in },
+        onChanged: @escaping @MainActor () async -> Void = {}
+    ) {
+        self.api = api
+        self.hosting = hosting
+        self.copy = copy
+        self.openURL = openURL
+        self.onChanged = onChanged
+    }
+
+    /// Makes the card from a read of the task page, reading the hosted app
+    /// first when the deploy can have made one.
+    func update(page: TaskPage) async {
+        self.page = page
+        card = LiveAppCard.make(page: page, app: app)
+        guard let action = page.actions.first(where: { $0.kind == .deploy }),
+              [.started, .done, .waived, .revoked].contains(action.state),
+              let hosting, let workspaceID = page.events.first?.workspaceID
+        else { return }
+        do {
+            app = try await hosting.readApp(workspaceID: workspaceID, taskID: page.task.id)
+        } catch HostingError.unreachable {
+            // Keep what was known: the hosting service may be waking.
+        } catch {
+            app = nil
+        }
+        guard self.page == page else { return }
+        card = LiveAppCard.make(page: page, app: app)
+    }
+
+    /// Runs a button of the card. A button the card does not offer sends nothing.
+    func perform(_ button: LiveAppButton) async {
+        guard let card, card.buttons.contains(button), !isBusy else { return }
+        let action = card.actionID
+        switch button {
+        case .open:
+            if let url = card.address { openURL(url) }
+        case .copyLink:
+            if let text = card.qrText { copy(text) }
+        case .removeApp:
+            isConfirmingRemove = true
+        case .approveDeploy:
+            await run("approve-\(action)") { try await self.api.approveAction(actionID: action, key: $0) }
+        case .waive:
+            await run("waive-\(action)") { try await self.api.waiveAction(actionID: action, key: $0) }
+        case .returnForRework:
+            let task = card.taskID
+            await run("rework-\(task)") {
+                try await self.api.returnForRework(taskID: task, ReturnForReworkRequest(criterionIDs: []), key: $0)
+            }
+        case .shareOn, .shareOff:
+            let shared = button == .shareOn
+            await run("share-\(action)-\(shared)") {
+                try await self.api.setAppShare(actionID: action, shared: shared, key: $0)
+            }
+        case .tryAgain:
+            switch card.state {
+            case .snapshotFailed:
+                let task = card.taskID
+                await run("snapshot-\(task)") { try await self.api.retrySnapshot(taskID: task, key: $0) }
+            case .buildNotPossible:
+                await run("build-\(action)") { try await self.api.retryBuild(actionID: action, key: $0) }
+            default:
+                await run("deploy-\(action)") { try await self.api.retryDeploy(actionID: action, key: $0) }
+            }
+        }
+    }
+
+    func dismissRemove() { isConfirmingRemove = false }
+
+    /// Remove app, after the owner confirmed (FR-187).
+    func confirmRemove() async {
+        guard isConfirmingRemove else { return }
+        isConfirmingRemove = false
+        guard let card, card.buttons.contains(.removeApp) else { return }
+        let action = card.actionID
+        await run("remove-\(action)") { try await self.api.removeApp(actionID: action, key: $0) }
+    }
+
+    /// Runs one command: busy while it is out, its key kept until the
+    /// server answered, its failure kept as a plain line.
+    private func run(_ slot: String, _ send: (IdempotencyKey) async throws -> PlainOutcome) async {
+        let key = keys[slot] ?? IdempotencyKey()
+        keys[slot] = key
+        isBusy = true
+        failure = nil
+        do {
+            // A command that waits for its checks is accepted; the read shows where it stands.
+            try await send(key).acceptedWhilePending()
+            keys[slot] = nil
+            isBusy = false
+            await onChanged()
+        } catch {
+            if !IdempotencyKey.isKept(after: error) { keys[slot] = nil }
+            failure = ShellCopy.sentence(for: error)
+            isBusy = false
+        }
+    }
+}

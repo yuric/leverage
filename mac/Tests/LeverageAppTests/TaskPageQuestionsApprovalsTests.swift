@@ -56,7 +56,10 @@ struct TaskPageQuestionsApprovalsTests {
 
     @Test("What goes out is listed in contract order, with the state and the approver")
     func actions() async {
-        let expected = ["Not yet asked", "Being checked", "Approved", "Started", "Stopped", "Skipped", "Cancelled", "Done"]
+        let expected = [
+            "Not yet asked", "Waiting for the build", "Being checked", "Approved", "Started", "Stopped", "Skipped",
+            "Cancelled", "Done",
+        ]
         let actions = ActionState.allCases.enumerated().map { index, state in
             OutwardAction(
                 id: UUID(), taskID: taskID, kind: .publish, description: "Example preview", state: state,
