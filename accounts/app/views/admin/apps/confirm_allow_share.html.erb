@@ -1,0 +1,12 @@
+<% content_for :title, "Allow share for #{@app["name"]} · Leverage Admin" %>
+<section class="admin-panel confirmation-panel">
+  <h1>Let the owner share <%= @app["name"] %> again?</h1>
+  <p>An admin made this app private, so its owner can’t share it. Allowing share lets the owner turn Share on again. The app stays private until they do.</p>
+  <%= form_with url: allow_share_admin_app_path(@app["app_id"]), method: :post, class: "confirmation-form" do %>
+    <%= hidden_field_tag :confirmed, "1", id: nil %>
+    <div class="form-actions">
+      <%= link_to "Cancel", admin_app_path(@app["app_id"]), class: "button" %>
+      <button type="submit" class="button-primary">Allow share</button>
+    </div>
+  <% end %>
+</section>

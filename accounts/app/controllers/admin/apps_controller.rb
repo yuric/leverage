@@ -6,7 +6,7 @@ module Admin
     UNAVAILABLE = "Leverage couldn’t reach the hosting service. Try again in a moment.".freeze
 
     before_action :admin_api
-    before_action :find_app, only: %i[show confirm_take_down]
+    before_action :find_app, only: %i[show confirm_allow_share confirm_take_down]
     rescue_from Hosting::Unavailable do
       problem(UNAVAILABLE, :service_unavailable)
     end
@@ -34,6 +34,22 @@ module Admin
       return head :not_found unless record("make_private", app_id) && @admin_api.make_private(app_id)
 
       redirect_to admin_app_path(app_id), notice: "Made the app private. Earlier gate cookies stop working within a minute.",
+        status: :see_other
+    end
+
+    def confirm_allow_share
+    end
+
+    # Clears an admin's Make private, so the owner may turn Share on again
+    # (AD-7; hosting-api.md, "Allow Share again").
+    def allow_share
+      app_id = params[:id]
+      unless request.request_parameters["confirmed"] == "1"
+        return problem("Confirm that you want to let the owner share this app again.")
+      end
+      return head :not_found unless record("allow_share", app_id) && @admin_api.allow_share(app_id)
+
+      redirect_to admin_app_path(app_id), notice: "The owner can share the app again. It stays private until they do.",
         status: :see_other
     end
 

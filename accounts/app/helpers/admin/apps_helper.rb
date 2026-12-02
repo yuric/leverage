@@ -18,7 +18,9 @@ module Admin
     end
 
     def admin_app_sharing(app)
-      app["shared"] ? "Shared" : "Private"
+      return "Shared" if app["shared"]
+
+      app["admin_private"] ? "Made private by an admin" : "Private"
     end
 
     # Only an https address of the apps domain becomes a link.

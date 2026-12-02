@@ -52,6 +52,8 @@ Rails.application.routes.draw do
     resources :apps, only: %i[index show] do
       member do
         post :make_private
+        get :allow_share, action: :confirm_allow_share
+        post :allow_share
         get :take_down, action: :confirm_take_down
         post :take_down
       end

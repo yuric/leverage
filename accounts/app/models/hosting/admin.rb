@@ -63,6 +63,14 @@ module Hosting
       found(*request("POST", "/admin/v1/apps/#{app_id}/make-private", "{}"))
     end
 
+    # POST /admin/v1/apps/{app_id}/allow-share, which clears an admin's
+    # Make private so the owner may share again; nil for an unknown app.
+    def allow_share(app_id)
+      return unless APP_ID.match?(app_id.to_s)
+
+      found(*request("POST", "/admin/v1/apps/#{app_id}/allow-share", "{}"))
+    end
+
     # POST /admin/v1/apps/{app_id}/take-down: the app's state, "removing"
     # while it runs, "removed" once done; nil for an unknown app.
     def take_down(app_id)
