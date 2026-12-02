@@ -212,6 +212,20 @@ public protocol OwnerAPI: Sendable {
         -> CommandOutcome<WorkspaceSettings>
     /// `get_workspace_settings`.
     func workspaceSettings() async throws -> WorkspaceSettings
+
+    // Analytics (milestone 7).
+
+    /// `get_analytics`: the Analytics figures for a period, cut in whole days
+    /// of `timeZone` (an IANA name), under the project filter (FR-155, FR-168).
+    /// It writes nothing.
+    func analytics(period: AnalyticsPeriod, timeZone: String, project: AnalyticsProjectFilter) async throws
+        -> Analytics
+    /// `get_analytics` with `figure`: every task behind one count, under the
+    /// same period and filter (FR-169). `value` narrows the figures that take one.
+    func analyticsTasks(
+        figure: AnalyticsFigure, value: String?, period: AnalyticsPeriod, timeZone: String,
+        project: AnalyticsProjectFilter
+    ) async throws -> AnalyticsTaskList
 }
 
 extension OwnerAPI {

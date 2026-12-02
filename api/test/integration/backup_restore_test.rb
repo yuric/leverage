@@ -193,12 +193,13 @@ class BackupRestoreTest < CommittingTestCase
   end
 
   # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
-  NEWEST_MIGRATION = "20261201030400".freeze # IndexAgentFloorReads
+  NEWEST_MIGRATION = "20261202013647".freeze
+  FLOOR_INDEX_MIGRATION = "20261201030400".freeze # IndexAgentFloorReads
   DIRECTING_VIEWS_MIGRATION = "20261201030300".freeze
   DIRECTING_CHAT_MIGRATION = "20261201030200".freeze
   DIRECTING_SOLUTIONS_MIGRATION = "20261201030100".freeze
   DIRECTING_TASK_MIGRATION = "20261201030000".freeze
-  TOKEN_SPEND_MIGRATION = "20261201020000".freeze
+  RUN_SPEND_CEILING_MIGRATION = "20261201020000".freeze
   SINGLE_LOGIN_MIGRATION = "20261201010000".freeze
   IMAGINARIUM_CATALOG_MIGRATION = "20261130000400".freeze
   ADOPTION_LIMIT_MIGRATION = "20261130000300".freeze
@@ -211,6 +212,8 @@ class BackupRestoreTest < CommittingTestCase
   STEP_REPAIR_MIGRATION = "20261125190000".freeze
   IMAGINARIUM_SOURCE_MIGRATION = "20261125000100".freeze
   BEFORE_NEWEST_MIGRATION = <<~SQL.freeze
+    DROP INDEX index_events_on_workspace_id_and_type_and_effective_at, index_task_steps_on_workspace_id_and_opened_at,
+      index_task_steps_on_workspace_id_and_closed_at, index_inbox_items_on_workspace_id_and_opened_at;
     DROP INDEX index_tasks_ready_in_claim_order, index_events_on_workspace_id_and_type_and_subject_id;
     DROP TABLE task_labels, labels, views;
     ALTER TABLE workspaces DROP COLUMN default_views_seeded_at;
@@ -243,8 +246,8 @@ class BackupRestoreTest < CommittingTestCase
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
     DELETE FROM schema_migrations WHERE version IN
-      ('#{NEWEST_MIGRATION}', '#{DIRECTING_VIEWS_MIGRATION}', '#{DIRECTING_CHAT_MIGRATION}', '#{DIRECTING_SOLUTIONS_MIGRATION}', '#{DIRECTING_TASK_MIGRATION}',
-       '#{TOKEN_SPEND_MIGRATION}', '#{SINGLE_LOGIN_MIGRATION}', '#{IMAGINARIUM_CATALOG_MIGRATION}', '#{ADOPTION_LIMIT_MIGRATION}',
+      ('#{NEWEST_MIGRATION}', '#{FLOOR_INDEX_MIGRATION}', '#{DIRECTING_VIEWS_MIGRATION}', '#{DIRECTING_CHAT_MIGRATION}', '#{DIRECTING_SOLUTIONS_MIGRATION}', '#{DIRECTING_TASK_MIGRATION}',
+       '#{RUN_SPEND_CEILING_MIGRATION}', '#{SINGLE_LOGIN_MIGRATION}', '#{IMAGINARIUM_CATALOG_MIGRATION}', '#{ADOPTION_LIMIT_MIGRATION}',
        '#{LEASE_BUDGET_MIGRATION}', '#{ADOPTION_ATTEMPTS_MIGRATION}', '#{HOSTED_LEASE_MIGRATION}',
        '#{HOSTED_BINDING_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}',
        '#{STEP_REPAIR_MIGRATION}', '#{IMAGINARIUM_SOURCE_MIGRATION}');
@@ -264,6 +267,7 @@ class BackupRestoreTest < CommittingTestCase
     assert_equal 0o600, File.stat(dump).mode & 0o777
     on_database(@scratch) do
       assert_includes migration_versions, NEWEST_MIGRATION
+      assert_includes migration_versions, FLOOR_INDEX_MIGRATION
       B.require_public_schema!
       assert_empty Leverage::Replay.diff(id)
     end
@@ -292,7 +296,7 @@ class BackupRestoreTest < CommittingTestCase
 
   def assert_directing_schema_restored
     db = ActiveRecord::Base.lease_connection
-    [ DIRECTING_TASK_MIGRATION, DIRECTING_SOLUTIONS_MIGRATION, DIRECTING_CHAT_MIGRATION, DIRECTING_VIEWS_MIGRATION, NEWEST_MIGRATION ].each do |version|
+    [ DIRECTING_TASK_MIGRATION, DIRECTING_SOLUTIONS_MIGRATION, DIRECTING_CHAT_MIGRATION, DIRECTING_VIEWS_MIGRATION, FLOOR_INDEX_MIGRATION, NEWEST_MIGRATION ].each do |version|
       assert_includes migration_versions, version
     end
     tables = %w[task_tags tag_release_exclusions access_requests access_responses inbox_notes
@@ -340,11 +344,12 @@ class BackupRestoreTest < CommittingTestCase
     assert_match(/workspace #{walk.workspace_id}: #{walked.size} events, replay ok, audit ok/, out)
     on_database(@scratch) do
       assert_directing_schema_restored
-      assert_includes migration_versions, TOKEN_SPEND_MIGRATION
+      assert_includes migration_versions, RUN_SPEND_CEILING_MIGRATION
       refute_empty Credential.all
       assert_equal Credential.all.map { |row| Leverage::Providers.single_login?(row.provider) }, Credential.all.map(&:single_login),
         "FR-064: the restore sets single_login from the descriptors"
       assert_includes migration_versions, SINGLE_LOGIN_MIGRATION
+      assert_includes migration_versions, RUN_SPEND_CEILING_MIGRATION
       assert_includes ActiveRecord::Base.lease_connection.columns("credentials").map(&:name), "run_spend_ceiling"
       assert_includes migration_versions, IMAGINARIUM_CATALOG_MIGRATION
       assert_includes migration_versions, ADOPTION_LIMIT_MIGRATION

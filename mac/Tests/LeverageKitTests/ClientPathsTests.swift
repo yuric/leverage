@@ -180,6 +180,9 @@ struct ClientPathsTests {
                                                fields: ["text": .string("Example response")], binding: F.binding(.saveResponse))
             _ = try await $0.owner.submitSolution(command, key: F.key("save_access_response"))
         },
+        "get_analytics": ClientCall(query: ["period": "last_7_days", "time_zone": "Etc/GMT+5"]) {
+            _ = try await $0.owner.analytics(period: .last7Days, timeZone: "Etc/GMT+5", project: .all)
+        },
         "get_board": ClientCall { _ = try await $0.owner.board() },
         "get_task": ClientCall(path: ["id": F.id(F.task)]) { _ = try await $0.owner.task(id: F.task) },
         "list_seats": ClientCall { _ = try await $0.owner.seats() },

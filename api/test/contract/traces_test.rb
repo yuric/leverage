@@ -1229,8 +1229,8 @@ class TracesTest < Minitest::Test
   # Recovery time as milestone 3 plan HE-17 reads the PRD (Handoff,
   # Recovery time): it starts at credential.limit_reached, or at a
   # credential.signed_out a run found (seat_id set; one found by Verify
-  # starts nothing). Its work is the review the payload names, or else the
-  # build work of the task. It ends at the credential.switched for the same
+  # starts nothing), and one naming a job starts none. Its work is the
+  # review the payload names, or else the build work of the task. It ends at the credential.switched for the same
   # work written by the same command (0 seconds), or else at the first
   # later event of that task, by a seat, of a type of that work. Returns
   # [effective second of the start, seconds or nil when it never ends].
@@ -1242,6 +1242,8 @@ class TracesTest < Minitest::Test
     events = trace["commands"].each_with_index.flat_map { |command, index| command["expect"]["events"].map { |event| [ event, index ] } }
     events.each_with_index.filter_map do |(event, index), position|
       next unless event["type"] == "credential.limit_reached" || (event["type"] == "credential.signed_out" && event["payload"]["seat_id"])
+      # A job's interruption has no recovery time, as RecoveryTimes reads it.
+      next if event["payload"]["job_id"]
 
       review = event["payload"]["review_id"]
       same_work = ->(other) { other["task_id"] == event["task_id"] && other["payload"]["review_id"] == review }

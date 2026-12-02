@@ -112,6 +112,7 @@ struct AppShell: View {
             TabView {
                 RulesView().tabItem { Text(RulesCopy.title.text) }
                 WorkspaceSettingsView().tabItem { Text(WorkspaceSettingsCopy.title.text) }
+                AnalyticsView().tabItem { Text(AnalyticsCopy.title.text) }
             }
         case .projects: ProjectsView()
         case .subscription: SubscriptionView()

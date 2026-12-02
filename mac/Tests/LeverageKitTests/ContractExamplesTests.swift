@@ -79,7 +79,7 @@ enum ContractDocument {
 
     static let roundTwo = ["create_task", "report_model"]
     static let ownerWorkspace = [
-        "get_owner_identity", "exchange_hosted_session", "get_imaginarium_catalog", "get_workspace_export",
+        "get_owner_identity", "exchange_hosted_session", "get_imaginarium_catalog", "get_workspace_export", "get_analytics",
     ]
     static let directing = [
         "get_agent_floor", "search_workspace", "get_access_response", "save_access_response",
@@ -119,12 +119,15 @@ enum ContractDocument {
     /// Each response status of an operation and the component it answers.
     static func responses(of id: String) throws -> [(status: String, component: String)] {
         let responses = try #require(openAPIOperation(id)?["responses"]?.objectValue, "\(id) has no responses")
-        return try responses.keys.sorted().map { status in
+        return try responses.keys.sorted().flatMap { status -> [(String, String)] in
             let response = responses[status]!
-            let ref = response["$ref"]?.stringValue
-                ?? response["content"]?["application/json"]?["schema"]?["$ref"]?.stringValue
-            let name = try #require(ref.flatMap(component(of:)), "missing response schema for \(id) \(status)")
-            return (status, name)
+            let schema = response["content"]?["application/json"]?["schema"] ?? response
+            let alternatives = schema["oneOf"]?.arrayValue ?? [schema]
+            return try alternatives.map { alternative in
+                let name = try #require(alternative["$ref"]?.stringValue.flatMap(component(of:)),
+                                        "missing response schema for \(id) \(status)")
+                return (status, name)
+            }
         }
     }
 
@@ -176,6 +179,8 @@ struct ContractExamplesTests {
         "SearchResults": decodes(WorkspaceSearch.self),
         "Board": decodes(Board.self),
         "TaskPage": decodes(TaskPage.self),
+        "Analytics": decodes(Analytics.self),
+        "AnalyticsTaskList": decodes(AnalyticsTaskList.self),
         "AgentFloor": decodes(AgentFloor.self),
         "FloorTask": decodes(FloorTask.self),
         "FloorWork": decodes(FloorWork.self),
@@ -222,7 +227,7 @@ struct ContractExamplesTests {
 
     @Test("every served operation is in the registry and the interface schema")
     func servedOperationsExist() {
-        #expect(ContractDocument.served.count == 124)
+        #expect(ContractDocument.served.count == 125)
         #expect(ContractDocument.handoff.first == "report_limit")
         #expect(ContractDocument.handoff.last == "change_seat")
         #expect(ContractDocument.ruleChecks.first == "claim_next_job")
@@ -266,7 +271,7 @@ struct ContractExamplesTests {
                 }
             }
         }
-        #expect(decoded == 865)
+        #expect(decoded == 871)
     }
 
     @Test("every reader's contract example decodes and keeps its required fields")

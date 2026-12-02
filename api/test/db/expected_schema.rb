@@ -436,7 +436,9 @@ module ExpectedSchema
         idx("command_id"),
         idx("task_id"),
         idx("project_id"),
-        idx("cause_id")
+        idx("cause_id"),
+        # FR-168: Analytics counts events by type over a period.
+        idx("workspace_id", "type", "effective_at")
       ],
       foreign_keys: [
         fk("workspace_id", "workspaces"), fk("project_id", "projects"),
@@ -616,7 +618,9 @@ module ExpectedSchema
         idx("about_id", unique: true,
             where: "((kind = 'agent_restart_failed'::text) AND (state = 'open'::text))"),
         idx("hold_id", unique: true, where: "(state = 'open'::text)"),
-        idx("workspace_id", "about_kind", "about_id", "opened_at", where: "(state = 'open'::text)")
+        idx("workspace_id", "about_kind", "about_id", "opened_at", where: "(state = 'open'::text)"),
+        # FR-168: Analytics counts the items opened in a period.
+        idx("workspace_id", "opened_at")
       ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("hold_id", "holds") ]
     },
@@ -815,7 +819,10 @@ module ExpectedSchema
         idx("seat_id"),
         idx("cause_rule_id"),
         idx("opening_event_id"),
-        idx("closing_event_id")
+        idx("closing_event_id"),
+        # FR-168: Analytics clips steps to a period by both ends.
+        idx("workspace_id", "opened_at"),
+        idx("workspace_id", "closed_at")
       ],
       foreign_keys: [
         fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("seat_id", "seats"),

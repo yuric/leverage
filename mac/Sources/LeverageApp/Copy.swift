@@ -38,5 +38,6 @@ enum CopyCatalogs {
         SetupChecklistCopy.self,
         SubscriptionCopy.self,
         ExportCopy.self,
+        AnalyticsCopy.self,
     ]
 }
