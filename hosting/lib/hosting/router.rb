@@ -11,7 +11,7 @@ module Hosting
     MAX_RESPONSE_BODY = 6 * 1024 * 1024
     RETRY_AFTER = "5".freeze
     # Headers that are the router's and CloudFront's, never the app's.
-    PRIVATE_HEADERS = %w[cookie x-leverage-origin x-leverage-host].freeze
+    PRIVATE_HEADERS = %w[cookie x-leverage-origin x-leverage-host x-leverage-nonce].freeze
 
     def initialize(deps, secret:)
       @deps = deps

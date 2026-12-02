@@ -66,7 +66,11 @@ Resources:
     Properties: {TopicArn: !Ref Topic, Protocol: email, Endpoint: !Ref AlarmEmail}
   # The apps account's cost ceiling (gate 1): an email at half, at 80
   # percent and at all of the month's budget spent, and when the month is
-  # forecast to pass it. A budget alerts; it stops nothing.
+  # forecast to pass it. At all of it spent the budget also publishes to the
+  # service stack's budget stop topic, whose function sets the router's and
+  # the control API's reserved concurrency to 0 (README, Budget stop).
+  # Budgets reads spend a few times a day, so the stop comes after the
+  # budget is passed, not at it.
   MonthlyCost:
     Type: AWS::Budgets::Budget
     Properties:
@@ -81,7 +85,9 @@ Resources:
         - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE}
           Subscribers: [{SubscriptionType: EMAIL, Address: !Ref AlarmEmail}]
         - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE}
-          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref AlarmEmail}]
+          Subscribers:
+            - {SubscriptionType: EMAIL, Address: !Ref AlarmEmail}
+            - {SubscriptionType: SNS, Address: !ImportValue LeverageHostingBudgetStopTopic}
         - Notification: {NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE}
           Subscribers: [{SubscriptionType: EMAIL, Address: !Ref AlarmEmail}]
   # A paused cluster reports 0; awake it is at 0.5 ACU at least. An hourly
@@ -174,6 +180,55 @@ Resources:
       DatapointsToAlarm: 2
       Threshold: 30000
       ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  # The budget's stop ran: the router and the control API are at 0
+  # reserved concurrency until restored (README, Budget stop).
+  BudgetStopped:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-budget-stopped
+      AlarmDescription: The month's budget was spent; every app and the control API are stopped until restored.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-budget-stop}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  BudgetStopErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-budget-stop-errors
+      AlarmDescription: The budget's stop failed; stop the router and the control API by hand.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-budget-stop}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  # The WAF's rate rule blocked an address (gate 1).
+  WafBlocks:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-waf-rate-blocks
+      Namespace: AWS/WAFV2
+      MetricName: BlockedRequests
+      Dimensions:
+        - {Name: WebACL, Value: leverage-hosting-apps}
+        - {Name: Rule, Value: leverage-hosting-rate-per-address}
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
   # The control API's reserved concurrency throttles a flood (gate 2).

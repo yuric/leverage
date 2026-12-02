@@ -2,7 +2,8 @@ AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   Hosted apps roles (ADR 0030), deployed by an IAM administrator: the app
   execution role, the router, control (leverage-hosting), jobs, deploy, site
-  unpacker and push roles, and one role per schedule. Resource names are
+  unpacker, push and budget stop roles, the edge store's write policy, and
+  one role per schedule. Resource names are
   fixed, so this stack goes first.
 Parameters:
   ReceiptKeyArns:
@@ -323,6 +324,66 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-deploy:log-stream:*'
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-teardown:log-stream:*'
+  # The edge's copy of the name table (gate 1): every role that writes a
+  # name entry keeps the CloudFront key value store in step with it
+  # (hosting/lib/hosting/edge_sites.rb). The store's ID is made with it, so
+  # the grant names every key value store of the account; the service stack
+  # makes the only one. This adds nothing to these roles' reach: each can
+  # already point a name entry, which the router serves, at any site.
+  EdgeWrites:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: leverage-hosting-edge-writes
+      Description: Keep the edge key value store in step with the name table.
+      Roles: [!Ref HostingRole, !Ref JobsRole, !Ref DeployRole, !Ref BudgetStopRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - cloudfront-keyvaluestore:DescribeKeyValueStore
+              - cloudfront-keyvaluestore:PutKey
+              - cloudfront-keyvaluestore:DeleteKey
+              - cloudfront-keyvaluestore:ListKeys
+            Resource: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:key-value-store/*'
+  # The budget's stop (gate 1): at all of the month's budget spent, records
+  # the stop, withdraws every site from the edge store (EdgeWrites) and sets
+  # the router's and the control API's reserved concurrency to 0.
+  BudgetStopRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: leverage-hosting-budget-stop
+      Description: The budget's stop. Sets the router's and control's reserved concurrency.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+      Policies:
+        - PolicyName: stop-the-public-functions
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:PutFunctionConcurrency
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:leverage-hosting-router'
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:leverage-hosting-control'
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem]
+                Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/leverage-hosting-records'
+                Condition:
+                  'ForAllValues:StringEquals': {'dynamodb:LeadingKeys': [STOP]}
+              - Effect: Allow
+                Action: dynamodb:Scan
+                Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/leverage-hosting-names'
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/leverage-hosting-budget-stop:log-stream:*'
   # The site unpacker: reads an app's image layers and writes the site's
   # files under sites/, and can do nothing else (gate 8). It holds no
   # database secret, no signing key and no Lambda rights.

@@ -1,8 +1,10 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   Hosted apps service (ADR 0030): the hosting service's Lambda functions,
-  their function URLs and schedules, and the CloudFront distribution that
-  serves *.<apps domain> through the router.
+  their function URLs and schedules, the budget's stop, and the CloudFront
+  distribution that serves *.<apps domain>: shared static sites from the
+  sites bucket through its cache, everything else through the router, all
+  behind a WAF rate rule.
 Parameters:
   ArtifactBucket:
     Type: String
@@ -70,20 +72,37 @@ Parameters:
     AllowedValues: ['false', 'true']
     Description: Points *.<AppsDomain> at the distribution.
   # The two public functions have reserved concurrency: a cap on what a
-  # flood of requests can run at once, and on the bytes per second a site
-  # can send, since every static file passes the router (gates 1 and 2).
+  # flood of requests can run at once (gates 1 and 2). The router's is
+  # shared by every app: it caps all apps' visits together, so one busy
+  # app slows the others. Shared static sites are served from CloudFront's
+  # cache and pass the router only on a miss of their own key.
   RouterConcurrency:
     Type: Number
     Default: 50
     MinValue: 1
     MaxValue: 200
-    Description: Reserved concurrency of the router, the most visits it serves at once.
+    Description: Reserved concurrency of the router, the most visits of all apps together it serves at once.
   ControlConcurrency:
     Type: Number
     Default: 10
     MinValue: 1
     MaxValue: 50
     Description: Reserved concurrency of the control API. Each environment also limits each address to 60 calls a minute.
+  # The account service's hosting token public keys (infra/accounts
+  # README, Hosting tokens): the control API checks a token's signature
+  # with them before it asks the account service anything (gate 3).
+  HostingTokenKeys:
+    Type: String
+    AllowedPattern: '\[\{.*\}\]'
+    Description: 'JSON [{"key_id": ..., "public_key": <base64 DER>}], one key or two during a rotation.'
+  # The WAF's rate rule on the distribution (gate 1): requests one address
+  # may make in 5 minutes before it is blocked for a while.
+  WafRateLimit:
+    Type: Number
+    Default: 1000
+    MinValue: 10
+    MaxValue: 2000000000
+    Description: Requests per address per 5 minutes before the WAF blocks it.
 Conditions:
   PublishDNS: !Equals [!Ref Publish, 'true']
   HasNextKey: !Not [!Equals [!Ref NextReceiptKey, 0]]
@@ -125,6 +144,19 @@ Resources:
   RotateSaltLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: /aws/lambda/leverage-hosting-rotate-salt, RetentionInDays: 30}
+  BudgetStopLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /aws/lambda/leverage-hosting-budget-stop, RetentionInDays: 30}
+
+  # The edge's copy of the name table: an app's name to its site's prefix,
+  # for a live, shared, static site of an active account alone. Every
+  # function that writes a name entry keeps it in step, and the hourly
+  # figures reconcile it (hosting/lib/hosting/edge_sites.rb).
+  EdgeStore:
+    Type: AWS::CloudFront::KeyValueStore
+    Properties:
+      Name: leverage-hosting-edge
+      Comment: Shared static sites CloudFront serves from the sites bucket.
 
   # The router writes its request lines to stdout; Lambda sends them, and
   # its own lines, to /leverage/hosting/router (14 days, HA-20).
@@ -200,6 +232,8 @@ Resources:
           PUSH_ROLE_ARN: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-push'
           DEPLOY_FUNCTION_NAME: leverage-hosting-deploy
           TEARDOWN_FUNCTION_NAME: leverage-hosting-teardown
+          EDGE_STORE_ARN: !GetAtt EdgeStore.Arn
+          HOSTING_TOKEN_KEYS: !Ref HostingTokenKeys
           RECEIPT_KEYS: !If
             - HasNextKey
             - !Sub
@@ -253,6 +287,7 @@ Resources:
           FIGURES_TABLE: !ImportValue LeverageHostingFiguresTable
           APPS_DOMAIN: !Ref AppsDomain
           TEARDOWN_FUNCTION_NAME: leverage-hosting-teardown
+          EDGE_STORE_ARN: !GetAtt EdgeStore.Arn
           ACCOUNTS_WEB_ROLE_ARN: !Sub 'arn:${AWS::Partition}:iam::${AccountsAccountId}:role/${AccountsWebTaskRoleName}'
           ACCOUNTS_WORKER_ROLE_ARN: !Sub 'arn:${AWS::Partition}:iam::${AccountsAccountId}:role/${AccountsWorkerRoleName}'
   AdminUrl:
@@ -310,6 +345,7 @@ Resources:
           FIGURES_TABLE: !ImportValue LeverageHostingFiguresTable
           SITES_BUCKET: !ImportValue LeverageHostingSitesBucket
           UNPACK_FUNCTION_NAME: leverage-hosting-site-unpack
+          EDGE_STORE_ARN: !GetAtt EdgeStore.Arn
           APPS_DOMAIN: !Ref AppsDomain
           APP_ROLE_ARN: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-app'
           APP_SUBNET_IDS: !Join [',', [!ImportValue LeverageHostingSubnetA, !ImportValue LeverageHostingSubnetB]]
@@ -375,6 +411,7 @@ Resources:
           SITES_BUCKET: !ImportValue LeverageHostingSitesBucket
           CLUSTER_ARN: !ImportValue LeverageHostingClusterArn
           CLUSTER_SECRET_ARN: !ImportValue LeverageHostingClusterSecret
+          EDGE_STORE_ARN: !GetAtt EdgeStore.Arn
   TeardownRetries:
     Type: AWS::Lambda::EventInvokeConfig
     Properties:
@@ -421,6 +458,7 @@ Resources:
           CLUSTER_ARN: !ImportValue LeverageHostingClusterArn
           CLUSTER_ID: !ImportValue LeverageHostingClusterId
           CLUSTER_SECRET_ARN: !ImportValue LeverageHostingClusterSecret
+          EDGE_STORE_ARN: !GetAtt EdgeStore.Arn
   DatabaseGuard:
     Type: AWS::Lambda::Function
     DependsOn: DatabaseGuardLogs
@@ -458,6 +496,63 @@ Resources:
       Environment:
         Variables:
           RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
+
+  # The budget's stop (gate 1): the alarms stack's budget publishes to this
+  # topic at all of the month's budget spent, and the function records the
+  # stop, withdraws every site from the edge store, so CloudFront's cache
+  # serves none, and sets the router's and the control API's reserved
+  # concurrency to 0, so no visit and no Mac call runs until the owner
+  # restores them (README, Budget stop). Only AWS Budgets of this account
+  # may publish to the topic.
+  BudgetStop:
+    Type: AWS::Lambda::Function
+    DependsOn: BudgetStopLogs
+    Properties:
+      FunctionName: leverage-hosting-budget-stop
+      Description: At the month's budget, sets the router's and control's reserved concurrency to 0.
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-budget-stop'
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: handlers.Hosting::Handlers.budget_stop
+      Code: {S3Bucket: !Ref ArtifactBucket, S3Key: !Ref ArtifactKey}
+      MemorySize: 256
+      Timeout: 30
+      Environment:
+        Variables:
+          STOP_FUNCTION_NAMES: leverage-hosting-router,leverage-hosting-control
+          NAMES_TABLE: !ImportValue LeverageHostingNamesTable
+          RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
+          EDGE_STORE_ARN: !GetAtt EdgeStore.Arn
+  BudgetStopTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: leverage-hosting-budget-stop
+      # AWS Budgets cannot publish to a topic encrypted with the AWS
+      # managed key; the messages hold only the budget's figures.
+  BudgetStopTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref BudgetStopTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: BudgetsPublish
+            Effect: Allow
+            Principal: {Service: budgets.amazonaws.com}
+            Action: sns:Publish
+            Resource: !Ref BudgetStopTopic
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+  BudgetStopSubscription:
+    Type: AWS::SNS::Subscription
+    Properties: {TopicArn: !Ref BudgetStopTopic, Protocol: lambda, Endpoint: !GetAtt BudgetStop.Arn}
+  BudgetStopInvokedByTopic:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref BudgetStop
+      Action: lambda:InvokeFunction
+      Principal: sns.amazonaws.com
+      SourceArn: !Ref BudgetStopTopic
 
   WarmSchedule:
     Type: AWS::Scheduler::Schedule
@@ -499,23 +594,111 @@ Resources:
         Arn: !GetAtt RotateSalt.Arn
         RoleArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-schedule-rotate-salt'
 
-  # The origin request policy forwards every viewer header but Host, so the
-  # router reads the app's host from X-Leverage-Host, which this sets.
+  # The viewer function (gate 1). The origin request policy forwards every
+  # viewer header but Host, so the router reads the app's host from
+  # X-Leverage-Host, which this sets. A GET or HEAD for a name the edge
+  # store holds, a shared static site, goes to the sites bucket under the
+  # site's prefix, through the cache; everything else goes to the router
+  # with a key of its own in X-Leverage-Nonce, so no two router requests
+  # share a cache key and none is ever answered from the cache or
+  # collapsed with another visitor's. infra/hosted-apps/test_viewer_function.mjs
+  # runs this code.
   ViewerHost:
     Type: AWS::CloudFront::Function
     Properties:
       Name: leverage-hosting-viewer-host
       AutoPublish: true
       FunctionConfig:
-        Comment: Copies the viewer's Host into X-Leverage-Host for the router.
+        Comment: Sends shared static sites to the bucket through the cache, the rest to the router.
         Runtime: cloudfront-js-2.0
-      FunctionCode: |
-        function handler(event) {
+        KeyValueStoreAssociations:
+          - KeyValueStoreARN: !GetAtt EdgeStore.Arn
+      FunctionCode: !Sub |
+        import cf from 'cloudfront';
+        var kvs = cf.kvs();
+        var SUFFIX = '.${AppsDomain}';
+        async function handler(event) {
           var request = event.request;
-          var host = request.headers.host ? request.headers.host.value : '';
+          var host = request.headers.host ? request.headers.host.value.toLowerCase() : '';
           request.headers['x-leverage-host'] = { value: host };
+          request.headers['x-leverage-nonce'] = { value: Math.random().toString(36).slice(2) + Date.now().toString(36) };
+          if (request.method !== 'GET' && request.method !== 'HEAD') return request;
+          var name = host.slice(0, -SUFFIX.length);
+          if (host.slice(-SUFFIX.length) !== SUFFIX || name === '' || name.indexOf('.') !== -1) return request;
+          var prefix;
+          try { prefix = await kvs.get(name); } catch (e) { return request; }
+          var path = request.uri;
+          if (path.charAt(path.length - 1) === '/') path += 'index.html';
+          var parts = path.slice(1).split('/');
+          for (var i = 0; i < parts.length; i++) {
+            if (parts[i] === '' || parts[i].charAt(0) === '.') return request;
+          }
+          request.uri = '/' + prefix + parts.join('/');
+          request.querystring = {};
+          request.cookies = {};
+          request.headers['x-leverage-nonce'] = { value: 'sites' };
+          cf.selectRequestOriginById('sites');
           return request;
         }
+  SitesAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: leverage-hosting-sites
+        Description: CloudFront reads shared static sites from the sites bucket.
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  # The cache key is the host, the path and the viewer function's
+  # X-Leverage-Nonce: "sites" for a shared static site, unique for any
+  # other request. No cookie and no query string is in it. The router never
+  # sends an answer CloudFront may keep (hosting/lib/hosting/router.rb), so
+  # only the bucket's files are cached.
+  AppsCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: leverage-hosting-apps
+        Comment: Shared static sites only; router answers are never kept.
+        MinTTL: 0
+        DefaultTTL: 3600
+        MaxTTL: 86400
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: false
+          EnableAcceptEncodingBrotli: false
+          HeadersConfig:
+            HeaderBehavior: whitelist
+            Headers: [x-leverage-host, x-leverage-nonce]
+          CookiesConfig: {CookieBehavior: none}
+          QueryStringsConfig: {QueryStringBehavior: none}
+  # A file from the bucket carries no Cache-Control of its own; this keeps
+  # a browser's copy of a shared site to a minute after Share is turned off.
+  # The router's answers always carry their own, which this leaves alone.
+  SitesBrowserCache:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: leverage-hosting-sites-browser-cache
+        Comment: A minute in the browser for files without a Cache-Control.
+        CustomHeadersConfig:
+          Items:
+            - {Header: Cache-Control, Value: 'public, max-age=60', Override: false}
+  # A rate rule per address in front of every app (gate 1). WAF for
+  # CloudFront lives in us-east-1, as this stack does.
+  WebAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Name: leverage-hosting-apps
+      Scope: CLOUDFRONT
+      DefaultAction: {Allow: {}}
+      VisibilityConfig: {SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: leverage-hosting-apps}
+      Rules:
+        - Name: rate-per-address
+          Priority: 0
+          Action: {Block: {}}
+          Statement:
+            RateBasedStatement: {Limit: !Ref WafRateLimit, AggregateKeyType: IP, EvaluationWindowSec: 300}
+          VisibilityConfig: {SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: leverage-hosting-rate-per-address}
   Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -526,6 +709,7 @@ Resources:
         HttpVersion: http2and3
         IPV6Enabled: true
         PriceClass: PriceClass_100
+        WebACLId: !GetAtt WebAcl.Arn
         ViewerCertificate:
           AcmCertificateArn: !Ref CertificateArn
           SslSupportMethod: sni-only
@@ -541,13 +725,22 @@ Resources:
               OriginKeepaliveTimeout: 5
             OriginCustomHeaders:
               - {HeaderName: X-Leverage-Origin, HeaderValue: !Ref OriginSecret}
+          # Shared static sites, chosen by the viewer function alone.
+          - Id: sites
+            DomainName: !Sub
+              - '${Bucket}.s3.us-east-1.amazonaws.com'
+              - Bucket: !ImportValue LeverageHostingSitesBucket
+            S3OriginConfig: {OriginAccessIdentity: ''}
+            OriginAccessControlId: !GetAtt SitesAccess.Id
         DefaultCacheBehavior:
           TargetOriginId: router
           ViewerProtocolPolicy: redirect-to-https
           AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
           CachedMethods: [GET, HEAD]
           Compress: false
-          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          CachePolicyId: !Ref AppsCachePolicy
+          ResponseHeadersPolicyId: !Ref SitesBrowserCache
+          # AllViewerExceptHostHeader.
           OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
           FunctionAssociations:
             - {EventType: viewer-request, FunctionARN: !GetAtt ViewerHost.FunctionMetadata.FunctionARN}
@@ -578,5 +771,10 @@ Outputs:
     Description: The account service's roles need lambda:InvokeFunctionUrl on this ARN in their own policies.
     Value: !GetAtt Admin.Arn
   RouterUrl: {Value: !GetAtt RouterUrl.FunctionUrl}
+  EdgeStoreArn: {Value: !GetAtt EdgeStore.Arn}
+  BudgetStopTopicArn:
+    Description: The alarms stack's budget publishes here at all of the month spent.
+    Value: !Ref BudgetStopTopic
+    Export: {Name: LeverageHostingBudgetStopTopic}
   DistributionId: {Value: !Ref Distribution}
   DistributionDomain: {Value: !GetAtt Distribution.DomainName}

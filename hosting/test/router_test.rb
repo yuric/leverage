@@ -56,13 +56,14 @@ class RouterTest < Minitest::Test
   # The gate cookie never reaches the app, and the app can never set it.
   def test_the_gate_cookie_is_stripped_both_ways
     cookie = pair(sign_in("owner"))
-    response = @w.visit("GET", @host, "/", headers: PAGE.merge("x-custom" => "1"),
+    response = @w.visit("GET", @host, "/", headers: PAGE.merge("x-custom" => "1", "x-leverage-nonce" => "k3x9"),
                                            cookies: [cookie, "theme=dark", "__HOST-Leverage-Gate=case"])
     event = @seen.last
     assert_equal ["theme=dark"], event["cookies"]
     refute event["headers"].key?("cookie")
     refute event["headers"].key?("x-leverage-origin"), "the CloudFront secret never reaches an app"
     refute event["headers"].key?("x-leverage-host")
+    refute event["headers"].key?("x-leverage-nonce"), "the viewer function's cache key part is CloudFront's"
     assert_equal "1", event["headers"]["x-custom"]
     assert_equal ["app=1; Path=/"], response.cookies
   end

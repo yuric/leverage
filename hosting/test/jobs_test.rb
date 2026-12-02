@@ -16,15 +16,42 @@ class JobsTest < Minitest::Test
     assert_equal [["app-#{deploy["app"]["app_id"]}", { "leverage" => "warm" }, "1"]], @w.functions.async
   end
 
-  # Gate 1 (H1): the budget's stop at all of the month spent sets the
-  # router's and the control API's reserved concurrency to 0.
-  def test_the_budget_stop_sets_the_public_functions_to_no_concurrency
+  # Gate 1 (H1): the budget's stop at all of the month spent withdraws
+  # every site from the edge, so CloudFront's cache serves none, and sets
+  # the router's and the control API's reserved concurrency to 0. Nothing
+  # is published again until the owner removes the stop.
+  def test_the_budget_stop_stops_the_edge_and_the_public_functions
+    deploy = @w.deploy!(manifest: { "stack" => "static_site" })
+    share = ->(on) { @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share", { "action_id" => World::ACTION, "shared" => on }) }
+    share.call(true)
+    refute_empty @w.edge.entries
     concurrency = Fakes::Concurrency.new
     @w.deps.functions = concurrency
     names = %w[leverage-hosting-router leverage-hosting-control]
+
     assert_equal names, @jobs.budget_stop(names)
     assert_equal({ "leverage-hosting-router" => 0, "leverage-hosting-control" => 0 }, concurrency.reserved)
-    assert_equal({ "event" => "budget_stop", "functions" => names }, @w.lines.last)
+    assert_empty @w.edge.entries
+    assert_equal({ "event" => "budget_stop", "functions" => names, "failed" => [] }, @w.lines.last)
+
+    share.call(false)
+    share.call(true)
+    @jobs.figures
+    assert_empty @w.edge.entries, "nothing is published while the stop holds"
+
+    @w.kv.delete(:records, { "pk" => "STOP", "sk" => "STOP" })
+    @jobs.figures
+    assert_equal [deploy["app"]["name"]], @w.edge.entries.keys, "the next figures publish again"
+  end
+
+  def test_each_step_of_the_budget_stop_runs_when_one_fails
+    @w.edge.down = true
+    concurrency = Fakes::Concurrency.new
+    @w.deps.functions = concurrency
+    error = assert_raises(RuntimeError) { @jobs.budget_stop(%w[leverage-hosting-router leverage-hosting-control]) }
+    assert_match(/failed at edge/, error.message)
+    assert @w.store.stopped?
+    assert_equal({ "leverage-hosting-router" => 0, "leverage-hosting-control" => 0 }, concurrency.reserved)
   end
 
   def test_salts_cover_this_week_and_the_next_and_expire

@@ -12,6 +12,7 @@ module Hosting
   # the app private fails and is tried again; a publish that fails is
   # logged and the site stays on the router, uncached. The hourly figures
   # reconcile the whole store with the name table, which mends either.
+  # While the budget's stop holds, nothing is published (Store#stopped?).
   module EdgeSites
     module_function
 
@@ -23,9 +24,9 @@ module Hosting
 
     # Makes the edge match one entry. After a publish the entry is read
     # again, so a Share that raced a Make private never leaves the site out.
-    def sync(edge, entry, reread:, log:)
+    def sync(edge, entry, reread:, stopped:, log:)
       return unless edge
-      if publishable?(entry)
+      if publishable?(entry) && !stopped.call
         begin
           edge.put(entry["name"], entry["target"])
         rescue StandardError => e

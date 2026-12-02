@@ -11,6 +11,7 @@ module Hosting
   class Store
     KEYS = { names: %w[name], records: %w[pk sk], figures: %w[app_id day] }.freeze
     PLACE_HOLDING = %w[reserved live].freeze
+    STOP = { "pk" => "STOP", "sk" => "STOP" }.freeze
 
     # edge: the key value store CloudFront's viewer function reads
     # (EdgeSites), or nil where a function never writes a name entry.
@@ -122,7 +123,7 @@ module Hosting
     # Every write of an entry syncs the edge from it (EdgeSites).
     def update_name(name, set: {}, add: {}, condition: nil)
       entry = @kv.update(:names, { "name" => name }, set: set, add: add, condition: condition)
-      EdgeSites.sync(@edge, entry, reread: -> { @kv.get(:names, { "name" => name }) }, log: @log)
+      EdgeSites.sync(@edge, entry, reread: -> { @kv.get(:names, { "name" => name }) }, stopped: -> { stopped? }, log: @log)
       entry
     end
 
@@ -130,9 +131,22 @@ module Hosting
       @kv.query(:names, index: "by-account", key: { "account_id" => account_id })
     end
 
-    # The hourly mend of the edge from the whole name table.
+    # The hourly mend of the edge from the whole name table. While the
+    # budget's stop holds, the edge holds nothing.
     def reconcile_edge
-      @edge && EdgeSites.reconcile(@edge, @kv.scan(:names))
+      @edge && EdgeSites.reconcile(@edge, stopped? ? [] : @kv.scan(:names))
+    end
+
+    # --- The budget's stop (gate 1) ----------------------------------------
+
+    # Written by the budget's stop and removed only by the owner (infra
+    # README, Budget stop): while it is there no site is published.
+    def stop!
+      @kv.put(:records, STOP.merge("stopped" => true))
+    end
+
+    def stopped?
+      !@kv.get(:records, STOP).nil?
     end
 
     # --- Grants and deploys ------------------------------------------------

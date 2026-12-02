@@ -107,12 +107,24 @@ module Hosting
     end
 
     # Budget's stop (gate 1): an SNS message from the month's budget at all
-    # of it spent sets the reserved concurrency of the router and the
-    # control API to 0, so no visit and no Mac call runs until the owner
-    # restores it (infra/hosted-apps/README.md, Budget stop).
+    # of it spent records the stop, withdraws every site from the edge, so
+    # CloudFront's cache serves none, and sets the reserved concurrency of
+    # the router and the control API to 0, so no visit and no Mac call runs
+    # until the owner restores them (infra/hosted-apps/README.md, Budget
+    # stop). Each step runs even when one before it failed; any failure is
+    # raised at the end, which the stop's error alarm reports.
     def budget_stop(function_names)
-      function_names.each { |name| @deps.functions.reserve_concurrency(name, 0) }
-      @deps.log.call({ "event" => "budget_stop", "functions" => function_names })
+      steps = { "record" => -> { @store.stop! }, "edge" => -> { @store.reconcile_edge } }
+      function_names.each { |name| steps[name] = -> { @deps.functions.reserve_concurrency(name, 0) } }
+      failed = steps.filter_map do |what, run|
+        run.call
+        nil
+      rescue StandardError => e
+        @deps.log.call({ "event" => "budget_stop_step_failed", "step" => what, "error" => e.class.name })
+        what
+      end
+      @deps.log.call({ "event" => "budget_stop", "functions" => function_names, "failed" => failed })
+      raise "the budget's stop failed at #{failed.join(", ")}" unless failed.empty?
       function_names
     end
 
