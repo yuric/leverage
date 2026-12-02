@@ -52,6 +52,10 @@ module Hosting
         allow!(role, WEB, method, "POST")
         Http.body!(request, [])
         make_private(Regexp.last_match(1))
+      when %r{\A/admin/v1/apps/([^/]+)/allow-share\z}
+        allow!(role, WEB, method, "POST")
+        Http.body!(request, [])
+        allow_share(Regexp.last_match(1))
       when %r{\A/admin/v1/apps/([^/]+)/take-down\z}
         allow!(role, WEB, method, "POST")
         Http.body!(request, [])
@@ -73,19 +77,27 @@ module Hosting
       raise Error.new(403, "forbidden") unless role == wanted
     end
 
-    def app!(app_id)
+    # flagged_removed: a removed app that still carries an admin's Make
+    # private is found too, since it still holds its account.
+    def app!(app_id, flagged_removed: false)
       app = Ids::APP_ID.match?(app_id) && @store.app(app_id)
-      raise Error.new(404, "not_found") unless app && app["state"] != "removed"
+      raise Error.new(404, "not_found") unless app && (app["state"] != "removed" || (flagged_removed && flagged?(app)))
       app
+    end
+
+    def flagged?(app)
+      app["admin_private"] == true
     end
 
     def list_apps(account_id)
       account = @store.account(account_id)
-      apps = @store.apps_for_account(account_id).reject { |app| app["state"] == "removed" }.map do |app|
+      held = account["admin_hold"] == true
+      apps = @store.apps_for_account(account_id).reject { |app| app["state"] == "removed" && !flagged?(app) }.map do |app|
         figures = app["figures"] || {}
         {
           "app_id" => app["app_id"], "name" => app["name"], "address" => @deps.config.address(app["name"]),
-          "state" => app["state"], "shared" => app["shared"] == true, "awake" => awake?(figures),
+          "state" => app["state"], "shared" => app["shared"] == true, "admin_private" => admin_private?(app, held),
+          "awake" => awake?(figures),
           "views_7d" => figures["views_7d"].to_i, "last_visit_at" => figures["last_visit_at"],
           "deployed_at" => app["deployed_at"]
         }
@@ -99,7 +111,7 @@ module Hosting
     end
 
     def read_app(app_id)
-      app = app!(app_id)
+      app = app!(app_id, flagged_removed: true)
       figures = app["figures"] || {}
       days = @store.days(app_id).to_h { |item| [item["day"], item] }
       today = @deps.now.utc.to_date
@@ -107,7 +119,9 @@ module Hosting
       Http.json(200, {
                   "app_id" => app_id, "account_id" => app["account_id"], "name" => app["name"],
                   "address" => @deps.config.address(app["name"]), "state" => app["state"], "stack" => app["stack"],
-                  "shared" => app["shared"] == true, "shared_at" => app["shared_at"], "catalog_entry" => app["catalog_entry"],
+                  "shared" => app["shared"] == true, "shared_at" => app["shared_at"],
+                  "admin_private" => admin_private?(app, @store.admin_hold?(app["account_id"])),
+                  "catalog_entry" => app["catalog_entry"],
                   "workspace_id" => app["workspace_id"], "task_id" => app["task_id"], "deployed_at" => app["deployed_at"],
                   "image_digest" => app["live_digest"], "image_size_bytes" => app["image_size_bytes"],
                   "database_name" => app["stack"] == "web_app" ? AppDatabase.login(app_id) : nil,
@@ -132,11 +146,57 @@ module Hosting
     end
 
     # Share off and a new gate generation, which ends every cookie (HA-15).
+    # The admin's flag is set on the name entry and the app, which the
+    # owner's Share checks in its own conditional writes, so a Make private
+    # that lands while Share runs wins; and the account is held, so no app
+    # of it, a new one included, may be shared until an admin allows it
+    # (409 admin_private, AD-7).
     def make_private(app_id)
       app = app!(app_id)
-      entry = @store.update_name(app["name"], set: { "shared" => false }, add: { "gate_generation" => 1 })
-      @store.update_app(app_id, set: { "shared" => false, "shared_at" => nil })
-      Http.json(200, { "app_id" => app_id, "shared" => false, "gate_generation" => entry["gate_generation"] })
+      entry = @store.update_name(app["name"], set: { "shared" => false, "admin_private" => true }, add: { "gate_generation" => 1 })
+      @store.update_app(app_id, set: { "shared" => false, "shared_at" => nil, "admin_private" => true })
+      @store.set_admin_hold(app["account_id"], true)
+      Http.json(200, { "app_id" => app_id, "shared" => false, "admin_private" => true,
+                       "gate_generation" => entry["gate_generation"] })
+    end
+
+    # Clears an admin's Make private of the app, and the account's hold
+    # once no app of the account, a removed one included, still carries its
+    # own flag; so each app an admin made private is allowed on its own. A
+    # removed app that still carries the flag can be allowed too. Share
+    # itself stays off until the owner turns it on.
+    #
+    # Make private sets the app's flag before the hold, so a hold cleared
+    # here while another Make private runs is set again: either the check
+    # after the clear sees that app's flag, or its hold lands after the
+    # clear.
+    def allow_share(app_id)
+      app = app!(app_id, flagged_removed: true)
+      account_id = app["account_id"]
+      @store.update_app(app_id, set: { "admin_private" => false })
+      @store.update_name(app["name"], set: { "admin_private" => false })
+      held = flagged_app?(account_id)
+      unless held
+        @store.set_admin_hold(account_id, false)
+        held = flagged_app?(account_id)
+        @store.set_admin_hold(account_id, true) if held
+      end
+      Http.json(200, { "app_id" => app_id, "admin_private" => false, "account_held" => held })
+    end
+
+    # The by-account index is eventually consistent, so it only names the
+    # account's apps; each is then read with a consistent read, so a stale
+    # flag in the index neither keeps nor drops the hold. An app made so
+    # recently that the index does not list it yet is not seen: a Make
+    # private of it racing this Allow share could leave the account
+    # unheld, though that app's own flag still refuses its Share.
+    def flagged_app?(account_id)
+      @store.apps_for_account(account_id).any? { |item| (app = @store.app(item["app_id"])) && flagged?(app) }
+    end
+
+    # The app's own flag or its account's hold.
+    def admin_private?(app, held)
+      app["admin_private"] == true || held
     end
 
     def take_down(app_id)

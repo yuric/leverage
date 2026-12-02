@@ -15,14 +15,10 @@ module Hosting
       "health_check" => "health_check_failed"
     }.freeze
 
-    CONTENT_TYPES = {
-      "html" => "text/html; charset=utf-8", "htm" => "text/html; charset=utf-8", "css" => "text/css; charset=utf-8",
-      "js" => "text/javascript; charset=utf-8", "mjs" => "text/javascript; charset=utf-8",
-      "json" => "application/json", "txt" => "text/plain; charset=utf-8", "svg" => "image/svg+xml",
-      "png" => "image/png", "jpg" => "image/jpeg", "jpeg" => "image/jpeg", "gif" => "image/gif",
-      "webp" => "image/webp", "ico" => "image/x-icon", "woff" => "font/woff", "woff2" => "font/woff2",
-      "webmanifest" => "application/manifest+json", "xml" => "application/xml", "pdf" => "application/pdf"
-    }.freeze
+    # The site unpacker's timeout is 600 seconds (service.yaml); the wait
+    # is a little longer, so its own answer arrives first.
+    UNPACK_WAIT = 610
+    UNPACK_FAILURES = %w[image_invalid image_not_found].freeze
 
     def initialize(deps)
       @deps = deps
@@ -38,8 +34,9 @@ module Hosting
       @deploy = @store.deploy(deploy_id) or return nil
       return @deploy if %w[succeeded failed].include?(@deploy["state"])
       @grant = @store.grant(@deploy["grant_id"])
-      @manifest = @grant["manifest"]
       @step = nil
+      bound!
+      @manifest = @grant["manifest"]
       steps.each do |step|
         fence!
         @step = step
@@ -77,6 +74,29 @@ module Hosting
 
     def digest
       @deploy["image_digest"]
+    end
+
+    # The control API's role may write the records (ADR 0030, Hosting
+    # service), so the worker checks, before any step, that the deploy is
+    # the one its grant made: the grant names this deploy, the same app,
+    # account and digest, and the app's own action, task and workspace, and
+    # the deploy started before the grant expired. It cannot tell a grant
+    # the role wrote whole from one the control API issued.
+    def bound!
+      app = @grant && @store.app(@deploy["app_id"])
+      ok = app &&
+           @grant["deploy_id"] == @deploy["deploy_id"] &&
+           @grant.values_at("app_id", "account_id", "image_digest") == @deploy.values_at("app_id", "account_id", "image_digest") &&
+           @grant.values_at("account_id", "action_id", "task_id", "workspace_id") ==
+           app.values_at("account_id", "action_id", "task_id", "workspace_id") &&
+           @grant.dig("manifest", "stack") == app["stack"] &&
+           Time.iso8601(@deploy["started_at"]) <= Time.iso8601(@grant["expires_at"])
+      return if ok
+      @deps.log.call({ "event" => "deploy_binding_mismatch", "deploy_id" => @deploy["deploy_id"] })
+      raise DeployFailure.new("internal", "the deploy does not match its grant")
+    rescue ArgumentError, TypeError
+      @deps.log.call({ "event" => "deploy_binding_mismatch", "deploy_id" => @deploy["deploy_id"] })
+      raise DeployFailure.new("internal", "the deploy does not match its grant")
     end
 
     # HA-23, HA-24, and a newer grant: each stops the deploy at its next step.
@@ -216,17 +236,22 @@ module Hosting
       @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "version" => version })
     end
 
+    # The site unpacker function copies the files and checks the site's caps
+    # (SiteUnpacker); this worker never reads a layer itself.
     def unpack_site
       return if @deploy["site_prefix"]
       prefix = "sites/#{app_id}/#{@deploy["deploy_id"]}/"
-      count = 0
-      @deps.registry.site_files(app_id, digest) do |path, bytes|
-        next if path.split("/").any? { |part| part.empty? || part.start_with?(".") }
-        @deps.sites.put(prefix + path, bytes, CONTENT_TYPES.fetch(File.extname(path).delete_prefix(".").downcase, "application/octet-stream"))
-        count += 1
+      result = @deps.functions.invoke(@config.unpack_function_name, nil,
+                                      { "app_id" => app_id, "image_digest" => digest, "prefix" => prefix }, timeout: UNPACK_WAIT)
+      raise DeployFailure, "function_failed" if result[:function_error]
+      answer = JSON.parse(result[:payload].to_s)
+      if (failure = answer["failure"])
+        code = UNPACK_FAILURES.include?(failure["code"]) ? failure["code"] : "function_failed"
+        raise DeployFailure.new(code, failure["message"].to_s)
       end
-      raise DeployFailure.new("image_invalid", "the image has no files under /site/") if count.zero?
       @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "site_prefix" => prefix })
+    rescue InvokeTimeout, JSON::ParserError
+      raise DeployFailure, "function_failed"
     end
 
     def invoke(payload)

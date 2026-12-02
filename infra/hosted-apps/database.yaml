@@ -1,9 +1,16 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   Hosted apps database (ADR 0030, HA-12): one Aurora PostgreSQL Serverless v2
-  cluster for every app, 0 to 4 ACU, pausing after 300 seconds, with the Data
-  API on, no IAM roles and four allowed extensions.
+  cluster for every app, 0 to at most 2 ACU, pausing after 300 seconds, with
+  the Data API on, no IAM roles and four allowed extensions.
 Parameters:
+  # The cost ceiling of gate 1: at most 2 ACU until the spike measures real
+  # use. Raising the cap past 2 is a change to this template, not a value.
+  MaxCapacity:
+    Type: Number
+    Default: 2
+    AllowedValues: [1, 1.5, 2]
+    Description: The cluster's most ACU, 2 at most until the spike measures real use.
   EngineVersion:
     Type: String
     AllowedPattern: '(17\.([4-9]|[1-9][0-9])|(1[89]|[2-9][0-9])\.[0-9]+)'
@@ -65,7 +72,7 @@ Resources:
       VpcSecurityGroupIds: [!ImportValue LeverageHostingDbGroup]
       ServerlessV2ScalingConfiguration:
         MinCapacity: 0
-        MaxCapacity: 4
+        MaxCapacity: !Ref MaxCapacity
         SecondsUntilAutoPause: 300
       EnableHttpEndpoint: true
       EnableIAMDatabaseAuthentication: false

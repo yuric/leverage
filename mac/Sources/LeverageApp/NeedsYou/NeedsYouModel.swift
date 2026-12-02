@@ -540,7 +540,7 @@ final class NeedsYouModel {
     }
 
     /// Try again on a Hosted apps item: the retry of its own kind (FR-173,
-    /// FR-175, FR-180). A snapshot is retried on the task, a build or a
+    /// FR-175, FR-180, FR-187). A snapshot is retried on the task, a build or a
     /// deploy on the Deploy a live app.
     private func tryAgain(_ row: NeedsYouRow) async {
         switch row.kind {
@@ -553,6 +553,11 @@ final class NeedsYouModel {
         case .deployFailed:
             guard let id = items[row.id]?.actionID else { return }
             await run(on: row.id, command: .retryDeploy, subject: id) { try await self.api.retryDeploy(actionID: id, key: $0) }
+        // A teardown a Waive or a Cancel asked for, asked for again: the item
+        // stays open until the helper reports it done.
+        case .appChangeFailed:
+            guard let id = items[row.id]?.actionID else { return }
+            await run(on: row.id, command: .removeApp, subject: id) { try await self.api.removeApp(actionID: id, key: $0) }
         default: return
         }
     }

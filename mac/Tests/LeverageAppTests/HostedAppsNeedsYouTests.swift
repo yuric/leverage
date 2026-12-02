@@ -161,6 +161,31 @@ struct HostedAppsNeedsYouTests {
         #expect(AnalyticsCopy.item(.appChangeFailed).text == "Live app changes that failed")
     }
 
+    @Test("a failed teardown offers Try again, which asks for Remove app again and leaves the item open")
+    func appChangeFailedTryAgain() async throws {
+        let item = Fixtures.appChangeFailed(seq: 5, change: "remove", tryAgain: true)
+        let owner = Fixtures.owner(open: Locked([item]))
+        let model = NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { _, _ in }, timing: .quick)
+        await model.load()
+        let row = try #require(model.rows.first)
+        let said = "Leverage couldn't remove the app of “Fix the totals on the invoice page”. It is still online."
+        #expect(row.body == said + " Try again, or open the task.")
+        #expect(!row.body.contains("Open the task to try again"))
+        #expect(row.buttons.map(\.label) == ["Try again", "Open task"])
+        #expect(row.buttons.map(\.action) == [.tryAgain, .openTask])
+        #expect(BannedTerms.found(in: row.heading + " " + row.body).isEmpty)
+        await model.perform(.tryAgain, on: row.id)
+        let sent = Fixtures.calls(owner, .removeApp)
+        #expect(sent.count == 1)
+        #expect(sent.first?.path == ["id": Fixtures.liveAppActionID.contractString])
+        #expect(owner.calls.allSatisfy { $0.operation != .setAppShare })
+        // Try again does not close the item: the server does, when the helper reports the teardown done.
+        #expect(model.rows.map(\.id) == [row.id])
+        // Without the choice there is no Try again.
+        let share = Fixtures.appChangeFailed(seq: 6, change: "share_on")
+        #expect(NeedsYouWords.buttons(for: share, names: NeedsYouNames()).map(\.action) == [.openTask])
+    }
+
     @Test("the approval of Deploy a live app shows the image digest and offers Approve deploy (FR-176)")
     func deployApproval() async throws {
         let digest = LiveAppFixtures.digest

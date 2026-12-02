@@ -36,7 +36,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
     case deployFailedBody
     // Live app change failed: a Share or Remove app the helper could not make (FR-187).
     case appChangeFailedHeading, appChangeFailedShareOn, appChangeFailedShareOff, appChangeFailedRemove
-    case appChangeFailedThen
+    case appChangeFailedThen, appChangeFailedThenTryAgain
     case tryAgain, waiveDeploy, approveDeploy, deployApprovalBody
     case stoppedHeading, stoppedBody, ruleStoppedAction, ownerStoppedAction, agentStoppedAction
     case startedWarning, waive, returnForRework, criteriaToReopen
@@ -193,6 +193,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
         case .appChangeFailedShareOff: "Leverage couldn't make the app of “{task}” private."
         case .appChangeFailedRemove: "Leverage couldn't remove the app of “{task}”. It is still online."
         case .appChangeFailedThen: "Open the task to try again."
+        case .appChangeFailedThenTryAgain: "Try again, or open the task."
         case .tryAgain: "Try again"
         case .waiveDeploy: "Waive"
         case .approveDeploy: "Approve deploy"

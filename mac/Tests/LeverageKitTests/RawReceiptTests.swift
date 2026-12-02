@@ -38,8 +38,13 @@ struct RawReceiptTests {
         let hostingHost = "hosting-raw-\(UUID().uuidString.lowercased()).test"
         let hostingSession = StubURLProtocol.session(
             host: hostingHost, answer: .init(status: 200, body: Data(Self.deployText.utf8)))
+        let accountsHost = "accounts-raw-\(UUID().uuidString.lowercased()).test"
+        let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(900))
+        _ = StubURLProtocol.session(host: accountsHost, answer: .init(
+            status: 201, json: #"{"token": "lht2.madeUp", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#))
         let hosting = HostingClient(
-            baseURL: URL(string: "https://\(hostingHost)")!, session: { "lvh_madeUp" }, urlSession: hostingSession)
+            baseURL: URL(string: "https://\(hostingHost)")!, session: { "lvh_madeUp" }, urlSession: hostingSession,
+            accountsURL: URL(string: "https://\(accountsHost)")!)
         let deploy = try await hosting.readDeploy("deploy_x")
         let text = try #require(deploy.receiptJSON)
         #expect(text == Data(Self.receiptText.utf8))

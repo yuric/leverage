@@ -78,6 +78,29 @@ struct HostedAppsModelsTests {
         let live = try LeverageJSON.decoder().decode(LiveApp.self, from: ContractDocument.data(example))
         #expect(live.step == .live && live.address == "https://pocket-to-do-7k2q.apps.example" && !live.shared)
         #expect(live.workspaceID.contractString == "00000000-0000-4000-8000-000000000303")
+        #expect(live.pending == .shareOn && !live.shareOffered && !live.removeOffered)
+    }
+
+    @Test("share_offered and remove_offered read as the server says, and as false from an older server")
+    func liveAppOffered() throws {
+        let head = """
+            {"action_id": "00000000-0000-4000-8000-000000000301", "workspace_id": "00000000-0000-4000-8000-000000000303",
+             "step": "live", "helper_step": null, "cause": null, "address": "https://a.apps.example", "shared": false,
+             "pending": null
+            """
+        func read(_ tail: String) throws -> LiveApp {
+            try LeverageJSON.decoder().decode(LiveApp.self, from: Data((head + tail + "}").utf8))
+        }
+        for (share, remove) in [(false, false), (true, false), (false, true), (true, true)] {
+            let live = try read(", \"share_offered\": \(share), \"remove_offered\": \(remove)")
+            #expect(live.shareOffered == share && live.removeOffered == remove)
+        }
+        let older = try read("")
+        #expect(!older.shareOffered && !older.removeOffered)
+        let written = try LeverageJSON.encoder().encode(LiveApp(
+            actionID: UUID(), workspaceID: UUID(), step: .live, shareOffered: true, removeOffered: true))
+        let back = try LeverageJSON.decoder().decode(LiveApp.self, from: written)
+        #expect(back.shareOffered && back.removeOffered)
     }
 
     @Test("every step the contract lists reads as its case; an unknown step or helper step does not break the read")
@@ -203,29 +226,240 @@ struct HostingClientTests {
          "database_full": false, "live_image_digest": null, "deployed_at": null}
         """
 
-    @Test("each call carries the hosted session as its bearer and the spec's path and body")
+    /// The account service's `POST /hosting_tokens` on a host of its own:
+    /// it numbers the tokens it mints (`lht2.minted1`, …), each valid for
+    /// `lifetime` seconds.
+    private final class Accounts: @unchecked Sendable {
+        let host = "accounts-\(UUID().uuidString.lowercased()).example"
+        let lifetime: TimeInterval
+        private let lock = NSLock()
+        private var minted = 0
+        init(lifetime: TimeInterval = 900) { self.lifetime = lifetime }
+        var mints: Int { lock.withLock { minted } }
+        var url: URL { URL(string: "https://\(host)")! }
+        func install(replying override: StubURLProtocol.Answer? = nil) {
+            _ = StubURLProtocol.session(host: host) { [self] _, _ in
+                if let override { return override }
+                let n = lock.withLock { () -> Int in
+                    minted += 1
+                    return minted
+                }
+                let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(lifetime))
+                return .init(status: 201, json: #"{"token": "lht2.minted\#(n)", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#)
+            }
+        }
+    }
+
+    private final class SessionBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: String
+        init(_ value: String) { stored = value }
+        var value: String {
+            get { lock.withLock { stored } }
+            set { lock.withLock { stored = newValue } }
+        }
+    }
+
+    private func makeClient(
+        _ accounts: Accounts, hosting host: String, session: @escaping @Sendable () -> String?,
+        hostingAnswers: [StubURLProtocol.Answer], accountsAnswer: StubURLProtocol.Answer? = nil
+    ) -> HostingClient {
+        accounts.install(replying: accountsAnswer)
+        let urlSession = StubURLProtocol.session(host: host, answers: hostingAnswers)
+        return HostingClient(
+            baseURL: URL(string: "https://\(host)")!, session: session, urlSession: urlSession,
+            accountsURL: accounts.url)
+    }
+
+    private func newHost() -> String { "hosting-\(UUID().uuidString.lowercased()).example" }
+
+    private func appAnswer() -> StubURLProtocol.Answer { .init(status: 200, json: #"{"app": \#(Self.appJSON)}"#) }
+
+    @Test("a call mints a hosting token with the session at the account service and sends only that token to the hosting service")
     func bearerPathAndBody() async throws {
-        let host = "hosting-\(UUID().uuidString.lowercased()).example"
-        let session = StubURLProtocol.session(host: host, answer: .init(status: 200, json: #"{"app": \#(Self.appJSON)}"#))
-        let client = HostingClient(baseURL: URL(string: "https://\(host)")!, session: { "madeUpSession" }, urlSession: session)
+        let host = newHost()
+        let accounts = Accounts()
+        let client = makeClient(accounts, hosting: host, session: { "madeUpSession" }, hostingAnswers: [appAnswer()])
         let app = try await client.setShare(workspaceID: workspace, taskID: task, actionID: action, shared: true)
         #expect(app.shared && app.state == .live && app.name == "pocket-to-do-7k2q")
+        let minting = try #require(StubURLProtocol.requests(host: accounts.host).last)
+        #expect(minting.method == "POST" && minting.url?.path == "/hosting_tokens")
+        #expect(minting.header("Authorization") == "Bearer madeUpSession")
+        #expect(minting.body == Data("{}".utf8))
         let seen = try #require(StubURLProtocol.requests(host: host).last)
         #expect(seen.method == "PUT")
         #expect(seen.url?.path == "/v1/workspaces/\(workspace.contractString)/tasks/\(task.contractString)/app/share")
-        #expect(seen.header("Authorization") == "Bearer madeUpSession")
+        #expect(seen.header("Authorization") == "Bearer lht2.minted1")
+        for request in StubURLProtocol.requests(host: host) {
+            let headers = (request.request.allHTTPHeaderFields ?? [:]).values.joined()
+            #expect(!headers.contains("madeUpSession"))
+            #expect(!String(decoding: request.body ?? Data(), as: UTF8.self).contains("madeUpSession"))
+        }
         let body = try JSONDecoder().decode(JSONValue.self, from: try #require(seen.body))
         #expect(body == .object(["action_id": .string(action.contractString), "shared": .bool(true)]))
     }
 
+    @Test("two calls reuse one minted token")
+    func tokenIsReused() async throws {
+        let host = newHost()
+        let accounts = Accounts()
+        let client = makeClient(accounts, hosting: host, session: { "s1" }, hostingAnswers: [appAnswer()])
+        _ = try await client.readApp(workspaceID: workspace, taskID: task)
+        _ = try await client.readApp(workspaceID: workspace, taskID: task)
+        #expect(accounts.mints == 1)
+        #expect(StubURLProtocol.requests(host: host).map { $0.header("Authorization") }
+            == ["Bearer lht2.minted1", "Bearer lht2.minted1"])
+    }
+
+    @Test("a token within 60 seconds of its expiry is minted anew")
+    func tokenNearExpiryIsReminted() async throws {
+        let host = newHost()
+        let accounts = Accounts(lifetime: 30)
+        let client = makeClient(accounts, hosting: host, session: { "s1" }, hostingAnswers: [appAnswer()])
+        _ = try await client.readApp(workspaceID: workspace, taskID: task)
+        _ = try await client.readApp(workspaceID: workspace, taskID: task)
+        #expect(accounts.mints == 2)
+        #expect(StubURLProtocol.requests(host: host).map { $0.header("Authorization") }
+            == ["Bearer lht2.minted1", "Bearer lht2.minted2"])
+    }
+
+    @Test("a changed session mints anew")
+    func changedSessionMintsAnew() async throws {
+        let host = newHost()
+        let accounts = Accounts()
+        let current = SessionBox("first")
+        let client = makeClient(accounts, hosting: host, session: { current.value }, hostingAnswers: [appAnswer()])
+        _ = try await client.readApp(workspaceID: workspace, taskID: task)
+        current.value = "second"
+        _ = try await client.readApp(workspaceID: workspace, taskID: task)
+        #expect(accounts.mints == 2)
+        #expect(StubURLProtocol.requests(host: accounts.host).map { $0.header("Authorization") }
+            == ["Bearer first", "Bearer second"])
+    }
+
+    @Test("a hosting 401 session_invalid mints once more and retries once; a second 401 surfaces")
+    func sessionInvalidRetriesOnce() async throws {
+        let host = newHost()
+        let accounts = Accounts()
+        let invalid = StubURLProtocol.Answer(status: 401, json: #"{"error": {"code": "session_invalid", "message": "x"}}"#)
+        let client = makeClient(accounts, hosting: host, session: { "s1" }, hostingAnswers: [invalid, appAnswer()])
+        _ = try await client.readApp(workspaceID: workspace, taskID: task)
+        #expect(accounts.mints == 2)
+        #expect(StubURLProtocol.requests(host: host).map { $0.header("Authorization") }
+            == ["Bearer lht2.minted1", "Bearer lht2.minted2"])
+
+        let otherHost = newHost()
+        let always = makeClient(Accounts(), hosting: otherHost, session: { "s1" }, hostingAnswers: [invalid])
+        await #expect(throws: HostingError.refused(status: 401, code: "session_invalid")) {
+            try await always.readApp(workspaceID: workspace, taskID: task)
+        }
+        #expect(StubURLProtocol.requests(host: otherHost).count == 2)
+    }
+
+    @Test("an account service 401 is refused session_invalid and nothing reaches the hosting service")
+    func accountServiceRefuses() async throws {
+        let host = newHost()
+        let client = makeClient(
+            Accounts(), hosting: host, session: { "s1" }, hostingAnswers: [appAnswer()],
+            accountsAnswer: .init(status: 401, json: #"{"error": "A valid Leverage credential is required."}"#))
+        await #expect(throws: HostingError.refused(status: 401, code: "session_invalid")) {
+            try await client.readApp(workspaceID: workspace, taskID: task)
+        }
+        #expect(StubURLProtocol.requests(host: host).isEmpty)
+    }
+
+    @Test("an unavailable account service is worth retrying; an unreadable answer is unreachable")
+    func accountServiceUnavailable() async throws {
+        let host = newHost()
+        let down = makeClient(
+            Accounts(), hosting: host, session: { "s1" }, hostingAnswers: [appAnswer()],
+            accountsAnswer: .init(status: 503, json: "{}"))
+        do {
+            _ = try await down.readApp(workspaceID: workspace, taskID: task)
+            Issue.record("a 503 answered")
+        } catch let error as HostingError {
+            #expect(error == .refused(status: 503, code: "account_service_unavailable") && error.isWorthRetrying)
+        }
+        let garbled = makeClient(
+            Accounts(), hosting: host, session: { "s1" }, hostingAnswers: [appAnswer()],
+            accountsAnswer: .init(status: 201, json: "nonsense"))
+        await #expect(throws: HostingError.unreachable) {
+            try await garbled.readApp(workspaceID: workspace, taskID: task)
+        }
+        #expect(StubURLProtocol.requests(host: host).isEmpty)
+    }
+
+    @Test("a minted token with a bad shape, audience, expiry or the session itself is refused and nothing reaches the hosting service")
+    func badMintAnswers() async throws {
+        let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(900))
+        let tooLong = "lht2." + String(repeating: "a", count: HostingClient.maxTokenLength - 4)
+        let answers: [String] = [
+            #"{"token": "lht2.ok", "audience": "other", "expires_at": "\#(expires)"}"#,
+            #"{"token": "", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#,
+            #"{"token": "lht2.has space", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#,
+            #"{"token": "\#(tooLong)", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#,
+            #"{"token": "lht2.session", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#,
+            #"{"token": "lht2.ok", "audience": "leverage-hosting", "expires_at": "tomorrow"}"#,
+        ]
+        for json in answers {
+            let host = newHost()
+            let client = makeClient(
+                Accounts(), hosting: host, session: { "lht2.session" }, hostingAnswers: [appAnswer()],
+                accountsAnswer: .init(status: 201, json: json))
+            await #expect(throws: HostingError.unreachable) {
+                try await client.readApp(workspaceID: workspace, taskID: task)
+            }
+            #expect(StubURLProtocol.requests(host: host).isEmpty)
+        }
+    }
+
+    /// base64url without padding, as the account service writes each part
+    /// of a hosting token.
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    /// A hosting token shaped as the account service mints it
+    /// (accounts/app/models/hosting_token.rb): "lht2.", the base64url JSON
+    /// payload, ".", and a base64url DER ECDSA P-256 signature, here 72
+    /// made-up bytes, the longest such a signature runs. The key ID is the
+    /// longest the service allows.
+    private static func accountServiceToken() -> String {
+        let kid = String(repeating: "k", count: 32)
+        let payload = #"{"aud":"leverage-hosting","kid":"\#(kid)","sid":9007199254740991,"sub":"3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18","exp":1796119200}"#
+        let signature = Data([0x30, 0x46, 0x02, 0x21] + Array(repeating: UInt8(0xA7), count: 68))
+        return "lht2." + base64URL(Data(payload.utf8)) + "." + base64URL(signature)
+    }
+
+    @Test("a minted token is opaque: the account service's lht2 shape, an unknown prefix and one of exactly the cap are all sent as minted")
+    func opaqueMintedTokens() async throws {
+        let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(900))
+        let realistic = Self.accountServiceToken()
+        #expect(realistic.hasPrefix("lht2.") && realistic.utf8.count > 200)
+        #expect(realistic.utf8.count <= HostingClient.maxTokenLength)
+        let atCap = "lht2." + String(repeating: "b", count: HostingClient.maxTokenLength - 5)
+        for token in [realistic, "lht9.someFutureShape", "opaque-token_without.a.known.prefix", atCap] {
+            let host = newHost()
+            let client = makeClient(
+                Accounts(), hosting: host, session: { "madeUpSession" }, hostingAnswers: [appAnswer()],
+                accountsAnswer: .init(
+                    status: 201,
+                    json: #"{"token": "\#(token)", "audience": "leverage-hosting", "expires_at": "\#(expires)"}"#))
+            let app = try await client.readApp(workspaceID: workspace, taskID: task)
+            #expect(app.name == "pocket-to-do-7k2q")
+            let seen = try #require(StubURLProtocol.requests(host: host).last)
+            #expect(seen.header("Authorization") == "Bearer \(token)")
+        }
+    }
+
     @Test("an error answer is read as its code and status; 429 and 5xx are worth retrying")
     func errors() async throws {
-        let host = "hosting-\(UUID().uuidString.lowercased()).example"
-        let session = StubURLProtocol.session(host: host, answers: [
+        let host = newHost()
+        let client = makeClient(Accounts(), hosting: host, session: { "s" }, hostingAnswers: [
             .init(status: 409, json: #"{"error": {"code": "app_not_live", "message": "x"}}"#),
             .init(status: 503, json: #"{"error": {"code": "unavailable", "message": "x"}}"#),
         ])
-        let client = HostingClient(baseURL: URL(string: "https://\(host)")!, session: { "s" }, urlSession: session)
         await #expect(throws: HostingError.refused(status: 409, code: "app_not_live")) {
             try await client.readApp(workspaceID: workspace, taskID: task)
         }
@@ -239,15 +473,16 @@ struct HostingClientTests {
         #expect(HostingError.refused(status: 429, code: "rate_limited").isWorthRetrying)
     }
 
-    @Test("with no hosted session nothing is sent")
+    @Test("with no hosted session nothing is sent to either service")
     func noSession() async throws {
-        let host = "hosting-\(UUID().uuidString.lowercased()).example"
-        let session = StubURLProtocol.session(host: host, answer: .init(status: 200, json: "{}"))
-        let client = HostingClient(baseURL: URL(string: "https://\(host)")!, session: { nil }, urlSession: session)
+        let host = newHost()
+        let accounts = Accounts()
+        let client = makeClient(accounts, hosting: host, session: { nil }, hostingAnswers: [.init(status: 200, json: "{}")])
         await #expect(throws: HostingError.notSignedIn) {
             try await client.readApp(workspaceID: workspace, taskID: task)
         }
         #expect(StubURLProtocol.requests(host: host).isEmpty)
+        #expect(StubURLProtocol.requests(host: accounts.host).isEmpty)
     }
 
     @Test("a push grant's request writes a null catalog entry and a static site's manifest without its web fields")

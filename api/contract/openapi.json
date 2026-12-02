@@ -7890,7 +7890,7 @@
       "post": {
         "operationId": "report_request_result",
         "summary": "Reports the result of a request.",
-        "description": "The outcome of a request. A snapshot_work, build_image or deploy_app request is answered by its own hosted calls, and its result here is refused invalid_state (FR-173 to FR-180).",
+        "description": "The outcome of a request. A snapshot_work, build_image or deploy_app request is answered by its own hosted calls, and its result here is refused invalid_state (FR-173 to FR-180). A request that has ended is refused invalid_state, except a set_share or remove_app request hosted_request_timeout ended: its finished result is accepted once, while no newer set_share or remove_app request of the action was asked for (FR-187).",
         "tags": [
           "helper"
         ],
@@ -11027,7 +11027,7 @@
       "post": {
         "operationId": "remove_app",
         "summary": "Removes a live app.",
-        "description": "The id is the Deploy a live app. Queues a remove_app helper request with scope app, which takes the app, its database and its images down, and writes no event: app.removed is written when the helper reports it done, and a failure opens Live app change failed. For a started deploy held with deploy_failed whose receipt was not accepted, the request has scope deploy and the deploy's grant, and takes down what that deploy created (FR-178). Refused invalid_state otherwise while no receipt names an app, or after app.removed (FR-187).",
+        "description": "The id is the Deploy a live app. Queues a remove_app helper request with scope app, which takes the app, its database and its images down, and writes no event: app.removed is written when the helper reports it done, and a failure opens Live app change failed. For a started deploy held with deploy_failed whose receipt was not accepted, the request has scope deploy and the deploy's grant, and takes down what that deploy created (FR-178). The same scope deploy teardown is asked for again on a deploy waived or cancelled after it started whose teardown failed, Try again on its Live app change failed item, which stays open until the helper reports it done; refused while that teardown is being made (FR-180). Refused invalid_state otherwise while no receipt names an app, or after app.removed (FR-187).",
         "tags": [
           "owner"
         ],
@@ -29983,6 +29983,14 @@
               null
             ],
             "description": "The change the owner asked for that the helper has not yet reported (its set_share or remove_app request is unfinished): the card shows it as changing until the result arrives (FR-187). Null otherwise."
+          },
+          "share_offered": {
+            "type": "boolean",
+            "description": "Whether the card offers Share on or Share off: Set app share would be accepted now (its task state and live_app guards), and no change is pending (FR-181, FR-187). The card adds no rule of its own."
+          },
+          "remove_offered": {
+            "type": "boolean",
+            "description": "Whether the card offers Remove app: Remove app would be accepted now (a live app, an app a deploy whose receipt failed created, or a teardown after Waive or Cancel that failed), and no change is pending (FR-181, FR-187). The card adds no rule of its own."
           }
         },
         "required": [
@@ -29993,7 +30001,9 @@
           "cause",
           "address",
           "shared",
-          "pending"
+          "pending",
+          "share_offered",
+          "remove_offered"
         ],
         "examples": [
           {
@@ -30004,7 +30014,9 @@
             "cause": null,
             "address": "https://pocket-to-do-7k2q.apps.example",
             "shared": false,
-            "pending": "share_on"
+            "pending": "share_on",
+            "share_offered": false,
+            "remove_offered": false
           }
         ]
       },

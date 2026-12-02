@@ -1,14 +1,19 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  Hosted apps alarms (ADR 0030): the cluster staying awake, hosting function
-  errors, slow routing, Lambda concurrency near the quota and DynamoDB
-  throttling on the tables and their indexes, sent to one email topic
-  encrypted with a key of its own.
+  Hosted apps alarms (ADR 0030): the month's cost budget, the cluster staying
+  awake, hosting function errors, slow routing, Lambda concurrency near the
+  quota and DynamoDB throttling on the tables and their indexes, sent to one
+  email topic encrypted with a key of its own, and the budget's emails.
 Parameters:
   AlarmEmail:
     Type: String
     AllowedPattern: '[^@\s]+@[^@\s]+'
-    Description: Where alarms go. The address must confirm the subscription.
+    Description: Where alarms and budget alerts go. The address must confirm the alarm subscription.
+  MonthlyBudget:
+    Type: Number
+    Default: 50
+    MinValue: 1
+    Description: The apps account's monthly cost budget in US dollars (gate 1).
   ConcurrencyThreshold:
     Type: Number
     Default: 1980
@@ -16,7 +21,7 @@ Parameters:
   UnreservedThreshold:
     Type: Number
     Default: 80
-    Description: Running unreserved executions (router and hosting functions) that need a look.
+    Description: Running unreserved executions (the hosting functions but the router and control) that need a look.
 Rules:
   UsEast1:
     Assertions:
@@ -59,20 +64,47 @@ Resources:
   Email:
     Type: AWS::SNS::Subscription
     Properties: {TopicArn: !Ref Topic, Protocol: email, Endpoint: !Ref AlarmEmail}
+  # The apps account's cost ceiling (gate 1): an email at half, at 80
+  # percent and at all of the month's budget spent, and when the month is
+  # forecast to pass it. At all of it spent the budget also publishes to the
+  # service stack's budget stop topic, whose function sets the router's and
+  # the control API's reserved concurrency to 0 (README, Budget stop).
+  # Budgets reads spend a few times a day, so the stop comes after the
+  # budget is passed, not at it.
+  MonthlyCost:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: leverage-hosting-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: {Amount: !Ref MonthlyBudget, Unit: USD}
+      NotificationsWithSubscribers:
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50, ThresholdType: PERCENTAGE}
+          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref AlarmEmail}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE}
+          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref AlarmEmail}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE}
+          Subscribers:
+            - {SubscriptionType: EMAIL, Address: !Ref AlarmEmail}
+            - {SubscriptionType: SNS, Address: !ImportValue LeverageHostingBudgetStopTopic}
+        - Notification: {NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE}
+          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref AlarmEmail}]
   # A paused cluster reports 0; awake it is at 0.5 ACU at least. An hourly
-  # average at 0.5 or more for 24 hours means something kept it awake.
+  # average at 0.5 or more for 3 hours running means something kept it
+  # awake (gate 1); the database stack caps it at 2 ACU.
   ClusterAwake:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: leverage-hosting-cluster-awake-24h
-      AlarmDescription: The apps cluster has not paused for 24 hours (ADR 0030, Database).
+      AlarmName: leverage-hosting-cluster-awake-3h
+      AlarmDescription: The apps cluster has not paused for 3 hours (ADR 0030, Database).
       Namespace: AWS/RDS
       MetricName: ServerlessDatabaseCapacity
       Dimensions: [{Name: DBClusterIdentifier, Value: !ImportValue LeverageHostingClusterId}]
       Statistic: Average
       Period: 3600
-      EvaluationPeriods: 24
-      DatapointsToAlarm: 24
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 3
       Threshold: 0.5
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
@@ -150,6 +182,70 @@ Resources:
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
+  # The budget's stop ran: the router and the control API are at 0
+  # reserved concurrency until restored (README, Budget stop).
+  BudgetStopped:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-budget-stopped
+      AlarmDescription: The month's budget was spent; every app and the control API are stopped until restored.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-budget-stop}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  BudgetStopErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-budget-stop-errors
+      AlarmDescription: The budget's stop failed; stop the router and the control API by hand.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-budget-stop}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  # The WAF's rate rule blocked an address (gate 1).
+  WafBlocks:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-waf-rate-blocks
+      Namespace: AWS/WAFV2
+      MetricName: BlockedRequests
+      Dimensions:
+        - {Name: WebACL, Value: leverage-hosting-apps}
+        - {Name: Rule, Value: leverage-hosting-rate-per-address}
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  # The control API's reserved concurrency throttles a flood (gate 2).
+  ControlThrottles:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-control-throttles
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-control}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
   RouterThrottles:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -182,7 +278,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: leverage-hosting-unreserved-concurrency
-      AlarmDescription: Router and hosting functions share the unreserved pool left after the apps' reserved concurrency.
+      AlarmDescription: The hosting functions but the router and control share the unreserved pool left after reserved concurrency.
       Namespace: AWS/Lambda
       MetricName: UnreservedConcurrentExecutions
       Statistic: Maximum

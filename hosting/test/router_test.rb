@@ -56,13 +56,14 @@ class RouterTest < Minitest::Test
   # The gate cookie never reaches the app, and the app can never set it.
   def test_the_gate_cookie_is_stripped_both_ways
     cookie = pair(sign_in("owner"))
-    response = @w.visit("GET", @host, "/", headers: PAGE.merge("x-custom" => "1"),
+    response = @w.visit("GET", @host, "/", headers: PAGE.merge("x-custom" => "1", "x-leverage-nonce" => "k3x9"),
                                            cookies: [cookie, "theme=dark", "__HOST-Leverage-Gate=case"])
     event = @seen.last
     assert_equal ["theme=dark"], event["cookies"]
     refute event["headers"].key?("cookie")
     refute event["headers"].key?("x-leverage-origin"), "the CloudFront secret never reaches an app"
     refute event["headers"].key?("x-leverage-host")
+    refute event["headers"].key?("x-leverage-nonce"), "the viewer function's cache key part is CloudFront's"
     assert_equal "1", event["headers"]["x-custom"]
     assert_equal ["app=1; Path=/"], response.cookies
   end
@@ -121,6 +122,33 @@ class RouterTest < Minitest::Test
     assert_equal 200, @w.visit("GET", @host, "/", headers: PAGE).status, "the cache may answer for up to 60 seconds"
     @w.time += 61
     assert_equal 302, @w.visit("GET", @host, "/", headers: PAGE).status
+  end
+
+  # H1: CloudFront caches what an origin lets it keep, and its cache key
+  # holds no cookie, so no answer the router gives may be kept there. A
+  # private app's answer is never cached anywhere; a shared app's own
+  # caching is kept for the browser alone.
+  def test_no_router_answer_may_be_kept_by_cloudfront
+    cacheable = lambda do |value|
+      @w.functions.handlers["app-#{@app["app_id"]}"] = lambda do |_event, _qualifier, _timeout|
+        JSON.generate({ "statusCode" => 200, "headers" => { "content-type" => "text/plain", "cache-control" => value }, "body" => "hi" })
+      end
+    end
+    cacheable.call("public, max-age=3600, s-maxage=86400")
+    cookie = pair(sign_in("owner"))
+    assert_equal "no-store", @w.visit("GET", @host, "/", headers: PAGE, cookies: [cookie]).headers["cache-control"]
+    assert_equal "no-store", @w.visit("GET", @host, "/", headers: PAGE).headers["cache-control"], "the gate's redirect"
+
+    share(true)
+    @w.time += 61
+    assert_equal "private, max-age=3600", @w.visit("GET", @host, "/", headers: PAGE).headers["cache-control"]
+    cacheable.call("no-store")
+    assert_equal "no-store", @w.visit("GET", @host, "/", headers: PAGE).headers["cache-control"]
+    cacheable.call("Public,Max-Age=60, proxy-revalidate,must-revalidate")
+    assert_equal "private, Max-Age=60, must-revalidate", @w.visit("GET", @host, "/", headers: PAGE).headers["cache-control"]
+    @w.functions.handlers["app-#{@app["app_id"]}"] = ->(*) { JSON.generate({ "statusCode" => 200, "body" => "hi" }) }
+    assert_equal "no-store", @w.visit("GET", @host, "/", headers: PAGE).headers["cache-control"], "no header of the app's own"
+    assert_equal "no-store", @w.visit("GET", "nothing-here-0000.apps.example", headers: PAGE).headers["cache-control"]
   end
 
   # Make private and Lock raise the generation, so an owner's own cookie
@@ -199,17 +227,21 @@ class RouterTest < Minitest::Test
     @w = World.new
     _, grant = @w.grant(manifest: { "stack" => "static_site" })
     app_id = grant["app"]["app_id"]
-    big = "x" * (4 * 1024 * 1024 + 1)
-    @w.registry.push(app_id, World::DIGEST, files: { "index.html" => "<h1>hi</h1>", "big.bin" => big })
+    four_mb = "x" * (4 * 1024 * 1024)
+    @w.registry.push(app_id, World::DIGEST, files: { "index.html" => "<h1>hi</h1>", "four.bin" => four_mb })
     _, deploy = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
     Hosting::Deployer.new(@w.deps).run(deploy["deploy_id"])
     @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share", { "action_id" => World::ACTION, "shared" => true })
     host = "#{grant["app"]["name"]}.apps.example"
     page = @w.visit("GET", host, "/", headers: PAGE)
     assert_equal [200, "<h1>hi</h1>", "text/html; charset=utf-8"], [page.status, page.body, page.headers["content-type"]]
-    redirect = @w.visit("GET", host, "/big.bin")
-    assert_equal 302, redirect.status
-    assert_equal "https://sites.s3.example/sites/#{app_id}/#{deploy["deploy_id"]}/big.bin?expires=60", redirect.headers["location"]
+    # Gate 1: the largest file a site may hold is served by the router
+    # itself; nothing is handed out as a link to the bucket.
+    largest = @w.visit("GET", host, "/four.bin")
+    assert_equal [200, four_mb.bytesize, nil], [largest.status, largest.body.bytesize, largest.headers["location"]]
+    @w.sites.put("sites/#{app_id}/#{deploy["deploy_id"]}/planted.bin", "x" * (4 * 1024 * 1024 + 1), "application/octet-stream")
+    planted = @w.visit("GET", host, "/planted.bin")
+    assert_equal [502, nil], [planted.status, planted.headers["location"]], "a file over the cap is never served or linked"
     assert_equal 404, @w.visit("GET", host, "/missing.html").status
     assert_equal 404, @w.visit("GET", host, "/%2e%2e/secret").status
     assert_equal 405, @w.visit("POST", host, "/").status

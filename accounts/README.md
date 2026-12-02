@@ -110,11 +110,13 @@ The profile change or account deletion still succeeds.
 | GET | `/admin/apps` | Find an app by its address. |
 | GET | `/admin/apps/:app_id` | Read an app's owner and figures from the hosting service. |
 | POST | `/admin/apps/:app_id/make_private` | Turn Share off and end every gate cookie. |
+| GET, POST | `/admin/apps/:app_id/allow_share` | Review and confirm Allow share, which lets the owner share again after Make private. |
 | GET, POST | `/admin/apps/:app_id/take_down` | Review and confirm Take down. |
 
-An account's profile lists its apps. The apps pages, Make private, Take
-down and the gate's lookup call the hosting admin API with the web task's
-role ([hosting-api.md](../docs/hosted-apps/hosting-api.md#account-service-calls)).
+An account's profile lists its apps. The apps pages, Make private, Allow
+share, Take down and the gate's lookup call the hosting admin API with the
+web task's role
+([hosting-api.md](../docs/hosted-apps/hosting-api.md#account-service-calls)).
 Each change and each admin open of an app is recorded before the call.
 
 ## Hosted apps routes
@@ -132,7 +134,7 @@ the same nonce is refused.
 
 | Method | Route | Role | Use |
 | --- | --- | --- | --- |
-| POST | `/hosting/v1/sessions/check` | `leverage-hosting` | Whether a token is a live native session; neither extends nor records it. |
+| POST | `/hosting/v1/sessions/check` | `leverage-hosting` | Whether a token is a live hosting token, and for which account; neither extends nor records its session. |
 | GET | `/hosting/v1/accounts/:account_id/live-apps-limit` | `leverage-hosting` | The live apps per account setting, default 1. |
 | POST | `/hosting/v1/gate-codes/redeem` | `leverage-hosting-router` | Redeems a gate code once, for its host, within 30 seconds. |
 
@@ -204,6 +206,7 @@ header only. Errors have a string `error` field.
 | `DELETE /session` | Native session bearer | 204 |
 | `POST /workspace_grants` | Native session bearer | 201 with `grant` |
 | `POST /workspace_grants/redeem` | One-time workspace grant as bearer | 200 with `user` |
+| `POST /hosting_tokens` | Native session bearer | 201 with `token`, `audience` and `expires_at` |
 | `POST /account_deletion` | Native session bearer; `account_deletion` with `password` and `confirmation` set to `delete` | 204 |
 
 Account deletion answers 401 when the session has ended, 403 with
@@ -224,6 +227,20 @@ Keychain and use the one-time `lwg_` grant to exchange it for a local session.
 Redemption must occur within 60 seconds while the originating native session
 and its verified account are still active. Expired, revoked and replayed
 credentials return 401.
+
+`POST /hosting_tokens` mints a hosting token, the only credential the Mac
+sends the hosting service
+([hosting-api.md](../docs/hosted-apps/hosting-api.md#mac-calls)). It is
+an `lht2.` token, signed with an ECDSA P-256 key so that the hosting
+service can check it with the public key alone, for the audience
+`leverage-hosting`. It expires 15 minutes after it is minted and checks
+only while its native session is live. A locked or unverified account
+still gets one. The key is `HOSTING_TOKEN_SIGNING_KEY` with its ID in
+`HOSTING_TOKEN_KEY_ID`, and `HOSTING_TOKEN_PREVIOUS_KEYS` names the last
+key during a rotation
+([infra/accounts](../infra/accounts/README.md#hosting-tokens)). Without a
+usable key in production the route answers 503 and no token checks;
+development and test make a key per process.
 
 ## Subscription routes
 

@@ -9,6 +9,7 @@ class HostingCallsController < ActionController::API
   # are never counted, so the hosting service's own traffic is not held back.
   MAX_REFUSALS = 20
   REFUSALS = "hosting/identity-refused".freeze
+  # Each action's role; HostingSessionChecksController serves check_session.
   ROUTES = { check_session: :hosting, live_apps_limit: :hosting, redeem_gate_code: :router }.freeze
 
   class InvalidRequest < StandardError; end
@@ -20,17 +21,6 @@ class HostingCallsController < ActionController::API
   before_action { response.set_header("Cache-Control", "no-store") }
   before_action :authenticate
   rescue_from(InvalidRequest) { error(:bad_request, "invalid_request", "The request body is not the documented JSON object.") }
-
-  # POST /hosting/v1/sessions/check: whether a token is a live native
-  # session, without extending or recording it.
-  def check_session
-    token = fields("session")["session"]
-    user_session = UserSession.lookup(token, "native", require_usable: false)
-    return error(:not_found, "session_invalid", "The token is not a live native session.") unless user_session
-
-    user = user_session.user
-    render json: { account_id: user.hosting_account_id, verified: user.verified_at?, locked: user.disabled_at? }
-  end
 
   # GET /hosting/v1/accounts/{account_id}/live-apps-limit (FR-102, HA-18).
   def live_apps_limit

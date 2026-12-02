@@ -16,6 +16,44 @@ class JobsTest < Minitest::Test
     assert_equal [["app-#{deploy["app"]["app_id"]}", { "leverage" => "warm" }, "1"]], @w.functions.async
   end
 
+  # Gate 1 (H1): the budget's stop at all of the month spent withdraws
+  # every site from the edge, so CloudFront's cache serves none, and sets
+  # the router's and the control API's reserved concurrency to 0. Nothing
+  # is published again until the owner removes the stop.
+  def test_the_budget_stop_stops_the_edge_and_the_public_functions
+    deploy = @w.deploy!(manifest: { "stack" => "static_site" })
+    share = ->(on) { @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share", { "action_id" => World::ACTION, "shared" => on }) }
+    share.call(true)
+    refute_empty @w.edge.entries
+    concurrency = Fakes::Concurrency.new
+    @w.deps.functions = concurrency
+    names = %w[leverage-hosting-router leverage-hosting-control]
+
+    assert_equal names, @jobs.budget_stop(names)
+    assert_equal({ "leverage-hosting-router" => 0, "leverage-hosting-control" => 0 }, concurrency.reserved)
+    assert_empty @w.edge.entries
+    assert_equal({ "event" => "budget_stop", "functions" => names, "failed" => [] }, @w.lines.last)
+
+    share.call(false)
+    share.call(true)
+    @jobs.figures
+    assert_empty @w.edge.entries, "nothing is published while the stop holds"
+
+    @w.kv.delete(:records, { "pk" => "STOP", "sk" => "STOP" })
+    @jobs.figures
+    assert_equal [deploy["app"]["name"]], @w.edge.entries.keys, "the next figures publish again"
+  end
+
+  def test_each_step_of_the_budget_stop_runs_when_one_fails
+    @w.edge.down = true
+    concurrency = Fakes::Concurrency.new
+    @w.deps.functions = concurrency
+    error = assert_raises(RuntimeError) { @jobs.budget_stop(%w[leverage-hosting-router leverage-hosting-control]) }
+    assert_match(/failed at edge/, error.message)
+    assert @w.store.stopped?
+    assert_equal({ "leverage-hosting-router" => 0, "leverage-hosting-control" => 0 }, concurrency.reserved)
+  end
+
   def test_salts_cover_this_week_and_the_next_and_expire
     @jobs.rotate_salt
     this_week = @w.store.salt("2026-W49")
@@ -27,15 +65,57 @@ class JobsTest < Minitest::Test
   end
 
   def test_the_database_guard_runs_only_while_the_cluster_is_awake
+    start = @w.time
     @w.metrics.database_state = :asleep
     assert_equal 0, @jobs.database_guard
     assert_empty @w.database.statements
+    assert_equal start, @w.time, "asleep, the guard never sleeps between passes"
     @w.metrics.database_state = :unknown
     assert_equal 0, @jobs.database_guard, "an unreadable cluster is never taken for an awake one"
     assert_empty @w.database.statements
+    assert_equal start, @w.time
     @w.metrics.database_state = :awake
+    started = @w.time
     @jobs.database_guard
-    assert_match(/pg_terminate_backend.*usename LIKE 'app\\_%'.*interval '60 seconds'/, @w.database.statements.sole)
+    sizes, *passes = @w.database.statements
+    assert_match(/pg_database_size/, sizes)
+    assert_equal 4, passes.length, "four passes in the minute"
+    passes.each { |sql| assert_match(/pg_terminate_backend.*usename LIKE 'app\\_%'.*interval '30 seconds'/, sql) }
+    assert_equal 42, @w.time - started, "14 seconds apart, within the function's 55 seconds"
+  end
+
+  # Gate 4: the guard ends statements past the 25-second timeout plus a
+  # margin, which the login may have turned off for its session.
+  def test_the_guard_ends_statements_past_the_timeout_the_login_could_override
+    assert_equal 30, Hosting::AppDatabase::GUARD_SECONDS
+    assert_operator Hosting::AppDatabase::GUARD_SECONDS, :>, Hosting::AppDatabase::STATEMENT_SECONDS
+    assert_operator Hosting::Jobs::GUARD_PAUSE * (Hosting::Jobs::GUARD_PASSES - 1), :<=, Hosting::Jobs::GUARD_BUDGET
+  end
+
+  # Gate 4: a database over the cap is closed by the guard within the
+  # minute: no new connection, read-only, writes revoked, sessions ended.
+  def test_the_guard_closes_a_full_database_at_once
+    deploy = @w.deploy!
+    app_id = deploy["app"]["app_id"]
+    login = "app_#{app_id}"
+    @w.metrics.database_state = :awake
+    @w.database.sizes[login] = 1024**3 + 1
+    @w.database.sizes["app_aaaaaaaaaaaa"] = 1024**3 + 1 # a database with no app record is left alone
+    @w.database.statements.clear
+    @jobs.database_guard
+    closing = [
+      "ALTER ROLE #{login} CONNECTION LIMIT 0",
+      "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '#{login}'",
+      "ALTER DATABASE #{login} SET default_transaction_read_only = on",
+      "REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE #{login} FROM #{login}"
+    ]
+    assert_equal closing, @w.database.statements[1, 4], "in this order: no new session, the open ones end, then the best effort"
+    refute @w.database.statements.any? { |sql| sql.include?("app_aaaaaaaaaaaa") && !sql.include?("pg_database_size") }
+    assert @w.store.app(app_id)["database_full"]
+
+    @w.database.statements.clear
+    @jobs.database_guard
+    refute @w.database.statements.any? { |sql| sql.include?("CONNECTION LIMIT") }, "an app already closed is not closed again"
   end
 
   def test_figures_fold_lines_sizes_and_the_database_limit
@@ -59,19 +139,55 @@ class JobsTest < Minitest::Test
     @w.metrics.database_state = :awake
     @w.database.sizes["app_#{app_id}"] = 1024**3 + 1
     @jobs.figures
+    login = "app_#{app_id}"
     assert @w.store.app(app_id)["database_full"]
-    assert_includes @w.database.statements, "ALTER ROLE app_#{app_id} CONNECTION LIMIT 0"
+    assert_includes @w.database.statements, "ALTER ROLE #{login} CONNECTION LIMIT 0"
+    assert_includes @w.database.statements, "ALTER DATABASE #{login} SET default_transaction_read_only = on"
+    assert_includes @w.database.statements, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '#{login}'"
     _, body = @w.call("GET", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app")
     assert body["app"]["database_full"]
 
-    # A deploy of a full app keeps its connection limit at 0.
+    # A deploy of a full app keeps it closed.
     @w.database.statements.clear
     @w.deploy!(digest: World::OTHER_DIGEST)
-    assert_includes @w.database.statements, "ALTER ROLE app_#{app_id} CONNECTION LIMIT 0"
+    assert_includes @w.database.statements, "ALTER ROLE #{login} CONNECTION LIMIT 0"
+    assert_includes @w.database.statements, "REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE #{login} FROM #{login}"
+    refute @w.database.statements.any? { |sql| sql.start_with?("GRANT") }
 
+    @w.database.statements.clear
     @w.database.sizes["app_#{app_id}"] = 1000
     @jobs.figures
     refute @w.store.app(app_id)["database_full"]
-    assert_includes @w.database.statements, "ALTER ROLE app_#{app_id} CONNECTION LIMIT 5"
+    assert_equal ["GRANT CONNECT, CREATE, TEMPORARY ON DATABASE #{login} TO #{login}",
+                  "ALTER DATABASE #{login} RESET default_transaction_read_only",
+                  "ALTER ROLE #{login} CONNECTION LIMIT 5"], @w.database.statements.drop(1)
+  end
+
+  # One failing close never stops the guard from closing the next app.
+  def test_one_database_that_will_not_close_does_not_stop_the_guard
+    first = @w.deploy!["app"]["app_id"]
+    @w.accounts.limits[World::ACCOUNT] = 3
+    second = @w.deploy!(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")["app"]["app_id"]
+    @w.metrics.database_state = :awake
+    [first, second].each { |id| @w.database.sizes["app_#{id}"] = 1024**3 + 1 }
+    @w.database.fail_on = "ALTER ROLE app_#{first} CONNECTION LIMIT 0"
+    @w.database.statements.clear
+    @jobs.database_guard
+    refute @w.store.app(first)["database_full"]
+    assert @w.store.app(second)["database_full"]
+    assert_includes @w.database.statements, "ALTER ROLE app_#{second} CONNECTION LIMIT 0"
+    failed = @w.lines.find { |line| line["event"] == "database_close_failed" }
+    assert_equal [first, "RuntimeError"], failed.values_at("app_id", "error")
+  end
+
+  def test_figures_go_on_when_one_database_will_not_close
+    first = @w.deploy!["app"]["app_id"]
+    @w.metrics.database_state = :awake
+    @w.database.sizes["app_#{first}"] = 1024**3 + 1
+    @w.database.fail_on = "ALTER ROLE app_#{first} CONNECTION LIMIT 0"
+    @jobs.figures
+    refute @w.store.app(first)["database_full"]
+    assert_equal first, @w.lines.find { |line| line["event"] == "database_close_failed" }["app_id"]
+    refute_nil @w.store.app(first)["figures"], "the app's figures were still written"
   end
 end

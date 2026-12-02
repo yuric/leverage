@@ -60,7 +60,32 @@ Parameters:
     Default: ''
     AllowedPattern: '([^@\s]+@[^@\s]+)?'
     Description: The abuse address shown on the account service's gate page (HA-27).
+  HostingAlarmEmail:
+    Type: String
+    Default: ''
+    AllowedPattern: '([^@\s]+@[^@\s]+)?'
+    Description: Where the hosting request backlog alarm goes. The address must confirm the subscription.
+  HostingTokenKeySecretArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '(arn:aws:secretsmanager:us-east-1:[0-9]{12}:secret:leverage-accounts-production/hosting-token-key-[A-Za-z0-9]{6})?'
+    Description: The secret holding the hosting token signing key (README, Hosting tokens). Empty leaves minting off (503).
+  HostingTokenKeyId:
+    Type: String
+    Default: ''
+    AllowedPattern: '([a-z0-9-]{1,32})?'
+    Description: The signing key's ID, as the hosting service's HostingTokenKeys names it.
+  HostingTokenPreviousKeys:
+    Type: String
+    Default: '[]'
+    AllowedPattern: '\[.*\]'
+    Description: 'During a rotation, [{"key_id": ..., "public_key": ...}] of the last signing key; [] names none.'
 Rules:
+  HostingTokenKeyNeedsId:
+    RuleCondition: !Not [!Equals [!Ref HostingTokenKeySecretArn, '']]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref HostingTokenKeyId, '']]
+        AssertDescription: Set HostingTokenKeyId to the signing key's ID.
   HostedAppsNeedsAll:
     RuleCondition: !Not [!Equals [!Ref HostingAdminUrl, '']]
     Assertions:
@@ -70,6 +95,10 @@ Rules:
         AssertDescription: Set HostingAppsDomain to the apps domain.
       - Assert: !Not [!Equals [!Ref HostingAbuseAddress, '']]
         AssertDescription: Set HostingAbuseAddress to the published abuse address.
+      - Assert: !Not [!Equals [!Ref HostingAlarmEmail, '']]
+        AssertDescription: Set HostingAlarmEmail to where the hosting request backlog alarm goes.
+      - Assert: !Not [!Equals [!Ref HostingTokenKeySecretArn, '']]
+        AssertDescription: Set HostingTokenKeySecretArn to the hosting token signing key's secret.
   BillingNeedsPrices:
     RuleCondition: !Equals [!Ref EnableBilling, 'true']
     Assertions:
@@ -86,6 +115,8 @@ Rules:
 Conditions:
   PublishDNS: !Equals [!Ref Publish, 'true']
   Billing: !Equals [!Ref EnableBilling, 'true']
+  HostedApps: !Not [!Equals [!Ref HostingAdminUrl, '']]
+  HostingTokens: !Not [!Equals [!Ref HostingTokenKeySecretArn, '']]
 Resources:
   Cluster:
     Type: AWS::ECS::Cluster
@@ -193,9 +224,16 @@ Resources:
             - {Name: HOSTING_AWS_ACCOUNT_ID, Value: !Ref HostingAccountId}
             - {Name: HOSTING_APPS_DOMAIN, Value: !Ref HostingAppsDomain}
             - {Name: HOSTING_ABUSE_ADDRESS, Value: !Ref HostingAbuseAddress}
+            - {Name: HOSTING_TOKEN_KEY_ID, Value: !Ref HostingTokenKeyId}
+            - {Name: HOSTING_TOKEN_PREVIOUS_KEYS, Value: !Ref HostingTokenPreviousKeys}
           Secrets:
             - {Name: PGPASSWORD, ValueFrom: !ImportValue LeverageAccountsDBAppSecret}
             - {Name: SECRET_KEY_BASE, ValueFrom: !ImportValue LeverageAccountsRailsSecret}
+            # Only the web task mints and checks hosting tokens.
+            - !If
+              - HostingTokens
+              - {Name: HOSTING_TOKEN_SIGNING_KEY, ValueFrom: !Ref HostingTokenKeySecretArn}
+              - !Ref AWS::NoValue
             - !If
               - Billing
               - {Name: STRIPE_SECRET_KEY, ValueFrom: !Ref StripeApiKeySecretArn}
@@ -316,6 +354,78 @@ Resources:
           AssignPublicIp: ENABLED
           SecurityGroups: [!ImportValue LeverageAccountsTasksGroup]
           Subnets: [subnet-02c915cda2678f80c, subnet-0d798df4179d633f7]
+  # The worker writes {"metric":"hosting_request_oldest_seconds",...} to its
+  # log once a minute (HostingRequest.report_backlog): how long the oldest
+  # undelivered Lock, Unlock or teardown has waited. A Lock that does not
+  # reach the hosting service leaves a locked account's apps open (FR-098,
+  # FR-184), so a wait of 30 minutes, about two retries at the longest
+  # backoff, or no report for 15 minutes (the worker stopped), alarms.
+  HostingBacklogMetric:
+    Type: AWS::Logs::MetricFilter
+    Condition: HostedApps
+    Properties:
+      LogGroupName: !Ref Logs
+      FilterName: leverage-accounts-hosting-request-backlog
+      FilterPattern: '{ $.metric = "hosting_request_oldest_seconds" }'
+      MetricTransformations:
+        - MetricNamespace: Leverage/Accounts
+          MetricName: HostingRequestOldestSeconds
+          MetricValue: $.value
+          Unit: Seconds
+  # The AWS managed SNS key lets no service principal use it, so CloudWatch
+  # could not publish to the topic; this key lets CloudWatch in this account.
+  AlarmTopicKey:
+    Type: AWS::KMS::Key
+    Condition: HostedApps
+    Properties:
+      Description: Encrypts the account service's hosting alarm topic.
+      EnableKeyRotation: true
+      PendingWindowInDays: 30
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministers
+            Effect: Allow
+            Principal: {AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'}
+            Action: 'kms:*'
+            Resource: '*'
+          - Sid: CloudWatchPublishesAlarms
+            Effect: Allow
+            Principal: {Service: cloudwatch.amazonaws.com}
+            Action: [kms:Decrypt, kms:GenerateDataKey*]
+            Resource: '*'
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Condition: HostedApps
+    Properties:
+      TopicName: leverage-accounts-hosting-alarms
+      KmsMasterKeyId: !GetAtt AlarmTopicKey.Arn
+  AlarmEmail:
+    Type: AWS::SNS::Subscription
+    Condition: HostedApps
+    Properties: {TopicArn: !Ref AlarmTopic, Protocol: email, Endpoint: !Ref HostingAlarmEmail}
+  HostingBacklogAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HostedApps
+    DependsOn: HostingBacklogMetric
+    Properties:
+      AlarmName: leverage-accounts-hosting-request-backlog
+      AlarmDescription: >-
+        A Lock, Unlock or teardown for the hosting service has waited 30
+        minutes, or the worker has not reported for 15 (FR-098, FR-184,
+        FR-185). See infra/accounts/README.md, Hosted apps.
+      Namespace: Leverage/Accounts
+      MetricName: HostingRequestOldestSeconds
+      Statistic: Maximum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 1800
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
 Outputs:
   Cluster: {Value: !Ref Cluster}
   WebTask: {Value: !Ref WebTask}

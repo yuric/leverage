@@ -40,7 +40,8 @@ module Hosting
       body
     end
 
-    # GET /admin/v1/apps/{app_id}, or nil for an unknown or removed app.
+    # GET /admin/v1/apps/{app_id}, or nil for an unknown app or a removed
+    # one that no longer holds its account.
     def app(app_id)
       return unless APP_ID.match?(app_id.to_s)
 
@@ -61,6 +62,14 @@ module Hosting
       return unless APP_ID.match?(app_id.to_s)
 
       found(*request("POST", "/admin/v1/apps/#{app_id}/make-private", "{}"))
+    end
+
+    # POST /admin/v1/apps/{app_id}/allow-share, which clears an admin's
+    # Make private so the owner may share again; nil for an unknown app.
+    def allow_share(app_id)
+      return unless APP_ID.match?(app_id.to_s)
+
+      found(*request("POST", "/admin/v1/apps/#{app_id}/allow-share", "{}"))
     end
 
     # POST /admin/v1/apps/{app_id}/take-down: the app's state, "removing"

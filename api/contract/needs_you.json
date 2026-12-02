@@ -413,13 +413,14 @@
       "prd_item": "Live app change failed",
       "about": "task",
       "hold_reason": null,
-      "prd_choices": "Open the task, whose Live app card offers the change again. It says which change failed: Share on, Share off or Remove app. It closes on its own when that change, or Remove app, is reported done. Other adds a task comment.",
+      "prd_choices": "Open the task, whose Live app card offers the change again. It says which change failed: Share on, Share off or Remove app. When the change was the teardown of a deploy waived or cancelled after it started, it also offers to try the teardown again, which runs Remove app. It closes on its own when that change, or Remove app, is reported done. Other adds a task comment.",
       "choices": [
+        {"choice": "try_again", "operation_id": "remove_app", "when": "teardown_failed", "solution": "Retry the teardown.", "values": []},
         {"choice": "open_task", "operation_id": null, "when": null, "solution": "Open the task to review the live app change.", "values": []},
         {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}, "change": {"type": "string", "enum": ["share_on", "share_off", "remove"], "description": "The change the helper could not make."}}, "required": ["action_id", "change"]},
-      "closes": "When the helper reports a later Share on or Share off for the action done (for a share change), or a later Remove app done (for any change), writing app.share_set or app.removed. A newer failure for the action replaces it (FR-187).",
+      "closes": "When the helper reports a later Share on or Share off for the action done (for a share change), or a later Remove app done (for any change, Try again's teardown included), writing app.share_set or app.removed, including the done result of the request that timed out, reported late. Try again leaves it open until that result. A newer failure for the action, or a set_share or remove_app request with no progress for 120 seconds (hosted_request_timeout), replaces it (FR-180, FR-187).",
       "initial_revision": 1,
       "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result"]
     }

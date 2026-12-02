@@ -1929,6 +1929,51 @@ final adversarial review of the pull request (its items 3 to 6).
   waived, revoked, done, or another kind) is refused `invalid_state` and
   opens no hold.
 
+### The gates before the first Hosted apps deploy
+
+Decided by Claude, the owner's delegated judge, on 2026-12-02 for gates 9
+to 11 of docs/IMPLEMENTATION.md's "Gates before the first Hosted apps
+deploy". Each contract file is widened in place.
+
+- **Share and Remove app time out (gate 9, FR-187).** `[shape]`
+  `hosted_request_timeout` also covers `set_share` and `remove_app`, with
+  the same 120 seconds of silence. Such a request ends as failed, as if
+  the helper had reported it so, and opens Live app change failed as the
+  timer, in place of an earlier item for the action (`inbox.resolved`).
+  It is due in Finishing (guard `app_change_timed_out`), Done or
+  Cancelled, held or not, because a live app's changes do not wait on the
+  task. Such a request waits only in those three states: only a deploy
+  that started leaves an app to change, and Return for rework is refused
+  once one has.
+- **A late result for a timed-out change (gate 9's review, M7, FR-187).**
+  `[shape]` The hosting service may make a change after the timer has
+  ended its request. A `finished` result the helper reports later for a
+  `set_share` or `remove_app` request the timer ended (failed, with no
+  result) is accepted once: the request becomes finished, `app.share_set`
+  or `app.removed` is written and the Live app change failed item the
+  timeout opened resolves, so the log follows what the hosting service
+  did. It is refused `invalid_state` once the owner has asked for a newer
+  Share or Remove app of the action, whose own result decides what the
+  app is. A late `failed` result changes nothing and is refused
+  `invalid_state`; the owner tries the change again from the card.
+- **Try again on a failed teardown (gate 10, FR-180, FR-187).** `[shape]`
+  The `live_app` family gains `teardown_failed`: the deploy was waived or
+  its task cancelled after Start action, an open Live app change failed
+  item names a removal for it, and no `remove_app` request of it is
+  unfinished. Remove app accepts it in Finishing, Done and Cancelled and
+  queues the same teardown, scope `deploy` with the deploy's grant. The
+  item that teardown's failure opens offers `try_again`
+  (`remove_app`, when `teardown_failed`) before `open_task`, and stays
+  open until the helper reports the teardown done. Remove app's other
+  guards from Cancelled are refused, as every pair from Cancelled was
+  before: removing a cancelled task's live app from its card is not part
+  of this gate.
+- **The card's offers come from the server (gate 11, FR-181).** `[shape]`
+  `live_app` gains `share_offered` and `remove_offered`: whether Set app
+  share and Remove app would be accepted now, read from the same state
+  table rows and guards the commands are refused by, and false while a
+  change is pending. The Mac card shows exactly those.
+
 ## Coverage index
 
 Every gap ID, with the decision that settles it.

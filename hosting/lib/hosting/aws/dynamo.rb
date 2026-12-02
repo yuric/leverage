@@ -24,13 +24,34 @@ module Hosting
         raise ConditionFailed
       end
 
-      def update(table, key, set: {}, add: {}, remove: [], condition: nil)
-        params = { table_name: @tables.fetch(table), key: key, return_values: "ALL_NEW" }
+      # Returns the item as written, or with returning: :old as it was (nil
+      # when there was none).
+      def update(table, key, set: {}, add: {}, remove: [], condition: nil, returning: :new)
+        params = { table_name: @tables.fetch(table), key: key, return_values: returning == :old ? "ALL_OLD" : "ALL_NEW" }
         params.merge!(self.class.update_expression(set: set, add: add, remove: remove, condition: condition,
                                                     key_attrs: Store::KEYS.fetch(table)))
         normalize(@client.update_item(params).attributes)
       rescue ::Aws::DynamoDB::Errors::ConditionalCheckFailedException
         raise ConditionFailed
+      end
+
+      # One update, written only while each check ([table, key, condition])
+      # holds too, in one transaction. Returns nothing.
+      def update_checked(table, key, set: {}, condition: nil, checks: [])
+        update = { table_name: @tables.fetch(table), key: key }
+        update.merge!(self.class.update_expression(set: set, add: {}, remove: [], condition: condition,
+                                                    key_attrs: Store::KEYS.fetch(table)))
+        items = checks.map do |check_table, check_key, check_condition|
+          { condition_check: { table_name: @tables.fetch(check_table), key: check_key }
+            .merge(self.class.condition_expression(check_condition, Store::KEYS.fetch(check_table))) }
+        end
+        @client.transact_write_items(transact_items: items + [{ update: update }])
+        nil
+      rescue ::Aws::DynamoDB::Errors::TransactionCanceledException => e
+        codes = Array(e.cancellation_reasons).map(&:code)
+        raise ConditionFailed if codes.include?("ConditionalCheckFailed")
+        raise Busy if codes.include?("TransactionConflict")
+        raise
       end
 
       def delete(table, key, condition: nil)
