@@ -31,3 +31,11 @@ struct MentionDisplay {
         return text + " " + AgentsCopy.state(state).text
     }
 }
+
+extension OwnerMentionStatus {
+    /// A repeated click on the same displayed end replays its receipt even
+    /// if the seat has started and ended another attempt between reads.
+    var askAgainKey: IdempotencyKey? {
+        latestAttemptID.flatMap { IdempotencyKey("mention-rearm-\($0.contractString)") }
+    }
+}

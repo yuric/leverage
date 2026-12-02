@@ -120,20 +120,23 @@ final class ChatModel {
         }
     }
 
-    func askAgain(_ id: UUID) async {
-        await run(.askAgain(id)) {
-            _ = try await self.api.askMentionAgain(mentionID: id, key: $0).completedResult()
+    func askAgain(_ status: OwnerMentionStatus) async {
+        guard status.canAskAgain else { return }
+        await run(.askAgain(status.id), fixedKey: status.askAgainKey) {
+            _ = try await self.api.askMentionAgain(mentionID: status.id, key: $0).completedResult()
         }
     }
 
     @discardableResult
-    private func run(_ command: Command, operation: (IdempotencyKey) async throws -> Void) async -> Bool {
+    private func run(
+        _ command: Command, fixedKey: IdempotencyKey? = nil, operation: (IdempotencyKey) async throws -> Void
+    ) async -> Bool {
         guard sending == nil else { return false }
         sending = command
         defer { sending = nil }
         commandFailure = nil
-        let key = keys[command] ?? IdempotencyKey()
-        keys[command] = key
+        let key = fixedKey ?? keys[command] ?? IdempotencyKey()
+        if fixedKey == nil { keys[command] = key }
         do {
             try await operation(key)
             keys[command] = nil

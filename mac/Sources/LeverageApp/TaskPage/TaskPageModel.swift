@@ -661,15 +661,17 @@ final class TaskPageModel {
         }
     }
 
-    func updateMention(_ id: UUID, rearm: Bool) async {
-        guard !isBusy, let status = page?.mentions.first(where: { $0.id == id }) else { return }
+    func updateMention(_ shown: OwnerMentionStatus, rearm: Bool) async {
+        let id = shown.id
+        guard !isBusy, let current = page?.mentions.first(where: { $0.id == id }) else { return }
         if rearm {
-            guard status.canAskAgain else { return }
+            guard shown.canAskAgain else { return }
         } else {
-            guard status.state == .waiting || status.state == .started else { return }
+            guard current.state == .waiting || current.state == .started else { return }
         }
-        let key = mentionKeys[id, default: [:]][rearm] ?? IdempotencyKey()
-        mentionKeys[id, default: [:]][rearm] = key
+        let fixedKey = rearm ? shown.askAgainKey : nil
+        let key = fixedKey ?? mentionKeys[id, default: [:]][rearm] ?? IdempotencyKey()
+        if fixedKey == nil { mentionKeys[id, default: [:]][rearm] = key }
         let changed = await run(historyAction: .mention(id)) {
             let result = if rearm {
                 try await self.api.askMentionAgain(mentionID: id, key: key)

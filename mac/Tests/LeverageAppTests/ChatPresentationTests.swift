@@ -39,8 +39,11 @@ struct ChatPresentationTests {
     func waitingAndRearm() throws {
         let start = Date(timeIntervalSince1970: 0)
         let seat = UUID()
+        let attempt = UUID()
         let waiting = try status(seat: seat, canAskAgain: false, opening: start)
-        let rearmed = try status(seat: seat, canAskAgain: true, opening: start)
+        let rearmed = try status(seat: seat, canAskAgain: true, opening: start, latestAttempt: attempt)
+        #expect(waiting.latestAttemptID == nil)
+        #expect(rearmed.latestAttemptID == attempt)
         #expect(MentionDisplay(status: waiting, now: start + 599, name: "Claude").action == nil)
         #expect(MentionDisplay(status: waiting, now: start + 600, name: "Claude").action == .askAnother)
         #expect(MentionDisplay(status: rearmed, now: start + 10, name: "Claude").action == .askAgain)
@@ -56,11 +59,14 @@ struct ChatPresentationTests {
         #expect(!display.canWithdraw)
     }
 
-    private func status(seat: UUID, canAskAgain: Bool, opening: Date) throws -> OwnerMentionStatus {
+    private func status(
+        seat: UUID, canAskAgain: Bool, opening: Date, latestAttempt: UUID? = nil
+    ) throws -> OwnerMentionStatus {
+        let attempt = latestAttempt.map { #", "latest_attempt_id":"\#($0)""# } ?? ""
         let data = Data("""
         {"id":"\(UUID())","seat_id":"\(seat)","state":"waiting",
         "opened_at":"\(opening.ISO8601Format())","closed_at":null,
-        "ending":"interrupted","agent_state":"paused","can_reply":true,"can_ask_again":\(canAskAgain)}
+        "ending":"interrupted","agent_state":"paused","can_reply":true,"can_ask_again":\(canAskAgain)\(attempt)}
         """.utf8)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601

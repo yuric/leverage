@@ -996,7 +996,9 @@ check returns 5 before starting an installed tool. To verify a candidate,
 implement its isolated translation and add a harness-specific audit of
 its tool-issued record in the runner's test target. Keep the shipping
 descriptor disabled until the maintainer has recorded the passing
-evidence. The shell guard and the runner's offline tests use stand-ins.
+evidence. CI runs the shell guard's self-test with a fake Swift command
+and the Swift runner's mention isolation suite with a stand-in tool. The
+maintainer's real diagnostic is skipped in CI.
 
 ### Credential reader settings
 

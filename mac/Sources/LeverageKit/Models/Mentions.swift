@@ -245,13 +245,14 @@ public struct OwnerMentionStatus: Codable, Equatable, Identifiable, Sendable {
     public let openedAt: Date
     public let closedAt: Date?
     public let ending: MentionAttemptEnding?
+    public let latestAttemptID: UUID?
     public let agentState: FloorState?
     public let canReply: Bool
     public let canAskAgain: Bool
 
     public init(id: UUID, seatID: UUID?, state: MentionState, openedAt: Date, closedAt: Date? = nil,
                 ending: MentionAttemptEnding? = nil, agentState: FloorState? = nil,
-                canReply: Bool, canAskAgain: Bool = false, seatName: String? = nil) {
+                canReply: Bool, canAskAgain: Bool = false, seatName: String? = nil, latestAttemptID: UUID? = nil) {
         self.id = id
         self.seatID = seatID
         self.seatName = seatName
@@ -259,6 +260,7 @@ public struct OwnerMentionStatus: Codable, Equatable, Identifiable, Sendable {
         self.openedAt = openedAt
         self.closedAt = closedAt
         self.ending = ending
+        self.latestAttemptID = latestAttemptID
         self.agentState = agentState
         self.canReply = canReply
         self.canAskAgain = canAskAgain
@@ -270,6 +272,7 @@ public struct OwnerMentionStatus: Codable, Equatable, Identifiable, Sendable {
         case seatName = "seat_name"
         case openedAt = "opened_at"
         case closedAt = "closed_at"
+        case latestAttemptID = "latest_attempt_id"
         case agentState = "agent_state"
         case canReply = "can_reply"
         case canAskAgain = "can_ask_again"

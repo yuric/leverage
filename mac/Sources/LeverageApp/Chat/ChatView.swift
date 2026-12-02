@@ -135,7 +135,7 @@ struct ChatContent: View {
                         let name = status.seatID.flatMap { model.names[$0] } ?? BoardCopy.anAgent.text
                         MentionStatusRow(display: MentionDisplay(status: status, now: timeline.date, name: name),
                                          disabled: model.sending != nil, askAnother: { askAnother(row, status: status) },
-                                         askAgain: { Task { await model.askAgain(status.id) } },
+                                         askAgain: { Task { await model.askAgain(status) } },
                                          withdraw: { Task { await model.withdraw(status.id) } })
                     }
                 }

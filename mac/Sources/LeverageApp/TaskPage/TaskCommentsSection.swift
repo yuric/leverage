@@ -72,9 +72,9 @@ struct TaskCommentsSection: View {
                             disabled: model.isBusy, askAnother: {
                                 model.commentAskingAnotherThan = status.seatID
                             }, askAgain: {
-                                Task { await model.updateMention(status.id, rearm: true) }
+                                Task { await model.updateMention(status, rearm: true) }
                             }, withdraw: {
-                                Task { await model.updateMention(status.id, rearm: false) }
+                                Task { await model.updateMention(status, rearm: false) }
                             })
                         if let error = model.failure(for: .mention(status.id)) { failureLine(error.text) }
                     }

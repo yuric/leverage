@@ -92,6 +92,40 @@ class ChatReadsTest < CommittingTestCase
     assert_equal [ @seat.name, orchestrator.name ], page.fetch("mentions").pluck("seat_name")
   end
 
+  test "owner mention status distinguishes ended attempts with the same ending and keeps the field out of agent reads" do
+    task = scenario.task
+    chat_mention = post("A chat request", @seat).fetch("mention_ids").sole
+    comment = post_comment(task, @seat)
+    task_mention = Mention.find_by!(source_comment_id: comment, seat_id: @seat.id).id
+    [ chat_mention, task_mention ].each do |mention|
+      shape = -> do
+        if mention == chat_mention
+          Leverage::Reads::Chat.call(scenario.workspace_id, owner: true).fetch(:messages).sole.fetch(:mentions).sole
+        else
+          Leverage::Reads::TaskPage.call(scenario.workspace_id, task.id).fetch(:mentions).sole
+        end
+      end
+      assert_nil shape.call.fetch(:latest_attempt_id)
+      first = start(mention, @seat)
+      material = Leverage::Reads::MentionMaterial.call(@seat, mention, first)
+      refute material.key?(:latest_attempt_id)
+      refute_includes material.to_json, "latest_attempt_id"
+      expire(first)
+      assert_equal [ first, "timed_out", true ], shape.call.values_at(:latest_attempt_id, :ending, :can_ask_again)
+
+      key = new_key
+      assert_completed owner_command("ask_mention_again", { "id" => mention }, key: key)
+      assert_equal [ first, false ], shape.call.values_at(:latest_attempt_id, :can_ask_again)
+      second = start(mention, @seat)
+      expire(second)
+      assert_equal [ second, "timed_out", true ], shape.call.values_at(:latest_attempt_id, :ending, :can_ask_again)
+      assert_empty events_written { assert_completed owner_command("ask_mention_again", { "id" => mention }, key: key) }
+      assert shape.call.fetch(:can_ask_again)
+    end
+    seat_chat = Leverage::Reads::Chat.call(scenario.workspace_id, seat: @seat)
+    refute_includes seat_chat.to_json, "latest_attempt_id"
+  end
+
   test "a task created from a mention appears under its reply only on the owner chat" do
     project = scenario.project(name: "Made-up destination")
     result = post("Add a task", @seat, new_task_request: { "project_id" => project.id })
@@ -195,6 +229,12 @@ class ChatReadsTest < CommittingTestCase
 
   def start(mention, seat)
     assert_completed(seat_command(seat, "start_mention", { "id" => mention })).result.fetch("attempt_id")
+  end
+
+  def expire(attempt)
+    deadline = scenario.database_now - 1.second
+    MentionAttempt.find(attempt).update!(opened_at: deadline - 10.minutes, ends_at: deadline)
+    assert_completed Leverage::Sweep.timer(scenario.workspace_id, "mention_attempt_expiry")
   end
 
   def reply(mention, attempt, seat, targets)

@@ -116,11 +116,92 @@ struct DirectingAppTests {
         #expect(writes[0].body == writes[1].body)
     }
 
+    enum RearmSurface: Sendable { case chat, task }
+
+    @Test("FR-128 binds Ask again to one ended attempt across lost responses and stale repeat clicks",
+          arguments: [RearmSurface.chat, .task])
+    func rearmRetries(surface: RearmSurface) async throws {
+        let owner = FakeOwnerAPI()
+        let task = TaskSummary(id: UUID(), title: "Invite email", state: .working)
+        let item = message("Draft")
+        let mentionID = UUID(), seatID = UUID(), first = UUID(), second = UUID()
+        let opened = Date(timeIntervalSince1970: 1)
+        func ended(_ attempt: UUID) -> OwnerMentionStatus {
+            OwnerMentionStatus(id: mentionID, seatID: seatID, state: .waiting, openedAt: opened,
+                               ending: .interrupted, agentState: .idle, canReply: true, canAskAgain: true,
+                               latestAttemptID: attempt)
+        }
+        let firstStatus = ended(first), secondStatus = ended(second)
+        let projection = Locked(firstStatus)
+        let receipt = Locked(RearmReceipt(waiting: first))
+        owner.script {
+            $0.ownerChat = { _ in OwnerChatPage(messages: [OwnerChatMessage(message: item.message, mentions: [projection.value])]) }
+            $0.task = { _ in TaskPage(task: task, reviewerSeatExists: true, asOfSeq: 1, mentions: [projection.value]) }
+            $0.askMentionAgain = { _, key in
+                let outcome = receipt.update { $0.arm(key.value) }
+                if outcome == .lost { throw URLError(.timedOut) }
+                if outcome == .unavailable {
+                    return .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .askMentionAgain)
+                }
+                return TaskScreenFixtures.plain(.askMentionAgain, key: key)
+            }
+        }
+        let chat = ChatModel(api: owner)
+        let page = TaskPageModel(taskID: task.id, api: owner, noteRead: { _ in })
+        await chat.load()
+        await page.load()
+        func ask(_ status: OwnerMentionStatus) async {
+            switch surface {
+            case .chat: await chat.askAgain(status)
+            case .task: await page.updateMention(status, rearm: true)
+            }
+        }
+
+        await ask(firstStatus) // Committed, but the response was lost.
+        await ask(firstStatus) // Returns the receipt.
+        #expect(receipt.value.armed == [first])
+
+        receipt.update { $0.waiting = second }
+        await ask(firstStatus) // The visible row still names the earlier attempt.
+        #expect(receipt.value.armed == [first])
+        projection.value = secondStatus
+        await chat.load()
+        await page.load()
+        #expect(MentionDisplay(status: firstStatus, now: opened, name: "Claude").line ==
+                MentionDisplay(status: secondStatus, now: opened, name: "Claude").line)
+
+        await ask(secondStatus)
+        await ask(secondStatus)
+        #expect(receipt.value.armed == [first, second])
+        let keys = owner.calls.filter { $0.operation == .askMentionAgain }.compactMap(\.key)
+        try #require(keys.count == 5)
+        #expect(keys[0] == keys[1] && keys[0] == keys[2])
+        #expect(keys[3] == keys[4] && keys[0] != keys[3])
+    }
+
+    private struct RearmReceipt {
+        enum Outcome { case lost, completed, unavailable }
+        var waiting: UUID?
+        var keys: Set<String> = []
+        var armed: [UUID] = []
+
+        mutating func arm(_ key: String) -> Outcome {
+            if keys.contains(key) { return .completed }
+            guard let waiting else { return .unavailable }
+            keys.insert(key)
+            armed.append(waiting)
+            self.waiting = nil
+            return armed.count == 1 ? .lost : .completed
+        }
+    }
+
     @Test("FR-130 and FR-136 send distinct commands for Ask again, withdrawal and deletion")
     func mentionCommands() async throws {
         let owner = FakeOwnerAPI()
         let item = message("Draft")
         let mention = UUID()
+        let status = OwnerMentionStatus(id: mention, seatID: UUID(), state: .waiting, openedAt: .now,
+                                        canReply: true, canAskAgain: true)
         let current = Locked(item)
         owner.script {
             $0.askMentionAgain = { _, key in TaskScreenFixtures.plain(.askMentionAgain, key: key) }
@@ -133,7 +214,7 @@ struct DirectingAppTests {
             $0.ownerChat = { _ in OwnerChatPage(messages: [current.value]) }
         }
         let model = ChatModel(api: owner)
-        await model.askAgain(mention)
+        await model.askAgain(status)
         await model.withdraw(mention)
         await model.delete(item.id)
         let commands = owner.calls.filter { $0.key != nil }

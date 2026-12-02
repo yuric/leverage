@@ -12867,6 +12867,10 @@
           "id": {"type": "string", "format": "uuid"},
           "seat_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
           "seat_name": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "latest_attempt_id": {
+            "anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}],
+            "description": "The latest attempt, if any. The owner can retry Ask again for that attempt with the same key."
+          },
           "state": {"type": "string", "enum": ["waiting", "started", "replied", "withdrawn"]},
           "opened_at": {"type": "string", "format": "date-time"},
           "closed_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
