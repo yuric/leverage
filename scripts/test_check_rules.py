@@ -711,6 +711,14 @@ case("status with tabs and spaces around it", 0, base=None)
 reset(); (REPO / "docs/adr").mkdir(parents=True); os.symlink("../../README.md", REPO / "docs/adr/0001-link.md")
 case("ADR that is a symbolic link", 1, base=None, want="does not belong in docs/adr/")
 
+LISTED = "\n## Architecture decision records\n\n- [0001. A](adr/0001-a.md)\n"
+reset(); write("docs/adr/0001-a.md", ADR); write("docs/adr/0002-b.md", ADR)
+edit("docs/ARCHITECTURE.md", "## Technology choices", LISTED + "\n## Technology choices")
+case("an ADR missing from the list of ADRs", 1, base=None,
+     want='docs/adr/0002-b.md is not listed under "Architecture decision records"', absent="0001-a.md is not listed")
+edit("docs/ARCHITECTURE.md", "(adr/0001-a.md)\n", "(adr/0001-a.md)\n- [0002. B](adr/0002-b.md)\n")
+case("every ADR in the list of ADRs", 0, base=None, want="2 ADR(s)")
+
 # --- Symbolic links are not followed ------------------------------------------
 LINKED = "is a symbolic link, or is inside one"
 reset(); move("docs/ARCHITECTURE.md", "rules.md"); link("../rules.md", "docs/ARCHITECTURE.md")
