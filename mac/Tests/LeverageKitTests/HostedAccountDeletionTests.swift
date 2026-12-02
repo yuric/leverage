@@ -82,6 +82,18 @@ struct HostedAccountDeletionTests {
         #expect(revoked.isEmpty)
     }
 
+    @Test("the last admin's deletion is refused with its own error and keeps every credential")
+    func lastAdmin() async throws {
+        let (account, _) = try access(answer: .init(status: 403,
+            json: #"{"error":"You are the only admin. Make another account an admin before deleting yours.","code":"last_admin"}"#))
+        let lease = try #require(localStore.token.value)
+        await #expect(throws: HostedSessionError.lastAdmin) {
+            try await account.deleteAccount(password: "made-up")
+        }
+        #expect(accountStore.token.value == "made-up-account-session")
+        #expect(localStore.token.value == lease)
+    }
+
     @Test("an open checkout Stripe could not close refuses the deletion as retryable and keeps every credential")
     func billingUnavailable() async throws {
         let (account, _) = try access(answer: .init(status: 503,

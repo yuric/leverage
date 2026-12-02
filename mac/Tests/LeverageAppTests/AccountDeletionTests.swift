@@ -83,6 +83,20 @@ final class AccountDeletionTests {
         #expect(!owner.calls.contains { $0.operation == .signOutOwner })
     }
 
+    @Test("the last admin keeps this Mac signed in and the sheet says to make another admin first")
+    func lastAdmin() async throws {
+        let app = await signedIn(deletion: .init(status: 403,
+            json: #"{"error":"You are the only admin. Make another account an admin before deleting yours.","code":"last_admin"}"#))
+        let model = AccountDeletionModel(delete: { try await app.deleteHostedAccount(password: $0) })
+        model.password = ShellFixtures.madeUpPassword
+        model.understood = true
+        await model.submit()
+        #expect(model.failure == .lastAdmin)
+        #expect(AccountSettingsCopy.lastAdmin.text == "You are the only admin. Make another account an admin before deleting yours.")
+        #expect(app.phase == .ready)
+        #expect(accountStore.token.value == "synthetic-account")
+    }
+
     @Test("a running subscription keeps this Mac signed in and the sheet says to cancel it first")
     func subscriptionRunning() async throws {
         let app = await signedIn(deletion: .init(status: 409,
