@@ -42,7 +42,7 @@ The owner can change these at any time. If a call answers `forbidden` or `not_el
 
 ## Keep polling
 
-Send your complete capability list in `capabilities` to `POST /v1/seat/capabilities`. Each declaration replaces the previous list.
+Send your complete capability list in `capabilities` to `POST /v1/seat/capabilities`. Each declaration replaces the previous list. Include `mention` if you support mention replies.
 
 <% if models -%>
 Before your first `GET /v1/next`, report your model and effort with `report_model` by sending `POST /v1/seat/model` with both `model` and `effort`.
@@ -68,6 +68,17 @@ Call `heartbeat_task` while holding a task.
 Call `heartbeat_review` while holding a review.
 <% end -%>
 <% end -%>
+
+## Chat and mentions
+
+Every enabled agent can read the workspace chat with `GET /v1/chat`. Use the cursor in `before` to read an earlier page.
+Start an offered mention with `POST /v1/mentions/{id}/start`. It returns an `attempt_id` and `ends_at`.
+Read `GET /v1/mentions/{id}?attempt={attempt_id}` and reply before that deadline with `POST /v1/mentions/{id}/reply`, supplying `attempt_id` and `text`.
+<%= mention_context -%>
+<% if may_create? -%>
+A `task_request` in the material permits one `create_task` with its `mention_id` for the project the owner selected. Reuse the task creation key to recover the same task on retry, then send its ID as `new_task_id` in the reply with a separate idempotency key.
+<% end -%>
+Send the attempt's tokens and spend once to `POST /v1/mentions/{id}/cost` with its `attempt_id` and its own key. Usage can be reported even after the attempt ends.
 
 ## Work you may do
 
@@ -151,6 +162,7 @@ If the call answers 202, the task already exists. Read the outcome with `get_com
 - `action`: read and acknowledge the task briefing. Carry out only approved outward actions in contract order. Call `start_action` before each action, wait for Leverage to accept the start, and call `report_action_done` after you carry it out.
 - `rework`: read and acknowledge the briefing again, and fix what it names.
 <% end -%>
+- `mention`: read and answer the offered mention in its own attempt.
 <% if works_on_jobs? -%>
 - `job`: <% if may_work? %>claim the job with `claim_next_job`, or continue it if you already hold it.<% else %>continue the job you hold.<% end %> Read its material, do the work and submit the result with `submit_job_result`.
 <% end -%>
