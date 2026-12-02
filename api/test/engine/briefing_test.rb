@@ -67,6 +67,8 @@ class BriefingTest < ActiveSupport::TestCase
     task = @scenario.task(state: "ready")
     credential = @scenario.credential
     seat = @scenario.seat(role: "builder", credential: credential)
+    tag = @scenario.blocked_tag(task)
+    access_scope = "tag-#{@scenario.blocked_tag(task).id}-2"
     claim = seat_command(seat, "claim", {})
     assert_completed claim
     briefing = claim.result.fetch("briefing")
@@ -82,12 +84,10 @@ class BriefingTest < ActiveSupport::TestCase
     rework = seat_command(seat, "ask_question", params.merge("blocking" => false),
       key: "runner-question-rework-#{SecureRandom.uuid}")
     assert_completed rework
-    tag = @scenario.blocked_tag(task)
     scope = "tag-#{tag.id}-#{tag.revision}"
     tag_question = seat_command(seat, "ask_question", params.merge("blocking" => false),
       key: "runner-question-#{scope}-#{SecureRandom.uuid}")
     assert_completed tag_question
-    access_scope = "tag-#{@scenario.blocked_tag(task).id}-2"
     access = seat_command(seat, "request_access", { "id" => task.id, "description" => "Share the example." },
       key: "runner-access-#{access_scope}-#{SecureRandom.uuid}")
     assert_completed access

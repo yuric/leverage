@@ -164,7 +164,7 @@ enum RealProviderRun {
             case .evidence: result.answerLine = "evidence"
             case .cannot: result.answerLine = "cannot"
             case .access: result.answerLine = "access"
-            case .none: result.answerLine = "none"
+            case .none, .downgrade: result.answerLine = "none"
             }
         } catch let failure as ToolFailure {
             result.exitStatus = exitStatus(failure)

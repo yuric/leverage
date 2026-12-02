@@ -25,6 +25,7 @@ enum Prompts {
         LEVERAGE-SOLUTION: line before the final line. Each solution must fit in 200 characters. If the only \
         blocker is access, name the access needed on a LEVERAGE-ACCESS: final line instead.
         """
+    static let downgradeMarker = "LEVERAGE-DOWNGRADE:"
     static let criterionMarker = "LEVERAGE-CRITERION"
     static let notesMarker = "LEVERAGE-NOTES:"
 
@@ -101,7 +102,7 @@ enum Prompts {
             instructions.\(roleAndRules(briefing))
 
             \(contract(briefing.contract))\(notes)\(answers(briefing))
-            """ + comments(briefing.comments)
+            """ + tags(briefing) + comments(briefing.comments)
     }
 
     static func reviewer(briefing: Briefing) -> String {
@@ -135,7 +136,7 @@ enum Prompts {
             instructions.\(roleAndRules(briefing))
 
             \(taskText(briefing.contract))
-            """ + comments(briefing.comments)
+            """ + tags(briefing) + comments(briefing.comments)
     }
 
     static func taskText(_ contract: BriefingContract) -> String {

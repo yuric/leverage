@@ -3,6 +3,7 @@ import LeverageKit
 
 /// What a builder's tool run answered (CL-6).
 enum BuilderAnswer: Equatable, Sendable {
+    case downgrade(String)
     case evidence(String)
     case cannot(String)
     case access(String)
@@ -25,8 +26,11 @@ enum AnswerParser {
     static let maximumLength = 2000
 
     /// The last evidence or cannot line of the answer.
-    static func builder(_ text: String) -> BuilderAnswer {
+    static func builder(_ text: String, unblocking: Bool = false) -> BuilderAnswer {
         for line in lines(text).reversed() {
+            if unblocking, let reason = value(of: line, after: Prompts.downgradeMarker) {
+                return reason.isEmpty ? .none : .downgrade(reason)
+            }
             if let value = value(of: line, after: Prompts.evidenceMarker) {
                 return value.isEmpty ? .none : .evidence(value)
             }

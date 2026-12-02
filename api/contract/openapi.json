@@ -13739,13 +13739,19 @@
             "type": "string",
             "minLength": 1
           },
+          "builder_tag_access": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string" },
+            "description": "Tag revisions for which this builder requested access during this lease, as tag-<tag UUID>-<revision>. Omitted when empty and from reviewer briefings. Outside the briefing hash."
+          },
           "builder_questions": {
             "type": "object",
             "additionalProperties": {
               "type": "string",
               "format": "uuid"
             },
-            "description": "Questions the runner asked on the current builder lease, by criterion UUID or the key rework. The runner's ask command key takes the form runner-question-<criterion UUID or rework>-<UUID nonce>. Omitted when empty and from reviewer briefings. Outside the briefing hash."
+            "description": "Questions the runner asked on the current builder lease, by criterion UUID, rework or tag-<tag UUID>-<revision>. The runner uses runner-question-<scope>-<UUID nonce>. Omitted when empty and from reviewer briefings. Outside the briefing hash."
           },
           "versions": {
             "$ref": "#/components/schemas/BriefingVersions"

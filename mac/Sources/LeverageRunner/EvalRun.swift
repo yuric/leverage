@@ -592,6 +592,9 @@ enum EvalRun {
             async throws -> PlainOutcome { throw NotCalled() }
         func submitTask(taskID: UUID, _ request: SubmitTaskRequest, key: IdempotencyKey) async throws
             -> PlainOutcome { throw NotCalled() }
+        func updateTag(taskID: UUID, tagID: UUID, _ action: HolderTagAction, key: IdempotencyKey) async throws -> PlainOutcome {
+            throw NotCalled()
+        }
         func releaseTask(taskID: UUID, reason: ReleaseReason, key: IdempotencyKey) async throws -> PlainOutcome {
             throw NotCalled()
         }
