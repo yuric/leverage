@@ -331,6 +331,20 @@ class HostedAppsTest < ActiveSupport::TestCase
 
   def change_items(state: "open") = InboxItem.where(workspace_id: @workspace_id, about_id: @task.id, kind: "app_change_failed", state: state)
 
+  def change_job(item) = Job.find_by!(workspace_id: @workspace_id, kind: "propose_solutions", target_id: item.id)
+
+  def assert_change_job_queued(item, opened, queued)
+    job = change_job(item)
+    assert_equal [ item.id, job.id, opened.id ], [ opened.subject_id, queued.subject_id, queued.cause_id ]
+    assert_equal [ "queued", @task.id, item.revision ], job.values_at(:state, :task_id, :item_revision)
+    job
+  end
+
+  def assert_change_job_withdrawn(job, resolved, withdrawn)
+    assert_equal [ job.target_id, job.id, resolved.id ], [ resolved.subject_id, withdrawn.subject_id, withdrawn.cause_id ]
+    assert_equal "withdrawn", job.reload.state
+  end
+
   test "Share and Remove app are recorded only when the helper reports them done (FR-187)" do
     at(:done)
     before = last_seq
@@ -502,10 +516,14 @@ class HostedAppsTest < ActiveSupport::TestCase
     silent(share)
     before = last_seq
     assert_equal [ share.id ], timer.result.fetch("timed_out_request_ids")
-    assert_equal %w[inbox.opened], events_since(before).map(&:type)
-    assert_equal [ "app", nil ], events_since(before).first.values_at(:actor_kind, :actor_id), "written as the timer"
+    events = events_since(before).to_a
+    assert_equal %w[inbox.opened job.queued], events.map(&:type)
+    opened, queued = events
+    assert_equal [ "app", nil ], opened.values_at(:actor_kind, :actor_id), "written as the timer"
     assert_equal "failed", share.reload.state
-    assert_equal [ { "action_id" => @action.id, "change" => "share_on" } ], change_items.map(&:facts)
+    share_failure = change_items.sole
+    assert_equal({ "action_id" => @action.id, "change" => "share_on" }, share_failure.facts)
+    share_job = assert_change_job_queued(share_failure, opened, queued)
     assert_equal [ "live", false, nil ], card.values_at(:step, :shared, :pending)
     assert_equal [], timer.result.fetch("timed_out_request_ids"), "it times out once"
 
@@ -513,8 +531,14 @@ class HostedAppsTest < ActiveSupport::TestCase
     silent(request("remove_app"))
     before = last_seq
     assert_equal 1, timer.result.fetch("timed_out_request_ids").size
-    assert_equal %w[inbox.resolved inbox.opened], events_since(before).map(&:type)
-    assert_equal [ "remove" ], change_items.map { |item| item.facts["change"] }
+    events = events_since(before).to_a
+    assert_equal %w[inbox.resolved job.withdrawn inbox.opened job.queued], events.map(&:type)
+    resolved, withdrawn, opened, queued = events
+    assert_change_job_withdrawn(share_job, resolved, withdrawn)
+    assert_equal "resolved", share_failure.reload.state
+    removal_failure = change_items.sole
+    assert_equal "remove", removal_failure.facts.fetch("change")
+    assert_change_job_queued(removal_failure, opened, queued)
     assert_equal [ "live", nil ], card.values_at(:step, :pending)
     assert_empty Leverage::Replay.diff(@workspace_id)
     assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
@@ -534,11 +558,15 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "a late Share on reported done after the timeout records the app shared and closes the item" do
     share, item = timed_out("set_app_share", { "shared" => true }, "set_share")
     assert_equal [ "failed", false ], [ share.reload.state, card[:shared] ]
+    job = change_job(item)
     before = last_seq
     assert finish(share).completed?
-    events = events_since(before)
-    assert_equal %w[app.share_set inbox.resolved], events.map(&:type)
-    assert_equal [ { "shared" => true }, "app" ], events.first.values_at(:payload, :actor_kind)
+    events = events_since(before).to_a
+    assert_equal %w[app.share_set inbox.resolved job.withdrawn], events.map(&:type)
+    changed, resolved, withdrawn = events
+    assert_equal [ { "shared" => true }, "app" ], changed.values_at(:payload, :actor_kind)
+    assert_equal changed.id, resolved.cause_id
+    assert_change_job_withdrawn(job, resolved, withdrawn)
     assert_equal [ "finished", "resolved" ], [ share.reload.state, item.reload.state ]
     assert_equal [ "live", true, nil, true ], card.values_at(:step, :shared, :pending, :share_offered)
     before = last_seq
@@ -551,9 +579,14 @@ class HostedAppsTest < ActiveSupport::TestCase
 
   test "a late Remove app reported done after the timeout records the app removed and closes the item" do
     removal, item = timed_out("remove_app", {}, "remove_app")
+    job = change_job(item)
     before = last_seq
     assert finish(removal).completed?
-    assert_equal %w[app.removed inbox.resolved], events_since(before).map(&:type)
+    events = events_since(before).to_a
+    assert_equal %w[app.removed inbox.resolved job.withdrawn], events.map(&:type)
+    removed, resolved, withdrawn = events
+    assert_equal removed.id, resolved.cause_id
+    assert_change_job_withdrawn(job, resolved, withdrawn)
     assert_equal "resolved", item.reload.state
     assert_equal [ "removed", false, false ], card.values_at(:step, :share_offered, :remove_offered)
     assert_equal "invalid_state", refused(finish(removal)), "a result is applied once"
@@ -615,7 +648,8 @@ class HostedAppsTest < ActiveSupport::TestCase
 
   def assert_try_again_queues_the_same_teardown
     item = change_items.sole
-    assert_equal %w[try_again open_task], item.choices
+    job = change_job(item)
+    assert_equal %w[try_again open_task other], item.choices
     assert_equal [ true, false ], card.values_at(:remove_offered, :share_offered)
     assert_equal "invalid_state", refused(apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }))
     before = last_seq
@@ -624,11 +658,16 @@ class HostedAppsTest < ActiveSupport::TestCase
     again = request("remove_app")
     assert_equal [ "deploy", "grant-t1", @workspace_id ], again.params.values_at("scope", "grant_id", "workspace_id")
     assert_equal "open", item.reload.state, "the item waits for the teardown's result"
+    assert_equal "queued", job.reload.state
     assert_equal [ "remove", false ], card.values_at(:pending, :remove_offered)
     assert_equal "invalid_state", refused(apply("remove_app", @owner, { "id" => @action.id })), "not twice at once"
     before = last_seq
     assert finish(again).completed?
-    assert_equal %w[app.removed inbox.resolved], events_since(before).map(&:type)
+    events = events_since(before).to_a
+    assert_equal %w[app.removed inbox.resolved job.withdrawn], events.map(&:type)
+    removed, resolved, withdrawn = events
+    assert_equal removed.id, resolved.cause_id
+    assert_change_job_withdrawn(job, resolved, withdrawn)
     assert_equal "resolved", item.reload.state
     assert_equal "invalid_state", refused(apply("remove_app", @owner, { "id" => @action.id })), "nothing is left to remove"
     assert_equal [ false, false ], card.values_at(:remove_offered, :share_offered)
@@ -658,11 +697,11 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_try_again_queues_the_same_teardown
   end
 
-  test "a failed Remove app of a live app offers only Open task" do
+  test "a failed Remove app of a live app offers Open task and Other" do
     at(:done)
     assert apply("remove_app", @owner, { "id" => @action.id }).completed?
     assert finish(request("remove_app"), "failed").completed?
-    assert_equal %w[open_task], change_items.sole.choices
+    assert_equal %w[open_task other], change_items.sole.choices
   end
 
   # --- the card offers what the server accepts (gate 11) ------------------------
