@@ -106,7 +106,7 @@ struct WorkspaceExportTests {
         var tasks = try #require(object["tasks"] as? [[String: Any]])
         let id = try #require(tasks.first?["id"] as? String)
         let stamp = "2026-10-01T13:25:42.123456Z"
-        let label = "00000000-0000-4000-8000-000000000021"
+        let label = "ab000000-0000-4000-8000-000000000021"
         let agent = "00000000-0000-4000-8000-000000000022"
         tasks[0]["delegate_seat_id"] = agent
         tasks[0]["label_ids"] = [label]
@@ -131,6 +131,9 @@ struct WorkspaceExportTests {
         let export = try LeverageJSON.decoder().decode(WorkspaceExport.self, from: wire)
         let json = try #require(JSONSerialization.jsonObject(with: WorkspaceExportWriter.jsonData(export)) as? [String: Any])
         let rows = try #require(json["tasks"] as? [[String: Any]])
+        let labels = try #require(json["labels"] as? [[String: Any]])
+        #expect(labels.first?["id"] as? String == label)
+        #expect(rows[0]["label_ids"] as? [String] == [label])
         let tags = try #require(rows[0]["tags"] as? [[String: Any]])
         #expect(tags[0]["added_at"] as? String == stamp)
         #expect(tags[0]["target_task_id"] is NSNull)
