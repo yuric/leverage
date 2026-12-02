@@ -139,6 +139,8 @@ test('privacy.html is accurate about Hosted apps', () => {
   assert.match(visible, /hosting service receives the app’s files/)
   assert.match(visible, /Leverage admins can open any app, private ones included, and every such open is recorded/)
   assert.match(visible, /us-east-1/)
+  assert.match(visible, /After an app is taken down, and after your Leverage account is deleted, the hosting service keeps its records of each app, its deploys and its name/)
+  assert.match(visible, /account, workspace and task IDs/)
 })
 
 const fields = ['title', 'brief', 'check', 'delivery']
