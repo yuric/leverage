@@ -35,6 +35,10 @@ class JoinTest < ActionDispatch::IntegrationTest
         assert_response_matches_contract
         assert_equal [ role, connection ], response.parsed_body.values_at("role", "connection")
         text = response.parsed_body.fetch("text")
+        if %w[builder general].include?(role)
+          assert_includes text, "Resolve open Blocked tags before running a criterion"
+          assert_includes text, "use the release reason `blocked`"
+        end
         article = role == "orchestrator" ? "an" : "a"
         assert_equal "You are connected to Leverage as #{article} #{role} agent.", text.lines.first.chomp
         known_kinds = Leverage::Contract.registry.fetch("next_kinds")
