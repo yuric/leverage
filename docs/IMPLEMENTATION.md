@@ -66,177 +66,156 @@ The run ends when the build is done or the owner stops it.
 
 | | |
 | --- | --- |
-| **As of** | 2026-11-30 |
-| **On `main`** | The rules, the PRD with the gate settled, the design reference, the provider-terms record, the skeleton, the contract (milestone 1), the Core loop (milestone 2), Handoff (milestone 3), Rule checks (milestone 4), Questions and approvals (milestone 5), Credentials (milestone 6), the General role and landing prompt ([#20](https://github.com/yuric/leverage/pull/20)), the General mode eval runs and expanded specific-details budget ([#21](https://github.com/yuric/leverage/pull/21)), and the [Imaginarium prompt gallery proposal](imaginarium/PRD.md) ([#22](https://github.com/yuric/leverage/pull/22)), App round 2, the Imaginarium gallery, Subscription steps 1 and 2, and the offline subscription preview with its billing handoff, then pull requests 45 to 57: the post-handoff review fixes, the first public Mac release and shared signup, the builder's blocking question, task comments, automatic agent restarts, hosted sign-in lockout fixes, the hosted account service on AWS, the verified beta downloads, the database-backed Imaginarium catalog, the task-claim lease rules, the `action.stopped` listing fix and the providers and harnesses architecture |
-| **Local deployment record** | The owner's Mac was verified at `a2c63b6` on 2026-11-24. The event-log audit passed for 1 workspace and 10 events. Earlier verified deployments include `2573be4` and `300db09`. Pull requests 41 to 57 are on `main` and are not recorded as verified on the owner's Mac. |
-| **Next** | The first orchestrated run, planned in `docs/runs/first-orchestrated-run.md` (it lands in its own pull request), and Providers phase 1 (see [In flight](#in-flight)). The [subscription decisions](PRD.md#open-decisions) still have to be settled before the billing service is built. |
+| **As of** | 2026-12-01 |
+| **On `main`** | Milestones 0 to 6 (see [Milestones](#milestones)) and everything listed under [Merged since the milestones](#merged-since-the-milestones), up to [#109](https://github.com/yuric/leverage/pull/109). |
+| **Local deployment record** | The owner's Mac was verified at `a2c63b6` on 2026-11-24. The event-log audit passed for 1 workspace and 10 events. Earlier verified deployments include `2573be4` and `300db09`. Pull requests 41 and later are on `main` and are not recorded as verified on the owner's Mac. |
+| **Next** | Directing agents (milestone 8), and the open pull requests under [In flight](#in-flight). |
 
-### Recent merges
+### Merged since the milestones
 
-- App round 1. See the [contract decisions](../api/contract/decisions.md#app-round-1-ui)
-  and question 16. [#29](https://github.com/yuric/leverage/pull/29)
-- The 32-prompt Imaginarium catalog. [#30](https://github.com/yuric/leverage/pull/30)
-- The checked deploy of the Age of Lever marketing page. [#31](https://github.com/yuric/leverage/pull/31)
-- The event-log audit fix for sign-ups recorded before DB-53. [#32](https://github.com/yuric/leverage/pull/32)
-- The marketing demo order puts Handoff before Imaginarium. [#33](https://github.com/yuric/leverage/pull/33)
-- Implementation status and managing-agent handoff. [#34](https://github.com/yuric/leverage/pull/34)
-- App round 2. [#35](https://github.com/yuric/leverage/pull/35)
-- Imaginarium gallery. [#36](https://github.com/yuric/leverage/pull/36)
-- Markdown lint workflow update. [#37](https://github.com/yuric/leverage/pull/37)
-- Approval secret scan self-test fix. [#38](https://github.com/yuric/leverage/pull/38)
-- Approval field decision and deployment record. [#39](https://github.com/yuric/leverage/pull/39)
-- Subscription step 1: Rules, appearance settings and Login copy. [#40](https://github.com/yuric/leverage/pull/40)
-- Subscription step 2: account row and menu. [#41](https://github.com/yuric/leverage/pull/41)
-- What Leverage does, in the README and contributing guide. [#42](https://github.com/yuric/leverage/pull/42)
-- Offline subscription preview and billing handoff, documents only. [#43](https://github.com/yuric/leverage/pull/43)
-- The event-log audit fix for a credential switch after an action override. [#44](https://github.com/yuric/leverage/pull/44)
-- An app-run builder asks a blocking question when it cannot finish a
-  criterion. The Questions and approvals case follows it through the
-  owner's answer with stand-in tools. See question 23.
-  [#48](https://github.com/yuric/leverage/pull/48)
-- Task comments and inline answers implement FR-045 through FR-047.
-  [#49](https://github.com/yuric/leverage/pull/49)
-- Automatic agent restarts, their Needs you item and roster presence
-  implement FR-048 through FR-050. With stand-in tools, the end-to-end
-  case timed out waiting for the first restart on the baseline. With the
-  change, the sweep restarted the agent three times, the item opened, and
-  replay, audit and the secret scan passed. See question 25.
-  [#50](https://github.com/yuric/leverage/pull/50)
-- The fixes from the 2026-11-25 review of pull requests 34 to 44 and of
-  the whole repository. The choices made for the owner are question 22.
+The pull requests hold the detail; git history keeps it.
+
+- **The General role and landing prompt**, and the General mode eval runs.
+  [#20](https://github.com/yuric/leverage/pull/20),
+  [#21](https://github.com/yuric/leverage/pull/21)
+- **The Imaginarium**: the proposal, the 32-prompt catalog, the gallery and
+  the database-backed catalog.
+  [#22](https://github.com/yuric/leverage/pull/22),
+  [#30](https://github.com/yuric/leverage/pull/30),
+  [#36](https://github.com/yuric/leverage/pull/36),
+  [#55](https://github.com/yuric/leverage/pull/55)
+- **App rounds 1 and 2.** [#29](https://github.com/yuric/leverage/pull/29),
+  [#35](https://github.com/yuric/leverage/pull/35)
+- **The marketing page**: its checked deploy, the demo order, verified beta
+  downloads and the beta access form with owner alerts (FR-120).
+  [#31](https://github.com/yuric/leverage/pull/31),
+  [#33](https://github.com/yuric/leverage/pull/33),
+  [#53](https://github.com/yuric/leverage/pull/53),
+  [#102](https://github.com/yuric/leverage/pull/102)
+- **Event-log audit fixes.** [#32](https://github.com/yuric/leverage/pull/32),
+  [#44](https://github.com/yuric/leverage/pull/44)
+- **The managing-agent handoff to Codex.**
+  [#34](https://github.com/yuric/leverage/pull/34)
+- **Subscription**: Rules, appearance and Login copy; the account row and
+  menu; the offline preview and billing handoff; ADR 0023; the stored state
+  and payment problems; the Stripe sandbox service; the Subscription page;
+  receipts, plan change, cancellation and the next payment (FR-001 to
+  FR-025). [#40](https://github.com/yuric/leverage/pull/40),
+  [#41](https://github.com/yuric/leverage/pull/41),
+  [#43](https://github.com/yuric/leverage/pull/43),
+  [#62](https://github.com/yuric/leverage/pull/62),
+  [#66](https://github.com/yuric/leverage/pull/66),
+  [#68](https://github.com/yuric/leverage/pull/68),
+  [#78](https://github.com/yuric/leverage/pull/78),
+  [#87](https://github.com/yuric/leverage/pull/87)
+- **The review fixes of 2026-11-25** for pull requests 34 to 44 and the
+  whole repository (question 22).
   [#45](https://github.com/yuric/leverage/pull/45)
-- Dependabot's bootsnap update in `api/`.
-  [#46](https://github.com/yuric/leverage/pull/46)
-- The first public Mac release and shared signup: the release manifest, the
-  hosted account clients and the first-public-release requirements. See the
+- **The first public Mac release and shared signup**, the hosted account
+  service on AWS, hosted sign-in lockout fixes (question 26), the CAIO beta
+  deploy, the offline lease clock checks, release path and withdrawal
+  drills, and the public build's sign-in check. See the
   [release requirements](first-public-release.md).
-  [#47](https://github.com/yuric/leverage/pull/47)
-- Hosted sign-in no longer locks the owner out: leases are budgeted from
-  the Mac's own clocks, adoption waits are isolated, and the agent restart
-  timer waits for hosted workspace access to resume. See question 26.
-  [#51](https://github.com/yuric/leverage/pull/51)
-- The shared Leverage account service on AWS: the
-  [templates and operator checks](../infra/accounts/README.md).
-  [#52](https://github.com/yuric/leverage/pull/52)
-- Verified beta downloads on Age of Lever.
-  [#53](https://github.com/yuric/leverage/pull/53)
-- The task-claim lease rules (FR-055 through FR-058): give-back, renewal
-  on a builder comment, the Ready reminder and the silence budget by
-  connection type. See question 27 and
-  [Shipped rules](PRD.md#shipped-rules).
+  [#47](https://github.com/yuric/leverage/pull/47),
+  [#51](https://github.com/yuric/leverage/pull/51),
+  [#52](https://github.com/yuric/leverage/pull/52),
+  [#58](https://github.com/yuric/leverage/pull/58),
+  [#63](https://github.com/yuric/leverage/pull/63),
+  [#69](https://github.com/yuric/leverage/pull/69),
+  [#76](https://github.com/yuric/leverage/pull/76),
+  [#77](https://github.com/yuric/leverage/pull/77)
+- **The builder's blocking question** (question 23), **task comments**
+  (FR-045 to FR-047, question 24) and **automatic agent restarts**
+  (FR-048 to FR-050, question 25).
+  [#48](https://github.com/yuric/leverage/pull/48),
+  [#49](https://github.com/yuric/leverage/pull/49),
+  [#50](https://github.com/yuric/leverage/pull/50)
+- **The task-claim lease rules** (FR-055 to FR-058, question 27).
   [#54](https://github.com/yuric/leverage/pull/54)
-- The database-backed Imaginarium catalog and its covers. It updates
-  FR-026 through FR-029; the four open questions are still the owner's
-  (question 28). [#55](https://github.com/yuric/leverage/pull/55)
-- `action.stopped` is listed for a rule turned off or removed.
-  [#56](https://github.com/yuric/leverage/pull/56)
-- The providers and harnesses architecture:
-  [ADR 0022](adr/0022-providers-and-harnesses.md) and FR-059 to FR-084.
-  [#57](https://github.com/yuric/leverage/pull/57)
+- **Export workspace** (FR-085) and **deleting the hosted account**
+  (FR-086). [#64](https://github.com/yuric/leverage/pull/64),
+  [#67](https://github.com/yuric/leverage/pull/67),
+  [#82](https://github.com/yuric/leverage/pull/82)
+- **Providers and harnesses** ([ADR 0022](adr/0022-providers-and-harnesses.md),
+  FR-059 to FR-084): the architecture, the descriptors in
+  `api/contract/providers/`, provider facts read from them, one
+  translation per harness and the provider-name lint.
+  [#57](https://github.com/yuric/leverage/pull/57),
+  [#65](https://github.com/yuric/leverage/pull/65),
+  [#70](https://github.com/yuric/leverage/pull/70) to
+  [#72](https://github.com/yuric/leverage/pull/72),
+  [#74](https://github.com/yuric/leverage/pull/74),
+  [#75](https://github.com/yuric/leverage/pull/75),
+  [#79](https://github.com/yuric/leverage/pull/79),
+  [#80](https://github.com/yuric/leverage/pull/80),
+  [#83](https://github.com/yuric/leverage/pull/83),
+  [#85](https://github.com/yuric/leverage/pull/85)
+- **Providers phase 2a: API tokens through opencode**
+  ([ADR 0024](adr/0024-tokens-through-opencode.md); the run's record is
+  [runs/phase-2a-run.md](runs/phase-2a-run.md)). The Claude API, OpenAI
+  API, Gemini API and Grok API tokens carry out work, and OpenRouter
+  followed once the owner answered question 29.
+  [#90](https://github.com/yuric/leverage/pull/90) to
+  [#101](https://github.com/yuric/leverage/pull/101),
+  [#104](https://github.com/yuric/leverage/pull/104),
+  [#108](https://github.com/yuric/leverage/pull/108)
+- **The first orchestrated run**, planned and closed in
+  [runs/first-orchestrated-run.md](runs/first-orchestrated-run.md).
+  [#61](https://github.com/yuric/leverage/pull/61),
+  [#86](https://github.com/yuric/leverage/pull/86),
+  [#89](https://github.com/yuric/leverage/pull/89)
+- **The Directing agents requirements** (FR-121 to FR-154).
+  [#100](https://github.com/yuric/leverage/pull/100)
+- **The admin page** (FR-087 to FR-103), accepted with
+  [docs/admin/PRD.md](admin/PRD.md) and built by Codex, then the account
+  forms' Origin fix (question 30).
+  [#103](https://github.com/yuric/leverage/pull/103),
+  [#105](https://github.com/yuric/leverage/pull/105),
+  [#109](https://github.com/yuric/leverage/pull/109)
+- **Smaller fixes and chores**: the Markdown lint workflow, the approval
+  secret scan self-test, the approval field decision, the README's
+  description, `action.stopped` listing, the Privacy and Terms drafts,
+  Change on an unchanged seat, job order, and changelog fragments.
+  [#37](https://github.com/yuric/leverage/pull/37) to
+  [#39](https://github.com/yuric/leverage/pull/39),
+  [#42](https://github.com/yuric/leverage/pull/42),
+  [#46](https://github.com/yuric/leverage/pull/46),
+  [#56](https://github.com/yuric/leverage/pull/56),
+  [#60](https://github.com/yuric/leverage/pull/60),
+  [#73](https://github.com/yuric/leverage/pull/73),
+  [#81](https://github.com/yuric/leverage/pull/81),
+  [#84](https://github.com/yuric/leverage/pull/84),
+  [#88](https://github.com/yuric/leverage/pull/88)
+
+What is not verified for API tokens: no real opencode has run on any
+token; every opencode fact is read from its source at release 2.4.3
+([the spike](research/multi-provider-architecture/research/opencode-spike.md))
+and every case runs the stand-in opencode; and every limit and sign-out
+rule of a token provider, and every opencode reply file, is `invented`
+(ADR 0009) until a real reply is recorded.
 
 ### In flight
 
-- Admin page v1. The owner accepted it on 1 December 2026: the requirements
-  are in [the PRD](PRD.md#admin-page) as FR-087 to FR-103, with the design,
-  screen decisions and what ships first in
-  [docs/admin/PRD.md](admin/PRD.md). Codex is building it on `codex/admin-v1`
-  from `main` in [#105](https://github.com/yuric/leverage/pull/105).
-  Claude reviews and approves it before merge. Hosted apps stay a proposal in
+As GitHub showed on 2026-12-01:
+
+- **Directing agents (milestone 8).** Codex is building it on
+  `codex/directing-agents` in draft
+  [#107](https://github.com/yuric/leverage/pull/107).
+- **In-place app updates above the account menu** (FR-001), on
+  `codex/sidebar-app-update` in
+  [#106](https://github.com/yuric/leverage/pull/106).
+- **A Stripe test-mode acceptance check of the admin page** is running
+  outside a pull request; its result is recorded here when it ends.
+- **Hosted apps** stay a proposal in
   [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) until a Lambda spike and a
   second eng review.
-
-- The public marketing beta request and owner alerts are tracked in
-  [#102](https://github.com/yuric/leverage/pull/102). The marketing deploy
-  verifies the published page and a test request verifies owner delivery.
-
-- The unattended deploy of the latest approved Mac beta on CAIO is open as
-  [#58](https://github.com/yuric/leverage/pull/58), not merged.
-
-- Providers and harnesses. The owner accepted
-  [ADR 0022](adr/0022-providers-and-harnesses.md), and its requirements are in
-  [the PRD](PRD.md#providers-and-harnesses) as FR-059 to FR-084. The research
-  and the three voted proposals are in
-  [research/multi-provider-architecture/](research/multi-provider-architecture/README.md).
-  No code has changed yet: `api/contract/providers/` does not exist.
-  Phase 1 (descriptors, capability facts, the CLI port clean-up and the
-  moved detectors, about 6 to 9 weeks) starts with the pull request that
-  creates it and its README guide (FR-084). How a task runs on an API token
-  was decided in ADR 0024 and built in phase 2a (see below).
-
-- The public Mac release has open gates. The initial manifest has no
-  candidate, and the signed installer and the site still need a rehearsal
-  against the [release requirements](first-public-release.md), including the
-  first-user rehearsal. The hosted account service's templates are merged
-  ([#52](https://github.com/yuric/leverage/pull/52)); whether its stacks are
-  provisioned in production, and the IAM bootstrap, private database, mail
-  delivery and external verification checks, are operational steps this file
-  cannot verify.
-
-### Providers phase 2a: API tokens through opencode
-
-The owner chose path 2a on 2026-12-01: an API token carries out work
-through a command-line harness that takes a key, opencode first, and
-delegated its decisions, which
-[ADR 0024](adr/0024-tokens-through-opencode.md) records. The run's
-record, with what it met, is [runs/phase-2a-run.md](runs/phase-2a-run.md).
-What merged, in order:
-
-- The ADR. [#90](https://github.com/yuric/leverage/pull/90)
-- The token from the helper to the runner on standard input (FR-069).
-  [#91](https://github.com/yuric/leverage/pull/91)
-- The contract: `harnesses/opencode.json`, each token provider's chat
-  endpoint and outcome rules, and the priced model snapshot.
-  [#92](https://github.com/yuric/leverage/pull/92)
-- The app: a token's model and per-run ceiling at Add credential, Token
-  stopped working, and a working token offered by Connect, Change and
-  Handoff. [#93](https://github.com/yuric/leverage/pull/93)
-- The runner's opencode translation, spend and ceiling.
-  [#94](https://github.com/yuric/leverage/pull/94)
-- The server: candidates, `start_seat`'s harness and kind, the budget
-  hold at the per-run ceiling and `set_spend_ceiling`.
-  [#95](https://github.com/yuric/leverage/pull/95)
-- The made-up token provider added by data alone in CI.
-  [#96](https://github.com/yuric/leverage/pull/96)
-- The follow-ups for the app's spend-ceiling wiring and a token review's
-  spend report ([#97](https://github.com/yuric/leverage/pull/97),
-  [#98](https://github.com/yuric/leverage/pull/98)) and the app tests'
-  made-up harness ([#99](https://github.com/yuric/leverage/pull/99)).
-- The switch-on: `scripts/e2e_tokens.sh` and the Claude API, OpenAI API,
-  Gemini API and Grok API descriptors set to `runs_work: true` (FR-071,
-  ADR 0024 item 21). OpenRouter followed in its own pull request once the
-  owner answered question 29.
-
-Pull requests 95 to 99 were open when the switch-on was written; its
-description says which had merged when it was opened.
-
-What is not verified:
-
-- No real opencode has run, on any token. Every opencode fact is read from
-  its source at release 2.4.3
-  ([the spike](research/multi-provider-architecture/research/opencode-spike.md)),
-  and every case runs the stand-in opencode.
-- Every limit and sign-out rule of a token provider, and every opencode
-  reply file, is `invented` (ADR 0009) until a real reply is recorded.
-- ADR 0024 is Proposed until the owner reads it.
-
-### General role and landing prompt on `main`
-
-The other four roles keep their existing work behavior. The new restart
-on a role change applies only to running seats the app manages when
-changing to or from General. The new Gemini review pass-over applies
-only to General seats.
-
-The review fixes make orchestrator recovery test each eligible retry,
-surface an independent reviewer or account wait per task, and give General
-builds, reviews and jobs their instructions in the corresponding material.
-The General eval runs covered app-managed default models. New prompt
-confirms the replacement before displaying paste instructions.
-
-The second review fixes apply the build claim standing test to Ready
-account waits on the board and task page. Both reads preserve the
-builder's login wait when a General seat that reviewed the task cannot
-claim it. The PRD's first-build briefing description specifies the work
-instructions a General seat receives.
+- **The public Mac release has open gates.** The signed installer and the
+  site still need a rehearsal against the
+  [release requirements](first-public-release.md), including the
+  first-user rehearsal. Whether the hosted account service's stacks are
+  provisioned in production, and its IAM bootstrap, private database, mail
+  delivery and external verification checks, are operational steps this
+  file cannot verify.
 
 ## Milestones
 
@@ -255,7 +234,7 @@ the PRD's milestone list. How the build is run locally is in
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
 | 7 | Analytics page | Not in this build | | See question 1 |
-| 8 | Directing agents | Not started | | The owner accepted six features on 2026-12-01 and kept every choice recorded under the PRD's Open decisions. Requirements FR-121 to FR-154; design and build order in [docs/directing/PRD.md](directing/PRD.md) |
+| 8 | Directing agents | In progress | [#107](https://github.com/yuric/leverage/pull/107) (draft) | The owner accepted six features on 2026-12-01 and kept every choice made in writing them down. Requirements FR-121 to FR-154; design and build order in [docs/directing/PRD.md](directing/PRD.md). Codex builds it |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
 `Not in this build`.
@@ -370,10 +349,6 @@ from that record, or settles what it left open:
   `who_in_other_rows`.
 - **The helper's check names and failure codes** are enums inside
   `openapi.json`, not registry lists, because nothing else uses them.
-- **Commit trailers.** The agents of this milestone signed their commits
-  `Co-Authored-By: Claude Opus 5.5`, the model they ran on.
-- **The branch merged `main`** after the skeleton landed, so that the
-  milestone's checks run against the merged skeleton.
 
 ### The Core loop milestone
 
@@ -497,8 +472,6 @@ Where the build differs from the plan, or settles what it left open:
   only until the type's pull request merged.
 - **The Swift copy of the contract** also holds the operations and the
   interface schema's own enums, and `HoldReason.isInBlocked`.
-- **Each package committed its own work** by explicit path, the red tests
-  first; the plan had the managing agent commit.
 
 ### The Handoff milestone
 
@@ -659,94 +632,9 @@ Where the build differs from the plan, or settles what it left open:
   concurrently updated"; two runs on one database collided on its grants.
 - **The traces' setup** gives signed-out logins a verification time and
   seats no run credential; the trace runner and eligibility fill both in.
-- **Each package committed its own work** by explicit path, the red tests
-  first; one package worked in a worktree of its own.
 
-What the adversarial review of the milestone found, and what changed (one
-failing test first for each):
-
-- **A second report on a held task is refused.** A limit or sign-out
-  report on a task that already waits on a credential hold is
-  `invalid_state`: no run is on it (HE-21), so the report is stale, and it
-  used to open a second hold and a second item.
-- **A signed-out login the task passes over is no reason to hold it.** A
-  login rule 3 passes over for the task (its minimum strength rank) makes
-  no hold `credential_signed_out`, gets no "Account signed out" item, and
-  does not stop `wait_ready`'s `credential_limit` cause; a hold left with
-  no item and no due time after Sign in again gets the item for what
-  still blocks it.
-- **A lease restarts from the hold's effective close**, the due time a
-  timer closes it at, not the sweep's later time (PRD L118).
-- **A reset time further off than its window can last is none**: more than
-  6 hours after the report for the five-hour window, 8 days for the weekly
-  and per-model windows, 32 days for spend or no window. Only a time after
-  "resets", "reset at" or "try again at" on the same line of a reply is a
-  reset time, never a log line's own timestamp, nor a time after a bare
-  "reset" or a "try again" with no "at".
-- **A sign-out is reported only on the tool's own word.** A status command
-  that fails, crashes or prints neither its signed-in nor its signed-out
-  reply is "could not tell". Codex's status is read by its recorded "Not
-  logged in", not by its exit code. Grok's standard output, the agent's
-  answer, is never read for a limit or a sign-out, and no detector reads a
-  run that a signal killed.
-- **No dump of a database with no workspace.** After the volume is lost
-  the backup does not dump the new, empty database; it says so once and
-  looks again every 30 seconds, so the first dump follows the owner's
-  sign-up. The smoke run signs up a made-up owner for it, and the drill
-  starts every service on an emptied cluster and checks that no dump was
-  made.
-- **A restore goes through a staging database**, renamed over the old one
-  only after the replay test passes there; `bin/restore` also reads the
-  dump's list first. A failed step of any kind, or a database that cannot
-  be dropped, removes the staging database and leaves the old one as it
-  was.
-- **The backup service has no login-role password or URL**, and the
-  scripts' backup folders are sticky (mode 1777).
-- **The reply-file check reads every decoded string** of a file and of the
-  JSON its outputs hold, and any field named for an email, plan,
-  organisation, account or tier; Claude's recorded sign-out reply has its
-  `service_tier` scrubbed.
-- **The inbox cursor is checked against the log** when the app starts, and
-  started again from 0 when it is of another log.
-- **Smaller ones:** Sign in again for Gemini says to sign in to
-  Antigravity, not to a window; editing a Ready task, or an In review task
-  no reviewer holds, and its log line say nothing of an agent stopping; a
-  signed-out account's card never shows a reset time; a released review's
-  log line says it waits for a reviewer with an available account;
-  `report_request_progress` takes Sign in again's checks; a seat change
-  that changes nothing writes no event; DEPLOY.md gives a dump on demand.
-
-A second review, of those fixes, found five more (all minor), each fixed
-with a test that failed first or with its sentence made true: the
-end-to-end wait test fails, rather than passing over the card's check,
-when the hold closed before the board was read, and its reset is 30
-seconds ahead so that the board is read while the hold is open; a restore
-drops its staging database on a failed step of any kind and when the
-database it would replace cannot be dropped; a reset time is read only
-after "resets", "reset at" or "try again at"; and ADR 0010, the health
-read's comment and the Grok row of the detection table say what the code
-and the reply file say.
-
-After that review, a crashed test run left a fake helper running, which
-led to three fixes in the app's helper supervisor, each with a test that
-failed first. A stop waits for every helper an earlier stop asked to stop,
-so a quit that follows a Sign out does not leave first. A start while a
-stop still waits for the helper waits for it too and then starts a new
-one, so Sign out then Sign in at once leaves a helper running. The state
-reads stopped from the moment a stop begins. The fake helper ends with
-the test process that started it. A third review then found the
-following, each fixed with a test that failed first:
-
-- **A stop during a waiting start starts nothing.** No test covered it
-  before; a start whose wait a stop overtakes returns stopped and issues
-  no token.
-- **A helper whose app was gone before it looked stops at once.** The
-  helper watched the app only when its parent was not launchd, so an app
-  that died between starting the helper and the helper's first lines left
-  a helper running with its token. It now stops as when the app goes
-  later, as a runner does when its helper was gone first.
-- **The contract README lists the task page's two waiting fields** among
-  the milestone's additions.
+The adversarial reviews of the milestone and their fixes are in its pull
+request, [#14](https://github.com/yuric/leverage/pull/14).
 
 ### The Rule checks milestone
 
@@ -916,46 +804,11 @@ Where the build differs from the plan, or settles what it left open:
 - **The generator's self-test** asks a doctored registry what an empty
   provider list gives, since the committed list now holds the eval's
   results.
-- **Each package committed its own work** by explicit path, the red tests
-  first; most worked in a worktree of their own and brought their commits
-  onto the branch themselves.
 
-The API suite failed now and then on the owner's Mac. Each cause was fixed
-with a test that failed first:
-
-- **At most eight test workers.** `bin/rails test` started one worker per
-  processor (20 on the owner's Mac), and with the race tests' twenty
-  threads passed PostgreSQL's 100 connections ("too many clients
-  already"). Workers are now one per processor up to eight
-  (`PARALLEL_WORKERS` still overrides), the three twenty-thread race tests
-  run one at a time across the workers, and a test holds the worst case
-  (68 connections with eight workers) under the server's limit.
-- **A command's time never goes back.** The database clock steps back on
-  Docker Desktop for Mac (0.59 ms was seen), and a command then took a
-  time before the last event's and wrote a step that closed before it
-  opened. The time a command takes under the workspace lock is now at
-  least one microsecond after the workspace's last event (PRD L219, L825),
-  and an event a workspace timer writes on a task takes effect no earlier
-  than that task's latest event (L120, L220). DB-5 and the contract's
-  README say so.
-- **A rule turned off while its command waits no longer blocks**, even
-  when its check had already failed: the engine lets the move through
-  (L380, L976) and the log audit now agrees.
-- **Replay holds a provisional claim for its blocking checks only**: a
-  warn rule's check never keeps a claim waiting, so the claim ends when
-  its last blocking check fails (DB-43 now says so).
-- **"No reviewer is eligible" opens right after a review lease ends**,
-  wherever the lease timer runs: as the sweep's command, or inside another
-  command before its refusals or in a claim's search, also when that
-  command is then refused. The lease timer writes the item next to its
-  own event and at its time, before the task's later timers (SM-42,
-  L120).
-- **Claim-next does not time out the queued jobs it could claim.** It
-  still applies the timers of the job its seat holds, as any seat's
-  command does. It never hands out a job past its due time, the sweep
-  records the miss within 15 seconds at the due time, and claim-next's
-  state row writes no `job.timed_out`. No requirement or audit rule needs
-  the miss sooner.
+The fixes for the API suite's intermittent failures on the owner's Mac (at
+most eight test workers, a command time that never goes back, and four
+engine fixes found by them) are in
+[#15](https://github.com/yuric/leverage/pull/15).
 
 ### The Questions and approvals milestone
 
@@ -1053,29 +906,9 @@ with a test that failed first:
 - **CT-4, CT-5, CT-6.** Dedicated usage fixture suites, three
   credential workflows and the recorded stand-in calls cover parsing,
   timeout isolation, safe reads, audit and replay.
-- **Finishing integration.** Walk seed 290 showed that Offer task again
-  could record a fresh lease while an action still blocked approval.
-  The command and state table now use the existing approvals guard.
-- **Final integration.** Walk seed 991672114 found an override that
-  reentered an action and stopped it on another failed gate. The audit
-  checks the app actor, earlier failed check and matching action for
-  this case. Removed credential IDs remain reserved in the workspace,
-  the API enforces one Grok login, and reorder resolves an item whose
-  account is no longer a candidate. Refresh and the sweep can replace an
-  abandoned usage pickup after 90 seconds.
-- **Contract reconciliation.** An exact empty order is accepted for
-  an empty added set. The response example pairs its credential with
-  the matching reading. The API validates the row and filters
-  UUID-shaped names and plans from logs. The case where a hold regains
-  a dated candidate is described in the Handoff paragraphs and the
-  Needs you contract. The earlier summary cells remain as written.
-- **Adversarial review.** Limits retain their start through overlapping
-  refusals. A reading that restores a candidate reassesses the wait in
-  that command. The API bounds observation times, compares places
-  among added credentials at reorder and leaves an unchanged rename
-  event-free. Needs you offers automatic recovery when a reading
-  identifies a tested tool version. The Codex reader completes after
-  receiving the required replies and reaping the child.
+
+The integration and adversarial review fixes are in
+[#17](https://github.com/yuric/leverage/pull/17).
 
 ### Credentials readers and recordings
 
@@ -1117,59 +950,31 @@ The interface decisions are recorded in the
 ### App round 2
 
 The [App round 2 contract](../api/contract/decisions.md#app-round-2-ux)
-records the changes. The owner's approvals below are quoted from the
-managing agent's Codex session; times are UTC, and 2026-11-25 before
-07:00 UTC is still 2026-11-24 on the owner's Mac.
+records the changes, and the other choices made for the owner are
+question 17.
 
 - With Deliver tasks off and Work on tasks on, the agent takes only the
   reviews and jobs its role allows. Native and Prompt seats both show
-  Create tasks, and the server enforces it; task creation is available to
-  Prompt agents in this round, and the Native runner does not expose the
-  call to provider tools. These are the two defaults of the handoff. The
-  owner approved them at 00:21 UTC on 2026-11-25: "Go ahead and finish
-  Round 2 from the verified branch. Use the defaults from the handoff".
+  Create tasks, and the server enforces it; the Native runner does not
+  expose the call to provider tools. The owner approved both defaults on
+  2026-11-24.
 - Turning off Deliver tasks also gives back the Working task (UX-11a).
-  That part is the managing agent's reading, not the owner's; see
-  question 17.
-- The owner's Add task form keeps its "What goes out at the end" field,
-  with that exact label, for outward actions that go through approval,
-  and the outward-action approval behavior is unchanged. The managing
-  agent offered keeping, renaming or removing the field and closed with
-  "Want me to start Settings with that “Same as this Mac” default, keep
-  the approval field as is, and fix the flaky test?". The owner answered
-  at 01:51 UTC on 2026-11-25: "All good. Approved. All three. Continue".
+  That is the managing agent's reading, not the owner's (question 17).
+- The Add task form keeps its "What goes out at the end" field, with that
+  label, and the outward-action approval behavior is unchanged. The owner
+  approved this on 2026-11-24.
+- Native Codex and Grok have no effort drop-down. UX-15 records the
+  documentation checked for each tool.
 
-The other choices made for the owner in this round are question 17.
-Native Codex and Grok have no effort drop-down in this round. UX-15
-records the documentation checked for each tool in the contract.
+### Subscription
 
-### Subscription step 1
-
-FR-005, FR-006 and FR-025 cover the Rules tab, the appearance controls
-under Leverage > Settings (⌘ ,), and the Login label. The owner approved
-Same as this Mac as the default. The managing agent offered Light and
-Dark only, or Same as this Mac as the default, and closed with "Want me
-to start Settings with that “Same as this Mac” default, keep the approval
-field as is, and fix the flaky test?". He answered "All good. Approved.
-All three. Continue" in the managing agent's Codex session at 01:51 UTC
-on 2026-11-25 (2026-11-24 on his Mac). This step uses the existing local
-app and its macOS preferences. The account menu and billing follow the
-[remaining subscription steps](PRD.md#build-order-for-subscription).
-
-### Subscription step 2
-
-The account row and menu are the second item in the
-[Subscription build order](PRD.md#build-order-for-subscription).
-They use the owner's existing session, Settings window and sign-out
-action. The next step concerns the subscription service.
-
-### Subscription preview
-
+The owner approved Same as this Mac as the default appearance on
+2026-11-24 (FR-005). The subscription's working assumptions that still
+await the owner are in the PRD's [Open decisions](PRD.md#open-decisions).
 The [offline subscription preview](subscription/README.md#interactive-preview)
-exercises checkout and management with sample data while billing setup is
-pending. The [billing handoff](subscription/billing-handoff.md) lists the
-configuration and sandbox checks for the service. Steps 3 and 4 still depend
-on the [subscription decisions](PRD.md#open-decisions).
+exercises checkout and management with sample data, and the
+[billing handoff](subscription/billing-handoff.md) lists the service's
+configuration and sandbox checks.
 
 ## What the Rule checks milestone proves, and how far
 
@@ -1634,16 +1439,6 @@ passed all three cases, with 33, 23 and 74 events respectively. This
 exercises the Linux-built token path. The hosted x86_64 job remains
 unverified by the local package.
 
-Before the adversarial review, final integration exercised 124 focused
-API tests with 985 assertions.
-The full API suite passed 4,208 tests with no failures, errors or skips.
-The 1,000-walk gate reported 1,007 tests and 8,073 assertions.
-The Mac suite reported 1,562 tests in 177 suites. Its 29 environment
-gates cover the separately invoked end-to-end cases and real developer
-checks. No gate waits for another package. The Refresh count test now
-scopes its assertion to its own workspace and proves an unrelated
-workspace's old request stays untouched.
-
 After the review fixes, the API suite passed 4,227 tests on each of
 three seeds. The 1,000-walk gate passed 1,007 tests. The full Mac suite
 passed 1,572 tests in 177 suites, and the pinned arm64 Linux build ran
@@ -1706,8 +1501,8 @@ skeleton's pull request description, as rule AR-004 asks.
    holds any such step and records it here, because it cannot be undone
    while the owner is away.
 4. **The PRD's open decisions that the build will reach.** The PRD's "Open
-   decisions" table lists what is not settled, among them what carries out a
-   task on an API token, how a credential's model is set, how the helper
+   decisions" table lists what is not settled, among them how a credential's
+   model is set, how the helper
    signs in to the server, and how the parts are installed without a
    terminal. *Chosen meanwhile:* the managing agent settles each one when
    the build reaches it, records the choice here and in the PRD, and
@@ -3263,38 +3058,27 @@ skeleton's pull request description, as rule AR-004 asks.
       prompts the owner has not edited, since catalog prompts are written to
       pass it.
 
-29. **OpenRouter in the tokens' switch-on.** ADR 0024 item 21 switches on
-    every token provider whose descriptor names a documented `openai_chat`
-    endpoint, and OpenRouter's does. FR-075 asks the owner to decide,
-    before an aggregator's token carries out work, whether the provider
-    rule compares the vendor of the model it runs, and the PRD's open
-    decisions table lists that as not settled. ADR 0024 item 20 keeps
-    OpenRouter its own provider, but the ADR is Proposed.
-    *Chosen meanwhile:* the switch-on turns on the Claude API, the OpenAI
-    API, the Gemini API and the Grok API, and leaves OpenRouter off.
-    **Alternative.** Accept item 20 as the FR-075 decision and switch
-    OpenRouter on in a pull request of its own.
-    **Answered 2026-12-01:** the owner chose the alternative. OpenRouter
-    counts as its own provider and carries out work through opencode.
+29. **OpenRouter in the tokens' switch-on.** Answered 2026-12-01: OpenRouter
+    counts as its own provider and carries out work through opencode
+    (FR-075, [#108](https://github.com/yuric/leverage/pull/108)). The number
+    is kept so that references to later questions stay valid.
 
-30. **Admin v1.** The owner specified that the web task retries a pending
-    Stripe Customer email on the next admin save, on Retry, or through
-    `accounts:sync_stripe_emails`. An automatic retry in the mail worker
-    would require giving that worker Stripe secrets. Should a future release
-    schedule a separate web task for these retries?
-    The deletion notice for an admin deletion reads “Your Leverage account
-    was deleted by the Leverage team.” The owner reviews that wording.
-    The browser check found that account forms sent a null Origin with
-    `Referrer-Policy: no-referrer` and Rails refused it. Every account page
-    now uses `same-origin` to preserve the Origin for CSRF checks.
-    For `last_admin`, the Mac currently shows “Leverage couldn’t confirm
-    the deletion. Check your connection and try again.” Should it show the
-    reason the account service gives instead?
-    The admin plan failure uses the States table’s typographic apostrophe.
-    The earlier billing runbook granted Subscriptions read access. The
-    existing plan and cancel calls update subscriptions, so the runbook
-    now names Subscriptions write access alongside Prices read access.
-    The operator verifies those restricted-key permissions before rollout.
+30. **Admin v1** ([#105](https://github.com/yuric/leverage/pull/105)).
+    - **Retrying a pending Stripe Customer email.** The web task retries it
+      on the next admin save, on Retry, or through
+      `accounts:sync_stripe_emails`. An automatic retry in the mail worker
+      would give that worker Stripe secrets. Should a future release
+      schedule a separate web task for these retries?
+    - **The deletion notice.** For an admin deletion it reads "Your
+      Leverage account was deleted by the Leverage team." The owner
+      reviews that wording.
+    - **`last_admin` on the Mac.** The Mac shows "Leverage couldn't
+      confirm the deletion. Check your connection and try again." Should it
+      show the reason the account service gives instead?
+    - **The billing runbook's restricted key** now names Subscriptions
+      write access alongside Prices read access, because the plan and
+      cancel calls update subscriptions. The operator verifies those
+      permissions before rollout.
 
 ## Waiting for the owner
 
@@ -3304,29 +3088,14 @@ run is also listed here until the owner has read it.
 
 | Item | What is waiting |
 | --- | --- |
-| [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105) and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | Claude reviews and approves the change. The owner reads the profile storage decision and the questions in item 30. |
-| [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102) and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and acknowledge the PR after review. |
+| AI-assistance boxes on merged pull requests | Both boxes are unticked on every merged pull request until the owner reads it and ticks the second. Pull requests 3 to 7 were merged on the owner's instruction before the run started; 8 to 10 and 12 to 16 (the PRD gate, the skeleton and milestones 1 to 5) in the delegated run after an adversarial review, and pull request 9 lists the choices made for the owner in the PRD; 17 to 33 before Claude Code handed the run to Codex; 34 to 36 and 38 to 44 while Codex managed the run, whose descriptions record their review only in Codex's own words until the first independent review in [#45](https://github.com/yuric/leverage/pull/45). Pull request 37 is Dependabot's and has no AI-assistance section. |
+| ADRs added in the delegated run | The owner has not read [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) (pinned versions, test tools, code units), [ADR 0003](adr/0003-contract-format.md) (contract format, `structure.sql`, the two database roles, `json_schemer`), [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md) (one app bundle), [ADR 0005](adr/0005-code-units-of-the-core-loop.md) (the Core loop's code units and build lanes), [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) (owner sign-in and tokens), [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) (the sweep and the `leverage_api` role), [ADR 0008](adr/0008-how-a-run-moves-to-another-account.md) (how a run moves to another account), [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md) (detectors and replies), [ADR 0010](adr/0010-daily-backup-and-restore.md) (backup and restore), [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md) (the gate and the writers), [ADR 0012](adr/0012-how-task-text-reaches-a-checker.md) (how task text reaches a checker) or [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md) (eval suites). Later ADRs have rows of their own below. |
+| [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision and answers question 30. A Stripe test-mode acceptance check of the admin page is running; its result is recorded here when it ends. |
+| [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0024](adr/0024-tokens-through-opencode.md) | The owner chose path 2a on 2026-12-01 and delegated its decisions. Read the ADR: the per-credential harness, the token on standard input, the inline opencode configuration, the key that build commands can read, the per-run spend ceiling and its budget hold. Merging it as `Accepted` is the review |
 | A real opencode run on a real token | The maintainer's developer check: install opencode 2, add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling, connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner can set it in Rules > Workspace settings. The setting is empty. Handoff stays not called done until the owner sets it. The six scripted cases used a verification bar of 900 seconds. |
-| Pull requests 3 to 7 | Merged on the owner's instruction before the run started; their AI-assistance boxes are unticked |
-| Pull requests 8, 9 and 10 | Merged in the delegated run after an adversarial review; their AI-assistance boxes are unticked. Pull request 9 lists the choices made for the owner in the PRD |
 | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) | Records the owner's decisions; the owner has not read its text. Two points in it are the agent's: the directory names `api/` and `mac/`, and the helper written in Swift |
-| [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) | Added in the delegated run: the pinned versions, the test tools and the code units of the skeleton. The owner has not read it |
-| [ADR 0003](adr/0003-contract-format.md) | Added in the delegated run: the contract's format, `structure.sql`, the two database roles and `json_schemer`. The owner has not read it |
-| Pull request 12 | The contract (milestone 1), merged in the delegated run after an adversarial review; its AI-assistance boxes are unticked |
-| [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md) | Added in the delegated run: one app bundle that starts the server and the helper. The owner has not read it |
-| [ADR 0005](adr/0005-code-units-of-the-core-loop.md) | Added in the delegated run: the runner, the app services, the test units, the build lanes and the Linux build. The owner has not read it |
-| [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) | Added in the delegated run: `bcrypt`, the tokens, the setup call and loopback HTTP. The owner has not read it |
-| [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) | Added in the delegated run: the sweep service, long polls and the `leverage_api` login role. The owner has not read it |
-| Pull request 13 | The Core loop (milestone 2), merged in the delegated run after an adversarial review; its AI-assistance boxes are unticked |
-| [ADR 0008](adr/0008-how-a-run-moves-to-another-account.md) | Added in the delegated run: how a run moves to another account. The owner has not read it |
-| [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md) | Added in the delegated run: the detectors and the recorded and made replies. The owner has not read it |
-| [ADR 0010](adr/0010-daily-backup-and-restore.md) | Added in the delegated run: the daily backup and the restore. The owner has not read it |
-| Pull request 14 | Handoff (milestone 3), merged in the delegated run after an adversarial review; its AI-assistance boxes are unticked |
-| [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md) | Added in the delegated run: the rules engine reads, the gate and four writers write, and a waiting command is stored whole. The owner has not read it |
-| [ADR 0012](adr/0012-how-task-text-reaches-a-checker.md) | Added in the delegated run: how task text reaches a checker, and what a checker on each provider can reach. The owner has not read it |
-| [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md) | Added in the delegated run: eval suites, their bar, their ceilings, and that their results refuse nothing. The owner has not read it |
 | The eval suite of "Every task needs specific details" | The 24 cases and their labels, the instruction's wording, the bar and the list of supported models (RV-2 to RV-5), all chosen by agents. On the case set of 2026-11-20 no supported model missed the bar: Claude Code, Codex and Antigravity each scored 24 of 24 at their default model. On the current case set, run on 2026-11-24, Codex and Antigravity met the bar, each 24 of 24 as Orchestrator and as General, and Claude Code was not run ([Measurements](#measurements)) |
 | The orchestrator's and the planner's role files | `api/config/role_files/orchestrator.md` and `planner.md`, written in the delegated run (RD-61) |
 | A first run with the rules on | On real logins with an orchestrator connected: three agents on two providers, a task that waits for its check and goes on, and one the check sends back for details. No real builder, reviewer or planner has run through this milestone; real model checks ran only in the eval and in the real checks through the server |
@@ -3337,11 +3106,6 @@ run is also listed here until the owner has read it.
 | The notification on the real bundle | That macOS asks once, that a notification shows while the app is in front and a click opens Needs you, and that a rebuilt, ad-hoc-signed app keeps its permission. No test touches the notification center |
 | A handoff between two real logins of one provider | The release line on continuing on another login of the same provider, which the provider-terms record says Anthropic's policy and Google's documents do not clearly allow (question 11, HM-55) |
 | A restore from inside the app, and a copy of the backups off the Mac | Neither is built. A restore is the maintainer's terminal command ([DEPLOY.md](DEPLOY.md#restoring)) |
-| Pull request 15 | The Rule checks milestone is merged. Its AI-assistance boxes remain for the owner. |
-| Questions and approvals pull request ([#16](https://github.com/yuric/leverage/pull/16)) | Both AI-assistance boxes await the owner's review. |
-| Pull requests 17 to 33 | Merged before Claude Code handed the run to Codex (the Credentials milestone, the General role, the Imaginarium project and catalog, onboarding, the subscription proposal, App round 1, the marketing page and test and audit fixes). Both AI-assistance boxes are unticked on each, as GitHub showed on 2026-11-25 |
-| Pull requests 34 to 36 and 38 to 44 | Merged while Codex managed the run. Both AI-assistance boxes are unticked on each, as GitHub showed on 2026-11-25. Each description records its review only in Codex's own words. The first review of all ten that is recorded as done by an agent other than Codex ran on 2026-11-25 (see [pull request 45](https://github.com/yuric/leverage/pull/45)) |
-| Pull request 37 | Dependabot's update of the Markdown lint action, merged in the run. It has no AI-assistance section |
 | [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md), [ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md) and [ADR 0016](adr/0016-an-overturned-approval-that-changes-nothing-is-an-event.md) | The owner reads the MCP, Finishing and overturn records. |
 | The owner's MCP run | Connect an agent through MCP from Agents and let the agent finish one task. |
 | The approval rule and materials | Read `api/config/role_files/builder.md` and `orchestrator.md`, the approval instruction and the 40 cases with their labels. On the current cases Codex and Antigravity met the main bar in both modes; Claude Code met it only on the earlier case set and was not run on the current one. No held-out run was made. |
