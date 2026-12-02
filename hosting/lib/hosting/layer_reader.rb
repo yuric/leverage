@@ -10,6 +10,8 @@ module Hosting
   # the registry adapter hands it each layer as a file.
   module LayerReader
     SITE_ROOT = "site/".freeze
+    WHITEOUT = ".wh.".freeze
+    OPAQUE = ".wh..wh..opq".freeze
 
     # What one image's layers may unpack to, all together.
     class Budget
@@ -91,25 +93,104 @@ module Hosting
       end
     end
 
+    # The merged site of an image's layers, built from the events
+    # each_site_file yields. A whiteout or a replacement in a layer hides
+    # only what lower layers hold; the layer's own entries are never hidden
+    # by it, whatever their order in the tar (OCI image spec, layer
+    # changesets). Paths are relative to /site/; "" is the whole site.
+    class Overlay
+      attr_reader :files, :bytes
+
+      def initialize
+        @files = {}
+        @bytes = 0
+        @current = {}
+      end
+
+      def count
+        @files.length
+      end
+
+      # A new layer starts: what is stored so far is lower than what comes.
+      def layer!
+        @current = {}
+      end
+
+      def apply(event, path = nil, data = nil)
+        case event
+        when :layer then layer!
+        when :file then put(path, data)
+        when :remove then hide { |key| key == path || path.empty? || key.start_with?("#{path}/") }
+        when :clear then hide { |key| path.empty? || key.start_with?("#{path}/") }
+        when :dir then hide { |key| key == path }
+        else raise ArgumentError, "unknown layer event #{event.inspect}"
+        end
+      end
+
+      private
+
+      def put(path, data)
+        hide { |key| key == path || key.start_with?("#{path}/") }
+        @bytes -= @files[path].bytesize if @files.key?(path)
+        @files[path] = data
+        @bytes += data.bytesize
+        @current[path] = true
+      end
+
+      def hide
+        @files.delete_if do |key, data|
+          next false if @current.key?(key) || !yield(key)
+          @bytes -= data.bytesize
+          true
+        end
+      end
+    end
+
     module_function
 
-    # Yields [path below /site/, bytes] for each regular file under /site/
-    # in the layer, in the layer's order. A whiteout file is skipped.
+    # Yields the layer's events in its order, for the paths that reach the
+    # site: [:file, path below /site/, bytes] for a regular file,
+    # [:remove, path] where a whiteout or a non-directory entry hides what
+    # a lower layer holds at the path and under it, [:clear, dir] where an
+    # opaque whiteout hides what a lower layer holds under the directory,
+    # and [:dir, path] where a directory hides a lower regular file at its
+    # path. "" is the whole site. A whiteout file is never a :file.
     def each_site_file(io, budget:, max_file_bytes:)
       stream = gzip?(io) ? Zlib::GzipReader.new(io) : io
       Gem::Package::TarReader.new(CountedStream.new(stream, budget)).each do |entry|
         budget.count_entry!
-        path = entry.full_name.delete_prefix("./").delete_prefix("/")
-        next unless entry.file? && path.start_with?(SITE_ROOT)
-        relative = path.delete_prefix(SITE_ROOT)
-        next if relative.empty? || File.basename(relative).start_with?(".wh.")
-        if entry.header.size > max_file_bytes
-          raise DeployFailure.new("image_invalid", "/site/#{relative} is over #{max_file_bytes} bytes")
+        path = entry.full_name.delete_prefix("./").delete_prefix("/").delete_suffix("/")
+        dir, _, name = path.rpartition("/")
+        if name == OPAQUE
+          relative = site_path(dir)
+          yield :clear, relative if relative
+        elsif name.start_with?(WHITEOUT)
+          relative = site_path([dir, name.delete_prefix(WHITEOUT)].reject(&:empty?).join("/"))
+          yield :remove, relative if relative
+        elsif (relative = site_path(path))
+          if entry.directory?
+            yield :dir, relative unless relative.empty?
+          elsif entry.file? && !relative.empty?
+            if entry.header.size > max_file_bytes
+              raise DeployFailure.new("image_invalid", "/site/#{relative} is over #{max_file_bytes} bytes")
+            end
+            yield :file, relative, entry.read.to_s.b
+          else
+            yield :remove, relative
+          end
         end
-        yield relative, entry.read.to_s.b
       end
     rescue Zlib::Error, Gem::Package::TarInvalidError, ArgumentError, EOFError
       raise DeployFailure.new("image_invalid", "a layer is not a readable tar stream")
+    end
+
+    # The path below /site/ for an image path that is /site/ itself, below
+    # it, or the image root (which holds it): "" for the whole site, nil
+    # for a path that never reaches the site.
+    def site_path(path)
+      path = path.delete_prefix("./").delete_prefix("/").delete_suffix("/")
+      return "" if path.empty? || path == "." || path == SITE_ROOT.chomp("/")
+      path.start_with?(SITE_ROOT) ? path.delete_prefix(SITE_ROOT) : nil
     end
 
     def gzip?(io)

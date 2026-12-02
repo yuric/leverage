@@ -239,7 +239,7 @@ class DeployerTest < Minitest::Test
     app_id = @w.grant(manifest: { "stack" => "static_site" }).last["app"]["app_id"]
     big = "x" * Hosting::SiteUnpacker::MAX_FILE_BYTES
     layers = Array.new(40) { ["same.bin", big] } + [["index.html", "<h1>hi</h1>"]]
-    @w.registry.define_singleton_method(:site_files) { |*, **, &block| layers.each { |path, bytes| block.call(path, bytes) } }
+    @w.registry.define_singleton_method(:site_files) { |*, **, &block| layers.each { |path, bytes| block.call(:layer); block.call(:file, path, bytes) } }
     prefix = "sites/#{app_id}/deploy_#{"a" * 26}/"
     assert_equal({ "files" => 2, "bytes" => big.bytesize + 11 },
                  unpacker.run({ "app_id" => app_id, "image_digest" => World::DIGEST, "prefix" => prefix }))
