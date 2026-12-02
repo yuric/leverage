@@ -7,130 +7,134 @@ import Testing
 
 private typealias Fixtures = LiveAppFixtures
 
-/// The Live app card (FR-181, FR-187, HA-16): its state from the task's read
-/// and the hosted app, its words, and the command each button sends.
+/// The Live app card (FR-181, FR-187, HA-16): its state from the task page's
+/// `live_app`, its words, and the command each button sends.
 @MainActor
 @Suite("Live app card")
 struct LiveAppCardTests {
-    private func card(_ page: TaskPage, app: HostedApp? = nil, deployStep: HostedDeploy.Step? = nil) -> LiveAppCard? {
-        LiveAppCard.make(page: page, app: app, deployStep: deployStep)
+    private func card(_ page: TaskPage, app: HostedApp? = nil) -> LiveAppCard? {
+        LiveAppCard.make(page: page, app: app)
     }
+
+    private static let address = URL(string: Fixtures.address)!
 
     // MARK: the state
 
-    @Test("a task with no Deploy a live app has no card")
+    @Test("no live_app, no card, even with a Deploy a live app in the contract")
     func noCard() {
-        #expect(card(Fixtures.page(nil)) == nil)
-        #expect(card(Fixtures.page(Fixtures.action(.requested, kind: .publish))) == nil)
+        #expect(card(Fixtures.page(nil, action: Fixtures.action(.requested))) == nil)
+        #expect(card(Fixtures.page(nil, action: nil)) == nil)
     }
 
-    @Test("each read puts the card in its state")
+    @Test("each step of live_app puts the card in its state")
     func states() {
-        let cases: [(TaskPage, HostedApp?, LiveAppState)] = [
-            (Fixtures.waitingForReview, nil, .waitingForReview),
-            (Fixtures.snapshotFailed(.copyFailed), nil, .snapshotFailed(.copyFailed)),
-            (Fixtures.buildUnavailable(.dockerNotRunning), nil, .buildNotPossible(.dockerNotRunning)),
-            (Fixtures.building, nil, .working(step: .build, since: Fixtures.start, deployStarted: false)),
-            (Fixtures.waitingForApproval, nil, .waitingForApproval(digest: Fixtures.digest)),
-            (Fixtures.approved, nil,
+        let cases: [(String, TaskPage, LiveAppState)] = [
+            ("not started", Fixtures.notStarted, .waitingForReview),
+            ("snapshot", Fixtures.snapshot, .waitingForReview),
+            ("build", Fixtures.building, .working(step: .build, since: Fixtures.start, deployStarted: false)),
+            ("waiting for approval", Fixtures.waitingForApproval, .waitingForApproval(digest: Fixtures.digest)),
+            ("uploading", Fixtures.uploading,
              .working(step: .upload, since: Fixtures.start.addingTimeInterval(100), deployStarted: false)),
-            (Fixtures.started, nil,
+            ("deploying", Fixtures.deploying(nil),
              .working(step: .upload, since: Fixtures.start.addingTimeInterval(110), deployStarted: true)),
-            (Fixtures.deployFailed(.healthCheckFailed), nil, .failedAfterStart(step: .check, cause: .healthCheckFailed)),
-            (Fixtures.stopped(), nil, .failedBeforeStart(step: .build, reason: .unknown)),
-            (Fixtures.stopped(byOwner: true, imageRecorded: true), nil, .failedBeforeStart(step: .upload, reason: .byOwner)),
-            (Fixtures.done, nil, .live(LiveAppDetails(address: nil, shared: nil, databaseFull: false))),
-            (Fixtures.done, Fixtures.app(), .live(LiveAppDetails(
-                address: URL(string: Fixtures.address), shared: false, databaseFull: false))),
-            (Fixtures.done, Fixtures.app(shared: true), .live(LiveAppDetails(
-                address: URL(string: Fixtures.address), shared: true, databaseFull: false))),
-            (Fixtures.done, Fixtures.app(databaseFull: true), .live(LiveAppDetails(
-                address: URL(string: Fixtures.address), shared: false, databaseFull: true))),
-            (Fixtures.done, Fixtures.app(.removed), .noAppLeft(.removed)),
-            (Fixtures.done, Fixtures.app(.removing), .noAppLeft(.removed)),
-            (Fixtures.waived, nil, .noAppLeft(.waived)),
-            // Waiving a later deploy leaves an earlier version live (FR-180).
-            (Fixtures.waived, Fixtures.app(), .live(LiveAppDetails(
-                address: URL(string: Fixtures.address), shared: false, databaseFull: false))),
+            ("live", Fixtures.live(), .live(LiveAppDetails(address: Self.address, shared: false, databaseFull: false))),
+            ("shared", Fixtures.live(shared: true),
+             .live(LiveAppDetails(address: Self.address, shared: true, databaseFull: false))),
+            ("removed", Fixtures.removed, .noAppLeft(.removed)),
+            ("waived", Fixtures.waived, .noAppLeft(.waived)),
+            ("cancelled", Fixtures.cancelled, .noAppLeft(.cancelled)),
+            ("unknown", Fixtures.unknown, .unknown),
         ]
-        for (page, app, expected) in cases {
-            #expect(card(page, app: app)?.state == expected, "\(expected)")
+        for (name, page, expected) in cases {
+            #expect(card(page)?.state == expected, "\(name)")
         }
     }
 
-    private func withEvents(_ page: TaskPage, _ more: [EventRecord]) -> TaskPage {
-        Fixtures.page(
-            page.actions.first, state: page.task.state, holds: page.holds, items: page.inboxItems,
-            events: Array(page.events.dropFirst()) + more, started: page.anyActionStarted)
-    }
-
-    @Test("after Remove app the card shows no app left, even with no hosted read, and offers nothing")
-    func removedByEvent() {
-        let removed = withEvents(Fixtures.done, [Fixtures.event(.appRemoved, seq: 12, at: 300, actorKind: .owner)])
-        #expect(card(removed)?.state == .noAppLeft(.removed))
-        #expect(card(removed)?.buttons == [])
-        // A hosted read that still says live does not bring Share or Remove app back.
-        #expect(card(removed, app: Fixtures.app())?.state == .noAppLeft(.removed))
-        #expect(card(removed, app: Fixtures.app())?.buttons == [])
-    }
-
-    @Test("with no hosted read the latest Share set gives the Share state; a hosted read wins when there is one")
-    func shareByEvent() {
-        func shareSet(_ shared: Bool, seq: Int) -> EventRecord {
-            Fixtures.event(.appShareSet, seq: seq, at: Double(seq), actorKind: .owner, payload: ["shared": .bool(shared)])
+    @Test("a failed step reads by the task's open hold, with the cause live_app names")
+    func failedStates() {
+        for cause in SnapshotFailureCause.allCases {
+            #expect(card(Fixtures.snapshotFailed(cause))?.state == .snapshotFailed(cause))
         }
-        let on = withEvents(Fixtures.done, [shareSet(false, seq: 12), shareSet(true, seq: 13)])
-        #expect(card(on)?.state == .live(LiveAppDetails(address: nil, shared: true, databaseFull: false)))
-        #expect(card(on)?.buttons == [.shareOff, .removeApp])
-        #expect(card(on)?.headline == "Online. Anyone with the link can open it.")
-        let off = withEvents(Fixtures.done, [shareSet(true, seq: 12), shareSet(false, seq: 13)])
-        #expect(card(off)?.buttons == [.shareOn, .removeApp])
-        #expect(card(on, app: Fixtures.app(shared: false))?.state == .live(LiveAppDetails(
-            address: URL(string: Fixtures.address), shared: false, databaseFull: false)))
+        for cause in BuildUnavailableCause.allCases {
+            #expect(card(Fixtures.buildUnavailable(cause))?.state == .buildNotPossible(cause))
+        }
+        let after: [(DeployFailureCause, LiveAppStep)] = [
+            (.pushFailed, .upload), (.healthCheckFailed, .check), (.hostingUnreachable, .check),
+            (.receiptInvalid, .check), (.noHelperRunning, .upload),
+        ]
+        #expect(after.map(\.0) == DeployFailureCause.allCases)
+        for (cause, step) in after {
+            #expect(card(Fixtures.deployFailed(cause))?.state == .failedAfterStart(step: step, cause: cause))
+        }
+        let before: [(DeployStopCause, LiveAppStep)] = [
+            (.manifestInvalid, .build), (.buildFailed, .build), (.snapshotChanged, .build), (.pushGrantRefused, .upload),
+        ]
+        #expect(before.map(\.0) == DeployStopCause.allCases)
+        for (cause, step) in before {
+            #expect(card(Fixtures.stopped(cause))?.state == .failedBeforeStart(step: step, cause: cause))
+        }
     }
 
-    @Test("a hold the server's timer opened with no cause still shows its state")
+    @Test("a failure with no cause, or one this version does not know, still shows its state")
     func causeMissing() {
-        let page = Fixtures.page(Fixtures.action(.started), holds: [Fixtures.hold(.deployFailed)], started: true)
-        #expect(card(page)?.state == .failedAfterStart(step: .check, cause: nil))
-        let build = Fixtures.page(Fixtures.action(.awaitingBuild), holds: [Fixtures.hold(.buildUnavailable)])
-        #expect(card(build)?.state == .buildNotPossible(nil))
+        #expect(card(Fixtures.deployFailed(nil))?.state == .failedAfterStart(step: .check, cause: nil))
+        #expect(card(Fixtures.buildUnavailable(nil))?.state == .buildNotPossible(nil))
+        #expect(card(Fixtures.snapshotFailed(nil))?.state == .snapshotFailed(nil))
+        #expect(card(Fixtures.stopped(nil))?.state == .failedBeforeStart(step: .build, cause: nil))
+        let strange = Fixtures.page(
+            Fixtures.liveApp(.failed, cause: "made_up_cause"), action: Fixtures.action(.stopped),
+            holds: [Fixtures.hold(.actionStopped)])
+        #expect(card(strange)?.state == .failedBeforeStart(step: .build, cause: nil))
+        #expect(card(strange)?.headline == "Couldn't build it on this Mac.")
+    }
+
+    @Test("the card follows live_app, not the action's state or the events")
+    func followsLiveApp() {
+        // An action still approved while live_app already says deploying.
+        let page = Fixtures.page(
+            Fixtures.liveApp(.deploying, helperStep: .healthCheck), action: Fixtures.action(.approved))
+        #expect(card(page)?.state == .working(step: .check, since: nil, deployStarted: true))
+        // Share and removal come from live_app; the events are only for the log.
+        let removedEvent = Fixtures.page(
+            Fixtures.liveApp(.live, address: Fixtures.address, shared: true), action: Fixtures.action(.done),
+            events: [Fixtures.event(.appRemoved, seq: 11, actorKind: .owner)])
+        #expect(card(removedEvent)?.state == .live(LiveAppDetails(
+            address: Self.address, shared: true, databaseFull: false)))
     }
 
     // MARK: the steps
 
-    @Test("the current step comes from the action's state, and from the deploy's own step once one is known")
+    @Test("a deploy's current step comes from the helper's step")
     func stepDerivation() {
-        #expect(LiveAppCard.step(actionState: .awaitingBuild, deployStep: nil) == .build)
-        #expect(LiveAppCard.step(actionState: .approved, deployStep: nil) == .upload)
-        #expect(LiveAppCard.step(actionState: .started, deployStep: nil) == .upload)
-        #expect(LiveAppCard.step(actionState: .started, deployStep: .image) == .upload)
-        #expect(LiveAppCard.step(actionState: .started, deployStep: .database) == .database)
-        #expect(LiveAppCard.step(actionState: .started, deployStep: .function) == .database)
-        for step in [HostedDeploy.Step.migrate, .healthCheck, .switch, .cleanup, .receipt] {
-            #expect(LiveAppCard.step(actionState: .started, deployStep: step) == .check, "\(step)")
+        #expect(LiveAppCard.step(helperStep: nil) == .upload)
+        #expect(LiveAppCard.step(helperStep: .snapshot) == .upload)
+        #expect(LiveAppCard.step(helperStep: .build) == .upload)
+        #expect(LiveAppCard.step(helperStep: .upload) == .upload)
+        #expect(LiveAppCard.step(helperStep: .startDatabase) == .database)
+        #expect(LiveAppCard.step(helperStep: .healthCheck) == .check)
+        let steps: [(HostedRequestProgress.Step?, LiveAppStep)] = [
+            (nil, .upload), (.upload, .upload), (.startDatabase, .database), (.healthCheck, .check),
+        ]
+        for (helper, step) in steps {
+            #expect(card(Fixtures.deploying(helper))?.state
+                == .working(step: step, since: Fixtures.start.addingTimeInterval(110), deployStarted: true))
         }
-        for state in [ActionState.contracted, .requested, .stopped, .waived, .revoked, .done] {
-            #expect(LiveAppCard.step(actionState: state, deployStep: nil) == nil, "\(state)")
-        }
-        #expect(card(Fixtures.started, deployStep: .healthCheck)?.state
-            == .working(step: .check, since: Fixtures.start.addingTimeInterval(110), deployStarted: true))
     }
 
     @Test("the checklist names the four steps in order, with the current one in progress")
     func checklist() throws {
-        let rows = try #require(card(Fixtures.approved)?.steps)
+        let rows = try #require(card(Fixtures.uploading)?.steps)
         #expect(rows.map(\.name) == ["Build on this Mac", "Upload to Leverage", "Start the database", "Check it answers"])
         #expect(rows.map(\.progress) == [.done, .current, .notYet, .notYet])
         #expect(rows.map(\.accessibilityLabel) == [
             "Build on this Mac, done", "Upload to Leverage, in progress", "Start the database, not started yet",
             "Check it answers, not started yet",
         ])
-        #expect(card(Fixtures.approved)?.headline == "Uploading to Leverage…")
+        #expect(card(Fixtures.uploading)?.headline == "Uploading to Leverage…")
         #expect(card(Fixtures.building)?.headline == "Building on this Mac…")
-        #expect(card(Fixtures.started, deployStep: .database)?.headline == "Starting the database…")
-        #expect(card(Fixtures.started, deployStep: .healthCheck)?.headline == "Checking it answers…")
-        #expect(card(Fixtures.done)?.steps.isEmpty == true)
+        #expect(card(Fixtures.deploying(.startDatabase))?.headline == "Starting the database…")
+        #expect(card(Fixtures.deploying(.healthCheck))?.headline == "Checking it answers…")
+        #expect(card(Fixtures.live())?.steps.isEmpty == true)
     }
 
     @Test("elapsed time shows from 30 seconds on, in minutes and seconds")
@@ -150,7 +154,7 @@ struct LiveAppCardTests {
         let building = try #require(card(Fixtures.building))
         #expect(building.elapsed(now: Fixtures.start.addingTimeInterval(29)) == nil)
         #expect(building.elapsed(now: Fixtures.start.addingTimeInterval(80)) == "1 min 20 s")
-        let live = try #require(card(Fixtures.done))
+        let live = try #require(card(Fixtures.live()))
         #expect(live.elapsed(now: Fixtures.start.addingTimeInterval(800)) == nil)
     }
 
@@ -158,16 +162,13 @@ struct LiveAppCardTests {
 
     @Test("build not possible says what to start (HA-16)")
     func buildWords() {
-        let words = BuildUnavailableCause.allCases.map {
-            card(Fixtures.buildUnavailable($0))?.headline ?? ""
-        }
+        let words = BuildUnavailableCause.allCases.map { card(Fixtures.buildUnavailable($0))?.headline ?? "" }
         #expect(words == [
             "Open Docker to build this app.",
             "Install Docker Desktop, then open it, to build this app.",
             "Open Leverage on this Mac to build this app.",
         ])
-        #expect(card(Fixtures.page(Fixtures.action(.awaitingBuild), holds: [Fixtures.hold(.buildUnavailable)]))?.headline
-            == "This app can't be built on this Mac right now.")
+        #expect(card(Fixtures.buildUnavailable(nil))?.headline == "This app can't be built on this Mac right now.")
     }
 
     @Test("a work snapshot that failed says why")
@@ -194,29 +195,26 @@ struct LiveAppCardTests {
 
     @Test("a failure before the start names the step and the reason in plain words")
     func stopWords() {
-        let words = DeployStopCause.allCases.map { LiveAppWords.failure(step: LiveAppCard.step(for: $0), reason: .cause($0)) }
+        let words = DeployStopCause.allCases.map { card(Fixtures.stopped($0))?.headline ?? "" }
         #expect(words == [
             "Couldn't build it on this Mac: the app's manifest is missing or not valid.",
             "Couldn't build it on this Mac: the build stopped with an error.",
             "Couldn't build it on this Mac: the work changed after its review, so it wasn't built.",
             "Couldn't upload it to Leverage: Leverage's hosting turned the upload down.",
         ])
-        #expect(card(Fixtures.stopped())?.headline == "Couldn't build it on this Mac: it stopped before it went online.")
-        #expect(card(Fixtures.stopped(byOwner: true, imageRecorded: true))?.headline
-            == "Couldn't upload it to Leverage: you stopped it before it went online.")
     }
 
-    @Test("the live states say who can open the app, and a full database says so (HA-12)")
-    func liveWords() {
-        #expect(card(Fixtures.done, app: Fixtures.app())?.headline == "Online. Only you can open it.")
-        #expect(card(Fixtures.done, app: Fixtures.app(shared: true))?.headline
-            == "Online. Anyone with the link can open it.")
-        #expect(card(Fixtures.done, app: Fixtures.app(databaseFull: true))?.headline == "The app's database is full.")
-        #expect(card(Fixtures.done)?.headline == "The app is online.")
-        #expect(card(Fixtures.done, app: Fixtures.app(.removed))?.headline
+    @Test("the other states say plainly where the app stands, and a full database says so (HA-12)")
+    func stateWords() {
+        #expect(card(Fixtures.live())?.headline == "Online. Only you can open it.")
+        #expect(card(Fixtures.live(shared: true))?.headline == "Online. Anyone with the link can open it.")
+        #expect(card(Fixtures.live(), app: Fixtures.app(databaseFull: true))?.headline == "The app's database is full.")
+        #expect(card(Fixtures.removed)?.headline
             == "No app left. The app, its database and its images were taken down.")
         #expect(card(Fixtures.waived)?.headline == "No app left. Deploy a live app was waived.")
-        #expect(card(Fixtures.waitingForReview)?.headline
+        #expect(card(Fixtures.cancelled)?.headline == "No app left. The task was cancelled.")
+        #expect(card(Fixtures.unknown)?.headline == "This version of Leverage can't show where this app stands.")
+        #expect(card(Fixtures.notStarted)?.headline
             == "It goes online after the work passes its review and you approve the deploy.")
         #expect(card(Fixtures.waitingForApproval)?.headline == "Built on this Mac. It goes online when you approve it.")
     }
@@ -225,38 +223,33 @@ struct LiveAppCardTests {
 
     @Test("each state offers the choices FR-181 gives it")
     func buttons() {
-        let cases: [(TaskPage, HostedApp?, [LiveAppButton])] = [
-            (Fixtures.waitingForReview, nil, []),
-            (Fixtures.snapshotFailed(.copyFailed), nil, [.tryAgain, .waive]),
-            (Fixtures.buildUnavailable(.dockerNotRunning), nil, [.tryAgain, .waive]),
-            (Fixtures.building, nil, []),
-            (Fixtures.approved, nil, []),
-            (Fixtures.started, nil, [.waive]),
-            (Fixtures.waitingForApproval, nil, [.approveDeploy, .waive]),
-            (Fixtures.deployFailed(.pushFailed), nil, [.tryAgain, .waive]),
-            (Fixtures.stopped(), nil, [.returnForRework, .waive]),
-            (Fixtures.done, nil, [.removeApp]),
-            (Fixtures.done, Fixtures.app(), [.open, .copyLink, .shareOn, .removeApp]),
-            (Fixtures.done, Fixtures.app(shared: true), [.open, .copyLink, .shareOff, .removeApp]),
-            (Fixtures.done, Fixtures.app(.removed), []),
-            (Fixtures.waived, nil, []),
+        let cases: [(String, TaskPage, [LiveAppButton])] = [
+            ("not started", Fixtures.notStarted, []),
+            ("snapshot", Fixtures.snapshot, []),
+            ("snapshot failed", Fixtures.snapshotFailed(.copyFailed), [.tryAgain, .waive]),
+            ("build not possible", Fixtures.buildUnavailable(.dockerNotRunning), [.tryAgain, .waive]),
+            ("build", Fixtures.building, []),
+            ("uploading", Fixtures.uploading, []),
+            ("deploying", Fixtures.deploying(.startDatabase), [.waive]),
+            ("waiting for approval", Fixtures.waitingForApproval, [.approveDeploy, .waive]),
+            ("failed after start", Fixtures.deployFailed(.pushFailed), [.tryAgain, .waive]),
+            ("failed before start", Fixtures.stopped(.buildFailed), [.returnForRework, .waive]),
+            ("failed before start, no rework", Fixtures.stopped(.buildFailed, rework: false), [.waive]),
+            ("live", Fixtures.live(), [.open, .copyLink, .shareOn, .removeApp]),
+            ("shared", Fixtures.live(shared: true), [.open, .copyLink, .shareOff, .removeApp]),
+            ("live, no address", Fixtures.live(address: nil), []),
+            ("removed", Fixtures.removed, []),
+            ("waived", Fixtures.waived, []),
+            ("cancelled", Fixtures.cancelled, []),
+            ("unknown", Fixtures.unknown, []),
         ]
-        for (page, app, expected) in cases {
-            #expect(card(page, app: app)?.buttons == expected, "\(String(describing: card(page, app: app)?.state))")
+        for (name, page, expected) in cases {
+            #expect(card(page)?.buttons == expected, "\(name)")
         }
     }
 
-    @Test("Return for rework is offered only when the stopped action's item offers it")
-    func reworkOnlyWhenOffered() {
-        let page = Fixtures.page(
-            Fixtures.action(.stopped), holds: [Fixtures.hold(.actionStopped)],
-            items: [Fixtures.item(.stoppedAction, cause: nil, choices: [.waive, .cancel])],
-            events: [Fixtures.event(.actionStopped, seq: 9)], started: true)
-        #expect(card(page)?.buttons == [.waive])
-    }
-
     @Test("every button has a label in the PRD's words and a VoiceOver label")
-    func buttonWords() throws {
+    func buttonWords() {
         let words = LiveAppButton.allCases.map { LiveAppWords.label($0, shared: false) }
         #expect(words == [
             "Approve deploy", "Waive", "Try again", "Return for rework", "Open", "Copy", "Share", "Share",
@@ -267,7 +260,8 @@ struct LiveAppCardTests {
             #expect(!LiveAppWords.accessibilityLabel(button, shared: false).isEmpty)
         }
         #expect(LiveAppWords.accessibilityLabel(.copyLink, shared: false) == "Copy the app's address")
-        #expect(LiveAppWords.accessibilityLabel(.shareOn, shared: false) == "Share: off. Turn on to let anyone with the link open the app")
+        #expect(LiveAppWords.accessibilityLabel(.shareOn, shared: false)
+            == "Share: off. Turn on to let anyone with the link open the app")
         #expect(LiveAppWords.accessibilityLabel(.shareOff, shared: true) == "Share: on. Turn off to make the app private")
     }
 
@@ -309,9 +303,10 @@ struct LiveAppCardTests {
             (Fixtures.snapshotFailed(.copyFailed), .waive, .waiveAction, action, nil),
             (Fixtures.buildUnavailable(.dockerNotRunning), .tryAgain, .retryBuild, action, nil),
             (Fixtures.deployFailed(.pushFailed), .tryAgain, .retryDeploy, action, nil),
-            (Fixtures.started, .waive, .waiveAction, action, nil),
+            (Fixtures.deploying(.upload), .waive, .waiveAction, action, nil),
             (Fixtures.waitingForApproval, .approveDeploy, .approveAction, action, nil),
-            (Fixtures.stopped(), .returnForRework, .returnForRework, task, .object(["criterion_ids": .array([])])),
+            (Fixtures.stopped(.manifestInvalid), .returnForRework, .returnForRework, task,
+             .object(["criterion_ids": .array([])])),
         ]
         for (page, button, operation, id, body) in cases {
             let (model, owner, _, _, _) = await loaded(page)
@@ -326,21 +321,21 @@ struct LiveAppCardTests {
 
     @Test("Share on and Share off send Set app share with the new value (FR-187)")
     func share() async throws {
-        let (privateModel, owner, _, _, _) = await loaded(Fixtures.done, app: .success(Fixtures.app()))
+        let (privateModel, owner, _, _, _) = await loaded(Fixtures.live())
         await privateModel.perform(.shareOn)
         let on = try #require(owner.calls.last)
         #expect(on.operation == .setAppShare)
         #expect(on.path == ["id": Fixtures.actionID.contractString])
         #expect(on.body == .object(["shared": .bool(true)]))
 
-        let (sharedModel, sharedOwner, _, _, _) = await loaded(Fixtures.done, app: .success(Fixtures.app(shared: true)))
+        let (sharedModel, sharedOwner, _, _, _) = await loaded(Fixtures.live(shared: true))
         await sharedModel.perform(.shareOff)
         #expect(sharedOwner.calls.last?.body == .object(["shared": .bool(false)]))
     }
 
     @Test("Remove app asks first and sends nothing; once confirmed it sends Remove app")
     func removeApp() async throws {
-        let (model, owner, _, _, _) = await loaded(Fixtures.done, app: .success(Fixtures.app()))
+        let (model, owner, _, _, _) = await loaded(Fixtures.live())
         await model.perform(.removeApp)
         #expect(model.isConfirmingRemove)
         #expect(owner.calls.isEmpty)
@@ -357,12 +352,12 @@ struct LiveAppCardTests {
             == "The app, its database and its images are taken down. This can't be undone.")
     }
 
-    @Test("Open and Copy use the address the hosting service gives, and send no command")
+    @Test("Open and Copy use live_app's address in every build, and send no command")
     func openAndCopy() async {
-        let (model, owner, _, copied, opened) = await loaded(Fixtures.done, app: .success(Fixtures.app()))
+        let (model, owner, _, copied, opened) = await loaded(Fixtures.live())
         await model.perform(.open)
         await model.perform(.copyLink)
-        #expect(opened.value == [URL(string: Fixtures.address)!])
+        #expect(opened.value == [Self.address])
         #expect(copied.value == [Fixtures.address])
         #expect(owner.calls.isEmpty)
         #expect(model.card?.qrText == Fixtures.address)
@@ -390,49 +385,51 @@ struct LiveAppCardTests {
         #expect(!model.isBusy)
     }
 
-    // MARK: the hosted app
+    // MARK: the hosted read, for a full database only
 
-    @Test("the hosted app is read with the task's workspace once the deploy can have made one")
+    @Test("the hosted app is read with live_app's workspace, only once the app is live")
     func readsTheApp() async {
-        let (_, _, hosting, _, _) = await loaded(Fixtures.done, app: .success(Fixtures.app()))
+        let (_, _, hosting, _, _) = await loaded(Fixtures.live(), app: .success(Fixtures.app()))
         #expect(hosting?.reads.value.map(\.0) == [Fixtures.workspaceID])
         #expect(hosting?.reads.value.map(\.1) == [Fixtures.taskID])
-        let (_, _, early, _, _) = await loaded(Fixtures.building, app: .success(Fixtures.app()))
-        #expect(early?.reads.value.isEmpty == true)
+        for page in [Fixtures.building, Fixtures.deploying(nil), Fixtures.removed, Fixtures.waived] {
+            let (_, _, early, _, _) = await loaded(page, app: .success(Fixtures.app()))
+            #expect(early?.reads.value.isEmpty == true)
+        }
     }
 
-    @Test("with no hosted session the live card still shows, with no address, and the other states are unchanged")
-    func noHosting() async {
-        let (model, _, _, _, _) = await loaded(Fixtures.done)
-        #expect(model.card?.state == .live(LiveAppDetails(address: nil, shared: nil, databaseFull: false)))
-        #expect(model.card?.buttons == [.removeApp])
-        let (signedOut, _, _, _, _) = await loaded(Fixtures.done, app: .failure(.notSignedIn))
-        #expect(signedOut.card?.state == .live(LiveAppDetails(address: nil, shared: nil, databaseFull: false)))
+    @Test("the hosted read gives only a full database: never the address or Share")
+    func hostedReadOnlyForDatabase() async {
+        let (full, _, _, _, _) = await loaded(Fixtures.live(), app: .success(Fixtures.app(databaseFull: true)))
+        #expect(full.card?.state == .live(LiveAppDetails(address: Self.address, shared: false, databaseFull: true)))
+        // A hosted read that disagrees about Share or says removed changes nothing.
+        let (other, _, _, _, _) = await loaded(Fixtures.live(), app: .success(Fixtures.app(.removed, shared: true)))
+        #expect(other.card?.state == .live(LiveAppDetails(address: Self.address, shared: false, databaseFull: false)))
+        let (none, _, _, _, _) = await loaded(Fixtures.live())
+        #expect(none.card?.state == .live(LiveAppDetails(address: Self.address, shared: false, databaseFull: false)))
+        #expect(none.card?.buttons == [.open, .copyLink, .shareOn, .removeApp])
     }
 
-    @Test("a read that cannot reach the hosting service keeps what was known and invents no state")
+    @Test("a read that cannot reach the hosting service keeps the full database it knew")
     func unreachable() async {
-        let (model, _, hosting, _, _) = await loaded(Fixtures.done, app: .success(Fixtures.app(shared: true)))
-        #expect(model.card?.state == .live(LiveAppDetails(
-            address: URL(string: Fixtures.address), shared: true, databaseFull: false)))
+        let (model, _, hosting, _, _) = await loaded(Fixtures.live(), app: .success(Fixtures.app(databaseFull: true)))
         hosting?.answer.value = .failure(.unreachable)
-        await model.update(page: Fixtures.done)
-        #expect(model.card?.state == .live(LiveAppDetails(
-            address: URL(string: Fixtures.address), shared: true, databaseFull: false)))
+        await model.update(page: Fixtures.live())
+        #expect(model.card?.details?.databaseFull == true)
         hosting?.answer.value = .failure(.refused(status: 404, code: "not_found"))
-        await model.update(page: Fixtures.done)
-        #expect(model.card?.state == .live(LiveAppDetails(address: nil, shared: nil, databaseFull: false)))
+        await model.update(page: Fixtures.live())
+        #expect(model.card?.details?.databaseFull == false)
     }
 
-    @Test("the task page builds the card from its read and reads the hosted app")
+    @Test("the task page builds the card from its read")
     func onTaskPage() async {
         let owner = FakeOwnerAPI()
-        owner.script { $0.task = { _ in Fixtures.done } }
-        let hosting = FakeHosting(.success(Fixtures.app(shared: true)))
+        owner.script { $0.task = { _ in Fixtures.live(shared: true) } }
+        let hosting = FakeHosting(.success(Fixtures.app(databaseFull: true)))
         let model = TaskPageModel(taskID: Fixtures.taskID, api: owner, noteRead: { _ in }, hosting: hosting)
         await model.load()
         #expect(model.liveApp.card?.state == .live(LiveAppDetails(
-            address: URL(string: Fixtures.address), shared: true, databaseFull: false)))
+            address: Self.address, shared: true, databaseFull: true)))
         let plain = TaskPageModel(taskID: Fixtures.taskID, api: FakeOwnerAPI(), noteRead: { _ in })
         #expect(plain.liveApp.card == nil)
     }

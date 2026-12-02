@@ -34,12 +34,15 @@ final class FakeHosting: HostingAPI, @unchecked Sendable {
 }
 
 /// Made-up values the Live app card's tests share: one task with Deploy a
-/// live app, and the reads that put the card in each of its states.
+/// live app, and the reads that put the card in each of its states. The
+/// card follows the task page's `live_app` (FR-181).
 enum LiveAppFixtures {
     static let taskID = UUID(uuidString: "d1d1d1d1-1111-4111-8111-d1d1d1d1d1d1")!
     static let actionID = UUID(uuidString: "d2d2d2d2-2222-4222-8222-d2d2d2d2d2d2")!
     static let workspaceID = UUID(uuidString: "d3d3d3d3-3333-4333-8333-d3d3d3d3d3d3")!
     static let criterionID = UUID(uuidString: "d4d4d4d4-4444-4444-8444-d4d4d4d4d4d4")!
+    /// The workspace the events say, which the card must not use.
+    static let eventsWorkspaceID = UUID(uuidString: "d5d5d5d5-5555-4555-8555-d5d5d5d5d5d5")!
     static let digest = "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e"
     static let address = "https://pocket-to-do-7k2q.apps.example"
     static let title = "Pocket to-do"
@@ -57,7 +60,7 @@ enum LiveAppFixtures {
         subjectKind: EventSubjectKind? = .action, subject: UUID? = actionID, payload: [String: JSONValue] = [:]
     ) -> EventRecord {
         EventRecord(
-            id: UUID(), workspaceID: workspaceID, seq: seq, at: start.addingTimeInterval(seconds), type: type,
+            id: UUID(), workspaceID: eventsWorkspaceID, seq: seq, at: start.addingTimeInterval(seconds), type: type,
             actorKind: actorKind, taskID: taskID, subjectKind: subjectKind, subjectID: subject, payload: payload)
     }
 
@@ -73,16 +76,26 @@ enum LiveAppFixtures {
             openedAt: start, openedSeq: 9)
     }
 
+    static func liveApp(
+        _ step: LiveApp.Step, helperStep: HostedRequestProgress.Step? = nil, cause: String? = nil,
+        address: String? = nil, shared: Bool = false
+    ) -> LiveApp {
+        LiveApp(
+            actionID: actionID, workspaceID: workspaceID, step: step, helperStep: helperStep, cause: cause,
+            address: address, shared: shared)
+    }
+
     static func page(
-        _ action: OutwardAction?, state: TaskState = .finishing, holds: [Hold] = [], items: [InboxItem] = [],
-        events: [EventRecord] = [], started: Bool = false
+        _ liveApp: LiveApp?, action: OutwardAction? = action(.contracted), state: TaskState = .finishing,
+        holds: [Hold] = [], items: [InboxItem] = [], events: [EventRecord] = [], started: Bool = false
     ) -> TaskPage {
         let created = event(.taskCreated, seq: 1, actorKind: .owner, subjectKind: nil, subject: nil)
         return TaskPage(
             task: TaskSummary(id: taskID, title: title, details: "A to-do list for a phone", state: state),
-            criteria: [Criterion(id: criterionID, taskID: taskID, position: 1, text: "It saves a to-do", kind: .build, state: .passed)],
+            criteria: [Criterion(
+                id: criterionID, taskID: taskID, position: 1, text: "It saves a to-do", kind: .build, state: .passed)],
             actions: action.map { [$0] } ?? [], holds: holds, inboxItems: items, events: [created] + events,
-            reviewerSeatExists: true, asOfSeq: 20, anyActionStarted: started)
+            reviewerSeatExists: true, asOfSeq: 20, anyActionStarted: started, liveApp: liveApp)
     }
 
     static func app(
@@ -93,30 +106,28 @@ enum LiveAppFixtures {
             databaseFull: databaseFull, liveImageDigest: digest, deployedAt: "2026-12-01T10:15:30.250Z")
     }
 
-    // The pages of each state.
+    // The pages of each step.
 
-    static var waitingForReview: TaskPage { page(action(.contracted), state: .inReview) }
+    static var notStarted: TaskPage { page(liveApp(.notStarted), state: .working) }
+    static var snapshot: TaskPage { page(liveApp(.snapshot), state: .inReview) }
 
-    static func snapshotFailed(_ cause: SnapshotFailureCause) -> TaskPage {
-        page(
-            action(.contracted), state: .inReview, holds: [hold(.snapshotFailed)],
-            items: [item(.snapshotFailed, cause: cause.rawValue, choices: [.tryAgain, .waive])])
+    static func snapshotFailed(_ cause: SnapshotFailureCause?) -> TaskPage {
+        page(liveApp(.failed, cause: cause?.rawValue), state: .inReview, holds: [hold(.snapshotFailed)])
     }
 
-    static func buildUnavailable(_ cause: BuildUnavailableCause) -> TaskPage {
+    static func buildUnavailable(_ cause: BuildUnavailableCause?) -> TaskPage {
         page(
-            action(.awaitingBuild), holds: [hold(.buildUnavailable)],
-            items: [item(.buildUnavailable, cause: cause.rawValue, choices: [.tryAgain, .waive])],
-            events: [event(.actionBuildRequested, seq: 5)])
+            liveApp(.failed, cause: cause?.rawValue), action: action(.awaitingBuild),
+            holds: [hold(.buildUnavailable)], events: [event(.actionBuildRequested, seq: 5)])
     }
 
     static var building: TaskPage {
-        page(action(.awaitingBuild), events: [event(.actionBuildRequested, seq: 5, at: 0)])
+        page(liveApp(.build), action: action(.awaitingBuild), events: [event(.actionBuildRequested, seq: 5, at: 0)])
     }
 
     static var waitingForApproval: TaskPage {
         page(
-            action(.requested), holds: [hold(.ownerApproval)],
+            liveApp(.waitingForApproval), action: action(.requested), holds: [hold(.ownerApproval)],
             items: [item(.approval, cause: nil, choices: [.approve, .stop])],
             events: [
                 event(.actionBuildRequested, seq: 5),
@@ -127,52 +138,45 @@ enum LiveAppFixtures {
             ])
     }
 
-    static var approved: TaskPage {
-        page(action(.approved), events: [
+    static var uploading: TaskPage {
+        page(liveApp(.uploading), action: action(.approved), events: [
             event(.actionImageRecorded, seq: 6, payload: ["image_digest": .string(digest)]),
             event(.actionApproved, seq: 8, at: 100, actorKind: .owner, payload: ["image_digest": .string(digest)]),
         ])
     }
 
-    static var started: TaskPage {
-        page(action(.started), events: [
+    static func deploying(_ helperStep: HostedRequestProgress.Step?) -> TaskPage {
+        page(liveApp(.deploying, helperStep: helperStep), action: action(.started), events: [
             event(.actionApproved, seq: 8, at: 100, actorKind: .owner, payload: ["image_digest": .string(digest)]),
             event(.actionStarted, seq: 9, at: 110),
         ], started: true)
     }
 
-    static func deployFailed(_ cause: DeployFailureCause) -> TaskPage {
+    static func deployFailed(_ cause: DeployFailureCause?) -> TaskPage {
         page(
-            action(.started), holds: [hold(.deployFailed)],
-            items: [item(.deployFailed, cause: cause.rawValue, choices: [.tryAgain, .waive])],
+            liveApp(.failed, cause: cause?.rawValue), action: action(.started), holds: [hold(.deployFailed)],
             events: [event(.actionStarted, seq: 9, at: 110)], started: true)
     }
 
-    static func stopped(byOwner: Bool = false, imageRecorded: Bool = false) -> TaskPage {
-        var events: [EventRecord] = []
-        if imageRecorded { events.append(event(.actionImageRecorded, seq: 6, payload: ["image_digest": .string(digest)])) }
-        events.append(event(.actionStopped, seq: 9, actorKind: byOwner ? .owner : .app))
+    static func stopped(_ cause: DeployStopCause?, rework: Bool = true) -> TaskPage {
+        let choices: [InboxChoice] = rework ? [.waive, .returnForRework, .cancel] : [.waive, .cancel]
         return page(
-            action(.stopped), holds: [hold(.actionStopped)],
-            items: [item(.stoppedAction, cause: nil, choices: [.waive, .returnForRework, .cancel]).withFacts([
-                "rule_check_id": .null, "any_action_started": .bool(false),
-            ])],
-            events: events)
+            liveApp(.failed, cause: cause?.rawValue), action: action(.stopped), holds: [hold(.actionStopped)],
+            items: [item(.stoppedAction, cause: nil, choices: choices)],
+            events: [event(.actionStopped, seq: 9)])
     }
 
-    static var done: TaskPage {
-        page(action(.done), state: .done, events: [event(.actionReportedDone, seq: 10, at: 200)], started: true)
+    static func live(address: String? = address, shared: Bool = false) -> TaskPage {
+        page(
+            liveApp(.live, address: address, shared: shared), action: action(.done), state: .done,
+            events: [event(.actionReportedDone, seq: 10, at: 200)], started: true)
     }
 
-    static var waived: TaskPage { page(action(.waived), state: .done, events: [event(.actionWaived, seq: 10)]) }
-}
-
-extension InboxItem {
-    /// The same item with more facts.
-    func withFacts(_ more: [String: JSONValue]) -> InboxItem {
-        InboxItem(
-            id: id, kind: kind, aboutKind: aboutKind, aboutID: aboutID, holdID: holdID, credentialID: credentialID,
-            choices: choices, facts: facts.merging(more) { _, new in new }, detail: detail, state: state,
-            openedAt: openedAt, openedSeq: openedSeq)
+    static var removed: TaskPage {
+        page(liveApp(.removed, address: address), action: action(.done), state: .done)
     }
+
+    static var waived: TaskPage { page(liveApp(.waived), action: action(.waived), state: .done) }
+    static var cancelled: TaskPage { page(liveApp(.cancelled), action: action(.revoked), state: .cancelled) }
+    static var unknown: TaskPage { page(liveApp(.unknown("moving_house")), action: action(.started)) }
 }

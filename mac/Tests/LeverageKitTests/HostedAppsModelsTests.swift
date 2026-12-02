@@ -71,6 +71,43 @@ struct HostedAppsModelsTests {
         try roundTrip("HostedRequestProgress", HostedRequestProgress.self)
     }
 
+    @Test("the Live app card's facts read the contract's example and write it back")
+    func liveAppExample() throws {
+        try roundTrip("LiveApp", LiveApp.self)
+        let example = try #require(ContractDocument.examples(of: "LiveApp").first)
+        let live = try LeverageJSON.decoder().decode(LiveApp.self, from: ContractDocument.data(example))
+        #expect(live.step == .live && live.address == "https://pocket-to-do-7k2q.apps.example" && !live.shared)
+        #expect(live.workspaceID.contractString == "00000000-0000-4000-8000-000000000303")
+    }
+
+    @Test("every step the contract lists reads as its case; an unknown step or helper step does not break the read")
+    func liveAppSteps() throws {
+        let steps = try #require(ContractDocument.schema("LiveApp")?["properties"]?["step"]?["enum"]?.arrayValue)
+            .compactMap(\.stringValue)
+        for step in steps {
+            let read = LiveApp.Step(rawValue: step)
+            if case .unknown = read { Issue.record("\(step) is not known") }
+            #expect(read.rawValue == step)
+        }
+        let json = """
+            {"action_id": "00000000-0000-4000-8000-000000000301", "workspace_id": "00000000-0000-4000-8000-000000000303",
+             "step": "teleporting", "helper_step": "levitate", "cause": "a_new_cause", "address": null, "shared": false}
+            """
+        let live = try LeverageJSON.decoder().decode(LiveApp.self, from: Data(json.utf8))
+        #expect(live.step == .unknown("teleporting") && live.helperStep == nil && live.cause == "a_new_cause")
+    }
+
+    @Test("a task page without live_app, or with null, reads no live app")
+    func taskPageWithoutLiveApp() throws {
+        let example = try #require(ContractDocument.examples(of: "TaskPage").first)
+        guard case .object(var object) = example else { Issue.record("not an object"); return }
+        object["live_app"] = nil
+        let page = try LeverageJSON.decoder().decode(TaskPage.self, from: ContractDocument.data(.object(object)))
+        #expect(page.liveApp == nil)
+        object["live_app"] = .null
+        #expect(try LeverageJSON.decoder().decode(TaskPage.self, from: ContractDocument.data(.object(object))).liveApp == nil)
+    }
+
     @Test("a remove_app request's params carry its scope and, for a waived deploy, the grant")
     func removeParams() throws {
         let json = #"{"scope": "deploy", "grant_id": "grant_abcdefghijklmnopqrstuvwxyz"}"#

@@ -17,7 +17,7 @@ enum LiveAppCopy: OwnerFacingCopy {
     case failBuild, failUpload, failDatabase, failCheck, failureWithReason, failureAlone
     case snapshotFailure
     case snapshotNoHelper, snapshotNotAFolder, snapshotCopyFailed
-    case stopManifest, stopBuildFailed, stopSnapshotChanged, stopGrantRefused, stopByOwner, stopUnknown
+    case stopManifest, stopBuildFailed, stopSnapshotChanged, stopGrantRefused
     case failPush, failHealthCheck, failHostingUnreachable, failReceipt, failNoHelper
 
     // Build not possible: what to start.
@@ -26,7 +26,7 @@ enum LiveAppCopy: OwnerFacingCopy {
     // The other states.
     case waitingForReview, waitingForApproval, digestLabel
     case livePrivate, liveShared, liveNoDetails, databaseFull, addressLabel, qrLabel
-    case goneRemoved, goneWaived
+    case goneRemoved, goneWaived, goneCancelled, unknownStep
 
     // The buttons, and what VoiceOver reads for each.
     case approveDeploy, waive, tryAgain, returnForRework, open, copy, copyLink, share, removeApp
@@ -72,8 +72,6 @@ enum LiveAppCopy: OwnerFacingCopy {
         case .stopBuildFailed: "the build stopped with an error"
         case .stopSnapshotChanged: "the work changed after its review, so it wasn't built"
         case .stopGrantRefused: "Leverage's hosting turned the upload down"
-        case .stopByOwner: "you stopped it before it went online"
-        case .stopUnknown: "it stopped before it went online"
         case .failPush: "the upload didn't finish"
         case .failHealthCheck: "the app didn't answer its health check within 2 minutes"
         case .failHostingUnreachable: "Leverage's hosting couldn't be reached"
@@ -96,6 +94,8 @@ enum LiveAppCopy: OwnerFacingCopy {
         case .qrLabel: "QR code of the app's address, to open it on a phone"
         case .goneRemoved: "No app left. The app, its database and its images were taken down."
         case .goneWaived: "No app left. Deploy a live app was waived."
+        case .goneCancelled: "No app left. The task was cancelled."
+        case .unknownStep: "This version of Leverage can't show where this app stands."
 
         case .approveDeploy: "Approve deploy"
         case .waive: "Waive"

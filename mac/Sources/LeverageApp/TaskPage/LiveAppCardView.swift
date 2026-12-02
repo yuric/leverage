@@ -73,7 +73,7 @@ struct LiveAppCardView: View {
             if !card.steps.isEmpty { checklist(card.steps) }
             if let digest = card.digest { digestRow(digest) }
             if let details = card.details, let address = details.address {
-                liveRow(card, address: address, shared: details.shared ?? false)
+                liveRow(card, address: address, shared: details.shared)
             } else {
                 buttons(card, shared: false)
             }

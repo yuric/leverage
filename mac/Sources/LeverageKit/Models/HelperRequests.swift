@@ -41,8 +41,8 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
     public let grantID: String?
     /// A remove_app request's reach (FR-180, FR-187).
     public let scope: RemoveAppScope?
-    /// A snapshot_work request's local work folder (FR-172). Provisional:
-    /// the contract has not named this field yet; nil until it does.
+    /// A snapshot_work request's work folder: the task's work reference, a
+    /// local folder's path, absolute or under `~/` (FR-172, FR-173).
     public let workReference: String?
 
     public init(

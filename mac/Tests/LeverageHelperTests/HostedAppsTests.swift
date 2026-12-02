@@ -472,6 +472,20 @@ struct HostedDeployTests {
         #expect(await hosted.hosted.handle(hosted.request(.setShare, shared: true))?.outcome == .finished)
     }
 
+    @Test("a work reference is an absolute path or one under ~/; anything else is no folder")
+    func workReferenceForms() {
+        func folder(_ reference: String?) -> String? {
+            HostedApps.workFolder(
+                helperRequest(.snapshotWork, params: HelperRequestParams(workReference: reference)), home: "/Users/made-up"
+            )?.path
+        }
+        #expect(folder("/tmp/work") == "/tmp/work")
+        #expect(folder("~/Projects/app") == "/Users/made-up/Projects/app")
+        #expect(folder("https://example.com/repo") == nil)
+        #expect(folder("relative/path") == nil)
+        #expect(folder(nil) == nil)
+    }
+
     @Test("a snapshot request that names no work folder fails as not a folder")
     func noWorkReference() async throws {
         let hosted = try HostedRig()

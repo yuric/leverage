@@ -97,12 +97,17 @@ struct HostedApps: Sendable {
 
     // MARK: - snapshot_work (FR-172, FR-173)
 
-    /// The task's local work folder, as the request names it (FR-172); nil
-    /// when it names none or not an absolute path.
-    static func workFolder(_ request: HelperRequest) -> URL? {
-        guard let reference = request.params.workReference?.trimmingCharacters(in: .whitespacesAndNewlines),
-              reference.hasPrefix("/") else { return nil }
-        return URL(fileURLWithPath: reference, isDirectory: true)
+    /// The task's local work folder, as the request names it (FR-172): an
+    /// absolute path or one under `~/`; nil for anything else.
+    static func workFolder(_ request: HelperRequest, home: String) -> URL? {
+        guard let reference = request.params.workReference?.trimmingCharacters(in: .whitespacesAndNewlines)
+        else { return nil }
+        if reference.hasPrefix("/") { return URL(fileURLWithPath: reference, isDirectory: true) }
+        if reference.hasPrefix("~/") {
+            return URL(fileURLWithPath: home, isDirectory: true)
+                .appendingPathComponent(String(reference.dropFirst(2)), isDirectory: true)
+        }
+        return nil
     }
 
     func snapshot(_ request: HelperRequest) async -> Bool {
@@ -113,7 +118,7 @@ struct HostedApps: Sendable {
         let taken: (hash: String, path: URL)
         do {
             taken = try await withHeartbeat(request, .snapshot) {
-                guard let work = Self.workFolder(request) else { throw WorkSnapshot.Failure.notAFolder }
+                guard let work = Self.workFolder(request, home: settings.home) else { throw WorkSnapshot.Failure.notAFolder }
                 return try snapshots.take(work: work, taskID: taskID)
             }
         } catch let failure as WorkSnapshot.Failure {

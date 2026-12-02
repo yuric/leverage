@@ -9,26 +9,18 @@ enum LiveAppStep: Int, CaseIterable, Comparable, Sendable {
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
-/// Why Deploy a live app stopped before its start (FR-180). The helper's
-/// cause is not in any owner read yet, so the card says what it can.
-enum LiveAppStopReason: Equatable, Sendable {
-    case cause(DeployStopCause)
-    case byOwner
-    case unknown
-}
-
-/// Why no app is left: the deploy was waived, or the app was taken down.
+/// Why no app is left: the deploy was waived, the app was taken down, or
+/// the task was cancelled.
 enum LiveAppGone: Equatable, Sendable {
-    case waived, removed
+    case waived, removed, cancelled
 }
 
-/// What the card knows of a live app: from the hosting service when it
-/// could be read with the Mac's hosted session, else nothing but that it is
-/// online (a build without a hosted session never has an address).
+/// What the card knows of a live app: its address and Share from the task
+/// page's `live_app` (the receipt and the owner's Share choice), and a full
+/// database from the hosting service when the public build can read it.
 struct LiveAppDetails: Equatable, Sendable {
     var address: URL?
-    /// Share on or off; nil when the hosting service could not say.
-    var shared: Bool?
+    var shared: Bool
     var databaseFull: Bool
 }
 
@@ -44,8 +36,10 @@ enum LiveAppState: Equatable, Sendable {
     case waitingForApproval(digest: String?)
     case live(LiveAppDetails)
     case noAppLeft(LiveAppGone)
-    case failedBeforeStart(step: LiveAppStep, reason: LiveAppStopReason)
+    case failedBeforeStart(step: LiveAppStep, cause: DeployStopCause?)
     case failedAfterStart(step: LiveAppStep, cause: DeployFailureCause?)
+    /// A step this version of the app does not know.
+    case unknown
 }
 
 /// The card's buttons, in the order the card shows them.
@@ -84,82 +78,58 @@ struct LiveAppCard: Equatable, Sendable {
     /// Whether the stopped action's Needs you item offers Return for rework.
     let offersReturnForRework: Bool
 
-    /// The card for `page`, or nil when the task has no Deploy a live app.
-    /// `deployStep` is the hosting service's step of a running deploy; no
-    /// owner read carries it yet, so the task page passes nil.
-    static func make(page: TaskPage, app: HostedApp?, deployStep: HostedDeploy.Step? = nil) -> LiveAppCard? {
-        guard let action = page.actions.first(where: { $0.kind == .deploy }) else { return nil }
-        let holds = Set(page.holds.filter { $0.closedAt == nil }.map(\.reason))
-        func cause(_ kind: NeedsYouItem) -> String? {
-            page.inboxItems.first {
-                $0.kind == kind && $0.state == .open && ($0.actionID == nil || $0.actionID == action.id)
-            }?.facts["cause"]?.stringValue
-        }
-        let state: LiveAppState
-        if holds.contains(.snapshotFailed) {
-            state = .snapshotFailed(cause(.snapshotFailed).flatMap(SnapshotFailureCause.init(rawValue:)))
-        } else if holds.contains(.buildUnavailable) {
-            state = .buildNotPossible(cause(.buildUnavailable).flatMap(BuildUnavailableCause.init(rawValue:)))
-        } else if holds.contains(.deployFailed) {
-            let failure = cause(.deployFailed).flatMap(DeployFailureCause.init(rawValue:))
-            state = .failedAfterStart(step: step(for: failure), cause: failure)
-        } else {
-            state = Self.state(of: action, in: page, app: app, deployStep: deployStep)
-        }
+    /// The card for `page`, or nil when the read has no `live_app`. The
+    /// server folds the action, its holds' causes, the receipt and the
+    /// owner's Share and Remove app choices into it; `app`, the hosting
+    /// service's read, only says whether the database is full.
+    static func make(page: TaskPage, app: HostedApp?) -> LiveAppCard? {
+        guard let live = page.liveApp else { return nil }
         let rework = page.inboxItems.contains {
-            $0.kind == .stoppedAction && $0.state == .open && $0.actionID == action.id
+            $0.kind == .stoppedAction && $0.state == .open && $0.actionID == live.actionID
                 && $0.choices.contains(.returnForRework)
         }
-        return LiveAppCard(taskID: page.task.id, actionID: action.id, state: state, offersReturnForRework: rework)
+        return LiveAppCard(
+            taskID: page.task.id, actionID: live.actionID, state: state(of: live, in: page, app: app),
+            offersReturnForRework: rework)
     }
 
-    private static func state(
-        of action: OutwardAction, in page: TaskPage, app: HostedApp?, deployStep: HostedDeploy.Step?
-    ) -> LiveAppState {
-        func last(_ type: EventType) -> EventRecord? {
-            page.events.last { $0.type == type && $0.subjectID == action.id }
+    private static func state(of live: LiveApp, in page: TaskPage, app: HostedApp?) -> LiveAppState {
+        func since(_ type: EventType) -> Date? {
+            page.events.last { $0.type == type && $0.subjectID == live.actionID }?.at
         }
-        switch action.state {
-        case .contracted:
+        switch live.step {
+        case .notStarted, .snapshot:
             return .waitingForReview
-        case .awaitingBuild:
-            return .working(step: .build, since: last(.actionBuildRequested)?.at, deployStarted: false)
-        case .requested:
-            return .waitingForApproval(digest: digest(of: action.id, in: page))
-        case .approved:
-            return .working(step: .upload, since: last(.actionApproved)?.at, deployStarted: false)
-        case .started:
-            let current = step(actionState: .started, deployStep: deployStep) ?? .upload
-            return .working(step: current, since: last(.actionStarted)?.at, deployStarted: true)
-        case .stopped:
-            let stop = last(.actionStopped)
-            let reason: LiveAppStopReason = stop?.actorKind == .owner ? .byOwner : .unknown
-            let built = last(.actionImageRecorded) != nil
-            return .failedBeforeStart(step: built ? .upload : .build, reason: reason)
-        case .done, .waived, .revoked:
-            // Remove app was chosen: Set app share and Remove app are refused
-            // from then on, whatever a hosted read still says (FR-187).
-            if last(.appRemoved) != nil { return .noAppLeft(.removed) }
-            if action.state == .done {
-                // Without a hosted read, the owner's last Share choice says
-                // whether the app is shared.
-                let shared = last(.appShareSet)?.payload["shared"]?.boolValue
-                return liveOrGone(
-                    app, otherwise: .live(LiveAppDetails(address: nil, shared: shared, databaseFull: false)))
+        case .build:
+            return .working(step: .build, since: since(.actionBuildRequested), deployStarted: false)
+        case .waitingForApproval:
+            return .waitingForApproval(digest: digest(of: live.actionID, in: page))
+        case .uploading:
+            return .working(step: .upload, since: since(.actionApproved), deployStarted: false)
+        case .deploying:
+            return .working(step: step(helperStep: live.helperStep), since: since(.actionStarted), deployStarted: true)
+        case .live:
+            let full = app?.state == .live && app?.databaseFull == true
+            return .live(LiveAppDetails(
+                address: live.address.flatMap(URL.init(string:)), shared: live.shared, databaseFull: full))
+        case .failed:
+            let holds = Set(page.holds.filter { $0.closedAt == nil }.map(\.reason))
+            if holds.contains(.snapshotFailed) {
+                return .snapshotFailed(live.cause.flatMap(SnapshotFailureCause.init(rawValue:)))
             }
-            // Waiving a later deploy leaves an earlier version live (FR-180).
-            return liveOrGone(app, otherwise: .noAppLeft(.waived))
-        }
-    }
-
-    private static func liveOrGone(_ app: HostedApp?, otherwise: LiveAppState) -> LiveAppState {
-        switch app?.state {
-        case .removed?, .removing?: .noAppLeft(.removed)
-        case .live?:
-            .live(LiveAppDetails(
-                address: app.flatMap { URL(string: $0.address) }, shared: app?.shared,
-                databaseFull: app?.databaseFull ?? false))
-        case .reserved?, nil: otherwise
+            if holds.contains(.buildUnavailable) {
+                return .buildNotPossible(live.cause.flatMap(BuildUnavailableCause.init(rawValue:)))
+            }
+            if holds.contains(.deployFailed) {
+                let cause = live.cause.flatMap(DeployFailureCause.init(rawValue:))
+                return .failedAfterStart(step: step(for: cause), cause: cause)
+            }
+            let cause = live.cause.flatMap(DeployStopCause.init(rawValue:))
+            return .failedBeforeStart(step: cause.map { step(for: $0) } ?? .build, cause: cause)
+        case .removed: return .noAppLeft(.removed)
+        case .waived: return .noAppLeft(.waived)
+        case .cancelled: return .noAppLeft(.cancelled)
+        case .unknown: return .unknown
         }
     }
 
@@ -172,20 +142,13 @@ struct LiveAppCard: Equatable, Sendable {
 
     // MARK: the steps
 
-    /// The current step of a deploy on its way. This one function decides
-    /// it, so that a later read of the deploy's progress feeds it: until
-    /// one exists, a started deploy stays at Upload to Leverage.
-    static func step(actionState: ActionState, deployStep: HostedDeploy.Step?) -> LiveAppStep? {
-        switch actionState {
-        case .awaitingBuild: return .build
-        case .approved: return .upload
-        case .started:
-            switch deployStep {
-            case nil, .image?: return .upload
-            case .database?, .function?: return .database
-            case .migrate?, .healthCheck?, .switch?, .cleanup?, .receipt?: return .check
-            }
-        case .contracted, .requested, .stopped, .waived, .revoked, .done: return nil
+    /// The current step of a deploy after its start, from the step the
+    /// helper last reported (FR-181): before it reports one, Upload.
+    static func step(helperStep: HostedRequestProgress.Step?) -> LiveAppStep {
+        switch helperStep {
+        case .startDatabase?: .database
+        case .healthCheck?: .check
+        case .upload?, .snapshot?, .build?, nil: .upload
         }
     }
 
@@ -233,17 +196,17 @@ struct LiveAppCard: Equatable, Sendable {
         case .live(let details):
             if details.databaseFull {
                 LiveAppCopy.databaseFull.text
+            } else if details.address == nil {
+                LiveAppCopy.liveNoDetails.text
             } else {
-                switch details.shared {
-                case true?: LiveAppCopy.liveShared.text
-                case false?: LiveAppCopy.livePrivate.text
-                case nil: LiveAppCopy.liveNoDetails.text
-                }
+                (details.shared ? LiveAppCopy.liveShared : .livePrivate).text
             }
         case .noAppLeft(.removed): LiveAppCopy.goneRemoved.text
         case .noAppLeft(.waived): LiveAppCopy.goneWaived.text
-        case .failedBeforeStart(let step, let reason): LiveAppWords.failure(step: step, reason: reason)
+        case .noAppLeft(.cancelled): LiveAppCopy.goneCancelled.text
+        case .failedBeforeStart(let step, let cause): LiveAppWords.failure(step: step, stopCause: cause)
         case .failedAfterStart(let step, let cause): LiveAppWords.failure(step: step, cause: cause)
+        case .unknown: LiveAppCopy.unknownStep.text
         }
     }
 
@@ -252,7 +215,7 @@ struct LiveAppCard: Equatable, Sendable {
         switch state {
         case .snapshotFailed, .buildNotPossible, .failedBeforeStart, .failedAfterStart: true
         case .live(let details): details.databaseFull
-        case .waitingForReview, .working, .waitingForApproval, .noAppLeft: false
+        case .waitingForReview, .working, .waitingForApproval, .noAppLeft, .unknown: false
         }
     }
 
@@ -274,19 +237,15 @@ struct LiveAppCard: Equatable, Sendable {
     /// The choices FR-181 gives each state.
     var buttons: [LiveAppButton] {
         switch state {
-        case .waitingForReview, .noAppLeft: return []
+        case .waitingForReview, .noAppLeft, .unknown: return []
         case .snapshotFailed, .buildNotPossible, .failedAfterStart: return [.tryAgain, .waive]
         case .working(_, _, let started): return started ? [.waive] : []
         case .waitingForApproval: return [.approveDeploy, .waive]
         case .failedBeforeStart: return (offersReturnForRework ? [.returnForRework] : []) + [.waive]
         case .live(let details):
-            var buttons: [LiveAppButton] = details.address == nil ? [] : [.open, .copyLink]
-            switch details.shared {
-            case true?: buttons.append(.shareOff)
-            case false?: buttons.append(.shareOn)
-            case nil: break
-            }
-            return buttons + [.removeApp]
+            // Every live app has its receipt's address; with none, nothing is offered.
+            guard details.address != nil else { return [] }
+            return [.open, .copyLink, details.shared ? .shareOff : .shareOn, .removeApp]
         }
     }
 }
@@ -338,16 +297,15 @@ enum LiveAppWords {
         return sentence(failed(step), reason)
     }
 
-    static func failure(step: LiveAppStep, reason: LiveAppStopReason) -> String {
-        let copy: LiveAppCopy = switch reason {
-        case .cause(.manifestInvalid): .stopManifest
-        case .cause(.buildFailed): .stopBuildFailed
-        case .cause(.snapshotChanged): .stopSnapshotChanged
-        case .cause(.pushGrantRefused): .stopGrantRefused
-        case .byOwner: .stopByOwner
-        case .unknown: .stopUnknown
+    static func failure(step: LiveAppStep, stopCause: DeployStopCause?) -> String {
+        let reason: LiveAppCopy? = switch stopCause {
+        case .manifestInvalid?: .stopManifest
+        case .buildFailed?: .stopBuildFailed
+        case .snapshotChanged?: .stopSnapshotChanged
+        case .pushGrantRefused?: .stopGrantRefused
+        case nil: nil
         }
-        return sentence(failed(step), copy)
+        return sentence(failed(step), reason)
     }
 
     static func snapshotFailure(_ cause: SnapshotFailureCause?) -> String {

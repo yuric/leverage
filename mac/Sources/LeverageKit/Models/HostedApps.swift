@@ -217,3 +217,92 @@ public struct ReportDeployFailedRequest: Codable, Equatable, Sendable {
         case helperRequestID = "helper_request_id"
     }
 }
+
+/// `LiveApp`: what the Live app card shows for the task's Deploy a live
+/// app, read from the task page (FR-181). A step this version does not know
+/// reads as `.unknown`, and a helper step it does not know as nil, so a
+/// newer server never breaks the page.
+public struct LiveApp: Codable, Equatable, Sendable {
+    public enum Step: Equatable, Sendable, Codable {
+        case notStarted, snapshot, build, waitingForApproval, uploading, deploying, live, failed
+        case removed, waived, cancelled
+        case unknown(String)
+
+        static let known: [(String, Step)] = [
+            ("not_started", .notStarted), ("snapshot", .snapshot), ("build", .build),
+            ("waiting_for_approval", .waitingForApproval), ("uploading", .uploading), ("deploying", .deploying),
+            ("live", .live), ("failed", .failed), ("removed", .removed), ("waived", .waived),
+            ("cancelled", .cancelled),
+        ]
+
+        public init(rawValue: String) { self = Self.known.first { $0.0 == rawValue }?.1 ?? .unknown(rawValue) }
+
+        public var rawValue: String {
+            if case .unknown(let value) = self { return value }
+            return Self.known.first { $0.1 == self }?.0 ?? ""
+        }
+
+        public init(from decoder: any Decoder) throws {
+            self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(rawValue)
+        }
+    }
+
+    public let actionID: UUID
+    public let workspaceID: UUID
+    public let step: Step
+    /// The step the helper last reported (`HostedRequestProgress`), or nil.
+    public let helperStep: HostedRequestProgress.Step?
+    /// Why it failed or stopped, as the contract names the cause, or nil.
+    public let cause: String?
+    /// The app's address from its receipt, or nil before one.
+    public let address: String?
+    public let shared: Bool
+
+    public init(
+        actionID: UUID, workspaceID: UUID, step: Step, helperStep: HostedRequestProgress.Step? = nil,
+        cause: String? = nil, address: String? = nil, shared: Bool = false
+    ) {
+        self.actionID = actionID
+        self.workspaceID = workspaceID
+        self.step = step
+        self.helperStep = helperStep
+        self.cause = cause
+        self.address = address
+        self.shared = shared
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case step, cause, address, shared
+        case actionID = "action_id"
+        case workspaceID = "workspace_id"
+        case helperStep = "helper_step"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        actionID = try container.decode(UUID.self, forKey: .actionID)
+        workspaceID = try container.decode(UUID.self, forKey: .workspaceID)
+        step = try container.decode(Step.self, forKey: .step)
+        helperStep = (try container.decodeIfPresent(String.self, forKey: .helperStep))
+            .flatMap(HostedRequestProgress.Step.init(rawValue:))
+        cause = try container.decodeIfPresent(String.self, forKey: .cause)
+        address = try container.decodeIfPresent(String.self, forKey: .address)
+        shared = try container.decodeIfPresent(Bool.self, forKey: .shared) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(actionID, forKey: .actionID)
+        try container.encode(workspaceID, forKey: .workspaceID)
+        try container.encode(step, forKey: .step)
+        try container.encode(helperStep, forKey: .helperStep)
+        try container.encode(cause, forKey: .cause)
+        try container.encode(address, forKey: .address)
+        try container.encode(shared, forKey: .shared)
+    }
+}

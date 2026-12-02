@@ -3,13 +3,13 @@ import LeverageKit
 import Observation
 
 /// The Live app card of one task page (FR-181, FR-187): the card made from
-/// each read of the page, the hosted app read with the Mac's hosted session
-/// when there is one, and the owner command of each button.
+/// each read of the page's `live_app`, and the owner command of each button.
 ///
-/// The hosted app is read only once the deploy can have made one. A read
-/// that cannot reach the hosting service keeps what was known, so a waking
-/// app is never shown as anything it was not; a read that says there is no
-/// app, or that cannot be made at all, leaves the card with no address.
+/// In the public build the hosted app is read with the Mac's hosted session
+/// once the app is live, for one thing only: whether its database is full
+/// (HA-12). The address and Share come from `live_app` in every build. A
+/// read that cannot reach the hosting service keeps what was known; one that
+/// says there is no app, or cannot be made, leaves the database not full.
 @MainActor
 @Observable
 final class LiveAppCardModel {
@@ -48,12 +48,9 @@ final class LiveAppCardModel {
     func update(page: TaskPage) async {
         self.page = page
         card = LiveAppCard.make(page: page, app: app)
-        guard let action = page.actions.first(where: { $0.kind == .deploy }),
-              [.started, .done, .waived, .revoked].contains(action.state),
-              let hosting, let workspaceID = page.events.first?.workspaceID
-        else { return }
+        guard let live = page.liveApp, live.step == .live, let hosting else { return }
         do {
-            app = try await hosting.readApp(workspaceID: workspaceID, taskID: page.task.id)
+            app = try await hosting.readApp(workspaceID: live.workspaceID, taskID: page.task.id)
         } catch HostingError.unreachable {
             // Keep what was known: the hosting service may be waking.
         } catch {

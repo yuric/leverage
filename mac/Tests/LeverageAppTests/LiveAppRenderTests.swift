@@ -40,19 +40,24 @@ struct LiveAppRenderTests {
     @Test("every state of the card draws, light and dark")
     func everyState() async throws {
         let cases: [(String, TaskPage, HostedApp?)] = [
-            ("waiting for review", Fixtures.waitingForReview, nil),
+            ("not started", Fixtures.notStarted, nil),
+            ("snapshot", Fixtures.snapshot, nil),
             ("snapshot failed", Fixtures.snapshotFailed(.workReferenceNotAFolder), nil),
             ("build not possible", Fixtures.buildUnavailable(.dockerNotRunning), nil),
             ("building", Fixtures.building, nil),
             ("waiting for approval", Fixtures.waitingForApproval, nil),
-            ("deploying", Fixtures.started, nil),
-            ("failed before start", Fixtures.stopped(), nil),
+            ("uploading", Fixtures.uploading, nil),
+            ("deploying", Fixtures.deploying(.healthCheck), nil),
+            ("failed before start", Fixtures.stopped(.manifestInvalid), nil),
             ("failed after start", Fixtures.deployFailed(.healthCheckFailed), nil),
-            ("live, no details", Fixtures.done, nil),
-            ("live and private", Fixtures.done, Fixtures.app()),
-            ("shared", Fixtures.done, Fixtures.app(shared: true)),
-            ("database full", Fixtures.done, Fixtures.app(databaseFull: true)),
-            ("no app left", Fixtures.done, Fixtures.app(.removed)),
+            ("live and private, with its QR code", Fixtures.live(), nil),
+            ("shared", Fixtures.live(shared: true), nil),
+            ("live, no address", Fixtures.live(address: nil), nil),
+            ("database full", Fixtures.live(), Fixtures.app(databaseFull: true)),
+            ("removed", Fixtures.removed, nil),
+            ("waived", Fixtures.waived, nil),
+            ("cancelled", Fixtures.cancelled, nil),
+            ("unknown", Fixtures.unknown, nil),
         ]
         for (name, page, app) in cases {
             let hosting = app.map { FakeHosting(.success($0)) }
@@ -74,7 +79,7 @@ struct LiveAppRenderTests {
     @Test("the task page draws with the card on it")
     func onTaskPage() async {
         let owner = FakeOwnerAPI()
-        owner.script { $0.task = { _ in Fixtures.waitingForApproval } }
+        owner.script { $0.task = { _ in Fixtures.live(shared: true) } }
         let model = TaskPageModel(taskID: Fixtures.taskID, api: owner, noteRead: { _ in })
         await model.load()
         #expect(model.liveApp.card != nil)
