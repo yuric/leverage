@@ -179,10 +179,10 @@ module Leverage
     end
 
     def waiting_scope(scope)
-      # A previous builder cannot claim while an approved action waits for it.
+      # The helper owns a deploy. Only an open builder action prevents a new claim.
       scope.where(state: "finishing", holder_seat_id: nil)
         .where.not(id: Hold.where(closed_at: nil).select(:task_id))
-        .where(id: Action.where(state: Actions::OPEN).select(:task_id))
+        .where(id: Action.where(state: Actions::OPEN).where.not(kind: HostedApps::DEPLOY).select(:task_id))
         .where.not(id: Action.where.not(state: Actions::OPEN + Actions::RESOLVED).select(:task_id))
     end
 

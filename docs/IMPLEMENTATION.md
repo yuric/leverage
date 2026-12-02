@@ -227,6 +227,13 @@ As GitHub showed on 2026-12-02:
   Claude [approved Solutions](https://github.com/yuric/leverage/pull/107#issuecomment-7339189357).
   C4 has the tag commands, owner controls and runner flow. Its stand-in
   blocked claim passed through the helper, runner, replay and audit.
+  In the [C4 review](https://github.com/yuric/leverage/pull/107#issuecomment-7342634490),
+  Claude found that a deploy awaiting its receipt kept the previous
+  builder from claiming new work. The revision restores the builder's
+  floor preview and claim and checks Pass and the briefing hash through
+  changes to Blocked and Warning tags. C5 must handle a tag whose target
+  has deleted content. C6 must name the agent who resolved a tag and
+  attribute and quote the downgrade reason.
   C6 must bind every pick,
   require an amount when accepting a recommended increase, and quote and
   attribute its one-sentence reason. The waiting state for an unread
