@@ -62,7 +62,7 @@ FAKE_SWIFT = """#!/bin/sh
 case "$1" in
   build) exit 0 ;;
   test)
-    names="CoreLoop StoppedReviewer PromptJoin ReportModel CreateTask DeliverOffOffer DeliverOffRelease"
+    names="CoreLoop BlockedClaim StoppedReviewer PromptJoin ReportModel CreateTask DeliverOffOffer DeliverOffRelease"
     case "$*" in *"--filter LeverageEndToEnd.*PromptJoinEndToEndTests"*) names="PromptJoin" ;; esac
     case "$*" in *"--filter LeverageEndToEnd.*promptReportsModel"*) names="ReportModel" ;; esac
     for name in $names; do
@@ -155,7 +155,7 @@ class EndToEndScriptTests(unittest.TestCase):
             with self.subTest(case=case):
                 code, output = self.run_.run(FAKE_OMIT_CASE=case)
                 self.assertEqual(code, 1, output)
-                self.assertIn("expected all 7 end-to-end tests to run", output)
+                self.assertIn("expected all 8 end-to-end tests to run", output)
 
     def test_the_prompt_join_case_can_run_on_its_own(self):
         code, output = self.run_.run(LEVERAGE_E2E_ONLY="PromptJoinEndToEndTests")

@@ -256,6 +256,11 @@ class Prompts(StandInTestCase):
         self.assertFalse(answer["is_error"])
         self.assertIn("input_tokens", answer["usage"])
 
+    def test_unblocking_writes_separate_evidence_before_any_criterion(self):
+        _, answer = self.claude_prompt("Resolve the open Blocked tag before starting any criterion. LEVERAGE-EVIDENCE:",
+                                      self.sign_in_claude())
+        self.assertTrue(answer["result"].startswith("LEVERAGE-EVIDENCE: unblocked.txt"))
+
     def test_a_build_prompt_writes_the_criterion_file(self):
         env = self.sign_in_claude()
         prompt = "Work on criterion 2. End with LEVERAGE-EVIDENCE: <where> or LEVERAGE-CANNOT: <why>."
