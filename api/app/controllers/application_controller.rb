@@ -163,6 +163,12 @@ class ApplicationController < ActionController::API
     value
   end
 
+  def uuid_query!(name)
+    uuid_param!(name)
+  rescue NotFound
+    raise Malformed, "#{name} must be a UUID"
+  end
+
   def render_error(exception)
     status, body = self.class.error_response(exception)
     response.set_header("Retry-After", exception.retry_after.to_s) if exception.is_a?(LocalPasswordRateLimited)

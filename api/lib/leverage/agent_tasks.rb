@@ -22,12 +22,14 @@ module Leverage
       Task.find_by(id: work.task_id, workspace_id: work.workspace_id) if work&.task_id
     end
 
-    def limit(seat, work, at:)
+    def limit(seat, work, at:, requested: false)
       created = creations(seat.workspace_id)
       return CAP_REASON if at_cap?(seat.workspace_id)
       if created.where(actor_id: seat.id).where("at > ?", at - 1.hour).limit(RATE).count >= RATE
         return "This seat has added #{RATE} tasks in the last hour."
       end
+
+      return if requested
 
       origin = if work
         task_of(work)&.id
@@ -65,7 +67,7 @@ module Leverage
         return if cap_items(ctx).exists?
 
         item = InboxItem.create!(workspace_id: ctx.workspace.id, kind: CAP_ITEM, about_kind: "workspace",
-          about_id: ctx.workspace.id, facts: {}, choices: [], opened_at: ctx.at)
+          about_id: ctx.workspace.id, facts: {}, choices: InboxSolutions.choice_ids(CAP_ITEM), opened_at: ctx.at)
         ctx.emit("inbox.opened", subject: item, actor_kind: "app", actor_id: nil, payload: { kind: item.kind })
       elsif ctx.request.command == "reviewer_eligibility" || ctx.events.any? { |event| %w[task.done task.cancelled].include?(event.type) }
         item = cap_items(ctx).first
@@ -78,6 +80,6 @@ module Leverage
 
     def cap_items(ctx) = InboxItem.where(workspace_id: ctx.workspace.id, kind: CAP_ITEM, state: "open")
 
-    private_class_method :creations, :at_cap?, :cap_items
+    private_class_method :at_cap?, :cap_items
   end
 end

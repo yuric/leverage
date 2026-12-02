@@ -8,20 +8,27 @@ import Foundation
 
 /// `WorkspaceExport`.
 public struct WorkspaceExport: Codable, Equatable, Sendable {
+    public static let currentFormatVersion = 2
+
     public let format: String
     public let formatVersion: Int
     public let exportedAt: String
     public let asOfSeq: Int
     public let projects: [ExportProject]
     public let tasks: [ExportTask]
+    /// Version 1 predates these three collections.
+    public let labels: [WorkspaceLabel]?
+    public let views: [ExportSavedView]?
+    public let chat: [ExportChatMessage]?
     /// Projects left out because their content was deleted.
     public let deletedProjects: Int
     /// Tasks left out because their content was deleted.
     public let deletedTasks: Int
 
     public init(
-        format: String = "leverage-workspace-export", formatVersion: Int = 1, exportedAt: String, asOfSeq: Int,
-        projects: [ExportProject], tasks: [ExportTask], deletedProjects: Int, deletedTasks: Int
+        format: String = "leverage-workspace-export", formatVersion: Int = WorkspaceExport.currentFormatVersion, exportedAt: String, asOfSeq: Int,
+        projects: [ExportProject], tasks: [ExportTask], deletedProjects: Int, deletedTasks: Int,
+        labels: [WorkspaceLabel] = [], views: [ExportSavedView] = [], chat: [ExportChatMessage] = []
     ) {
         self.format = format
         self.formatVersion = formatVersion
@@ -31,12 +38,41 @@ public struct WorkspaceExport: Codable, Equatable, Sendable {
         self.tasks = tasks
         self.deletedProjects = deletedProjects
         self.deletedTasks = deletedTasks
+        self.labels = labels
+        self.views = views
+        self.chat = chat
     }
 
-    /// The keys of the contract.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        format = try c.decode(String.self, forKey: .format)
+        formatVersion = try c.decode(Int.self, forKey: .formatVersion)
+        guard formatVersion == 1 || formatVersion == Self.currentFormatVersion else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .formatVersion, in: c, debugDescription: "Unsupported workspace export version.")
+        }
+
+        exportedAt = try c.decode(String.self, forKey: .exportedAt)
+        asOfSeq = try c.decode(Int.self, forKey: .asOfSeq)
+        projects = try c.decode([ExportProject].self, forKey: .projects)
+        tasks = try c.decode([ExportTask].self, forKey: .tasks)
+        deletedProjects = try c.decode(Int.self, forKey: .deletedProjects)
+        deletedTasks = try c.decode(Int.self, forKey: .deletedTasks)
+        if formatVersion == 1 {
+            labels = try c.decodeIfPresent([WorkspaceLabel].self, forKey: .labels)
+            views = try c.decodeIfPresent([ExportSavedView].self, forKey: .views)
+            chat = try c.decodeIfPresent([ExportChatMessage].self, forKey: .chat)
+        } else {
+            labels = try c.decode([WorkspaceLabel].self, forKey: .labels)
+            views = try c.decode([ExportSavedView].self, forKey: .views)
+            chat = try c.decode([ExportChatMessage].self, forKey: .chat)
+        }
+    }
+
+    /// The keys of the current contract.
     public static let contractKeys = [
         "format", "format_version", "exported_at", "as_of_seq", "projects", "tasks", "deleted_projects",
-        "deleted_tasks",
+        "deleted_tasks", "labels", "views", "chat",
     ]
 
     enum CodingKeys: String, CodingKey {
@@ -44,7 +80,7 @@ public struct WorkspaceExport: Codable, Equatable, Sendable {
         case formatVersion = "format_version"
         case exportedAt = "exported_at"
         case asOfSeq = "as_of_seq"
-        case projects, tasks
+        case projects, tasks, labels, views, chat
         case deletedProjects = "deleted_projects"
         case deletedTasks = "deleted_tasks"
     }
@@ -107,12 +143,17 @@ public struct ExportTask: Codable, Equatable, Sendable {
     public let comments: [ExportComment]
     public let reviews: [ExportReview]
     public let timeline: [ExportEvent]
+    public let delegateSeatID: String?
+    public let delegateName: String?
+    public let tags: [ExportTaskTag]?
+    public let labelIDs: [String]?
 
     public init(
         id: String, projectID: String?, title: String, details: String, workReference: String?, state: String,
         priority: String, round: Int, imaginariumEntryID: String?, createdAt: String, updatedAt: String,
         criteria: [ExportCriterion], actions: [ExportAction], questions: [ExportQuestion],
-        comments: [ExportComment], reviews: [ExportReview], timeline: [ExportEvent]
+        comments: [ExportComment], reviews: [ExportReview], timeline: [ExportEvent],
+        delegateSeatID: String? = nil, delegateName: String? = nil, tags: [ExportTaskTag] = [], labelIDs: [String] = []
     ) {
         self.id = id
         self.projectID = projectID
@@ -131,6 +172,10 @@ public struct ExportTask: Codable, Equatable, Sendable {
         self.comments = comments
         self.reviews = reviews
         self.timeline = timeline
+        self.delegateSeatID = delegateSeatID
+        self.delegateName = delegateName
+        self.tags = tags
+        self.labelIDs = labelIDs
     }
 
     enum CodingKeys: String, CodingKey {
@@ -142,7 +187,8 @@ public struct ExportTask: Codable, Equatable, Sendable {
         case imaginariumEntryID = "imaginarium_entry_id"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
-        case criteria, actions, questions, comments, reviews, timeline
+        case criteria, actions, questions, comments, reviews, timeline, tags
+        case delegateSeatID = "delegate_seat_id", delegateName = "delegate_name", labelIDs = "label_ids"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -164,6 +210,12 @@ public struct ExportTask: Codable, Equatable, Sendable {
         try c.encode(comments, forKey: .comments)
         try c.encode(reviews, forKey: .reviews)
         try c.encode(timeline, forKey: .timeline)
+        if tags != nil || labelIDs != nil || delegateSeatID != nil || delegateName != nil {
+            try c.encode(delegateSeatID, forKey: .delegateSeatID)
+            try c.encode(delegateName ?? delegateSeatID, forKey: .delegateName)
+            try c.encodeIfPresent(tags, forKey: .tags)
+            try c.encodeIfPresent(labelIDs, forKey: .labelIDs)
+        }
     }
 }
 

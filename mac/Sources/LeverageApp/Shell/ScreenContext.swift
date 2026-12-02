@@ -8,7 +8,7 @@ import Observation
 @Observable
 final class Navigator {
     enum Place: Equatable, Sendable {
-        case board, needsYou, decided, activity, agents, credentials, handoff, imaginarium, rules, projects
+        case board, needsYou, chat, decided, activity, agents, credentials, handoff, imaginarium, rules, projects
         /// Leverage's own subscription, opened from the account menu (FR-002).
         case subscription
     }
@@ -16,9 +16,83 @@ final class Navigator {
     private(set) var place: Place = .board
     /// Shared by the pane, the Board and the Add task sheet.
     var boardFilter = BoardFilter()
+    var boardLayout: ViewLayout = .board
+    var boardGrouping: ViewGrouping = .none
+    var boardSorting: ViewSorting = .priority
+    private(set) var savedViewID: UUID?
+    @ObservationIgnored private var appliedSavedView: SavedView?
+    @ObservationIgnored private var previousBoardPresentation: (ViewLayout, ViewGrouping, ViewSorting)?
+    var selectedListRowID: BoardListGroup.Row.ID?
+
+    func selectSavedView(_ id: UUID) {
+        if savedViewID != id {
+            if savedViewID == nil { previousBoardPresentation = (boardLayout, boardGrouping, boardSorting) }
+            savedViewID = id
+            appliedSavedView = nil
+            (boardLayout, boardGrouping, boardSorting) = (.list, .none, .priority)
+            selectListRow(nil)
+        }
+        show(.board)
+    }
+
+    func adopt(_ view: SavedView) {
+        guard view.id == savedViewID, view != appliedSavedView else { return }
+        appliedSavedView = view
+        (boardLayout, boardGrouping, boardSorting) = (view.layout, view.grouping, view.sorting)
+    }
+
+    private func leaveSavedView() {
+        savedViewID = nil
+        appliedSavedView = nil
+        if let previousBoardPresentation {
+            (boardLayout, boardGrouping, boardSorting) = previousBoardPresentation
+            self.previousBoardPresentation = nil
+        }
+    }
+
+    func selectBoard() {
+        if savedViewID != nil {
+            leaveSavedView()
+            selectListRow(nil)
+        }
+        show(.board)
+    }
+
+    func selectLabel(_ id: UUID) {
+        leaveSavedView()
+        boardFilter = BoardFilter()
+        boardFilter.options.labelIDs = [id]
+        selectListRow(nil)
+        show(.board)
+    }
+
+    func selectListRow(_ id: BoardListGroup.Row.ID?) {
+        selectedListRowID = id
+        selectedBoardTaskID = id?.task
+    }
     /// The task whose page is open in the content area (MA-9); nil shows the
     /// screen of `place`.
-    private(set) var openTaskID: UUID?
+    var openTaskID: UUID? { taskPresentation?.taskID }
+
+    @MainActor
+    final class TaskPresentation {
+        let id = UUID()
+        let taskID: UUID
+        var model: TaskPageModel?
+
+        init(taskID: UUID, model: TaskPageModel?) {
+            self.taskID = taskID
+            self.model = model
+        }
+    }
+
+    private(set) var taskPresentation: TaskPresentation?
+    var selectedBoardTaskID: UUID?
+    var selectedInboxID: UUID?
+    private(set) var openInboxID: UUID?
+    private(set) var selectedSeatID: UUID?
+    private(set) var chatMessageID: UUID?
+    private(set) var taskCommentID: UUID?
     /// Whether the Add task sheet is showing. The shell presents it.
     var isAddTaskPresented = false
     /// Whether Credentials should show its Add credential sheet.
@@ -30,31 +104,66 @@ final class Navigator {
     /// Shows a tab's screen.
     func show(_ place: Place) {
         self.place = place
-        openTaskID = nil
+        taskPresentation = nil
+        openInboxID = nil
+        selectedInboxID = nil
+        selectedSeatID = nil
+        chatMessageID = nil
+        taskCommentID = nil
         editRequest = nil
         isAddCredentialPresented = false
     }
 
     /// Opens the Board scoped to this project, or to All projects for nil.
     func selectProject(_ id: UUID?) {
+        leaveSavedView()
         boardFilter.projectID = id
+        selectListRow(nil)
         show(.board)
     }
 
     /// Opens the Board on this project with no agent filter, so a task just
     /// saved into it shows (the Imaginarium's See it on the board, FR-040).
     func showProjectAlone(_ id: UUID?) {
-        boardFilter.agentID = nil
+        boardFilter = BoardFilter(projectID: id)
         selectProject(id)
     }
 
     /// Opens a task's page, with a way back to the board (MA-9). `editing`
     /// asks the page to open the contract editor once it has read the task
     /// (Needs you's Change the task, HM-24, HM-49).
-    func open(task id: UUID, editing: Bool = false) {
+    func open(task id: UUID, editing: Bool = false, model: TaskPageModel? = nil) {
         show(.board)
-        openTaskID = id
+        taskPresentation = TaskPresentation(taskID: id, model: model)
+        selectedBoardTaskID = id
         editRequest = editing ? id : nil
+    }
+
+    func open(chatMessage id: UUID) {
+        show(.chat)
+        chatMessageID = id
+    }
+
+    func open(task id: UUID, commentID: UUID) {
+        open(task: id)
+        taskCommentID = commentID
+    }
+
+    func open(inboxItem id: UUID) {
+        show(.needsYou)
+        selectedInboxID = id
+        openInboxID = id
+    }
+
+    func closeInboxItem() { openInboxID = nil }
+
+    func open(seat id: UUID) {
+        show(.agents)
+        selectedSeatID = id
+    }
+
+    func clearSeatSelection(_ id: UUID) {
+        if selectedSeatID == id { selectedSeatID = nil }
     }
 
     /// Whether the page of `id` was opened to change the task; true once.
@@ -66,7 +175,7 @@ final class Navigator {
 
     /// Back to the board from a task's page.
     func closeTask() {
-        openTaskID = nil
+        taskPresentation = nil
         editRequest = nil
     }
 
@@ -106,6 +215,20 @@ final class ScreenContext {
     let health: HealthLineModel
     let navigator: Navigator
     let runtime: any AppRuntime
+    let board: BoardModel
+    let workspaceLabels: WorkspaceLabelsModel
+    let savedViews: SavedViewsModel
+    @ObservationIgnored private var selectedTaskPage: TaskPageModel?
+    @ObservationIgnored lazy var chat = ChatModel(api: owner)
+    @ObservationIgnored lazy var needsYou = NeedsYouModel(
+        api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) },
+        openTask: { [navigator] task, editing in navigator.open(task: task, editing: editing) },
+        openAgents: { [navigator] in navigator.show(.agents) },
+        localRows: { [subscription] in subscription.needsYouRows },
+        saveLocalNote: { [subscription] in try subscription.saveNote(for: $0, previousCount: $1, text: $2) },
+        openPaymentUpdate: { [weak self] in Task { await self?.updateSubscriptionPaymentMethod() } },
+        openSubscription: { [navigator] in navigator.show(.subscription) },
+        helper: runtime.helper)
     /// Counts the open Needs you items and announces each new one (HM-29).
     let inbox: InboxWatcher
     /// First-run setup: the assistant, the checklist, or neither (docs/onboarding/PRD.md).
@@ -130,6 +253,9 @@ final class ScreenContext {
         self.health = health
         self.navigator = navigator
         self.runtime = runtime
+        self.board = BoardModel(api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) })
+        self.workspaceLabels = WorkspaceLabelsModel(api: owner)
+        self.savedViews = SavedViewsModel(api: owner)
         self.inbox = InboxWatcher(
             owner: owner, notifier: runtime.notifier, cursor: runtime.inboxCursor,
             select: { [navigator] in navigator.show(.needsYou) })
@@ -139,6 +265,105 @@ final class ScreenContext {
             store: runtime.subscriptionStore, service: runtime.subscriptionService, notifier: runtime.notifier)
         self.subscriptionPage = SubscriptionPageModel(
             subscription: subscription, service: runtime.subscriptionService, openURL: openURL)
+    }
+
+    /// A shown page and its menu share a model and its command state. A
+    /// menu opened on the Board owns the model of its selected card.
+    func taskPageModel(for id: UUID) -> TaskPageModel {
+        if let presentation = navigator.taskPresentation, presentation.taskID == id {
+            return taskPageModel(for: presentation)
+        }
+        if let selectedTaskPage, selectedTaskPage.taskID == id { return selectedTaskPage }
+        let page = makeTaskPageModel(for: id)
+        selectedTaskPage = page
+        return page
+    }
+
+    func taskPageModel(for presentation: Navigator.TaskPresentation) -> TaskPageModel {
+        if let model = presentation.model {
+            if selectedTaskPage === model { selectedTaskPage = nil }
+            return model
+        }
+        let editing = presentation === navigator.taskPresentation && navigator.takeEditRequest(for: presentation.taskID)
+        let model: TaskPageModel
+        if !editing, let selectedTaskPage, selectedTaskPage.taskID == presentation.taskID {
+            model = selectedTaskPage
+        } else {
+            model = makeTaskPageModel(for: presentation.taskID, editing: editing)
+        }
+        selectedTaskPage = nil
+        presentation.model = model
+        return model
+    }
+
+    private func makeTaskPageModel(for id: UUID, editing: Bool = false) -> TaskPageModel {
+        TaskPageModel(
+            taskID: id, api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) }, editOnOpen: editing,
+            hosting: runtime.hosting, copy: { Pasteboard.copy($0) }, openURL: { NSWorkspace.shared.open($0) })
+    }
+
+    func openTaskPage(_ page: TaskPageModel) {
+        guard navigator.taskPresentation?.model !== page else { return }
+        if selectedTaskPage === page { selectedTaskPage = nil }
+        navigator.open(task: page.taskID, model: page)
+    }
+
+    func clearDelegateFromBoard(taskID: UUID) async -> ShellCopy? {
+        let page = taskPageModel(for: taskID)
+        await page.loadIfNeeded()
+        guard page.allows(.clearDelegate) else {
+            if case .failed(let failure) = page.state { return failure }
+            return nil
+        }
+        await page.perform(.clearDelegate)
+        await board.load()
+        return page.actionFailure
+    }
+
+    /// A task page can be opened from search even when its card is filtered out.
+    var focusedTaskID: UUID? {
+        guard navigator.place == .board else { return nil }
+        if let id = navigator.openTaskID { return id }
+        guard let id = navigator.selectedBoardTaskID,
+              boardTaskIDs.contains(id) else { return nil }
+        return id
+    }
+
+    var activeSavedView: ViewWithCount? {
+        guard let id = navigator.savedViewID else { return nil }
+        return savedViews.selected?.view.id == id ? savedViews.selected?.view : savedViews.views.first { $0.id == id }
+    }
+
+    var activeSavedRead: ViewTasks? {
+        guard let read = savedViews.selected, read.view.id == navigator.savedViewID else { return nil }
+        return read
+    }
+
+    var boardLanes: [LaneContent] {
+        if navigator.savedViewID == nil { return board.lanes(matching: navigator.boardFilter) }
+        return board.lanes(cards: activeSavedRead.map(board.cards) ?? [],
+                           includingCancelled: activeSavedView?.view.filters.states.contains(.cancelled) == true)
+    }
+
+    var boardListGroups: [BoardListGroup] {
+        let cards = if navigator.savedViewID == nil { board.matchingCards(navigator.boardFilter) }
+        else { activeSavedRead.map(board.cards) ?? [] }
+        return BoardListGroup.make(cards: cards, grouping: navigator.boardGrouping,
+                                   sorting: navigator.boardSorting, projects: paneProjects)
+    }
+
+    private var boardTaskIDs: [UUID] {
+        if navigator.boardLayout == .list { return boardListGroups.flatMap(\.rows).map(\.id.task) }
+        return boardLanes.flatMap(\.cards).map(\.id)
+    }
+
+    func watchSavedViews() async {
+        let subscription = feed.subscribe { [weak self] events in
+            guard events.contains(where: { [.labelCreated, .labelChanged, .labelRemoved].contains($0.type) }) else { return }
+            Task { await self?.workspaceLabels.load() }
+        }
+        defer { subscription.cancel() }
+        await savedViews.watch(feed: feed)
     }
 
     /// The Needs you tab's count: the server's open items and the app's own.

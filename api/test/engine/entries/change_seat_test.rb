@@ -126,7 +126,7 @@ class ChangeSeatTest < ActiveSupport::TestCase
     outcome, events = change(seat, role: "reviewer")
 
     assert_completed(outcome)
-    assert_equal %w[seat.changed hold.opened inbox.opened], events.map(&:type)
+    assert_equal %w[seat.changed hold.opened inbox.opened job.queued], events.map(&:type)
     assert_equal "action_unconfirmed", Hold.find_by!(task_id: task.id, closed_at: nil).reason
   end
 
@@ -146,7 +146,7 @@ class ChangeSeatTest < ActiveSupport::TestCase
     outcome, events = change(@builder, role: "reviewer")
 
     assert_completed(outcome)
-    assert_equal %w[seat.changed hold.opened inbox.opened], events.map(&:type)
+    assert_equal %w[seat.changed hold.opened inbox.opened job.queued], events.map(&:type)
     assert_equal "action_unconfirmed", Hold.find_by!(task_id: task.id, closed_at: nil).reason
     assert_equal({ "helper_request_id" => nil }, outcome.result)
     assert_empty HelperRequest.where(seat_id: @builder.id)
@@ -381,7 +381,7 @@ class ChangeSeatTest < ActiveSupport::TestCase
     assert_equal %w[seat.changed task.released], events.map(&:type)
     assert_equal [ "owner", scenario.owner.id, changed.id, task.id ],
       [ released.actor_kind, released.actor_id, released.cause_id, released.task_id ]
-    assert_equal({ "reason" => "seat_disabled", "wait_cause" => nil }, released.payload)
+    assert_equal({ "reason" => "seat_disabled", "wait_cause" => nil, "tag_revisions" => [] }, released.payload)
     task.reload
     assert_equal [ "ready", nil, nil, nil ], task.attributes.values_at("state", "holder_seat_id", "builder_seat_id", "lease_due_at")
     @builder.reload

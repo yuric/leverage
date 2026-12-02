@@ -3,8 +3,10 @@ import LeverageKit
 
 /// What a builder's tool run answered (CL-6).
 enum BuilderAnswer: Equatable, Sendable {
+    case downgrade(String)
     case evidence(String)
     case cannot(String)
+    case access(String)
     /// No marker line, or an evidence marker with nothing after it.
     case none
 }
@@ -24,10 +26,16 @@ enum AnswerParser {
     static let maximumLength = 2000
 
     /// The last evidence or cannot line of the answer.
-    static func builder(_ text: String) -> BuilderAnswer {
+    static func builder(_ text: String, unblocking: Bool = false) -> BuilderAnswer {
         for line in lines(text).reversed() {
+            if unblocking, let reason = value(of: line, after: Prompts.downgradeMarker) {
+                return reason.isEmpty ? .none : .downgrade(reason)
+            }
             if let value = value(of: line, after: Prompts.evidenceMarker) {
                 return value.isEmpty ? .none : .evidence(value)
+            }
+            if let access = value(of: line, after: Prompts.accessMarker, limit: nil) {
+                return access.isEmpty ? .none : .access(access)
             }
             if let value = value(of: line, after: Prompts.cannotMarker, limit: nil) {
                 return .cannot(value)
@@ -39,6 +47,14 @@ enum AnswerParser {
             }
         }
         return .none
+    }
+
+    static func questionSolutions(_ text: String) -> [QuestionSolution] {
+        let options = lines(text).compactMap { value(of: $0, after: Prompts.solutionMarker, limit: nil) }
+        guard (2...3).contains(options.count), options.allSatisfy({
+            (1...200).contains($0.unicodeScalars.count) && !$0.contains("\0")
+        }) else { return BuilderSolutionCopy.question }
+        return options.map(QuestionSolution.init(text:))
     }
 
     /// An `https` address with a host is a link; anything else is a note

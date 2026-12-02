@@ -8,9 +8,50 @@ import Observation
 struct ContractDraft: Equatable, Sendable {
     var title = ""
     var details = ""
-    /// One criterion on each line.
-    var criteriaText = ""
+    /// The usual form has one build criterion per line. Retained criteria which
+    /// cannot round-trip through that form each get a multiline field instead.
+    private var lines = ""
+    var individualCriteria: [BuildCriterionField]?
+    var criteriaText: String {
+        get { individualCriteria?.map(\.text).joined(separator: "\n") ?? lines }
+        set {
+            individualCriteria = nil
+            lines = newValue
+        }
+    }
+
+    mutating func fillCriteria(from saved: [Criterion]) {
+        let ordered = saved.sorted { $0.position < $1.position }
+        fillBuildCriteria(ordered.filter { $0.kind == .build }.map { BuildCriterionField(id: $0.id, text: $0.text) })
+        reviewCriterionText = ordered.first { $0.kind == .review }?.text ?? AddTaskCopy.reviewCriterion.text
+    }
+
+    mutating func fillCriteria(from suggested: [CriterionInput]) {
+        fillBuildCriteria(suggested.filter { $0.kind == .build }.map { BuildCriterionField(text: $0.text) })
+        if let review = suggested.first(where: { $0.kind == .review }) { reviewCriterionText = review.text }
+    }
+
+    private mutating func fillBuildCriteria(_ fields: [BuildCriterionField]) {
+        let texts = fields.map(\.text)
+        criteriaText = texts.joined(separator: "\n")
+        if lineCriteria != texts {
+            lines = ""
+            individualCriteria = fields
+        }
+    }
+
+    private var lineCriteria: [String] {
+        lines.split(whereSeparator: \.isNewline).compactMap { Self.nonEmpty(String($0)) }
+    }
+
+    private var buildCriteria: [String] {
+        individualCriteria?.map(\.text).filter { Self.nonEmpty($0) != nil } ?? lineCriteria
+    }
+    var tags: [TagDraft] = []
+    var labelIDs: [UUID] = []
     var actions: [OutwardActionDraft] = []
+    var minimumStrength = ""
+    var spendingLimit = ""
     var priority: Priority = .normal
     var workReference = ""
     /// The words of the independent review. A task that has one keeps its own
@@ -30,9 +71,7 @@ struct ContractDraft: Equatable, Sendable {
     /// The criteria the owner typed, then the independent review, which is
     /// always last (the server asks the client for it; trace 09).
     var criteria: [CriterionInput] {
-        let typed = criteriaText.split(whereSeparator: \.isNewline)
-            .compactMap { Self.nonEmpty(String($0)) }
-            .map { CriterionInput(text: $0, kind: .build) }
+        let typed = buildCriteria.map { CriterionInput(text: $0, kind: .build) }
         return typed + [CriterionInput(text: reviewCriterionText, kind: .review)]
     }
 
@@ -43,9 +82,12 @@ struct ContractDraft: Equatable, Sendable {
     /// Add task: keep the details even if Complete contract has yet to run.
     /// Criteria go with Complete contract.
     func addRequest(projectID: UUID?, state: TaskState = .backlog) -> AddTaskRequest {
-        AddTaskRequest(
+        var request = AddTaskRequest(
             title: trimmedTitle, details: detailsInput, actions: actions.isEmpty ? nil : actionInputs,
-            projectID: projectID, priority: priority, workReference: Self.nonEmpty(workReference), state: state)
+            projectID: projectID, priority: priority, workReference: Self.nonEmpty(workReference), state: state,
+            labelIDs: labelIDs.isEmpty ? nil : labelIDs)
+        request.tags = tags.isEmpty ? nil : tags.map(\.input)
+        return request
     }
 
     /// Save as an idea: Add task alone, into Ideas. It keeps the details
@@ -57,7 +99,7 @@ struct ContractDraft: Equatable, Sendable {
 
     /// Whether the owner typed criteria, which an idea does not keep.
     var hasTypedCriteria: Bool {
-        criteriaText.split(whereSeparator: \.isNewline).contains { Self.nonEmpty(String($0)) != nil }
+        !buildCriteria.isEmpty
     }
 
     /// Complete contract: every field, the form's values sent again.
@@ -65,6 +107,16 @@ struct ContractDraft: Equatable, Sendable {
         CompleteContractRequest(
             title: trimmedTitle, details: detailsInput, criteria: criteria,
             actions: actionInputs, workReference: Self.nonEmpty(workReference))
+    }
+}
+
+struct BuildCriterionField: Equatable, Identifiable, Sendable {
+    let id: UUID
+    var text: String
+
+    init(id: UUID = UUID(), text: String) {
+        self.id = id
+        self.text = text
     }
 }
 
@@ -119,6 +171,19 @@ final class AddTaskModel {
         }
     }
 
+    var tags: [TagDraft] {
+        get { draft.tags }
+        set { draft.tags = newValue }
+    }
+
+    var selectedLabelIDs: Set<UUID> {
+        get { Set(draft.labelIDs) }
+        set {
+            guard canChooseLabels, newValue.count <= SetTaskLabelsRequest.limit else { return }
+            draft.labelIDs = newValue.sorted { $0.contractString < $1.contractString }
+        }
+    }
+
     var title: String {
         get { draft.title }
         set { draft.title = newValue }
@@ -143,7 +208,7 @@ final class AddTaskModel {
         }
     }
 
-    @ObservationIgnored private let api: any OwnerAPI
+    @ObservationIgnored let api: any OwnerAPI
     @ObservationIgnored private let onSaved: @MainActor () -> Void
     @ObservationIgnored private var addKey: IdempotencyKey?
     @ObservationIgnored private var completeKey: IdempotencyKey?
@@ -193,6 +258,7 @@ final class AddTaskModel {
 
     /// After Add task creates the Backlog task, a retry only completes its contract.
     var canChooseProject: Bool { !isBusy && state != .saved && createdTaskID == nil }
+    var canChooseLabels: Bool { canChooseProject }
 
     /// A project selected on the board can be known before its metadata arrives.
     func updateProjects(_ projects: [Project]) {

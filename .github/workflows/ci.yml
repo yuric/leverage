@@ -106,6 +106,9 @@ jobs:
         run: python3 -I scripts/make_env.py
       - name: Build the API image
         run: docker compose build
+      # Measure authenticated reads without concurrent test workers competing for the database.
+      - name: Measure agent floor and command menu search
+        run: docker compose run --rm api bin/rails test test/performance/directing_reads.rb
       - name: Run the API tests against PostgreSQL
         run: docker compose run --rm api bin/rails test
       # An empty database migrated from zero must dump exactly the committed
@@ -134,7 +137,8 @@ jobs:
     # macos-26 defaults to Xcode 26.6, the toolchain the package is built
     # with locally; its swift-tools-version needs Xcode 26 or later.
     runs-on: macos-26
-    timeout-minutes: 30
+    # The debug tests, updater and two release bundles share this job.
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: mac
@@ -259,6 +263,8 @@ jobs:
         run: bash scripts/test_real_mcp_run.sh
       - name: Self-test of the approval developer check
         run: bash scripts/test_real_approval_check.sh
+      - name: Self-test of the mention isolation command guard
+        run: bash scripts/test_real_mention_isolation_check.sh
       # Stand-in tools only. It builds the Swift runner lane, in a build
       # folder of its own, to run the runner's driver against them.
       - name: Self-test of the developer check with a real tool

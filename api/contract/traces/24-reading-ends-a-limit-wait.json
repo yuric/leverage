@@ -124,7 +124,7 @@
           {
             "ref": "@event:1",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:10",
             "effective_at": "@t:10",
             "actor_kind": "owner",
@@ -140,8 +140,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -464,7 +463,7 @@
           {
             "ref": "@event:7",
             "type": "credential.limit_reached",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:60",
             "effective_at": "@t:60",
             "actor_kind": "app",
@@ -481,8 +480,7 @@
               "review_id": null,
               "job_id": null,
               "window": "five_hour",
-              "reset_at": null
-            }
+              "reset_at": null, "mention_attempt_id": null}
           },
           {
             "ref": "@event:8",
@@ -509,7 +507,7 @@
           {
             "ref": "@event:9",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:60",
             "effective_at": "@t:60",
             "actor_kind": "app",
@@ -711,7 +709,7 @@
           {
             "ref": "@event:11",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:100",
             "effective_at": "@t:100",
             "actor_kind": "app",
@@ -1048,7 +1046,7 @@
           {
             "ref": "@event:19",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:150",
             "effective_at": "@t:150",
             "actor_kind": "seat",
@@ -1062,7 +1060,8 @@
             "command_id": "$key:pass_review_150",
             "payload": {
               "tokens": 1200,
-              "spend": 0.42
+              "spend": 0.42,
+              "run_ceiling_reached": false
             }
           }
         ],
@@ -1173,7 +1172,7 @@
           {
             "ref": "@event:23",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:170",
             "effective_at": "@t:170",
             "actor_kind": "owner",
@@ -1189,8 +1188,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -1513,7 +1511,7 @@
           {
             "ref": "@event:29",
             "type": "credential.limit_reached",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:220",
             "effective_at": "@t:220",
             "actor_kind": "app",
@@ -1530,8 +1528,7 @@
               "review_id": null,
               "job_id": null,
               "window": "five_hour",
-              "reset_at": null
-            }
+              "reset_at": null, "mention_attempt_id": null}
           },
           {
             "ref": "@event:30",
@@ -1636,7 +1633,7 @@
           {
             "ref": "@event:33",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:230",
             "effective_at": "@t:230",
             "actor_kind": "owner",
@@ -1777,7 +1774,7 @@
           {
             "ref": "@event:39",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:240",
             "effective_at": "@t:240",
             "actor_kind": "owner",
@@ -1845,7 +1842,7 @@
           {
             "ref": "@event:40",
             "type": "credential.limit_reached",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:260",
             "effective_at": "@t:260",
             "actor_kind": "app",
@@ -1862,8 +1859,7 @@
               "review_id": null,
               "job_id": null,
               "window": "five_hour",
-              "reset_at": "@t:3860"
-            }
+              "reset_at": "@t:3860", "mention_attempt_id": null}
           },
           {
             "ref": "@event:41",

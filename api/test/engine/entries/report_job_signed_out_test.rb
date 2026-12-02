@@ -30,7 +30,7 @@ class ReportJobSignedOutTest < ActiveSupport::TestCase
 
     signed_out, switched = written
     assert_equal %w[credential.signed_out credential.switched], types(written)
-    assert_equal [ @codex_o.id, @task.id, { "seat_id" => @orchestrator.id, "review_id" => nil, "job_id" => @job.id } ],
+    assert_equal [ @codex_o.id, @task.id, { "seat_id" => @orchestrator.id, "review_id" => nil, "job_id" => @job.id, "mention_attempt_id" => nil } ],
       [ signed_out.subject_id, signed_out.task_id, signed_out.payload ]
     assert_equal [ @grok_o.id, signed_out.id, @job.id ], [ switched.subject_id, switched.cause_id, switched.payload["job_id"] ]
     assert_equal "signed_out", @codex_o.reload.state

@@ -14,7 +14,8 @@ struct AddTaskSheet: View {
         let model = box.model {
             AddTaskModel(api: context.owner, boardFilter: navigator.boardFilter, onSaved: { navigator.finishAddTask() })
         }
-        AddTaskForm(model: model, projects: context.paneProjects, cancel: { navigator.isAddTaskPresented = false })
+        AddTaskForm(model: model, projects: context.paneProjects, labels: context.workspaceLabels,
+                    cancel: { navigator.isAddTaskPresented = false })
             .task { await model.loadRules() }
     }
 }
@@ -77,6 +78,7 @@ struct FormField<Content: View>: View {
 struct AddTaskForm: View {
     @Bindable var model: AddTaskModel
     var projects: [Project] = []
+    var labels: WorkspaceLabelsModel? = nil
     let cancel: () -> Void
 
     var body: some View {
@@ -85,7 +87,7 @@ struct AddTaskForm: View {
                 .font(.system(size: 20, weight: .semibold))
                 .padding(.bottom, 14)
             ScrollView {
-                AddTaskFields(model: model, projects: projects)
+                AddTaskFields(model: model, projects: projects, labels: labels)
                     .disabled(model.isBusy)
                     .padding(.trailing, 6)
             }
@@ -143,6 +145,7 @@ struct AddTaskForm: View {
 struct AddTaskFields: View {
     @Bindable var model: AddTaskModel
     var projects: [Project] = []
+    var labels: WorkspaceLabelsModel? = nil
     @FocusState private var titleFocused: Bool
 
     var body: some View {
@@ -168,26 +171,7 @@ struct AddTaskFields: View {
                     .labelsHidden()
                     .disabled(!model.canChooseProject)
                 }
-                FormField(
-                    label: AddTaskCopy.actionsLabel.text,
-                    hint: model.hasIncompleteActions ? AddTaskCopy.actionDescriptionHint.text : nil
-                ) {
-                    ForEach($model.actions) { $action in
-                        HStack {
-                            Picker(AddTaskCopy.actionKindLabel.text, selection: $action.kind) {
-                                ForEach(AddTaskModel.offeredKinds(keeping: action.kind), id: \.self) { kind in
-                                    Text(AddTaskCopy.actionKind(kind).text).tag(kind)
-                                }
-                            }
-                            .labelsHidden()
-                            .fixedSize()
-                            TextField(AddTaskCopy.actionDescription.text, text: $action.description)
-                                .textFieldStyle(.roundedBorder)
-                            Button(AddTaskCopy.removeAction.text) { model.removeAction(id: action.id) }
-                        }
-                    }
-                    Button(AddTaskCopy.addAction.text) { model.addAction() }
-                }
+                ContractActionFields(actions: $model.actions)
                 FormField(label: AddTaskCopy.priorityLabel.text) {
                     Picker(AddTaskCopy.priorityLabel.text, selection: $model.priority) {
                         Text(AddTaskCopy.priorityLow.text).tag(Priority.low)
@@ -197,9 +181,43 @@ struct AddTaskFields: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                 }
+                if let labels {
+                    FormField(label: BoardListCopy.labels.text) {
+                        AddTaskLabels(labels: labels, selection: $model.selectedLabelIDs)
+                            .disabled(!model.canChooseLabels)
+                    }
+                }
+                ContractTagFields(tags: $model.tags, api: model.api)
                 WorkReferenceField(reference: $model.workReference, projectID: model.projectID)
         }
         .onChange(of: projects, initial: true) { _, projects in model.updateProjects(projects) }
         .onAppear { titleFocused = true }
+    }
+}
+
+struct ContractActionFields: View {
+    @Binding var actions: [OutwardActionDraft]
+
+    var body: some View {
+        FormField(
+            label: AddTaskCopy.actionsLabel.text,
+            hint: actions.contains { $0.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ? AddTaskCopy.actionDescriptionHint.text : nil
+        ) {
+            ForEach($actions) { $action in
+                HStack {
+                    Picker(AddTaskCopy.actionKindLabel.text, selection: $action.kind) {
+                        ForEach(AddTaskModel.offeredKinds(keeping: action.kind), id: \.self) { kind in
+                            Text(AddTaskCopy.actionKind(kind).text).tag(kind)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    TextField(AddTaskCopy.actionDescription.text, text: $action.description)
+                        .textFieldStyle(.roundedBorder)
+                    Button(AddTaskCopy.removeAction.text) { actions.removeAll { $0.id == action.id } }
+                }
+            }
+            Button(AddTaskCopy.addAction.text) { actions.append(OutwardActionDraft()) }
+        }
     }
 }

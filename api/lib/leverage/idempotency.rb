@@ -64,7 +64,9 @@ module Leverage
       return result unless %w[claim claim_review].include?(command) && result&.dig("briefing", "comments")
 
       briefing = result.fetch("briefing")
-      result.merge("briefing" => briefing.merge("comments" => briefing.fetch("comments").pluck("id")))
+      saved = briefing.merge("comments" => briefing.fetch("comments").pluck("id"))
+      saved["tags"] = briefing.fetch("tags").map { |entry| entry.dig("tag", "id") } if briefing.key?("tags")
+      result.merge("briefing" => saved)
     end
 
     def stored_refusal(refusal)
@@ -149,6 +151,7 @@ module Leverage
         result.merge("input" => JobInputs.current_task_text(result.fetch("kind"), result.fetch("input")))
       when "claim", "claim_review"
         result = with_comment_snapshot(result, row.workspace_id)
+        result = with_tag_material(result, row) if result.dig("briefing", "tags")
         contract = result.dig("briefing", "contract")
         return result unless contract&.key?("goal")
 
@@ -172,6 +175,26 @@ module Leverage
       end
     end
 
+    def with_tag_material(result, row)
+      briefing = result.fetch("briefing")
+      ids = briefing.fetch("tags")
+      entries = []
+      if ids.any?
+        task = Task.find_by!(id: work_claim_task_id(result), workspace_id: row.workspace_id)
+        held = if row.command == "claim_review"
+          Review.where(workspace_id: row.workspace_id, task_id: task.id, id: result.dig("review", "id"),
+            reviewer_seat_id: row.caller_id, verdict: nil).where(Reads::NextItem::LIVE).exists?
+        else
+          Reads::NextItem.held_tasks(Seat.find(row.caller_id)).exists?(id: task.id)
+        end
+        if held
+          current = Reads::TaskTags.new(row.workspace_id, [ task ]).briefing(task).index_by { |tag| tag.dig("tag", "id") }
+          entries = ids.filter_map { |id| current[id] }
+        end
+      end
+      result.merge("briefing" => briefing.merge("tags" => entries))
+    end
+
     def with_comment_snapshot(result, workspace_id)
       briefing = result["briefing"]
       return result unless briefing
@@ -180,7 +203,7 @@ module Leverage
       comments = if ids.empty?
         {}
       else
-        Comment.where(workspace_id: workspace_id, task_id: work_claim_task_id(result), id: ids).index_by(&:id)
+        Comment.with_content.where(workspace_id: workspace_id, task_id: work_claim_task_id(result), id: ids).index_by(&:id)
       end
       snapshot = ids.filter_map { |id| Comments.shape(comments[id]) if comments.key?(id) }
       result.merge("briefing" => briefing.merge("comments" => snapshot))
@@ -209,7 +232,7 @@ module Leverage
       Command.where(workspace_id: workspace_id, caller_kind: "seat", outcome: "completed")
     end
 
-    private_class_method :unavailable_claim, :claim_snapshot, :with_comment_snapshot, :claim_material_available?,
+    private_class_method :unavailable_claim, :claim_snapshot, :with_tag_material, :with_comment_snapshot, :claim_material_available?,
       :work_claim_deleted?, :work_claim_task_id, :completed_claims
   end
 end

@@ -66,6 +66,19 @@ protocol HarnessTranslation: Detector {
     func read(standardOutput: Data, outputFile: Data?) throws -> ToolAnswer
 }
 
+/// An invocation whose verified configuration disables file, shell and MCP tools,
+/// hooks and plugins. Ordinary build, review and read-only check flags cannot opt in.
+protocol IsolatedHarnessTranslation: HarnessTranslation {
+    func isolatedArguments(_ input: TranslationInput) -> [String]
+    func isolatedEnvironment(_ input: TranslationInput, tool: ToolSettings) -> [String: String]
+}
+
+extension IsolatedHarnessTranslation {
+    func isolatedEnvironment(_ input: TranslationInput, tool: ToolSettings) -> [String: String] {
+        tool.toolEnvironment
+    }
+}
+
 extension HarnessTranslation {
     var promptOnStandardInput: Bool { false }
     func environment(_ input: TranslationInput, tool: ToolSettings) -> [String: String] { tool.toolEnvironment }

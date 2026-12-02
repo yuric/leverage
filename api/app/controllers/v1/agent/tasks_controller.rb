@@ -8,9 +8,18 @@ module V1
       def heartbeat = run("heartbeat_task", "heartbeat", ids: [ :id ])
       def submit = run("submit_task", "submit", ids: [ :id ])
       def release = run("release_task", "release", ids: [ :id ])
+      def resolve_tag = run("resolve_tag", "resolve_tag", ids: [ :id, :tid ])
+      def downgrade_tag = run("downgrade_tag", "downgrade_tag", ids: [ :id, :tid ])
       def access = run("request_access", "request_access", ids: [ :id ])
       def cost = run("report_cost", "report_cost", ids: [ :id ])
       def add_comment = run("add_comment", "add_comment", ids: [ :id ])
+
+      def access_response
+        answer = Leverage::Transitions::ReadAccessResponses.call(current_seat, uuid_param!(:id), uuid_param!(:rid))
+        return render json: answer.to_h, status: :conflict if answer.is_a?(Leverage::Transitions::Refusal)
+
+        render json: answer
+      end
 
       # GET /v1/tasks/{id}/briefing: the briefing the holder reads, the work
       # reference, and the notes of the task's failed reviews (Q-9), which

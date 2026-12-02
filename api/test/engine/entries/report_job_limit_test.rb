@@ -39,7 +39,7 @@ class ReportJobLimitTest < ActiveSupport::TestCase
     assert_equal %w[credential.limit_reached credential.switched], types(written)
     assert_equal [ "credential", @codex_o.id, @task.id, "app", scenario.helper.id, key, nil ],
       [ limit.subject_kind, limit.subject_id, limit.task_id, limit.actor_kind, limit.actor_id, limit.command_id, limit.cause_id ]
-    assert_equal({ "seat_id" => @orchestrator.id, "review_id" => nil, "job_id" => @job.id, "window" => "five_hour",
+    assert_equal({ "seat_id" => @orchestrator.id, "review_id" => nil, "job_id" => @job.id, "mention_attempt_id" => nil, "window" => "five_hour",
                    "reset_at" => reset.utc.iso8601(6) }, limit.payload)
     assert_equal [ "credential", @grok_o.id, @task.id, limit.id, "app", scenario.helper.id ],
       [ switched.subject_kind, switched.subject_id, switched.task_id, switched.cause_id, switched.actor_kind, switched.actor_id ]

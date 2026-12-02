@@ -19,7 +19,7 @@ enum Fixture {
         Criterion(id: id, taskID: taskID, position: position, text: text, kind: kind, state: state)
     }
 
-    static func briefing(hash: String, criteria: [Criterion], roleFile: String = "You build what the contract asks.")
+    static func briefing(hash: String, criteria: [Criterion], roleFile: String = "You build what the contract asks.", tags: [BriefingTag] = [])
         -> Briefing {
         Briefing(
             hash: hash,
@@ -27,7 +27,7 @@ enum Fixture {
             roleFile: roleFile,
             contract: BriefingContract(
                 contractVersion: 1, title: "Update the pricing page",
-                details: "Use the figures in the price list.", criteria: criteria))
+                details: "Use the figures in the price list.", criteria: criteria), tags: tags)
     }
 
     static func task(_ id: UUID, workReference: String?) -> TaskSummary {
@@ -35,12 +35,12 @@ enum Fixture {
                     state: .working, holderSeatID: seatID, builderSeatID: seatID, workReference: workReference)
     }
 
-    static func claim(_ taskID: UUID, criteria: [Criterion], workReference: String?, hash: String = "hash-0")
+    static func claim(_ taskID: UUID, criteria: [Criterion], workReference: String?, hash: String = "hash-0", tags: [BriefingTag] = [])
         -> TaskClaim {
         TaskClaim(
             task: task(taskID, workReference: workReference),
             lease: Lease(seatID: seatID, leaseDueAt: Date().addingTimeInterval(3600)),
-            briefing: briefing(hash: hash, criteria: criteria), workReference: workReference,
+            briefing: briefing(hash: hash, criteria: criteria, tags: tags), workReference: workReference,
             credentialID: UUID(), model: nil)
     }
 

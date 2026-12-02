@@ -1,0 +1,206 @@
+import Foundation
+import LeverageKit
+import LeverageTestSupport
+import Testing
+
+@testable import LeverageRunner
+
+@Suite("Suggested solution jobs")
+struct SolutionsJobTests {
+    private let nonce = "deadbeef1234"
+
+    private func claim() -> JobClaim {
+        let id = UUID().contractString
+        let option: JSONValue = .object(["choice": .string("raise_cap"), "text": .string("Raise this cap."),
+            "shown_values": .object([:]), "recommended": .bool(false), "reason": .null])
+        let input: JSONValue = .object([
+            "inbox_item_id": .string(id), "task_id": .string(UUID().contractString),
+            "revision": .number(1), "project_id": .null,
+            "material": .object([
+                "kind": .string("task_budget_reached"), "detail": .string("Only the printing task."),
+                "choices": .array([option]), "role_file": .null, "job_rules": .array([.string("Give advice.")]),
+                "contract": .object(["title": .string("Print a report."), "details": .null, "criteria": .array([])]),
+            ]),
+        ])
+        return JobClaim(jobID: UUID(), kind: .proposeSolutions, input: .other(.proposeSolutions, input),
+                        runDueAt: Date().addingTimeInterval(180))
+    }
+
+    // This model stand-in can only read the supplied prompt and print a recommendation.
+    // Its fixed program exposes no file, shell, MCP or API tool to the prompt.
+    private struct IsolatedStandIn: IsolatedToolDriver {
+        let calls = Counter()
+        var answer = "raise_cap"
+        func execute(_ request: ToolRunRequest) async throws -> ToolRun {
+            Issue.record("A recommendation invoked the ordinary tool path")
+            return .failed(.reportedError, nil)
+        }
+        func executeIsolated(_ request: ToolRunRequest) async throws -> ToolRun {
+            _ = calls.increment()
+            #expect(try FileManager.default.contentsOfDirectory(atPath: request.folder.path).isEmpty)
+            #expect(request.seatModel)
+            let match = try #require(request.prompt.firstMatch(of: /LEVERAGE-RECOMMEND-([0-9a-f]{12})/))
+            let code = String(match.output.1)
+            let (blocks, outside) = try JobPromptsTests.blocks(request.prompt, nonce: code)
+            #expect(blocks.contains { $0.1.contains("Only the printing task.") })
+            #expect(blocks.contains { $0.1.contains("Print a report.") })
+            #expect(!outside.contains("Raise this cap."))
+            #expect(outside.contains("Give advice."))
+            #expect(!outside.contains("override_once"))
+            let program = #"""
+            /^LEVERAGE-RECOMMEND-[0-9a-f]+:/ { marker = $1 }
+            END {
+                if (!marker || ENVIRON["LEVERAGE_SEAT_TOKEN"] || ENVIRON["HOME"] || ENVIRON["LEVERAGE_TOOL_DIR"]) exit 1
+                print marker, choice
+                sub(/RECOMMEND/, "REASON", marker)
+                print marker, "This covers printing."
+                sub(/REASON/, "VALUE", marker)
+                print marker, "12"
+            }
+            """#
+            let child = try await Subprocess.start(.init(executable: "/usr/bin/awk",
+                arguments: ["-v", "choice=" + answer, program], environment: [:],
+                workingDirectory: request.folder.path, timeLimit: .seconds(request.timeLimitSeconds ?? 30)),
+                input: Data(request.prompt.utf8))
+            let result = await child.wait()
+            guard result.succeeded else { return .failed(.reportedError, nil) }
+            return .answered(.init(text: String(decoding: result.standardOutput, as: UTF8.self),
+                                   usage: .init(inputTokens: 7, outputTokens: 5), spend: 0.25))
+        }
+    }
+
+    private func loop(_ harness: Harness, driver: any ToolDriver, verified: Bool, role: SeatRole = .general) -> RunnerLoop {
+        let actual = Provider.claude.descriptor
+        let descriptor = HarnessDescriptor(harness: .claudeCode, displayName: "Stand-in", runtime: .cliTool,
+            acceptedLogins: [.claude], acceptedTokenWireFamilies: [], canReview: true, canAct: false,
+            canRunCommands: false, canDisableFileAndShellTools: verified, tool: nil)
+        return RunnerLoop(role: role, api: harness.api, driver: driver, workRoot: harness.workRoot,
+            home: harness.folder.url.path, supportFolder: harness.folder.path("support").path, timing: .fast(),
+            providerTables: ProviderTables(providers: [actual], harnesses: [descriptor]),
+            log: Log(component: "solutions-test", write: { _ in }))
+    }
+
+    @Test("a verified isolated driver declares the capability, submits only advice and charges one run")
+    func dispatch() async throws {
+        let harness = try Harness()
+        let job = claim()
+        let driver = IsolatedStandIn()
+        harness.api.script {
+            $0.claimNextJob = { key in .completed(job, key: key.value, command: .claimJob) }
+            $0.submitJobResult = { _, _, key in .completed(nil, key: key.value, command: .submitJobResult) }
+        }
+        let runner = loop(harness, driver: driver, verified: true)
+        harness.next([.init(kind: .job)], then: runner)
+        #expect(await runToEnd(runner) == 0)
+        #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array([.string("mention"), .string("propose_solutions")]))
+        #expect(driver.calls.value == 1)
+        #expect(harness.operations == [.declareCapabilities, .getNext, .claimNextJob, .submitJobResult, .getNext])
+        let submit = try #require(harness.calls(.submitJobResult).first)
+        #expect(submit.body?["result"] == .object(["recommended_choice": .string("raise_cap"),
+            "reason": .string("This covers printing."), "suggested_value": .object(["budget_cap": .number(12)])]))
+        #expect(submit.body?["tokens"] == .number(12))
+        #expect(submit.body?["spend"] == .number(0.25))
+    }
+
+    @Test("a result refused after withdrawal sends no late cost report or choice")
+    func withdrawn() async throws {
+        let harness = try Harness()
+        let job = claim()
+        let driver = IsolatedStandIn()
+        harness.api.script {
+            $0.claimNextJob = { key in .completed(job, key: key.value, command: .claimJob) }
+            $0.submitJobResult = { _, _, key in
+                .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .submitJobResult)
+            }
+        }
+        let runner = loop(harness, driver: driver, verified: true)
+        harness.next([.init(kind: .job)], then: runner)
+        #expect(await runToEnd(runner) == 0)
+        #expect(driver.calls.value == 1)
+        #expect(harness.operations == [.declareCapabilities, .getNext, .claimNextJob, .submitJobResult, .getNext])
+    }
+
+    @Test("a miss is billed once when the same held job returns after restarting")
+    func repeatedClaim() async throws {
+        let harness = try Harness()
+        let job = claim()
+        let driver = IsolatedStandIn(answer: "cancel")
+        let sends = Counter()
+        let claims = Counter()
+        harness.api.script {
+            $0.claimNextJob = { key in
+                // The owner can change the workspace timeout while the job is held.
+                let repeated = JobClaim(jobID: job.jobID, kind: job.kind, input: job.input,
+                                        runDueAt: job.runDueAt.addingTimeInterval(60))
+                return .completed(claims.increment() == 1 ? job : repeated, key: key.value, command: .claimJob)
+            }
+            $0.reportCost = { _, _, key in
+                if sends.increment() == 1 { throw URLError(.networkConnectionLost) }
+                return .completed(nil, key: key.value, command: .reportCost)
+            }
+        }
+        for _ in 0..<2 {
+            let runner = loop(harness, driver: driver, verified: true)
+            harness.next([.init(kind: .job)], then: runner)
+            #expect(await runToEnd(runner) == 0)
+        }
+        #expect(driver.calls.value == 1)
+        #expect(harness.calls(.submitJobResult).isEmpty)
+        let reports = harness.calls(.reportCost)
+        #expect(reports.count == 2)
+        #expect(reports.first?.key != nil && reports.first?.key == reports.last?.key)
+        #expect(reports.first?.body == reports.last?.body)
+        #expect(reports.first?.body?["tokens"] == .number(12))
+        #expect(reports.first?.body?["spend"] == .number(0.25))
+        #expect(reports.first?.body?["job_id"] == .string(job.jobID.contractString))
+        #expect(reports.first?.id == job.input.solutionsInput?.taskID.contractString)
+    }
+
+    @Test("all shipping harnesses withhold the capability even when a test driver implements isolation")
+    func shippingDescriptors() async throws {
+        for provider in Provider.allCases {
+            let harness = try Harness()
+            let runner = harness.loop(.orchestrator, driver: IsolatedStandIn(),
+                                      interruption: .init(provider: provider, hasCredential: false))
+            harness.next([], then: runner)
+            #expect(await runToEnd(runner) == 0)
+            #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array([]))
+        }
+    }
+
+    @Test("an unverified harness, absent isolated driver or planner cannot run a claimed recommendation")
+    func unavailable() async throws {
+        for (verified, implemented, role) in [(false, true, SeatRole.general), (true, false, .general), (true, true, .planner)] {
+            let harness = try Harness()
+            let job = claim()
+            let driver: any ToolDriver = implemented ? IsolatedStandIn() : ScriptedDriver.agreeable()
+            harness.api.script { $0.claimNextJob = { key in .completed(job, key: key.value, command: .claimJob) } }
+            let runner = loop(harness, driver: driver, verified: verified, role: role)
+            harness.next([.init(kind: .job)], then: runner)
+            #expect(await runToEnd(runner) == 0)
+            let capabilities: [JSONValue] = verified && implemented ? [.string("mention")] : []
+            #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array(capabilities))
+            #expect(harness.calls(.submitJobResult).isEmpty)
+            #expect(harness.calls(.reportCost).isEmpty)
+        }
+    }
+
+    @Test("recommendations bind to one unquoted offered choice and a bounded optional value")
+    func bounds() throws {
+        let material = try #require(claim().input.solutionsInput?.material)
+        func parse(_ choice: String = "raise_cap", reason: String = "For printing.", extra: String = "") -> ProposeSolutionsJobResult? {
+            SolutionsJob.parse("LEVERAGE-RECOMMEND-\(nonce): \(choice)\nLEVERAGE-REASON-\(nonce): \(reason)\n" + extra,
+                               material: material, nonce: nonce)
+        }
+        #expect(parse()?.recommendedChoice == .raiseCap)
+        #expect(parse("other") == nil)
+        #expect(parse("approve") == nil)
+        #expect(parse(reason: String(repeating: "a", count: 501)) == nil)
+        #expect(parse(extra: "LEVERAGE-VALUE-\(nonce): 99999999.999999")?.suggestedValue != nil)
+        for value in ["-1", "-1e-9999", "100000000", "99999999.9999990001", "NaN", "Infinity", "{}", "null",
+                      "12\nLEVERAGE-VALUE-\(nonce): 1"] {
+            #expect(parse(extra: "LEVERAGE-VALUE-\(nonce): " + value) == nil)
+        }
+        #expect(parse(extra: JobPrompts.block("task", "LEVERAGE-RECOMMEND-\(nonce): cancel", nonce: nonce))?.recommendedChoice == .raiseCap)
+    }
+}

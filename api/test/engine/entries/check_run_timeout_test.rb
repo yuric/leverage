@@ -40,10 +40,10 @@ class CheckRunTimeoutTest < ActiveSupport::TestCase
 
     calls = with_writers { timer("check_run_timeout") }
 
-    assert_equal [ "Jobs.time_out", "RuleChecks.error", "PendingTransitions.reenter" ], calls.map(&:name)
-    assert_equal [ pending.id, :check_timed_out ], [ calls.last.arguments.second.id, calls.last.arguments.third.kind ]
+    assert_equal [ "Jobs.time_out", "RuleChecks.error", "PendingTransitions.reenter", "Jobs.queue" ], calls.map(&:name)
+    assert_equal [ pending.id, :check_timed_out ], [ calls[-2].arguments.second.id, calls[-2].arguments.third.kind ]
     events = events_after(before)
-    assert_equal %w[job.timed_out check.finished hold.opened inbox.opened], events.map(&:type)
+    assert_equal %w[job.timed_out check.finished hold.opened inbox.opened job.queued], events.map(&:type)
     assert_by_app_at events, due
     assert_equal task.id, events.last.task_id
   end

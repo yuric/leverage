@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "inbox.note_added v1",
+  "description": "The subject is the Needs you item. Its note's text stays on the note row.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "note_id": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "note_id"
+  ],
+  "examples": [
+    {
+      "note_id": "00000000-0000-4000-8000-000000000001"
+    }
+  ]
+}

@@ -114,7 +114,7 @@
           {
             "ref": "@event:1",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:0",
             "effective_at": "@t:0",
             "actor_kind": "owner",
@@ -130,7 +130,8 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": "pocket-to-do",
-              "added_criterion_ids": []
+              "added_criterion_ids": [],
+              "mention_id": null
             }
           }
         ],
@@ -717,7 +718,7 @@
           {
             "ref": "@event:14",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:200",
             "effective_at": "@t:200",
             "actor_kind": "seat",
@@ -731,7 +732,8 @@
             "command_id": "$key:t1_verdict",
             "payload": {
               "tokens": 900,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           }
         ],
@@ -838,7 +840,7 @@
           {
             "ref": "@event:18",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:300",
             "effective_at": "@t:300",
             "actor_kind": "app",
@@ -938,7 +940,7 @@
           {
             "ref": "@event:21",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:400",
             "effective_at": "@t:400",
             "actor_kind": "owner",

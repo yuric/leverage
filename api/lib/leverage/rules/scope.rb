@@ -23,7 +23,7 @@ module Leverage
       # inputs - the request's hashed inputs, or nil for a briefing.
       #
       # Returns :covers, :checker_decides or :not_covered.
-      def coverage(version, task, inputs = nil, project_id: task&.project_id)
+      def coverage(version, task, inputs = nil, project_id: task&.project_id, contract_actions: nil)
         return :not_covered if deploy_approval?(version, inputs)
 
         values = Array(version.scope_values)
@@ -31,13 +31,21 @@ module Leverage
         when "all_tasks" then :covers
         when "checker_decides" then version.checker == "model" ? :checker_decides : :covers
         when "named_projects" then project_id && values.include?(project_id) ? :covers : :not_covered
-        when "action_kinds" then (action_kinds(version.hook, task, inputs) & values).empty? ? :not_covered : :covers
+        when "action_kinds"
+          kinds = contract_actions || action_kinds(version.hook, task, inputs)
+          (kinds & values).empty? ? :not_covered : :covers
         else raise ArgumentError, "unknown scope #{version.scope_kind.inspect}"
         end
       end
 
       def covers?(version, task, inputs = nil, **context)
         coverage(version, task, inputs, **context) != :not_covered
+      end
+
+      # Batch the current contracted action kinds for reads of claim/cost rules.
+      def contract_actions(workspace_id, task_ids)
+        Action.where(workspace_id: workspace_id, task_id: task_ids).where.not(state: GONE).distinct
+          .pluck(:task_id, :kind).each_with_object({}) { |(id, kind), kinds| (kinds[id] ||= []) << kind }
       end
 
       def action_kinds(hook, task, inputs)

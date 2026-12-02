@@ -165,6 +165,11 @@ class Scenario
     end
   end
 
+  def blocked_tag(task)
+    TaskTag.create!(workspace_id: workspace_id, task_id: task.id, kind: "blocked",
+      statement: "The example needs access.", added_by_kind: "owner", added_at: database_now)
+  end
+
   # A task in the given state, with the events that brought it there:
   #
   #   backlog, ideas  task.created
@@ -194,7 +199,7 @@ class Scenario
       task = Task.create!(id: id || SecureRandom.uuid, workspace_id: workspace_id, project_id: project&.id, title: title,
         details: details, work_reference: work_reference, priority: priority, state: first)
       append("task.created", task: task, actor_kind: "owner", actor_id: owner.id,
-        payload: { state: first, added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [] })
+        payload: { state: first, added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [], mention_id: nil })
       if state == "cancelled"
         move(task, "cancelled", "task.cancelled", actor_kind: "owner", actor_id: owner.id)
       elsif reach >= TASK_STATES.index("ready")
@@ -230,7 +235,7 @@ class Scenario
       credential.update!(limited_since: since || database_now, limited_until: reset_at)
       if seat
         append("credential.limit_reached", task: task || (review && Task.find(review.task_id)), subject: credential,
-          payload: { seat_id: seat.id, review_id: review&.id, job_id: nil, window: window,
+          payload: { seat_id: seat.id, review_id: review&.id, job_id: nil, mention_attempt_id: nil, window: window,
                      reset_at: reset_at&.utc&.iso8601 })
       end
       credential.reload
@@ -244,7 +249,7 @@ class Scenario
     transaction do
       credential.update!(state: "signed_out")
       append("credential.signed_out", task: task || (review && Task.find(review.task_id)), subject: credential,
-        payload: { seat_id: seat&.id, review_id: review&.id, job_id: nil })
+        payload: { seat_id: seat&.id, review_id: review&.id, job_id: nil, mention_attempt_id: nil })
       credential.reload
     end
   end
@@ -517,7 +522,8 @@ class Scenario
       job = Job.create!(workspace_id: workspace_id, kind: kind, task_id: task&.id, project_id: task&.project_id,
         target_kind: Leverage::EventLog.kind_of(target), target_id: target.id,
         seat_role: seat_role, state: "queued", queued_at: at,
-        input: input, attempt_number: attempt_number)
+        input: input, attempt_number: attempt_number,
+        item_revision: (input.stringify_keys.fetch("revision") if kind == "propose_solutions"))
       job_event("job.queued", job, task, payload: { kind: kind })
       claim_job(job, task, seat) if seat && state != "queued"
       job.update!(state: state, finished_at: (at if %w[finished timed_out withdrawn].include?(state)))
@@ -643,7 +649,7 @@ class Scenario
       definition = Leverage::Holds.needs_you_item("owner_question")
       inbox = InboxItem.create!(workspace_id: workspace_id, kind: definition.fetch("item"), about_kind: "task",
         about_id: task.id, facts: facts, opened_at: ctx.at,
-        choices: definition.fetch("choices").map { |choice| choice.fetch("choice") })
+        choices: definition.fetch("choices").pluck("choice"))
       ctx.emit("inbox.opened", task: task, subject: inbox, actor_kind: "app", actor_id: nil, payload: { kind: inbox.kind })
     end
   end

@@ -2,7 +2,7 @@ module Leverage
   module Transitions
     # Which refusal a command answers when several apply (PRD L548; IF-9,
     # I-13): the lowest registry precedence first, and not_eligible, which
-    # has none and applies to claims only, after every ranked code.
+    # has none, after every ranked code.
     module Precedence
       module_function
 

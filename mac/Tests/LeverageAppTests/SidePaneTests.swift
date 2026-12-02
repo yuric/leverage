@@ -9,13 +9,13 @@ import Testing
 @MainActor
 @Suite("SidePane")
 struct SidePaneTests {
-    @Test("the pane lists the tabs in order, with Rules last")
+    @Test("FR-125 puts Chat below Needs you and keeps Rules last")
     func tabsInOrder() {
         #expect(SidePane.tabs.map(\.place) == [
-            .board, .needsYou, .decided, .activity, .agents, .credentials, .handoff, .imaginarium, .rules,
+            .board, .needsYou, .chat, .decided, .activity, .agents, .credentials, .handoff, .imaginarium, .rules,
         ])
         #expect(SidePane.tabs.map(\.copy.text) == [
-            "Task board", "Needs you", "Decided for you", "Activity", "Agents", "Credentials", "Handoff",
+            "Task board", "Needs you", "Chat", "Decided for you", "Activity", "Agents", "Credentials", "Handoff",
             "Imaginarium", "Rules",
         ])
         #expect(Set(SidePane.tabs.map(\.symbol)).count == SidePane.tabs.count)

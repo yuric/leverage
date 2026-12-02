@@ -28,7 +28,7 @@ module Leverage
         module_function
 
         # starts: the interruptions of the period under the filter; a start
-        # about no task counts under All projects only.
+        # about no task follows its recorded project when present.
         def starts_cte(query)
           <<~SQL
             starts AS (
@@ -38,8 +38,8 @@ module Leverage
               FROM events e LEFT JOIN tasks t ON t.id = e.task_id
               WHERE e.workspace_id = :w AND e.type IN (#{query.quote_list(STARTS)}) AND e.effective_at >= #{query.ps}
                 AND (e.type = 'credential.limit_reached' OR COALESCE(e.payload->>'seat_id', '') <> '')
-                AND CASE WHEN e.task_id IS NULL THEN #{query.only_all_projects}
-                  ELSE #{query.project_condition("t.project_id")} END
+                AND CASE WHEN e.task_id IS NULL AND e.project_id IS NULL THEN #{query.only_all_projects}
+                  ELSE #{query.project_condition("COALESCE(t.project_id, e.project_id)")} END
             )
           SQL
         end

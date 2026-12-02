@@ -23,7 +23,7 @@ module Leverage
   module PendingTransitions
     PENDING = "pending".freeze
     # RC-17: the codes a waiting command ended from outside reads.
-    ENDING_CODES = %w[task_cancelled lease_expired invalid_state].freeze
+    ENDING_CODES = %w[task_cancelled lease_expired invalid_state unblock_first].freeze
     # Refusals that do not end a waiting command at re-entry: a hold leaves
     # it running (L378, RE-4), and the task answers pending to its holder.
     KEEP_RUNNING = %w[on_hold pending].freeze

@@ -32,7 +32,7 @@ class AddTaskTest < ActiveSupport::TestCase
   def newest = Leverage::Contract.event_type("task.created").fetch("schema_versions").max
 
   # The one shape of task.created for a task that is not from the gallery.
-  def ordinary(state) = { "state" => state, "added_action_ids" => [], "imaginarium_entry" => nil, "added_criterion_ids" => [] }
+  def ordinary(state) = { "state" => state, "added_action_ids" => [], "imaginarium_entry" => nil, "added_criterion_ids" => [], "mention_id" => nil }
 
   test "adds a task to the Backlog with task.created" do
     outcome = apply(body(details: "Use the price list.", priority: "high", work_reference: "~/work/pricing-page",
@@ -123,7 +123,7 @@ class AddTaskTest < ActiveSupport::TestCase
     stored = Criterion.where(task_id: task.id).order(:position)
     assert_equal criteria.map { |criterion| criterion.values_at("text", "kind") }, stored.pluck(:text, :kind)
     assert_equal({ "state" => "ideas", "added_action_ids" => [], "imaginarium_entry" => "pocket-to-do",
-      "added_criterion_ids" => stored.ids }, written.sole.payload)
+      "added_criterion_ids" => stored.ids, "mention_id" => nil }, written.sole.payload)
     assert_equal newest, written.sole.schema_version
     assert_equal [ "pocket-to-do", 2 ], Leverage::Reads::Shapes.task_summary(task)
       .values_at(:imaginarium_entry_id, :imaginarium_catalog_version)
@@ -143,7 +143,7 @@ class AddTaskTest < ActiveSupport::TestCase
     assert_equal "backlog", task.state
     assert_empty Criterion.where(task_id: task.id)
     assert_equal({ "state" => "backlog", "added_action_ids" => [], "imaginarium_entry" => "pocket-to-do",
-      "added_criterion_ids" => [] }, written.sole.payload)
+      "added_criterion_ids" => [], "mention_id" => nil }, written.sole.payload)
   end
 
   test "adds contracted outward actions in the order given" do

@@ -5,7 +5,7 @@
 # See the ActiveSupport::ParameterFilter documentation for supported notations and behaviors.
 Rails.application.config.filter_parameters += [
   :authorization, :passw, :email, :secret, :token, :_key, :crypt, :salt, :certificate, :otp, :ssn, :cvv, :cvc,
-  /\A(?:name|plan|text)\z/
+  /\A(?:name|plan|text|q)\z/
 ]
 
 # A Leverage token (lvs_ seat, lvh_ helper, lvo_ owner session; milestone 2
@@ -23,7 +23,7 @@ end
 # rule's name and instruction, a checker's reason, an override reason, notes,
 # evidence; PRD, Privacy; milestone 4 plan RT-8): the log keeps each
 # parameter's key, and its value only when the value is an id. Numbers and
-# true or false are kept; they are never content. Names, plans and text
+# true or false are kept; they are never content. Names, plans, search queries and text
 # fields are filtered above even when they look like ids.
 LEVERAGE_ID_IN_TEXT = /\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i
 Rails.application.config.filter_parameters << lambda do |_key, value|

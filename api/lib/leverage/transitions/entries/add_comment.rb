@@ -8,6 +8,9 @@ module Leverage
           @text = ctx.request.params.fetch("text").gsub(/\A[[:space:]]+|[[:space:]]+\z/, "")
           raise Invalid, "Enter comment text between 1 and 4000 characters." unless (1..4000).cover?(@text.length) && !@text.include?("\0")
 
+          ids = ctx.request.params.fetch("mentioned_seat_ids", [])
+          raise Invalid, "Only an owner comment opens task mentions." if ids.any? && ctx.request.caller_kind != "owner"
+          @targets = Mentions.targets(ctx.workspace, ids)
           return unless ctx.request.caller_kind == "seat"
 
           @seat = Seat.find_by(id: ctx.request.caller_id, workspace_id: ctx.workspace.id) ||
@@ -18,6 +21,7 @@ module Leverage
         def refusals(ctx)
           guard = @task.content_deleted_at.nil? ? "task_content_retained" : "task_content_deleted"
           codes = [ state_refusal(nil, [ guard ]) ].compact
+          codes << "invalid_state" if @targets.any?(&:nil?) || @targets.any? && @task.state == "cancelled"
           return codes unless @seat
 
           codes + worker_refusals(ctx.at)
@@ -27,8 +31,13 @@ module Leverage
           comment = Comment.create!(workspace_id: ctx.workspace.id, task_id: @task.id, author_kind: ctx.actor.first,
             author_seat_id: @seat&.id, text: @text, created_at: ctx.at)
           event = ctx.emit("comment.added", task: @task, subject: comment, payload: { task_id: @task.id, author_seat_id: @seat&.id })
+          if (binding = ctx.request.params["binding"])
+            item = InboxItem.find_by!(workspace_id: ctx.workspace.id, id: binding.fetch("item_id"))
+            InboxItems.revise(ctx, item, cause: event, task: @task)
+          end
           renew_claim(ctx, event) if @seat && !@review && Leases.live?(@task, ctx.at)
           @result = { "comment_id" => comment.id }
+          @result["mention_ids"] = @targets.map { |seat| Mentions.create(ctx, seat.id, comment, event).id } if @targets.any?
         end
 
         private

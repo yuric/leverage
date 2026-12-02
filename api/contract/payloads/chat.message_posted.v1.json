@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "chat.message_posted v1",
+  "description": "The subject is the message. The actor and event time identify its author and creation time.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "reply_to_mention_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "task_id",
+    "reply_to_mention_id"
+  ],
+  "examples": [
+    {
+      "task_id": null,
+      "reply_to_mention_id": null
+    }
+  ]
+}

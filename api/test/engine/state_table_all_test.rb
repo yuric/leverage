@@ -1,5 +1,8 @@
 require "test_helper"
 require_relative "state_table_test"
+require_relative "state_table_tags_test"
+require_relative "state_table_chat_test"
+require_relative "state_table_views_test"
 require_relative "state_table_timers_test"
 require_relative "state_table_sign_in_test"
 require_relative "state_table_accounts_test"
@@ -9,6 +12,8 @@ require_relative "state_table_handoff_test"
 require_relative "state_table_owner_controls_test"
 require_relative "state_table_rules_test"
 require_relative "state_table_jobs_test"
+require_relative "state_table_inbox_notes_test"
+require_relative "solution_jobs_test"
 require_relative "state_table_reviewer_eligibility_test"
 require_relative "state_table_finishing_test"
 require_relative "state_table_finishing_owner_test"
@@ -23,7 +28,7 @@ require_relative "state_table_hosted_apps_test"
 # invalid_state pair for its commands; this file proves that together they
 # leave nothing out:
 #
-# - the fifteen groups are the whole Table of 121, each command in exactly one;
+# - the eighteen groups are the whole Table of 152, each command in exactly one;
 # - the state-table test classes cover the Table, each command in exactly one;
 # - the commands the served operations run (Http::RouteTable, the
 #   registry's commands of each operation) are exactly the Table's
@@ -34,9 +39,12 @@ class StateTableAllTest < ActiveSupport::TestCase
   T = Leverage::Transitions
 
   TABLE_GROUPS = %i[TASK_LOOP TIMERS SIGN_IN ACCOUNTS HANDOFF OWNER_CONTROLS RULES CHECKS JOBS FINISHING
-                    QUESTIONS PROJECTS WORKSPACE CREDENTIALS HOSTED_APPS].freeze
+                    QUESTIONS PROJECTS WORKSPACE CREDENTIALS HOSTED_APPS TAGS CHAT VIEWS].freeze
 
   CLASSES = {
+    StateTableTagsTest => StateTableTagsTest::COMMANDS,
+    StateTableChatTest => StateTableChatTest::COMMANDS,
+    StateTableViewsTest => StateTableViewsTest::COMMANDS,
     StateTableTest => T::Table::TASK_LOOP,
     StateTableTimersTest => StateTableTimersTest::COMMANDS + StateTableTimersTest::NEW_COMMANDS +
       StateTableTimersTest::QUESTION_TIMERS + StateTableTimersTest::RESTART_TIMERS + StateTableTimersTest::RECLAIM_TIMERS,
@@ -47,11 +55,13 @@ class StateTableAllTest < ActiveSupport::TestCase
     StateTableHandoffTest => StateTableHandoffTest::COMMANDS,
     StateTableOwnerControlsTest => StateTableOwnerControlsTest::COMMANDS,
     StateTableRulesTest => StateTableRulesTest.commands,
+    StateTableInboxNotesTest => StateTableInboxNotesTest::COMMANDS,
+    SolutionJobsTest => %w[declare_capabilities],
     StateTableJobsTest => StateTableJobsTest::COMMANDS,
     StateTableReviewerEligibilityTest => StateTableReviewerEligibilityTest::COMMANDS,
     StateTableFinishingTest => StateTableFinishingTest::COMMANDS,
     StateTableFinishingOwnerTest => %w[waive_action mark_action_done offer_task_again return_for_rework overturn_approval],
-    StateTableQuestionsTest => %w[ask_question request_access answer_question overturn_answer grant_access],
+    StateTableQuestionsTest => %w[ask_question request_access answer_question overturn_answer grant_access save_access_response mark_access_response_read],
     StateTableProjectsTest => StateTableProjectsTest::COMMANDS,
     StateTableWorkspaceTest => %w[delete_content change_workspace_settings],
     StateTableHostedAppsTest => StateTableHostedAppsTest::COMMANDS
@@ -61,12 +71,12 @@ class StateTableAllTest < ActiveSupport::TestCase
   # operation runs them.
   def app_only = T::Table::COMMANDS.select { |command| StateTableCases.rows(command).all? { |row| row.fetch("who") == %w[app] } }
 
-  test "the fifteen groups are the whole Table of 121, each command in exactly one" do
-    assert_equal 121, T::Table::COMMANDS.size
+  test "the eighteen groups are the whole Table of 152, each command in exactly one" do
+    assert_equal 152, T::Table::COMMANDS.size
     commands = TABLE_GROUPS.flat_map { |group| T::Table.const_get(group) }
     assert_equal commands.uniq, commands, "a command is in two groups"
     assert_equal T::Table::COMMANDS.sort, commands.sort
-    assert_equal 121, commands.size
+    assert_equal 152, commands.size
   end
 
   test "the state-table test classes cover the Table, each command in exactly one" do
@@ -75,8 +85,8 @@ class StateTableAllTest < ActiveSupport::TestCase
     assert_equal T::Table::COMMANDS.sort, commands.sort
   end
 
-  test "the app alone runs the timers, installs shipped rules and the Imaginarium project, and requests actions or grants their leases" do
-    assert_equal (T::Table::TIMERS + %w[install_shipped_rules install_imaginarium_project request_action grant_action_lease]).sort, app_only.sort
+  test "the app alone runs the timers, installs shipped rules, the Imaginarium project and default views, and requests actions or grants their leases" do
+    assert_equal (T::Table::TIMERS + %w[install_shipped_rules install_imaginarium_project install_default_views request_action grant_action_lease mark_access_response_read]).sort, app_only.sort
   end
 
   test "the commands the served operations run are exactly the Table's commands but those the app alone runs" do

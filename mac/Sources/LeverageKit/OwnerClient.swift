@@ -61,6 +61,10 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
         try await transport.read(.getWorkspaceExport)
     }
 
+    public func searchWorkspace(query: String) async throws -> WorkspaceSearch {
+        try await transport.read(.searchWorkspace, query: [URLQueryItem(name: "q", value: query)])
+    }
+
     public func board() async throws -> Board {
         try await transport.read(.getBoard)
     }
@@ -71,6 +75,12 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
 
     public func seats() async throws -> SeatsList {
         try await transport.read(.listSeats)
+    }
+
+    public func agentFloor(since: Date) async throws -> AgentFloor {
+        try await transport.read(.getAgentFloor, query: [
+            URLQueryItem(name: "since", value: LeverageJSON.string(from: since))
+        ])
     }
 
     public func credentials() async throws -> CredentialsList {
@@ -178,6 +188,17 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
         try await transport.command(
             .setSpendCeiling, path: ["id": credentialID.contractString],
             body: SetSpendCeilingRequest(runSpendCeiling: ceiling), key: key)
+    }
+
+    public func submitSolution(_ command: InboxSolutionCommand, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(command.operation, path: command.path, body: command, key: key)
+    }
+
+    public func inboxNavigation(_ binding: SolutionBinding) async throws -> InboxNavigation {
+        try await transport.read(.getInboxNavigation, path: ["id": binding.itemID.contractString], query: [
+            URLQueryItem(name: "revision", value: String(binding.revision)),
+            URLQueryItem(name: "choice", value: binding.choice.rawValue)
+        ])
     }
 
     public func listInbox(afterSeq: Int?, wait: Int?) async throws -> InboxPage {
@@ -322,6 +343,10 @@ extension OwnerClient {
     public func returnForRework(taskID: UUID, _ request: ReturnForReworkRequest, key: IdempotencyKey) async throws
         -> PlainOutcome {
         try await transport.command(.returnForRework, path: ["id": taskID.contractString], body: request, key: key)
+    }
+
+    public func updateTag(taskID: UUID, _ action: OwnerTagAction, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(action.operation, path: action.path(taskID: taskID), body: action, key: key)
     }
 
     public func offerTaskAgain(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {

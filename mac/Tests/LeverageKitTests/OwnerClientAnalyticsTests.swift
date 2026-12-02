@@ -5,8 +5,7 @@ import Testing
 
 /// `get_analytics` from the owner client: the figures and the tasks behind
 /// one figure (FR-155, FR-168, FR-169), each decoded from the contract's own
-/// example. The operation answers one of two shapes, so it is not among the
-/// served operations whose single 200 component the other suites check.
+/// example. The operation answers with Analytics or with its task list.
 @Suite("OwnerClient Analytics")
 struct OwnerClientAnalyticsTests {
     private static let token = "lvo_made-up-analytics-token"
@@ -125,10 +124,14 @@ struct OwnerClientAnalyticsTests {
 
     @Test("a work kind this build does not know decodes as other work, and the known ones round-trip")
     func unknownWork() throws {
-        let json = Data(#"[{"work":"propose_solutions","tokens":5,"spend":0.1},{"work":"replying","tokens":1,"spend":0}]"#.utf8)
+        let json = Data("""
+            [{"work":"future_work","tokens":2,"spend":0},
+             {"work":"propose_solutions","tokens":5,"spend":0.1},
+             {"work":"replying","tokens":1,"spend":0}]
+            """.utf8)
         let rows = try LeverageJSON.decoder().decode([AnalyticsWorkSpend].self, from: json)
-        #expect(rows.map(\.work) == [.other("propose_solutions"), .replying])
-        #expect(rows.first?.work.rawValue == "propose_solutions")
+        #expect(rows.map(\.work) == [.other("future_work"), .proposeSolutions, .replying])
+        #expect(rows.first?.work.rawValue == "future_work")
         for work in AnalyticsWork.known {
             #expect(AnalyticsWork(rawValue: work.rawValue) == work)
         }

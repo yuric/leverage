@@ -11,8 +11,9 @@ struct CopyCatalogListTests {
     func everyCatalogListed() {
         let names = CopyCatalogs.all.map { String(describing: $0) }
         #expect(names == [
-            "ShellCopy", "SignInCopy", "BoardCopy", "AddTaskCopy", "TaskPageCopy", "AgentsCopy",
-            "CredentialsCopy", "AddTokenCopy", "NeedsYouCopy", "HandoffCopy", "ImaginariumCopy", "RulesCopy",
+            "ShellCopy", "CommandMenuCopy", "SignInCopy", "BoardCopy", "BoardListCopy", "WorkspaceLabelCopy", "SavedViewsCopy",
+            "AddTaskCopy", "TaskPageCopy", "AgentsCopy",
+            "CredentialsCopy", "AddTokenCopy", "NeedsYouCopy", "ChatCopy", "HandoffCopy", "ImaginariumCopy", "RulesCopy",
             "AppearanceSettingsCopy", "AccountSettingsCopy", "DecidedCopy",
             "ActivityCopy", "ProjectsCopy", "WorkspaceSettingsCopy", "SetupAssistantCopy", "SetupChecklistCopy",
             "SubscriptionCopy", "ExportCopy", "LiveAppCopy", "AnalyticsCopy",

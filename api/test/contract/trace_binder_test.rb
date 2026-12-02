@@ -73,6 +73,10 @@ class TraceBinderTest < Minitest::Test
     assert_equal "$task:1", trace["task_id"], "bind does not change its argument"
   end
 
+  def test_first_read_key_uses_the_id_of_the_response
+    assert_equal "access-read-#{binder.id("$access_response:saved")}", binder.bind("access-read-$access_response:saved")
+  end
+
   def test_a_trace_in_the_shared_form_validates_and_binds
     trace = minimal_trace
     assert_empty meta_errors("trace", trace)

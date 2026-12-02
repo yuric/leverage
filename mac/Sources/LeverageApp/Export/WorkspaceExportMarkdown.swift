@@ -15,6 +15,7 @@ enum WorkspaceExportMarkdown {
         if export.deletedTasks > 0 { leftOut.append("- \(ExportCopy.leftOutTasks.text): \(export.deletedTasks)") }
         if !leftOut.isEmpty { out.append(leftOut.joined(separator: "\n")) }
 
+        let directing = DirectingExportMarkdown(export)
         let projectIDs = Set(export.projects.map(\.id))
         for project in export.projects {
             out.append("## Project: \(project.name)")
@@ -23,28 +24,35 @@ enum WorkspaceExportMarkdown {
                 out.append(project.brief.map { "- \(words($0.kind)): \($0.text)" }.joined(separator: "\n"))
             }
             for task in export.tasks where task.projectID == project.id {
-                out.append(contentsOf: render(task, level: 3))
+                out.append(contentsOf: render(task, level: 3, directing: directing))
             }
         }
         let loose = export.tasks.filter { $0.projectID.map { !projectIDs.contains($0) } ?? true }
         if !loose.isEmpty {
             out.append("## Tasks with no project")
-            for task in loose { out.append(contentsOf: render(task, level: 3)) }
+            for task in loose { out.append(contentsOf: render(task, level: 3, directing: directing)) }
         }
+        out.append(contentsOf: directing.workspaceSections(export))
         return out.joined(separator: "\n\n") + "\n"
     }
 
-    private static func render(_ task: ExportTask, level: Int) -> [String] {
+    private static func render(_ task: ExportTask, level: Int, directing: DirectingExportMarkdown) -> [String] {
         let hashes = String(repeating: "#", count: level)
         let sub = String(repeating: "#", count: level + 1)
         var out: [String] = ["\(hashes) \(task.title)"]
         var facts = ["State: \(words(task.state))", "Priority: \(words(task.priority))"]
+        facts.append(contentsOf: directing.taskFacts(task))
         if let reference = task.workReference, !reference.isEmpty { facts.append("Work is in: \(reference)") }
         facts.append("Created: \(task.createdAt)")
         facts.append("Last changed: \(task.updatedAt)")
         out.append(facts.map { "- \($0)" }.joined(separator: "\n"))
         if !task.details.isEmpty { out.append(task.details) }
 
+        let tagLines = directing.tags(task)
+        if !tagLines.isEmpty {
+            out.append("\(sub) \(ExportCopy.tags.text)")
+            out.append(tagLines.joined(separator: "\n"))
+        }
         if !task.criteria.isEmpty {
             out.append("\(sub) Criteria")
             out.append(task.criteria.map { criterion in

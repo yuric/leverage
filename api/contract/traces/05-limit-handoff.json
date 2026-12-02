@@ -53,7 +53,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:1", "type": "task.created", "schema_version": 3, "at": "@t:0", "effective_at": "@t:0", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_add", "payload": {"state": "backlog", "added_action_ids": [], "imaginarium_entry": null, "added_criterion_ids": []}}
+          {"ref": "@event:1", "type": "task.created", "schema_version": 4, "at": "@t:0", "effective_at": "@t:0", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_add", "payload": {"state": "backlog", "added_action_ids": [], "imaginarium_entry": null, "added_criterion_ids": [], "mention_id": null}}
         ],
         "steps_opened": [
           {"task_id": "$task:1", "kind": "wait_contract", "step_class": "waiting", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:1"}
@@ -205,7 +205,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:11", "type": "credential.limit_reached", "schema_version": 1, "at": "@t:600", "effective_at": "@t:600", "actor_kind": "app", "actor_id": "$helper:mac", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "credential", "subject_id": "$credential:claude_a", "cause_id": null, "command_id": "$key:helper_limit_600", "payload": {"seat_id": "$seat:builder", "review_id": null, "job_id": null, "window": "five_hour", "reset_at": "@t:2400"}},
+          {"ref": "@event:11", "type": "credential.limit_reached", "schema_version": 2, "at": "@t:600", "effective_at": "@t:600", "actor_kind": "app", "actor_id": "$helper:mac", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "credential", "subject_id": "$credential:claude_a", "cause_id": null, "command_id": "$key:helper_limit_600", "payload": {"seat_id": "$seat:builder", "review_id": null, "job_id": null, "window": "five_hour", "reset_at": "@t:2400", "mention_attempt_id": null}},
           {"ref": "@event:12", "type": "credential.switched", "schema_version": 1, "at": "@t:600", "effective_at": "@t:600", "actor_kind": "app", "actor_id": "$helper:mac", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "credential", "subject_id": "$credential:codex_h", "cause_id": "@event:11", "command_id": "$key:helper_limit_600", "payload": {"from_credential_id": "$credential:claude_a", "model": "codex-model-1", "seat_id": "$seat:builder", "review_id": null, "job_id": null}}
         ],
         "steps_opened": [],
@@ -224,7 +224,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:13", "type": "credential.limit_reached", "schema_version": 1, "at": "@t:900", "effective_at": "@t:900", "actor_kind": "app", "actor_id": "$helper:mac", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "credential", "subject_id": "$credential:codex_h", "cause_id": null, "command_id": "$key:helper_limit_900", "payload": {"seat_id": "$seat:builder", "review_id": null, "job_id": null, "window": "five_hour", "reset_at": "@t:3000"}},
+          {"ref": "@event:13", "type": "credential.limit_reached", "schema_version": 2, "at": "@t:900", "effective_at": "@t:900", "actor_kind": "app", "actor_id": "$helper:mac", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "credential", "subject_id": "$credential:codex_h", "cause_id": null, "command_id": "$key:helper_limit_900", "payload": {"seat_id": "$seat:builder", "review_id": null, "job_id": null, "window": "five_hour", "reset_at": "@t:3000", "mention_attempt_id": null}},
           {"ref": "@event:14", "type": "hold.opened", "schema_version": 1, "at": "@t:900", "effective_at": "@t:900", "actor_kind": "app", "actor_id": "$helper:mac", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "hold", "subject_id": "$hold:t1_limit", "cause_id": "@event:13", "command_id": "$key:helper_limit_900", "payload": {"reason": "credential_limit", "rule_id": null, "credential_id": "$credential:claude_a", "rule_check_id": null}}
         ],
         "steps_opened": [
@@ -359,7 +359,7 @@
         "events": [
           {"ref": "@event:22", "type": "review.passed", "schema_version": 1, "at": "@t:2700", "effective_at": "@t:2700", "actor_kind": "seat", "actor_id": "$seat:reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:t1_verdict_2700", "payload": {}},
           {"ref": "@event:23", "type": "task.done", "schema_version": 1, "at": "@t:2700", "effective_at": "@t:2700", "actor_kind": "seat", "actor_id": "$seat:reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_verdict_2700", "payload": {}},
-          {"ref": "@event:24", "type": "cost.reported", "schema_version": 1, "at": "@t:2700", "effective_at": "@t:2700", "actor_kind": "seat", "actor_id": "$seat:reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:t1_verdict_2700", "payload": {"tokens": 1200, "spend": 0.42}}
+          {"ref": "@event:24", "type": "cost.reported", "schema_version": 2, "at": "@t:2700", "effective_at": "@t:2700", "actor_kind": "seat", "actor_id": "$seat:reviewer", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:t1_verdict_2700", "payload": {"tokens": 1200, "spend": 0.42, "run_ceiling_reached": false}}
         ],
         "steps_opened": [],
         "steps_closed": [

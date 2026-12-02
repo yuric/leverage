@@ -52,7 +52,7 @@ module Leverage
       return if open_items(seat).exists?
 
       item = InboxItem.create!(workspace_id: seat.workspace_id, kind: ITEM, about_kind: "seat", about_id: seat.id,
-        choices: %w[start open_agents], facts: {}, opened_at: ctx.at)
+        choices: InboxSolutions.choice_ids(ITEM), facts: {}, opened_at: ctx.at)
       event = ctx.emit("seat.run_restart_exhausted", subject: seat, payload: { seat_id: seat.id, inbox_item_id: item.id })
       ctx.emit("inbox.opened", subject: item, payload: { kind: ITEM }, cause_id: event.id)
     end
@@ -174,7 +174,8 @@ module Leverage
       return false if needs_owner
       return unless wanted?(seat) && !seat.paused && (seat.run_restart_due_at || seat.run_restart_request_id)
 
-      true if SeatRuns.placement(seat, at: at).credential
+      placed = block_given? ? yield : SeatRuns.placement(seat, at: at).credential
+      true if placed
     end
   end
 end

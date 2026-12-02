@@ -12,6 +12,7 @@
   "can_review": true,
   "can_act": true,
   "can_run_commands": true,
+  "can_disable_file_and_shell_tools": false,
   "tool": {
     "name": "claude",
     "version_arguments": [
@@ -116,6 +117,11 @@
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/docs/adr/0022-providers-and-harnesses.md?plain=1#L86-L88",
       "evidence": "PRD",
       "note": "Its tool is looked for only in the folders every tool shares."
+    },
+    "can_disable_file_and_shell_tools": {
+      "source": "https://code.claude.com/docs/en/cli-reference",
+      "evidence": "unverified",
+      "note": "Claude Code 2.1.325: --bare disables settings and plugin hooks but skips OAuth and keychain for this login harness. --safe-mode retains managed settings and built-in plugins. Isolation of all hooks with login authentication is unverified."
     }
   }
 }

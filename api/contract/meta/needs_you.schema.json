@@ -21,9 +21,17 @@
           "prd_choices",
           "choices",
           "facts",
-          "closes"
+          "closes",
+          "initial_revision",
+          "revision_bumped_by"
         ],
         "properties": {
+          "revision_bumped_by": {
+            "description": "Commands that may change this open item's displayed content, entries, available choices or shown values. A command that leaves them unchanged does not bump the revision.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"type": "string", "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"}
+          },
           "item": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
@@ -72,7 +80,9 @@
               "required": [
                 "choice",
                 "operation_id",
-                "when"
+                "when",
+                "solution",
+                "values"
               ],
               "properties": {
                 "choice": {
@@ -81,7 +91,10 @@
                 },
                 "operation_id": {
                   "description": "The owner operation, or null when the choice only opens an app screen.",
-                  "type": ["string", "null"],
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
                 },
                 "when": {
@@ -95,6 +108,27 @@
                       "type": "null"
                     }
                   ]
+                },
+                "solution": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "values": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]*$"
+                  }
+                },
+                "deploy_solution": {
+                  "description": "The wording of an owner-only deploy decision, including the recorded image digest.",
+                  "type": "string",
+                  "pattern": "[{]image_digest[}]"
+                },
+                "settle_operation_id": {
+                  "description": "The second operation of Other on an access request.",
+                  "const": "grant_access"
                 }
               }
             }
@@ -119,6 +153,17 @@
                 "type": "null"
               }
             ]
+          },
+          "initial_revision": {
+            "const": 1
+          },
+          "local_other": {
+            "type": "string",
+            "minLength": 1
+          },
+          "solution_fallback": {
+            "type": "string",
+            "minLength": 1
           }
         }
       }

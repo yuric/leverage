@@ -230,7 +230,7 @@
           {
             "ref": "@event:1",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:0",
             "effective_at": "@t:0",
             "actor_kind": "owner",
@@ -246,8 +246,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -564,7 +563,7 @@
           {
             "ref": "@event:7",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:30",
             "effective_at": "@t:30",
             "actor_kind": "owner",
@@ -580,8 +579,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -898,7 +896,7 @@
           {
             "ref": "@event:13",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:50",
             "effective_at": "@t:50",
             "actor_kind": "owner",
@@ -914,8 +912,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -1238,7 +1235,7 @@
           {
             "ref": "@event:19",
             "type": "credential.limit_reached",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:300",
             "effective_at": "@t:300",
             "actor_kind": "app",
@@ -1255,8 +1252,7 @@
               "review_id": null,
               "job_id": null,
               "window": "weekly",
-              "reset_at": null
-            }
+              "reset_at": null, "mention_attempt_id": null}
           },
           {
             "ref": "@event:20",
@@ -1283,7 +1279,7 @@
           {
             "ref": "@event:21",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:300",
             "effective_at": "@t:300",
             "actor_kind": "app",
@@ -1417,7 +1413,7 @@
           {
             "ref": "@event:24",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:340",
             "effective_at": "@t:340",
             "actor_kind": "app",
@@ -1540,7 +1536,7 @@
           {
             "ref": "@event:26",
             "type": "credential.limit_reached",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:500",
             "effective_at": "@t:500",
             "actor_kind": "app",
@@ -1557,8 +1553,7 @@
               "review_id": null,
               "job_id": null,
               "window": "five_hour",
-              "reset_at": "@t:6000"
-            }
+              "reset_at": "@t:6000", "mention_attempt_id": null}
           },
           {
             "ref": "@event:27",
@@ -1633,7 +1628,7 @@
           {
             "ref": "@event:28",
             "type": "credential.limit_reached",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:600",
             "effective_at": "@t:600",
             "actor_kind": "app",
@@ -1650,8 +1645,7 @@
               "review_id": null,
               "job_id": null,
               "window": "five_hour",
-              "reset_at": "@t:1500"
-            }
+              "reset_at": "@t:1500", "mention_attempt_id": null}
           },
           {
             "ref": "@event:29",
@@ -1708,7 +1702,7 @@
           {
             "ref": "@event:30",
             "type": "credential.limit_reached",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:700",
             "effective_at": "@t:700",
             "actor_kind": "app",
@@ -1725,8 +1719,7 @@
               "review_id": null,
               "job_id": null,
               "window": "five_hour",
-              "reset_at": "@t:4000"
-            }
+              "reset_at": "@t:4000", "mention_attempt_id": null}
           },
           {
             "ref": "@event:31",
@@ -1783,7 +1776,7 @@
           {
             "ref": "@event:32",
             "type": "credential.limit_reached",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1600",
             "effective_at": "@t:1600",
             "actor_kind": "app",
@@ -1800,8 +1793,7 @@
               "review_id": null,
               "job_id": null,
               "window": "five_hour",
-              "reset_at": "@t:5000"
-            }
+              "reset_at": "@t:5000", "mention_attempt_id": null}
           },
           {
             "ref": "@event:33",
@@ -1858,7 +1850,7 @@
           {
             "ref": "@event:34",
             "type": "credential.limit_reached",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1700",
             "effective_at": "@t:1700",
             "actor_kind": "app",
@@ -1875,8 +1867,7 @@
               "review_id": null,
               "job_id": null,
               "window": "five_hour",
-              "reset_at": "@t:5000"
-            }
+              "reset_at": "@t:5000", "mention_attempt_id": null}
           },
           {
             "ref": "@event:35",
@@ -2167,7 +2158,7 @@
           {
             "ref": "@event:40",
             "type": "credential.signed_out",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:2020",
             "effective_at": "@t:2020",
             "actor_kind": "app",
@@ -2182,13 +2173,12 @@
             "payload": {
               "seat_id": null,
               "review_id": null,
-              "job_id": null
-            }
+              "job_id": null, "mention_attempt_id": null}
           },
           {
             "ref": "@event:41",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:2020",
             "effective_at": "@t:2020",
             "actor_kind": "app",
@@ -2202,6 +2192,25 @@
             "command_id": "$key:helper_verify_codex_z_2020",
             "payload": {
               "kind": "account_signed_out"
+            }
+          },
+          {
+            "ref": "@event:42",
+            "type": "job.queued",
+            "schema_version": 2,
+            "at": "@t:2020",
+            "effective_at": "@t:2020",
+            "actor_kind": "app",
+            "actor_id": null,
+            "project_id": null,
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "job",
+            "subject_id": "$job:solution_t1_signed_out",
+            "cause_id": "@event:41",
+            "command_id": "$key:helper_verify_codex_z_2020",
+            "payload": {
+              "kind": "propose_solutions"
             }
           }
         ],
@@ -2261,7 +2270,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:42",
+            "ref": "@event:43",
             "type": "credential.verified",
             "schema_version": 1,
             "at": "@t:2200",
@@ -2278,9 +2287,9 @@
             "payload": {}
           },
           {
-            "ref": "@event:43",
+            "ref": "@event:44",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:2200",
             "effective_at": "@t:2200",
             "actor_kind": "app",
@@ -2295,6 +2304,23 @@
             "payload": {
               "choice": "sign_in_again"
             }
+          },
+          {
+            "ref": "@event:45",
+            "type": "job.withdrawn",
+            "schema_version": 1,
+            "at": "@t:2200",
+            "effective_at": "@t:2200",
+            "actor_kind": "app",
+            "actor_id": null,
+            "project_id": null,
+            "task_id": "$task:1",
+            "round": 0,
+            "subject_kind": "job",
+            "subject_id": "$job:solution_t1_signed_out",
+            "cause_id": "@event:44",
+            "command_id": "$key:helper_sign_in_codex_z",
+            "payload": {}
           }
         ],
         "steps_opened": [],
@@ -2314,7 +2340,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:44",
+            "ref": "@event:46",
             "type": "task.lease_expired",
             "schema_version": 1,
             "at": "@t:3625",
@@ -2333,7 +2359,7 @@
             }
           },
           {
-            "ref": "@event:45",
+            "ref": "@event:47",
             "type": "hold.closed",
             "schema_version": 1,
             "at": "@t:3625",
@@ -2367,14 +2393,14 @@
             "seat_id": null,
             "cause_kind": "credential_limit",
             "cause_rule_id": null,
-            "opening_event_id": "@event:45"
+            "opening_event_id": "@event:47"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:1",
             "kind": "wait_limit",
-            "closing_event_id": "@event:45"
+            "closing_event_id": "@event:47"
           }
         ]
       }
@@ -2400,7 +2426,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:46",
+            "ref": "@event:48",
             "type": "criterion.passed",
             "schema_version": 1,
             "at": "@t:3630",
@@ -2417,7 +2443,7 @@
             "payload": {}
           },
           {
-            "ref": "@event:47",
+            "ref": "@event:49",
             "type": "evidence.attached",
             "schema_version": 1,
             "at": "@t:3630",
@@ -2448,14 +2474,14 @@
             "seat_id": "$seat:builder_m",
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:46"
+            "opening_event_id": "@event:48"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:2",
             "kind": "build",
-            "closing_event_id": "@event:46"
+            "closing_event_id": "@event:48"
           }
         ]
       }
@@ -2478,7 +2504,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:48",
+            "ref": "@event:50",
             "type": "task.submitted",
             "schema_version": 1,
             "at": "@t:3632",
@@ -2508,14 +2534,14 @@
             "seat_id": null,
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:48"
+            "opening_event_id": "@event:50"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:2",
             "kind": "finish",
-            "closing_event_id": "@event:48"
+            "closing_event_id": "@event:50"
           }
         ]
       }
@@ -2533,7 +2559,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:49",
+            "ref": "@event:51",
             "type": "review.started",
             "schema_version": 1,
             "at": "@t:3634",
@@ -2564,14 +2590,14 @@
             "seat_id": "$seat:reviewer_1",
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:49"
+            "opening_event_id": "@event:51"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:2",
             "kind": "wait_review",
-            "closing_event_id": "@event:49"
+            "closing_event_id": "@event:51"
           }
         ],
         "result_fields": {
@@ -2597,7 +2623,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:50",
+            "ref": "@event:52",
             "type": "task.briefing_acknowledged",
             "schema_version": 1,
             "at": "@t:3636",
@@ -2639,7 +2665,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:51",
+            "ref": "@event:53",
             "type": "criterion.passed",
             "schema_version": 1,
             "at": "@t:3640",
@@ -2656,7 +2682,7 @@
             "payload": {}
           },
           {
-            "ref": "@event:52",
+            "ref": "@event:54",
             "type": "evidence.attached",
             "schema_version": 1,
             "at": "@t:3640",
@@ -2687,14 +2713,14 @@
             "seat_id": "$seat:builder_o",
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:51"
+            "opening_event_id": "@event:53"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:3",
             "kind": "build",
-            "closing_event_id": "@event:51"
+            "closing_event_id": "@event:53"
           }
         ]
       }
@@ -2717,7 +2743,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:53",
+            "ref": "@event:55",
             "type": "task.submitted",
             "schema_version": 1,
             "at": "@t:3645",
@@ -2747,14 +2773,14 @@
             "seat_id": null,
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:53"
+            "opening_event_id": "@event:55"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:3",
             "kind": "finish",
-            "closing_event_id": "@event:53"
+            "closing_event_id": "@event:55"
           }
         ]
       }
@@ -2811,7 +2837,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:54",
+            "ref": "@event:56",
             "type": "credential.verified",
             "schema_version": 1,
             "at": "@t:3660",
@@ -2845,7 +2871,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:55",
+            "ref": "@event:57",
             "type": "review.started",
             "schema_version": 1,
             "at": "@t:3700",
@@ -2876,14 +2902,14 @@
             "seat_id": "$seat:reviewer_2",
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:55"
+            "opening_event_id": "@event:57"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:3",
             "kind": "wait_review",
-            "closing_event_id": "@event:55"
+            "closing_event_id": "@event:57"
           }
         ],
         "result_fields": {
@@ -2909,7 +2935,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:56",
+            "ref": "@event:58",
             "type": "task.briefing_acknowledged",
             "schema_version": 1,
             "at": "@t:3710",
@@ -2955,9 +2981,9 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:57",
+            "ref": "@event:59",
             "type": "credential.limit_reached",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:3800",
             "effective_at": "@t:3800",
             "actor_kind": "app",
@@ -2974,11 +3000,10 @@
               "review_id": "$review:t2_r0",
               "job_id": null,
               "window": "five_hour",
-              "reset_at": "@t:8000"
-            }
+              "reset_at": "@t:8000", "mention_attempt_id": null}
           },
           {
-            "ref": "@event:58",
+            "ref": "@event:60",
             "type": "credential.switched",
             "schema_version": 1,
             "at": "@t:3800",
@@ -2990,7 +3015,7 @@
             "round": 0,
             "subject_kind": "credential",
             "subject_id": "$credential:grok_x",
-            "cause_id": "@event:57",
+            "cause_id": "@event:59",
             "command_id": "$key:helper_limit_3800",
             "payload": {
               "from_credential_id": "$credential:gemini_r1",
@@ -3028,9 +3053,9 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:59",
+            "ref": "@event:61",
             "type": "credential.signed_out",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:3850",
             "effective_at": "@t:3850",
             "actor_kind": "app",
@@ -3045,11 +3070,10 @@
             "payload": {
               "seat_id": "$seat:reviewer_2",
               "review_id": "$review:t3_r0",
-              "job_id": null
-            }
+              "job_id": null, "mention_attempt_id": null}
           },
           {
-            "ref": "@event:60",
+            "ref": "@event:62",
             "type": "review.released",
             "schema_version": 1,
             "at": "@t:3850",
@@ -3061,7 +3085,7 @@
             "round": 0,
             "subject_kind": "review",
             "subject_id": "$review:t3_r0",
-            "cause_id": "@event:59",
+            "cause_id": "@event:61",
             "command_id": "$key:helper_signed_out_3850",
             "payload": {}
           }
@@ -3077,14 +3101,14 @@
             "seat_id": null,
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:60"
+            "opening_event_id": "@event:62"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:3",
             "kind": "review",
-            "closing_event_id": "@event:60"
+            "closing_event_id": "@event:62"
           }
         ]
       }
@@ -3110,7 +3134,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:61",
+            "ref": "@event:63",
             "type": "review.passed",
             "schema_version": 1,
             "at": "@t:3900",
@@ -3127,7 +3151,7 @@
             "payload": {}
           },
           {
-            "ref": "@event:62",
+            "ref": "@event:64",
             "type": "task.done",
             "schema_version": 1,
             "at": "@t:3900",
@@ -3144,9 +3168,9 @@
             "payload": {}
           },
           {
-            "ref": "@event:63",
+            "ref": "@event:65",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:3900",
             "effective_at": "@t:3900",
             "actor_kind": "seat",
@@ -3160,7 +3184,8 @@
             "command_id": "$key:t2_verdict_3900",
             "payload": {
               "tokens": 1200,
-              "spend": 0.42
+              "spend": 0.42,
+              "run_ceiling_reached": false
             }
           }
         ],
@@ -3169,7 +3194,7 @@
           {
             "task_id": "$task:2",
             "kind": "review",
-            "closing_event_id": "@event:62"
+            "closing_event_id": "@event:64"
           }
         ]
       }
@@ -3187,7 +3212,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:64",
+            "ref": "@event:66",
             "type": "review.started",
             "schema_version": 1,
             "at": "@t:4100",
@@ -3218,14 +3243,14 @@
             "seat_id": "$seat:reviewer_3",
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:64"
+            "opening_event_id": "@event:66"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:3",
             "kind": "wait_review",
-            "closing_event_id": "@event:64"
+            "closing_event_id": "@event:66"
           }
         ],
         "result_fields": {
@@ -3251,7 +3276,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:65",
+            "ref": "@event:67",
             "type": "task.briefing_acknowledged",
             "schema_version": 1,
             "at": "@t:4110",
@@ -3295,7 +3320,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:66",
+            "ref": "@event:68",
             "type": "review.failed",
             "schema_version": 1,
             "at": "@t:4200",
@@ -3319,7 +3344,7 @@
             }
           },
           {
-            "ref": "@event:67",
+            "ref": "@event:69",
             "type": "criterion.reopened",
             "schema_version": 1,
             "at": "@t:4200",
@@ -3336,9 +3361,9 @@
             "payload": {}
           },
           {
-            "ref": "@event:68",
+            "ref": "@event:70",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:4200",
             "effective_at": "@t:4200",
             "actor_kind": "seat",
@@ -3352,11 +3377,12 @@
             "command_id": "$key:t3_verdict_4200",
             "payload": {
               "tokens": 1200,
-              "spend": 0.42
+              "spend": 0.42,
+              "run_ceiling_reached": false
             }
           },
           {
-            "ref": "@event:69",
+            "ref": "@event:71",
             "type": "credential.switched",
             "schema_version": 1,
             "at": "@t:4200",
@@ -3368,7 +3394,7 @@
             "round": 0,
             "subject_kind": "credential",
             "subject_id": "$credential:claude_o",
-            "cause_id": "@event:66",
+            "cause_id": "@event:68",
             "command_id": "$key:t3_verdict_4200",
             "payload": {
               "from_credential_id": "$credential:claude_m",
@@ -3390,14 +3416,14 @@
             "seat_id": "$seat:builder_o",
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:66"
+            "opening_event_id": "@event:68"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:3",
             "kind": "review",
-            "closing_event_id": "@event:66"
+            "closing_event_id": "@event:68"
           }
         ]
       }
@@ -3419,7 +3445,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:70",
+            "ref": "@event:72",
             "type": "task.briefing_acknowledged",
             "schema_version": 1,
             "at": "@t:4210",
@@ -3447,14 +3473,14 @@
             "seat_id": "$seat:builder_o",
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:70"
+            "opening_event_id": "@event:72"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:3",
             "kind": "wait_builder",
-            "closing_event_id": "@event:70"
+            "closing_event_id": "@event:72"
           }
         ]
       }
@@ -3480,7 +3506,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:71",
+            "ref": "@event:73",
             "type": "criterion.passed",
             "schema_version": 1,
             "at": "@t:4300",
@@ -3497,7 +3523,7 @@
             "payload": {}
           },
           {
-            "ref": "@event:72",
+            "ref": "@event:74",
             "type": "evidence.attached",
             "schema_version": 1,
             "at": "@t:4300",
@@ -3539,7 +3565,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:73",
+            "ref": "@event:75",
             "type": "task.submitted",
             "schema_version": 1,
             "at": "@t:4310",
@@ -3569,14 +3595,14 @@
             "seat_id": null,
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:73"
+            "opening_event_id": "@event:75"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:3",
             "kind": "rework",
-            "closing_event_id": "@event:73"
+            "closing_event_id": "@event:75"
           }
         ]
       }
@@ -3594,7 +3620,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:74",
+            "ref": "@event:76",
             "type": "review.started",
             "schema_version": 1,
             "at": "@t:4320",
@@ -3625,14 +3651,14 @@
             "seat_id": "$seat:reviewer_3",
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:74"
+            "opening_event_id": "@event:76"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:3",
             "kind": "wait_review",
-            "closing_event_id": "@event:74"
+            "closing_event_id": "@event:76"
           }
         ],
         "result_fields": {
@@ -3658,7 +3684,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:75",
+            "ref": "@event:77",
             "type": "task.briefing_acknowledged",
             "schema_version": 1,
             "at": "@t:4330",
@@ -3700,7 +3726,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:76",
+            "ref": "@event:78",
             "type": "review.passed",
             "schema_version": 1,
             "at": "@t:4400",
@@ -3717,7 +3743,7 @@
             "payload": {}
           },
           {
-            "ref": "@event:77",
+            "ref": "@event:79",
             "type": "task.done",
             "schema_version": 1,
             "at": "@t:4400",
@@ -3734,9 +3760,9 @@
             "payload": {}
           },
           {
-            "ref": "@event:78",
+            "ref": "@event:80",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:4400",
             "effective_at": "@t:4400",
             "actor_kind": "seat",
@@ -3750,7 +3776,8 @@
             "command_id": "$key:t3_verdict_4400",
             "payload": {
               "tokens": 1200,
-              "spend": 0.42
+              "spend": 0.42,
+              "run_ceiling_reached": false
             }
           }
         ],
@@ -3759,7 +3786,7 @@
           {
             "task_id": "$task:3",
             "kind": "review",
-            "closing_event_id": "@event:77"
+            "closing_event_id": "@event:79"
           }
         ]
       }
@@ -3779,7 +3806,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:79",
+            "ref": "@event:81",
             "type": "task.cancelled",
             "schema_version": 1,
             "at": "@t:4500",
@@ -3801,7 +3828,7 @@
           {
             "task_id": "$task:1",
             "kind": "wait_ready",
-            "closing_event_id": "@event:79"
+            "closing_event_id": "@event:81"
           }
         ]
       }

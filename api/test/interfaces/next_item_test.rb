@@ -66,7 +66,9 @@ class NextItemTest < ActiveSupport::TestCase
   end
 
   def assert_item(expected, actual)
-    assert_equal expected.to_h, actual
+    fields = expected.to_h
+    fields["answer_kind"] = "question" if expected.kind == "answer"
+    assert_equal fields, actual
   end
 
   # A task the builder holds after a failed review gave it a fresh lease

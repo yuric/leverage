@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mention.attempt_ended v1",
+  "description": "The attempt ended without a reply. Its mention stays unavailable until Ask again.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "attempt_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "ending": {
+      "enum": [
+        "timed_out",
+        "interrupted"
+      ]
+    }
+  },
+  "required": [
+    "attempt_id",
+    "ending"
+  ],
+  "examples": [
+    {
+      "attempt_id": "00000000-0000-4000-8000-000000000001",
+      "ending": "timed_out"
+    }
+  ]
+}

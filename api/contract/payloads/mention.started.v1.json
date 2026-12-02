@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mention.started v1",
+  "description": "An attempt opens on the subject mention. The credential is the run's account, or null for a seat that connects on its own.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "attempt_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "credential_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "attempt_id",
+    "credential_id"
+  ],
+  "examples": [
+    {
+      "attempt_id": "00000000-0000-4000-8000-000000000001",
+      "credential_id": null
+    }
+  ]
+}

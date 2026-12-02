@@ -63,7 +63,8 @@
           "code": {"$ref": "#/$defs/name"},
           "precedence": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]},
           "claims_only": {"type": "boolean"},
-          "owner_only": {"type": "boolean"}
+          "owner_only": {"type": "boolean"},
+          "commands": {"$ref": "#/$defs/names"}
         }
       }
     },

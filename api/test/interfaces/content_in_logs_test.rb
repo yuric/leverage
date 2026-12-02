@@ -14,22 +14,23 @@ class ContentInLogsTest < ActionDispatch::IntegrationTest
 
   def schemas = Leverage::Contract.openapi.dig("components", "schemas")
 
-  # A body for a request schema with the marker in every string, an id in
-  # every uuid, and one element in every array: whatever a client may send.
-  def body_for(schema, depth = 0)
-    schema = schemas.fetch(schema["$ref"].split("/").last) if schema["$ref"]
-    return MARKER if depth > 8
-    options = schema["oneOf"] || schema["anyOf"]
-    return body_for(options.find { |option| option["type"] != "null" } || options.first, depth + 1) if options
-    type = Array(schema["type"]).find { |kind| kind != "null" }
-    case type
-    when "object", nil
-      (schema["properties"] || {}).to_h { |name, property| [ name, body_for(property, depth + 1) ] }
-    when "array" then [ body_for(schema["items"] || {}, depth + 1) ]
-    when "string" then schema["format"] == "uuid" ? ID : MARKER
-    when "integer", "number" then 1
-    when "boolean" then true
-    else MARKER
+  # Probe one string at a time: alternative shapes may use the same field
+  # for different objects. Include every optional property as well as every
+  # alternative, and keep the surrounding objects and arrays the filter sees.
+  def text_probes(schema, &block)
+    if (ref = schema["$ref"])
+      target = ref.delete_prefix("#/").split("/").reduce(Leverage::Contract.openapi) do |node, key|
+        node.fetch(key.gsub("~1", "/").gsub("~0", "~"))
+      end
+      text_probes(target, &block)
+    end
+    yield(schema["format"] == "uuid" ? ID : MARKER) if Array(schema["type"]).include?("string")
+    schema.fetch("properties", {}).each do |name, property|
+      text_probes(property) { |value| yield({ name => value }) }
+    end
+    text_probes(schema["items"]) { |value| yield([ value ]) } if schema["items"]
+    %w[oneOf anyOf allOf].each do |keyword|
+      schema.fetch(keyword, []).each { |alternative| text_probes(alternative, &block) }
     end
   end
 
@@ -46,13 +47,32 @@ class ContentInLogsTest < ActionDispatch::IntegrationTest
     cases = request_schemas
     assert_operator cases.size, :>=, 40
     cases.each do |name, schema|
-      body = body_for(schema)
-      text = JSON.generate(body)
-      next unless text.include?(MARKER)
+      text_probes(schema) do |body|
+        filtered = JSON.generate(filter.filter(body.merge("id" => ID)))
+        assert_not_includes filtered, MARKER, name
+        assert_includes filtered, ID, "#{name}: an id stays"
+      end
+    end
+  end
 
-      filtered = JSON.generate(filter.filter(body.merge("id" => ID)))
-      assert_not_includes filtered, MARKER, name
-      assert_includes filtered, ID, "#{name}: an id stays"
+  test "the probes cover optional nested fields, referenced properties and every mention target" do
+    agent = text_probes_for("GrantAccessRequest")
+    assert_includes agent, { "note" => MARKER }
+    assert_includes agent, { "binding" => { "shown_values" => { "agent" => { "provider" => MARKER } } } }
+    targets = text_probes_for("MentionReplyRequest")
+    assert_includes targets, { "mentions" => [ { "alias" => MARKER } ] }
+    assert_includes targets, { "mentions" => [ { "seat_id" => ID } ] }
+    assert_includes text_probes_for("LimitReport"), { "tool_version" => MARKER }
+  end
+
+  def text_probes_for(component) = enum_for(:text_probes, schemas.fetch(component)).to_a
+
+  test "a menu search is content even when its query looks like a UUID" do
+    [ MARKER, ID ].each do |query|
+      request = ActionDispatch::Request.new(Rack::MockRequest.env_for("/v1/owner/search?q=#{query}"))
+      request.set_header("action_dispatch.parameter_filter", Rails.application.config.filter_parameters)
+      assert_equal "/v1/owner/search?q=[FILTERED]", request.filtered_path
+      assert_equal({ "q" => "[FILTERED]" }, request.filtered_parameters)
     end
   end
 

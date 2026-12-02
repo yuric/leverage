@@ -52,7 +52,7 @@ class CreateTaskContractTest < Minitest::Test
     shape = schemas.fetch("CreateTaskRequest")
     assert_equal false, shape["additionalProperties"]
     assert_equal %w[criteria title], shape.fetch("required").sort
-    assert_equal %w[criteria details priority project_id title work_reference], shape.fetch("properties").keys.sort
+    assert_equal %w[criteria details label_names mention_id priority project_id tags title work_reference], shape.fetch("properties").keys.sort
     %w[actions state minimum_strength_rank budget_cap].each { |field| refute shape["properties"].key?(field), field }
     assert_equal 1, shape.dig("properties", "criteria", "minItems")
     assert_equal 24_002, shape.dig("properties", "details", "maxLength")
@@ -78,13 +78,13 @@ class CreateTaskContractTest < Minitest::Test
   def test_add_task_limit_is_a_listed_refusal_after_duplicate_name
     entry = registry["refusals"].find { |refusal| refusal["code"] == "add_task_limit" }
     refute_nil entry, "no refusal add_task_limit"
-    assert_equal [ 14, false, false ], entry.values_at("precedence", "claims_only", "owner_only")
+    assert_equal [ 15, false, false ], entry.values_at("precedence", "claims_only", "owner_only")
     assert_includes schemas.dig("Refusal", "properties", "code", "enum"), "add_task_limit"
   end
 
   # UX-13: the creator adds and completes, only in the call that adds.
   def test_the_creator_asks_for_add_task_and_complete_contract
-    assert_equal [ [ "backlog", %w[owner creator] ], [ "ideas", %w[owner] ] ],
+    assert_equal [ [ "backlog", %w[creator] ], [ "backlog", %w[owner creator] ], [ "ideas", %w[owner] ] ],
       rows("add_task").map { |row| row.values_at("to", "who") }.sort
     rows("complete_contract").each { |row| assert_equal %w[owner planner creator], row["who"] }
     group = sm.fetch("groups").find { |entry| entry["id"] == "complete_contract" }

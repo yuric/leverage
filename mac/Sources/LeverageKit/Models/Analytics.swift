@@ -54,12 +54,12 @@ public enum AnalyticsCredentialSource: String, Codable, CaseIterable, Sendable {
 /// grows with the job kinds, so a value this build does not know decodes
 /// to `other` with its raw value rather than failing the whole read.
 public enum AnalyticsWork: Hashable, Codable, Sendable {
-    case building, reviewing, ruleCheck, question, approval, contractDraft, replying
+    case building, reviewing, ruleCheck, question, approval, contractDraft, proposeSolutions, replying
     case other(String)
 
     /// The values this build knows, in the contract's order.
     public static let known: [AnalyticsWork] = [
-        .building, .reviewing, .ruleCheck, .question, .approval, .contractDraft, .replying,
+        .building, .reviewing, .ruleCheck, .question, .approval, .contractDraft, .proposeSolutions, .replying,
     ]
 
     public init(rawValue: String) {
@@ -74,6 +74,7 @@ public enum AnalyticsWork: Hashable, Codable, Sendable {
         case .question: "question"
         case .approval: "approval"
         case .contractDraft: "contract_draft"
+        case .proposeSolutions: "propose_solutions"
         case .replying: "replying"
         case .other(let value): value
         }

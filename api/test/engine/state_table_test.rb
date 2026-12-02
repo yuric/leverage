@@ -16,7 +16,7 @@ class StateTableTest < ActiveSupport::TestCase
 
   # The side events a decision of this milestone names on top of a row's
   # events (milestone 2 plan SC-11): cost.reported on a verdict (EN-12).
-  SIDE_EVENTS = { "pass_review" => %w[cost.reported], "fail_review" => %w[cost.reported] }.freeze
+  SIDE_EVENTS = { "pass_review" => %w[cost.reported], "fail_review" => %w[cost.reported], "allow_another_round" => %w[job.withdrawn] }.freeze
 
   setup do
     @scenario = Scenario.new
@@ -41,7 +41,7 @@ class StateTableTest < ActiveSupport::TestCase
       assert outcome.completed?, outcome.refusal&.code
 
       events = Event.where(command_id: @key).order(:seq).to_a
-      assert_equal [ kase.events.first, "hold.closed", "inbox.resolved", *kase.events.drop(1) ], events.map(&:type)
+      assert_equal [ kase.events.first, "hold.closed", "inbox.resolved", "job.withdrawn", *kase.events.drop(1) ], events.map(&:type)
       assert_equal events.first.id, events.second.cause_id
       assert_equal "raise_cap", events.third.payload.fetch("choice")
       assert hold.reload.closed_at
@@ -83,7 +83,7 @@ class StateTableTest < ActiveSupport::TestCase
 
   def finish_events(kase)
     case kase.command
-    when "release" then %w[hold.opened inbox.opened]
+    when "release" then %w[hold.opened inbox.opened job.queued]
     when "cancel" then %w[action.revoked]
     else []
     end

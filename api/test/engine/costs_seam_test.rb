@@ -58,7 +58,7 @@ class CostsSeamTest < ActiveSupport::TestCase
     cost = events.select { |event| event.type == "cost.reported" }.sole
     assert_equal [ task.id, @project.id, 0, Leverage::EventLog.kind_of(subject), subject.id, "seat", seat.id ],
       cost.values_at(:task_id, :project_id, :round, :subject_kind, :subject_id, :actor_kind, :actor_id)
-    assert_equal({ "tokens" => 80, "spend" => 0.125 }, cost.payload)
+    assert_equal({ "tokens" => 80, "spend" => 0.125, "run_ceiling_reached" => false }, cost.payload)
     events
   end
 end

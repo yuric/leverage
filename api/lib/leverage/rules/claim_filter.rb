@@ -29,38 +29,47 @@ module Leverage
         raise ArgumentError, "kind must be :task or :review, got #{kind.inspect}" unless %i[task review].include?(kind)
 
         seat = Seat.find_by(id: seat_id)
-        tasks = seat && kind == :task ? failed_task_ids(seat) | budget_task_ids(seat) : []
+        tasks = []
+        if seat && kind == :task
+          failed = failed_builds(seat.workspace_id, [ seat.id ])
+          tasks = failed.fetch(seat.id, []).to_a | budget_task_ids(seat.workspace_id)
+        end
         reviews = seat && kind == :review ? refused_review_ids(seat) : []
         Gating::ClaimFilter.new(excluded_task_ids: tasks, excluded_review_ids: reviews)
       end
 
-      def failed_task_ids(seat)
-        blocking = Catalog.at(seat.workspace_id, HOOK).map(&:version)
+      def failed_builds(workspace_id, seat_ids)
+        blocking = Catalog.at(workspace_id, HOOK).map(&:version)
           .select { |version| version.on_fail == "block" }.index_by(&:id)
-        return [] if blocking.empty?
+        return {} if blocking.empty?
 
-        rows = RuleCheck.where(workspace_id: seat.workspace_id, hook: HOOK, subject_kind: "seat", subject_id: seat.id,
+        rows = RuleCheck.where(workspace_id: workspace_id, hook: HOOK, subject_kind: "seat", subject_id: seat_ids,
           result: "failed", overridden_at: nil, rule_version_id: blocking.keys)
-          .pluck(:task_id, :round, :input_hash, :rule_version_id)
+          .pluck(:task_id, :subject_id, :round, :input_hash, :rule_version_id)
         tasks = Task.where(id: rows.map(&:first)).index_by(&:id)
-        rows.filter_map do |task_id, round, input_hash, version_id|
+        actions = Scope.contract_actions(workspace_id, tasks.keys) if blocking.values.any? { |version| version.scope_kind == "action_kinds" }
+        rows.each_with_object({}) do |(task_id, seat_id, round, input_hash, version_id), excluded|
           task = tasks[task_id]
-          next unless task && round == task.round && input_hash == ClaimGate.hash_for(task, seat.id)
+          next unless task && round == task.round && input_hash == ClaimGate.hash_for(task, seat_id)
 
-          task_id if Scope.covers?(blocking.fetch(version_id), task)
-        end.uniq
+          next unless Scope.covers?(blocking.fetch(version_id), task, contract_actions: actions&.fetch(task_id, []))
+
+          (excluded[seat_id] ||= Set.new) << task_id
+        end
       end
 
-      def budget_task_ids(seat)
-        policy = Catalog.at(seat.workspace_id, "cost.reported")
+      def budget_task_ids(workspace_id, expired_task_ids: [])
+        policy = Catalog.at(workspace_id, "cost.reported")
           .find { |entry| entry.version.checker_function == "pause_project_at_budget" }
         return [] unless policy
 
-        projects = Checkers::PauseProjectAtBudget.projects_at_budget(seat.workspace_id)
-        tasks = Task.where(workspace_id: seat.workspace_id, state: "ready", project_id: projects.select(:id))
+        projects = Checkers::PauseProjectAtBudget.projects_at_budget(workspace_id)
+        scope = Task.where(workspace_id: workspace_id, project_id: projects.select(:id))
+        tasks = scope.where(state: "ready").or(scope.where(id: expired_task_ids))
         return tasks.ids if policy.version.scope_kind == "all_tasks"
 
-        tasks.filter_map { |task| task.id if Scope.covers?(policy.version, task) }
+        actions = Scope.contract_actions(workspace_id, tasks.select(:id)) if policy.version.scope_kind == "action_kinds"
+        tasks.filter_map { |task| task.id if Scope.covers?(policy.version, task, contract_actions: actions&.fetch(task.id, [])) }
       end
 
       def refused_review_ids(seat)
@@ -73,7 +82,7 @@ module Leverage
         reviews.reject { |_, task_id| allowed.fetch(task_id) }.map(&:first)
       end
 
-      private_class_method :failed_task_ids, :budget_task_ids, :refused_review_ids
+      private_class_method :refused_review_ids
     end
   end
 end

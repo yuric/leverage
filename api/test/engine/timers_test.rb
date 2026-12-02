@@ -29,7 +29,7 @@ module TimerTestEntries
 
     def perform(ctx)
       Leverage::Leases.renew(ctx, @task)
-      ctx.emit("cost.reported", task: @task, payload: { tokens: 1, spend: 0.01 })
+      ctx.emit("cost.reported", task: @task, payload: { tokens: 1, spend: 0.01, run_ceiling_reached: false })
       @result = { "task_id" => @task.id }
     end
   end

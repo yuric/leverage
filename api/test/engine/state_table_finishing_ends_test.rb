@@ -27,7 +27,7 @@ class StateTableFinishingEndsTest < ActiveSupport::TestCase
     assert_equal [ row.events.first, "hold.closed" ], written.map(&:type)
     assert_equal [ "seat", @builder.id, key, nil ],
       written.first.attributes.values_at("actor_kind", "actor_id", "command_id", "cause_id")
-    assert_equal({ "reason" => "unable_to_continue", "wait_cause" => nil }, written.first.payload)
+    assert_equal({ "reason" => "unable_to_continue", "wait_cause" => nil, "tag_revisions" => [] }, written.first.payload)
     assert_lost_lease(row, task)
     assert_equal 1, calls.size
     assert_lost_builder(calls.sole, task, written.first, actor: [ "seat", @builder.id ], key: key)
@@ -109,8 +109,9 @@ class StateTableFinishingEndsTest < ActiveSupport::TestCase
     ctx, asked = calls.sole.arguments
     assert_equal [ scenario.workspace_id, key, task.id ], [ ctx.workspace.id, ctx.request.key, asked.id ]
     assert_equal [ [ row.events, row.to ] ], seen
-    assert_equal row.events + %w[hold.closed hold.closed inbox.resolved], written.map(&:type)
-    assert_equal "cancel", written.last.payload.fetch("choice")
+    assert_equal row.events + %w[hold.closed hold.closed inbox.resolved job.withdrawn], written.map(&:type)
+    assert_equal written[-2].id, written.last.cause_id
+    assert_equal "cancel", written[-2].payload.fetch("choice")
     assert_empty Leverage::Holds.open_holds(task)
     assert_equal [ row.to, nil, nil, nil, nil ], task.reload.attributes.values_at("state", "holder_seat_id",
       "builder_seat_id", "lease_due_at", "lease_time_left_while_paused")

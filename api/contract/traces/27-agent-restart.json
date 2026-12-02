@@ -495,7 +495,7 @@
           {
             "ref": "@event:5",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1306",
             "effective_at": "@t:1306",
             "actor_kind": "app",
@@ -568,7 +568,7 @@
           {
             "ref": "@event:7",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:1308",
             "effective_at": "@t:1308",
             "actor_kind": "owner",
@@ -731,7 +731,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:9", "type": "task.created", "schema_version": 3, "at": "@t:1390", "effective_at": "@t:1390", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_add", "payload": {"state": "backlog", "added_action_ids": [], "imaginarium_entry": null, "added_criterion_ids": []}}
+          {"ref": "@event:9", "type": "task.created", "schema_version": 4, "at": "@t:1390", "effective_at": "@t:1390", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:t1_add", "payload": {"state": "backlog", "added_action_ids": [], "imaginarium_entry": null, "added_criterion_ids": [], "mention_id": null}}
         ],
         "steps_opened": [
           {"task_id": "$task:1", "kind": "wait_contract", "step_class": "waiting", "round": 0, "subject_kind": null, "subject_id": null, "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:9"}

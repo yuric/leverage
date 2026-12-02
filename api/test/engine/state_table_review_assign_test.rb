@@ -144,6 +144,7 @@ class StateTableReviewAssignTest < ActiveSupport::TestCase
   def assert_events(expected, written, symbols)
     assert_equal expected.map { |event| event["type"] }, written.map(&:type)
     expected.zip(written).each do |event, row|
+      symbols[event.fetch("ref")] = row.id
       FIELDS.each do |field|
         expected_value = bind(event[field], symbols)
         actual = row.public_send(field)
@@ -183,7 +184,7 @@ class StateTableReviewAssignTest < ActiveSupport::TestCase
     review = Review.find_by!(task_id: task.id)
     symbols = { "$seat:builder" => @builder.id, "$project:site" => project.id, "$task:1" => task.id,
                 "$review:t1_r0" => review.id, "$key:t1_submit_310" => "key-submit", "$inbox:t1_no_reviewer" => item.id,
-                "@event:10" => written.first&.id }
+                "$job:solution_t1_no_reviewer" => Job.find_by!(kind: "propose_solutions", target_id: item.id).id }
     assert_events submit.dig("expect", "events"), written, symbols
     assert_equal({ "review_id" => review.id, "rule_id" => @rule.id }, item.facts)
 

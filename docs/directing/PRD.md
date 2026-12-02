@@ -81,8 +81,11 @@ connected agent can read this chat."
 - **New tasks.** A task an agent added for a New task request shows as a
   card under its reply.
 - **Agents mentioning.** An agent's reply can mention you or the
-  orchestrator, and the orchestrator's can mention any agent. A mention of
-  you opens "{agent} mentioned you" in Needs you, with Reply and Dismiss.
+  orchestrator, and the orchestrator's can mention any enabled agent.
+  A mention of you opens "{agent} mentioned you" in Needs you, with Dismiss
+  and a Reply option while that agent is enabled and still in the workspace.
+  If a named agent was disabled or removed, its entry is refused
+  `invalid_state`, and the reply and its other entries can still post.
 
 In a task's Comments the same @ list asks for a reply on that task, and the
 reply arrives as a comment.
@@ -137,6 +140,17 @@ A Board | List control sits in the toolbar. The list has grouped rows and a
 column header. Views sit in the left pane above Projects, each with its count.
 Labels are small pills with a coloured dot.
 
+The three views given to each workspace open in List with no grouping.
+Waiting on you includes tasks with an open task-scoped Needs you item.
+Blocked includes tasks with an open Blocked tag. Both sort by priority.
+No change for a day shows tasks in the same state for at least 24 hours,
+leaves out Done and Cancelled, and puts the longest time in state first.
+
+Last change sorts by the recording time of the most recent event about a
+task, including comments and label changes. A task with no event uses its
+creation time. Time in state uses the database time of its last state
+transition.
+
 ## Out of scope
 
 - A sub-task screen or a plan graph. Blocked and Warning tags only.
@@ -171,6 +185,9 @@ Labels are small pills with a coloured dot.
     the task's full material.
   - A fourth agent mention descending from one owner message is refused
     `mention_limit`, and the reply still posts.
+  - A disabled or removed agent counts against no quota and the other
+    entries in the reply still post. An unknown or other workspace's id
+    refuses the entire reply without distinguishing which case applies.
   - A seat that has not declared `mention` is never offered one.
   - A reply's run reports a limit against the mention, and the seat's
     held task keeps its lease.
@@ -221,6 +238,9 @@ Labels are small pills with a coloured dot.
   - Deleting a task's content removes its replies, its solutions and its
     notes, and they are absent from the chat, the mention material and the
     export.
+    A retained task's exported delegate has its ID and recorded name,
+    including after the agent's removal. An unavailable name falls back
+    to the ID. Any agent has a null ID and name.
 - **Replay.** Replay rebuilds the columns the main PRD lists for this
   addition.
 

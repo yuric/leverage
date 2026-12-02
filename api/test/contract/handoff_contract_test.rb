@@ -139,7 +139,7 @@ class HandoffContractTest < Minitest::Test
     item = Leverage::Contract.needs_you.fetch("items").find { |entry| entry["item"] == "limit_with_no_reset_time" }
     assert_includes item["closes"], "Verify"
     assert_includes item["closes"], "HE-2"
-    assert_equal "None. It closes when a reading shows capacity.", item["prd_choices"]
+    assert_equal "It closes when a reading shows capacity. Other adds a task comment.", item["prd_choices"]
   end
 
   # HE-12, HE-13: which credential a credential hold names.

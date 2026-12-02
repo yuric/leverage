@@ -75,6 +75,7 @@ final class RunnerLoop: @unchecked Sendable {
     /// (CL-23), so 4 seconds are left for one call.
     static let giveBackLimit: Duration = StopTimings.runnerGiveBack
 
+    private let providerTables: ProviderTables
     private let role: SeatRole
     private let context: FlowContext
     private let lock = NSLock()
@@ -85,8 +86,9 @@ final class RunnerLoop: @unchecked Sendable {
     init(
         role: SeatRole, api: any AgentAPI, driver: any ToolDriver, workRoot: URL, home: String,
         supportFolder: String, timing: RunnerTiming = .standard, interruption: Interruption? = nil, continuing: WorkToContinue? = nil,
-        log: Log
+        providerTables: ProviderTables = .generated, log: Log
     ) {
+        self.providerTables = providerTables
         self.role = role
         self.continuing = continuing
         context = FlowContext(
@@ -138,10 +140,29 @@ final class RunnerLoop: @unchecked Sendable {
 
     private func loop() async -> RunnerExit {
         let api = context.api
+        if Task.isCancelled || lock.withLock({ stopping }) { return .stopped }
+        let verified = providerTables.harness(for: context.interruption.provider)?.canDisableFileAndShellTools == true
+        let isolatedDriver = verified ? context.driver as? any IsolatedToolDriver : nil
+        let recommendationDriver = role.actsAs(.orchestrator) ? isolatedDriver : nil
+        var capabilities: [SeatCapability] = []
+        if isolatedDriver != nil { capabilities.append(.mention) }
+        if recommendationDriver != nil { capabilities.append(.proposeSolutions) }
+        do {
+            let declaration = CapabilityDeclaration(capabilities)
+            guard case .completed = try await context.command("declare_capabilities", {
+                try await api.declareCapabilities(declaration, key: $0)
+            }) else { return .configuration }
+        } catch RunnerStop.unauthenticated {
+            return .unauthenticated
+        } catch {
+            if Task.isCancelled { return .stopped }
+            return .configuration
+        }
         let builder = BuilderFlow(context: context)
         let reviewer = ReviewerFlow(
             context: context, canRunReview: role != .general || ProviderTables.generated.canReview(context.interruption.provider))
-        let jobs = JobFlow(context: context)
+        let jobs = JobFlow(context: context, isolatedDriver: recommendationDriver)
+        let mentions = isolatedDriver.map { MentionFlow(context: context, driver: $0) }
         if let continuing {
             let settled = await settle {
                 switch continuing {
@@ -173,7 +194,7 @@ final class RunnerLoop: @unchecked Sendable {
                 }
             }
             let settled = await settle {
-                let acted = try await act(on: item, builder: builder, reviewer: reviewer, jobs: jobs)
+                let acted = try await act(on: item, builder: builder, reviewer: reviewer, jobs: jobs, mentions: mentions)
                 // A `none` that came back at once, from a server that did not
                 // hold the long poll, is not asked again at once either.
                 let hurried = item.kind == .none && context.timing.nextWait > 0
@@ -227,8 +248,8 @@ final class RunnerLoop: @unchecked Sendable {
     /// Acts on one item; false when there was nothing to do with it, or
     /// when the seat gave the work back: the loop then pauses before it
     /// asks again, since the server offers the same work at once.
-    private func act(on item: NextItem, builder: BuilderFlow, reviewer: ReviewerFlow, jobs: JobFlow) async throws
-        -> Bool {
+    private func act(on item: NextItem, builder: BuilderFlow, reviewer: ReviewerFlow, jobs: JobFlow,
+                     mentions: MentionFlow?) async throws -> Bool {
         switch item.kind {
         case .none:
             return true
@@ -241,15 +262,24 @@ final class RunnerLoop: @unchecked Sendable {
             _ = try await context.read("get_command") { try await api.command(key: key) }
             return true
         case .job where role.actsAs(.planner) || role.actsAs(.orchestrator):
-            return try await jobs.claim() != nil
+            // A held job with no usable result may be offered until its timeout.
+            guard let end = try await jobs.claim() else { return false }
+            return end != .ended
         case .task where role.actsAs(.builder):
             guard let end = try await builder.claim() else { return false }
             return end != .released
         case .action where role.actsAs(.builder):
             guard let id = item.id.flatMap(UUID.init(uuidString:)) else { return false }
             return try await FinishingFlow(context: context).continueTask(id) != .released
+        case .answer where item.answerKind == .access:
+            guard let requestID = item.id.flatMap(UUID.init(uuidString:)), let taskID = item.taskID else { return false }
+            let api = context.api
+            if case .value = try await context.read("get_access_response", {
+                try await api.getAccessResponse(taskID: taskID, requestID: requestID)
+            }) { return true }
+            return false
         case .answer where role.actsAs(.builder):
-            // NextItem names only the question. Use the task this runner
+            // Older question notifications name only the question. Use the task this runner
             // is holding. Its blocking question waits inside BuilderFlow.
             guard let questionID = item.id.flatMap(UUID.init(uuidString:)),
                   case .task(let taskID) = context.state.held else { return false }
@@ -268,7 +298,10 @@ final class RunnerLoop: @unchecked Sendable {
         case .review where role.actsAs(.reviewer):
             guard let end = try await reviewer.claim() else { return false }
             return end != .released
-        default:
+        case .mention:
+            guard let mentions, let id = item.id.flatMap(UUID.init(uuidString:)) else { return false }
+            return try await mentions.run(id)
+        case .answer, .job, .task, .action, .review:
             return false
         }
     }

@@ -249,7 +249,7 @@
           {
             "ref": "@event:3",
             "type": "task.created",
-            "schema_version": 3,
+            "schema_version": 4,
             "at": "@t:20",
             "effective_at": "@t:20",
             "actor_kind": "owner",
@@ -265,8 +265,7 @@
               "state": "backlog",
               "added_action_ids": [],
               "imaginarium_entry": null,
-              "added_criterion_ids": []
-            }
+              "added_criterion_ids": [], "mention_id": null}
           }
         ],
         "steps_opened": [
@@ -569,7 +568,7 @@
           {
             "ref": "@event:10",
             "type": "job.queued",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:60",
             "effective_at": "@t:60",
             "actor_kind": "seat",
@@ -672,7 +671,7 @@
           {
             "ref": "@event:13",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:80",
             "effective_at": "@t:80",
             "actor_kind": "seat",
@@ -686,7 +685,8 @@
             "command_id": "$key:submit_job_result_9",
             "payload": {
               "tokens": 60,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -780,7 +780,7 @@
           {
             "ref": "@event:17",
             "type": "job.queued",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:90",
             "effective_at": "@t:90",
             "actor_kind": "seat",
@@ -883,7 +883,7 @@
           {
             "ref": "@event:20",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:110",
             "effective_at": "@t:110",
             "actor_kind": "seat",
@@ -897,7 +897,8 @@
             "command_id": "$key:submit_job_result_12",
             "payload": {
               "tokens": 60,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -991,7 +992,7 @@
           {
             "ref": "@event:24",
             "type": "job.queued",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:120",
             "effective_at": "@t:120",
             "actor_kind": "seat",
@@ -1094,7 +1095,7 @@
           {
             "ref": "@event:27",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:140",
             "effective_at": "@t:140",
             "actor_kind": "seat",
@@ -1108,7 +1109,8 @@
             "command_id": "$key:submit_job_result_15",
             "payload": {
               "tokens": 60,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           },
           {
@@ -1136,7 +1138,7 @@
           {
             "ref": "@event:29",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:140",
             "effective_at": "@t:140",
             "actor_kind": "app",
@@ -1265,7 +1267,7 @@
           {
             "ref": "@event:32",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:160",
             "effective_at": "@t:160",
             "actor_kind": "owner",
@@ -1448,7 +1450,7 @@
           {
             "ref": "@event:37",
             "type": "job.queued",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:190",
             "effective_at": "@t:190",
             "actor_kind": "seat",
@@ -1616,7 +1618,7 @@
           {
             "ref": "@event:43",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:630",
             "effective_at": "@t:625",
             "actor_kind": "app",
@@ -1717,7 +1719,7 @@
           {
             "ref": "@event:46",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:640",
             "effective_at": "@t:640",
             "actor_kind": "owner",
@@ -1860,7 +1862,7 @@
           {
             "ref": "@event:50",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:660",
             "effective_at": "@t:660",
             "actor_kind": "app",
@@ -1922,7 +1924,7 @@
           {
             "ref": "@event:52",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:670",
             "effective_at": "@t:670",
             "actor_kind": "owner",
@@ -1984,7 +1986,7 @@
           {
             "ref": "@event:54",
             "type": "inbox.opened",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:680",
             "effective_at": "@t:680",
             "actor_kind": "seat",
@@ -2064,7 +2066,7 @@
           {
             "ref": "@event:56",
             "type": "inbox.resolved",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:690",
             "effective_at": "@t:690",
             "actor_kind": "owner",
@@ -2396,7 +2398,7 @@
           {
             "ref": "@event:64",
             "type": "cost.reported",
-            "schema_version": 1,
+            "schema_version": 2,
             "at": "@t:740",
             "effective_at": "@t:740",
             "actor_kind": "seat",
@@ -2410,7 +2412,8 @@
             "command_id": "$key:pass_review_34",
             "payload": {
               "tokens": 0,
-              "spend": 0
+              "spend": 0,
+              "run_ceiling_reached": false
             }
           }
         ],

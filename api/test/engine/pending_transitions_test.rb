@@ -280,7 +280,9 @@ class PendingTransitionsTest < ActiveSupport::TestCase
 
   test "the commands a waiting seat may send are the PRD's list" do
     allowed = Leverage::Contract.state_machine.fetch("commands").select { |entry| entry.fetch("allowed_while_pending") }
-    assert_equal %w[add_comment change_seat heartbeat heartbeat_review release release_review report_cost], allowed.pluck("command").sort
+    assert_equal %w[add_comment add_inbox_note add_tag change_seat change_tag clear_delegate downgrade_tag heartbeat heartbeat_review
+      mark_access_response_read post_chat_message release release_review remove_tag reply_to_mention report_cost report_mention_cost
+      resolve_tag set_task_labels start_mention], allowed.pluck("command").sort
   end
 
   test "under a pending pass the reviewer's other verdict answers pending; a claimant's claim answers pending; the owner is not held back" do
@@ -319,7 +321,7 @@ class PendingTransitionsTest < ActiveSupport::TestCase
           ctx.events
         end
 
-        assert_equal %w[check.finished job.withdrawn hold.closed inbox.resolved], events.map(&:type)
+        assert_equal %w[check.finished job.withdrawn hold.closed inbox.resolved job.withdrawn], events.map(&:type)
         assert_equal [ "withdrawn", "withdrawn" ], [ check.reload.result, job.reload.state ]
         assert_equal "withdrawn", events.first.payload["result"]
         assert hold.reload.closed_at
@@ -492,8 +494,9 @@ class PendingTransitionsTest < ActiveSupport::TestCase
         ctx.events
       end
 
-      finished, closed, resolved, changed, ready = events
-      assert_equal %w[check.finished hold.closed inbox.resolved task.contract_changed task.ready], events.map(&:type)
+      finished, closed, resolved, withdrawn, changed, ready = events
+      assert_equal resolved.id, withdrawn.cause_id
+      assert_equal %w[check.finished hold.closed inbox.resolved job.withdrawn task.contract_changed task.ready], events.map(&:type)
       assert_equal [ "app", nil, "k-result", finished.id ], [ closed.actor_kind, closed.actor_id, closed.command_id, closed.cause_id ]
       assert_equal "run_again", resolved.payload["choice"]
       [ changed, ready ].each { |event| assert_equal [ "owner", key, finished.id ], [ event.actor_kind, event.command_id, event.cause_id ] }

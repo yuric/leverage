@@ -34,11 +34,23 @@ module Leverage
           minimum_strength_rank: task.minimum_strength_rank, contract_version: task.contract_version,
           budget_cap: number(task.budget_cap), spent: number(task.spent), work_reference: task.work_reference,
           priority: task.priority }
+        row[:delegate_seat_id] = task.delegate_seat_id if task.delegate_seat_id
         if task.imaginarium_entry_id
           row[:imaginarium_entry_id] = task.imaginarium_entry_id
           row[:imaginarium_catalog_version] = task.imaginarium_catalog_version
         end
         row
+      end
+
+      def owner_task_summary(task)
+        task_summary(task).merge(state_changed_at: time(task.state_changed_at))
+      end
+
+      def workspace_label(label) = { id: label.id, name: label.name, colour: label.colour }
+
+      def saved_view(view)
+        { id: view.id, name: view.name, position: view.position, filters: view.filters, layout: view.layout,
+          grouping: view.grouping, sorting: view.sorting, default_key: view.default_key }
       end
 
       def criterion(criterion, evidence)
@@ -57,10 +69,17 @@ module Leverage
       end
 
       def question(question)
-        { id: question.id, task_id: question.task_id, asking_seat_id: question.asking_seat_id, text: question.text.to_s,
+        row = { id: question.id, task_id: question.task_id, asking_seat_id: question.asking_seat_id, text: question.text.to_s,
           assumption: question.assumption.to_s, blocking: question.blocking, outcome: question.outcome,
           answer: question.answer, basis: question.basis, answered_by_kind: question.answered_by_kind,
           answered_by_id: question.answered_by_id }
+        row[:solutions] = question.solutions if question.solutions
+        row
+      end
+
+      def access_response(row)
+        { id: row.id, access_request_id: row.access_request_id, text: row.text, settles: row.settles,
+          created_at: time(row.created_at), read_at: time(row.read_at) }
       end
 
       def hold(hold)

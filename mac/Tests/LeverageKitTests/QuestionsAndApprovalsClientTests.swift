@@ -136,7 +136,11 @@ struct QuestionsAndApprovalsClientTests {
         #expect(sent.header("Idempotency-Key") == (method == "POST" ? Self.key.value : nil))
         #expect(sent.url?.query == nil)
 
-        if let ref = contract["requestBody"]?["content"]?["application/json"]?["schema"]?["$ref"]?.stringValue {
+        let requestBody = contract["requestBody"]
+        if requestBody?["required"] == .bool(false) {
+            #expect(sent.body == nil)
+            #expect(sent.header("Content-Type") == nil)
+        } else if let ref = requestBody?["content"]?["application/json"]?["schema"]?["$ref"]?.stringValue {
             let component = try #require(ContractDocument.component(of: ref))
             let expected = try #require(ContractDocument.examples(of: component).first)
             let body = try #require(sent.body)

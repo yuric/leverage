@@ -1,8 +1,8 @@
 module Leverage
   module Transitions
-    # Why a command was refused (IF-4): code is a registry refusal; rule_id
-    # and reason are set only for blocked_by_rule, which needs rules
-    # (milestone 4).
+    # Why a command was refused (IF-4): code is a registry refusal. An
+    # optional reason explains it, and rule_id names the rule when it blocked
+    # the command.
     Refusal = Data.define(:code, :rule_id, :reason, :task_id) do
       def initialize(code:, rule_id: nil, reason: nil, task_id: nil)
         super(code: code.to_s, rule_id: rule_id, reason: reason, task_id: task_id)

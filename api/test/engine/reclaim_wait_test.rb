@@ -24,7 +24,7 @@ class ReclaimWaitTest < ActiveSupport::TestCase
     assert_equal expiry.effective_at + 1800, opened.effective_at
     assert_equal [ "task.reclaim_wait", "applied", "reclaimed_task_waiting", expiry.id ],
       check.payload.values_at("hook", "result", "effect", "subject_id")
-    assert_equal %w[open_task open_agents], items.sole.choices
+    assert_equal %w[open_task open_agents other], items.sole.choices
     assert_equal({ "seat_id" => @builder.id, "waited_minutes" => 30 }, items.sole.facts)
 
     sweep(expiry.effective_at + 2400)

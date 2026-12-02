@@ -82,8 +82,8 @@ module Leverage
     end
 
     def choices
-      Contract.needs_you.fetch("items").find { |entry| entry.fetch("item") == ITEM }
-        .fetch("choices").map { |choice| choice.fetch("choice") }
+      definition = Contract.needs_you.fetch("items").find { |entry| entry.fetch("item") == ITEM }
+      definition.fetch("choices").pluck("choice")
     end
 
     def open_items(workspace_id)

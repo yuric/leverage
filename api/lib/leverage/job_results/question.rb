@@ -6,8 +6,8 @@ module Leverage
 
       module_function
 
-      def check_shape(_job, answer)
-        if Http::RequestSchema.schemer.ref(RESULT).valid?(answer) && coherent?(answer)
+      def check_shape(job, answer)
+        if Http::RequestSchema.schemer.ref(RESULT).valid?(answer) && coherent?(job, answer)
           return
         end
 
@@ -24,11 +24,15 @@ module Leverage
         if answer.fetch("outcome") == "answered"
           Questions.answer(ctx, question, by: [ "seat", seat.id ], text: answer.fetch("answer"), basis: answer.fetch("basis"))
         else
-          Questions.pass_on(ctx, question)
+          Questions.pass_on(ctx, question, recommendation: answer["recommended_solution"])
         end
       end
 
-      def coherent?(answer)
+      def coherent?(job, answer)
+        if (recommendation = answer["recommended_solution"])
+          return false unless answer["outcome"] == "passed_on" && recommendation.fetch("index") <= Array(Questions.for_job(job).solutions).size
+        end
+
         if answer.fetch("outcome") == "answered"
           answer.fetch("answer").present? && answer.fetch("basis").present?
         else

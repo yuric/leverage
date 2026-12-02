@@ -66,6 +66,8 @@ public struct ImaginariumSource: Encodable, Equatable, Sendable {
 
 /// `AddTaskRequest`. An Imaginarium idea carries its ready-made criteria.
 public struct AddTaskRequest: Encodable, Equatable, Sendable {
+    public let labelIDs: [UUID]?
+    public var tags: [ContractTag]?
     public let title: String
     public let details: String?
     public let criteria: [CriterionInput]?
@@ -79,7 +81,7 @@ public struct AddTaskRequest: Encodable, Equatable, Sendable {
     public init(
         title: String, details: String? = nil, criteria: [CriterionInput]? = nil,
         actions: [ActionInput]? = nil, projectID: UUID? = nil, priority: Priority? = nil,
-        workReference: String? = nil, state: TaskState? = nil, imaginarium: ImaginariumSource? = nil
+        workReference: String? = nil, state: TaskState? = nil, imaginarium: ImaginariumSource? = nil, labelIDs: [UUID]? = nil
     ) {
         self.title = title
         self.details = details
@@ -90,16 +92,19 @@ public struct AddTaskRequest: Encodable, Equatable, Sendable {
         self.workReference = workReference
         self.state = state
         self.imaginarium = imaginarium
+        self.labelIDs = labelIDs
     }
 
     enum CodingKeys: String, CodingKey {
-        case title, details, criteria, actions, priority, state, imaginarium
+        case tags, title, details, criteria, actions, priority, state, imaginarium
+        case labelIDs = "label_ids"
         case projectID = "project_id"
         case workReference = "work_reference"
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(tags, forKey: .tags)
         try container.encode(title, forKey: .title)
         try container.encodeIfPresent(details, forKey: .details)
         try container.encodeIfPresent(criteria, forKey: .criteria)
@@ -109,12 +114,14 @@ public struct AddTaskRequest: Encodable, Equatable, Sendable {
         try container.encodeIfPresent(workReference, forKey: .workReference)
         try container.encodeIfPresent(state, forKey: .state)
         try container.encodeIfPresent(imaginarium, forKey: .imaginarium)
+        if let labelIDs { try container.encodeIDs(labelIDs, forKey: .labelIDs) }
     }
 }
 
 /// `CompleteContractRequest`: every field, the form's values sent again
 /// (IN-20).
-public struct CompleteContractRequest: Encodable, Equatable, Sendable {
+public struct CompleteContractRequest: Codable, Equatable, Sendable {
+    public var tags: [ContractTag]?
     public let title: String
     public let details: String?
     public let criteria: [CriterionInput]
@@ -122,6 +129,8 @@ public struct CompleteContractRequest: Encodable, Equatable, Sendable {
     public let minimumStrengthRank: Int?
     public let budgetCap: Decimal?
     public let workReference: String?
+
+    public var binding: SolutionBinding?
 
     public init(
         title: String, details: String?, criteria: [CriterionInput], actions: [ActionInput] = [],
@@ -137,7 +146,8 @@ public struct CompleteContractRequest: Encodable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case title, details, criteria, actions
+        case binding
+        case tags, title, details, criteria, actions
         case minimumStrengthRank = "minimum_strength_rank"
         case budgetCap = "budget_cap"
         case workReference = "work_reference"
@@ -145,6 +155,8 @@ public struct CompleteContractRequest: Encodable, Equatable, Sendable {
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(binding, forKey: .binding)
+        try container.encodeIfPresent(tags, forKey: .tags)
         try container.encode(title, forKey: .title)
         try container.encode(details, forKey: .details)
         try container.encode(criteria, forKey: .criteria)
@@ -169,6 +181,8 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
     public let credentialID: UUID?
     public let permissions: SeatPermissions?
 
+    public var binding: SolutionBinding?
+
     public init(
         name: String, role: SeatRole, provider: Provider? = nil, model: String? = nil, effort: String? = nil,
         strengthRank: Int? = nil, credentialID: UUID? = nil, permissions: SeatPermissions? = nil
@@ -184,6 +198,7 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case binding
         case name, role, provider, model, effort, permissions
         case strengthRank = "strength_rank"
         case credentialID = "credential_id"
@@ -191,6 +206,7 @@ public struct ConnectSeatRequest: Encodable, Equatable, Sendable {
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(binding, forKey: .binding)
         try container.encode(name, forKey: .name)
         try container.encode(role, forKey: .role)
         try container.encode(provider, forKey: .provider)
@@ -288,7 +304,7 @@ public struct AcknowledgeBriefingRequest: Encodable, Equatable, Sendable {
 
 /// The evidence of `PassCriterionRequest`: an `https` link, or a note
 /// locating the proof inside the work reference.
-public struct EvidenceInput: Encodable, Equatable, Sendable {
+public struct EvidenceInput: Codable, Equatable, Sendable {
     public let kind: EvidenceKind
     public let value: String
 

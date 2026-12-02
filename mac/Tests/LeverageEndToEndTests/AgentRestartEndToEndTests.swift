@@ -47,7 +47,8 @@ struct AgentRestartEndToEndTests {
             #expect(items.count == 1)
             let item = try #require(items.first)
             #expect(item.id == itemID && item.state == .open)
-            #expect(Set(item.choices.map(\.rawValue)) == ["start", "open_agents"])
+            #expect(item.choices == [.start, .openAgents, .other])
+            #expect(item.solutions?.map(\.choice) == item.choices)
             let releases = await world.follower.events(of: task).filter { $0.type == .taskReleased }
             #expect(releases.count == 12, "the initial run and all three restarts exited on tool failures")
         }

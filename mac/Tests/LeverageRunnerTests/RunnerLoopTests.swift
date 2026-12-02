@@ -98,7 +98,7 @@ struct RunnerLoopTests {
         harness.next([NextItem(kind: .briefingChanged, id: taskID.contractString)], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations.prefix(3) == [.getNext, .getTaskBriefing, .acknowledgeTaskBriefing])
+        #expect(harness.operations.prefix(4) == [.declareCapabilities, .getNext, .getTaskBriefing, .acknowledgeTaskBriefing])
         #expect(harness.calls(.acknowledgeTaskBriefing).first?.body?["briefing_hash"]?.stringValue == "hash-changed")
         #expect(harness.calls(.startCriterion).map(\.cid) == [secondID.contractString])
     }
@@ -111,7 +111,7 @@ struct RunnerLoopTests {
 
         #expect(await runToEnd(loop) == 0)
         #expect(harness.operations == [
-            .getNext, .claimNextTask, .acknowledgeTaskBriefing, .startCriterion, .reportCost, .passCriterion, .getNext,
+            .declareCapabilities, .getNext, .claimNextTask, .acknowledgeTaskBriefing, .startCriterion, .reportCost, .passCriterion, .getNext,
         ])
     }
 
@@ -230,6 +230,38 @@ struct RunnerLoopTests {
         #expect(releases.first?.id == taskID.contractString)
     }
 
+    @Test("an access answer reads the named request even with no task held, without reading a question")
+    func accessAnswerNamesItsTask() async throws {
+        let harness = try Harness()
+        let requestID = UUID()
+        let loop = harness.loop(.builder, driver: ScriptedDriver.agreeable())
+        harness.api.script {
+            $0.getAccessResponse = { task, request in
+                AccessRequest(id: request, taskID: task, askingSeatID: Fixture.seatID, holdID: UUID(),
+                              description: "Read the sample folder.", openedAt: Date())
+            }
+        }
+        harness.next([NextItem(kind: .answer, id: requestID.contractString, answerKind: .access, taskID: taskID)], then: loop)
+
+        #expect(await runToEnd(loop) == 0)
+        let calls = harness.calls(.getAccessResponse)
+        #expect(calls.count == 1)
+        #expect(calls.first?.path == ["id": taskID.contractString, "rid": requestID.contractString])
+        #expect(harness.calls(.getQuestion).isEmpty)
+    }
+
+    @Test("an app-run agent on a shipping harness replaces any prior capabilities before polling")
+    func shippingHarnessReplacesCapabilities() async throws {
+        let harness = try Harness()
+        let loop = harness.loop(.general, driver: ScriptedDriver.agreeable())
+        harness.next([NextItem(kind: .none)], then: loop)
+
+        #expect(await runToEnd(loop) == 0)
+        let calls = harness.calls(.declareCapabilities)
+        #expect(calls.count == 1)
+        #expect(calls.first?.body == .object(["capabilities": .array([])]))
+    }
+
     @Test("an answer for a known task is read once before the next poll")
     func questionAnswer() async throws {
         let harness = try Harness()
@@ -250,7 +282,7 @@ struct RunnerLoopTests {
         let calls = harness.calls(.getQuestion)
         #expect(calls.count == 1)
         #expect(calls.first?.path == ["id": taskID.contractString, "qid": questionID.contractString])
-        #expect(harness.operations.prefix(4) == [.getTaskBriefing, .getNext, .getQuestion, .getNext])
+        #expect(harness.operations.prefix(5) == [.declareCapabilities, .getTaskBriefing, .getNext, .getQuestion, .getNext])
     }
 
     @Test("a stop while holding nothing releases nothing")
@@ -260,7 +292,7 @@ struct RunnerLoopTests {
         harness.next([NextItem(kind: .none)], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations == [.getNext, .getNext])
+        #expect(harness.operations == [.declareCapabilities, .getNext, .getNext])
     }
 
     @Test("401 on the next item exits with code 3")
@@ -452,7 +484,7 @@ struct RunnerLoopTests {
         harness.next([NextItem(kind: .review), NextItem(kind: .job), NextItem(kind: .command)], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations == [.getNext, .getNext, .getNext, .getNext])
+        #expect(harness.operations == [.declareCapabilities, .getNext, .getNext, .getNext, .getNext])
     }
 
     @Test("General finishes a job, a review and a task in one loop")
@@ -487,7 +519,7 @@ struct RunnerLoopTests {
 
         #expect(await runToEnd(loop) == 0)
         #expect(harness.operations == [
-            .getNext, .claimNextJob, .submitJobResult,
+            .declareCapabilities, .getNext, .claimNextJob, .submitJobResult,
             .getNext, .claimNextReview, .acknowledgeReviewBriefing, .giveVerdict,
             .getNext, .claimNextTask, .acknowledgeTaskBriefing, .startCriterion, .reportCost, .passCriterion,
             .startCriterion, .reportCost, .passCriterion, .submitTask, .getNext,
@@ -510,7 +542,7 @@ struct RunnerLoopTests {
         harness.next([NextItem(kind: .review), NextItem(kind: .job), NextItem(kind: .task)], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations == [.getNext, .getNext, .claimNextJob, .getNext, .claimNextTask, .getNext])
+        #expect(harness.operations == [.declareCapabilities, .getNext, .getNext, .claimNextJob, .getNext, .claimNextTask, .getNext])
         #expect(driver.runs.isEmpty)
     }
 
@@ -535,7 +567,7 @@ struct RunnerLoopTests {
         harness.next(atStartup ? [] : [changed], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations == (atStartup ? [.releaseReview, .getNext] : [.getNext, .releaseReview, .getNext]))
+        #expect(harness.operations == [.declareCapabilities] + (atStartup ? [.releaseReview, .getNext] : [.getNext, .releaseReview, .getNext]))
         #expect(driver.runs.isEmpty)
         let release = try #require(harness.calls(.releaseReview).first)
         #expect(release.id == reviewID.contractString)
@@ -606,7 +638,7 @@ struct RunnerLoopTests {
         harness.next([NextItem(kind: .command, id: "made-up-key-1")], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations == [.getNext, .getCommand, .getNext])
+        #expect(harness.operations == [.declareCapabilities, .getNext, .getCommand, .getNext])
         #expect(harness.calls(.getCommand).first?.path["key"] == "made-up-key-1")
     }
 

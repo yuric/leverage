@@ -42,16 +42,20 @@ struct EditContractSheet: View {
                 }
                 Button(AddTaskCopy.cancel.text, action: cancel)
                     .keyboardShortcut(.cancelAction)
-                Button(AddTaskCopy.saveChanges.text) {
-                    Task { await model.save() }
+                if model.binding?.choice != .completeContract {
+                    Button(AddTaskCopy.saveChanges.text) {
+                        Task { await model.save() }
+                    }
+                    .disabled(!model.canSave)
                 }
-                .disabled(!model.canSave)
-                Button(AddTaskCopy.saveAndSend.text) {
-                    Task { await model.saveAndSend() }
+                if model.binding?.choice != .editContract {
+                    Button(AddTaskCopy.saveAndSend.text) {
+                        Task { await model.saveAndSend() }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!model.canSave)
                 }
-                .buttonStyle(PrimaryButtonStyle())
-                .keyboardShortcut(.defaultAction)
-                .disabled(!model.canSave)
             }
             .padding(.top, 14)
         }
@@ -72,14 +76,59 @@ struct EditContractFields: View {
                 TextField(AddTaskCopy.titlePlaceholder.text, text: $model.draft.title)
                     .textFieldStyle(.roundedBorder)
             }
-            FormField(label: AddTaskCopy.criteriaLabel.text, hint: AddTaskCopy.criteriaHint.text) {
-                PlaceholderEditor(text: $model.draft.criteriaText, placeholder: AddTaskCopy.criteriaPlaceholder.text)
-            }
+            ExistingContractCriteria(draft: $model.draft)
             FormField(label: AddTaskCopy.detailsLabel.text) {
                 PlaceholderEditor(
                     text: $model.draft.details, placeholder: AddTaskCopy.detailsPlaceholder.text, minHeight: 48)
             }
+            if model.hasSuggestedContract {
+                FormField(label: NeedsYouCopy.reviewCriterionLabel.text) {
+                    TextField(NeedsYouCopy.reviewCriterionLabel.text, text: $model.draft.reviewCriterionText, axis: .vertical)
+                        .accessibilityLabel(NeedsYouCopy.reviewCriterionLabel.text)
+                }
+                ContractActionFields(actions: $model.draft.actions)
+                FormField(label: NeedsYouCopy.minimumStrengthLabel.text) {
+                    TextField(NeedsYouCopy.minimumStrengthLabel.text, text: $model.draft.minimumStrength)
+                        .accessibilityLabel(NeedsYouCopy.minimumStrengthLabel.text)
+                }
+                FormField(label: NeedsYouCopy.taskSpendingLimit.text) {
+                    TextField(NeedsYouCopy.amount.text, text: $model.draft.spendingLimit)
+                        .accessibilityLabel(NeedsYouCopy.taskSpendingLimit.text)
+                }
+            }
+            ContractTagFields(tags: $model.draft.tags, api: model.api, taskID: model.taskID, allowsBlocked: model.allowsBlockedTag)
             WorkReferenceField(reference: $model.draft.workReference, projectID: model.projectID)
+        }
+    }
+}
+
+/// A supplied criterion may contain several paragraphs. Its editor owns the
+/// whole string so an edit to another field cannot change that criterion.
+struct ExistingContractCriteria: View {
+    @Binding var draft: ContractDraft
+
+    var body: some View {
+        if let fields = Binding($draft.individualCriteria) {
+            FormField(label: AddTaskCopy.criteriaLabel.text) {
+                ForEach(fields) { $field in
+                    HStack(alignment: .top) {
+                        PlaceholderEditor(text: $field.text, placeholder: AddTaskCopy.criteriaPlaceholder.text)
+                            .accessibilityLabel(AddTaskCopy.criteriaLabel.text)
+                        Button(AddTaskCopy.removeCriterion.text) {
+                            draft.individualCriteria?.removeAll { $0.id == field.id }
+                        }
+                        .accessibilityLabel(AddTaskCopy.removeCriterion.text)
+                    }
+                }
+                Button(AddTaskCopy.addCriterion.text) {
+                    draft.individualCriteria?.append(BuildCriterionField(text: ""))
+                }
+                .accessibilityLabel(AddTaskCopy.addCriterion.text)
+            }
+        } else {
+            FormField(label: AddTaskCopy.criteriaLabel.text, hint: AddTaskCopy.criteriaHint.text) {
+                PlaceholderEditor(text: $draft.criteriaText, placeholder: AddTaskCopy.criteriaPlaceholder.text)
+            }
         }
     }
 }

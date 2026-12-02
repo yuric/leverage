@@ -5,6 +5,34 @@ in this repository. Follows the [AGENTS.md](https://agents.md) convention.
 
 ## Current state
 
+Claude approved all six Directing agents checkpoints and recorded the
+[final milestone review](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096).
+Agents opens a live floor. Command-K or Command-F opens the command menu. The floor previews the next build
+task and shows reported spend since midnight on the owner’s Mac.
+Needs you and the floor show numbered solutions. The command menu offers the
+focused item's options. Access requests can be answered individually, and the
+asking agent can read a saved response while the task waits. A declared
+orchestrator can recommend a solution. The owner can use Other to answer,
+comment on the task or save a note. Subscription notes stay on the Mac.
+The owner can add Blocked and Warning tags from a task, its contract form or
+the command menu. The runner works on open blockers before criteria. The task
+page shows related tasks and how a blocker was resolved. A valid deploy
+receipt that finishes the named task also resolves its dependents.
+Chat shows the workspace conversation. The owner can mention agents there
+or in task comments, delegate a task, and ask an agent to create one.
+Mentions keep their own attempts and charges. Agents that connect through
+MCP can reply. All five shipping harnesses still lack verified isolation
+for an app-run reply. The delegating owner can choose Any agent again.
+Task board has Board and List layouts with grouped rows, priority marks,
+labels and saved views. A task's agent is its holder, builder or delegate,
+in that order. The Views heading shows distinct task counts. Saved views
+and label results in the command menu open the matching board or list.
+Export Workspace writes format version 2 with each retained task's
+delegate, tags and labels, the workspace labels and views, and retained
+chat messages. The Mac also reads version 1.
+The six checkpoints and Claude’s decisions are in
+[the implementation record](docs/IMPLEMENTATION.md#in-flight).
+
 Leverage has its contract, Core loop, Handoff, Rule checks and Questions
 and approvals, and Credentials. On the owner's Mac, the owner can sign in, add logins,
 connect agents, take a task from a form to Done, and see how it reached
@@ -142,6 +170,8 @@ research, and the following code and checks.
   and updates rules that still match an earlier shipped default, and
   `bin/rails leverage:install_imaginarium_project` (run after it) creates
   the Imaginarium project of every workspace that has none;
+  `bin/rails leverage:install_default_views` seeds the three initial views
+  once per workspace, preserving later renames and removals;
 - Public Mac bundles check their exact build in the [release manifest](docs/DEPLOY.md#release-status-and-rollback). The API checks the cached permit and the backup service verifies existing data before migration.
 - `accounts/`: the hosted Rails service for shared web and Mac signup,
   with its own database and separately revocable sessions. The public Mac
@@ -217,7 +247,7 @@ research, and the following code and checks.
   with stand-in tools),
   `e2e_rule_checks.sh` (nine runs, including two General agents taking a
   task from the form to Done and two builders giving a task back),
-  `e2e_questions_approvals.sh` (eight stand-in cases, with MCP),
+  `e2e_questions_approvals.sh` (nine stand-in cases, including an access solution pick through MCP),
   `e2e_credentials.sh` (three stand-in cases with replay and secret scans),
   `e2e_tokens.sh` (six stand-in cases of API tokens that carry out work,
   with replay, recovery times and secret scans),
@@ -407,6 +437,7 @@ python3 -I scripts/test_check_evals.py               # self-test of that check
 python3 -I scripts/test_eval_score.py                # self-test of the eval scorer
 bash scripts/test_eval_rule.sh                       # the eval script's refusals and plumbing, stand-in tools
 bash scripts/test_real_rule_check.sh                 # the real rule check's refusals and plumbing
+bash scripts/test_real_mention_isolation_check.sh    # the isolated invocation guard, using stand-ins
 bash scripts/test_real_mcp_run.sh                    # the MCP check against stand-ins
 bash scripts/test_real_approval_check.sh             # the approval check against stand-ins
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
@@ -474,6 +505,7 @@ The API (`api/`):
 ```bash
 docker compose build api                             # build the API image
 docker compose run --rm api bin/rails test           # tests, against PostgreSQL
+docker compose run --rm api bin/rails test test/performance/directing_reads.rb  # 100 reads each with 50 agents and 10,000 tasks
 docker compose run --rm api bin/rails zeitwerk:check # autoloading
 docker compose run --rm -e SEED=1 -e WALKS=1000 api bin/rails test test/engine/step_partition_test.rb  # 1000 random walks
 docker compose run --rm --no-deps api bin/rubocop    # style
@@ -534,10 +566,12 @@ The whole product, from the repository root (Docker and Swift, nothing
 else):
 
 ```bash
-scripts/e2e_core_loop.sh                             # the whole loop, including a prompt-connected agent
+scripts/e2e_core_loop.sh                             # 11 cases including mentions over HTTP and MCP and a delegated claim
+scripts/e2e_workspace_export_erasure.sh              # Mac only: erase content and inspect both real export files
+scripts/e2e_workspace_export_erasure.sh --saved-view-refresh  # Mac only: time the saved list and count on the local API
 scripts/e2e_handoff.sh                               # six interrupted runs and a restart case, one compose project each
 scripts/e2e_rule_checks.sh                           # nine runs, one compose project each
-scripts/e2e_questions_approvals.sh                   # eight runs with stand-ins, including MCP
+scripts/e2e_questions_approvals.sh                   # nine runs with stand-ins, including MCP
 scripts/e2e_credentials.sh                          # three stand-in Credentials cases
 scripts/e2e_tokens.sh                                # six stand-in cases of tokens that carry out work
 scripts/restore_drill.sh                             # back up, empty the cluster, restore, replay

@@ -61,7 +61,7 @@ class FailReviewTest < ActiveSupport::TestCase
                    "lease_seat_id" => @builder.id, "wait_cause" => nil }, failed.payload)
     assert_equal [ "review", @review.id ], [ failed.subject_kind, failed.subject_id ]
     assert_equal [ "criterion", @layout.id ], [ reopened.subject_kind, reopened.subject_id ]
-    assert_equal [ "review", @review.id, { "tokens" => 1200, "spend" => 0.42 } ],
+    assert_equal [ "review", @review.id, { "tokens" => 1200, "spend" => 0.42, "run_ceiling_reached" => false } ],
       [ cost.subject_kind, cost.subject_id, cost.payload ]
     assert(written.all? { |event| event.round.zero? && event.actor_id == @reviewer.id }, "EN-28: the failed round")
     assert_equal :missing, B.acknowledgement(@task, seat: @builder)
@@ -93,9 +93,10 @@ class FailReviewTest < ActiveSupport::TestCase
     assert fail_with([ @copy.id ]).completed?
 
     types = written.map(&:type)
-    assert_equal %w[review.failed criterion.reopened cost.reported hold.opened inbox.opened], types
+    assert_equal %w[review.failed criterion.reopened cost.reported hold.opened inbox.opened job.queued], types
     failed = written.first
-    opened, inbox = written.last(2)
+    opened, inbox, queued = written.last(3)
+    assert_equal inbox.id, queued.cause_id
     assert_equal [ "app", nil, failed.id, 2, { "reason" => "rounds_exceeded", "rule_id" => nil, "credential_id" => nil,
                                                   "rule_check_id" => nil } ],
       [ opened.actor_kind, opened.actor_id, opened.cause_id, opened.round, opened.payload ]

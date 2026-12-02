@@ -14,6 +14,8 @@ public struct TaskSummary: Codable, Equatable, Sendable {
     public let round: Int
     public let holderSeatID: UUID?
     public let builderSeatID: UUID?
+    public let delegateSeatID: UUID?
+    public let stateChangedAt: Date?
     public let leaseDueAt: Date?
     /// Seconds of lease left while the clock is paused.
     public let leaseTimeLeftWhilePaused: Int?
@@ -31,7 +33,8 @@ public struct TaskSummary: Codable, Equatable, Sendable {
         state: TaskState, round: Int = 0, holderSeatID: UUID? = nil, builderSeatID: UUID? = nil,
         leaseDueAt: Date? = nil, leaseTimeLeftWhilePaused: Int? = nil, minimumStrengthRank: Int? = nil,
         contractVersion: Int = 0, budgetCap: Decimal? = nil, spent: Decimal = 0, workReference: String? = nil,
-        priority: Priority = .normal, imaginariumEntryID: String? = nil, imaginariumCatalogVersion: Int? = nil
+        priority: Priority = .normal, imaginariumEntryID: String? = nil, imaginariumCatalogVersion: Int? = nil,
+        delegateSeatID: UUID? = nil, stateChangedAt: Date? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -41,6 +44,8 @@ public struct TaskSummary: Codable, Equatable, Sendable {
         self.round = round
         self.holderSeatID = holderSeatID
         self.builderSeatID = builderSeatID
+        self.delegateSeatID = delegateSeatID
+        self.stateChangedAt = stateChangedAt
         self.leaseDueAt = leaseDueAt
         self.leaseTimeLeftWhilePaused = leaseTimeLeftWhilePaused
         self.minimumStrengthRank = minimumStrengthRank
@@ -58,6 +63,8 @@ public struct TaskSummary: Codable, Equatable, Sendable {
         case projectID = "project_id"
         case holderSeatID = "holder_seat_id"
         case builderSeatID = "builder_seat_id"
+        case delegateSeatID = "delegate_seat_id"
+        case stateChangedAt = "state_changed_at"
         case leaseDueAt = "lease_due_at"
         case leaseTimeLeftWhilePaused = "lease_time_left_while_paused"
         case minimumStrengthRank = "minimum_strength_rank"
@@ -313,6 +320,21 @@ public struct InboxItem: Codable, Equatable, Sendable {
     public let aboutID: UUID
     public let holdID: UUID?
     public let credentialID: UUID?
+    // Omitted by earlier servers. Only an item carrying a revision offers bound picks.
+    public var revision: Int?
+    public var solutions: [InboxSolution]?
+    public var recommendedChoice: InboxChoice?
+    public var recommendationReason: String?
+    public var suggestedValue: [String: JSONValue]?
+    public var notes: [InboxNote]?
+    public var needed: String?
+    public var tried: String?
+    public var taskTitle: String?
+    public var projectName: String?
+    public var agentName: String?
+    public var latestResponse: AccessResponse?
+    public var mentions: [OwnerMentionEntry] { storedMentions ?? [] }
+    private let storedMentions: [OwnerMentionEntry]?
     public let choices: [InboxChoice]
     /// The facts its kind stores (`needs_you.json`).
     public let facts: [String: JSONValue]
@@ -329,12 +351,13 @@ public struct InboxItem: Codable, Equatable, Sendable {
         id: UUID, kind: NeedsYouItem, aboutKind: InboxAboutKind, aboutID: UUID, holdID: UUID? = nil,
         credentialID: UUID? = nil, choices: [InboxChoice], facts: [String: JSONValue] = [:],
         detail: String? = nil, state: InboxState = .open, openedAt: Date, openedSeq: Int, resolvedByKind: ActorKind? = nil,
-        resolvedByID: UUID? = nil, resolvedAt: Date? = nil
+        resolvedByID: UUID? = nil, resolvedAt: Date? = nil, mentions: [OwnerMentionEntry] = []
     ) {
         self.id = id
         self.kind = kind
         self.aboutKind = aboutKind
         self.aboutID = aboutID
+        self.storedMentions = mentions
         self.holdID = holdID
         self.credentialID = credentialID
         self.choices = choices
@@ -392,7 +415,15 @@ public struct InboxItem: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, choices, facts, detail, state
+        case id, kind, choices, facts, detail, state, revision, solutions, notes, needed, tried
+        case taskTitle = "task_title"
+        case projectName = "project_name"
+        case agentName = "agent_name"
+        case latestResponse = "latest_response"
+        case storedMentions = "mentions"
+        case recommendedChoice = "recommended_choice"
+        case recommendationReason = "recommendation_reason"
+        case suggestedValue = "suggested_value"
         case aboutKind = "about_kind"
         case aboutID = "about_id"
         case holdID = "hold_id"

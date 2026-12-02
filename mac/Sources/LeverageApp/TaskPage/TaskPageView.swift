@@ -8,8 +8,8 @@ struct TaskPageView: View {
     @Environment(ScreenContext.self) private var context
 
     var body: some View {
-        if let id = context.navigator.openTaskID {
-            TaskPageHost(taskID: id).id(id)
+        if let presentation = context.navigator.taskPresentation {
+            TaskPageHost(presentation: presentation).id(presentation.id)
         } else {
             Text(TaskPageCopy.noTask.text)
                 .font(.system(size: Tokens.FontSize.body))
@@ -20,21 +20,14 @@ struct TaskPageView: View {
 
 /// Owns the view model of one task's page for as long as it is open.
 private struct TaskPageHost: View {
-    let taskID: UUID
+    let presentation: Navigator.TaskPresentation
     @Environment(ScreenContext.self) private var context
-    @State private var box = ScreenModelBox<TaskPageModel>()
-
     var body: some View {
-        let model = box.model {
-            TaskPageModel(
-                taskID: taskID, api: context.owner, noteRead: { [feed = context.feed] in feed.noteRead(asOfSeq: $0) },
-                editOnOpen: context.navigator.takeEditRequest(for: taskID), hosting: context.runtime.hosting,
-                copy: { Pasteboard.copy($0) }, openURL: { NSWorkspace.shared.open($0) })
-        }
+        let model = context.taskPageModel(for: presentation)
         TaskPageContent(model: model, projects: context.paneProjects.filter { $0.contentDeletedAt == nil })
             .task {
                 model.attach(to: context.feed)
-                await model.load()
+                await model.loadOnPresentation()
             }
             .onDisappear { model.detach() }
     }
@@ -44,6 +37,7 @@ private struct TaskPageHost: View {
 struct TaskPageContent: View {
     @Bindable var model: TaskPageModel
     var projects: [Project] = []
+    @Environment(ScreenContext.self) private var context: ScreenContext?
 
     var body: some View {
         switch model.state {
@@ -67,12 +61,22 @@ struct TaskPageContent: View {
     }
 
     private var page: some View {
-        ScrollView {
-            TaskPageBody(model: model)
-                .frame(maxWidth: 720, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, 6)
-                .padding(.bottom, 12)
+        ScrollViewReader { reader in
+            ScrollView {
+                TaskPageBody(model: model)
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 6)
+                    .padding(.bottom, 12)
+            }
+            .onChange(of: model.commentAskingAnotherThan) { _, excluded in
+                if excluded != nil { reader.scrollTo(TaskCommentsSection.composerID, anchor: .bottom) }
+            }
+            .task(id: context?.navigator.taskCommentID) {
+                guard let id = context?.navigator.taskCommentID else { return }
+                model.selectedHistory = .comments
+                reader.scrollTo(TaskThreadEntry.ID.comment(id), anchor: .center)
+            }
         }
         .sheet(
             isPresented: Binding(get: { model.editor != nil }, set: { if !$0 { model.endEditing() } })
@@ -94,6 +98,17 @@ struct TaskPageContent: View {
             if let settings = model.settings {
                 TaskSettingsSheet(model: settings, projects: projects, dismiss: { model.endChangingSettings() })
             }
+        }
+        .sheet(isPresented: $model.showsLabelPicker) {
+            if let context {
+                TaskLabelsSheet(task: model, labels: context.workspaceLabels, dismiss: { model.showsLabelPicker = false })
+            }
+        }
+        .sheet(isPresented: $model.showsDelegatePicker) {
+            DelegatePicker(model: model)
+        }
+        .sheet(isPresented: Binding(get: { model.tagCommand != nil }, set: { if !$0 { model.tagCommand = nil } })) {
+            if let command = model.tagCommand { TaskTagSheet(model: model, command: command) }
         }
         .confirmationDialog(
             (model.isConfirmingDeleteContent ? TaskPageCopy.deleteContentQuestion : .cancelQuestion).text,
@@ -125,6 +140,24 @@ struct TaskPageContent: View {
 /// The page's sections, one under another.
 struct TaskPageBody: View {
     @Bindable var model: TaskPageModel
+    @Environment(ScreenContext.self) private var context: ScreenContext?
+
+    private var taskLabels: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(BoardListCopy.labels.text).font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button(WorkspaceLabelCopy.setLabels.text) { Task { await model.perform(.setLabels) } }
+                    .buttonStyle(.link)
+                    .disabled(!model.allows(.setLabels))
+            }
+            if let labels = model.page?.labels, !labels.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), alignment: .leading)], alignment: .leading) {
+                    ForEach(labels) { LabelPill(label: $0) }
+                }
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -134,6 +167,7 @@ struct TaskPageBody: View {
                     .foregroundStyle(Tokens.Tone.stop.foreground)
             }
             header
+            delegation
             if let line = model.pendingLine { noteBox(line) }
             actions
             if model.needsRoundDecision { roundDecision }
@@ -146,6 +180,8 @@ struct TaskPageBody: View {
                 noteBox(TaskPageCopy.contentDeleted.text)
             } else {
                 if model.showsContractForm { contractForm } else { contract }
+                if context != nil { taskLabels }
+                TaskTagsSection(model: model)
                 criteria
                 if !model.actions.isEmpty { ActionsSection(rows: model.actions) }
                 if model.liveApp.card != nil { LiveAppCardView(model: model.liveApp) }
@@ -158,6 +194,29 @@ struct TaskPageBody: View {
     }
 
     // MARK: the pieces
+
+    private var delegation: some View {
+        let current = model.delegation?.seat?.name ?? ChatCopy.anyAgent.text
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text(ChatCopy.owner.text)
+                if model.allows(.delegate) {
+                    Button(ChatCopy.delegateName.filled(["agent": current])) { perform(.delegate) }
+                        .disabled(model.isBusy)
+                } else {
+                    Text(ChatCopy.delegateName.filled(["agent": current]))
+                }
+                if model.canClearDelegate {
+                    Button(ChatCopy.clearDelegate.text) { perform(.clearDelegate) }
+                        .disabled(model.isBusy)
+                }
+            }
+            if let seat = model.delegation?.seat, model.delegation?.waiting == true {
+                Text(ChatCopy.waitingFor.filled(["agent": seat.name]))
+                    .foregroundStyle(Tokens.Palette.text2)
+            }
+        }.font(.callout)
+    }
 
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -173,13 +232,19 @@ struct TaskPageBody: View {
                 }
             }
             Spacer(minLength: 0)
-            if model.canChangeSettings || model.canCancel || model.canDeleteContent {
+            if model.canChangeSettings || model.canCancel || model.canDeleteContent || model.openInboxItemID != nil {
                 Menu {
                     if model.canChangeSettings {
-                        Button(TaskPageCopy.taskSettings.text) { model.beginChangingSettings() }
+                        Button(TaskPageCopy.taskSettings.text) { perform(.changePriority) }
+                    }
+                    if let id = model.openInboxItemID, let context {
+                        Button(CommandMenuCopy.openInNeedsYou.text) {
+                            guard model.hasOpenInboxItem(id) else { return }
+                            context.navigator.open(inboxItem: id)
+                        }
                     }
                     if model.canCancel {
-                        Button(TaskPageCopy.cancelTask.text, role: .destructive) { model.askToCancel() }
+                        Button(TaskPageCopy.cancelTask.text, role: .destructive) { perform(.cancel) }
                     }
                     if model.canDeleteContent {
                         Button(TaskPageCopy.deleteContent.text, role: .destructive) { model.askToDeleteContent() }
@@ -207,15 +272,19 @@ struct TaskPageBody: View {
                     Button(TaskPageCopy.changeTask.text) { model.beginEditing() }
                 }
                 if model.canPause {
-                    Button(TaskPageCopy.pauseTask.text) { Task { await model.pauseTask() } }
+                    Button(TaskPageCopy.pauseTask.text) { perform(.hold) }
                 }
                 if model.canContinue {
-                    Button(TaskPageCopy.continueTask.text) { Task { await model.continueTask() } }
+                    Button(TaskPageCopy.continueTask.text) { perform(.resume) }
                         .buttonStyle(PrimaryButtonStyle())
                 }
                 if model.isBusy { ProgressView().controlSize(.small) }
             }
         }
+    }
+
+    private func perform(_ action: TaskPageCommand) {
+        Task { await model.perform(action) }
     }
 
     private func noteBox(_ text: String) -> some View {
@@ -237,7 +306,7 @@ struct TaskPageBody: View {
                 if model.canChangeTask {
                     Button(TaskPageCopy.changeTask.text) { model.beginEditing() }
                 }
-                Button(TaskPageCopy.cancelTask.text, role: .destructive) { model.askToCancel() }
+                Button(TaskPageCopy.cancelTask.text, role: .destructive) { perform(.cancel) }
                 if model.isBusy { ProgressView().controlSize(.small) }
             }
             .disabled(model.isBusy)
@@ -282,9 +351,7 @@ struct TaskPageBody: View {
                 TextField(AddTaskCopy.titlePlaceholder.text, text: $model.draft.title)
                     .textFieldStyle(.roundedBorder)
             }
-            FormField(label: AddTaskCopy.criteriaLabel.text, hint: AddTaskCopy.criteriaHint.text) {
-                PlaceholderEditor(text: $model.draft.criteriaText, placeholder: AddTaskCopy.criteriaPlaceholder.text)
-            }
+            ExistingContractCriteria(draft: $model.draft)
             FormField(label: AddTaskCopy.detailsLabel.text) {
                 PlaceholderEditor(
                     text: $model.draft.details, placeholder: AddTaskCopy.detailsPlaceholder.text, minHeight: 48)
@@ -300,7 +367,7 @@ struct TaskPageBody: View {
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(!model.canSend)
                 if model.canDraftDetails {
-                    Button(TaskPageCopy.draftDetails.text) { Task { await model.draftDetails() } }
+                    Button(TaskPageCopy.draftDetails.text) { perform(.draftContract) }
                 }
                 if model.isBusy {
                     ProgressView().controlSize(.small)

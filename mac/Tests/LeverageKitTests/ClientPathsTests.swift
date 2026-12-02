@@ -25,10 +25,20 @@ private enum Fixture {
     static let job = UUID(uuidString: "00000000-0000-4000-8000-0000000000A7")!
     static let rule = UUID(uuidString: "00000000-0000-4000-8000-0000000000A8")!
     static let check = UUID(uuidString: "00000000-0000-4000-8000-0000000000A9")!
+    static let action = UUID(uuidString: "00000000-0000-4000-8000-0000000000AA")!
     static let observed = Date(timeIntervalSince1970: 1_767_225_600.5)
 
     static func id(_ uuid: UUID) -> String { uuid.uuidString.lowercased() }
     static func key(_ operation: String) -> IdempotencyKey { IdempotencyKey("key-\(operation)")! }
+
+    static func binding(_ choice: InboxChoice) -> SolutionBinding {
+        SolutionBinding(itemID: request, revision: 2, choice: choice, shownValues: [:])
+    }
+
+    static func example<T: Decodable>(_ type: T.Type) throws -> T {
+        let example = try #require(ContractDocument.examples(of: String(describing: type)).first)
+        return try LeverageJSON.decoder().decode(type, from: ContractDocument.data(example))
+    }
 
     static let signIn = SignInRequest(emailAddress: "owner@example.invalid", password: "made-up-password")
 }
@@ -59,9 +69,73 @@ struct ClientPathsTests {
     private typealias F = Fixture
 
     static let calls: [String: ClientCall] = [
+        // Hosted apps
+        "record_work_snapshot": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.helper.recordWorkSnapshot(taskID: F.task, F.example(RecordWorkSnapshotRequest.self), key: F.key("record_work_snapshot"))
+        },
+        "report_snapshot_failed": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.helper.reportSnapshotFailed(taskID: F.task, F.example(ReportSnapshotFailedRequest.self), key: F.key("report_snapshot_failed"))
+        },
+        "record_image_digest": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.helper.recordImageDigest(actionID: F.action, F.example(RecordImageDigestRequest.self), key: F.key("record_image_digest"))
+        },
+        "report_build_unavailable": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.helper.reportBuildUnavailable(actionID: F.action, F.example(ReportBuildUnavailableRequest.self), key: F.key("report_build_unavailable"))
+        },
+        "start_deploy": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.helper.startDeploy(actionID: F.action, F.example(StartDeployRequest.self), key: F.key("start_deploy"))
+        },
+        "stop_deploy": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.helper.stopDeploy(actionID: F.action, F.example(StopDeployRequest.self), key: F.key("stop_deploy"))
+        },
+        "record_deploy_receipt": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.helper.recordDeployReceipt(actionID: F.action, F.example(RecordDeployReceiptRequest.self), key: F.key("record_deploy_receipt"))
+        },
+        "report_deploy_failed": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.helper.reportDeployFailed(actionID: F.action, F.example(ReportDeployFailedRequest.self), key: F.key("report_deploy_failed"))
+        },
+        "retry_snapshot": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.owner.retrySnapshot(taskID: F.task, key: F.key("retry_snapshot"))
+        },
+        "retry_build": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.owner.retryBuild(actionID: F.action, key: F.key("retry_build"))
+        },
+        "retry_deploy": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.owner.retryDeploy(actionID: F.action, key: F.key("retry_deploy"))
+        },
+        "set_app_share": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.owner.setAppShare(actionID: F.action, shared: true, key: F.key("set_app_share"))
+        },
+        "remove_app": ClientCall(path: ["id": F.id(F.action)]) {
+            _ = try await $0.owner.removeApp(actionID: F.action, key: F.key("remove_app"))
+        },
         // Agent
         "get_join": ClientCall(query: ["connection": "mcp"]) {
             _ = try await $0.agent.join(connection: .mcp)
+        },
+        "get_chat": ClientCall(query: ["before": F.id(F.request)]) {
+            _ = try await $0.agent.chat(before: F.request)
+        },
+        "start_mention": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.agent.startMention(mentionID: F.request, key: F.key("start_mention"))
+        },
+        "get_mention": ClientCall(path: ["id": F.id(F.request)], query: ["attempt": F.id(F.job)]) {
+            _ = try await $0.agent.mention(mentionID: F.request, attemptID: F.job)
+        },
+        "reply_to_mention": ClientCall(path: ["id": F.id(F.request)]) {
+            let reply = MentionReplyRequest(attemptID: F.job, text: "The report is ready.", mentions: [.alias(.owner)])
+            _ = try await $0.agent.replyToMention(mentionID: F.request, reply, key: F.key("reply_to_mention"))
+        },
+        "report_mention_cost": ClientCall(path: ["id": F.id(F.request)]) {
+            let cost = MentionCostRequest(attemptID: F.job, tokens: 12, spend: 0)
+            _ = try await $0.agent.reportMentionCost(mentionID: F.request, cost, key: F.key("report_mention_cost"))
+        },
+        "get_access_response": ClientCall(path: ["id": F.id(F.task), "rid": F.id(F.request)]) {
+            _ = try await $0.agent.getAccessResponse(taskID: F.task, requestID: F.request)
+        },
+        "declare_capabilities": ClientCall {
+            _ = try await $0.agent.declareCapabilities(
+                CapabilityDeclaration([.proposeSolutions]), key: F.key("declare_capabilities"))
         },
         "get_next": ClientCall(query: ["wait": "30"]) { _ = try await $0.agent.next(wait: 30) },
         "get_command": ClientCall(path: ["key": "key-get_command"]) {
@@ -147,9 +221,123 @@ struct ClientPathsTests {
         "list_events": ClientCall(query: ["after_seq": "12", "limit": "50", "wait": "30"]) {
             _ = try await $0.owner.events(afterSeq: 12, limit: 50, wait: 30)
         },
+        "search_workspace": ClientCall(query: ["q": "C++ & Swift"]) {
+            _ = try await $0.owner.searchWorkspace(query: "C++ & Swift")
+        },
+        "list_labels": ClientCall { _ = try await $0.owner.labels() },
+        "create_label": ClientCall {
+            _ = try await $0.owner.createLabel(LabelRequest(name: "Needs design", colour: .blue), key: F.key("create_label"))
+        },
+        "change_label": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.changeLabel(id: F.request, LabelRequest(name: "In design", colour: .purple), key: F.key("change_label"))
+        },
+        "remove_label": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.removeLabel(id: F.request, key: F.key("remove_label"))
+        },
+        "set_task_labels": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.owner.setTaskLabels(taskID: F.task, labelIDs: [F.request], key: F.key("set_task_labels"))
+        },
+        "list_views": ClientCall { _ = try await $0.owner.views() },
+        "get_view_tasks": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.viewTasks(id: F.request)
+        },
+        "save_view": ClientCall {
+            let filters = ViewFilters(agentIDs: [F.seat], delegateSeatIDs: [F.seat, nil], states: [.ready], minimumHoursInState: 24)
+            let request = SaveViewRequest(id: F.request, name: "Ready tasks", position: 1, filters: filters,
+                                          layout: .list, grouping: .agent, sorting: .timeInState)
+            _ = try await $0.owner.saveView(request, key: F.key("save_view"))
+        },
+        "remove_view": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.removeView(id: F.request, key: F.key("remove_view"))
+        },
+        "get_owner_chat": ClientCall(query: ["before": F.id(F.request)]) {
+            _ = try await $0.owner.ownerChat(before: F.request)
+        },
+        "post_chat_message": ClientCall {
+            let request = PostChatMessageRequest(text: "Please review.", taskID: F.task, mentionedSeatIDs: [F.seat])
+            _ = try await $0.owner.postChatMessage(request, key: F.key("post_chat_message"))
+        },
+        "delete_chat_message": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.deleteChatMessage(messageID: F.request, key: F.key("delete_chat_message"))
+        },
+        "withdraw_mention": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.withdrawMention(mentionID: F.request, key: F.key("withdraw_mention"))
+        },
+        "ask_mention_again": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.askMentionAgain(mentionID: F.request, key: F.key("ask_mention_again"))
+        },
+        "reply_to_agent_mention": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.replyToAgentMention(mentionID: F.request, text: "Thanks.", binding: nil,
+                                                       key: F.key("reply_to_agent_mention"))
+        },
+        "dismiss_agent_mention": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.owner.dismissAgentMention(mentionID: F.request, binding: nil,
+                                                       key: F.key("dismiss_agent_mention"))
+        },
+        "set_delegate": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.owner.setDelegate(taskID: F.task, seatID: F.seat, key: F.key("set_delegate"))
+        },
+        "clear_delegate": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.owner.clearDelegate(taskID: F.task, key: F.key("clear_delegate"))
+        },
+        "get_imaginarium_catalog": ClientCall { _ = try await $0.owner.imaginariumCatalog() },
+        "get_workspace_export": ClientCall { _ = try await $0.owner.workspaceExport() },
+        "add_tag": ClientCall(path: ["id": F.id(F.task)]) {
+            let result = try await $0.owner.updateTag(taskID: F.task,
+                .add(.init(kind: .warning, statement: "Watch the report.")), key: F.key("add_tag"))
+            let id = try #require(result.completedResult()?["tag_id"]?.stringValue)
+            #expect(UUID(uuidString: id) != nil)
+        },
+        "change_tag": ClientCall(path: ["id": F.id(F.task), "tid": F.id(F.request)]) {
+            _ = try await $0.owner.updateTag(taskID: F.task,
+                .change(F.request, revision: 1, kind: .blocked), key: F.key("change_tag"))
+        },
+        "remove_tag": ClientCall(path: ["id": F.id(F.task), "tid": F.id(F.request)]) {
+            _ = try await $0.owner.updateTag(taskID: F.task,
+                .remove(F.request, revision: 1), key: F.key("remove_tag"))
+        },
+        "resolve_task_tag": ClientCall(path: ["id": F.id(F.task), "tid": F.id(F.request)]) {
+            _ = try await $0.owner.updateTag(taskID: F.task,
+                .resolve(F.request, revision: 1), key: F.key("resolve_task_tag"))
+        },
+        "offer_blocked_task_again": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.owner.updateTag(taskID: F.task,
+                .offerAgain([F.seat]), key: F.key("offer_blocked_task_again"))
+        },
+        "resolve_tag": ClientCall(path: ["id": F.id(F.task), "tid": F.id(F.request)]) {
+            _ = try await $0.agent.updateTag(taskID: F.task, tagID: F.request,
+                .resolve(revision: 1, evidence: .init(kind: .note, value: "See the report.")), key: F.key("resolve_tag"))
+        },
+        "downgrade_tag": ClientCall(path: ["id": F.id(F.task), "tid": F.id(F.request)]) {
+            _ = try await $0.agent.updateTag(taskID: F.task, tagID: F.request,
+                .downgrade(revision: 1, reason: "Work can continue."), key: F.key("downgrade_tag"))
+        },
+        "get_inbox_navigation": ClientCall(
+            path: ["id": F.id(F.request)], query: ["revision": "2", "choice": "open_agents"]
+        ) {
+            _ = try await $0.owner.inboxNavigation(F.binding(.openAgents))
+        },
+        "add_inbox_note": ClientCall(path: ["id": F.id(F.request)]) {
+            let command = InboxSolutionCommand(.addInboxNote, id: F.request, fields: ["text": .string("Example note")],
+                                               binding: F.binding(.other))
+            let outcome = try await $0.owner.submitSolution(command, key: F.key("add_inbox_note"))
+            let noteID = try #require(outcome.completedResult()?["note_id"]?.stringValue)
+            #expect(UUID(uuidString: noteID) != nil)
+        },
+        "save_access_response": ClientCall(path: ["id": F.id(F.task), "rid": F.id(F.request)]) {
+            let command = InboxSolutionCommand(.saveAccessResponse, id: F.task, requestID: F.request,
+                                               fields: ["text": .string("Example response")], binding: F.binding(.saveResponse))
+            _ = try await $0.owner.submitSolution(command, key: F.key("save_access_response"))
+        },
+        "get_analytics": ClientCall(query: ["period": "last_7_days", "time_zone": "Etc/GMT+5"]) {
+            _ = try await $0.owner.analytics(period: .last7Days, timeZone: "Etc/GMT+5", project: .all)
+        },
         "get_board": ClientCall { _ = try await $0.owner.board() },
         "get_task": ClientCall(path: ["id": F.id(F.task)]) { _ = try await $0.owner.task(id: F.task) },
         "list_seats": ClientCall { _ = try await $0.owner.seats() },
+        "get_agent_floor": ClientCall(query: ["since": "2026-01-01T00:00:00.5Z"]) {
+            _ = try await $0.owner.agentFloor(since: F.observed)
+        },
         "list_credentials": ClientCall { _ = try await $0.owner.credentials() },
         "get_system_health": ClientCall { _ = try await $0.owner.systemHealth() },
         "get_helper_request": ClientCall(
@@ -387,7 +575,50 @@ struct ClientPathsTests {
         let milestoneFive = QuestionsAndApprovalsClientTests.calls.map(\.operation)
         #expect(Set(milestoneFive) == Set(ContractDocument.questionsAndApprovals))
         #expect(Set(Self.calls.keys).isDisjoint(with: milestoneFive))
-        #expect(Set(Self.calls.keys).union(milestoneFive) == Set(ContractDocument.served))
+        let exercised = Array(Self.calls.keys) + milestoneFive + [Self.hostedExchange.rawValue]
+        #expect(exercised.sorted() == ContractDocument.served.sorted())
+    }
+
+    // The hosted client first requests a grant, then exchanges it on loopback with a fresh key.
+    private static let hostedExchange = ContractOperation.exchangeHostedSession
+
+    @Test("the hosted client sends its workspace operation with the single-use grant")
+    func exchangesHostedSession() async throws {
+        let scope = UUID()
+        let grant = "lwg_" + String(repeating: "g", count: 43)
+        let accountHost = "exchange-client.test"
+        let session = StubURLProtocol.session(host: accountHost, scope: scope, answers: [
+            .init(status: 201, json: #"{"grant":"\#(grant)"}"#),
+        ])
+        let component = try #require(ContractDocument.responses(of: Self.hostedExchange.rawValue)
+            .first { $0.status == "200" }?.component)
+        let example = try #require(ContractDocument.examples(of: component).first?.objectValue)
+        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { request, _ in
+            guard let key = request.value(forHTTPHeaderField: "Idempotency-Key"), !key.isEmpty else {
+                return .init(status: 400, json: "{}")
+            }
+            var reply = example
+            reply["key"] = .string(key)
+            do {
+                return .init(status: 200, body: try ContractDocument.data(.object(reply)))
+            } catch {
+                Issue.record(error)
+                return .init(status: 500, json: "{}")
+            }
+        }
+        let client = HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(accountHost)/session")!)
+        let workspace = URL(string: "http://127.0.0.1:47130")!
+        let answer = try await client.exchange("made-up-session", at: workspace)
+        #expect(answer.sessionToken == example["result"]?["session_token"]?.stringValue)
+        let requests = StubURLProtocol.requests(host: "127.0.0.1", scope: scope)
+        #expect(requests.count == 1)
+        let sent = try #require(requests.first)
+        let operation = try #require(ContractDocument.operation(Self.hostedExchange.rawValue))
+        #expect(sent.method == operation["method"]?.stringValue)
+        #expect(sent.url?.path == operation["path"]?.stringValue)
+        #expect(sent.header("Authorization") == "Bearer \(grant)")
+        #expect(sent.url?.query == nil)
+        #expect(sent.body == nil || sent.body?.isEmpty == true)
     }
 
     @Test("join defaults to HTTP through the agent API")
@@ -502,9 +733,14 @@ struct ClientPathsTests {
         #expect(sent.header("Authorization") == expectedToken.map { "Bearer \($0)" })
 
         // The body fits the operation's request schema.
-        let requestSchemaRef = ContractDocument.openAPIOperation(operation)?["requestBody"]?["content"]?[
+        let requestBody = ContractDocument.openAPIOperation(operation)?["requestBody"]
+        let requestSchemaRef = requestBody?["content"]?[
             "application/json"]?["schema"]?["$ref"]?.stringValue
-        if let requestSchemaRef {
+        if requestBody?["required"] == .bool(false) {
+            // These clients perform the original action without an item binding.
+            #expect(sent.body == nil)
+            #expect(sent.header("Content-Type") == nil)
+        } else if let requestSchemaRef {
             let schemaName = try #require(ContractDocument.component(of: requestSchemaRef))
             let schema = try #require(ContractDocument.schema(schemaName))
             let bodyData = try #require(sent.body, "\(operation) sent no body")

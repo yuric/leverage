@@ -33,12 +33,19 @@ module Leverage
           @seat = Seat.find_by(id: ctx.request.caller_id, workspace_id: ctx.workspace.id) || raise(NotFound, "No such seat")
           @task = Task.find_by(id: ctx.request.params["id"], workspace_id: ctx.workspace.id) || raise(NotFound, "No such task")
           @reason = ctx.request.params["reason"]
+          @tag_revisions = []
           chosen_by_seat = Contract.registry.fetch("release_reasons").select { |entry| entry.fetch("chosen_by") == "seat" }
           raise Invalid, "A seat releases with one of its own reasons." unless chosen_by_seat.any? { |entry| entry.fetch("reason") == @reason }
         end
 
         def refusals(_ctx)
-          (Eligibility.task_refusals(@task, @seat) << state_refusal(@task.state)).compact
+          causes = (Eligibility.task_refusals(@task, @seat) << state_refusal(@task.state)).compact
+          if causes.empty? && @reason == "blocked"
+            @tag_revisions = TaskTag.where(workspace_id: @task.workspace_id, task_id: @task.id, kind: "blocked", state: "open", removed_at: nil)
+              .order(:id).pluck(:id, :revision)
+            causes << Refusal.new(code: "invalid_state") if @tag_revisions.empty?
+          end
+          causes
         end
 
         def perform(ctx)
@@ -48,10 +55,18 @@ module Leverage
           Leases.end_lease(ctx, @task)
           to = @row.fetch("to")
           builder = to == "ready" ? { builder_seat_id: nil } : {}
+          previous_delegate = @seat.id if @task.delegate_seat_id == @seat.id
+          @task.delegate_seat_id = nil if previous_delegate
           @task.update!(state: to, holder_seat_id: nil, resume_pending_since: nil, **builder)
+          if @reason == "blocked"
+            exclusion = TagReleaseExclusion.find_or_initialize_by(workspace_id: @task.workspace_id, task_id: @task.id, seat_id: @seat.id)
+            exclusion.update!(tag_revisions: @tag_revisions.to_h)
+          end
           wait_cause = Candidates.wait_cause(@task, ctx.at) if to == "ready"
           released = ctx.emit("task.released", task: @task,
-            payload: { reason: @reason, wait_cause: (wait_cause unless held) })
+            payload: { reason: @reason, wait_cause: (wait_cause unless held),
+                       tag_revisions: @tag_revisions.map { |tag_id, revision| { tag_id: tag_id, revision: revision } } })
+          Delegations.clear(ctx, @task, reason: "gave_back", cause: released, seat_id: previous_delegate)
           Finishing.lose_builder(ctx, @task, cause: released) if to == "finishing"
           Holds.close_seat_bound(ctx, @task, cause: released, wait_cause: wait_cause)
           @result = nil

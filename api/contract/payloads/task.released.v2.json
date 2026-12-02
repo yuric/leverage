@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "task.released v2",
+  "description": "Release: the holder gives the task back, or the app takes it back from a disabled or removed seat, or from a seat whose landing prompt was issued again (GA-17). Carries a reason code from the registry, never text.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "reason": {
+      "description": "The release reason, from the registry's release_reasons.",
+      "enum": [
+        "unable_to_continue",
+        "not_suited_to_this_seat",
+        "stopping",
+        "seat_disabled",
+        "seat_removed",
+        "new_prompt",
+        "deliver_turned_off",
+        "blocked"
+      ]
+    },
+    "wait_cause": {
+      "description": "Why the wait_ready step this event opens is waiting: credential_limit when no seat is eligible only because no candidate is available and none is signed out, else null. Null when the event opens no wait_ready step. Fixed when the step opens (PRD, Rules for steps, rule 8).",
+      "enum": [
+        "credential_limit",
+        null
+      ]
+    },
+    "tag_revisions": {
+      "type": "array",
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "tag_id",
+          "revision"
+        ]
+      }
+    }
+  },
+  "required": [
+    "reason",
+    "wait_cause",
+    "tag_revisions"
+  ],
+  "examples": [
+    {
+      "reason": "unable_to_continue",
+      "wait_cause": null,
+      "tag_revisions": []
+    },
+    {
+      "reason": "seat_removed",
+      "wait_cause": "credential_limit",
+      "tag_revisions": []
+    },
+    {
+      "reason": "blocked",
+      "wait_cause": null,
+      "tag_revisions": [
+        {
+          "tag_id": "00000000-0000-4000-8000-000000000144",
+          "revision": 1
+        }
+      ]
+    }
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "reason": {
+            "const": "blocked"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tag_revisions": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "tag_revisions": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ]
+}

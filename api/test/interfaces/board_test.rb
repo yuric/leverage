@@ -133,7 +133,7 @@ class BoardReadTest < CommittingTestCase
     reset = scenario.database_now.change(usec: 0) + 1.hour
     scenario.limit_credential(limited, reset_at: reset)
     task = scenario.task(state: "ready")
-    scenario.append("task.released", task: task, payload: { reason: "unable_to_continue", wait_cause: "credential_limit" })
+    scenario.append("task.released", task: task, payload: { reason: "unable_to_continue", wait_cause: "credential_limit", tag_revisions: [] })
 
     assert_equal [ limited.id, reset ], account_wait(card(task))
     assert_equal [ limited.id, reset ], account_wait(page(task))

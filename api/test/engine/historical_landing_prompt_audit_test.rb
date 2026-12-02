@@ -1,6 +1,8 @@
 require "test_helper"
+require_relative "../support/pre_solutions_log"
 
 class HistoricalLandingPromptAuditTest < ActiveSupport::TestCase
+  include PreSolutionsLog
   setup do
     @scenario = Scenario.new
     @seat = @scenario.seat(role: "general")
@@ -18,8 +20,10 @@ class HistoricalLandingPromptAuditTest < ActiveSupport::TestCase
     check = @scenario.rule_check(task, rule: @scenario.rule(hook: hook), subject: subject, pending: pending, attempts: 0)
     sent = Leverage::Transitions::Request.new(command: pending.command, workspace_id: @scenario.workspace_id, caller_kind: "seat",
       caller_id: pending.requester_id, key: key, request_hash: "s" * 64, params: {})
-    Leverage::Transitions::Gate.open_hold(@scenario.context(request: sent), task,
-      Leverage::Gating::PlannedHold.new(reason: "rerun_limit", rule_id: check.rule_id, rule_check_id: check.id), check_id: check.id)
+    with_pre_solutions_log do
+      Leverage::Transitions::Gate.open_hold(@scenario.context(request: sent), task,
+        Leverage::Gating::PlannedHold.new(reason: "rerun_limit", rule_id: check.rule_id, rule_check_id: check.id), check_id: check.id)
+    end
     refute Event.exists?(workspace_id: @scenario.workspace_id, type: "check.queued", subject_id: check.id)
     check
   end
@@ -47,7 +51,7 @@ class HistoricalLandingPromptAuditTest < ActiveSupport::TestCase
   test "a New prompt held a Finishing task with an approved action" do
     task = @scenario.finishing_task(builder: @seat, actions: [ { kind: "send", description: "Send the sample.", state: "approved" } ])
     after = @scenario.workspace.reload.last_seq
-    Leverage::Finishing.lose_builder(@scenario.context(request: @request), task, cause: nil)
+    with_pre_solutions_log { Leverage::Finishing.lose_builder(@scenario.context(request: @request), task, cause: nil) }
     events = Event.where(workspace_id: @scenario.workspace_id, command_id: @request.key).order(:seq)
     assert_equal %w[hold.opened inbox.opened], events.pluck(:type)
     assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: after)
@@ -128,13 +132,13 @@ class HistoricalLandingPromptAuditTest < ActiveSupport::TestCase
     review = @scenario.review(@scenario.task(state: "in_review"), reviewer: @seat)
     after = @scenario.workspace.reload.last_seq
     ctx = @scenario.context(request: @request)
-    Leverage::Finishing.lose_builder(ctx, mine, cause: nil)
+    with_pre_solutions_log { Leverage::Finishing.lose_builder(ctx, mine, cause: nil) }
     Leverage::SeatRuns.release_held_reviews(ctx, @seat)
     assert_equal %w[hold.opened inbox.opened review.released], key_events.map(&:type)
     states = { mine.id => "finishing", theirs.id => "finishing", review.task_id => "in_review" }
     assert Leverage::LogAudit.historical_prompt_release?(key_events, states, receipt: @command)
 
-    Leverage::Finishing.lose_builder(ctx, theirs, cause: nil)
+    with_pre_solutions_log { Leverage::Finishing.lose_builder(ctx, theirs, cause: nil) }
     assert_equal %w[hold.opened inbox.opened review.released hold.opened inbox.opened], key_events.map(&:type)
     refute Leverage::LogAudit.historical_prompt_release?(key_events, states, receipt: @command)
   end

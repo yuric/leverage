@@ -47,7 +47,12 @@ module Leverage
       def emit(type, **fields)
         fields = { cause_id: @cause_id }.merge(fields) if @cause_id
         fields = fields.merge(effective_at: not_before_task(fields)) unless effective_at == at || fields.key?(:effective_at)
-        EventLog.append(self, type: type, **fields)
+        event = EventLog.append(self, type: type, **fields)
+        if %w[inbox.opened inbox.revised inbox.resolved].include?(type)
+          SolutionJobs.on_item(self, event, fields[:subject], fields[:task])
+        end
+        TaskTags.on_done(self, event) if type == "task.done"
+        event
       end
 
       # Runs the block as the requester of a pending transition (milestone

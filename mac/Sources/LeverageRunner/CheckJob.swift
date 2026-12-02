@@ -133,7 +133,9 @@ enum JobToolRun {
         let failedSpent: RunSpent
     }
 
-    static func run(_ prompt: String, job: UUID, timeLimit: Int, context: FlowContext) async throws -> Ran {
+    static func run(
+        _ prompt: String, job: UUID, timeLimit: Int, context: FlowContext, isolatedDriver: (any IsolatedToolDriver)? = nil
+    ) async throws -> Ran {
         if let reason = tooLong(prompt) { return Ran(result: .failed(.couldNotStart(reason)), failedSpent: .none) }
         guard let folder = WorkFolder.makeJobFolder(workRoot: context.workRoot) else {
             return Ran(result: .failed(.couldNotStart("no folder for the job's run")), failedSpent: .none)
@@ -143,8 +145,14 @@ enum JobToolRun {
         let request = ToolRunRequest(
             prompt: prompt, folder: folder, purpose: .check, timeLimitSeconds: timeLimit, seatModel: true)
         let paid = SpentTally()
-        let result = try await context.interruption.run(for: .job(job)) {
-            let run = try await driver.execute(request)
+        let interruption = isolatedDriver == nil ? context.interruption : context.interruption.withoutInPlaceRetries
+        let result = try await interruption.run(for: .job(job)) {
+            let run: ToolRun
+            if let isolatedDriver {
+                run = try await isolatedDriver.executeIsolated(request)
+            } else {
+                run = try await driver.execute(request)
+            }
             if case .failed = run { paid.add(driver.spent(by: run)) }
             return run
         }
@@ -155,13 +163,15 @@ enum JobToolRun {
     /// paid for when it sends no result, the one report it would have carried
     /// it in (FR-077); with `run_ceiling_reached` when its run stopped at the
     /// ceiling, so that the server holds the task with `budget`. Nothing is
-    /// sent when nothing was spent, so a login's job reports as before.
+    /// sent when nothing was spent, except when a recommendation's observed tokens
+    /// must be bound to its claimed job even at zero spend (FR-139).
     static func reportUnsent(
-        _ paid: RunSpent, ceilingReached: Bool, taskID: UUID, job: UUID, context: FlowContext
+        _ paid: RunSpent, ceilingReached: Bool, taskID: UUID, job: UUID, context: FlowContext, bindToJob: Bool = false
     ) async throws {
-        guard paid.spend > 0 || ceilingReached else { return }
+        guard paid.spend > 0 || ceilingReached || (bindToJob && paid.tokens > 0) else { return }
         let api = context.api
-        let cost = ReportCostRequest(tokens: paid.tokens, spend: paid.spend, runCeilingReached: ceilingReached)
+        let cost = ReportCostRequest(tokens: paid.tokens, spend: paid.spend, runCeilingReached: ceilingReached,
+                                     jobID: bindToJob ? job : nil)
         switch try await context.command("report_cost", { try await api.reportCost(taskID: taskID, cost, key: $0) }) {
         case .completed: context.log.info("job \(job.contractString): reported the spend of a run with no result")
         case .refused, .failed:

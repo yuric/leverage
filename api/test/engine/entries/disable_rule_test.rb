@@ -35,11 +35,11 @@ class DisableRuleTest < ActiveSupport::TestCase
     outcome, events = owner_run("disable_rule", { "id" => rule.id })
 
     assert_completed(outcome)
-    assert_equal [ "rule.disabled", "hold.closed", "inbox.resolved" ], events.map(&:type)
+    assert_equal %w[rule.disabled hold.closed inbox.resolved job.withdrawn], events.map(&:type)
     assert_equal({ "reason" => "claim_gate_failed", "rule_id" => rule.id, "credential_id" => nil, "lease_seat_id" => nil,
                    "wait_cause" => nil }, events[1].payload)
     assert_equal({ "choice" => "turn_rule_off" }, events[2].payload)
-    assert_equal [ [ "owner", nil, task.id ] ] * 2, events.drop(1).map { |event| [ event.actor_kind, event.cause_id, event.task_id ] }
+    assert_equal [ [ "owner", nil, task.id ], [ "owner", nil, task.id ], [ "app", events[2].id, task.id ] ], events.drop(1).map { |event| [ event.actor_kind, event.cause_id, event.task_id ] }
     assert_empty open_holds(task)
   end
 
@@ -51,7 +51,7 @@ class DisableRuleTest < ActiveSupport::TestCase
     held = RuleCheck.create!(workspace_id: scenario.workspace_id, task_id: task.id, rule_id: rule.id,
       rule_version_id: scenario.current_version(rule).id, hook: "task.before_submit", round: task.round,
       input_hash: "d" * 64, pending_transition_id: pending.id)
-    rule_hold(task, "rerun_limit", rule: rule, check: held)
+    hold = rule_hold(task, "rerun_limit", rule: rule, check: held)
     key = new_key
 
     calls = recording({ Leverage::RuleChecks => :withdraw, Leverage::Jobs => :withdraw,
@@ -60,11 +60,12 @@ class DisableRuleTest < ActiveSupport::TestCase
     end
 
     assert_equal [ held.id ], calls.fetch("RuleChecks.withdraw").map { |call| call.arguments[1].id }
-    assert_empty calls.fetch("Jobs.withdraw"), "the row held at the limit has no job"
+    item = InboxItem.find_by!(hold_id: hold.id)
+    assert_equal [ Job.find_by!(kind: "propose_solutions", target_id: item.id).id ], calls.fetch("Jobs.withdraw").map { |call| call.arguments[1].id }
     # The withdrawn row's check.finished (RuleChecks.withdraw writes it for
     # the row held at the limit too: WP8's request 2, milestone 4 plan
     # rule 11), then its hold.
-    assert_equal %w[rule.disabled check.finished hold.closed inbox.resolved], written_by(key).map(&:type)
+    assert_equal %w[rule.disabled check.finished hold.closed inbox.resolved job.withdrawn], written_by(key).map(&:type)
     assert_equal "withdrawn", written_by(key)[1].payload.fetch("result")
     assert_equal "rerun_limit", written_by(key)[2].payload.fetch("reason")
     reentry = calls.fetch("PendingTransitions.reenter").sole

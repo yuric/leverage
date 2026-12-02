@@ -203,6 +203,27 @@ class AnalyticsQueryTest < ActiveSupport::TestCase
     assert_nil today.fetch(:ceiling_seconds)
   end
 
+  test "a mention interruption follows its billing project and has no recovery time" do
+    billing_project = world.scenario.project(name: "Billing project")
+    different_project = world.scenario.project(name: "Other project")
+    login = world.scenario.credential(name: "Login")
+    seat = world.scenario.seat(credential: login)
+    world.event("credential.limit_reached", at: t("2027-03-12T01:00:00Z"), actor: :app,
+      subject: [ "credential", login.id ], project_id: billing_project.id,
+      payload: { seat_id: seat.id, review_id: nil, job_id: nil, mention_attempt_id: SecureRandom.uuid,
+        window: "five_hour", reset_at: nil })
+    world.event("credential.signed_out", at: t("2027-03-12T02:00:00Z"), actor: :app,
+      subject: [ "credential", login.id ], project_id: nil,
+      payload: { seat_id: seat.id, review_id: nil, job_id: nil, mention_attempt_id: SecureRandom.uuid })
+
+    selected = read("last_7_days", project_id: billing_project.id).fetch(:interruptions)
+    assert_equal 1, selected.fetch(:total)
+    assert_equal [ 1, 0 ], selected.fetch(:by_credential).sole.values_at(:limits, :sign_outs)
+    assert_equal [ 0, 0, 0, 0 ], selected.fetch(:recovery).values_at(:by_handoff, :by_agent, :by_task_ending, :still_open)
+    assert_equal 0, read("last_7_days", project_id: different_project.id).dig(:interruptions, :total)
+    assert_equal 2, read("last_7_days").dig(:interruptions, :total)
+  end
+
   test "a period starting before the workspace's first cost.reported says Not recorded before that event's time" do
     task = world.task(at: t("2027-03-01T00:00:00Z"))
     world.cost(at: t("2027-03-12T00:00:00Z"), task: task, tokens: 10, spend: 0)
@@ -365,6 +386,30 @@ class AnalyticsQueryTest < ActiveSupport::TestCase
     by = spend.fetch(:by_credential).to_h { |row| [ row.dig(:credential, :source) + ":" + row.dig(:credential, :name).to_s, row.values_at(:tokens, :spend) ] }
     assert_equal({ "self_connected:" => [ 30, 0.0 ], "credential:Token one" => [ 70, 0.25 ] }, by)
     assert_empty spend.fetch(:top_tasks)
+  end
+
+  test "reply spend follows the credential captured for each attempt even after another account takes over" do
+    old_account = world.scenario.credential(name: "Old mention account")
+    current = world.scenario.credential(name: "Current mention account")
+    replier = world.scenario.seat(role: "builder", credential: current)
+    prompt = world.scenario.seat(role: "builder")
+    original, fresh, without_account = Array.new(3) { SecureRandom.uuid }
+    root = SecureRandom.uuid
+    world.event("mention.started", at: t("2027-03-12T01:00:00Z"), actor: replier, subject: [ "mention", root ],
+      payload: { attempt_id: original, credential_id: old_account.id }, project_id: nil)
+    world.event("mention.started", at: t("2027-03-12T02:00:00Z"), actor: replier, subject: [ "mention", root ],
+      payload: { attempt_id: fresh, credential_id: current.id }, project_id: nil)
+    world.event("mention.started", at: t("2027-03-12T02:01:00Z"), actor: prompt, subject: [ "mention", SecureRandom.uuid ],
+      payload: { attempt_id: without_account, credential_id: nil }, project_id: nil)
+    world.cost(at: t("2027-03-12T03:00:00Z"), actor: replier, subject: [ "mention_attempt", original ], tokens: 30, spend: 0.25, project_id: nil)
+    world.cost(at: t("2027-03-12T03:01:00Z"), actor: replier, subject: [ "mention_attempt", fresh ], tokens: 70, spend: 0.5, project_id: nil)
+    world.cost(at: t("2027-03-12T03:02:00Z"), actor: prompt, subject: [ "mention_attempt", without_account ], tokens: 10, spend: 0, project_id: nil)
+    old_account.destroy!
+
+    spend = read("last_7_days").fetch(:spend)
+    assert_equal [ { work: "replying", tokens: 110, spend: 0.75 } ], spend.fetch(:by_work)
+    by = spend.fetch(:by_credential).to_h { |row| [ row.dig(:credential, :source), row.values_at(:tokens, :spend) ] }
+    assert_equal({ "removed_credential" => [ 30, 0.25 ], "credential" => [ 70, 0.5 ], "self_connected" => [ 10, 0.0 ] }, by)
   end
 
   test "a job's spend counts on its project and on no task, and a job's interruption is counted apart with no recovery time" do

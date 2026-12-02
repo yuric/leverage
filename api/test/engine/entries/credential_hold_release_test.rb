@@ -97,8 +97,8 @@ class CredentialHoldReleaseTest < ActiveSupport::TestCase
 
     written = events_written { assert_completed(release_timer) }
 
-    assert_equal %w[hold.closed credential.switched inbox.resolved], written.map(&:type)
-    assert_equal [ item.id, nil, { "choice" => nil } ], written.last.attributes.values_at("subject_id", "cause_id", "payload")
+    assert_equal %w[hold.closed credential.switched inbox.resolved job.withdrawn], written.map(&:type)
+    assert_equal [ item.id, nil, { "choice" => nil } ], written[-2].attributes.values_at("subject_id", "cause_id", "payload")
     assert_equal "resolved", item.reload.state
     @task.reload
     assert @task.lease_due_at, "the lease clock runs again"

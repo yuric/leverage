@@ -13,6 +13,21 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
         public var command: @Sendable (IdempotencyKey) async throws -> PlainOutcome = { _ in
             throw FakeAPIError.notScripted(.getCommand)
         }
+        public var chat: @Sendable (UUID?) async throws -> ChatPage = { _ in
+            throw FakeAPIError.notScripted(.getChat)
+        }
+        public var startMention: @Sendable (UUID, IdempotencyKey) async throws -> CommandOutcome<MentionStartResult> = {
+            _, _ in throw FakeAPIError.notScripted(.startMention)
+        }
+        public var mention: @Sendable (UUID, UUID) async throws -> MentionMaterial = { _, _ in
+            throw FakeAPIError.notScripted(.getMention)
+        }
+        public var replyToMention: @Sendable (UUID, MentionReplyRequest, IdempotencyKey) async throws
+            -> CommandOutcome<MentionReplyResult> = { _, _, _ in throw FakeAPIError.notScripted(.replyToMention) }
+        public var reportMentionCost: @Sendable (UUID, MentionCostRequest, IdempotencyKey) async throws
+            -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.reportMentionCost) }
+        public var createTask: @Sendable (CreateTaskRequest, IdempotencyKey) async throws
+            -> CommandOutcome<AgentTaskCreated> = { _, _ in throw FakeAPIError.notScripted(.createTask) }
         public var claimNextTask: @Sendable (IdempotencyKey) async throws -> CommandOutcome<TaskClaim> = { _ in
             throw FakeAPIError.notScripted(.claimNextTask)
         }
@@ -33,6 +48,9 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
         }
         public var submitTask: @Sendable (UUID, SubmitTaskRequest, IdempotencyKey) async throws -> PlainOutcome = {
             _, _, _ in throw FakeAPIError.notScripted(.submitTask)
+        }
+        public var updateTag: @Sendable (UUID, UUID, HolderTagAction, IdempotencyKey) async throws -> PlainOutcome = {
+            _, _, action, _ in throw FakeAPIError.notScripted(action.operation)
         }
         public var releaseTask: @Sendable (UUID, ReleaseReason, IdempotencyKey) async throws -> PlainOutcome = {
             _, _, _ in throw FakeAPIError.notScripted(.releaseTask)
@@ -66,7 +84,13 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
         public var getQuestion: @Sendable (UUID, UUID) async throws -> Question = {
             _, _ in throw FakeAPIError.notScripted(.getQuestion)
         }
-        public var requestAccess: @Sendable (UUID, RequestAccessRequest, IdempotencyKey) async throws -> PlainOutcome = {
+        public var getAccessResponse: @Sendable (UUID, UUID) async throws -> AccessRequest = {
+            _, _ in throw FakeAPIError.notScripted(.getAccessResponse)
+        }
+        public var declareCapabilities: @Sendable (CapabilityDeclaration, IdempotencyKey) async throws -> PlainOutcome = {
+            _, key in .completed(nil, key: key.value, command: .declareCapabilities)
+        }
+        public var requestAccess: @Sendable (UUID, RequestAccessRequest, IdempotencyKey) async throws -> CommandOutcome<AccessRequested> = {
             _, _, _ in throw FakeAPIError.notScripted(.requestAccess)
         }
         public var reportCost: @Sendable (UUID, ReportCostRequest, IdempotencyKey) async throws -> PlainOutcome = {
@@ -107,6 +131,34 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
         try await record(.getCommand, ["key": key.value]).command(key)
     }
 
+    public func chat(before: UUID?) async throws -> ChatPage {
+        let query = before.map { ["before": $0.contractString] } ?? [:]
+        return try await state.record(FakeCall(.getChat, query: query)).chat(before)
+    }
+
+    public func startMention(mentionID: UUID, key: IdempotencyKey) async throws -> CommandOutcome<MentionStartResult> {
+        try await record(.startMention, Self.id(mentionID), key: key).startMention(mentionID, key)
+    }
+
+    public func mention(mentionID: UUID, attemptID: UUID) async throws -> MentionMaterial {
+        try await state.record(FakeCall(.getMention, path: Self.id(mentionID), query: ["attempt": attemptID.contractString]))
+            .mention(mentionID, attemptID)
+    }
+
+    public func replyToMention(mentionID: UUID, _ request: MentionReplyRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<MentionReplyResult> {
+        try await record(.replyToMention, Self.id(mentionID), key: key, body: request).replyToMention(mentionID, request, key)
+    }
+
+    public func reportMentionCost(mentionID: UUID, _ request: MentionCostRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.reportMentionCost, Self.id(mentionID), key: key, body: request).reportMentionCost(mentionID, request, key)
+    }
+
+    public func createTask(_ request: CreateTaskRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<AgentTaskCreated> {
+        try await record(.createTask, key: key, body: request).createTask(request, key)
+    }
+
     public func claimNextTask(key: IdempotencyKey) async throws -> CommandOutcome<TaskClaim> {
         try await record(.claimNextTask, key: key).claimNextTask(key)
     }
@@ -144,6 +196,11 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
     public func submitTask(taskID: UUID, _ request: SubmitTaskRequest, key: IdempotencyKey) async throws
         -> PlainOutcome {
         try await record(.submitTask, Self.id(taskID), key: key, body: request).submitTask(taskID, request, key)
+    }
+
+    public func updateTag(taskID: UUID, tagID: UUID, _ action: HolderTagAction, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(action.operation, ["id": taskID.contractString, "tid": tagID.contractString], key: key, body: action)
+            .updateTag(taskID, tagID, action, key)
     }
 
     public func releaseTask(taskID: UUID, reason: ReleaseReason, key: IdempotencyKey) async throws -> PlainOutcome {
@@ -200,8 +257,17 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
             .getQuestion(taskID, questionID)
     }
 
+    public func getAccessResponse(taskID: UUID, requestID: UUID) async throws -> AccessRequest {
+        try await record(.getAccessResponse, ["id": taskID.contractString, "rid": requestID.contractString])
+            .getAccessResponse(taskID, requestID)
+    }
+
+    public func declareCapabilities(_ request: CapabilityDeclaration, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.declareCapabilities, key: key, body: request).declareCapabilities(request, key)
+    }
+
     public func requestAccess(taskID: UUID, _ request: RequestAccessRequest, key: IdempotencyKey) async throws
-        -> PlainOutcome {
+        -> CommandOutcome<AccessRequested> {
         try await record(.requestAccess, Self.id(taskID), key: key, body: request)
             .requestAccess(taskID, request, key)
     }

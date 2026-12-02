@@ -120,6 +120,7 @@ final class ConnectAgentModel {
     /// The login setup opens the form with, once (docs/onboarding/PRD.md).
     @ObservationIgnored private let preferredLoginID: UUID?
     /// The name to fill in with the preferred login; its label when nil.
+    private let binding: SolutionBinding?
     @ObservationIgnored private let preferredName: String?
     @ObservationIgnored private var preferenceApplied = false
 
@@ -127,17 +128,33 @@ final class ConnectAgentModel {
         api: any OwnerAPI, copy: @escaping @MainActor (String) -> Void, onConnected: @escaping @MainActor () -> Void,
         testedProviders: [Provider] = ContractLists.orchestratorTestedProviders,
         generalTestedProviders: [Provider] = ContractLists.generalTestedProviders,
-        preferredLoginID: UUID? = nil, preferredName: String? = nil, tables: ProviderTables = .generated
+        preferredLoginID: UUID? = nil, preferredName: String? = nil, tables: ProviderTables = .generated,
+        binding: SolutionBinding? = nil
     ) {
         self.api = api
         self.tables = tables
         provider = tables.defaultProvider
-        self.preferredLoginID = preferredLoginID
+        self.binding = binding
+        let agent = binding?.shownValues["agent"]
+        self.preferredLoginID = agent?["credential_id"]?.stringValue.flatMap(UUID.init(uuidString:)) ?? preferredLoginID
         self.preferredName = preferredName
         self.copy = copy
         self.onConnected = onConnected
         self.testedProviders = testedProviders
         self.generalTestedProviders = generalTestedProviders
+        if let agent {
+            name = agent["name"]?.stringValue ?? ""
+            role = agent["role"]?.stringValue.flatMap(SeatRole.init(rawValue:)) ?? .reviewer
+            mode = self.preferredLoginID == nil ? .connectsOnItsOwn : .runOnLogin
+            provider = agent["provider"]?.stringValue.flatMap(Provider.init(rawValue:)) ?? tables.defaultProvider
+            strengthRank = agent["strength_rank"]?.intValue ?? strengthRank
+            modelName = agent["model"]?.stringValue ?? ""
+            effort = agent["effort"]?.stringValue ?? ""
+            if let value = agent["permissions"], let data = try? LeverageJSON.encoder().encode(value),
+               let settings = try? LeverageJSON.decoder().decode(SeatPermissions.self, from: data) { permissions = settings }
+        } else if binding != nil {
+            role = .reviewer
+        }
     }
 
     /// Whether the chosen General or Orchestrator seat has eval coverage (GA-11, RV-5).
@@ -237,6 +254,10 @@ final class ConnectAgentModel {
         preferenceApplied = true
         guard let id = preferredLoginID, let login = credentials.first(where: { $0.id == id }) else { return }
         credentialID = login.id
+        if let suggested = binding?.shownValues["agent"] {
+            modelName = suggested["model"]?.stringValue ?? ""
+            effort = suggested["effort"]?.stringValue ?? ""
+        }
         if trimmedName.isEmpty { name = preferredName ?? login.label }
     }
 
@@ -281,7 +302,8 @@ final class ConnectAgentModel {
     /// Connect. The same form pressed again after the network failed sends the
     /// same command under the same key; a changed form gets a new key.
     func connect() async {
-        guard canConnect, let request = makeRequest() else { return }
+        guard canConnect, var request = makeRequest() else { return }
+        request.binding = binding
         phase = .connecting
         connectFailure = nil
         nameLine = nil

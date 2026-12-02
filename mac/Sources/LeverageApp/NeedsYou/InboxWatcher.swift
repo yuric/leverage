@@ -22,7 +22,9 @@ final class InboxWatcher {
     enum Permission: Equatable, Sendable { case unknown, given, notGiven }
 
     /// How many items are open.
-    private(set) var openCount = 0
+    var openCount: Int { openItems.count }
+    private(set) var openItems: [InboxItem] = []
+    private(set) var openItemNames = NeedsYouNames()
     private(set) var permission: Permission = .unknown
 
     /// The line the Needs you screen carries when notifications are off (HM-28).
@@ -38,6 +40,7 @@ final class InboxWatcher {
     @ObservationIgnored private let log = Log(component: "inbox")
     @ObservationIgnored private var cursor: Int?
     @ObservationIgnored private var announced: Set<UUID> = []
+    @ObservationIgnored private var missingNames: Set<NameSource> = []
     @ObservationIgnored private var asked = false
     @ObservationIgnored private var permissionRead = 0
     @ObservationIgnored private var chain: Task<Void, Never>?
@@ -184,7 +187,9 @@ final class InboxWatcher {
     /// An inbox event reads the open items again; an `inbox.opened` above the
     /// cursor whose item the read does not return is announced from the event.
     func handle(events: [EventRecord]) async {
-        let relevant = events.filter { $0.type == .inboxOpened || $0.type == .inboxResolved }
+        let relevant = events.filter {
+            $0.type == .inboxOpened || $0.type == .inboxResolved || $0.type == .inboxRevised
+        }
         guard !relevant.isEmpty else { return }
         _ = await serially { await self.look(events: relevant) }
     }
@@ -207,11 +212,129 @@ final class InboxWatcher {
         return await next.value
     }
 
-    private struct Announcement {
-        let seq: Int
-        let id: UUID
-        let title: String
-        let body: String
+    private enum Pending {
+        case open(InboxItem)
+        case settled(EventRecord, id: UUID)
+
+        var seq: Int {
+            switch self {
+            case .open(let item): item.openedSeq
+            case .settled(let event, _): event.seq
+            }
+        }
+    }
+
+    private enum NameSource: Hashable {
+        case title(UUID), account(UUID), detail(NeedsYouNames.Detail)
+
+        static func needed(for items: [InboxItem]) -> Set<Self> {
+            var sources = Set(items.compactMap(NeedsYouWords.taskID).map(Self.title))
+            sources.formUnion(items.compactMap(NeedsYouWords.credentialID).map(Self.account))
+            sources.formUnion(items.flatMap(NeedsYouNames.details).map(Self.detail))
+            return sources
+        }
+    }
+
+    /// Several names can come from the same board or credentials request.
+    /// Share its answer, including a failure, for this inbox read.
+    private struct Lookup<Value> {
+        private var result: Result<Value, Error>?
+
+        mutating func get(_ read: () async throws -> Value) async throws -> Value {
+            if let result { return try result.get() }
+            do {
+                let value = try await read()
+                result = .success(value)
+                return value
+            } catch {
+                result = .failure(error)
+                throw error
+            }
+        }
+    }
+
+    private struct NameRefresh {
+        var names: NeedsYouNames
+        private(set) var failed: Set<NameSource> = []
+        private var attempted: Set<NameSource> = []
+        private var board = Lookup<[UUID: String]>()
+        private var credentials = Lookup<[UUID: CredentialWithReading]>()
+
+        init(names: NeedsYouNames) { self.names = names }
+
+        mutating func boardTitle(_ id: UUID, from owner: any OwnerAPI) async throws -> String? {
+            try await board.get { try await NeedsYouNames.taskTitles(in: owner.board()) }[id]
+        }
+
+        mutating func read(_ items: [InboxItem], retry: Set<NameSource> = [], from owner: any OwnerAPI) async {
+            var sources = NameSource.needed(for: items)
+            // When a changed item shares an open item's page, its current title
+            // will come from that page.
+            for id in items.compactMap(NeedsYouWords.taskID) where names.pages[id] != nil {
+                sources.insert(.detail(.page(id)))
+            }
+            sources.formUnion(retry)
+            // A page also supplies the title, so read details before the board.
+            for case let .detail(detail) in sources { await read(.detail(detail), from: owner) }
+            for source in sources { await read(source, from: owner) }
+        }
+
+        private mutating func read(_ source: NameSource, from owner: any OwnerAPI) async {
+            guard attempted.insert(source).inserted else { return }
+            do {
+                switch source {
+                case .title(let id):
+                    if names.pages[id] == nil { names.tasks[id] = try await boardTitle(id, from: owner) }
+                case .account(let id):
+                    names.credentials[id] = try await credentials.get {
+                        try await NeedsYouNames.credentials(in: owner.credentials())
+                    }[id]
+                case .detail(let detail):
+                    try await names.read(detail, from: owner)
+                    if case .page(let id) = detail { keepPageTitle(for: id) }
+                }
+            } catch let error as TransportError where error.code == .notFound {
+                switch source {
+                case .detail(.page(let id)):
+                    names.pages[id] = nil
+                    keepPageTitle(for: id)
+                case .title(let id): names.tasks[id] = nil
+                case .account(let id): names.credentials[id] = nil
+                case .detail(.seats): names.seats = [:]
+                case .detail(.projects): names.projects = [:]
+                case .detail(.orchestrator): break
+                }
+            } catch {
+                if Self.canRetry(error) { failed.insert(source) }
+            }
+        }
+
+        // The title can outlive the full page if another open item uses it.
+        private mutating func keepPageTitle(for id: UUID) {
+            names.tasks[id] = names.pages[id]?.task.title
+            attempted.insert(.title(id))
+            failed.remove(.title(id))
+        }
+
+        private static func canRetry(_ error: Error) -> Bool {
+            switch error {
+            case let error as URLError: error.code != .cancelled
+            case let error as TransportError: error.code == .serviceUnavailable
+            case LeverageClientError.unexpectedStatus(let status): status == 429 || status >= 500
+            default: false
+            }
+        }
+
+        mutating func keepNames(of items: [InboxItem]) {
+            let tasks = Set(items.compactMap(NeedsYouWords.taskID))
+            let credentials = Set(items.compactMap(NeedsYouWords.credentialID))
+            let details = Set(items.flatMap(NeedsYouNames.details))
+            names.tasks = names.tasks.filter { tasks.contains($0.key) }
+            names.pages = names.pages.filter { details.contains(.page($0.key)) }
+            names.credentials = names.credentials.filter { credentials.contains($0.key) }
+            if !details.contains(.seats) { names.seats = [:] }
+            if !details.contains(.projects) { names.projects = [:] }
+        }
     }
 
     private func look(events: [EventRecord]) async -> Bool {
@@ -222,50 +345,66 @@ final class InboxWatcher {
             if !(error is CancellationError) { log.warning("the inbox could not be read: \(error.localizedDescription)") }
             return false
         }
-        openCount = items.count
+        let previous = Dictionary(uniqueKeysWithValues: openItems.map { ($0.id, $0) })
+        openItems = items
         await refreshPermission()
 
         let above = currentCursor()
         let fresh = items.filter { $0.openedSeq > above && !announced.contains($0.id) }
         let open = Set(items.map(\.id))
-        let settled = events.filter {
-            guard $0.type == .inboxOpened, $0.seq > above, let id = $0.subjectID else { return false }
-            return !open.contains(id) && !announced.contains(id)
+        var pending = fresh.map(Pending.open)
+        pending += events.compactMap { event in
+            guard event.type == .inboxOpened, event.seq > above, let id = event.subjectID,
+                  !open.contains(id), !announced.contains(id)
+            else { return nil }
+            return .settled(event, id: id)
         }
-        guard !fresh.isEmpty || !settled.isEmpty else { return true }
 
-        let basicNames = await ((try? await NeedsYouNames.read(from: owner).names) ?? NeedsYouNames())
-            .checkingOrchestrator(for: fresh, from: owner)
-        let names = (try? await basicNames.addingDetails(for: fresh, from: owner)) ?? basicNames
-        var pending: [Announcement] = fresh.map {
-            Announcement(
-                seq: $0.openedSeq, id: $0.id, title: NeedsYouWords.heading(for: $0, names: names),
-                body: NeedsYouWords.body(for: $0, names: names))
-        }
-        for event in settled {
-            guard let id = event.subjectID else { continue }
-            let kind = event.payload["kind"]?.stringValue.flatMap(NeedsYouItem.init(rawValue:))
-            let settled = NeedsYouCopy.settledBeforeYouSaw.text
-            let body = kind == .agentTasksAtLimit || kind == .agentRestartFailed
-                ? settled : "\(names.taskTitle(event.taskID)). \(settled)"
-            pending.append(
-                Announcement(
-                    seq: event.seq, id: id, title: NeedsYouWords.settledHeading(kind: kind),
-                    body: body))
-        }
+        // Resolve what each notification names, then give it to the system.
+        // Names for items already announced can wait until notices are sent.
+        var refresh = NameRefresh(names: openItemNames)
         for one in pending.sorted(by: { $0.seq < $1.seq }) {
-            guard !announced.contains(one.id) else { continue }
-            await notifier.post(OwnerNotification(itemID: one.id, title: one.title, body: one.body))
-            announced.insert(one.id)
-            // The cursor moves after the notification was handed over.
-            let next = max(cursor ?? 0, one.seq)
-            cursor = next
-            do {
-                try store.save(next)
-            } catch {
-                log.warning("the inbox cursor could not be kept: \(error.localizedDescription)")
+            switch one {
+            case .open(let item):
+                await refresh.read([item], from: owner)
+                await announce(
+                    id: item.id, seq: one.seq, title: NeedsYouWords.heading(for: item, names: refresh.names),
+                    body: NeedsYouWords.body(for: item, names: refresh.names))
+            case .settled(let event, let id):
+                guard !announced.contains(id) else { continue }
+                let kind = event.payload["kind"]?.stringValue.flatMap(NeedsYouItem.init(rawValue:))
+                var body = NeedsYouCopy.settledBeforeYouSaw.text
+                if kind != .agentTasksAtLimit, kind != .agentRestartFailed {
+                    var title: String?
+                    if let id = event.taskID { title = try? await refresh.boardTitle(id, from: owner) }
+                    body = "\(NeedsYouNames.displayTitle(title)). \(body)"
+                }
+                await announce(id: id, seq: one.seq, title: NeedsYouWords.settledHeading(kind: kind), body: body)
             }
         }
+
+        let freshIDs = Set(fresh.map(\.id))
+        let revised = Set(events.filter { $0.type == .inboxRevised }.compactMap(\.subjectID))
+        let changed = items.filter { !freshIDs.contains($0.id) && (previous[$0.id] != $0 || revised.contains($0.id)) }
+        let needed = NameSource.needed(for: items)
+        await refresh.read(changed, retry: missingNames.intersection(needed), from: owner)
+        missingNames = refresh.failed.intersection(needed)
+        refresh.keepNames(of: items)
+        openItemNames = refresh.names
         return true
+    }
+
+    private func announce(id: UUID, seq: Int, title: String, body: String) async {
+        guard !announced.contains(id) else { return }
+        await notifier.post(OwnerNotification(itemID: id, title: title, body: body))
+        announced.insert(id)
+        // The cursor moves after the notification was handed over.
+        let next = max(cursor ?? 0, seq)
+        cursor = next
+        do {
+            try store.save(next)
+        } catch {
+            log.warning("the inbox cursor could not be kept: \(error.localizedDescription)")
+        }
     }
 }

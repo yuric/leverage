@@ -4,11 +4,11 @@ enum SpendingAmount {
     private static let posix = Locale(identifier: "en_US_POSIX")
 
     // Fields use the Mac's decimal separator and accept at most two
-    // fractional digits. Grouping, signs and partial parses are invalid.
-    static func parse(_ text: String, locale: Locale) -> Decimal? {
+    // fractional digits by default. Solution values allow up to six.
+    static func parse(_ text: String, locale: Locale, fractionDigits: Int = 2) -> Decimal? {
         let parts = text.components(separatedBy: locale.decimalSeparator ?? ".")
         guard let whole = parts.first, !whole.isEmpty, parts.count <= 2,
-              parts.count == 1 || (1...2).contains(parts[1].count)
+              parts.count == 1 || (1...fractionDigits).contains(parts[1].count)
         else { return nil }
 
         var normalized: [String] = []

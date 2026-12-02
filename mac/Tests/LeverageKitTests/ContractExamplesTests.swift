@@ -27,7 +27,7 @@ enum ContractDocument {
         }
     }
 
-    static let served = coreLoop + handoff + ruleChecks + questionsAndApprovals + credentials + roundTwo + subscription
+    static let served = coreLoop + handoff + ruleChecks + questionsAndApprovals + credentials + roundTwo + ownerWorkspace + hostedApps + directing
 
     // Milestone 2 (Core loop).
     static let coreLoop: [String] = [
@@ -78,7 +78,24 @@ enum ContractDocument {
     ]
 
     static let roundTwo = ["create_task", "report_model"]
-    static let subscription = ["get_owner_identity"]
+    static let ownerWorkspace = [
+        "get_owner_identity", "exchange_hosted_session", "get_imaginarium_catalog", "get_workspace_export", "get_analytics",
+    ]
+    static let hostedApps = [
+        "record_work_snapshot", "report_snapshot_failed", "record_image_digest", "report_build_unavailable",
+        "start_deploy", "stop_deploy", "record_deploy_receipt", "report_deploy_failed",
+        "retry_snapshot", "retry_build", "retry_deploy", "set_app_share", "remove_app",
+    ]
+    static let directing = [
+        "get_agent_floor", "search_workspace", "get_access_response", "save_access_response",
+        "declare_capabilities", "add_inbox_note", "get_inbox_navigation",
+        "add_tag", "change_tag", "remove_tag", "resolve_task_tag", "resolve_tag", "downgrade_tag", "offer_blocked_task_again",
+        "get_chat", "get_owner_chat", "post_chat_message", "delete_chat_message",
+        "start_mention", "get_mention", "reply_to_mention", "report_mention_cost", "withdraw_mention",
+        "ask_mention_again", "reply_to_agent_mention", "dismiss_agent_mention", "set_delegate", "clear_delegate",
+        "list_labels", "create_label", "change_label", "remove_label", "set_task_labels",
+        "list_views", "get_view_tasks", "save_view", "remove_view",
+    ]
 
     /// The registry entry of one operation.
     static func operation(_ id: String) -> JSONValue? {
@@ -111,14 +128,17 @@ enum ContractDocument {
     }
 
     /// Each response status of an operation and the component it answers.
-    static func responses(of id: String) -> [(status: String, component: String)] {
-        guard let responses = openAPIOperation(id)?["responses"]?.objectValue else { return [] }
-        return responses.keys.sorted().compactMap { status in
+    static func responses(of id: String) throws -> [(status: String, component: String)] {
+        let responses = try #require(openAPIOperation(id)?["responses"]?.objectValue, "\(id) has no responses")
+        return try responses.keys.sorted().flatMap { status -> [(String, String)] in
             let response = responses[status]!
-            let ref = response["$ref"]?.stringValue
-                ?? response["content"]?["application/json"]?["schema"]?["$ref"]?.stringValue
-            guard let ref, let name = component(of: ref) else { return nil }
-            return (status, name)
+            let schema = response["content"]?["application/json"]?["schema"] ?? response
+            let alternatives = schema["oneOf"]?.arrayValue ?? [schema]
+            return try alternatives.map { alternative in
+                let name = try #require(alternative["$ref"]?.stringValue.flatMap(component(of:)),
+                                        "missing response schema for \(id) \(status)")
+                return (status, name)
+            }
         }
     }
 
@@ -139,6 +159,13 @@ private func decodes<Model: Decodable & SendableMetatype>(_ type: Model.Type) ->
 struct ContractExamplesTests {
     /// The Swift model of every component a served operation answers.
     static let models: [String: @Sendable (Data) throws -> Void] = [
+        "AccessRequestedCompleted": decodes(CommandOutcome<AccessRequested>.self),
+        "AccessRequest": decodes(AccessRequest.self),
+        "InboxNavigation": decodes(InboxNavigation.self),
+        "TagAddedCompleted": decodes(PlainOutcome.self),
+        "InboxNoteAddedCompleted": decodes(PlainOutcome.self),
+        "ImaginariumCatalog": decodes(ImaginariumCatalog.self),
+        "WorkspaceExport": decodes(WorkspaceExport.self),
         "NextItem": decodes(NextItem.self),
         "CommandOutcome": decodes(PlainOutcome.self),
         "CompletedOutcome": decodes(PlainOutcome.self),
@@ -150,6 +177,12 @@ struct ContractExamplesTests {
         "HeartbeatReviewCompleted": decodes(CommandOutcome<HeartbeatResult>.self),
         "AddTaskCompleted": decodes(CommandOutcome<TaskCreatedResult>.self),
         "AddCommentCompleted": decodes(CommandOutcome<AddCommentResult>.self),
+        "ChatPage": decodes(ChatPage.self),
+        "OwnerChatPage": decodes(OwnerChatPage.self),
+        "ChatPostedCompleted": decodes(CommandOutcome<ChatPosted>.self),
+        "MentionMaterial": decodes(MentionMaterial.self),
+        "MentionStartedCompleted": decodes(CommandOutcome<MentionStartResult>.self),
+        "MentionRepliedCompleted": decodes(CommandOutcome<MentionReplyResult>.self),
         "AgentTaskCreatedCompleted": decodes(CommandOutcome<AgentTaskCreated>.self),
         "ReportedModelCompleted": decodes(CommandOutcome<ReportedModel>.self),
         "AddCredentialCompleted": decodes(CommandOutcome<AddCredentialResult>.self),
@@ -161,8 +194,20 @@ struct ContractExamplesTests {
         "BriefingResponse": decodes(BriefingResponse.self),
         "Health": decodes(Health.self),
         "EventsPage": decodes(EventsPage.self),
+        "SearchResults": decodes(WorkspaceSearch.self),
+        "LabelsList": decodes(LabelsList.self),
+        "LabelCreatedCompleted": decodes(CommandOutcome<LabelCreated>.self),
+        "ViewsList": decodes(ViewsList.self),
+        "ViewTasks": decodes(ViewTasks.self),
+        "ViewSavedCompleted": decodes(CommandOutcome<ViewSaved>.self),
         "Board": decodes(Board.self),
         "TaskPage": decodes(TaskPage.self),
+        "Analytics": decodes(Analytics.self),
+        "AnalyticsTaskList": decodes(AnalyticsTaskList.self),
+        "AgentFloor": decodes(AgentFloor.self),
+        "FloorTask": decodes(FloorTask.self),
+        "FloorWork": decodes(FloorWork.self),
+        "NamedSeat": decodes(NamedSeat.self),
         "SeatsList": decodes(SeatsList.self),
         "CredentialsList": decodes(CredentialsList.self),
         "SystemHealth": decodes(SystemHealth.self),
@@ -185,9 +230,27 @@ struct ContractExamplesTests {
         "ChangeWorkspaceSettingsCompleted": decodes(CommandOutcome<WorkspaceSettings>.self),
     ]
 
+    @Test func directingContractExamplesDecode() throws {
+        let payload = try #require(ContractDocument.examples(of: "ProposeSolutionsJobInput").first)
+        let job = JobInput.other(.proposeSolutions, payload)
+        #expect(job.solutionsInput?.material.choices.first?.choice == .approve)
+        let proposal = try #require(ContractDocument.examples(of: "NewTaskProposal").first)
+        let reply: JSONValue = .object(["text": .string("Fixture reply"), "proposal": proposal, "mentions": .array([
+            .object(["alias": .string("owner")]), .object(["alias": .string("orchestrator")]),
+        ])])
+        let output = try LeverageJSON.decoder().decode(MentionRunOutput.self, from: ContractDocument.data(reply))
+        #expect(output.mentions == [.alias(.owner), .alias(.orchestrator)])
+        #expect(output.proposal?.details == "Fixture details")
+        let answers = try ContractDocument.examples(of: "NextItem").map {
+            try LeverageJSON.decoder().decode(NextItem.self, from: ContractDocument.data($0))
+        }.filter { $0.kind == .answer }
+        #expect(answers.contains { $0.answerKind == nil })
+        #expect(answers.contains { $0.answerKind == .access && $0.taskID != nil })
+    }
+
     @Test("every served operation is in the registry and the interface schema")
     func servedOperationsExist() {
-        #expect(ContractDocument.served.count == 114)
+        #expect(ContractDocument.served.count == 168)
         #expect(ContractDocument.handoff.first == "report_limit")
         #expect(ContractDocument.handoff.last == "change_seat")
         #expect(ContractDocument.ruleChecks.first == "claim_next_job")
@@ -214,7 +277,7 @@ struct ContractExamplesTests {
     func everyResponseExampleDecodes() throws {
         var decoded = 0
         for id in ContractDocument.served {
-            let responses = ContractDocument.responses(of: id)
+            let responses = try ContractDocument.responses(of: id)
             #expect(!responses.isEmpty, "\(id) has no responses")
             for (status, component) in responses {
                 let decode = try #require(
@@ -231,7 +294,7 @@ struct ContractExamplesTests {
                 }
             }
         }
-        #expect(decoded > 110)
+        #expect(decoded == 1195)
     }
 
     @Test("every reader's contract example decodes and keeps its required fields")

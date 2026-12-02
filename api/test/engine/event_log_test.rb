@@ -18,7 +18,7 @@ class EventLogTest < ActiveSupport::TestCase
   end
 
   # A task.created payload for a task that is not from the gallery.
-  def created(state = "backlog") = { state: state, added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [] }
+  def created(state = "backlog") = { state: state, added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [], mention_id: nil }
 
   def with_task
     task = Task.create!(workspace_id: @scenario.workspace_id, state: "backlog")
@@ -40,7 +40,7 @@ class EventLogTest < ActiveSupport::TestCase
     task = Task.create!(workspace_id: @scenario.workspace_id, state: "backlog")
     event = append(task: task, payload: created)
 
-    assert_equal [ @ctx.at, @ctx.at, 3, 0, nil, task.id ],
+    assert_equal [ @ctx.at, @ctx.at, 4, 0, nil, task.id ],
       [ event.at, event.effective_at, event.schema_version, event.round, event.project_id, event.task_id ]
     assert_equal created.stringify_keys, event.reload.payload
   end

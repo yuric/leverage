@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "task.labels_changed v1",
+  "description": "The complete label membership of the task after the change.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "label_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "uniqueItems": true,
+      "maxItems": 10
+    }
+  },
+  "required": [
+    "label_ids"
+  ],
+  "examples": [
+    {
+      "label_ids": []
+    }
+  ]
+}

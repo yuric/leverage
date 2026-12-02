@@ -31,7 +31,7 @@ class QuestionsApprovalsOwnerTest < ActionDispatch::IntegrationTest
     assert_equal %w[project_paused], open_holds(first)
     assert_equal %w[project_paused], open_holds(second)
     item = read("list_inbox").fetch("items").sole
-    assert_equal [ "project_budget_reached", project.id, %w[change_budget resume_project] ],
+    assert_equal [ "project_budget_reached", project.id, %w[change_budget resume_project other] ],
       item.values_at("kind", "about_id", "choices")
     assert_refused "not_eligible", "claim_next_task", caller: other
     assert_equal %w[cost.reported cost.reported check.finished project.paused hold.opened hold.opened inbox.opened],

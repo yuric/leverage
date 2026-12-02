@@ -6,9 +6,9 @@ module Leverage
 
     module_function
 
-    def ask(ctx, task, text:, assumption:, blocking:)
+    def ask(ctx, task, text:, assumption:, blocking:, solutions: nil)
       question = Question.create!(workspace_id: task.workspace_id, task_id: task.id, asking_seat_id: ctx.request.caller_id,
-        text: text, assumption: assumption, blocking: blocking, asked_at: ctx.at)
+        text: text, assumption: assumption, blocking: blocking, solutions: solutions, asked_at: ctx.at)
       ctx.emit("question.asked", task: task, subject: question, payload: { blocking: blocking })
       question
     end
@@ -33,18 +33,24 @@ module Leverage
       resolve_item(ctx, task, question) if kind == "owner"
     end
 
-    def pass_on(ctx, question, cause_id: nil)
+    def pass_on(ctx, question, cause_id: nil, recommendation: nil)
       task = task_of(question)
       question.update!(outcome: "passed_on")
       facts = { question_id: question.id }
       if question.blocking
-        Holds.open(ctx, task: task, reason: OWNER_HOLD, facts: facts, cause_id: cause_id)
+        hold = Holds.open(ctx, task: task, reason: OWNER_HOLD, facts: facts, cause_id: cause_id)
+        inbox = InboxItem.find_by!(hold_id: hold.id) if recommendation
       else
         definition = Holds.needs_you_item(OWNER_HOLD)
         inbox = InboxItem.create!(workspace_id: task.workspace_id, kind: definition.fetch("item"), about_kind: "task",
           about_id: task.id, facts: facts, opened_at: ctx.at, choices: definition.fetch("choices").pluck("choice"))
         ctx.emit("inbox.opened", task: task, subject: inbox, actor_kind: "app", actor_id: nil,
           cause_id: cause_id, payload: { kind: inbox.kind })
+      end
+      if recommendation
+        selected = question.solutions.fetch(recommendation.fetch("index") - 1)
+        inbox.update!(recommended_choice: "answer", recommendation_reason: recommendation.fetch("reason"),
+          suggested_value: { "answer" => selected.fetch("text") })
       end
     end
 

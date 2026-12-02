@@ -216,7 +216,7 @@ class RecoveryTimeTest < ActiveSupport::TestCase
     at = scenario.database_now + 10
     report = T::Request.new(command: "report_limit", workspace_id: scenario.workspace_id, caller_kind: "helper",
       caller_id: scenario.helper.id, key: "recovery-report", request_hash: nil, params: {})
-    limit = { seat_id: builder.id, review_id: nil, job_id: nil, window: "five_hour", reset_at: nil }
+    limit = { seat_id: builder.id, review_id: nil, job_id: nil, mention_attempt_id: nil, window: "five_hour", reset_at: nil }
     ActiveRecord::Base.transaction(requires_new: true) do
       ctx = scenario.context(request: report, at: at)
       start = ctx.emit("credential.limit_reached", task: task, subject: own, payload: limit)
@@ -287,9 +287,9 @@ class RecoveryTimeTest < ActiveSupport::TestCase
     task = scenario.task(state: "working", builder: builder)
     job = scenario.job(kind: "rule_check", task: task, state: "claimed", seat: orchestrator)
     scenario.append("credential.limit_reached", task: task, subject: Credential.find(orchestrator.credential_id),
-      payload: { seat_id: orchestrator.id, review_id: nil, job_id: job.id, window: "five_hour", reset_at: nil })
+      payload: { seat_id: orchestrator.id, review_id: nil, job_id: job.id, mention_attempt_id: nil, window: "five_hour", reset_at: nil })
     scenario.append("credential.limit_reached", task: task, subject: login,
-      payload: { seat_id: builder.id, review_id: nil, job_id: nil, window: "five_hour", reset_at: nil })
+      payload: { seat_id: builder.id, review_id: nil, job_id: nil, mention_attempt_id: nil, window: "five_hour", reset_at: nil })
     criterion = Criterion.where(task_id: task.id).order(:position).first
     scenario.append("criterion.started", task: task, subject: criterion, actor_kind: "seat", actor_id: builder.id)
 

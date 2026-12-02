@@ -86,7 +86,7 @@ class PassReviewTest < ActiveSupport::TestCase
     passed, done, cost = written
     assert_equal [ "review", @review.id ], [ passed.subject_kind, passed.subject_id ]
     assert_nil done.subject_kind
-    assert_equal [ "review", @review.id, { "tokens" => 1200, "spend" => 0.42 } ],
+    assert_equal [ "review", @review.id, { "tokens" => 1200, "spend" => 0.42, "run_ceiling_reached" => false } ],
       [ cost.subject_kind, cost.subject_id, cost.payload ]
     assert(written.all? { |event| event.actor_kind == "seat" && event.actor_id == @reviewer.id && event.round == 0 })
     assert_equal %w[task.before_done cost.reported], gating.hooks

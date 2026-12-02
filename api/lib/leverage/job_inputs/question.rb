@@ -6,10 +6,12 @@ module Leverage
 
       def call(job, task)
         question = Questions.for_job(job)
+        prompt = { "text" => question.text.to_s, "assumption" => question.assumption.to_s, "blocking" => question.blocking }
+        prompt["solutions"] = question.solutions if question.solutions
         {
           "question_id" => question.id, "task_id" => task.id, "project_id" => task.project_id,
           "material" => {
-            "question" => { "text" => question.text.to_s, "assumption" => question.assumption.to_s, "blocking" => question.blocking },
+            "question" => prompt,
             "contract" => contract(task), "brief" => brief(task), "earlier_answers" => earlier_answers(task, question)
           }
         }

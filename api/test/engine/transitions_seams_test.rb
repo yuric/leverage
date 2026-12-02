@@ -23,7 +23,7 @@ class TransitionsSeamsTest < ActiveSupport::TestCase
     def perform(ctx)
       task = Task.create!(workspace_id: ctx.workspace.id, state: "backlog")
       ctx.emit("task.created", task: task,
-        payload: { state: "backlog", added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [] })
+        payload: { state: "backlog", added_action_ids: [], imaginarium_entry: nil, added_criterion_ids: [], mention_id: nil })
       @result = { "task_id" => task.id }
     end
   end

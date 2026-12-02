@@ -11,6 +11,8 @@ struct SidePane: View {
     @Environment(AppModel.self) private var app: AppModel?
     @State private var updateNotice: ShellCopy?
     @State private var openingUpdate = false
+    @State private var editingView: ViewEditorDraft?
+    @State private var removingView: ViewWithCount?
 
     var body: some View {
         GeometryReader { geometry in
@@ -18,11 +20,11 @@ struct SidePane: View {
                 if geometry.size.height >= Self.fixedNavigationMinimumHeight {
                     VStack(alignment: .leading, spacing: 14) {
                         navigationHeader()
-                        projects(scrolls: true)
+                        ScrollView { viewAndProjectRows() }
                             .frame(maxHeight: .infinity, alignment: .top)
                     }
                 } else {
-                    ScrollView { navigation(scrollProjects: false) }
+                    ScrollView { navigation() }
                 }
 
                 if SetupProgressPill.shows(context.setup) {
@@ -73,6 +75,24 @@ struct SidePane: View {
         .task { await context.loadOwnerIdentity() }
         .task { await context.subscription.watch() }
         .task(id: projectListAttempt) { await context.watchProjects() }
+        .task { await context.watchSavedViews() }
+        .sheet(item: $editingView) { draft in
+            SavedViewEditor(draft: draft, projects: context.paneProjects, agents: context.board.agents,
+                            labels: context.workspaceLabels, model: context.savedViews,
+                            openSavedView: context.navigator.selectSavedView, dismiss: { editingView = nil })
+                .task { if context.board.agents.isEmpty { await context.board.load() } }
+        }
+        .confirmationDialog(SavedViewsCopy.removeQuestion.filled(["view": removingView?.view.name ?? ""]),
+                            isPresented: Binding(get: { removingView != nil }, set: { if !$0 { removingView = nil } }),
+                            titleVisibility: .visible, presenting: removingView) { row in
+            Button(SavedViewsCopy.remove.text, role: .destructive) {
+                Task {
+                    if await context.savedViews.remove(row.id), context.navigator.savedViewID == row.id {
+                        context.navigator.selectBoard()
+                    }
+                }
+            }
+        }
     }
 
     /// This leaves room for the brand, nine tab rows, the Projects heading and
@@ -91,11 +111,13 @@ struct SidePane: View {
             VStack(spacing: 2) {
                 ForEach(Self.tabs, id: \.place) { entry in
                     row(
-                        entry.copy.text, symbol: entry.symbol, selected: context.navigator.place == entry.place,
+                        entry.copy.text, symbol: entry.symbol, selected: context.navigator.place == entry.place
+                            && (entry.place != .board || context.navigator.savedViewID == nil),
                         badge: entry.place == .needsYou ? Self.badge(for: context.needsYouCount) : nil,
                         rainbowOutline: entry.place == .imaginarium
                     ) {
-                        context.navigator.show(entry.place)
+                        if entry.place == .board { context.navigator.selectBoard() }
+                        else { context.navigator.show(entry.place) }
                     }
                     .spotlightAnchor(Self.spotlightTarget(for: entry.place))
                 }
@@ -104,10 +126,46 @@ struct SidePane: View {
         }
     }
 
-    private func navigation(scrollProjects: Bool) -> some View {
+    private func navigation() -> some View {
         VStack(alignment: .leading, spacing: 14) {
             navigationHeader()
-            projects(scrolls: scrollProjects)
+            viewAndProjectRows()
+        }
+    }
+
+    private func viewAndProjectRows() -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            views
+            projects
+        }
+    }
+
+    private var views: some View {
+        let model = context.savedViews
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(SavedViewsCopy.views.text)
+                .font(.system(size: Tokens.FontSize.small, weight: .semibold))
+                .foregroundStyle(Tokens.Palette.text2)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 8)
+            ForEach(model.views) { view in
+                row(view.view.name, symbol: "line.3.horizontal.decrease.circle",
+                    selected: context.navigator.place == .board && context.navigator.savedViewID == view.id,
+                    badge: String(view.count)) { context.navigator.selectSavedView(view.id) }
+                    .contextMenu {
+                        Button(SavedViewsCopy.editView.text) { editingView = ViewEditorDraft(view: view.view) }
+                        Button(SavedViewsCopy.moveUp.text) { Task { await model.move(view.id, by: -1) } }
+                            .disabled(model.isBusy || !model.canMove(view.id, by: -1))
+                        Button(SavedViewsCopy.moveDown.text) { Task { await model.move(view.id, by: 1) } }
+                            .disabled(model.isBusy || !model.canMove(view.id, by: 1))
+                        Button(SavedViewsCopy.remove.text, role: .destructive) { removingView = view }
+                            .disabled(model.isBusy)
+                    }
+            }
+            if let failure = model.writeFailure ?? model.listFailure {
+                Text(failure.text).font(.caption).foregroundStyle(Tokens.Tone.stop.foreground).padding(.horizontal, 8)
+                Button(ShellCopy.tryAgain.text) { Task { await model.refresh() } }.buttonStyle(.link)
+            }
         }
     }
 
@@ -122,6 +180,7 @@ struct SidePane: View {
     static let tabs: [Tab] = [
         Tab(place: .board, copy: .tabBoard, symbol: "square.grid.3x1.below.line.grid.1x2"),
         Tab(place: .needsYou, copy: .tabNeedsYou, symbol: "bell"),
+        Tab(place: .chat, copy: .tabChat, symbol: "bubble.left.and.bubble.right"),
         Tab(place: .decided, copy: .tabDecided, symbol: "checkmark.circle"),
         Tab(place: .activity, copy: .tabActivity, symbol: "clock"),
         Tab(place: .agents, copy: .tabAgents, symbol: "person.2"),
@@ -143,7 +202,7 @@ struct SidePane: View {
     /// The count on the Needs you tab; nil when nothing is open.
     static func badge(for count: Int) -> String? { count > 0 ? String(count) : nil }
 
-    private func projects(scrolls: Bool) -> some View {
+    private var projects: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(ShellCopy.projects.text)
@@ -166,12 +225,7 @@ struct SidePane: View {
                 .padding(.horizontal, 8)
             }
 
-            if scrolls {
-                ScrollView { projectRows }
-                    .frame(minHeight: 72, idealHeight: 72, maxHeight: .infinity)
-            } else {
-                projectRows
-            }
+            projectRows
         }
     }
 
@@ -196,7 +250,8 @@ struct SidePane: View {
     private func projectRow(
         _ name: String, id: UUID?, symbol: String, tint: LinearGradient? = nil
     ) -> some View {
-        row(name, symbol: symbol, selected: context.navigator.boardFilter.projectID == id, tint: tint) {
+        row(name, symbol: symbol, selected: context.navigator.savedViewID == nil
+            && context.navigator.boardFilter.projectID == id, tint: tint) {
             context.navigator.selectProject(id)
         }
     }

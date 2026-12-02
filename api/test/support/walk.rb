@@ -607,7 +607,14 @@ class Walk
 
   def job_of(seat) = Job.find_by(workspace_id: workspace_id, claimed_by_seat_id: seat.id, state: "claimed")
 
-  def queued_jobs(role) = in_log_order(Job.where(workspace_id: workspace_id, state: "queued", seat_role: role).to_a)
+  # Historical seeds name exact command keys from before recommendation
+  # jobs existed. A normal walk exercises the full current queue.
+  def jobs_for_draw
+    jobs = Job.where(workspace_id: workspace_id)
+    @historical_rule_draws ? jobs.where.not(kind: "propose_solutions") : jobs
+  end
+
+  def queued_jobs(role) = in_log_order(jobs_for_draw.where(state: "queued", seat_role: role).to_a)
 
   def rule_holds
     in_log_order(Hold.where(workspace_id: workspace_id, closed_at: nil,
@@ -686,7 +693,7 @@ class Walk
   # A queued or claimed job reaches its queue or run due time (EN-18): its
   # attempt's and its own times move back by what is left.
   def expire_job(index)
-    job = one(in_log_order(Job.where(workspace_id: workspace_id, state: %w[queued claimed]).to_a))
+    job = one(in_log_order(jobs_for_draw.where(state: %w[queued claimed]).to_a))
     return progress(index) unless job
 
     make_job_due(index, job)
@@ -1073,7 +1080,14 @@ class Walk
     items = Leverage::Reads::Inbox.call(workspace_id).fetch(:items)
     items.select { |item| %w[question_passed_on approval stopped_action unconfirmed_action
                              access_request task_budget_reached project_budget_reached].include?(item.fetch(:kind)) }
-      .flat_map { |item| item.fetch(:choices).map { |choice| [ item, choice ] } }
+      .flat_map do |item|
+        choices = if @historical_rule_draws
+          item.fetch(:choices) - %w[other save_response]
+        else
+          item.fetch(:solutions).pluck(:choice).uniq
+        end
+        choices.map { |choice| [ item, choice ] }
+      end
   end
 
   def answer_needs_you(index)
@@ -1084,8 +1098,17 @@ class Walk
   def take_owner_offer(index, offers)
     recoveries = offers.select { |_item, choice| %w[offer_again mark_done].include?(choice) }
     item, choice = one(recoveries.any? && chance(0.75) ? recoveries : offers)
-    name, params = owner_request(item, choice)
-    command(index, :answer_needs_you, name, @owner, params)
+    # In the original coverage walks the owner's grant settled every open
+    # access request on that task. Reproduce that owner's decision with a
+    # separate, id-bound command per request. Current walks settle one.
+    picks = [ [ item, choice ] ]
+    if @historical_rule_draws && choice == "mark_access_granted"
+      picks += offers.select { |other, action| action == choice && other[:about_id] == item[:about_id] && other[:id] != item[:id] }
+    end
+    picks.each do |picked, action|
+      name, params = owner_request(picked, action)
+      command(index, :answer_needs_you, name, @owner, params)
+    end
   end
 
   def owner_request(item, choice)
@@ -1093,6 +1116,21 @@ class Walk
     facts = item.fetch(:facts)
     action_id = facts["action_id"] || Array(facts["action_ids"]).first
     case choice
+    when "other"
+      text = "A made-up owner response."
+      bound = { "item_id" => item.fetch(:id), "revision" => item.fetch(:revision), "choice" => "other" }
+      case item.fetch(:kind)
+      when "question_passed_on"
+        [ "answer_question", { "id" => facts.fetch("question_id"), "answer" => text,
+          "binding" => bound.merge("shown_values" => { "answer" => text }) } ]
+      when "access_request"
+        [ "save_access_response", { "id" => about_id, "rid" => facts.fetch("access_request_id"), "text" => text,
+          "binding" => bound.merge("shown_values" => { "text" => text, "settles" => false }) } ]
+      else
+        task_item = item.fetch(:about_kind) == "task"
+        [ task_item ? "add_comment" : "add_inbox_note", { "id" => task_item ? about_id : item.fetch(:id), "text" => text,
+          "binding" => bound.merge("shown_values" => { "text" => text }) } ]
+      end
     when "answer" then [ "answer_question", { "id" => facts.fetch("question_id"), "answer" => "A made-up owner answer." } ]
     when "approve", "stop", "waive" then [ "#{choice}_action", { "id" => action_id } ]
     when "mark_done" then [ "mark_action_done", { "id" => action_id } ]
@@ -1101,7 +1139,8 @@ class Walk
       criteria = build_criteria(Task.find(about_id))
       [ choice, { "id" => about_id, "criterion_ids" => criteria.select { chance(0.5) }.map(&:id) } ]
     when "override_once" then [ "override_check", { "id" => facts.fetch("rule_check_id"), "reason" => "A made-up reason." } ]
-    when "mark_access_granted" then [ "grant_access", { "id" => about_id } ]
+    when "mark_access_granted" then [ "grant_access", { "id" => about_id, "access_request_id" => facts.fetch("access_request_id") } ]
+    when "save_response" then [ "save_access_response", { "id" => about_id, "rid" => facts.fetch("access_request_id"), "text" => "On its way." } ]
     when "raise_cap" then [ "change_task_cap", { "id" => about_id, "budget_cap" => nil } ]
     when "change_budget" then [ choice, { "id" => about_id, "budget" => nil } ]
     when "resume_project", "cancel" then [ choice, { "id" => about_id } ]

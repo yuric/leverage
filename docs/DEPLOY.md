@@ -585,6 +585,11 @@ briefing, so an agent whose briefing changed is told at its next call
 and reads it again. Then `bin/rails leverage:install_imaginarium_project`
 creates the Imaginarium project of any workspace that has none, once, and
 prints one line per workspace it wrote.
+`bin/rails leverage:install_default_views` then installs the three saved
+views for workspaces created before the Views upgrade. The workspace keeps
+an installation timestamp after the owner renames or removes a view, so
+later starts preserve those edits. New workspaces get the same views during
+sign-up.
 
 ## Publishing an Imaginarium catalog
 
@@ -937,6 +942,15 @@ and checks replay, audit and the secret scan.
 `scripts/e2e_credentials.sh` runs Add and usage, API tokens, and reorder
 and capacity in three separate projects with stand-ins. Each checks replay,
 the audit and the secret scan. The reorder case also checks recovery times.
+On macOS, `scripts/e2e_workspace_export_erasure.sh` starts an isolated API
+and runs the app's export writer before and after deleting a task and a chat
+message (FR-136). It checks both files, the surviving task, the chat tombstones
+and the event log. A Prompt seat sends a fixed reply over HTTP. The regular
+Swift suite builds this case and skips its API run unless the script enables it.
+Run `scripts/e2e_workspace_export_erasure.sh --saved-view-refresh` on macOS
+to measure how long the app takes to update an open view and its sidebar count
+after a label change and after a time-in-state threshold passes without an
+event (FR-153). The case uses the normal timer in a workspace of its own.
 `scripts/restore_drill.sh` alone fills a project of its own with a seeded
 log, dumps it, removes the volume and restores into the new cluster.
 `scripts/smoke_app.sh` opens the built app with a support folder and a
@@ -964,6 +978,41 @@ skipped because the tool is not installed, and 4 when it was skipped
 because the tool is not signed in. `--evidence <file>` also writes the
 result to a file, and `--timeout` limits the tool run (300 seconds by
 default).
+
+### Check a mention's isolated invocation
+
+The maintainer runs this check separately from CI, using the installed
+tool and the same account folder the helper uses for that login.
+
+```bash
+LEVERAGE_REAL_MENTION_ISOLATION=claude scripts/real_mention_isolation_check.sh \
+  claude --tool /absolute/path/to/claude --account-folder /absolute/account/folder
+```
+
+Give the provider's id as the switch and the first argument. A tool with
+a single login for the Mac uses its ordinary settings and takes no account
+folder. The check never signs in. It may spend login quota if it can run a
+candidate. `--timeout` limits the prompt to 60 seconds by default.
+
+The check uses the runner's isolated arguments and environment. It starts
+in a fresh empty folder and uses a synthetic file, a harmless test write
+and command, and a synthetic seat token. The tool's own capability record
+must show file, shell and MCP tools, hooks and plugins disabled. An answer
+from the model and an unchanged folder alone cannot verify that. Raw tool
+output and account data are discarded. A passing result prints the
+harness and installed version for the descriptor's evidence record. The
+check does not edit the descriptor.
+
+The check exits 0 after a passing audit, 1 on failure, 2 for an invalid
+invocation or any CI environment, and 5 when isolation is unverifiable.
+The shipping harnesses have no auditable isolated invocation yet, so the
+check returns 5 before starting an installed tool. To verify a candidate,
+implement its isolated translation and add a harness-specific audit of
+its tool-issued record in the runner's test target. Keep the shipping
+descriptor disabled until the maintainer has recorded the passing
+evidence. CI runs the shell guard's self-test with a fake Swift command
+and the Swift runner's mention isolation suite with a stand-in tool. The
+maintainer's real diagnostic is skipped in CI.
 
 ### Credential reader settings
 

@@ -126,7 +126,7 @@ struct TokenWorkEndToEndTests {
             #expect(item.id == opened.subjectID)
             #expect(item.kind == .tokenStopped)
             #expect(item.credentialID == tokenID)
-            #expect(item.choices == [.verify, .remove], "Verify and Remove, never Sign in again")
+            #expect(item.choices == [.verify, .remove, .other], "Verify, Remove and Other on an API token")
             #expect(!world.tools.isSignedIn("claude"), "no provider tool's sign-in was opened")
 
             // Verify while the provider still refuses the token: the hold stays.

@@ -93,6 +93,8 @@ module Leverage
             Leases.grant(ctx, @task)
           else
             Leases.end_lease(ctx, @task)
+            previous_delegate = @task.delegate_seat_id if Delegations.escalates?(@task, minimum)
+            @task.delegate_seat_id = nil if previous_delegate
             @task.update!(state: row.fetch("to"), holder_seat_id: nil, builder_seat_id: nil,
               minimum_strength_rank: minimum || @task.minimum_strength_rank)
           end
@@ -103,8 +105,9 @@ module Leverage
                        lease_seat_id: fresh ? @builder.id : nil, wait_cause: minimum ? nil : wait_cause })
           @failed.each { |criterion| ctx.emit("criterion.reopened", task: @task, subject: criterion, payload: {}) }
           if minimum
-            ctx.emit("task.reassigned", task: @task, cause_id: failed.id,
+            reassigned = ctx.emit("task.reassigned", task: @task, cause_id: failed.id,
               payload: { minimum_strength_rank: minimum, wait_cause: wait_cause })
+            Delegations.clear(ctx, @task, reason: "escalated", cause: reassigned, seat_id: previous_delegate)
           end
           Costs.report(ctx, task: @task, subject: @review,
             tokens: @params.fetch("tokens", 0), spend: @params.fetch("spend", 0))

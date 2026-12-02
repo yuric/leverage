@@ -1,5 +1,5 @@
 module Leverage
-  # Blanks the content columns and deletes comment rows while preserving
+  # Blanks content columns and retains references to erased comments while preserving
   # timing in the event log (DB-42, milestone 5 plan AP-36). The workspace's
   # Imaginarium project is never deletable (DB-55): the gallery places every task in it (FR-030)
   # and nothing creates another. Its tasks are deletable one by one.
@@ -9,7 +9,8 @@ module Leverage
     RELATED_COLUMNS = {
       Review => %i[handoff_note notes],
       Criterion => %i[text],
-      Question => %i[text assumption answer],
+      Question => %i[text assumption answer solutions],
+      AccessRequest => %i[solutions],
       Action => %i[description],
       Hold => %i[detail],
       RuleCheck => %i[reason override_reason],
@@ -36,6 +37,8 @@ module Leverage
       if project
         project.update_columns(name: nil, goal: nil, content_deleted_at: ctx.at)
         BriefEntry.where(workspace_id: project.workspace_id, project_id: project.id).update_all(text: nil)
+        erase_inbox_content(ctx, workspace_id: project.workspace_id, about_kind: "project", about_id: project.id)
+        Projects.resolve_budget_item(ctx, project, nil)
         Idempotency.forget_project_claims(project)
         ctx.emit("content.deleted", project_id: project.id)
         tasks_in(project).where(content_deleted_at: nil).find_each { |member| delete_task(ctx, member) }
@@ -52,7 +55,12 @@ module Leverage
       scope = { workspace_id: task.workspace_id, task_id: task.id }
       criteria = Criterion.where(scope).select(:id)
       Evidence.where(workspace_id: task.workspace_id, criterion_id: criteria).update_all(value: nil)
-      Comment.where(scope).delete_all
+      Comment.with_content.where(scope).update_all(text: nil, content_deleted_at: ctx.at)
+      TaskTag.where(scope).where(content_deleted_at: nil)
+        .update_all(statement: nil, downgrade_reason: nil, resolution_evidence: nil, content_deleted_at: ctx.at)
+      requests = AccessRequest.where(scope).select(:id)
+      AccessResponse.where(workspace_id: task.workspace_id, access_request_id: requests).update_all(text: nil)
+      erase_inbox_content(ctx, workspace_id: task.workspace_id, about_kind: "task", about_id: task.id)
       Idempotency.forget_task_refusals(task)
       RELATED_COLUMNS.each do |model, columns|
         model.where(scope).update_all(columns.index_with(nil))
@@ -60,9 +68,17 @@ module Leverage
       Idempotency.forget_task_claims(task)
       task.update_columns(**TASK_COLUMNS, content_deleted_at: ctx.at)
       InboxItems.cancel_for_task(ctx, task)
-      ctx.emit("content.deleted", task: task)
+      deleted = ctx.emit("content.deleted", task: task)
+      Mentions.withdraw_all(ctx, Mentions.on_task(task), cause: deleted)
     end
 
-    private_class_method :tasks_in, :delete_task, :imaginarium?
+    def erase_inbox_content(ctx, workspace_id:, about_kind:, about_id:)
+      items = InboxItem.where(workspace_id: workspace_id, about_kind: about_kind, about_id: about_id)
+      InboxNote.where(workspace_id: workspace_id, inbox_item_id: items.select(:id)).update_all(text: nil)
+      items.where(content_deleted_at: nil)
+        .update_all(recommendation_reason: nil, suggested_value: nil, content_deleted_at: ctx.at)
+    end
+
+    private_class_method :tasks_in, :delete_task, :imaginarium?, :erase_inbox_content
   end
 end

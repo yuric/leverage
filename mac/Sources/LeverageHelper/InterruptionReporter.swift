@@ -3,13 +3,13 @@ import LeverageKit
 
 /// Turns what a runner reported when its account stopped into the helper's
 /// report to the server (plan §2.2, HD-10): `report_limit` for a limit,
-/// `report_signed_out` for a sign-out, and nothing else. The report names
-/// the task, the review or the job the line names, and the server runs the
-/// job's command when it is a job (`job_id`). The report keeps one key,
+/// `report_signed_out` for a sign-out. The report names the task, review, job
+/// or mention attempt from the line and keeps one key,
 /// which every send repeats while the network or the server fails.
 /// A refusal, or any other answer the server gave, is logged with its code
 /// and followed by one `report_run_stopped` with the reason `limit` or
-/// `signed_out`, so the server still records the run as ended.
+/// `signed_out`, so the server still records the run as ended. A refused
+/// mention attempt report cannot be replaced with a stop of the seat's run.
 ///
 /// The helper never sees the tool's output: it has only the `RunEndReport`,
 /// which holds none of it (HD-6).
@@ -20,8 +20,10 @@ struct InterruptionReporter: Sendable {
         case reported
         /// The server refused it; the run's end was reported as stopped.
         case refusedThenStopped
+        /// A mention attempt report was refused and has no seat-level fallback.
+        case refused
         /// The line cannot be made into a report: it names no task, no
-        /// review and no job (the report needs exactly one), or it is a
+        /// review, job or mention attempt (the report needs exactly one), or it is a
         /// limit with no window (HE-32). The run's end was reported as
         /// stopped.
         case unreportableThenStopped
@@ -49,6 +51,8 @@ struct InterruptionReporter: Sendable {
             work = .task(task)
         } else if let review = end.reviewID {
             work = .review(review)
+        } else if let attempt = end.mentionAttemptID {
+            work = .mentionAttempt(attempt)
         } else if let job = end.jobID {
             work = .job(job)
         } else {
@@ -58,6 +62,10 @@ struct InterruptionReporter: Sendable {
         }
         let version = [end.toolVersion, toolVersion].compactMap { $0 }.first { !$0.isEmpty } ?? "unknown"
 
+        let attemptKey = end.mentionAttemptID.flatMap { id in
+            let kind = end.kind == .limit ? "limit" : "signed-out"
+            return IdempotencyKey("mention-\(kind)-\(id.contractString)")
+        }
         let operation: ContractOperation
         let call: @Sendable (IdempotencyKey) async throws -> PlainOutcome
         switch end.kind {
@@ -66,6 +74,7 @@ struct InterruptionReporter: Sendable {
                 // A line read from the runner always has one; a report made
                 // in the helper might not.
                 log.warning("the run of seat \(seatID.contractString) ended at a limit with no window")
+                if end.mentionAttemptID != nil { return .notSent }
                 return await runStopped(seatID: seatID, credentialID: credentialID, reason: reason)
                     ? .unreportableThenStopped : .notSent
             }
@@ -82,12 +91,13 @@ struct InterruptionReporter: Sendable {
             call = { key in try await api.reportSignedOut(credentialID: credentialID, report, key: key) }
         }
 
-        switch await send(operation, call) {
+        switch await send(operation, key: attemptKey ?? IdempotencyKey(), call) {
         case .accepted:
             log.info("\(operation.rawValue) for seat \(seatID.contractString) was accepted")
             return .reported
         case .answered(let code):
             log.warning("\(operation.rawValue) for seat \(seatID.contractString) was not accepted: \(code)")
+            if end.mentionAttemptID != nil { return .refused }
             return await runStopped(seatID: seatID, credentialID: credentialID, reason: reason)
                 ? .refusedThenStopped : .notSent
         case .unsent:
@@ -125,9 +135,9 @@ struct InterruptionReporter: Sendable {
     /// the server fails, pausing at most 2 seconds between sends (CL-31),
     /// as `RequestLoop` sends a request's result.
     private func send(
-        _ operation: ContractOperation, _ call: @Sendable (IdempotencyKey) async throws -> PlainOutcome
+        _ operation: ContractOperation, key: IdempotencyKey = IdempotencyKey(),
+        _ call: @Sendable (IdempotencyKey) async throws -> PlainOutcome
     ) async -> Sent {
-        let key = IdempotencyKey()
         var pause = timings.pauseAfterError
         for attempt in 1...RequestLoop.reportAttempts {
             do {

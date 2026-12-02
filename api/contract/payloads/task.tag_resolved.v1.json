@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "task.tag_resolved v1",
+  "description": "The subject tag was resolved. Automatic resolution links the named task's Done event as its cause.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "kind": {
+      "enum": [
+        "blocked",
+        "warning"
+      ]
+    },
+    "state": {
+      "const": "resolved"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "resolution_source": {
+      "enum": [
+        "holder",
+        "owner",
+        "named_task_done"
+      ]
+    }
+  },
+  "required": [
+    "kind",
+    "state",
+    "revision",
+    "resolution_source"
+  ],
+  "examples": [
+    {
+      "kind": "blocked",
+      "state": "resolved",
+      "revision": 1,
+      "resolution_source": "holder"
+    }
+  ]
+}

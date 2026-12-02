@@ -68,6 +68,16 @@ class RoutesTest < ActiveSupport::TestCase
     "get_analytics" => [ "GET", "/v1/owner/analytics", "v1/owner/analytics#show" ]
   }.freeze
 
+  # Directing agents checkpoint 5 (FR-125 to FR-136 and FR-154).
+  DIRECTING_CHAT = %w[
+    get_chat get_owner_chat post_chat_message delete_chat_message get_mention
+    start_mention reply_to_mention report_mention_cost withdraw_mention ask_mention_again
+    reply_to_agent_mention dismiss_agent_mention set_delegate clear_delegate
+  ].freeze
+
+  DIRECTING_VIEWS = %w[list_labels create_label change_label remove_label set_task_labels list_views save_view
+                       get_view_tasks remove_view].freeze
+
   def operations = Leverage::Contract.registry.fetch("operations").index_by { |operation| operation.fetch("operation_id") }
 
   def drawn
@@ -76,11 +86,13 @@ class RoutesTest < ActiveSupport::TestCase
 
   test "the served operations match their milestones, each a registry operation" do
     refute RouteTable.const_defined?(:PENDING, false)
-    assert_equal operations.keys.sort, RouteTable::ROUTES.keys.sort
     expected = MILESTONE_2 + MILESTONE_3 + MILESTONE_4 + MILESTONE_5 + MILESTONE_6 + JOIN_OPERATIONS.keys + ROUND_2_OPERATIONS.keys +
       MILESTONE_7.keys +
-      %w[add_comment add_task_comment] + HOSTED_APPS
+      %w[add_comment add_task_comment get_agent_floor search_workspace add_inbox_note get_inbox_navigation
+        get_access_response save_access_response declare_capabilities add_tag change_tag remove_tag resolve_task_tag
+        offer_blocked_task_again resolve_tag downgrade_tag] + HOSTED_APPS + DIRECTING_CHAT + DIRECTING_VIEWS
     assert_equal (expected + %w[get_owner_identity exchange_hosted_session get_imaginarium_catalog get_workspace_export]).sort, RouteTable::ROUTES.keys.sort
+    assert_equal operations.keys.sort, RouteTable::ROUTES.keys.sort
     RouteTable::ROUTES.each_key { |operation_id| assert operations.key?(operation_id), operation_id }
     RouteTable.routes.each do |route|
       operation = operations.fetch(route.operation_id)
@@ -103,7 +115,7 @@ class RoutesTest < ActiveSupport::TestCase
   end
 
   test "each controller is one of the plans', under v1/agent, v1/owner, v1/helper or the health check" do
-    allowed = %r{\Av1/(agent/(actions|questions|join|next|commands|tasks|criteria|reviews|jobs|seats)|owner/(analytics|actions|questions|projects|decisions|exports|settings|setup|sessions|commands|events|board|imaginarium_catalogs|tasks|seats|credentials|tools|helpers|helper_requests|health|inbox|rules|rule_checks)|helper/(next|requests|seats|credentials|tasks|actions)|health)\z}
+    allowed = %r{\Av1/(agent/(actions|questions|join|next|commands|tasks|criteria|reviews|jobs|seats|chat|mentions)|owner/(analytics|actions|questions|projects|decisions|direction|exports|settings|setup|sessions|commands|events|board|imaginarium_catalogs|tasks|seats|credentials|tools|helpers|helper_requests|health|inbox|rules|rule_checks|chat|mentions|labels|views)|helper/(next|requests|seats|credentials|tasks|actions)|health)\z}
     RouteTable::ROUTES.each_value { |target| assert_match allowed, target.split("#").first }
   end
 

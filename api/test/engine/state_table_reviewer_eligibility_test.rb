@@ -34,10 +34,10 @@ class StateTableReviewerEligibilityTest < ActiveSupport::TestCase
 
     outcome, opened = timer(scenario)
     assert outcome.completed?, "#{kase.name}: #{outcome.refusal&.code}"
-    assert_equal kase.events + %w[inbox.opened], opened.map(&:type), "the item opens beside the row's no event"
+    assert_equal kase.events + %w[inbox.opened job.queued], opened.map(&:type), "the item opens beside the row's no event"
     item = InboxItem.find_by!(workspace_id: scenario.workspace_id, kind: ITEM, state: "open")
     assert_equal [ "task", task.id ], item.attributes.values_at("about_kind", "about_id")
-    assert_equal [ "app", nil, nil ], opened.sole.attributes.values_at("actor_kind", "actor_id", "command_id")
+    assert_equal [ "app", nil, nil ], opened.first.attributes.values_at("actor_kind", "actor_id", "command_id")
 
     _outcome, again = timer(scenario)
     assert_empty again, "nothing is written while nothing changes"
@@ -45,9 +45,9 @@ class StateTableReviewerEligibilityTest < ActiveSupport::TestCase
     codex.update!(limited_until: scenario.database_now - 1)
     outcome, resolved = timer(scenario)
     assert outcome.completed?
-    assert_equal %w[inbox.resolved], resolved.map(&:type)
-    assert_equal item.id, resolved.sole.subject_id
+    assert_equal %w[inbox.resolved job.withdrawn], resolved.map(&:type)
+    assert_equal item.id, resolved.first.subject_id
     assert_equal "resolved", item.reload.state
-    assert_empty (opened + resolved).map(&:type) - kase.events - side, "#{kase.name} writes only its side events"
+    assert_empty (opened + resolved).map(&:type) - kase.events - side - kase.conditional_events.pluck("event"), "#{kase.name} writes only its side events"
   end
 end

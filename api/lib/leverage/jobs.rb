@@ -76,9 +76,11 @@ module Leverage
     # Returns the Job.
     def queue(ctx, kind:, task:, target:, seat_role:, input:, id: nil, attempt_number: 1, **as)
       fields = event_fields(ctx, as)
+      item_revision = input.to_h.stringify_keys.fetch("revision") if kind == "propose_solutions"
       job = Job.create!(id: id || SecureRandom.uuid, workspace_id: ctx.workspace.id, kind: kind, task_id: task&.id,
         project_id: task&.project_id, target_kind: EventLog.kind_of(target), target_id: target.id, seat_role: seat_role,
-        state: "queued", queued_at: fields[:effective_at], input: JobInputs.store(input, seat_role, kind: kind), attempt_number: attempt_number)
+        state: "queued", queued_at: fields[:effective_at], input: JobInputs.store(input, seat_role, kind: kind),
+        attempt_number: attempt_number, item_revision: item_revision)
       emit(ctx, "job.queued", job, task, fields, payload: { kind: kind })
       job
     end
@@ -100,7 +102,11 @@ module Leverage
 
       queued = claimable(seat, at)
       proposed = additional.select { |item| claimable_proposal?(item, seat, at) }.min_by(&:queued_at)
-      proposed && (queued.nil? || proposed.queued_at < queued.queued_at) ? proposed : queued
+      return proposed unless queued
+      return queued unless proposed
+      return proposed if queued.kind == SolutionJobs::KIND && SolutionJobs::AHEAD.include?(proposed.kind)
+
+      proposed.queued_at < queued.queued_at ? proposed : queued
     end
 
     # Recovery checks eligibility for this attempt independently of queue order.
@@ -118,21 +124,32 @@ module Leverage
         job.state == "claimed" && role_matches?(job, seat) && !due?(job, :run, at)
 
       task = task_of(job)
+      return false if job.kind == SolutionJobs::KIND && !SolutionJobs.current_item(job)
+
       !task&.content_deleted_at && (job.kind != "question" || (task && !%w[done cancelled].include?(task.state)))
     end
 
     # A seat can change role while it holds a job. The old job still occupies
     # the seat until it ends, but only the job's role can receive or finish it.
     def role_matches?(job, seat)
-      Roles.acts_as?(seat.role, job.seat_role) && kinds_for(seat.role).include?(job.kind)
+      Roles.acts_as?(seat.role, job.seat_role) && kinds_for(seat.role).include?(job.kind) &&
+        (job.kind != SolutionJobs::KIND || SolutionJobs.permitted?(seat))
     end
 
     # The job the seat holds now: claimed by it and its run time not over,
     # or nil.
     def held(seat, at = Time.current)
-      Job.where(workspace_id: seat.workspace_id, claimed_by_seat_id: seat.id, state: "claimed")
-        .where.not(kind: "question", task_id: ended_tasks(seat.workspace_id))
-        .order(:claimed_at, :id).find { |job| !due?(job, :run, at) }
+      live_held_by(seat.workspace_id, [ seat.id ], at).first
+    end
+
+    # The same run deadline as Timers.job_due_at, for a set of floor seats.
+    def live_held_by(workspace_id, seat_ids, at)
+      scope = Job.where(workspace_id: workspace_id, claimed_by_seat_id: seat_ids, state: "claimed")
+        .where.not(kind: "question", task_id: ended_tasks(workspace_id))
+        .joins("JOIN workspaces ON workspaces.id = jobs.workspace_id",
+          Timers::CHECK_JOINS)
+      deadline = Timers::MIXED_JOB_DUE_SQL.fetch(:run)
+      scope.where("(#{deadline}) IS NULL OR (#{deadline}) > ?", at).order(:claimed_at, :id)
     end
 
     # seat claims job: the job records the seat, the time and the
@@ -185,7 +202,7 @@ module Leverage
       emit(ctx, "job.requeued", job, task_of(job), fields)
       Job.create!(workspace_id: job.workspace_id, kind: job.kind, task_id: job.task_id, project_id: job.project_id,
         target_kind: job.target_kind, target_id: job.target_id, seat_role: job.seat_role, state: "queued",
-        queued_at: fields[:effective_at], input: job.input, attempt_number: job.attempt_number + 1)
+        queued_at: fields[:effective_at], input: job.input, attempt_number: job.attempt_number + 1, item_revision: job.item_revision)
     end
 
     # The job is withdrawn: its check was withdrawn, or the contract it
@@ -232,11 +249,17 @@ module Leverage
     def claimable(seat, at)
       queued = Job.where(workspace_id: seat.workspace_id, state: "queued", kind: kinds_for(seat.role),
         seat_role: definitions_for(seat.role).map { |job| job.fetch("claimer_role") }.uniq)
-      queued.where.not(task_id: built_by(seat)).where.not(task_id: unavailable_tasks(seat.workspace_id))
+      queued = queued.where.not(kind: SolutionJobs::KIND) unless SolutionJobs.permitted?(seat)
+      candidates = queued.where.not(task_id: built_by(seat)).where.not(task_id: unavailable_tasks(seat.workspace_id))
         .or(queued.where(task_id: nil)).where.not(kind: "question", task_id: ended_tasks(seat.workspace_id))
-        .order(:queued_at, Arel.sql(ACTION_QUEUE_ORDER), Arel.sql(QUEUE_EVENT_ORDER), :id).find do |job|
-          !due?(job, :queue, at) && !own_draft_check?(job, seat)
-        end
+        .order(:queued_at, Arel.sql(ACTION_QUEUE_ORDER), Arel.sql(QUEUE_EVENT_ORDER), :id)
+      eligible = lambda do |job|
+        !due?(job, :queue, at) && !own_draft_check?(job, seat) && (job.kind != SolutionJobs::KIND || SolutionJobs.current_item(job))
+      end
+      first = candidates.find(&eligible)
+      return first unless first&.kind == SolutionJobs::KIND
+
+      candidates.where(kind: SolutionJobs::AHEAD).find(&eligible) || first
     end
 
     def ended_tasks(workspace_id)

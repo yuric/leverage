@@ -76,7 +76,7 @@
         "command": {"$ref": "#/$defs/name"},
         "operation_id": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]},
         "key": {
-          "description": "The Idempotency-Key the caller sends, as a symbol of kind key; null for the app.",
+          "description": "The Idempotency-Key the caller sends, as a symbol of kind key; null for the app or a GET.",
           "anyOf": [{"type": "string", "pattern": "^\\$key:[a-z0-9][a-z0-9_]*$"}, {"type": "null"}]
         },
         "path_params": {
@@ -84,6 +84,7 @@
           "propertyNames": {"$ref": "#/$defs/name"},
           "additionalProperties": {"type": "string"}
         },
+        "query": {"description": "Query parameters sent by a GET.", "type": "object", "propertyNames": {"$ref": "#/$defs/name"}},
         "body": {"type": "object"},
         "expect": {"$ref": "#/$defs/expect"}
       }
@@ -137,7 +138,8 @@
         "subject_id": {"$ref": "#/$defs/symbol_or_null"},
         "cause_id": {"anyOf": [{"$ref": "#/$defs/event_link"}, {"type": "null"}]},
         "command_id": {
-          "anyOf": [{"type": "string", "pattern": "^\\$key:[a-z0-9][a-z0-9_]*$"}, {"type": "null"}]
+          "description": "The caller’s key, or access-read- followed by the response id for the app’s first-read transition.",
+          "anyOf": [{"type": "string", "pattern": "^(\\$key:|access-read-\\$access_response:)[a-z0-9][a-z0-9_]*$"}, {"type": "null"}]
         },
         "payload": {"type": "object"}
       }

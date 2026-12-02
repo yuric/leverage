@@ -43,7 +43,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
     case itemCheckTooOften, itemCheckCouldNotRun, itemAccess, itemTaskBudget, itemProjectBudget
     case itemSignedOut, itemTokenStopped, itemLimitNoReset, itemNoReviewer, itemOrchestratorOffline
     case itemAgentTaskIncomplete, itemAgentTasksAtLimit, itemAgentRestartFailed, itemReclaimedTask
-    case itemSubscription, itemSnapshotFailed, itemBuildUnavailable, itemDeployFailed, itemAppChangeFailed
+    case itemSubscription, itemSnapshotFailed, itemBuildUnavailable, itemDeployFailed, itemAppChangeFailed, itemAgentMentionedYou
 
     // Criteria (FR-160).
     case criteria, onCriterion, unattributed, byAgent, agentBuild, reviewCriterion, reworkHeading, reworkTry
@@ -61,7 +61,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
 
     // Interruptions (FR-163).
     case interruptions, byAccount, accountLine, byLimit, windowFiveHour, windowWeekly, windowPerModel, windowSpend
-    case jobInterruptions, jobLine, jobRuleCheck, jobQuestion, jobApproval, jobContractDraft
+    case jobInterruptions, jobLine, jobRuleCheck, jobQuestion, jobApproval, jobContractDraft, jobProposeSolutions
     case recovery, recoveredByHandoff, recoveredByAgent, recoveredByTaskEnding, recoveryStillWaiting
     case recoveryTime, longest, aboveTarget, noCeiling, waitedForAccount, handoffs, handoffLine
     case restarts, restarted, stoppedRepeatedly, restartsReset
@@ -237,6 +237,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .itemAgentTasksAtLimit: "Agents at their task limit"
         case .itemAgentRestartFailed: "Agents that stopped repeatedly"
         case .itemReclaimedTask: "Taken-back tasks not picked up"
+        case .itemAgentMentionedYou: "Agent mentions"
         case .itemSubscription: "Subscription payments"
         case .itemSnapshotFailed: "Work snapshots that failed"
         case .itemBuildUnavailable: "Builds not possible"
@@ -299,6 +300,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .jobQuestion: "Questions"
         case .jobApproval: "Approvals"
         case .jobContractDraft: "Drafting details"
+        case .jobProposeSolutions: "Suggesting solutions"
         case .recovery: "Recovery"
         case .recoveredByHandoff: "Another account took over at once"
         case .recoveredByAgent: "An agent continued the work"
@@ -472,6 +474,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .agentTasksAtLimit: .itemAgentTasksAtLimit
         case .agentRestartFailed: .itemAgentRestartFailed
         case .reclaimedTaskWaiting: .itemReclaimedTask
+        case .agentMentionedYou: .itemAgentMentionedYou
         case .subscriptionPaymentFailed: .itemSubscription
         case .snapshotFailed: .itemSnapshotFailed
         case .buildUnavailable: .itemBuildUnavailable
@@ -516,6 +519,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .question: .jobQuestion
         case .approval: .jobApproval
         case .contractDraft: .jobContractDraft
+        case .proposeSolutions: .jobProposeSolutions
         }
     }
 
@@ -527,6 +531,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .question: .workQuestion
         case .approval: .workApproval
         case .contractDraft: .workContractDraft
+        case .proposeSolutions: .jobProposeSolutions
         case .replying: .workReplying
         case .other: .workOther
         }

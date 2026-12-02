@@ -47,6 +47,12 @@ module Leverage
       builder_at_rank?(seat, rank) && !reviewed?(seat, task)
     end
 
+    # FR-133 excludes a General seat that reviewed, even when it would
+    # qualify by the ordinary claim fallback.
+    def delegate_standing?(seat, task)
+      builder_at_rank?(seat, task.minimum_strength_rank) && (seat.role != "general" || !reviewed?(seat, task))
+    end
+
     # A claim also needs the seat and the task to be free now. The gating
     # filter includes projects that reached their budget while the rule is on.
     def momentary?(seat, task, at:, excluded_task_ids: nil, check_give_back: true)
@@ -54,20 +60,24 @@ module Leverage
       return false if seat.paused || !idle_for_claim?(seat, at: at)
       return false if task.holder_seat_id || on_hold?(task) || PendingTransitions.of(task)
       return false if task.project_id && Project.exists?(id: task.project_id, paused: true)
-      excluded_task_ids ||= Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids
+      excluded_task_ids ||= excluded_builds(seat)
       return false if excluded_task_ids.include?(task.id)
       return false if check_give_back && give_back?(seat, task)
 
       placed_for?(seat, task, at)
     end
 
-    def claim_standing?(seat, task)
+    def claim_standing?(seat, task, builders: nil, reviewed: nil)
       rank = task.minimum_strength_rank
-      return false unless builder_at_rank?(seat, rank)
-      return true unless seat.role == "general" && reviewed?(seat, task)
+      return false unless Delegations.admits?(task, seat) && builder_at_rank?(seat, rank)
+      reviewed ||= ->(builder, work) { reviewed?(builder, work) }
+      return true unless seat.role == "general" && reviewed.call(seat, task)
 
-      Seat.where(workspace_id: task.workspace_id, role: Roles.roles_acting_as("builder"), enabled: true,
-        removed_at: nil, paused: false).where.not(id: seat.id).none? { |other| standing?(other, task, rank: rank) }
+      builders ||= Seat.where(workspace_id: task.workspace_id, role: Roles.roles_acting_as("builder"), enabled: true,
+        removed_at: nil, paused: false)
+      builders.none? do |other|
+        other.id != seat.id && !other.paused && builder_at_rank?(other, rank) && !reviewed.call(other, task)
+      end
     end
 
     def builder_at_rank?(seat, rank)
@@ -94,17 +104,21 @@ module Leverage
       task_and_skipped(seat, at: at).first
     end
 
+    def excluded_builds(seat)
+      Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids.to_set |
+        TagReleaseExclusion.where(workspace_id: seat.workspace_id, seat_id: seat.id).pluck(:task_id).to_set
+    end
+
     def task_and_skipped(seat, at: Time.current)
       return [ nil, [] ] unless may_claim?(seat, :task, at: at)
 
-      excluded = Gating.claimable_filter(seat_id: seat.id, kind: :task).excluded_task_ids
-      scope = Task.where(workspace_id: seat.workspace_id, state: "ready", holder_seat_id: nil)
-        .where.not(id: open_hold_task_ids(seat.workspace_id))
+      excluded = excluded_builds(seat)
+      scope = ordered_build_tasks(seat.workspace_id)
+        .where(delegate_seat_id: [ nil, seat.id ])
         .where("tasks.minimum_strength_rank IS NULL OR tasks.minimum_strength_rank <= ?", seat.strength_rank)
-        .where("tasks.project_id IS NULL OR tasks.project_id NOT IN (SELECT id FROM projects WHERE paused)")
       scope = scope.where.not(id: excluded) unless excluded.empty?
-      tasks = scope.order(PRIORITY_ORDER, :created_at, :id).to_a
-      overridden = overridden_claim_task_ids(seat, tasks)
+      tasks = scope.to_a
+      overridden = overridden_builds(seat.workspace_id, [ seat.id ]).fetch(seat.id, [])
       first, rest = tasks.partition { |task| overridden.include?(task.id) }
       skipped = []
       rule = Rules::Checkers::GiveBackExclusion.blocking(seat.workspace_id)
@@ -256,7 +270,7 @@ module Leverage
     end
 
     def rework_free?(seat, task, at:)
-      seat && Permissions.builds?(seat) && builder_free?(seat, task, at: at)
+      seat && Delegations.admits?(task, seat) && Permissions.builds?(seat) && builder_free?(seat, task, at: at)
     end
 
     # Whether a task or an open review row names the seat, whatever its
@@ -313,19 +327,37 @@ module Leverage
     # task.before_claim check of the task's current round that the owner
     # overrode, whose input hash is that of the task's current contract
     # version and this seat (hooks.json: the two inputs the hook hashes).
-    def overridden_claim_task_ids(seat, tasks)
-      return [] if tasks.empty?
+    def overridden_builds(workspace_id, seat_ids)
+      rows = RuleCheck.where(workspace_id: workspace_id, hook: CLAIM_HOOK, subject_kind: "seat",
+        subject_id: seat_ids, result: "failed").where.not(overridden_at: nil)
+        .pluck(:task_id, :subject_id, :round, :input_hash)
+      tasks = Task.where(workspace_id: workspace_id, id: rows.map(&:first)).index_by(&:id)
+      rows.each_with_object({}) do |(task_id, seat_id, round, hash), accepted|
+        task = tasks[task_id]
+        next unless task && task.round == round && hash == Rules::ClaimGate.hash_for(task, seat_id)
 
-      by_id = tasks.index_by(&:id)
-      RuleCheck.where(workspace_id: seat.workspace_id, task_id: by_id.keys, hook: CLAIM_HOOK, subject_kind: "seat",
-        subject_id: seat.id, result: "failed").where.not(overridden_at: nil)
-        .pluck(:task_id, :round, :input_hash)
-        .select { |task_id, round, input_hash| round == by_id[task_id].round && input_hash == claim_hash(by_id[task_id], seat) }
-        .map(&:first)
+        (accepted[seat_id] ||= Set.new) << task_id
+      end
     end
 
-    def claim_hash(task, seat)
-      Gating.input_hash(hook: CLAIM_HOOK, inputs: HookInputs.for(hook: CLAIM_HOOK, task: task, params: {}, seat: seat))
+    # A preview counts an expired Working lease as Ready, cancels its pending
+    # submit, and closes seat-bound holds just as BuilderLeaseExpiry does.
+    def ordered_build_tasks(workspace_id, expired_task_ids: [], withdrawn_checks: [])
+      tasks = Task.where(workspace_id: workspace_id)
+      holds = Hold.where(workspace_id: workspace_id, closed_at: nil)
+      pending = PendingTransition.where(workspace_id: workspace_id, state: "pending").select(:task_id)
+      ready = tasks.where(state: "ready", holder_seat_id: nil)
+        .where.not(id: holds.select(:task_id)).where.not(id: pending)
+      if expired_task_ids.any?
+        remaining = holds.where.not(reason: Holds::SEAT_BOUND)
+        if withdrawn_checks.any?
+          closed_checks = holds.where(reason: Holds::CHECK_HOLDS, rule_check_id: withdrawn_checks).select(:id)
+          remaining = remaining.where.not(id: closed_checks)
+        end
+        ready = ready.or(tasks.where(state: "working", id: expired_task_ids).where.not(id: remaining.select(:task_id)))
+      end
+      ready.where("tasks.project_id IS NULL OR tasks.project_id NOT IN (SELECT id FROM projects WHERE paused)")
+        .order(PRIORITY_ORDER, :created_at, :id)
     end
 
     def open_hold_task_ids(workspace_id)
@@ -375,7 +407,7 @@ module Leverage
     end
 
     private_class_method :lost_task_refusal, :lost_review_refusal, :open_reviews, :builder_at_rank?, :reviewed?,
-      :overridden_claim_task_ids, :claim_hash, :open_hold_task_ids, :held_when_cancelled?,
+      :open_hold_task_ids, :held_when_cancelled?,
       :reviewed_when_cancelled?
   end
 end

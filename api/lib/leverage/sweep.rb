@@ -67,8 +67,9 @@ module Leverage
       touched += repeat(workspace_id, "reclaim_wait", "notified_task_ids", batch)
       timed_out = repeat(workspace_id, HOSTED_TIMER, "timed_out_request_ids", batch)
       touched += HelperRequest.where(id: timed_out).map { |request| request.params["task_id"] } unless timed_out.empty?
+      repeat(workspace_id, "mention_attempt_expiry", "expired_attempt_ids", batch)
       timer(workspace_id, Timers::SEAT_RUN_PLACEMENT)
-      fired = 1
+      fired = 2
       WORKSPACE_TIMERS.each do |name|
         Timers.apply_workspace(workspace_id, name, at: database_now)
         fired += 1
@@ -147,6 +148,7 @@ module Leverage
       when Timers::BUILDER_LEASE then Timers.due_tasks(workspace_id, at, states, limit: 1).any?
       when Timers::CREDENTIAL_HOLD then Timers.due_credential_holds(workspace_id, at, states, limit: 1).any?
       when "reclaim_wait" then ReclaimWait.due(workspace_id, at, limit: 1).any?
+      when "mention_attempt_expiry" then MentionAttempt.where(workspace_id: workspace_id, ended_at: nil).where("ends_at <= ?", at).exists?
       when HOSTED_TIMER then HostedApps.due_requests(workspace_id, at, limit: 1).any?
       when *Timers::JOB_TIMERS.keys then Timers.due_jobs(workspace_id, at, command, limit: 1).any?
       else Timers.due_reviews(workspace_id, at, states, limit: 1).any?

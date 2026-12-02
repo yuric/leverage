@@ -136,8 +136,11 @@ class ReportReadingTest < ActiveSupport::TestCase
 
     written = events_written { assert_completed report_reading(fallback, observed_at: now, key: "recovered-fallback") }
 
-    assert_equal [ [ "hold.closed", hold.id ], [ "credential.switched", fallback.id ], [ "inbox.resolved", item.id ] ], typed(written)
-    assert_helper_events(written, "recovered-fallback")
+    job = Job.find_by!(target_id: item.id, kind: "propose_solutions")
+    assert_equal [ [ "hold.closed", hold.id ], [ "credential.switched", fallback.id ],
+      [ "inbox.resolved", item.id ], [ "job.withdrawn", job.id ] ], typed(written)
+    assert_helper_events(written.first(3), "recovered-fallback")
+    assert_equal [ "app", nil, "recovered-fallback", written[-2].id ], written.last.values_at(:actor_kind, :actor_id, :command_id, :cause_id)
     assert_equal [ now ], written.map(&:effective_at).uniq
     assert_equal "signed_out", own.reload.state
     assert_equal "resolved", item.reload.state

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "task.offered_again v1",
+  "description": "On a Ready task the owner clears the blocked-release exclusions of all currently excluded seats.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "seat_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "task_id",
+    "seat_ids"
+  ],
+  "examples": [
+    {
+      "task_id": "00000000-0000-4000-8000-000000000001",
+      "seat_ids": [
+        "00000000-0000-4000-8000-000000000002"
+      ]
+    }
+  ]
+}

@@ -79,7 +79,7 @@ module Leverage
     # yet project.
     class Unsupported < StandardError; end
 
-    TASK_COLUMNS = %w[state round holder_seat_id builder_seat_id minimum_strength_rank contract_version imaginarium_entry_id].freeze
+    TASK_COLUMNS = %w[state round holder_seat_id builder_seat_id delegate_seat_id minimum_strength_rank contract_version imaginarium_entry_id].freeze
     STEP_COLUMNS = %w[
       task_id round kind step_class subject_kind subject_id seat_id cause_kind cause_rule_id opened_at closed_at
       opening_event_id closing_event_id
@@ -114,7 +114,8 @@ module Leverage
     # table name (Symbol) to { id => { column => value } }.
     def project(workspace_id)
       projection = { bindings: {}, tasks: {}, criteria: {}, reviews: {}, actions: {}, holds: {}, rule_checks: {}, rules: {}, projects: {},
-        seats: {}, inbox_items: {}, comments: Hash.new { |tasks, id| tasks[id] = {} } }
+        seats: {}, inbox_items: {}, chat_messages: {}, mentions: {}, mention_attempts: {}, task_tags: {},
+        tag_release_exclusions: {}, task_labels: {}, seat_capabilities: {}, access_responses: {}, comments: Hash.new { |tasks, id| tasks[id] = {} } }
       review_criteria = Criterion.where(workspace_id: workspace_id, kind: "review", removed_at: nil).pluck(:task_id, :id)
         .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
       settled = {}
@@ -155,7 +156,17 @@ module Leverage
         tasks: rows(scope.call(Task), TASK_COLUMNS),
         criteria: rows(scope.call(Criterion), %w[state]),
         reviews: rows(scope.call(Review), %w[verdict]),
-        comments: rows(scope.call(Comment), %w[task_id author_kind author_seat_id created_at]),
+        comments: rows(scope.call(Comment).with_content, %w[task_id author_kind author_seat_id created_at]),
+        chat_messages: rows(scope.call(ChatMessage).where(deleted_at: nil), %w[author_kind author_seat_id created_at]),
+        mentions: rows(scope.call(Mention), %w[state rearm_required]),
+        mention_attempts: rows(scope.call(MentionAttempt), %w[mention_id ending credential_id run_ceiling_reached]),
+        task_tags: rows(scope.call(TaskTag).where(removed_at: nil), %w[task_id kind state revision]),
+        tag_release_exclusions: scope.call(TagReleaseExclusion).pluck(:task_id, :seat_id, :tag_revisions).to_h do |task_id, seat_id, revisions|
+          [ [ task_id, seat_id ], { "tag_revisions" => revisions } ]
+        end,
+        task_labels: scope.call(TaskLabel).pluck(:task_id, :label_id).index_with { {} },
+        seat_capabilities: scope.call(SeatCapability).pluck(:seat_id, :capability).index_with { {} },
+        access_responses: rows(scope.call(AccessResponse), %w[read_at]),
         actions: rows(scope.call(Action), ACTION_COLUMNS),
         seats: rows(scope.call(Seat).where("run_restart_attempts > 0"), %w[run_restart_attempts]),
         inbox_items: rows(scope.call(InboxItem).where(kind: SeatRestarts::ITEM), %w[about_kind about_id state])
@@ -178,6 +189,7 @@ module Leverage
     # --- projecting one event ----------------------------------------------
 
     def apply(projection, event, review_criteria, deploys = Set.new)
+      project_directing(projection, event)
       project_actions(projection.fetch(:actions), event, task_actions(projection))
       payload = event.payload || {}
       task = projection[:tasks][event.task_id]
@@ -186,7 +198,7 @@ module Leverage
         projection[:bindings][payload.fetch("user_id")] = { "hosted_account_id" => payload.fetch("hosted_account_id") }
       when "task.created"
         task = { "state" => StoredEvents.task_state(payload.fetch("state")), "round" => 0,
-          "holder_seat_id" => nil, "builder_seat_id" => nil, "minimum_strength_rank" => nil, "contract_version" => 0 }
+          "holder_seat_id" => nil, "builder_seat_id" => nil, "delegate_seat_id" => nil, "minimum_strength_rank" => nil, "contract_version" => 0 }
         task["imaginarium_entry_id"] = payload["imaginarium_entry"] if payload.key?("imaginarium_entry")
         projection[:tasks][event.task_id] = task
         payload.fetch("added_criterion_ids", []).each { |id| projection[:criteria][id] = { "state" => "open" } }
@@ -276,6 +288,86 @@ module Leverage
       return unless states.any? { |id, state| OPEN_STATES.include?(state) && deploys.include?(id) }
 
       task["holder_seat_id"] = nil
+    end
+
+    # Project only the identifiers, states and timestamps needed by FR-128,
+    # FR-133, FR-138, FR-144 and FR-153. Content can be deleted independently.
+    def project_directing(projection, event)
+      id = event.subject_id
+      task = event.task_id
+      payload = event.payload
+      case event.type
+      when "task.delegated"
+        projection[:tasks].fetch(task)["delegate_seat_id"] = payload.fetch("delegate_seat_id")
+      when "task.delegation_cleared"
+        projection[:tasks].fetch(task)["delegate_seat_id"] = nil
+      when "task.offered_again"
+        payload.fetch("seat_ids").each { |seat| projection[:tag_release_exclusions].delete([ task, seat ]) }
+      when "chat.message_posted"
+        projection[:chat_messages][id] = { "author_kind" => event.actor_kind,
+          "author_seat_id" => (event.actor_id if event.actor_kind == "seat"), "created_at" => event.at }
+      when "chat.message_deleted"
+        projection[:chat_messages].delete(id)
+      when "mention.created", "mention.rearmed"
+        projection[:mentions][id] = { "state" => "waiting", "rearm_required" => false }
+      when "mention.started"
+        projection[:mentions][id] = { "state" => "started", "rearm_required" => false }
+        projection[:mention_attempts][payload.fetch("attempt_id")] = {
+          "mention_id" => id, "ending" => nil, "credential_id" => payload["credential_id"], "run_ceiling_reached" => false
+        }
+      when "cost.reported"
+        if event.subject_kind == "mention_attempt" && (attempt = projection[:mention_attempts][id])
+          attempt["run_ceiling_reached"] = payload["run_ceiling_reached"] == true
+        end
+      when "mention.attempt_ended"
+        projection[:mention_attempts].fetch(payload.fetch("attempt_id"))["ending"] = payload.fetch("ending")
+        mention = projection[:mentions].fetch(id)
+        mention.merge!("state" => "waiting", "rearm_required" => true)
+      when "mention.replied"
+        projection[:mentions][id] = { "state" => "replied", "rearm_required" => false }
+        projection[:mention_attempts].fetch(payload["attempt_id"])["ending"] = "replied" if payload["attempt_id"]
+      when "mention.withdrawn"
+        projection[:mentions][id] = { "state" => "withdrawn", "rearm_required" => false }
+      when "seat.capabilities_declared"
+        replace_membership(projection[:seat_capabilities], id, payload.fetch("capabilities"))
+      when "access.response_saved"
+        projection[:access_responses][payload.fetch("response_id")] = { "read_at" => nil }
+      when "access.response_read"
+        projection[:access_responses].fetch(payload.fetch("response_id"))["read_at"] = event.at
+      when "task.labels_changed"
+        replace_membership(projection[:task_labels], task, payload.fetch("label_ids"))
+      when "label.removed"
+        projection[:task_labels].delete_if { |(_, label_id), _| label_id == id }
+      when "task.tag_added", "task.tag_changed", "task.tag_resolved", "task.tag_removed"
+        project_tag(projection, event)
+      when "task.released"
+        return unless payload["reason"] == "blocked"
+
+        revisions = payload.fetch("tag_revisions").to_h { |tag| [ tag.fetch("tag_id"), tag.fetch("revision") ] }
+        projection[:tag_release_exclusions][[ task, event.actor_id ]] = { "tag_revisions" => revisions }
+      end
+    end
+
+    def replace_membership(membership, owner, members)
+      membership.delete_if { |(id, _), _| id == owner }
+      members.each { |member| membership[[ owner, member ]] = {} }
+    end
+
+    def project_tag(projection, event)
+      tags = projection.fetch(:task_tags)
+      id = event.subject_id
+      if event.type == "task.tag_removed"
+        tags.delete(id)
+      else
+        tags[id] = event.payload.slice("kind", "state", "revision").merge("task_id" => event.task_id)
+      end
+      # This event changes only one member of the open Blocked set. Its
+      # absence is significant on both sides of the release snapshot.
+      current = tags[id]
+      open_revision = current["revision"] if current && current["kind"] == "blocked" && current["state"] == "open"
+      projection[:tag_release_exclusions].delete_if do |(task_id, _), exclusion|
+        task_id == event.task_id && exclusion.fetch("tag_revisions")[id] != open_revision
+      end
     end
 
     # Projects one task's action definitions and states. LogAudit also

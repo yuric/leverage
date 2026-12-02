@@ -37,7 +37,8 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   TABLES = [
     Event, Command, Task, Criterion, Evidence, Review, TaskStep, Hold, BriefingAcknowledgement, Seat, Credential,
     HelperRequest, Helper, Session, User, Workspace, InboxItem, Rule, RuleVersion, RuleCheck, RuleCheckAttempt, Job,
-    PendingTransition, Action, Question, Comment, Project, BriefEntry, CredentialReading
+    PendingTransition, Action, Question, AccessRequest, AccessResponse, InboxNote, SeatCapability, TaskTag, TagReleaseExclusion, Comment, Project, BriefEntry, CredentialReading,
+    ChatMessage, Mention, MentionAttempt, Label, TaskLabel, SavedView
   ].freeze
 
   # One call: who sends it and with what. Each case below returns one.
@@ -47,9 +48,33 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
 
   # operation => the method that builds its state and returns its Call.
   CASES = {
+    "post_chat_message" => :post_chat_message,
+    "start_mention" => :start_mention,
+    "reply_to_mention" => :reply_to_mention,
+    "report_mention_cost" => :report_mention_cost,
+    "delete_chat_message" => :delete_chat_message,
+    "withdraw_mention" => :withdraw_mention,
+    "ask_mention_again" => :ask_mention_again,
+    "reply_to_agent_mention" => :reply_to_agent_mention,
+    "dismiss_agent_mention" => :dismiss_agent_mention,
+    "set_delegate" => :set_delegate,
+    "clear_delegate" => :clear_delegate,
+    "create_label" => :create_label,
+    "change_label" => :change_label,
+    "remove_label" => :remove_label,
+    "set_task_labels" => :set_task_labels,
+    "save_view" => :save_view,
+    "remove_view" => :remove_view,
     "create_task" => :create_task,
     "report_model" => :report_model,
     "add_comment" => :add_comment,
+    "add_tag" => :add_tag,
+    "change_tag" => :change_tag,
+    "remove_tag" => :remove_tag,
+    "resolve_task_tag" => :resolve_task_tag,
+    "offer_blocked_task_again" => :offer_blocked_task_again,
+    "resolve_tag" => :resolve_tag,
+    "downgrade_tag" => :downgrade_tag,
     "add_task_comment" => :add_task_comment,
     "claim_next_task" => :claim_next_task,
     "acknowledge_task_briefing" => :acknowledge_task_briefing,
@@ -109,6 +134,9 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     # Milestone 5 (AT-6 and WP13).
     "ask_question" => :ask_question,
     "request_access" => :request_access,
+    "save_access_response" => :save_access_response,
+    "add_inbox_note" => :add_inbox_note,
+    "declare_capabilities" => :declare_capabilities,
     "report_cost" => :report_cost,
     "start_action" => :start_action,
     "report_action_done" => :report_action_done,
@@ -164,7 +192,9 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     "give_verdict (failed)" => [ "give_verdict", :give_failed_verdict ],
     "submit_job_result (a draft)" => [ "submit_job_result", :submit_draft_result ],
     "report_limit (a job)" => [ "report_limit", :report_job_limit ],
-    "report_signed_out (a job)" => [ "report_signed_out", :report_job_signed_out ]
+    "report_signed_out (a job)" => [ "report_signed_out", :report_job_signed_out ],
+    "report_limit (a mention)" => [ "report_limit", :report_mention_limit ],
+    "report_signed_out (a mention)" => [ "report_signed_out", :report_mention_signed_out ]
   }.freeze
 
   setup do
@@ -185,6 +215,83 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     test "#{name}: a repeat of the key answers the first outcome and writes nothing" do
       assert_writes_once(operation, send(builder))
     end
+  end
+
+  { "retry_snapshot" => "snapshot_failed", "retry_build" => "build_unavailable", "retry_deploy" => "deploy_failed" }.each do |operation, kind|
+    test "#{operation} binds the shown retry to the owner, item and revision over HTTP" do
+      prepared = send(operation)
+      item = InboxItem.find_by!(workspace_id: @scenario.workspace_id, kind: kind, state: "open")
+      choices = Leverage::InboxSolutions.options(item)
+      assert_equal %w[try_again waive other], choices.pluck(:choice)
+      assert Job.exists?(workspace_id: @scenario.workspace_id, target_id: item.id, kind: "propose_solutions")
+      binding = { "item_id" => item.id, "revision" => item.revision, "choice" => "try_again", "shown_values" => choices.first.fetch(:shown_values) }
+      call(operation, token: prepared.token, ids: prepared.ids, key: new_key, body: { "binding" => binding.merge("revision" => item.revision + 1) })
+      assert_response :conflict
+      assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+      assert_equal "open", item.reload.state
+      assert_writes_once(operation, prepared.with(body: { "binding" => binding }))
+    end
+  end
+
+  test "failed teardown retry binds the action and revision and queues a single scoped teardown over HTTP" do
+    task, action = deploy_task("started")
+    prepared = owner_call(ids: { "id" => action.id })
+    engine("waive_action", @scenario.owner, { "id" => action.id }, caller_kind: "owner")
+    teardown = HelperRequest.find_by!(workspace_id: @scenario.workspace_id, kind: "remove_app", state: "queued")
+    engine("report_request_result", @scenario.helper, { "id" => teardown.id, "result" => { "outcome" => "failed", "checks" => [] } }, caller_kind: "helper")
+    item = InboxItem.find_by!(workspace_id: @scenario.workspace_id, about_id: task.id, kind: "app_change_failed")
+    binding = { "item_id" => item.id, "revision" => item.revision, "choice" => "try_again", "shown_values" => {} }
+
+    call("remove_app", token: prepared.token, ids: prepared.ids, key: new_key, body: { "binding" => binding.merge("revision" => item.revision + 1) })
+    assert_response :conflict
+    assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+    call("remove_app", token: prepared.token, ids: { "id" => live_app.id }, key: new_key, body: { "binding" => binding })
+    assert_response :conflict
+    assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+    call("remove_app", token: Scenario.new.owner_token, ids: prepared.ids, key: new_key, body: { "binding" => binding })
+    assert_response :conflict
+    assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+
+    assert_writes_once("remove_app", prepared.with(body: { "binding" => binding }))
+    assert_equal "open", item.reload.state
+    retry_request = HelperRequest.find_by!(workspace_id: @scenario.workspace_id, kind: "remove_app", state: "queued")
+    assert_equal [ "deploy", action.grant_id, @scenario.workspace_id ], retry_request.params.values_at("scope", "grant_id", "workspace_id")
+    call("list_inbox", token: prepared.token)
+    assert_response :ok
+    assert_response_matches_contract
+    shown = response.parsed_body.fetch("items").find { |row| row.fetch("id") == item.id }
+    assert_equal %w[open_task other], shown.fetch("choices")
+    assert_equal %w[open_task other], shown.fetch("solutions").pluck("choice")
+    call("remove_app", token: prepared.token, ids: prepared.ids, key: new_key, body: { "binding" => binding })
+    assert_response :conflict
+    assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+    assert_equal 2, HelperRequest.where(workspace_id: @scenario.workspace_id, kind: "remove_app").count
+  end
+
+  test "live app failure items offer Other on both new and retained reads" do
+    app = live_app
+    prepared = owner_call(ids: { "id" => app.id })
+    call("remove_app", token: prepared.token, ids: prepared.ids, key: new_key)
+    assert_response :ok
+    removal = HelperRequest.find_by!(workspace_id: @scenario.workspace_id, kind: "remove_app", state: "queued")
+    engine("report_request_result", @scenario.helper, { "id" => removal.id, "result" => { "outcome" => "failed", "checks" => [] } }, caller_kind: "helper")
+    item = InboxItem.find_by!(workspace_id: @scenario.workspace_id, kind: "app_change_failed")
+    assert_equal %w[open_task other], item.choices
+
+    item.update!(choices: [ "open_task" ])
+    call("list_inbox", token: prepared.token)
+    assert_response :ok
+    assert_response_matches_contract
+    shown = response.parsed_body.fetch("items").find { |row| row.fetch("id") == item.id }
+    assert_equal %w[open_task other], shown.fetch("choices")
+    assert_equal %w[open_task other], shown.fetch("solutions").pluck("choice")
+    call("add_task_comment", token: prepared.token, ids: { "id" => app.task_id }, key: new_key, body: {
+      "text" => "Check the live app.",
+      "binding" => { "item_id" => item.id, "revision" => shown.fetch("revision"), "choice" => "other",
+        "shown_values" => { "text" => "Check the live app." } }
+    })
+    assert_response :ok
+    assert_equal "open", item.reload.state
   end
 
   test "sign_out_owner: the first call ends the session, a repeat answers 401 and writes nothing (IN-9)" do
@@ -323,7 +430,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     return if %w[create_owner sign_in_owner].include?(operation)
 
     call(operation, token: call_data.token, key: key, ids: call_data.ids, body: call_data.body,
-      raw: JSON.pretty_generate(call_data.body))
+      raw: "#{JSON.pretty_generate(call_data.body)}\n")
     assert_response :unprocessable_entity
     assert_equal "key_reused", response.parsed_body.dig("error", "code")
     assert_response_matches_contract
@@ -365,12 +472,139 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
 
   def counts = TABLES.to_h { |model| [ model.name, model.count ] }
 
+  def post_chat_message
+    owner_call(body: { "text" => "Please look at this.", "mentioned_seat_ids" => [ builder_seat.id ] })
+  end
+
+  def posted_mention
+    engine("declare_capabilities", builder_seat, { "capabilities" => [ "mention" ] })
+    engine("post_chat_message", @scenario.owner, post_chat_message.body, caller_kind: "owner").result
+  end
+
+  def start_mention
+    Call.new(token: token(builder_seat), ids: { "id" => posted_mention.fetch("mention_ids").sole })
+  end
+
+  def started_mention
+    path = start_mention.ids
+    result = engine("start_mention", builder_seat, path).result
+    [ path, result.fetch("attempt_id") ]
+  end
+
+  def reply_to_mention
+    path, attempt_id = started_mention
+    Call.new(token: token(builder_seat), ids: path, body: { "attempt_id" => attempt_id, "text" => "I checked." })
+  end
+
+  def report_mention_cost
+    path, attempt_id = started_mention
+    Call.new(token: token(builder_seat), ids: path, body: { "attempt_id" => attempt_id, "tokens" => 7, "spend" => 0.25 })
+  end
+
+  def delete_chat_message = owner_call(ids: { "id" => posted_mention.fetch("message_id") })
+
+  def withdraw_mention = owner_call(ids: start_mention.ids)
+
+  def ask_mention_again
+    path, attempt_id = started_mention
+    due = @scenario.database_now - 1.second
+    MentionAttempt.find(attempt_id).update!(opened_at: due - 10.minutes, ends_at: due)
+    Leverage::Sweep.sweep_workspace(@scenario.workspace_id)
+    owner_call(ids: path)
+  end
+
+  def mentioned_owner
+    reply = reply_to_mention
+    mentions = [ { "alias" => "owner" } ]
+    result = engine("reply_to_mention", builder_seat, reply.ids.merge(reply.body).merge("mentions" => mentions)).result
+    { "id" => result.fetch("outcomes").sole.fetch("mention_id") }
+  end
+
+  def reply_to_agent_mention = owner_call(ids: mentioned_owner, body: { "text" => "Thanks for the details." })
+
+  def dismiss_agent_mention = owner_call(ids: mentioned_owner, body: {})
+
+  def set_delegate
+    owner_call(ids: { "id" => @scenario.task(state: "backlog").id }, body: { "delegate_seat_id" => builder_seat.id })
+  end
+
+  def clear_delegate
+    request = set_delegate
+    engine("set_delegate", @scenario.owner, request.ids.merge(request.body), caller_kind: "owner")
+    owner_call(ids: request.ids)
+  end
+
+  def mention_interruption
+    _, attempt_id = started_mention
+    { "credential_id" => builder_seat.credential_id, "seat_id" => builder_seat.id, "mention_attempt_id" => attempt_id,
+      "observed_at" => @scenario.database_now.utc.iso8601(6), "tool_version" => "0.0.0-made-up" }
+  end
+
+  def report_mention_limit
+    body = mention_interruption.merge("window" => "five_hour", "reset_at" => (@scenario.database_now + 3600).utc.iso8601(6))
+    helper_call(ids: { "id" => builder_seat.credential_id }, body: body)
+  end
+
+  def report_mention_signed_out
+    helper_call(ids: { "id" => builder_seat.credential_id }, body: mention_interruption)
+  end
+
+  def create_label = owner_call(body: { "name" => "Sample label", "colour" => "blue" })
+
+  def change_label
+    owner_call(ids: remove_label.ids, body: { "name" => "Changed label", "colour" => "green" })
+  end
+
+  def remove_label
+    label = Label.create!(workspace_id: @scenario.workspace_id, name: "Before", colour: "blue")
+    owner_call(ids: { "id" => label.id })
+  end
+
+  def set_task_labels
+    label = remove_label.ids.fetch("id")
+    owner_call(ids: { "id" => @scenario.task.id }, body: { "label_ids" => [ label ] })
+  end
+
+  def save_view
+    owner_call(body: { "name" => "Sample view", "position" => 0, "layout" => "list", "grouping" => "none",
+      "sorting" => "priority", "filters" => {} })
+  end
+
+  def remove_view
+    view = SavedView.create!(workspace_id: @scenario.workspace_id, name: "Before", position: 0, layout: "board", sorting: "priority")
+    owner_call(ids: { "id" => view.id })
+  end
+
   def add_comment
     Call.new(token: token(builder_seat), ids: { "id" => working_task.id }, body: { "text" => "A made-up builder comment." })
   end
 
   def add_task_comment
     owner_call(ids: { "id" => @scenario.task.id }, body: { "text" => "A made-up owner comment." })
+  end
+
+  def add_tag
+    owner_call(ids: { "id" => @scenario.task.id }, body: { "kind" => "blocked", "statement" => "Waiting for an example." })
+  end
+
+  def tag_call(fields, holder: false)
+    task = working_task
+    tag = @scenario.blocked_tag(task)
+    Call.new(token: holder ? token(builder_seat) : @scenario.owner_token, ids: { "id" => task.id, "tid" => tag.id },
+      body: fields.merge("revision" => tag.revision))
+  end
+
+  def change_tag = tag_call({ "kind" => "warning" })
+  def remove_tag = tag_call({})
+  def resolve_task_tag = tag_call({})
+  def resolve_tag = tag_call({ "evidence" => { "kind" => "note", "value" => "The example worked." } }, holder: true)
+  def downgrade_tag = tag_call({ "reason" => "Work can proceed." }, holder: true)
+
+  def offer_blocked_task_again
+    task = working_task
+    @scenario.blocked_tag(task)
+    engine("release", builder_seat, { "id" => task.id, "reason" => "blocked" })
+    owner_call(ids: { "id" => task.id }, body: { "seat_ids" => [ builder_seat.id ] })
   end
 
   # --- state ---------------------------------------------------------------
@@ -896,6 +1130,25 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   end
 
   def offer_task_again = owner_call(ids: { "id" => unconfirmed_task.id })
+
+  def declare_capabilities
+    Call.new(token: token(builder_seat), body: { "capabilities" => [ "mention" ] })
+  end
+
+  def add_inbox_note
+    item = InboxItem.create!(workspace_id: @scenario.workspace_id, about_kind: "seat", about_id: builder_seat.id,
+      kind: "agent_restart_failed", choices: %w[start open_agents other], facts: {}, opened_at: @scenario.database_now)
+    text = "The owner will check this agent."
+    owner_call(ids: { "id" => item.id }, body: { "text" => text, "binding" => {
+      "item_id" => item.id, "revision" => 1, "choice" => "other", "shown_values" => { "text" => text }
+    } })
+  end
+
+  def save_access_response
+    task = working_task
+    result = engine("request_access", builder_seat, { "id" => task.id, "description" => "Open the folder." }).result
+    owner_call(ids: { "id" => task.id, "rid" => result.fetch("access_request_id") }, body: { "text" => "On its way." })
+  end
 
   def grant_access
     task = working_task

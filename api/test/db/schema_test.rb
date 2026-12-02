@@ -35,7 +35,7 @@ class SchemaTest < ActiveSupport::TestCase
   end
 
   def parse_index(definition)
-    match = INDEX_DEF.match(definition) or flunk("unexpected index form: #{definition}")
+    match = INDEX_DEF.match(definition.squish) or flunk("unexpected index form: #{definition}")
     [ match[2].delete('"').split(", ").freeze, !match[1].nil?, match[4], !match[3].nil? ]
   end
 
@@ -64,7 +64,7 @@ class SchemaTest < ActiveSupport::TestCase
   # plan HB-4).
   test "the database has exactly the tables of the Data model and the three the plan adds" do
     assert_equal ExpectedSchema::TABLES.keys.sort, public_tables.sort
-    assert_equal 33, ExpectedSchema::TABLES.size
+    assert_equal 45, ExpectedSchema::TABLES.size
   end
 
   ExpectedSchema::TABLES.each do |table, expected|
@@ -149,6 +149,7 @@ class SchemaTest < ActiveSupport::TestCase
     ExpectedSchema::INDEX_VALUES.each do |where, (value, list)|
       values = case list
       when :credential_providers then registry.fetch("credential_providers").map { |entry| entry.fetch("provider") }
+      when :job_kinds then registry.fetch("job_kinds").pluck("kind")
       when Symbol then registry.fetch(list.to_s)
       else registry.fetch("lists").fetch(list)
       end

@@ -36,7 +36,7 @@ class AgentRestartTest < ActiveSupport::TestCase
 
     exhausted = Event.find_by!(workspace_id: scenario.workspace_id, type: "seat.run_restart_exhausted")
     assert_equal [ @seat.id, item.id ], exhausted.payload.values_at("seat_id", "inbox_item_id")
-    assert_equal %w[start open_agents], item.choices
+    assert_equal %w[start open_agents other], item.choices
     assert_equal [ "seat", @seat.id ], [ item.about_kind, item.about_id ]
     assert_completed(stop)
     sweep

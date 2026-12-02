@@ -68,12 +68,19 @@ module Leverage
         as_of = TaskTimeline.database_now
         steps = TaskTimeline.call(workspace_id, task.id, as_of: as_of)
 
-        { task: Shapes.task_summary(task),
+        tags = TaskTags.new(workspace_id, [ task ], inverse: true)
+        transition = Board.pending_transitions(workspace_id, [ task.id ])[task.id]
+        delegation = TaskDelegations.new(workspace_id, [ task ], at: as_of).shape(task, pending: transition, choices: true)
+        comments, mentions = thread_mentions(task, at: as_of)
+        labels = Labels.by_task(workspace_id, [ task.id ]).fetch(task.id, [])
+        { task: Shapes.owner_task_summary(task), delegation: delegation, tags: tags.owner(task.id), inverse_tags: tags.inverse(task.id),
+          labels: labels.map { |label| Shapes.workspace_label(label) },
+          blocked_release_seat_ids: TagReleaseExclusion.where(workspace_id: workspace_id, task_id: task.id).order(:seat_id).pluck(:seat_id),
           criteria: criteria.map { |criterion| Shapes.criterion(criterion, evidence.fetch(criterion.id, [])) },
           actions: actions(task, items, events),
           any_action_started: events.any? { |event| ACTION_STARTED.include?(event.type) },
           questions: ::Question.where(task_id: task.id).order(:asked_at, :id).map { |question| Question.shape(question) },
-          comments: Comments.for_task(task),
+          comments: comments, mentions: mentions,
           holds: holds.map { |hold| Shapes.hold(hold) },
           **waiting,
           reviews: reviews.map { |review| Shapes.review(review) },
@@ -84,9 +91,21 @@ module Leverage
           as_of_seq: as_of_seq,
           steps: steps, lifetime_seconds: TaskTimeline.lifetime_seconds(steps), as_of: Shapes.time(as_of),
           rule_checks: rule_checks(task, holds),
-          pending: pending(Board.pending_transitions(workspace_id, [ task.id ])[task.id]),
+          pending: pending(transition),
           draft: draft(task),
           live_app: HostedApps.card(task) }
+      end
+
+      def thread_mentions(task, at:)
+        comments = Comments.for_task(task)
+        rows = Mention.where(workspace_id: task.workspace_id, task_id: task.id, source_comment_id: comments.pluck("id"))
+          .order(:opened_at, :id).to_a
+        by_comment = rows.group_by(&:source_comment_id)
+        comments.each do |comment|
+          mentioned = by_comment[comment.fetch("id")]
+          comment["mention_ids"] = mentioned.map(&:id) if mentioned
+        end
+        [ comments, MentionStatuses.new(task.workspace_id, rows, at: at).rows(rows) ]
       end
 
       def actions(task, items, events)
@@ -161,7 +180,7 @@ module Leverage
       # reviews carry, each with the name its log shows (IN-35). A removed
       # seat keeps its name.
       def names(workspace_id, task, reviews, events)
-        seat_ids = [ task.holder_seat_id, task.builder_seat_id, *reviews.map(&:reviewer_seat_id) ]
+        seat_ids = [ task.holder_seat_id, task.builder_seat_id, task.delegate_seat_id, *reviews.map(&:reviewer_seat_id) ]
         credential_ids = [ task.credential_id, *reviews.map(&:credential_id) ]
         events.each do |event|
           seat_ids << event.actor_id if event.actor_kind == "seat"

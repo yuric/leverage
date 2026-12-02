@@ -27,12 +27,13 @@ module Leverage
 
     module_function
 
-    def report(ctx, task:, subject:, tokens:, spend:)
+    def report(ctx, task:, subject:, tokens:, spend:, project_id: task&.project_id, run_ceiling_reached: false)
       amount = report_amount(tokens, spend)
       task_total = total(task.spent, amount) if task && !subject.is_a?(Job)
-      project = Projects.add_spend(ctx, task.project_id, amount) if task&.project_id
+      project = Projects.add_spend(ctx, project_id, amount) if project_id
       task.update!(spent: task_total) if task_total
-      event = ctx.emit("cost.reported", task: task, subject: subject, payload: { tokens: tokens, spend: amount.to_f })
+      payload = { tokens: tokens, spend: amount.to_f, run_ceiling_reached: run_ceiling_reached }
+      event = ctx.emit("cost.reported", task: task, project_id: project_id, subject: subject, payload: payload)
 
       result = Transitions::Gate.call(ctx, PolicyHook.new(event))
       result.evaluation.effects.each do |effect|

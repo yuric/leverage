@@ -1,3 +1,4 @@
+import LeverageKit
 import Foundation
 
 /// The owner-facing sentences of the Needs you screen and of its
@@ -41,6 +42,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
     case startedWarning, waive, returnForRework, criteriaToReopen
     case unconfirmedHeading, unconfirmedBody, unconfirmedBeforeStart, unconfirmedAfterStart, unconfirmedStartUnknown
     case offerAgain, markDone, actionChoice, approvedByYou, anAgent, approvalUnknown
+    case mentionedHeading, mentionedBody
     case accessHeading, accessBody, grantAccess
     case taskBudgetHeading, projectBudgetHeading, aProject, reportedAmount
     case raiseCap, changeBudget, resumeProject, amount, amountHint, saveAmount
@@ -60,8 +62,33 @@ enum NeedsYouCopy: OwnerFacingCopy {
     // Names used when a read could not say.
     case aTask, anAccount
 
+    case unavailableOption, acknowledge
+    case reviewCriterionLabel, minimumStrengthLabel, taskSpendingLimit
+    case solutionAmountHint, solutionIncreaseHint, other, recommended, orchestratorSource, saveResponse, settleRequest, saveNote, addComment, addedComment
+    case chooseToClose, readBy, saved, tried, chooseAction
+
     var text: String {
         switch self {
+        case .unavailableOption: "This option is no longer available."
+        case .acknowledge: "OK"
+        case .reviewCriterionLabel: "Independent review criterion"
+        case .minimumStrengthLabel: "Minimum model strength"
+        case .taskSpendingLimit: "Task spending limit in US dollars"
+        case .solutionAmountHint: "Use up to six decimal places. Leave it empty for no limit."
+        case .solutionIncreaseHint: "Enter a cap above both the current cap and the reported spend, with up to six decimal places."
+        case .orchestratorSource: "The orchestrator"
+        case .other: "Other"
+        case .recommended: "Recommended"
+        case .saveResponse: "Save response"
+        case .settleRequest: "Settle the request"
+        case .saveNote: "Save note"
+        case .addComment: "Add comment"
+        case .addedComment: "Added to the task's comments"
+        case .chooseToClose: "Choose a solution above to resolve this item."
+        case .readBy: "Read by {agent}"
+        case .saved: "Saved"
+        case .tried: "What the agent tried"
+        case .chooseAction: "Choose the action"
         case .title: "Needs you"
         case .empty: "Nothing needs you right now."
         case .loading: "Looking for what needs you…"
@@ -194,6 +221,8 @@ enum NeedsYouCopy: OwnerFacingCopy {
         case .approvedByYou: "you"
         case .anAgent: "An agent"
         case .approvalUnknown: "an agent"
+        case .mentionedHeading: "{agent} mentioned you"
+        case .mentionedBody: "Reply to the agent or dismiss its mention."
         case .accessHeading: "{agent} needs access"
         case .accessBody: "Give the agent the access it needs to continue."
         case .grantAccess: "I have given access"
@@ -241,6 +270,43 @@ enum NeedsYouCopy: OwnerFacingCopy {
 
         case .aTask: "A task"
         case .anAccount: "An account"
+        }
+    }
+}
+
+extension NeedsYouCopy {
+    static func numbered(_ number: Int, text: String) -> String { "\(number). \(text)" }
+
+    static func needed(for kind: NeedsYouItem) -> String? {
+        switch kind {
+        case .questionPassedOn: "Answer the agent’s question."
+        case .accessRequest: "Tell the agent whether it has the access it needs."
+        case .approval: "Decide whether the agent may carry out this action."
+        case .stoppedAction: "Choose how to continue after the action stopped."
+        case .unconfirmedAction: "Confirm what happened to the action."
+        case .pastRoundLimit: "Choose whether the agent should try again."
+        case .refusedForEveryAgent: "Choose how to make the task available to an agent."
+        case .checkPastRerunLimit, .checkCouldNotRun: "Choose how to continue after the check stopped."
+        case .taskBudgetReached: "Decide whether to raise the task’s spending limit."
+        case .accountSignedOut: "Sign in to the account to continue."
+        case .tokenStopped: "Check the token or remove it."
+        case .limitWithNoResetTime: closingCondition(kind)
+        case .noReviewerEligible: "Choose how to get this task reviewed."
+        case .agentTaskIncomplete: "Finish the task’s contract or ask an agent to draft it."
+        case .reclaimedTaskWaiting: closingCondition(kind)
+        default: nil
+        }
+    }
+
+    static func closingCondition(_ kind: NeedsYouItem) -> String {
+        switch kind {
+        case .limitWithNoResetTime: "This closes when the account has capacity again."
+        case .noReviewerEligible: "This closes when a connected agent can review this task."
+        case .reclaimedTaskWaiting: "This closes when an agent picks up the task, it is returned, or it is cancelled."
+        case .accountSignedOut: "This closes when this account is verified or the task can continue."
+        case .tokenStopped: "This closes when the token is verified or removed, or the task can continue."
+        case .agentTaskIncomplete: "This closes when the contract changes or the task is cancelled."
+        default: chooseToClose.text
         }
     }
 }

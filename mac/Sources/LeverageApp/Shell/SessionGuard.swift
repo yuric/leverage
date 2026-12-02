@@ -60,11 +60,94 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.workspaceExport() }
     }
 
+    func updateTag(taskID: UUID, _ action: OwnerTagAction, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.updateTag(taskID: taskID, action, key: key) }
+    }
+
+    func searchWorkspace(query: String) async throws -> WorkspaceSearch {
+        try await guarded { try await base.searchWorkspace(query: query) }
+    }
+    func ownerChat(before: UUID?) async throws -> OwnerChatPage {
+        try await guarded { try await base.ownerChat(before: before) }
+    }
+
+    func postChatMessage(_ request: PostChatMessageRequest, key: IdempotencyKey) async throws -> CommandOutcome<ChatPosted> {
+        try await guarded { try await base.postChatMessage(request, key: key) }
+    }
+
+    func deleteChatMessage(messageID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.deleteChatMessage(messageID: messageID, key: key) }
+    }
+
+    func withdrawMention(mentionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.withdrawMention(mentionID: mentionID, key: key) }
+    }
+
+    func askMentionAgain(mentionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.askMentionAgain(mentionID: mentionID, key: key) }
+    }
+
+    func replyToAgentMention(mentionID: UUID, text: String, binding: SolutionBinding?, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        try await guarded { try await base.replyToAgentMention(mentionID: mentionID, text: text, binding: binding, key: key) }
+    }
+
+    func dismissAgentMention(mentionID: UUID, binding: SolutionBinding?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.dismissAgentMention(mentionID: mentionID, binding: binding, key: key) }
+    }
+
+    func setDelegate(taskID: UUID, seatID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.setDelegate(taskID: taskID, seatID: seatID, key: key) }
+    }
+
+    func clearDelegate(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.clearDelegate(taskID: taskID, key: key) }
+    }
+
+    func labels() async throws -> LabelsList {
+        try await guarded { try await base.labels() }
+    }
+
+    func createLabel(_ request: LabelRequest, key: IdempotencyKey) async throws -> CommandOutcome<LabelCreated> {
+        try await guarded { try await base.createLabel(request, key: key) }
+    }
+
+    func changeLabel(id: UUID, _ request: LabelRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.changeLabel(id: id, request, key: key) }
+    }
+
+    func removeLabel(id: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.removeLabel(id: id, key: key) }
+    }
+
+    func setTaskLabels(taskID: UUID, labelIDs: [UUID], key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.setTaskLabels(taskID: taskID, labelIDs: labelIDs, key: key) }
+    }
+
+    func views() async throws -> ViewsList {
+        try await guarded { try await base.views() }
+    }
+
+    func viewTasks(id: UUID) async throws -> ViewTasks {
+        try await guarded { try await base.viewTasks(id: id) }
+    }
+
+    func saveView(_ request: SaveViewRequest, key: IdempotencyKey) async throws -> CommandOutcome<ViewSaved> {
+        try await guarded { try await base.saveView(request, key: key) }
+    }
+
+    func removeView(id: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.removeView(id: id, key: key) }
+    }
+
     func board() async throws -> Board { try await guarded { try await base.board() } }
 
     func task(id: UUID) async throws -> TaskPage { try await guarded { try await base.task(id: id) } }
 
     func seats() async throws -> SeatsList { try await guarded { try await base.seats() } }
+    func agentFloor(since: Date) async throws -> AgentFloor {
+        try await guarded { try await base.agentFloor(since: since) }
+    }
 
     func credentials() async throws -> CredentialsList { try await guarded { try await base.credentials() } }
 
@@ -126,6 +209,14 @@ struct SessionGuard: OwnerAPI {
     }
 
     // The Handoff milestone's calls.
+
+    func submitSolution(_ command: InboxSolutionCommand, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.submitSolution(command, key: key) }
+    }
+
+    func inboxNavigation(_ binding: SolutionBinding) async throws -> InboxNavigation {
+        try await guarded { try await base.inboxNavigation(binding) }
+    }
 
     func listInbox(afterSeq: Int?, wait: Int?) async throws -> InboxPage {
         try await guarded { try await base.listInbox(afterSeq: afterSeq, wait: wait) }

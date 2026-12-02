@@ -34,10 +34,11 @@ class ReportSignedOutTest < ActiveSupport::TestCase
     end
 
     signed_out, opened, inbox_opened = written
-    assert_equal %w[credential.signed_out hold.opened inbox.opened], written.map(&:type)
-    assert_equal [ "credential", @claude_a.id, nil, { "seat_id" => @builder.id, "review_id" => nil, "job_id" => nil } ],
+    assert_equal %w[credential.signed_out hold.opened inbox.opened job.queued], written.map(&:type)
+    assert_equal [ "credential", @claude_a.id, nil, { "seat_id" => @builder.id, "review_id" => nil, "job_id" => nil, "mention_attempt_id" => nil } ],
       [ signed_out.subject_kind, signed_out.subject_id, signed_out.cause_id, signed_out.payload ]
-    assert(written.all? { |event| [ event.actor_kind, event.actor_id, event.command_id, event.task_id ] ==
+    assert_equal [ "app", nil, key, @task.id, inbox_opened.id ], written.last.values_at(:actor_kind, :actor_id, :command_id, :task_id, :cause_id)
+    assert(written.first(3).all? { |event| [ event.actor_kind, event.actor_id, event.command_id, event.task_id ] ==
                                   [ "app", scenario.helper.id, key, @task.id ] })
     hold = open_hold(@task)
     assert_equal [ hold.id, signed_out.id, { "reason" => "credential_signed_out", "rule_id" => nil,
@@ -120,8 +121,8 @@ class ReportSignedOutTest < ActiveSupport::TestCase
     written = events_written { assert_completed(report_signed_out(grok_z, reviewer, review: review)) }
 
     signed_out = written.first
-    assert_equal %w[credential.signed_out review.released inbox.opened], written.map(&:type)
-    inbox_opened = written.last
+    assert_equal %w[credential.signed_out review.released inbox.opened job.queued], written.map(&:type)
+    inbox_opened = written[-2]
     item = InboxItem.find_by!(hold_id: hold.id)
     assert_equal [ "account_signed_out", grok_z.id, { "credential_id" => grok_z.id }, "open" ],
       [ item.kind, item.credential_id, item.facts, item.state ]

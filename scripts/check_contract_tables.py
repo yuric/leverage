@@ -113,12 +113,14 @@ TERMINAL_STATES = ("done", "cancelled")
 # (api/contract/README.md, "An operation's caller").
 SEAT_CALLERS = {
     "Any": "any",
+    "Asking seat": "asking_seat",
     "Builder": "builder",
     "Holder": "holder",
     "Reviewer": "reviewer",
     "Holder or reviewer": "worker",
     "Orchestrator, planner": "job_claimer",
     "Job holder": "job_holder",
+    "Task holder, reviewer or job holder": "cost_reporter",
     "Creator": "creator",
 }
 
@@ -134,6 +136,13 @@ WHO_FILLER = ("or", "the", "seat")
 # and the operation that choice runs.
 CHOICE_PHRASES = (
     (r"\banswer\b", "answer_question"),
+    (r"\bother answers with the owner’s text\b", "answer_question"),
+    (r"\bother adds a task comment\b", "add_task_comment"),
+    (r"\bother saves a note\b", "add_inbox_note"),
+    (r"\b(?:save|other saves) a response\b", "save_access_response"),
+    (r"\bsettles this request\b", "grant_access"),
+    (r"\breply to this mention\b", "reply_to_agent_mention"),
+    (r"\bdismiss this mention\b", "dismiss_agent_mention"),
     (r"\bapprove the action\b", "approve_action"),
     (r"\bstop it\b", "stop_action"),
     (r"\bwaive (the action|it)\b", "waive_action"),
@@ -585,7 +594,8 @@ def compare_needs_you(text, contract):
             messages.append(f"unparsable cell: {where}: Choices {choices!r} offers no choice and does not say None")
         else:
             structured = entry.get("choices", [])
-            runs = sorted(c["operation_id"] for c in structured if c.get("operation_id") is not None)
+            runs = sorted(op for choice in structured for op in
+                          (choice.get("operation_id"), choice.get("settle_operation_id")) if op is not None)
             links = sorted(c["choice"] for c in structured if c.get("operation_id") is None)
             if (offered or []) != runs:
                 messages.append(f"{where}: the Choices cell offers {names(offered or [])},"

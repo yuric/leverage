@@ -33,6 +33,8 @@ module Leverage
         def perform(ctx)
           @seat.update!(removed_at: ctx.at)
           removed = ctx.emit("seat.removed", subject: @seat, payload: {})
+          Delegations.seat_removed(ctx, @seat, cause: removed)
+          Mentions.withdraw_all(ctx, Mention.where(seat_id: @seat.id), cause: removed)
           stop = SeatRuns.removed(ctx, @seat, cause: removed)
           @result = { "helper_request_id" => stop&.id }
         end

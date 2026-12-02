@@ -22,7 +22,8 @@ class NeedsYouFactsBudgetTest < ActiveSupport::TestCase
     assert_equal [ "task_budget_reached", "task", task.id, hold.id ],
       item.values_at(:kind, :about_kind, :about_id, :hold_id)
     assert_empty item.facts
-    assert_equal choices_for(item.kind), item.choices
+    assert_equal %w[raise_cap cancel other], choices_for(item.kind)
+    assert_equal %w[raise_cap cancel other], item.choices
     cause = events.find { |event| event.type == "hold.opened" && event.subject_id == hold.id }
     opened = events.select { |event| event.type == "inbox.opened" }.sole
     assert_equal [ item.id, task.id, "app", nil, cause.id ],
@@ -42,11 +43,20 @@ class NeedsYouFactsBudgetTest < ActiveSupport::TestCase
     assert_equal [ "project_budget_reached", "project", project.id, nil ],
       item.values_at(:kind, :about_kind, :about_id, :hold_id)
     assert_empty item.facts
-    assert_equal choices_for(item.kind), item.choices
+    assert_equal %w[change_budget resume_project other], choices_for(item.kind)
+    assert_equal %w[change_budget resume_project other], item.choices
     cause = events.select { |event| event.type == "project.paused" }.sole
     opened = events.select { |event| event.type == "inbox.opened" }.sole
     assert_equal [ item.id, project.id, nil, "app", nil, cause.id ],
       opened.values_at(:subject_id, :project_id, :task_id, :actor_kind, :actor_id, :cause_id)
+
+    # A recommendation can charge only a task's project. Paying for a
+    # project item's recommendation itself would change the suggested limit's floor.
+    orchestrator = scenario.seat(role: "orchestrator")
+    assert_completed seat_command(orchestrator, "declare_capabilities", { "capabilities" => [ "propose_solutions" ] })
+    refute Job.exists?(workspace_id: scenario.workspace_id, target_id: item.id, kind: "propose_solutions")
+    assert_nil Leverage::Jobs.next_for(orchestrator)
+    assert_refused "not_eligible", claim_job(orchestrator)
   end
 
   private

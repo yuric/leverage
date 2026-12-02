@@ -62,6 +62,7 @@ final class TaskPageModel {
 
     enum HistoryAction: Equatable {
         case comment
+        case mention(UUID)
         case answer(UUID)
     }
 
@@ -69,7 +70,20 @@ final class TaskPageModel {
     private(set) var state: State = .loading
     private(set) var page: TaskPage?
     var selectedHistory: History = .comments
-    var commentText = ""
+    var commentDraft = MentionDraft()
+    var commentAskingAnotherThan: UUID?
+    var commentText: String {
+        get { commentDraft.text }
+        set { commentDraft.text = newValue }
+    }
+    var showsDelegatePicker = false
+    var showsLabelPicker = false
+    @ObservationIgnored private var labelRetry: (ids: [UUID], key: IdempotencyKey)?
+    var delegation: TaskDelegation? { page?.delegation }
+    var delegateChoices: [NamedSeat] { delegation?.choices ?? [] }
+    var canClearDelegate: Bool { delegation?.canClear == true }
+    @ObservationIgnored private var delegateRetry: (seat: UUID?, key: IdempotencyKey)?
+    @ObservationIgnored private var mentionKeys: [UUID: [Bool: IdempotencyKey]] = [:]
     var answerTexts: [UUID: String] = [:]
     /// The form of a Backlog task.
     var draft = ContractDraft() {
@@ -80,6 +94,25 @@ final class TaskPageModel {
             sendRequest = nil
         }
     }
+    var tagCommand: TaskPageCommand?
+    @ObservationIgnored private var tagRetry: (action: OwnerTagAction, key: IdempotencyKey)?
+
+    var canManageTags: Bool {
+        guard let page else { return false }
+        return !isContentDeleted && ![.done, .cancelled].contains(page.task.state)
+    }
+    var allowsBlockedTag: Bool { page.map { TagDraft.allowsBlocked($0.task.state) } ?? false }
+
+    func updateTag(_ action: OwnerTagAction) async {
+        guard canManageTags, !isBusy else { return }
+        let key = tagRetry.flatMap { $0.action == action ? $0.key : nil } ?? IdempotencyKey()
+        tagRetry = (action, key)
+        let saved = await run { _ = try await self.api.updateTag(taskID: self.taskID, action, key: key).completedResult() }
+        if saved || !keyIsKept { tagRetry = nil }
+        if saved { tagCommand = nil }
+        if saved || !keyIsKept { await load() }
+    }
+
     private(set) var isBusy = false
     /// Why the last button did not work.
     private(set) var actionFailure: ShellCopy?
@@ -92,6 +125,7 @@ final class TaskPageModel {
     @ObservationIgnored private let noteRead: @MainActor (Int) -> Void
     @ObservationIgnored private var subscription: EventFeed.Subscription?
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var menuRead: Task<Void, Never>?
     @ObservationIgnored private var prefilling = false
     @ObservationIgnored private var draftTouched = false
     @ObservationIgnored private var sendKey: IdempotencyKey?
@@ -104,7 +138,7 @@ final class TaskPageModel {
     @ObservationIgnored private var resumeKey: IdempotencyKey?
     @ObservationIgnored private var rerunKeys: [UUID: IdempotencyKey] = [:]
     @ObservationIgnored private var draftKey: IdempotencyKey?
-    @ObservationIgnored private var commentRetry: (text: String, key: IdempotencyKey)?
+    @ObservationIgnored private var commentRetry: (request: AddCommentRequest, key: IdempotencyKey)?
     @ObservationIgnored private var answerRetries: [UUID: (text: String, key: IdempotencyKey)] = [:]
     @ObservationIgnored private var accounts: [UUID: CardAccount] = [:]
     @ObservationIgnored private var accountNames: [UUID: String] = [:]
@@ -237,7 +271,22 @@ final class TaskPageModel {
 
     var showsCommentComposer: Bool { page != nil && !isContentDeleted }
     var isCommentTooLong: Bool { commentText.unicodeScalars.count > AddCommentRequest.textLimit }
-    var canAddComment: Bool { showsCommentComposer && !isBusy && !isCommentTooLong && nonEmpty(commentText) != nil }
+    var canAddComment: Bool {
+        showsCommentComposer && !isBusy && !isCommentTooLong && nonEmpty(commentText) != nil &&
+            (canMentionInComment || commentDraft.seatIDs.isEmpty)
+    }
+    var canMentionInComment: Bool { showsCommentComposer && page?.task.state != .cancelled }
+
+    func mentions(for entry: TaskThreadEntry) -> [OwnerMentionStatus] {
+        guard case .comment(let id) = entry.id, let page,
+              let comment = page.comments.first(where: { $0.id == id }) else { return [] }
+        let ids = Set(comment.mentionIDs)
+        return page.mentions.filter { ids.contains($0.id) }
+    }
+
+    func mentionedName(_ id: UUID?) -> String {
+        id.flatMap { seatNames[$0] } ?? BoardCopy.anAgent.text
+    }
 
     func isWaitingForAnswer(_ questionID: UUID) -> Bool {
         guard let page, !isContentDeleted,
@@ -474,6 +523,29 @@ final class TaskPageModel {
 
     // MARK: reading
 
+    /// The menu can open the page before its first read finishes. Keep
+    /// that read available when dismissing the menu cancels its view task.
+    func loadIfNeeded() async {
+        guard page == nil else { return }
+        if let menuRead {
+            await menuRead.value
+            return
+        }
+        let read = Task { await load() }
+        menuRead = read
+        await read.value
+        menuRead = nil
+    }
+
+    /// When no menu read is running, the newly shown page reads for itself.
+    func loadOnPresentation() async {
+        if let menuRead {
+            await menuRead.value
+        } else {
+            await load()
+        }
+    }
+
     func load() async {
         generation += 1
         let mine = generation
@@ -528,11 +600,7 @@ final class TaskPageModel {
         filled.details = page.task.details ?? ""
         filled.workReference = page.task.workReference ?? ""
         filled.priority = page.task.priority
-        filled.criteriaText = page.criteria.filter { $0.kind == .build }
-            .sorted { $0.position < $1.position }.map(\.text).joined(separator: "\n")
-        if let review = page.criteria.first(where: { $0.kind == .review }) {
-            filled.reviewCriterionText = review.text
-        }
+        filled.fillCriteria(from: page.criteria)
         prefilling = true
         draft = filled
         prefilling = false
@@ -555,19 +623,85 @@ final class TaskPageModel {
 
     func addComment() async {
         guard canAddComment else { return }
-        let text = commentText
-        let key = (commentRetry?.text == text ? commentRetry?.key : nil) ?? IdempotencyKey()
-        commentRetry = (text, key)
+        let snapshot = commentDraft
+        let request = AddCommentRequest(text: snapshot.text, mentionedSeatIDs: snapshot.seatIDs)
+        let key = (commentRetry?.request == request ? commentRetry?.key : nil) ?? IdempotencyKey()
+        commentRetry = (request, key)
         let sent = await run(historyAction: .comment) {
-            _ = try await self.api.addComment(taskID: self.taskID, AddCommentRequest(text: text), key: key)
-                .completedResult()
+            _ = try await self.api.addComment(taskID: self.taskID, request, key: key).completedResult()
         }
         if sent {
             commentRetry = nil
-            if commentText == text { commentText = "" }
+            if commentDraft == snapshot { commentDraft = MentionDraft() }
             await load()
         } else if !keyIsKept {
             commentRetry = nil
+        }
+    }
+
+    @discardableResult
+    func changeLabels(to selection: Set<UUID>) async -> Bool {
+        guard allows(.setLabels), selection.count <= SetTaskLabelsRequest.limit else { return false }
+        let ids = selection.sorted { $0.contractString < $1.contractString }
+        let key = labelRetry.flatMap { $0.ids == ids ? $0.key : nil } ?? IdempotencyKey()
+        labelRetry = (ids, key)
+        let changed = await run {
+            _ = try await self.api.setTaskLabels(taskID: self.taskID, labelIDs: ids, key: key).completedResult()
+        }
+        if changed { showsLabelPicker = false }
+        if changed || !keyIsKept {
+            labelRetry = nil
+            await load()
+        }
+        return changed
+    }
+
+    func changeDelegate(to seatID: UUID?) async {
+        guard !isBusy else { return }
+        if let seatID {
+            guard delegateChoices.contains(where: { $0.id == seatID }) else { return }
+        } else {
+            guard canClearDelegate else { return }
+        }
+        let key = delegateRetry.flatMap { $0.seat == seatID ? $0.key : nil } ?? IdempotencyKey()
+        delegateRetry = (seatID, key)
+        let changed = await run {
+            let answer = if let seatID {
+                try await self.api.setDelegate(taskID: self.taskID, seatID: seatID, key: key)
+            } else {
+                try await self.api.clearDelegate(taskID: self.taskID, key: key)
+            }
+            _ = try answer.completedResult()
+        }
+        if changed { showsDelegatePicker = false }
+        if changed || !keyIsKept {
+            delegateRetry = nil
+            await load()
+        }
+    }
+
+    func updateMention(_ shown: OwnerMentionStatus, rearm: Bool) async {
+        let id = shown.id
+        guard !isBusy, let current = page?.mentions.first(where: { $0.id == id }) else { return }
+        if rearm {
+            guard shown.canAskAgain else { return }
+        } else {
+            guard current.state == .waiting || current.state == .started else { return }
+        }
+        let fixedKey = rearm ? shown.askAgainKey : nil
+        let key = fixedKey ?? mentionKeys[id, default: [:]][rearm] ?? IdempotencyKey()
+        if fixedKey == nil { mentionKeys[id, default: [:]][rearm] = key }
+        let changed = await run(historyAction: .mention(id)) {
+            let result = if rearm {
+                try await self.api.askMentionAgain(mentionID: id, key: key)
+            } else {
+                try await self.api.withdrawMention(mentionID: id, key: key)
+            }
+            _ = try result.completedResult()
+        }
+        if changed || !keyIsKept {
+            mentionKeys[id, default: [:]][rearm] = nil
+            await load()
         }
     }
 

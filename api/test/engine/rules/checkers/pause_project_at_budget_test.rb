@@ -9,7 +9,7 @@ module Leverage
 
       def evaluate(task, subject: nil, project: nil)
         event = scenario.append("cost.reported", task: task, subject: subject, project_id: project&.id,
-          payload: { tokens: 0, spend: 0 })
+          payload: { tokens: 0, spend: 0, run_ceiling_reached: false })
         request = request_for(task, "cost.reported", params: { "event_id" => event.id })
           .with(subject_kind: "event", subject_id: event.id, project_id: event.project_id)
         Gating.evaluate(request)

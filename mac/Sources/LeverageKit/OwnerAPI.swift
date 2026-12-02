@@ -30,12 +30,16 @@ public protocol OwnerAPI: Sendable {
     func imaginariumCatalog() async throws -> ImaginariumCatalog
     /// `get_workspace_export`.
     func workspaceExport() async throws -> WorkspaceExport
+    /// `search_workspace`: up to twenty titled destinations in this workspace.
+    func searchWorkspace(query: String) async throws -> WorkspaceSearch
     /// `get_board`.
     func board() async throws -> Board
     /// `get_task`.
     func task(id: UUID) async throws -> TaskPage
     /// `list_seats`.
     func seats() async throws -> SeatsList
+    /// `get_agent_floor` with midnight in the Mac's current time zone.
+    func agentFloor(since: Date) async throws -> AgentFloor
     /// `list_credentials`.
     func credentials() async throws -> CredentialsList
     /// `get_system_health`.
@@ -45,7 +49,35 @@ public protocol OwnerAPI: Sendable {
     func helperRequest(id: UUID, wait: Int?, changedAfter: Date?) async throws -> HelperRequestStatus
     /// `list_inbox`: the open Needs you items whose `inbox.opened` is after
     /// `afterSeq`; with `wait`, a long poll that answers when one opens.
+    func submitSolution(_ command: InboxSolutionCommand, key: IdempotencyKey) async throws -> PlainOutcome
+    func inboxNavigation(_ binding: SolutionBinding) async throws -> InboxNavigation
+
     func listInbox(afterSeq: Int?, wait: Int?) async throws -> InboxPage
+
+    // Labels and views.
+
+    func labels() async throws -> LabelsList
+    func createLabel(_ request: LabelRequest, key: IdempotencyKey) async throws -> CommandOutcome<LabelCreated>
+    func changeLabel(id: UUID, _ request: LabelRequest, key: IdempotencyKey) async throws -> PlainOutcome
+    func removeLabel(id: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func setTaskLabels(taskID: UUID, labelIDs: [UUID], key: IdempotencyKey) async throws -> PlainOutcome
+    func views() async throws -> ViewsList
+    func viewTasks(id: UUID) async throws -> ViewTasks
+    func saveView(_ request: SaveViewRequest, key: IdempotencyKey) async throws -> CommandOutcome<ViewSaved>
+    func removeView(id: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+
+    // Chat and delegation.
+
+    func ownerChat(before: UUID?) async throws -> OwnerChatPage
+    func postChatMessage(_ request: PostChatMessageRequest, key: IdempotencyKey) async throws -> CommandOutcome<ChatPosted>
+    func deleteChatMessage(messageID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func withdrawMention(mentionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func askMentionAgain(mentionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func replyToAgentMention(mentionID: UUID, text: String, binding: SolutionBinding?, key: IdempotencyKey) async throws
+        -> PlainOutcome
+    func dismissAgentMention(mentionID: UUID, binding: SolutionBinding?, key: IdempotencyKey) async throws -> PlainOutcome
+    func setDelegate(taskID: UUID, seatID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func clearDelegate(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
 
     // Tasks.
 
@@ -177,6 +209,8 @@ public protocol OwnerAPI: Sendable {
     func returnForRework(taskID: UUID, _ request: ReturnForReworkRequest, key: IdempotencyKey) async throws
         -> PlainOutcome
     /// `offer_task_again`.
+    func updateTag(taskID: UUID, _ action: OwnerTagAction, key: IdempotencyKey) async throws -> PlainOutcome
+
     func offerTaskAgain(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     /// `grant_access`.
     func grantAccess(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome

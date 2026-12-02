@@ -12,6 +12,7 @@
   "can_review": false,
   "can_act": true,
   "can_run_commands": true,
+  "can_disable_file_and_shell_tools": false,
   "tool": {
     "name": "agy",
     "version_arguments": [
@@ -107,6 +108,11 @@
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/docs/adr/0022-providers-and-harnesses.md?plain=1#L86-L88",
       "evidence": "PRD",
       "note": "Its tool is looked for only in the folders every tool shares."
+    },
+    "can_disable_file_and_shell_tools": {
+      "source": "https://antigravity.google/docs/hooks?tab=cli",
+      "evidence": "unverified",
+      "note": "Antigravity CLI 1.5.21: --settings accepts a session tool policy. Global and workspace hooks load separately, including hooks from plugins. Disabling every such hook for one invocation is unverified."
     }
   }
 }

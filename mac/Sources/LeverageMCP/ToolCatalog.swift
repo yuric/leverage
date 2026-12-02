@@ -14,6 +14,7 @@ struct ToolDefinition: Sendable {
 
 struct ToolCatalog: Sendable {
     let tools: [ToolDefinition]
+    let capabilities: [SeatCapability] = [.mention, .proposeSolutions]
 
     init(role: SeatRole? = nil) {
         if let role {
@@ -40,6 +41,8 @@ struct ToolCatalog: Sendable {
                 "description": .string("Reuse the returned key when retrying the same command.")
             ])
         }
+        // The bundled MCP client always asks for its own join instructions.
+        if operation == .getJoin { properties.removeValue(forKey: "connection") }
         if operation == .getNext {
             properties["wait"] = .object([
                 "type": .string("integer"), "minimum": .number(0), "maximum": .number(Double(NextWait.maximum)),

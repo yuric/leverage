@@ -9,8 +9,32 @@ enum ExportCopy: OwnerFacingCopy {
     case fileTitle, fileExportedAt, keepPrivateHeading, keepPrivate
     case leftOutProjects, leftOutTasks
 
+    case delegate, labels, views, chat, tags, deletedTask, reason, layout, grouping, sorting
+    case projects, agents, states, priority, noDelegate, removedLabels, blocked, waitingOnYou, hoursInState, yes, no
+
     var text: String {
         switch self {
+        case .delegate: "Delegate"
+        case .labels: "Labels"
+        case .views: "Views"
+        case .chat: "Chat"
+        case .tags: "Tags"
+        case .deletedTask: "a deleted task"
+        case .reason: "Reason"
+        case .layout: "Layout"
+        case .grouping: "Grouping"
+        case .sorting: "Sort"
+        case .projects: "Projects"
+        case .agents: "Agents"
+        case .states: "States"
+        case .priority: "Priority"
+        case .noDelegate: "No delegate"
+        case .removedLabels: "Removed labels"
+        case .blocked: "Has an open Blocked tag"
+        case .waitingOnYou: "Waiting on you"
+        case .hoursInState: "Minimum hours in state"
+        case .yes: "Yes"
+        case .no: "No"
         case .menuItem: "Export Workspace…"
         case .panelPrompt: "Export"
         case .panelMessage:

@@ -106,7 +106,7 @@ class AnalyticsWorld
   # A cost.reported for building (subject nil), a review or a job.
   def cost(at:, tokens:, spend:, task: nil, actor: nil, subject: nil, project_id: :task)
     event("cost.reported", at: at, task: task, actor: actor, subject: subject, project_id: project_id,
-      payload: { tokens: tokens, spend: spend })
+      payload: { tokens: tokens, spend: spend, run_ceiling_reached: false })
   end
 
   def inbox(kind:, about:, at:, resolved: nil)

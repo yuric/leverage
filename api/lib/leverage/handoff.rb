@@ -47,7 +47,7 @@ module Leverage
     # spend, ADR 0024 item 12) never has one, even over a stored reset: the
     # credential stays limited until a Verify passes (HE-2) or a reading
     # shows room in the spend window. A sign-out: state signed_out. The
-    # seat's run is recorded as ended (HD-10).
+    # seat's run is recorded as ended (HD-10) except for a mention attempt.
     #
     # kind        - "limit" or "signed_out".
     # task:, review:, job: - the work the run was doing: the task, the
@@ -57,22 +57,23 @@ module Leverage
     #
     # Returns the first Event.
     def interrupt(ctx, credential:, seat:, kind:, task: nil, review: nil, job: nil, window: nil, reset_at: nil,
-                  observed_at: nil)
-      on = task || work_task(review || job)
-      payload = { seat_id: seat.id, review_id: review&.id, job_id: job&.id }
+                  observed_at: nil, mention_attempt: nil, project_id: nil)
+      on = task || (work_task(review || job) if review || job)
+      payload = { seat_id: seat.id, review_id: review&.id, job_id: job&.id, mention_attempt_id: mention_attempt&.id }
       if kind == "limit"
         reset = reset_at if window != SPEND && plausible_reset?(window, reset_at, observed_at)
         stored = credential.limited_until
         since = credential.limited?(ctx.at) ? credential.limited_since : ctx.at
         until_at = reset && stored && stored > reset ? stored : reset
         credential.update!(limited_since: since, limited_until: (until_at unless window == SPEND))
-        first = ctx.emit("credential.limit_reached", task: on, subject: credential,
+        first = ctx.emit("credential.limit_reached", task: on, project_id: on&.project_id || project_id, subject: credential,
           payload: payload.merge(window: window, reset_at: reset&.utc&.iso8601(6)))
       else
         credential.update!(state: "signed_out")
-        first = ctx.emit("credential.signed_out", task: on, subject: credential, payload: payload)
+        first = ctx.emit("credential.signed_out", task: on, project_id: on&.project_id || project_id, subject: credential, payload: payload)
       end
-      SeatRuns.ended_by_interruption(seat, kind)
+      # A reply's isolated run is separate from the seat and its held work.
+      SeatRuns.ended_by_interruption(seat, kind) unless mention_attempt
       first
     end
 
@@ -345,7 +346,7 @@ module Leverage
       needs_you = Holds.needs_you_item(reason, credential_kind: credential.kind)
       item = InboxItem.create!(workspace_id: task.workspace_id, kind: needs_you.fetch("item"), about_kind: "task",
         about_id: task.id, hold_id: open.id, credential_id: credential.id, facts: { credential_id: credential.id },
-        opened_at: ctx.at, choices: needs_you.fetch("choices").map { |entry| entry.fetch("choice") })
+        opened_at: ctx.at, choices: needs_you.fetch("choices").pluck("choice"))
       actor_kind, actor_id = ctx.actor
       ctx.emit("inbox.opened", task: task, subject: item, cause_id: cause&.id, actor_kind: actor_kind, actor_id: actor_id,
         payload: { kind: item.kind })

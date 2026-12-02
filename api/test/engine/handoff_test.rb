@@ -81,7 +81,7 @@ class HandoffTest < ActiveSupport::TestCase
     end
 
     verified, closed, switched, resolved = written
-    assert_equal %w[credential.verified hold.closed credential.switched inbox.resolved], written.map(&:type)
+    assert_equal %w[credential.verified hold.closed credential.switched inbox.resolved job.withdrawn], written.map(&:type)
     assert_equal [ @hold.id, verified.id, "app", scenario.helper.id ],
       [ closed.subject_id, closed.cause_id, closed.actor_kind, closed.actor_id ]
     assert_equal({ "reason" => "credential_signed_out", "rule_id" => nil, "credential_id" => @claude_a.id,
@@ -130,14 +130,15 @@ class HandoffTest < ActiveSupport::TestCase
 
     opened = events_written { as_helper { |ctx| H.reevaluate(ctx, signed_out: grok_z, cause: signed_out) } }
     item = InboxItem.find_by!(hold_id: hold.id)
-    assert_equal [ [ "inbox.opened", item.id ] ], typed(opened)
+    job = Job.find_by!(target_id: item.id, kind: "propose_solutions")
+    assert_equal [ [ "inbox.opened", item.id ], [ "job.queued", job.id ] ], typed(opened)
     assert_equal [ signed_out.id, task.id ], [ opened.first.cause_id, opened.first.task_id ]
 
     resolved = events_written do
       as_helper { |ctx| H.reevaluate(ctx, verified: grok_z, cause: verify(ctx, grok_z), choice: "sign_in_again") }
     end
-    assert_equal [ [ "credential.verified", grok_z.id ], [ "inbox.resolved", item.id ] ], typed(resolved)
-    assert_equal({ "choice" => "sign_in_again" }, resolved.last.payload)
+    assert_equal [ [ "credential.verified", grok_z.id ], [ "inbox.resolved", item.id ], [ "job.withdrawn", job.id ] ], typed(resolved)
+    assert_equal({ "choice" => "sign_in_again" }, resolved[-2].payload)
     assert_nil hold.reload.closed_at, "the hold waits for the reset (L661)"
     assert_equal "resolved", item.reload.state
   end
@@ -188,7 +189,7 @@ class HandoffTest < ActiveSupport::TestCase
       as_helper { |ctx| H.reevaluate(ctx, verified: codex, cause: verify(ctx, codex), choice: "sign_in_again") }
     end
 
-    assert_equal %w[credential.verified inbox.resolved inbox.opened], written.map(&:type)
+    assert_equal %w[credential.verified inbox.resolved job.withdrawn inbox.opened], written.map(&:type)
     assert_equal "resolved", item.reload.state
     assert_nil hold.reload.closed_at
     opened = InboxItem.find_by!(hold_id: hold.id, state: "open")
@@ -268,7 +269,7 @@ class HandoffTest < ActiveSupport::TestCase
 
     written = events_written { after_swapping_positions(own, dated) }
 
-    assert_equal %w[credential.order_changed credential.order_changed inbox.opened], written.map(&:type)
+    assert_equal %w[credential.order_changed credential.order_changed inbox.opened job.queued], written.map(&:type)
     item = InboxItem.find_by!(hold_id: hold.id, state: "open")
     assert_equal [ "account_signed_out", first_signed_out.id, { "credential_id" => first_signed_out.id } ],
       [ item.kind, item.credential_id, item.facts ]
@@ -306,7 +307,7 @@ class HandoffTest < ActiveSupport::TestCase
 
     written = events_written { after_swapping_positions(own, signed_out) }
 
-    assert_equal %w[credential.order_changed credential.order_changed inbox.resolved inbox.opened], written.map(&:type)
+    assert_equal %w[credential.order_changed credential.order_changed inbox.resolved job.withdrawn inbox.opened], written.map(&:type)
     assert_equal "resolved", previous.reload.state
     item = InboxItem.find_by!(hold_id: hold.id, state: "open")
     assert_equal [ "limit_with_no_reset_time", own.id ], [ item.kind, item.credential_id ]

@@ -35,7 +35,7 @@ class AllowAnotherRoundTest < ActiveSupport::TestCase
 
     assert_equal 1, @task.reload.extra_rounds
     assert held.reload.closed_at
-    assert_equal %w[hold.closed inbox.resolved], written.map(&:type)
+    assert_equal %w[hold.closed inbox.resolved job.withdrawn], written.map(&:type)
     closed, resolved = written
     assert_equal [ "owner", @owner.id, "hold", held.id ], [ closed.actor_kind, closed.actor_id, closed.subject_kind, closed.subject_id ]
     assert_nil closed.payload["lease_seat_id"]

@@ -16,6 +16,7 @@ module Leverage
       NAMESPACE = "3c9f6a0e-6d3b-4f21-9a57-0b6e2d4c8f15"
 
       SYMBOL = /\A\$[a-z][a-z_]*:[a-z0-9][a-z0-9_]*\z/
+      ACCESS_READ_KEY = /\Aaccess-read-(\$access_response:[a-z0-9][a-z0-9_]*)\z/
       EVENT = /\A@event:([1-9][0-9]*)\z/
       TIME = /\A@t:(-?[0-9]+)\z/
 
@@ -68,6 +69,10 @@ module Leverage
       private
 
       def bind_string(value)
+        if (match = ACCESS_READ_KEY.match(value))
+          return "access-read-#{id(match[1])}"
+        end
+
         return value unless value.start_with?("$", "@")
         return id(value) if SYMBOL.match?(value)
 

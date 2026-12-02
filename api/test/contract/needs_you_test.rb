@@ -56,7 +56,7 @@ class NeedsYouTest < Minitest::Test
     entry = item("token_stopped")
     refute_nil entry, "no item token_stopped"
     assert_equal %w[task credential_signed_out api_token], entry.values_at("about", "hold_reason", "credential_kind")
-    assert_equal [ %w[verify verify_credential], %w[remove remove_credential] ],
+    assert_equal [ %w[verify verify_credential], %w[remove remove_credential], %w[other add_task_comment] ],
       entry["choices"].map { |choice| choice.values_at("choice", "operation_id") }
     assert_equal({ "type" => "object", "additionalProperties" => false,
                    "properties" => { "credential_id" => { "type" => "string", "format" => "uuid" } },
@@ -90,10 +90,45 @@ class NeedsYouTest < Minitest::Test
     end
   end
 
+  def test_every_numbered_owner_command_accepts_the_same_displayed_option_binding
+    document = Leverage::Contract.openapi
+    operations = items.flat_map { |entry| entry.fetch("choices") }
+      .flat_map { |choice| choice.values_at("operation_id", "settle_operation_id") }.compact.uniq
+    operations.each do |id|
+      route = operation(id)
+      body = document.dig("paths", route.fetch("path"), route.fetch("method").downcase,
+        "requestBody", "content", "application/json", "schema")
+      refute_nil body, "#{id} has no request body for the option binding"
+      if body.key?("$ref")
+        component = body.fetch("$ref").split("/").last
+        body = document.dig("components", "schemas", component)
+      end
+      assert_equal({ "$ref" => "#/components/schemas/SolutionBinding" }, body.dig("properties", "binding"), id)
+    end
+
+    navigation = operation("get_inbox_navigation")
+    parameters = document.dig("paths", navigation.fetch("path"), "get", "parameters")
+    assert_equal %w[choice revision], parameters.select { |param| param["in"] == "query" && param["required"] }.map { |param| param.fetch("name") }.sort
+  end
+
   def test_a_stopped_action_offers_override_only_when_a_check_stopped_it
     refute_includes offered("stopped_action", %w[no_action_started]), "override_once"
     assert_includes offered("stopped_action", %w[no_action_started stopped_by_check]), "override_once"
     refute_includes offered("stopped_action", %w[stopped_by_check]), "return_for_rework"
+  end
+
+  def test_question_access_and_owner_mention_facts_store_only_references
+    ids = {
+      "question_passed_on" => %w[question_id],
+      "access_request" => %w[access_request_id asking_seat_id],
+      "agent_mentioned_you" => %w[seat_id mention_ids]
+    }
+    ids.each do |kind, keys|
+      facts = items.find { |item| item.fetch("item") == kind }.fetch("facts")
+      assert_equal keys.sort, facts.fetch("properties").keys.sort
+      assert_equal false, facts.fetch("additionalProperties")
+      facts.fetch("properties").each_value { |property| assert_equal "uuid", property.fetch("items", property).fetch("format") }
+    end
   end
 
   def test_facts_are_closed_object_schemas
@@ -122,7 +157,7 @@ class NeedsYouTest < Minitest::Test
     entry = item("agent_task_incomplete")
     refute_nil entry, "no item agent_task_incomplete"
     assert_equal [ "task", nil ], entry.values_at("about", "hold_reason")
-    assert_equal %w[complete_contract draft_contract cancel_task], entry["choices"].map { |choice| choice["operation_id"] }
+    assert_equal %w[complete_contract draft_contract cancel_task add_task_comment], entry["choices"].map { |choice| choice["operation_id"] }
     assert_equal %w[seat_id], entry.dig("facts", "required")
     refute_nil entry["closes"]
   end
@@ -159,7 +194,8 @@ class NeedsYouTest < Minitest::Test
   def test_agents_at_the_task_limit
     entry = item("agent_tasks_at_limit")
     refute_nil entry, "no item agent_tasks_at_limit"
-    assert_equal [ "workspace", nil, [] ], entry.values_at("about", "hold_reason", "choices")
+    assert_equal [ "workspace", nil ], entry.values_at("about", "hold_reason")
+    assert_equal [ %w[other add_inbox_note] ], entry["choices"].map { |choice| choice.values_at("choice", "operation_id") }
     assert_includes entry["closes"], "fewer than 50"
   end
 end

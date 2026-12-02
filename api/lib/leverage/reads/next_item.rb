@@ -21,11 +21,14 @@ module Leverage
     #   resume            a hold on the seat's task has closed
     #                     (tasks.resume_pending_since, DB-35).
     #   answer            an unread answer, or overturn, to a question this
-    #                     seat asked on a task it still holds.
+    #                     seat asked on a task it still holds, or an unread
+    #                     response to its open access request on that task
+    #                     (FR-138).
     #   action            the builder has a fresh Finishing lease and has
     #                     not acknowledged its briefing under that lease.
     #   rework            a failed review or the owner sent the task back
     #                     under a fresh lease it has not acknowledged.
+    #   mention           the seat has a waiting, armed mention it may start.
     #   job               Jobs has a job the seat may claim or already
     #                     holds (L527): the one claim-next would give it.
     #   review, task      Eligibility has a review or a task for a seat that
@@ -35,7 +38,7 @@ module Leverage
     #   none              nothing above is true.
     #
     # While a hold is open on the seat's task the answer is none (EN-13),
-    # unless a command outcome waits; a lease past its due time counts as
+    # unless a command outcome, access response or mention waits. A past-due lease counts as
     # ended, with nothing written (EN-14).
     #
     # What a seat may claim is Eligibility's and Jobs', and what the
@@ -68,7 +71,13 @@ module Leverage
           task = held_tasks(seat).take
           review = held_review(seat)
           item = (task && task_item(seat, task)) || (review && review_item(seat, review))
+          return item if item && !%w[action rework].include?(item.fetch("kind"))
+
+          access = unread_access(seat, task) if task
+          return access if access
           return item if item
+          mention = Mentions.offer(seat)
+          return item("mention", mention) if mention
           return NONE.dup if task || review
 
           waiting(seat) || NONE.dup
@@ -135,7 +144,19 @@ module Leverage
         def unread_answer(seat, task)
           id = ::Question.where(workspace_id: seat.workspace_id, task_id: task.id, asking_seat_id: seat.id,
             read_at: nil, outcome: %w[answered overturned]).order(:asked_at, :id).pick(:id)
-          id && item("answer", id)
+          id && item("answer", id).merge("answer_kind" => "question")
+        end
+
+        def unread_access(seat, task)
+          return unless Roles.acts_as?(seat.role, "builder")
+
+          open_holds = Hold.where(workspace_id: seat.workspace_id, task_id: task.id, reason: "access", closed_at: nil).select(:id)
+          id = AccessResponse.joins(:access_request)
+            .where(workspace_id: seat.workspace_id, read_at: nil,
+              access_requests: { workspace_id: seat.workspace_id, task_id: task.id,
+                asking_seat_id: seat.id, hold_id: open_holds })
+            .where.not(text: nil).order(:created_at, :id).pick(:access_request_id)
+          id && item("answer", id).merge("answer_kind" => "access", "task_id" => task.id)
         end
 
         def review_item(seat, review)

@@ -175,7 +175,7 @@ module Leverage
     def open_budget_item(ctx, project, cause)
       return if budget_items(project).exists?
 
-      choices = Holds.needs_you_item(PAUSE_REASON).fetch("choices").map { |choice| choice.fetch("choice") }
+      choices = Holds.needs_you_item(PAUSE_REASON).fetch("choices").pluck("choice")
       inbox = budget_items(project).create!(choices: choices, facts: {}, opened_at: ctx.at)
       ctx.emit("inbox.opened", project_id: project.id, subject: inbox, actor_kind: "app", actor_id: nil,
         cause_id: cause.id, payload: { kind: inbox.kind })
@@ -190,6 +190,6 @@ module Leverage
     end
 
     private_class_method :brief_rows, :compare_brief, :project_tasks, :each_task, :open_holds, :open_hold, :budget_items,
-      :open_budget_item, :resolve_budget_item
+      :open_budget_item
   end
 end

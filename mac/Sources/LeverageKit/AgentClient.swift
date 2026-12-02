@@ -77,6 +77,10 @@ public struct AgentClient: AgentAPI {
         try await transport.command(.submitTask, path: ["id": taskID.contractString], body: request, key: key)
     }
 
+    public func updateTag(taskID: UUID, tagID: UUID, _ action: HolderTagAction, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(action.operation, path: ["id": taskID.contractString, "tid": tagID.contractString], body: action, key: key)
+    }
+
     public func releaseTask(taskID: UUID, reason: ReleaseReason, key: IdempotencyKey) async throws -> PlainOutcome {
         try await transport.command(
             .releaseTask, path: ["id": taskID.contractString], body: ReleaseTaskRequest(reason: reason), key: key)
@@ -124,7 +128,8 @@ public struct AgentClient: AgentAPI {
 extension AgentClient {
     public func addComment(taskID: UUID, _ request: AddCommentRequest, key: IdempotencyKey) async throws
         -> CommandOutcome<AddCommentResult> {
-        try await transport.command(.addComment, path: ["id": taskID.contractString], body: request, key: key)
+        try await transport.command(.addComment, path: ["id": taskID.contractString],
+                                    body: AddCommentRequest(text: request.text), key: key)
     }
 
     public func askQuestion(taskID: UUID, _ request: AskQuestionRequest, key: IdempotencyKey) async throws
@@ -137,8 +142,17 @@ extension AgentClient {
             .getQuestion, path: ["id": taskID.contractString, "qid": questionID.contractString])
     }
 
+    public func getAccessResponse(taskID: UUID, requestID: UUID) async throws -> AccessRequest {
+        try await transport.read(.getAccessResponse, AccessRequest.self,
+                                 path: ["id": taskID.contractString, "rid": requestID.contractString])
+    }
+
+    public func declareCapabilities(_ request: CapabilityDeclaration, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(.declareCapabilities, body: request, key: key)
+    }
+
     public func requestAccess(taskID: UUID, _ request: RequestAccessRequest, key: IdempotencyKey) async throws
-        -> PlainOutcome {
+        -> CommandOutcome<AccessRequested> {
         try await transport.command(.requestAccess, path: ["id": taskID.contractString], body: request, key: key)
     }
 

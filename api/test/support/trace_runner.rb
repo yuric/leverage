@@ -2,6 +2,8 @@ require "digest"
 require "json"
 require "set"
 require "time"
+require_relative "http_calls"
+require_relative "openapi_assertions"
 
 # Runs a golden trace through the engine (PRD test 8; milestone 2 plan TS-8)
 # and compares what it writes with what the trace expects, event for event
@@ -10,7 +12,8 @@ require "time"
 # The trace's setup (the owner, the helper, the credentials, the seats and
 # the projects, with the ids TraceBinder gives their symbols) is built by
 # Scenario#seed, which appends the setup's events through EventLog; only the
-# trace's commands go through Transitions.apply.
+# trace’s commands go through Transitions.apply. Reads reach the actual API with
+# the calling seat’s, owner’s or helper’s token.
 #
 # The engine makes its own ids and reads its own clock (EN-18); the reclaim timer
 # uses an elapsed clock because its expiry event is immutable. A trace's symbols are matched, not bound in advance:
@@ -215,13 +218,15 @@ class TraceRunner
       place_polls(command)
       if command.fetch("caller") == "app"
         make_due(command, index)
-        if following && following.fetch("caller") != "app" && following.fetch("at") == command.fetch("at")
-          run_command(following, index + 1, timer: [ command, index ])
-          index += 2
-        else
-          run_timer(command, index)
-          index += 1
+        together = following && following.fetch("caller") != "app" && following.fetch("command") != "read" && following.fetch("at") == command.fetch("at")
+        with_timer_clock(command, index) do
+          if together
+            run_command(following, index + 1, timer: [ command, index ])
+          else
+            run_timer(command, index)
+          end
         end
+        index += together ? 2 : 1
       else
         run_command(command, index)
         index += 1
@@ -358,7 +363,44 @@ class TraceRunner
 
   # --- running -----------------------------------------------------------
 
+  # GETs use the actual controller, seat token and database. The access
+  # read is significant even on a repeat: compare every row written since
+  # this request started, including when the trace expects none.
+  def run_read(command, index, token)
+    where = label(command, index)
+    @command_seconds = seconds(command.fetch("at"))
+    operation = HttpCalls.operation(command.fetch("operation_id"))
+    path = HttpCalls.path(operation.fetch("operation_id"), resolve(command.fetch("path_params")))
+    before = scenario.workspace.reload.last_seq
+    session = ActionDispatch::Integration::Session.new(Rails.application)
+    session.get(path, params: resolve(command.fetch("query", {})), headers: { "Authorization" => "Bearer #{token}" })
+    response = session.response
+    expect = command.fetch("expect")
+    written = Event.where(workspace_id: workspace_id).where("seq > ?", before).order(:seq).to_a
+    compare_events(expect.fetch("events"), written, where)
+    compare_steps([ expect ], written, where)
+    return fail_at(where, "GET answered #{response.status}, expected 200") unless response.status == 200
+
+    pointer = Leverage::Contract.openapi.dig("paths", operation.fetch("path"), "get", "responses", "200", "content", "application/json", "schema", "$ref")
+    result = response.parsed_body
+    errors = OpenapiAssertions.schemer.ref(pointer).validate(result).map { |error| error.fetch("error") }
+    return fail_at(where, "GET response does not match #{pointer}: #{errors.inspect}") unless errors.empty?
+
+    expect.fetch("result_fields", {}).each { |field, value| match_value(value, result[field], where, "result #{field}") }
+  end
+
+  def read_token(command)
+    kind, id = caller_of(command)
+    case kind
+    when "seat" then scenario.token_for(Seat.find(id))
+    when "owner" then scenario.token_for(scenario.owner_session(User.find(id)))
+    when "helper" then scenario.token_for(Helper.find(id))
+    end
+  end
+
   def run_command(command, index, timer: nil)
+    return run_read(command, index, read_token(command)) if command.fetch("command") == "read"
+
     where = label(command, index)
     caller_kind, caller_id = caller_of(command)
     params = request_params(command, caller_id)
@@ -372,21 +414,37 @@ class TraceRunner
   def run_timer(command, index)
     request = T::Request.new(command: command.fetch("command"), workspace_id: workspace_id, caller_kind: nil,
       caller_id: nil, key: nil, request_hash: nil, params: {})
-    if request.command == "reclaim_wait"
-      with_reclaim_clock(command) { apply_and_compare(request, [ [ command, index ] ], label(command, index)) }
+    apply_and_compare(request, [ [ command, index ] ], label(command, index))
+  end
+
+  # Keep recorded times intact when a timer refers to a date its trace has
+  # already checked. Advance the workspace clock to the specified sweep time.
+  def with_timer_clock(command, index, &block)
+    case command.fetch("command")
+    when "reclaim_wait"
+      expiry = Event.where(workspace_id: workspace_id, type: "task.lease_expired").order(:seq).last!
+      elapsed = seconds(command.fetch("at")) - trace_seconds(expiry.effective_at)
+      with_workspace_clock(expiry.effective_at + elapsed, &block)
+    when "mention_attempt_expiry"
+      ended = command.dig("expect", "events").find { |event| event.fetch("type") == "mention.attempt_ended" }
+      attempt_id = ended && @ids[ended.dig("payload", "attempt_id")]
+      attempt = MentionAttempt.find_by(workspace_id: workspace_id, id: attempt_id) if attempt_id
+      unless attempt
+        fail_at(label(command, index), "cannot find the mention attempt that expires")
+        return yield
+      end
+
+      elapsed = seconds(command.fetch("at")) - seconds(ended.fetch("effective_at"))
+      with_workspace_clock(attempt.ends_at + elapsed, &block)
     else
-      apply_and_compare(request, [ [ command, index ] ], label(command, index))
+      yield
     end
   end
 
-  # Unlike a lease's stored due time, the recorded expiry time is immutable.
-  # Give this timer the clock at the elapsed time the trace specifies.
-  def with_reclaim_clock(command)
+  def with_workspace_clock(at)
     lock = Leverage::WorkspaceLock
     original = lock.method(:clock)
-    expiry = Event.where(workspace_id: workspace_id, type: "task.lease_expired").order(:seq).last!
-    elapsed = seconds(command.fetch("at")) - trace_seconds(expiry.effective_at)
-    lock.define_singleton_method(:clock) { expiry.effective_at + elapsed }
+    lock.define_singleton_method(:clock) { at }
     yield
   ensure
     lock.define_singleton_method(:clock, original)
@@ -597,11 +655,22 @@ class TraceRunner
     end
     EVENT_IDS.each { |field| match_id(event.fetch(field), row[field], at, field) }
     match_event(event.fetch("cause_id"), row.cause_id, at, "cause_id")
-    command_id = event.fetch("command_id")
-    fail_at(at, "command_id #{row.command_id.inspect}, expected #{command_id.inspect}") if (command_id && key_id(command_id)) != row.command_id
+    key = event.fetch("command_id")
+    if (match = Leverage::Contract::TraceBinder::ACCESS_READ_KEY.match(key.to_s))
+      command_id = AccessRequest.response_read_key(bound(match[1]))
+    else
+      command_id = key && key_id(key)
+    end
+    fail_at(at, "command_id #{row.command_id.inspect}, expected #{key.inspect}") if row.command_id != command_id
     match_time(event.fetch("at"), row.at, at, "at")
     match_time(event.fetch("effective_at"), row.effective_at, at, "effective_at")
-    match_value(event.fetch("payload"), row.payload, at, "payload")
+    payload = event.fetch("payload")
+    if row.type == "task.released" && payload["tag_revisions"]
+      # The release writer orders this complete set by database UUID.
+      # Trace symbols acquire those UUIDs when each tag is added.
+      payload = payload.merge("tag_revisions" => payload.fetch("tag_revisions").sort_by { |tag| bound(tag.fetch("tag_id")) })
+    end
+    match_value(payload, row.payload, at, "payload")
     note_lease(event, row)
   end
 

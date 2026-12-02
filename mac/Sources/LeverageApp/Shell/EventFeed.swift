@@ -44,6 +44,7 @@ final class EventFeed {
     private(set) var revision = 0
     /// The newest batch.
     private(set) var latestEvents: [EventRecord] = []
+    private(set) var latestNotes: [InboxNote] = []
 
     @ObservationIgnored private let owner: any OwnerAPI
     @ObservationIgnored private let waitSeconds: Int
@@ -99,7 +100,7 @@ final class EventFeed {
                 guard cursor == requested else { continue }
                 connection = .live
                 cursor = page.nextAfterSeq
-                if !page.events.isEmpty { deliver(page.events) }
+                if !page.events.isEmpty { deliver(page) }
             } catch is CancellationError {
                 return
             } catch let error as URLError where error.code == .cancelled {
@@ -116,7 +117,9 @@ final class EventFeed {
         }
     }
 
-    private func deliver(_ events: [EventRecord]) {
+    private func deliver(_ page: EventsPage) {
+        let events = page.events
+        latestNotes = page.notes ?? []
         latestEvents = events
         revision += 1
         for handler in handlers.values { handler(events) }

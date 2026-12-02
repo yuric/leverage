@@ -34,6 +34,14 @@ class GoldenTracesTest < ActiveSupport::TestCase
     JSON.parse(JSON.generate(Leverage::Contract.trace(name)))
   end
 
+  test "a read in a trace uses the seated caller's HTTP response and compares its fields" do
+    trace = changed_trace("30-chat-mention-attempts")
+    trace["commands"] = trace.fetch("commands").first(1)
+    assert_equal "get_join", trace.dig("commands", 0, "operation_id")
+    runner = TraceRunner.new(trace["name"], trace: trace).run
+    assert_empty runner.failures, runner.failures.join("\n")
+  end
+
   test "a restart deadline at a different delay fails the trace" do
     trace = changed_trace("27-agent-restart")
     timer = trace.fetch("commands").find { |command| command.fetch("command") == "agent_restart" }

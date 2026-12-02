@@ -20,6 +20,11 @@ module Leverage
           @params = ctx.request.params
           @seat = Seat.find_by(id: ctx.request.caller_id, workspace_id: ctx.workspace.id) || raise(NotFound, "No such seat")
           @task = Task.find_by(id: @params["id"], workspace_id: ctx.workspace.id) || raise(NotFound, "No such task")
+          if @params["job_id"]
+            @job = Job.find_by(workspace_id: ctx.workspace.id, task_id: @task.id, id: @params["job_id"]) || raise(NotFound, "No such job")
+            @live_job = Jobs.live_held_by(ctx.workspace.id, [ @seat.id ], ctx.at).exists?(id: @job.id)
+            return
+          end
           return if @task.holder_seat_id == @seat.id
 
           @job = Jobs.held(@seat, ctx.at)
@@ -28,6 +33,8 @@ module Leverage
         end
 
         def refusals(_ctx)
+          return [ "invalid_state" ] if @params["job_id"] && !@live_job
+
           codes = if @job then []
           elsif @review then Eligibility.review_refusals(@review, @seat)
           else Eligibility.task_refusals(@task, @seat)
@@ -39,9 +46,10 @@ module Leverage
         def hook = nil
 
         def perform(ctx)
+          ceiling_reached = @params["run_ceiling_reached"] == true
           reported = Costs.report(ctx, task: @task, subject: @job || @review, tokens: @params.fetch("tokens"),
-            spend: @params.fetch("spend"))
-          Costs.run_ceiling_reached(ctx, @task.reload, cause: reported) if @params["run_ceiling_reached"] == true
+            spend: @params.fetch("spend"), run_ceiling_reached: ceiling_reached)
+          Costs.run_ceiling_reached(ctx, @task.reload, cause: reported) if ceiling_reached
         end
       end
     end

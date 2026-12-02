@@ -157,6 +157,22 @@ LIST_NAMES = {
     "deploy_stop_causes": "DeployStopCause",
     "deploy_failure_causes": "DeployFailureCause",
     "command_outcomes": "OutcomeKind",
+    "label_colours": "LabelColour",
+    "floor_states": "FloorState",
+    "view_layouts": "ViewLayout",
+    "view_groupings": "ViewGrouping",
+    "view_sortings": "ViewSorting",
+    "seat_capabilities": "SeatCapability",
+    "delegate_clearing_reasons": "DelegateClearingReason",
+    "tag_kinds": "TagKind",
+    "tag_states": "TagState",
+    "tag_resolution_sources": "TagResolutionSource",
+    "mention_states": "MentionState",
+    "mention_attempt_endings": "MentionAttemptEnding",
+    "mention_target_kinds": "MentionTargetKind",
+    "mention_entry_outcomes": "MentionEntryDisposition",
+    "chat_author_kinds": "ChatAuthorKind",
+    "mention_sources": "MentionSource",
 }
 
 # Lists under the registry's "lists" whose values name values of another list
@@ -197,6 +213,8 @@ HOOK_KEYS = {"hooks", "custom_rule_hooks"}
 # Closed values only the interface schema has: (Swift name, component, the
 # property path inside it, a sentence for the comment).
 OPENAPI_ENUMS = [
+    ("AnswerKind", "NextItem", ["answer_kind"], "Which read supplies the answer offered by the server."),
+    ("MentionAlias", "MentionAliasTarget", ["alias"], "An alias an agent may name in a mention reply."),
     ("TransportErrorCode", "TransportError", ["error", "code"], "A transport error's code (IF-3)."),
     ("HelperCheck", "HelperCheckProgress", ["check"], "A check the helper runs for a request."),
     ("HelperCheckState", "HelperCheckProgress", ["state"], "Where one check stands while a request runs."),
@@ -842,6 +860,8 @@ public struct HarnessDescriptor: Equatable, Sendable {
     public let canAct: Bool
     /// Whether it can run commands, as a build that runs checks needs (FR-072).
     public let canRunCommands: Bool
+    /// Whether the harness can start a mention with file and shell tools disabled (FR-131).
+    public let canDisableFileAndShellTools: Bool
     /// Nil for a harness that is not a command-line tool.
     public let tool: HarnessTool?
     /// For a harness that runs tokens: whether the commands it runs are kept
@@ -851,7 +871,7 @@ public struct HarnessDescriptor: Equatable, Sendable {
     public init(
         harness: Harness, displayName: String, runtime: HarnessRuntime, acceptedLogins: [Provider],
         acceptedTokenWireFamilies: [WireFamily], canReview: Bool, canAct: Bool, canRunCommands: Bool,
-        tool: HarnessTool?, keyHiddenFromCommands: Evidenced<Bool>? = nil
+        canDisableFileAndShellTools: Bool = false, tool: HarnessTool?, keyHiddenFromCommands: Evidenced<Bool>? = nil
     ) {
         self.harness = harness
         self.displayName = displayName
@@ -861,6 +881,7 @@ public struct HarnessDescriptor: Equatable, Sendable {
         self.canReview = canReview
         self.canAct = canAct
         self.canRunCommands = canRunCommands
+        self.canDisableFileAndShellTools = canDisableFileAndShellTools
         self.tool = tool
         self.keyHiddenFromCommands = keyHiddenFromCommands
     }
@@ -956,7 +977,8 @@ def harness_swift(descriptor):
               ("acceptedTokenWireFamilies", swift_cases(accepts["api_token_wire_families"])),
               ("canReview", swift_bool(descriptor["can_review"])),
               ("canAct", swift_bool(descriptor["can_act"])),
-              ("canRunCommands", swift_bool(descriptor["can_run_commands"]))]
+              ("canRunCommands", swift_bool(descriptor["can_run_commands"])),
+              ("canDisableFileAndShellTools", swift_bool(descriptor["can_disable_file_and_shell_tools"]))]
     tool = descriptor.get("tool")
     if tool is None:
         return swift_call("HarnessDescriptor", fields + [("tool", "nil"), key_hidden_swift(descriptor)])
@@ -1100,10 +1122,14 @@ def resolve_references(node, document, chain=()):
 def tool_input_schema(openapi, path, operation):
     path_item = openapi["paths"][path]
     parameters = {}
+    required = []
     for entry in path_item.get("parameters", []) + operation.get("parameters", []):
         parameter = resolve_references(entry, openapi)
-        if parameter["in"] == "path":
-            parameters[parameter["name"]] = parameter["schema"]
+        if parameter["in"] in ("path", "query"):
+            name = parameter["name"]
+            parameters[name] = parameter["schema"]
+            if parameter.get("required", False):
+                required.append(name)
 
     body = resolve_references(operation.get("requestBody", {}), openapi)
     schema = body["content"]["application/json"]["schema"] if body else {
@@ -1112,12 +1138,12 @@ def tool_input_schema(openapi, path, operation):
         raise Problem(f"openapi.json: {operation['operationId']} has a non-object request body")
     body_properties = schema.pop("properties", {})
     if parameters.keys() & body_properties.keys():
-        raise Problem(f"openapi.json: {operation['operationId']} shares a path and body field")
+        raise Problem(f"openapi.json: {operation['operationId']} shares a parameter and body field")
     # Body examples alone do not represent complete tool arguments.
     if parameters:
         schema.pop("examples", None)
     schema["properties"] = parameters | body_properties
-    schema["required"] = [*parameters, *schema.get("required", [])]
+    schema["required"] = [*required, *schema.get("required", [])]
     return schema
 
 

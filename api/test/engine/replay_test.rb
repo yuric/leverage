@@ -140,7 +140,7 @@ class ReplayTest < ActiveSupport::TestCase
     task = Task.find_by!(workspace_id: runner.workspace_id)
     row = projection.fetch(:tasks).fetch(task.id)
     assert_equal({ "state" => "cancelled", "round" => 4, "holder_seat_id" => nil, "builder_seat_id" => nil,
-                   "minimum_strength_rank" => nil, "contract_version" => 1, "imaginarium_entry_id" => nil }, row)
+                   "delegate_seat_id" => nil, "minimum_strength_rank" => nil, "contract_version" => 1, "imaginarium_entry_id" => nil }, row)
     assert_empty projection.fetch(:holds), "Cancel closed the second rounds_exceeded hold"
     assert_equal [ "failed" ] * 4, projection.fetch(:reviews).values.map { |review| review.fetch("verdict") }
   end
@@ -202,7 +202,7 @@ class ReplayTest < ActiveSupport::TestCase
     assert outcome.completed?
     task_id = outcome.result.fetch("task_id")
     action = Action.find_by!(task_id: task_id)
-    assert_equal({ "state" => "backlog", "added_action_ids" => [ action.id ], "imaginarium_entry" => nil, "added_criterion_ids" => [] },
+    assert_equal({ "state" => "backlog", "added_action_ids" => [ action.id ], "imaginarium_entry" => nil, "added_criterion_ids" => [], "mention_id" => nil },
       Event.find_by!(task_id: task_id, type: "task.created").payload)
     assert_empty Leverage::Replay.diff(scenario.workspace_id)
     action.update_columns(state: "requested")
@@ -224,11 +224,11 @@ class ReplayTest < ActiveSupport::TestCase
     assert_equal builder.id, holder.call
     scenario.append("action.waived", task: task, subject: second, payload: { lease_seat_id: nil })
     assert_equal builder.id, holder.call, "Waive retains the holder when it grants no lease"
-    scenario.append("task.released", task: task, payload: { reason: "stopping", wait_cause: nil })
+    scenario.append("task.released", task: task, payload: { reason: "stopping", wait_cause: nil, tag_revisions: [] })
     assert_nil holder.call
     scenario.append("action.waived", task: task, subject: third, payload: { lease_seat_id: builder.id })
     assert_equal builder.id, holder.call
-    scenario.append("task.released", task: task, payload: { reason: "stopping", wait_cause: nil })
+    scenario.append("task.released", task: task, payload: { reason: "stopping", wait_cause: nil, tag_revisions: [] })
     assert_nil holder.call
     scenario.append("action.lease_granted", task: task, subject: first, payload: { lease_seat_id: builder.id })
     assert_equal builder.id, holder.call
@@ -269,7 +269,7 @@ class ReplayTest < ActiveSupport::TestCase
     project = scenario.project
     task = scenario.task(state: "backlog")
     scenario.append("project.paused", project_id: project.id, actor_kind: "owner", actor_id: scenario.owner.id)
-    scenario.append("cost.reported", task: task, project_id: project.id, payload: { tokens: 5, spend: 0.25 })
+    scenario.append("cost.reported", task: task, project_id: project.id, payload: { tokens: 5, spend: 0.25, run_ceiling_reached: false })
     project.update_columns(paused: true, spent: 0.25)
     assert_empty Leverage::Replay.diff(scenario.workspace_id)
 

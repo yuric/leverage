@@ -35,6 +35,16 @@ enum TaskPageCopy: OwnerFacingCopy {
     case logEvidenceLink, logEvidenceNote, logSubmitted
     case logReviewStarted, logReviewReleased, logReviewLeaseExpired, logReviewPassed
     case logReviewFailed, logReviewFailedList, logReturnedForRework, logDone, logCancelled
+    case logOfferedAfterBlockedRelease
+    case logReleasedBlocked
+    case logChatMessagePosted, logChatMessageDeleted, logMentionCreated
+    case logMentionStarted, logMentionAttemptEnded, logMentionReplied
+    case logMentionWithdrawn, logMentionRearmed, logTaskDelegated
+    case logTaskDelegationCleared, logTaskTagAdded, logTaskTagChanged
+    case logTaskTagResolved, logTaskTagRemoved, logTaskLabelsChanged
+    case logLabelCreated, logLabelChanged, logLabelRemoved
+    case logViewSaved, logViewRemoved, logInboxNoteAdded, logInboxRevised
+    case logSeatCapabilitiesDeclared, logAccessResponseSaved, logAccessResponseRead
     case logReleasedUnable, logReleasedNotSuited, logReleasedStopping, logReleasedSwitchedOff
     case logReleasedRemoved, logReleasedNewPrompt, logReleasedOther, logLeaseExpired
     case logPausedAtLimit, logPaused, logNoLongerPaused
@@ -210,6 +220,33 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .logReturnedForRework: "The work went back to the builder to fix."
         case .logDone: "The work passed review. The task is done."
         case .logCancelled: "You cancelled the task."
+        case .logOfferedAfterBlockedRelease: "The agent can take this task again."
+        case .logReleasedBlocked: "{agent} gave the task back because a Blocked tag was still open."
+        case .logChatMessagePosted: "A message was posted in Chat."
+        case .logChatMessageDeleted: "The content of a chat message was deleted."
+        case .logMentionCreated: "A mention was added."
+        case .logMentionStarted: "An agent started answering a mention."
+        case .logMentionAttemptEnded: "An agent stopped answering a mention."
+        case .logMentionReplied: "An agent replied to a mention."
+        case .logMentionWithdrawn: "A mention was withdrawn."
+        case .logMentionRearmed: "An agent was asked again."
+        case .logTaskDelegated: "The task was delegated to an agent."
+        case .logTaskDelegationCleared: "Any eligible agent can take the task."
+        case .logTaskTagAdded: "A tag was added to the task."
+        case .logTaskTagChanged: "A task tag changed."
+        case .logTaskTagResolved: "A Blocked tag was resolved."
+        case .logTaskTagRemoved: "A task tag was removed."
+        case .logTaskLabelsChanged: "The task’s labels changed."
+        case .logLabelCreated: "A label was created."
+        case .logLabelChanged: "A label changed."
+        case .logLabelRemoved: "A label was removed."
+        case .logViewSaved: "A view was saved."
+        case .logViewRemoved: "A view was removed."
+        case .logInboxNoteAdded: "A note was added in Needs you."
+        case .logInboxRevised: "An item in Needs you changed."
+        case .logSeatCapabilitiesDeclared: "An agent reported what it can do."
+        case .logAccessResponseSaved: "A response was saved on the access request."
+        case .logAccessResponseRead: "The asking agent read the access response."
         case .logReleasedUnable: "{agent} could not carry on, so the task went back to waiting."
         case .logReleasedNotSuited: "{agent} said the task does not suit it, so the task went back to waiting."
         case .logReleasedStopping: "{agent} was stopped, so the task went back to waiting."

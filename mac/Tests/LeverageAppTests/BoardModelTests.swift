@@ -70,15 +70,15 @@ struct BoardModelTests {
         #expect(reads.value == [9])
     }
 
-    @Test("the agent filter offers seats that build, including General")
-    func builderChoicesIncludeGeneral() async {
+    @Test("the Agent filter offers seats that can hold, build or be delegated work")
+    func agentChoicesIncludeReviewersAndGeneral() async {
         let general = Fixtures.seat(UUID(), name: "General One", role: .general)
         let planner = Fixtures.seat(UUID(), name: "Planner One", role: .planner)
         let orchestrator = Fixtures.seat(UUID(), name: "Orchestrator One", role: .orchestrator)
         let seats = SeatsList(seats: Fixtures.seats().seats + [general, planner, orchestrator], asOfSeq: 10)
         let model = makeModel(Fixtures.owner(board: Fixtures.board([]), seats: seats))
         await model.load()
-        #expect(model.builders.map(\.id) == [Fixtures.builderID, general.id])
+        #expect(model.agents.map(\.id) == seats.seats.map(\.id))
     }
 
     @Test("a card carries the task's id so a click can open its page")
@@ -89,7 +89,7 @@ struct BoardModelTests {
         #expect(model.lanes.flatMap(\.cards).map(\.id) == [id])
     }
 
-    @Test("project and agent filters combine and the agent matches the builder, even during review")
+    @Test("project and Agent filters combine, using holder then builder then delegate")
     func projectAndAgentFilters() async {
         let project = UUID()
         let otherProject = UUID()
@@ -105,26 +105,31 @@ struct BoardModelTests {
                 id: UUID(), projectID: otherProject, title: "Other project", state: .working,
                 builderSeatID: Fixtures.builderID)),
             Fixtures.boardTask(.ready, title: "Unassigned"),
+            BoardTask(task: TaskSummary(
+                id: UUID(), projectID: otherProject, title: "Delegated", state: .ready,
+                delegateSeatID: Fixtures.reviewerID)),
         ]
         let owner = Fixtures.owner(board: Fixtures.board(tasks))
         let model = makeModel(owner)
         let navigator = Navigator()
         await model.load()
-        #expect(model.builders.map(\.id) == [Fixtures.builderID])
+        #expect(model.agents.map(\.id).contains(Fixtures.reviewerID))
 
         func filteredTitles() -> [String] {
             model.lanes(matching: navigator.boardFilter).flatMap(\.cards).map(\.title)
         }
 
-        #expect(filteredTitles() == ["Unassigned", "Reviewing", "Other builder", "Other project"])
+        #expect(filteredTitles() == ["Unassigned", "Delegated", "Reviewing", "Other builder", "Other project"])
         navigator.selectProject(project)
         #expect(filteredTitles() == ["Reviewing", "Other builder"])
         navigator.boardFilter.agentID = Fixtures.builderID
-        #expect(filteredTitles() == ["Reviewing"])
+        #expect(filteredTitles() == ["Other builder"])
         navigator.selectProject(otherProject)
         #expect(filteredTitles() == ["Other project"])
         navigator.selectProject(nil)
-        #expect(filteredTitles() == ["Reviewing", "Other project"])
+        #expect(filteredTitles() == ["Other builder", "Other project"])
+        navigator.boardFilter.agentID = Fixtures.reviewerID
+        #expect(filteredTitles() == ["Delegated", "Reviewing"])
         #expect(owner.calls.map(\.operation) == [.getBoard, .listSeats])
     }
 

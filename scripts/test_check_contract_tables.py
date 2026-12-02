@@ -286,6 +286,9 @@ def doctored_prd_cases(prd):
         ("an agent call's seat changed",
          change_row(prd, "| `POST /v1/tasks/{id}/heartbeat` |", "| Holder |", "| Builder |"),
          ["agent calls", "POST /v1/tasks/{id}/heartbeat", "seat", "`builder`", "`holder`"]),
+        ("cost reporting reduced to a task holder",
+         change_row(prd, "| `POST /v1/tasks/{id}/cost` |", "| Task holder, reviewer or job holder |", "| Holder |"),
+         ["agent calls", "POST /v1/tasks/{id}/cost", "seat", "`cost_reporter`", "`holder`"]),
         ("an agent call removed",
          drop_row(prd, "| `POST /v1/tasks/{id}/heartbeat` |"),
          ["agent calls", "POST /v1/tasks/{id}/heartbeat", "registry only"]),
@@ -586,6 +589,11 @@ def parser_cases(module, prd):
             "owner", "planner", "creator"}:
         FAILURES.append("creator qualifier")
         print("FAIL the qualifier \"in the call that adds the task\" was not dropped")
+    access = module.choice_operations(
+        "Mark the access granted, save a response, or cancel. Other saves a response or settles this request.")
+    if access != ["cancel_task", "grant_access", "grant_access", "save_access_response", "save_access_response"]:
+        FAILURES.append("access solutions and Other")
+        print(f"FAIL the access choices were read as {access}")
     offered = module.choice_operations("Complete the contract, ask a planner to draft it, or cancel.")
     if offered != ["cancel_task", "complete_contract", "draft_contract"]:
         FAILURES.append("contract choices")

@@ -67,6 +67,8 @@ class BriefingTest < ActiveSupport::TestCase
     task = @scenario.task(state: "ready")
     credential = @scenario.credential
     seat = @scenario.seat(role: "builder", credential: credential)
+    tag = @scenario.blocked_tag(task)
+    access_scope = "tag-#{@scenario.blocked_tag(task).id}-2"
     claim = seat_command(seat, "claim", {})
     assert_completed claim
     briefing = claim.result.fetch("briefing")
@@ -82,11 +84,20 @@ class BriefingTest < ActiveSupport::TestCase
     rework = seat_command(seat, "ask_question", params.merge("blocking" => false),
       key: "runner-question-rework-#{SecureRandom.uuid}")
     assert_completed rework
+    scope = "tag-#{tag.id}-#{tag.revision}"
+    tag_question = seat_command(seat, "ask_question", params.merge("blocking" => false),
+      key: "runner-question-#{scope}-#{SecureRandom.uuid}")
+    assert_completed tag_question
+    access = seat_command(seat, "request_access", { "id" => task.id, "description" => "Share the example." },
+      key: "runner-access-#{access_scope}-#{SecureRandom.uuid}")
+    assert_completed access
     ordinary = seat_command(seat, "ask_question", params.merge("blocking" => false),
       key: "ordinary-#{SecureRandom.uuid}")
     assert_completed ordinary
     expected = { criterion_id => question_id, "rework" => rework.result.fetch("question_id") }
+    expected[scope] = tag_question.result.fetch("question_id")
     held = B.response(task.reload, seat: seat).fetch("briefing")
+    assert_equal [ access_scope ], held["builder_tag_access"]
     assert_equal expected, held["builder_questions"]
     assert_matches_component("Briefing", held)
     refute B.for(task, seat: @reviewer).key?("builder_questions")
@@ -95,13 +106,17 @@ class BriefingTest < ActiveSupport::TestCase
     @scenario.append("credential.switched", task: task, subject: next_credential,
       payload: { from_credential_id: credential.id, model: "made-up-model", seat_id: seat.id, review_id: nil, job_id: nil })
 
-    assert_equal expected, B.response(task.reload, seat: seat).dig("briefing", "builder_questions")
+    switched = B.response(task.reload, seat: seat).fetch("briefing")
+    assert_equal expected, switched["builder_questions"]
+    assert_equal [ access_scope ], switched["builder_tag_access"]
 
     @scenario.append("review.failed", task: task, subject: Review.create!(workspace_id: task.workspace_id,
       task_id: task.id, round: 0), actor_kind: "seat", actor_id: @reviewer.id,
       payload: { failed_criterion_ids: [], failed_rule_check_id: nil, lease_seat_id: seat.id, wait_cause: nil })
 
-    refute B.response(task.reload, seat: seat).fetch("briefing").key?("builder_questions")
+    rework_briefing = B.response(task.reload, seat: seat).fetch("briefing")
+    refute rework_briefing.key?("builder_questions")
+    refute rework_briefing.key?("builder_tag_access")
   end
 
   test "a General seat's briefing has no role file, version or hash part" do

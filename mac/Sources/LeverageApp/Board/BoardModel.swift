@@ -77,7 +77,7 @@ enum CardWording {
     ) -> CardContent {
         let state = task.task.state
         let lane = BoardLane.lane(for: task)
-        let agent = (task.task.holderSeatID ?? task.task.builderSeatID).flatMap { seatNames[$0] }
+        let agent = task.agentID.flatMap { seatNames[$0] }
             ?? BoardCopy.anAgent.text
         let builder = task.task.builderSeatID.flatMap { seatNames[$0] } ?? BoardCopy.anAgent.text
 
@@ -162,14 +162,39 @@ enum CardWording {
 /// One card of the board.
 struct BoardCard: Identifiable, Equatable, Sendable {
     let id: UUID
-    let projectID: UUID?
-    let builderSeatID: UUID?
-    let title: String
+    let task: TaskSummary
+    let agentID: UUID?
+    let agentName: String?
+    let labels: [WorkspaceLabel]
+    let lastChangedAt: Date?
+    let waitingOnYou: Bool
+    let tagLines: [String]
+    var projectID: UUID? { task.projectID }
+    var title: String { task.title }
+    var priority: Priority { task.priority }
+    var spent: Decimal { task.spent }
+    var state: TaskState { task.state }
+    var stateChangedAt: Date? { task.stateChangedAt }
+
+    func timeInState(asOf: Date) -> String {
+        guard let stateChangedAt else { return BoardListCopy.unknownTime.text }
+        return DurationWords.text(seconds: Int(max(0, asOf.timeIntervalSince(stateChangedAt))))
+    }
+
     let lane: BoardLane
     let statusLine: String
     let chip: CardChip?
     let note: String?
+    let blockers: [String]
+    let unblocking: String?
     let fromImaginarium: Bool
+    let delegation: TaskDelegation?
+
+    var delegateLine: String? {
+        guard let seat = delegation?.seat else { return nil }
+        let copy: ChatCopy = delegation?.waiting == true ? .waitingFor : .delegateName
+        return copy.filled(["agent": seat.name])
+    }
 
     init(
         task: BoardTask, seatNames: [UUID: String], reviewerSeatExists: Bool, accounts: [UUID: CardAccount] = [:],
@@ -178,13 +203,24 @@ struct BoardCard: Identifiable, Equatable, Sendable {
         let content = CardWording.content(
             for: task, seatNames: seatNames, reviewerSeatExists: reviewerSeatExists, accounts: accounts, clock: clock)
         id = task.task.id
-        projectID = task.task.projectID
-        builderSeatID = task.task.builderSeatID
-        title = task.task.title
+        self.task = task.task
+        agentID = task.agentID
+        agentName = task.agentID.flatMap { seatNames[$0] }
+        labels = task.labels
+        lastChangedAt = task.lastChangedAt ?? task.task.stateChangedAt
+        waitingOnYou = task.inboxItem?.state == .open
+        tagLines = (task.tags ?? []).map {
+            TaskTagCopy.label(kind: $0.tag.kind, title: $0.relatedTask?.title, statement: $0.tag.statement)
+        }
+        blockers = (task.tags ?? []).filter { $0.tag.blocksWork }.map {
+            TaskTagCopy.label(kind: $0.tag.kind, title: $0.relatedTask?.title, statement: $0.tag.statement)
+        }
+        unblocking = blockers.isEmpty ? nil : task.task.holderSeatID.map { TaskTagCopy.unblocking(seatNames[$0] ?? BoardCopy.anAgent.text) }
         lane = BoardLane.lane(for: task)
         statusLine = content.statusLine
         chip = content.chip
         note = content.note
+        delegation = task.delegation
         fromImaginarium = task.task.imaginariumEntryID != nil
     }
 }
@@ -205,7 +241,8 @@ final class BoardModel {
 
     private(set) var state: State = .loading
     private(set) var cards: [BoardCard] = []
-    private(set) var builders: [Seat] = []
+    private(set) var agents: [Seat] = []
+    private(set) var asOf: Date?
     /// The Show cancelled switch (MA-1).
     var showCancelled = false
 
@@ -229,14 +266,29 @@ final class BoardModel {
         lanes(matching: BoardFilter())
     }
 
-    /// A task matches an agent by its builder, including when a reviewer holds it.
+    func matchingCards(_ filter: BoardFilter) -> [BoardCard] {
+        cards.filter { filter.matches($0, showCancelled: showCancelled, asOf: asOf) }
+    }
+
     func lanes(matching filter: BoardFilter) -> [LaneContent] {
-        let matching = cards.filter { card in
-            (filter.projectID == nil || filter.projectID == card.projectID)
-                && (filter.agentID == nil || filter.agentID == card.builderSeatID)
+        lanes(cards: matchingCards(filter), includingCancelled: filter.includesCancelled(showCancelled: showCancelled))
+    }
+
+    func lanes(cards: [BoardCard], includingCancelled: Bool) -> [LaneContent] {
+        let shown = includingCancelled ? BoardLane.standard + [.cancelled] : BoardLane.standard
+        return shown.map { lane in LaneContent(lane: lane, cards: cards.filter { $0.lane == lane }) }
+    }
+
+    func cards(from view: ViewTasks) -> [BoardCard] {
+        let names = Dictionary(agents.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return view.tasks.map {
+            BoardCard(task: $0, seatNames: names, reviewerSeatExists: $0.reviewerSeatExists == true, accounts: accounts,
+                      clock: clock)
         }
-        let shown = showCancelled ? BoardLane.standard + [.cancelled] : BoardLane.standard
-        return shown.map { lane in LaneContent(lane: lane, cards: matching.filter { $0.lane == lane }) }
+    }
+
+    func visibleTaskIDs(matching filter: BoardFilter) -> [UUID] {
+        lanes(matching: filter).flatMap { $0.cards.map(\.id) }
     }
 
     /// Reads the board and the names of the agents.
@@ -247,11 +299,11 @@ final class BoardModel {
             let board = try await api.board()
             var position = board.asOfSeq
             var names = seatNames
-            var builders = self.builders
+            var agents = self.agents
             do {
                 let seats = try await api.seats()
                 names = Dictionary(seats.seats.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-                builders = seats.seats.filter { $0.role.actsAs(.builder) }
+                agents = seats.seats
                 position = min(position, seats.asOfSeq)
             } catch let error as TransportError where error.code == .unauthenticated {
                 throw error
@@ -277,7 +329,8 @@ final class BoardModel {
             }
             guard mine == generation else { return }
             seatNames = names
-            self.builders = builders
+            self.agents = agents
+            asOf = board.asOf ?? clock.now()
             accounts = known
             cards = board.tasks.map {
                 BoardCard(

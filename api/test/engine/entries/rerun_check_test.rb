@@ -62,9 +62,9 @@ class RerunCheckTest < ActiveSupport::TestCase
 
     assert(calls.values.all?(&:empty?), "nothing is queued")
     events = written_by(key)
-    assert_equal %w[hold.closed inbox.resolved], events.map(&:type)
+    assert_equal %w[hold.closed inbox.resolved job.withdrawn], events.map(&:type)
     assert_equal [ "check_error", rule.id ], events.first.payload.values_at("reason", "rule_id")
-    assert_equal({ "choice" => "run_again" }, events.last.payload)
+    assert_equal({ "choice" => "run_again" }, events[-2].payload)
     assert_empty open_holds(task)
     assert_equal "error", check.reload.result, "the errored row keeps its result"
   end

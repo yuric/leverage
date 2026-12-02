@@ -62,6 +62,30 @@ class TaskClaimLeaseRulesTest < ActiveSupport::TestCase
     assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: before)
   end
 
+  test "a give-back exclusion offers and recommends only choices that can run without a failed check" do
+    install
+    task = scenario.task(state: "ready")
+    assert_completed worker(@builder, "claim")
+    assert_completed release(@builder, task)
+    item = open_refusal(task)
+    assert_nil item.facts.fetch("rule_check_id")
+
+    choices = %w[edit_contract turn_rule_off cancel other]
+    assert_equal choices, item.choices
+    shape = Leverage::Reads::Inbox.call(task.workspace_id).fetch(:items).find { |row| row[:id] == item.id }
+    assert_equal choices, shape.fetch(:solutions).pluck(:choice)
+    job = Job.find_by!(workspace_id: task.workspace_id, target_id: item.id, kind: "propose_solutions")
+    assert_equal choices - [ "other" ], job.input.dig("material", "choices").pluck("choice")
+    orchestrator = scenario.seat(role: "orchestrator")
+    assert_completed worker(orchestrator, "declare_capabilities", "capabilities" => [ "propose_solutions" ])
+    claim = worker(orchestrator, "claim_job")
+    assert_completed claim
+    assert_equal job.id, claim.result.fetch("job_id")
+    result = { "recommended_choice" => "override_once", "reason" => "There is no check to override." }
+    assert_refused "invalid_state", worker(orchestrator, "submit_job_result", "id" => job.id, "result" => result, "tokens" => 0, "spend" => 0)
+    assert_nil item.reload.recommended_choice
+  end
+
   test "a connected builder refused by another claim gate does not suppress Needs you" do
     install
     other = scenario.seat(last_polled_at: scenario.database_now)

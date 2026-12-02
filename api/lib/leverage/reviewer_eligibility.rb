@@ -157,7 +157,7 @@ module Leverage
       as = as(ctx, cause)
       item = InboxItem.create!(workspace_id: task.workspace_id, kind: ITEM, about_kind: "task", about_id: task.id,
         facts: { "review_id" => review.id, "rule_id" => rule.id }, opened_at: ctx.at,
-        choices: needs_you.fetch("choices").map { |choice| choice.fetch("choice") })
+        choices: needs_you.fetch("choices").pluck("choice"))
       ctx.emit("inbox.opened", task: task, subject: item, **as, payload: { kind: ITEM })
     end
 

@@ -11,6 +11,21 @@ struct NeedsYouRow: Identifiable, Equatable, Sendable {
     let heading: String
     let body: String
     let buttons: [NeedsYouButton]
+    var item: InboxItem?
+    var hasTaskComment = false
+    var localPayment: SubscriptionPaymentDue?
+    var localNotes: [InboxNote] = []
+
+    var solutions: [InboxSolution] {
+        if let item { return item.revision == nil ? [] : item.solutions ?? [] }
+        guard localPayment != nil else { return [] }
+        return [
+            InboxSolution(choice: .updatePaymentMethod, text: SubscriptionCopy.updatePaymentMethod.text),
+            InboxSolution(choice: .openSubscription, text: SubscriptionCopy.openSubscription.text),
+            InboxSolution(choice: .other, text: NeedsYouCopy.other.text)
+        ]
+    }
+
     /// The rule the item is about, by its name; nil when it names none or the read could not say.
     var ruleName: String?
     /// What the check said, as the checker wrote it: data, never an instruction.
@@ -45,26 +60,27 @@ final class NeedsYouModel {
     @ObservationIgnored private var items: [UUID: InboxItem] = [:]
     /// The row whose Cancel task is waiting for the owner's answer.
     private(set) var confirmingCancel: UUID?
-    private(set) var waitingForSignIn: Set<UUID> = []
+    var waitingForSignIn: Set<UUID> = []
     /// The provider of the account each waiting row signs in to.
-    private var waitingProviders: [UUID: Provider] = [:]
-    private(set) var busy: Set<UUID> = []
-    private(set) var failures: [UUID: String] = [:]
+    var waitingProviders: [UUID: Provider] = [:]
+    var busy: Set<UUID> = []
+    var failures: [UUID: String] = [:]
 
-    @ObservationIgnored private let api: any OwnerAPI
+    @ObservationIgnored let api: any OwnerAPI
     @ObservationIgnored private let noteRead: @MainActor (Int) -> Void
-    @ObservationIgnored private let openTask: @MainActor (UUID, Bool) -> Void
-    @ObservationIgnored private let timing: FollowTiming
-    private let locale: Locale
-    @ObservationIgnored private let openAgents: @MainActor () -> Void
+    @ObservationIgnored let openTask: @MainActor (UUID, Bool) -> Void
+    @ObservationIgnored let timing: FollowTiming
+    let locale: Locale
+    @ObservationIgnored let openAgents: @MainActor () -> Void
     @ObservationIgnored private let localRows: @MainActor () -> [NeedsYouRow]
-    @ObservationIgnored private let openPaymentUpdate: @MainActor () -> Void
-    @ObservationIgnored private let openSubscription: @MainActor () -> Void
+    @ObservationIgnored let saveLocalNote: @MainActor (SubscriptionPaymentDue, Int, String) throws -> Void
+    @ObservationIgnored let openPaymentUpdate: @MainActor () -> Void
+    @ObservationIgnored let openSubscription: @MainActor () -> Void
     /// Told to forget a token removed from its item, as Credentials does.
-    @ObservationIgnored private let helper: (any HelperSupervising)?
+    @ObservationIgnored let helper: (any HelperSupervising)?
     /// The key of each command sent, kept until the server has answered it.
     @ObservationIgnored private var keys: [String: IdempotencyKey] = [:]
-    @ObservationIgnored private var names = NeedsYouNames()
+    @ObservationIgnored var names = NeedsYouNames()
     /// What the rule items name, read each time the screen reads (the rule of
     /// each check, by the check's id, and the name of each rule, by its id).
     @ObservationIgnored private var checkNotes: [UUID: CheckNote] = [:]
@@ -77,6 +93,9 @@ final class NeedsYouModel {
         openTask: @escaping @MainActor (UUID, Bool) -> Void, openAgents: @escaping @MainActor () -> Void = {},
         timing: FollowTiming = .normal, locale: Locale = .current,
         localRows: @escaping @MainActor () -> [NeedsYouRow] = { [] },
+        saveLocalNote: @escaping @MainActor (SubscriptionPaymentDue, Int, String) throws -> Void = { _, _, _ in
+            throw LeverageClientError.refused(Refusal(code: .invalidState, ruleID: nil, reason: nil))
+        },
         openPaymentUpdate: @escaping @MainActor () -> Void = {},
         openSubscription: @escaping @MainActor () -> Void = {},
         helper: (any HelperSupervising)? = nil
@@ -87,11 +106,27 @@ final class NeedsYouModel {
         self.openTask = openTask
         self.openAgents = openAgents
         self.localRows = localRows
+        self.saveLocalNote = saveLocalNote
         self.openPaymentUpdate = openPaymentUpdate
         self.openSubscription = openSubscription
         self.timing = timing
         self.locale = locale
     }
+
+    var unavailableSolution: String?
+    var openingSolution: UUID?
+    var solutionEditor: NumberedPick?
+    var solutionText = ""
+    var solutionCapFloor: Decimal?
+    var solutionCriteria: [Criterion] = []
+    var selectedSolutionCriteria = Set<UUID>()
+    var selectableActions: [OutwardAction] = []
+    var contractEditor: EditContractModel?
+    var otherDrafts: [UUID: OtherSolutionDraft] = [:]
+    var otherFocus: UUID?
+    var otherSourceID: UUID?
+    var commentedItems = Set<UUID>()
+    @ObservationIgnored var solutionKeys: [InboxSolutionCommand: IdempotencyKey] = [:]
 
     // MARK: Let it through once, and Turn the rule off
 
@@ -146,7 +181,7 @@ final class NeedsYouModel {
     /// The row whose Remove is waiting for the owner's answer.
     private(set) var confirmingRemove: UUID?
     /// The rows whose Verify is following the helper's checks.
-    private(set) var verifying: Set<UUID> = []
+    var verifying: Set<UUID> = []
 
     /// "Remove Claude API, Work?", as Credentials asks it.
     func removeQuestion(for id: UUID) -> String? {
@@ -211,7 +246,6 @@ final class NeedsYouModel {
             }
             let page = try await api.listInbox(afterSeq: nil, wait: nil)
             let open = page.items.filter { $0.state == .open }.sorted { $0.openedSeq < $1.openedSeq }
-            readNames = await readNames.checkingOrchestrator(for: open, from: api)
             readNames = try await readNames.addingDetails(for: open, from: api)
             let notes = try await readRuleNotes(for: open, names: readNames)
             guard mine == generation else { return }
@@ -221,10 +255,11 @@ final class NeedsYouModel {
             listedRows = open.map { row(for: $0) }
             let live = Set(rows.map(\.id))
             failures = failures.filter { live.contains($0.key) }
-            if let confirming = confirmingCancel, !live.contains(confirming) { confirmingCancel = nil }
-            if let confirming = confirmingRemove, !live.contains(confirming) { confirmingRemove = nil }
-            if let asking = letThroughRow, !live.contains(asking) { dismissLetThrough() }
-            if let asking = confirmingTurnOff, !live.contains(asking) { confirmingTurnOff = nil }
+            let legacy = Set(listedRows.filter { $0.item?.revision == nil }.map(\.id))
+            if let confirming = confirmingCancel, !legacy.contains(confirming) { confirmingCancel = nil }
+            if let confirming = confirmingRemove, !legacy.contains(confirming) { confirmingRemove = nil }
+            if let asking = letThroughRow, !legacy.contains(asking) { dismissLetThrough() }
+            if let asking = confirmingTurnOff, !legacy.contains(asking) { confirmingTurnOff = nil }
             if let prompt, !hasChoice(prompt.action, on: prompt.id) { dismissPrompt() }
             state = .loaded
             if let seq { noteRead(seq) }
@@ -294,7 +329,7 @@ final class NeedsYouModel {
         return (notes, rules)
     }
 
-    private func row(for item: InboxItem) -> NeedsYouRow {
+    func row(for item: InboxItem) -> NeedsYouRow {
         let check = NeedsYouWords.checkID(of: item)
         let rule = NeedsYouWords.ruleID(of: item)
         let note = check.flatMap { checkNotes[$0] }
@@ -303,6 +338,13 @@ final class NeedsYouModel {
             credentialID: NeedsYouWords.credentialID(of: item),
             heading: NeedsYouWords.heading(for: item, names: names),
             body: NeedsYouWords.body(for: item, names: names), buttons: NeedsYouWords.buttons(for: item, names: names))
+        row.item = item
+        if item.aboutKind == .task, let events = names.page(for: item)?.events {
+            let comments = Set(events.filter { $0.type == .commentAdded && $0.taskID == item.aboutID }.map(\.id))
+            row.hasTaskComment = events.contains {
+                $0.type == .inboxRevised && $0.subjectID == item.id && $0.causeID.map(comments.contains) == true
+            }
+        }
         row.ruleName = note?.ruleName ?? rule.flatMap { ruleNames[$0] }
         row.reason = note?.reason ?? (item.kind == .stoppedAction ? item.detail : nil)
         row.ruleID = rule
@@ -411,7 +453,7 @@ final class NeedsYouModel {
     }
 
     private func hasChoice(_ action: NeedsYouButton.Action, on id: UUID) -> Bool {
-        rows.first { $0.id == id }?.buttons.contains { $0.action == action } == true
+        rows.first { $0.id == id && $0.item?.revision == nil }?.buttons.contains { $0.action == action } == true
     }
 
     // MARK: the buttons

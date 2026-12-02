@@ -63,7 +63,7 @@ class HostedAppsContractTest < Minitest::Test
       refute_nil item, reason
       assert_equal [ "task", reason ], item.values_at("about", "hold_reason")
       operations = item.fetch("choices").map { |choice| choice["operation_id"] }
-      assert_equal [ retried_by, "waive_action" ].sort, operations.sort, reason
+      assert_equal [ retried_by, "waive_action", "add_task_comment" ], operations, reason
       assert_includes item.fetch("facts").fetch("required"), "action_id", reason
 
       closers = rows.select { |row| row["holds_closed"].include?(reason) }.map { |row| row["command"] }
@@ -219,10 +219,11 @@ class HostedAppsContractTest < Minitest::Test
   end
 
   # Before the first release version 1 widens in place (README, Versioning;
-  # decisions.md, Hosted apps): no version 2 of these four.
+  # decisions.md, Hosted apps). Directing agents also retains version 2 of the inbox events.
   def test_version_one_carries_the_new_names_in_place
     %w[hold.opened hold.closed inbox.opened inbox.resolved].each do |type|
-      assert_equal [ 1 ], registry.fetch("event_types").find { |entry| entry["type"] == type }.fetch("schema_versions"), type
+      expected = type.start_with?("inbox.") ? [ 1, 2 ] : [ 1 ]
+      assert_equal expected, registry.fetch("event_types").find { |entry| entry["type"] == type }.fetch("schema_versions"), type
     end
     assert_empty Leverage::Contract.validate_payload("hold.opened", 1, { "reason" => "snapshot_failed", "rule_id" => nil, "credential_id" => nil, "rule_check_id" => nil })
     assert_empty Leverage::Contract.validate_payload("inbox.opened", 1, { "kind" => "deploy_failed" })
@@ -427,7 +428,8 @@ class HostedAppsContractTest < Minitest::Test
   # which records a change only when the helper reports it made.
   def test_the_app_controls_write_events_from_the_helpers_result
     %w[app.share_set app.removed].each do |type|
-      assert_equal [ 1 ], registry.fetch("event_types").find { |entry| entry["type"] == type }.fetch("schema_versions")
+      expected = type.start_with?("inbox.") ? [ 1, 2 ] : [ 1 ]
+      assert_equal expected, registry.fetch("event_types").find { |entry| entry["type"] == type }.fetch("schema_versions")
     end
     %w[set_app_share remove_app].each do |command|
       %w[finishing done].each do |from|
@@ -479,8 +481,11 @@ class HostedAppsContractTest < Minitest::Test
   # deploy's task can be in.
   def test_a_failed_teardown_is_tried_again_through_remove_app
     item = Leverage::Contract.needs_you.fetch("items").find { |entry| entry["item"] == "app_change_failed" }
-    assert_equal [ %w[try_again remove_app teardown_failed], [ "open_task", nil, nil ] ],
-      item["choices"].map { |choice| choice.values_at("choice", "operation_id", "when") }
+    assert_equal [
+      [ "try_again", "remove_app", "teardown_failed", [] ],
+      [ "open_task", nil, nil, [] ],
+      [ "other", "add_task_comment", nil, [ "text" ] ]
+    ], item.fetch("choices").map { |choice| choice.values_at("choice", "operation_id", "when", "values") }
     accepted = rows_of("remove_app").select { |row| row["guard"].include?("teardown_failed") && row["refusal"].nil? }
     assert_equal %w[cancelled done finishing], accepted.map { |row| row["from"] }.sort
     refused = rows_of("set_app_share").select { |row| row["guard"].include?("teardown_failed") }

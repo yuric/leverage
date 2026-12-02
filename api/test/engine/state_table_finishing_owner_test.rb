@@ -174,9 +174,9 @@ class StateTableFinishingOwnerTest < ActiveSupport::TestCase
     types = written.map(&:type)
     if @guard.include?("last_open_action")
       if command == "mark_action_done"
-        assert_equal %w[action.marked_done hold.closed task.done inbox.resolved], types
+        assert_equal %w[action.marked_done hold.closed task.done inbox.resolved job.withdrawn], types
       elsif command == "waive_action"
-        assert_equal %w[action.waived task.done hold.closed inbox.resolved], types
+        assert_equal %w[action.waived task.done hold.closed inbox.resolved job.withdrawn], types
       end
     end
     grantees = written.filter_map { |event| event.payload["lease_seat_id"] }

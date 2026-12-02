@@ -31,8 +31,10 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
 
   # The calls about a task the builder holds, and about a review the
   # reviewer holds: what each sends besides the path's id.
-  TASK_CALLS = %w[acknowledge_task_briefing heartbeat_task start_criterion pass_criterion submit_task release_task
-                  ask_question request_access report_cost].freeze
+  BUILDER_CALLS = %w[acknowledge_task_briefing heartbeat_task start_criterion pass_criterion submit_task release_task
+                     ask_question request_access resolve_tag downgrade_tag].freeze
+  # Report cost also accepts the reviewer or the agent holding a job on this task.
+  TASK_CALLS = (BUILDER_CALLS + %w[report_cost]).freeze
   ACTION_CALLS = { "start_action" => "approved", "report_action_done" => "started" }.freeze
   REVIEW_CALLS = %w[heartbeat_review release_review acknowledge_review_briefing give_verdict].freeze
   CLAIMS = { "builder" => "claim_next_task", "reviewer" => "claim_next_review" }.freeze
@@ -40,7 +42,8 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
   # job the seat holds.
   JOB_CALLS = %w[claim_next_job submit_job_result].freeze
   JOB_ROLES = %w[orchestrator planner].freeze
-  ROLE_INDEPENDENT = %w[get_join get_next get_command create_task report_model].freeze
+  ROLE_INDEPENDENT = %w[get_join get_next get_command create_task report_model declare_capabilities report_cost
+                        get_chat get_mention start_mention reply_to_mention report_mention_cost].freeze
   READS = { "get_task_briefing" => :task, "get_review_briefing" => :review }.freeze
 
   # Ranked no lower than forbidden in L548's order.
@@ -57,11 +60,11 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
     SERVED_AGENT.each do |operation_id|
       assert(ROLES.keys.any? { |role| ROLES.fetch(role).include?(operation_id) }, operation_id)
     end
-    covered = TASK_CALLS + ACTION_CALLS.keys + REVIEW_CALLS + CLAIMS.values + READS.keys + JOB_CALLS + ROLE_INDEPENDENT +
-      %w[get_question add_comment]
+    covered = BUILDER_CALLS + ACTION_CALLS.keys + REVIEW_CALLS + CLAIMS.values + READS.keys + JOB_CALLS + ROLE_INDEPENDENT +
+      %w[get_question get_access_response add_comment]
     assert_equal SERVED_AGENT.sort, covered.sort
     ROLES.each { |role, operations| assert_empty ROLE_INDEPENDENT - operations, role }
-    builder_only = TASK_CALLS + ACTION_CALLS.keys + %w[get_question]
+    builder_only = BUILDER_CALLS + ACTION_CALLS.keys + %w[get_question get_access_response]
     %w[builder general].each { |role| assert_empty builder_only - ROLES.fetch(role), role }
     (ROLES.keys - %w[builder general]).each do |role|
       assert_empty builder_only & ROLES.fetch(role), role
@@ -394,7 +397,12 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
   def criterion(task) = Criterion.where(task_id: task.id, kind: "build").order(:position).first
 
   def task_ids(operation_id, task)
-    %w[start_criterion pass_criterion].include?(operation_id) ? { "id" => task.id, "cid" => criterion(task).id } : { "id" => task.id }
+    ids = { "id" => task.id }
+    case operation_id
+    when "start_criterion", "pass_criterion" then ids.merge("cid" => criterion(task).id)
+    when "resolve_tag", "downgrade_tag" then ids.merge("tid" => @scenario.blocked_tag(task).id)
+    else ids
+    end
   end
 
   def finishing_ids(seat, action_state)
@@ -407,6 +415,8 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
     case operation_id
     when "acknowledge_task_briefing" then { "briefing_hash" => Leverage::Briefing.hash_for(task, @builder) }
     when "pass_criterion" then { "evidence" => { "kind" => "link", "value" => "https://example.test/made-up" } }
+    when "resolve_tag" then { "revision" => 1, "evidence" => { "kind" => "note", "value" => "The example works." } }
+    when "downgrade_tag" then { "revision" => 1, "reason" => "The example works." }
     when "submit_task" then { "handoff_note" => "Made-up note.", "work_reference" => "~/work/made-up" }
     when "release_task" then { "reason" => "unable_to_continue" }
     when "ask_question" then { "text" => "What should I use?", "assumption" => "Use the sample.", "blocking" => true }

@@ -29,6 +29,8 @@ actor ToolCaller {
     private var window = ActivityWindow()
     private var held = HeldWork()
     private var sending = false
+    private let declarationKey = IdempotencyKey()
+    private var hasDeclared = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     // Retrying an accepted report must still work after the last action
     // closes the task and clears the current lease.
@@ -50,9 +52,9 @@ actor ToolCaller {
         window.recordCall(at: now())
     }
 
-    func call(_ tool: ToolDefinition, arguments: [String: JSONValue]) async -> ToolResult {
+    func call(_ tool: ToolDefinition, arguments: [String: JSONValue], capabilities: [SeatCapability]? = nil) async -> ToolResult {
         recordActivity()
-        let request: ToolRequest
+        var request: ToolRequest
         do {
             request = try Self.request(for: tool, arguments: arguments)
         } catch let error as InvalidArgument {
@@ -63,6 +65,26 @@ actor ToolCaller {
         await waitForTurn()
         defer { finishTurn() }
 
+        // Local initialization and tool discovery also work offline. Register
+        // before the session's first authenticated call, before it can claim
+        // any work. Keep the key across a lost reply.
+        if let capabilities {
+            let body: [String: JSONValue] = ["capabilities": .array(capabilities.map { .string($0.rawValue) })]
+            if request.operation == .declareCapabilities {
+                request.body = body
+                let result = await send(request)
+                hasDeclared = !result.isError && result.response?.body["outcome"]?.stringValue == "completed"
+                return result
+            }
+            if !hasDeclared {
+                let declaration = await send(ToolRequest(operation: .declareCapabilities, body: body, key: declarationKey))
+                guard !declaration.isError, declaration.response?.body["outcome"]?.stringValue == "completed" else {
+                    return ToolResult(response: declaration.response, isError: true, key: request.key,
+                                      problem: "Could not register the session’s capabilities. Retry the tool call.")
+                }
+                hasDeclared = true
+            }
+        }
         return await perform(request, suppliedKey: arguments["idempotency_key"] != nil)
     }
 
@@ -231,6 +253,29 @@ actor ToolCaller {
                 request.wait = wait
             } else {
                 request.wait = NextWait.defaultSeconds
+            }
+        }
+        if operation.method == .get {
+            let properties = tool.inputSchema["properties"]?.objectValue ?? [:]
+            let required = tool.inputSchema["required"]?.arrayValue ?? []
+            for name in properties.keys.sorted() where request.path[name] == nil && name != "wait" {
+                guard let value = body.removeValue(forKey: name) else {
+                    if required.contains(.string(name)) {
+                        throw InvalidArgument(message: "The tool needs the \(name) argument.")
+                    }
+                    continue
+                }
+                guard let string = value.stringValue else {
+                    throw InvalidArgument(message: "The \(name) argument must be a string.")
+                }
+                if properties[name]?["format"] == .string("uuid") {
+                    guard let id = UUID(uuidString: string) else {
+                        throw InvalidArgument(message: "The \(name) argument must be a UUID.")
+                    }
+                    request.query.append(URLQueryItem(name: name, value: id.contractString))
+                } else {
+                    request.query.append(URLQueryItem(name: name, value: string))
+                }
             }
         }
         if operation.method == .get, !body.isEmpty {

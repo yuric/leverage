@@ -53,7 +53,8 @@ module ExpectedSchema
         "recovery_time_ceiling_seconds" => int(null: true),
         "last_seq" => col("bigint", default: "0"),
         # DB-53: the workspace's Imaginarium project, known by its id.
-        "imaginarium_project_id" => uuid(null: true)
+        "imaginarium_project_id" => uuid(null: true),
+        "default_views_seeded_at" => time
       ).merge(STAMPS),
       indexes: [],
       foreign_keys: [ fk("imaginarium_project_id", "projects") ]
@@ -274,6 +275,8 @@ module ExpectedSchema
         "round" => int(default: "0"),
         "holder_seat_id" => uuid(null: true),
         "builder_seat_id" => uuid(null: true),
+        "delegate_seat_id" => uuid(null: true),
+        "state_changed_at" => col(TZ, default: "clock_timestamp()"),
         "lease_due_at" => time,
         "lease_time_left_while_paused" => col("interval", null: true),
         "minimum_strength_rank" => int(null: true),
@@ -293,11 +296,15 @@ module ExpectedSchema
         idx("project_id"),
         idx("holder_seat_id", unique: true, where: "(holder_seat_id IS NOT NULL)"),
         idx("builder_seat_id"),
+        idx("delegate_seat_id"),
+        idx("workspace_id", "state", "state_changed_at"),
+        idx("workspace_id", "( CASE priority WHEN 'high'::text THEN 0 WHEN 'normal'::text THEN 1 ELSE 2 END)", "created_at", "id",
+          where: "((state = 'ready'::text) AND (holder_seat_id IS NULL))"),
         idx("workspace_id", where: "((state = 'finishing'::text) AND (holder_seat_id IS NULL))")
       ],
       foreign_keys: [
         fk("workspace_id", "workspaces"), fk("project_id", "projects"),
-        fk("holder_seat_id", "seats"), fk("builder_seat_id", "seats")
+        fk("holder_seat_id", "seats"), fk("builder_seat_id", "seats"), fk("delegate_seat_id", "seats")
       ]
     },
     "criteria" => {
@@ -366,6 +373,7 @@ module ExpectedSchema
         "asking_seat_id" => uuid,
         "text" => text(null: true),
         "assumption" => text(null: true),
+        "solutions" => jsonb(null: true),
         "blocking" => col("boolean"),
         "outcome" => text(default: "'open'::text"),
         "answer" => text(null: true),
@@ -384,8 +392,9 @@ module ExpectedSchema
         "task_id" => uuid,
         "author_seat_id" => uuid(null: true),
         "author_kind" => text,
-        "text" => text,
-        "created_at" => time(null: false)
+        "text" => text(null: true),
+        "created_at" => time(null: false),
+        "content_deleted_at" => time
       ),
       indexes: [ idx("workspace_id"), idx("task_id", "created_at", "id") ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("author_seat_id", "seats") ]
@@ -432,6 +441,7 @@ module ExpectedSchema
       indexes: [
         idx("workspace_id", "seq", unique: true),
         idx("workspace_id", "task_id", "seq"),
+        idx("workspace_id", "type", "subject_id"),
         idx("task_id", "xact_id"),
         idx("command_id"),
         idx("task_id"),
@@ -486,9 +496,14 @@ module ExpectedSchema
         "credential_id" => uuid(null: true),
         # Which try of its check or draft the job is: a draft's second miss
         # must know it is the second (DB-31, milestone 4 plan §2.3).
-        "attempt_number" => int(default: "1")
+        "attempt_number" => int(default: "1"),
+        "item_revision" => int(null: true)
       ).merge(STAMPS),
-      indexes: [ idx("workspace_id"), idx("task_id"), idx("project_id"), idx("claimed_by_seat_id") ],
+      indexes: [
+        idx("workspace_id"), idx("task_id"), idx("project_id"), idx("claimed_by_seat_id"),
+        idx("workspace_id", "target_id", "item_revision", unique: true,
+            where: "((kind = 'propose_solutions'::text) AND (state = ANY (ARRAY['queued'::text, 'claimed'::text])))")
+      ],
       foreign_keys: [
         fk("workspace_id", "workspaces"), fk("task_id", "tasks"),
         fk("project_id", "projects"), fk("claimed_by_seat_id", "seats")
@@ -595,6 +610,11 @@ module ExpectedSchema
         "credential_id" => uuid(null: true),
         "choices" => jsonb,
         "facts" => jsonb,
+        "revision" => int(default: "1"),
+        "recommended_choice" => text(null: true),
+        "recommendation_reason" => text(null: true),
+        "suggested_value" => jsonb(null: true),
+        "content_deleted_at" => time,
         "state" => text(default: "'open'::text"),
         "opened_at" => time(null: false),
         "resolved_by_kind" => text(null: true),
@@ -611,10 +631,183 @@ module ExpectedSchema
         idx("about_id", unique: true,
             where: "((kind = 'agent_restart_failed'::text) AND (state = 'open'::text))"),
         idx("hold_id", unique: true, where: "(state = 'open'::text)"),
+        idx("workspace_id", "about_kind", "about_id", "opened_at", where: "(state = 'open'::text)"),
         # FR-168: Analytics counts the items opened in a period.
         idx("workspace_id", "opened_at")
       ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("hold_id", "holds") ]
+    },
+    "access_requests" => {
+      columns: OWNED.merge(
+        "task_id" => uuid,
+        "asking_seat_id" => uuid,
+        "hold_id" => uuid,
+        "solutions" => jsonb(null: true),
+        "opened_at" => time(null: false)
+      ),
+      indexes: [ idx("workspace_id"), idx("task_id"), idx("asking_seat_id"), idx("hold_id", unique: true) ],
+      foreign_keys: [
+        fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("asking_seat_id", "seats"), fk("hold_id", "holds")
+      ]
+    },
+    "access_responses" => {
+      columns: OWNED.merge(
+        "access_request_id" => uuid,
+        "text" => text(null: true),
+        "settles" => col("boolean"),
+        "created_at" => time(null: false),
+        "read_at" => time
+      ),
+      indexes: [
+        idx("workspace_id"), idx("access_request_id"),
+        idx("access_request_id", "created_at", "id", where: "(read_at IS NULL)")
+      ],
+      foreign_keys: [ fk("workspace_id", "workspaces"), fk("access_request_id", "access_requests") ]
+    },
+    "inbox_notes" => {
+      columns: OWNED.merge("inbox_item_id" => uuid, "text" => text(null: true), "created_at" => time(null: false)),
+      indexes: [ idx("workspace_id"), idx("inbox_item_id", "created_at", "id") ],
+      foreign_keys: [ fk("workspace_id", "workspaces"), fk("inbox_item_id", "inbox_items") ]
+    },
+    "chat_messages" => {
+      columns: OWNED.merge(
+        "author_kind" => text,
+        "author_seat_id" => uuid(null: true),
+        "text" => text(null: true),
+        "task_id" => uuid(null: true),
+        "reply_to_mention_id" => uuid(null: true),
+        "task_requested" => bool("false"),
+        "requested_project_id" => uuid(null: true),
+        "requested_task_id" => uuid(null: true),
+        "request_lapsed_at" => time,
+        "created_at" => time(null: false),
+        "deleted_at" => time
+      ),
+      indexes: [
+        idx("workspace_id", "created_at", "id"), idx("task_id"),
+        idx("reply_to_mention_id", unique: true), idx("requested_task_id", unique: true)
+      ],
+      foreign_keys: [
+        fk("workspace_id", "workspaces"), fk("author_seat_id", "seats"), fk("task_id", "tasks"),
+        fk("reply_to_mention_id", "mentions"), fk("requested_project_id", "projects"), fk("requested_task_id", "tasks")
+      ]
+    },
+    "mentions" => {
+      columns: OWNED.merge(
+        "author_kind" => text,
+        "author_seat_id" => uuid(null: true),
+        "owner_chat_message_id" => uuid(null: true),
+        "owner_comment_id" => uuid(null: true),
+        "routed_as_orchestrator" => bool("false"),
+        "source_chat_message_id" => uuid(null: true),
+        "source_comment_id" => uuid(null: true),
+        "seat_id" => uuid(null: true),
+        "task_id" => uuid(null: true),
+        "billing_project_id" => uuid(null: true),
+        "state" => text(default: "'waiting'::text"),
+        "rearm_required" => bool("false"),
+        "reply_chat_message_id" => uuid(null: true),
+        "reply_comment_id" => uuid(null: true),
+        "reply_outcomes" => jsonb(default: "'[]'::jsonb"),
+        "opened_at" => time(null: false),
+        "closed_at" => time
+      ),
+      indexes: [
+        idx("owner_chat_message_id"), idx("owner_comment_id"), idx("source_chat_message_id"), idx("source_comment_id"),
+        idx("task_id"), idx("billing_project_id"), idx("reply_chat_message_id", unique: true), idx("reply_comment_id", unique: true),
+        idx("workspace_id", "seat_id", "opened_at", where: "((state = 'waiting'::text) AND (NOT rearm_required))"),
+        idx("workspace_id", "opened_at", where: "(author_kind = 'seat'::text)"),
+        idx("workspace_id", "author_seat_id", "opened_at", where: "((seat_id IS NULL) AND (closed_at IS NULL))")
+      ],
+      foreign_keys: [
+        fk("workspace_id", "workspaces"), fk("author_seat_id", "seats"), fk("owner_chat_message_id", "chat_messages"),
+        fk("owner_comment_id", "comments"), fk("source_chat_message_id", "chat_messages"), fk("source_comment_id", "comments"),
+        fk("seat_id", "seats"), fk("task_id", "tasks"), fk("billing_project_id", "projects"),
+        fk("reply_chat_message_id", "chat_messages"), fk("reply_comment_id", "comments")
+      ]
+    },
+    "mention_attempts" => {
+      columns: OWNED.merge(
+        "mention_id" => uuid,
+        "credential_id" => uuid(null: true),
+        "opened_at" => time(null: false),
+        "ends_at" => time(null: false),
+        "ended_at" => time,
+        "ending" => text(null: true),
+        "tokens" => bigint(null: true),
+        "spend" => money,
+        "reported_at" => time,
+        "run_ceiling_reached" => bool("false")
+      ),
+      indexes: [
+        idx("mention_id"),
+        idx("mention_id", unique: true, where: "(ended_at IS NULL)"),
+        idx("workspace_id", "ends_at", where: "(ended_at IS NULL)")
+      ],
+      foreign_keys: [ fk("workspace_id", "workspaces"), fk("mention_id", "mentions") ]
+    },
+    "seat_capabilities" => {
+      columns: OWNED.merge("seat_id" => uuid, "capability" => text),
+      indexes: [ idx("seat_id", "capability", unique: true), idx("workspace_id", "capability") ],
+      foreign_keys: [ fk("workspace_id", "workspaces"), fk("seat_id", "seats") ]
+    },
+    "task_tags" => {
+      columns: OWNED.merge(
+        "task_id" => uuid,
+        "target_task_id" => uuid(null: true),
+        "kind" => text,
+        "statement" => text(null: true),
+        "state" => text(default: "'open'::text"),
+        "revision" => int(default: "1"),
+        "resolution_source" => text(null: true),
+        "resolution_evidence" => jsonb(null: true),
+        "resolution_event_id" => uuid(null: true),
+        "downgrade_reason" => text(null: true),
+        "added_by_kind" => text,
+        "added_by_seat_id" => uuid(null: true),
+        "added_at" => time(null: false),
+        "removed_at" => time,
+        "content_deleted_at" => time
+      ),
+      indexes: [
+        idx("workspace_id"), idx("task_id"), idx("target_task_id"), idx("resolution_event_id"), idx("added_by_seat_id"),
+        idx("task_id", "target_task_id", unique: true, where: "((target_task_id IS NOT NULL) AND (removed_at IS NULL))")
+      ],
+      foreign_keys: [
+        fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("target_task_id", "tasks"),
+        fk("resolution_event_id", "events"), fk("added_by_seat_id", "seats")
+      ]
+    },
+    "tag_release_exclusions" => {
+      columns: OWNED.merge("task_id" => uuid, "seat_id" => uuid, "tag_revisions" => jsonb),
+      indexes: [ idx("workspace_id"), idx("seat_id"), idx("task_id", "seat_id", unique: true) ],
+      foreign_keys: [ fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("seat_id", "seats") ]
+    },
+    "labels" => {
+      columns: OWNED.merge("name" => text, "colour" => text, "removed_at" => time),
+      indexes: [ idx("workspace_id", "lower(name)", unique: true, where: "(removed_at IS NULL)") ],
+      foreign_keys: [ fk("workspace_id", "workspaces") ]
+    },
+    "task_labels" => {
+      columns: OWNED.merge("task_id" => uuid, "label_id" => uuid),
+      indexes: [ idx("workspace_id"), idx("label_id"), idx("task_id", "label_id", unique: true) ],
+      foreign_keys: [ fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("label_id", "labels") ]
+    },
+    "views" => {
+      columns: OWNED.merge(
+        "name" => text,
+        "position" => int,
+        "filters" => jsonb(default: "'{}'::jsonb"),
+        "layout" => text,
+        "grouping" => text(default: "'none'::text"),
+        "sorting" => text,
+        "default_key" => text(null: true)
+      ),
+      indexes: [
+        idx("workspace_id", "position"),
+        idx("workspace_id", "default_key", unique: true, where: "(default_key IS NOT NULL)")
+      ],
+      foreign_keys: [ fk("workspace_id", "workspaces") ]
     },
     "task_steps" => {
       # `step_class`, not the PRD's "class": Active Record refuses an
@@ -742,8 +935,14 @@ module ExpectedSchema
     "criteria.state default 'open'" => [ "open", "criterion_states" ],
     "tasks waiting for a Finishing lease" => [ "finishing", "task_states" ],
     "questions.outcome default 'open'" => [ "open", "question_outcomes" ],
+    "mentions.state default 'waiting'" => [ "waiting", "mention_states" ],
+    "mentions.author_kind = 'seat'" => [ "seat", "chat_author_kinds" ],
+    "task_tags.state default 'open'" => [ "open", "tag_states" ],
+    "views.grouping default 'none'" => [ "none", "view_groupings" ],
     "actions.state default 'contracted'" => [ "contracted", "action_states" ],
     "jobs.state default 'queued'" => [ "queued", "job_states" ],
+    "jobs live recommendations use kind 'propose_solutions'" => [ "propose_solutions", :job_kinds ],
+    "jobs live recommendations include state 'claimed'" => [ "claimed", "job_states" ],
     "helper_requests.state default 'queued'" => [ "queued", "helper_request_states" ]
   }.freeze
 end

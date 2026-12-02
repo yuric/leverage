@@ -8,27 +8,24 @@ module Leverage
       #
       # The work a report paid for is its subject (WORK_OF_SUBJECT): none
       # for building, a review, a job by its kind, or a mention attempt for
-      # replying in chat (pull request #107 adds that subject; until then no
-      # report carries it). A job's spend counts on its project and on no
+      # replying in chat. A job's spend counts on its project and on no
       # task, as Costs counts it.
       #
       # A report's credential is the one last recorded for its work before
       # it (docs/analytics/PRD.md, Decisions 4): task.claimed for building
       # (that task and seat), review.started for a review, job.claimed for a
       # job, or a later credential.switched naming that work, whose subject
-      # took over. No event records a mention attempt's credential except a
-      # credential.switched naming it (mention_attempt_id), so a reply in
-      # chat counts under the agents that connect on their own unless one
-      # does. A work stream's events are put in seq order and each
-      # report takes the credential of the last recording event before it,
-      # in one pass of window functions. No credential recorded is an agent
-      # that connects on its own; a credential whose row is gone is a
-      # removed one.
+      # took over. For a reply in chat, mention.started marks each attempt
+      # with its own captured credential. A work stream's events are put in
+      # seq order and each report takes the credential of the last recording
+      # event before it, in one pass of window functions. A null credential
+      # marks an agent that connects on its own. A credential whose row is
+      # gone is a removed one.
       #
       # Budgets and tasks at their cap are totals for all time.
       module Spend
         TOP = 20
-        CREDENTIAL_EVENTS = %w[task.claimed review.started job.claimed credential.switched].freeze
+        CREDENTIAL_EVENTS = %w[task.claimed review.started job.claimed mention.started credential.switched].freeze
         # A work stream's kind, as a number: a sort key with no collation.
         BUILDING = 1
         REVIEW = 2
@@ -63,6 +60,7 @@ module Leverage
                     WHEN e.type = 'task.claimed' THEN #{BUILDING}
                     WHEN e.type = 'review.started' THEN #{REVIEW}
                     WHEN e.type = 'job.claimed' THEN #{JOB}
+                    WHEN e.type = 'mention.started' THEN #{MENTION}
                     WHEN e.type = 'credential.switched' THEN CASE
                       WHEN e.payload->>'job_id' IS NOT NULL THEN #{JOB} WHEN e.payload->>'review_id' IS NOT NULL THEN #{REVIEW}
                       WHEN e.payload->>'mention_attempt_id' IS NOT NULL THEN #{MENTION}
@@ -74,6 +72,7 @@ module Leverage
                   CASE
                     WHEN e.type IN ('task.claimed', 'cost.reported') AND e.subject_kind IS NULL THEN e.task_id
                     WHEN e.type IN ('review.started', 'job.claimed', 'cost.reported') THEN e.subject_id
+                    WHEN e.type = 'mention.started' THEN CAST(e.payload->>'attempt_id' AS uuid)
                     WHEN e.payload->>'job_id' IS NOT NULL THEN CAST(e.payload->>'job_id' AS uuid)
                     WHEN e.payload->>'review_id' IS NOT NULL THEN CAST(e.payload->>'review_id' AS uuid)
                     WHEN e.payload->>'mention_attempt_id' IS NOT NULL THEN CAST(e.payload->>'mention_attempt_id' AS uuid)

@@ -36,7 +36,7 @@ class StateTableQuestionsTest < ActiveSupport::TestCase
     task = task_in(kase.from || "working")
     command = kase.command
     if command == "grant_access"
-      scenario.hold(task, reason: "access")
+      assert_completed seat_command(@builder, "request_access", { "id" => task.id, "description" => "Open the folder." })
       assert_row(kase) { owner_command(command, { "id" => task.id }) }
       assert_empty Leverage::Holds.open_holds(task)
     else
@@ -57,6 +57,21 @@ class StateTableQuestionsTest < ActiveSupport::TestCase
       assert_row(kase) { seat_command(@builder, command, params.merge("id" => task.id)) }
       assert_equal kase.from, task.reload.state
     end
+  end
+
+  StateTableCases.define(self, %w[save_access_response mark_access_response_read]) do |kase|
+    task = task_in("working")
+    request = seat_command(@builder, "request_access", { "id" => task.id, "description" => "Read the folder." }).result
+    params = { "id" => task.id, "rid" => request.fetch("access_request_id"), "text" => "On its way." }
+    written = if kase.command == "save_access_response"
+      events_written { assert_completed owner_command(kase.command, params) }
+    else
+      assert_completed owner_command("save_access_response", params)
+      events_written { T::ReadAccessResponses.call(@builder, task.id, params.fetch("rid")) }
+    end
+    assert_equal kase.events + [ "inbox.revised" ], types(written)
+    assert_equal written.first.id, written.last.cause_id
+    assert_equal written.first.command_id, written.last.command_id
   end
 
   %w[done cancelled].each do |state|

@@ -151,7 +151,7 @@ class ReadingCapacityTest < ActiveSupport::TestCase
     # A log subject is a polymorphic id. Give the foreign log a matching
     # subject id to make the workspace condition observable independently.
     foreign_event = other.append("credential.limit_reached", task: task, subject: @credential,
-      payload: { seat_id: seat.id, review_id: nil, job_id: nil, window: "weekly", reset_at: nil })
+      payload: { seat_id: seat.id, review_id: nil, job_id: nil, mention_attempt_id: nil, window: "weekly", reset_at: nil })
 
     assert_operator foreign_event.seq, :>, own_event.seq
     assert shown?([ limit("five_hour", 1), limit("weekly", 100) ])

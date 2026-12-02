@@ -39,6 +39,12 @@ public struct OwnerSessionIdentity: Codable, Equatable, Sendable, CustomStringCo
 
 /// `BoardTask`: one card of the board.
 public struct BoardTask: Codable, Equatable, Sendable {
+    public var labels: [WorkspaceLabel] { storedLabels ?? [] }
+    public var agentID: UUID? { storedAgentID ?? task.holderSeatID ?? task.builderSeatID ?? task.delegateSeatID }
+    private let storedLabels: [WorkspaceLabel]?
+    private let storedAgentID: UUID?
+    public var tags: [OwnerTaskTag]?
+    public let delegation: TaskDelegation?
     public let task: TaskSummary
     public let blocked: Bool
     public let holdReasons: [HoldReason]
@@ -55,14 +61,19 @@ public struct BoardTask: Codable, Equatable, Sendable {
     public let waitsForStrongerAgent: Bool
     /// Whether an independent seat can review this waiting task, when supplied by the board.
     public let reviewerSeatExists: Bool?
+    public let lastChangedAt: Date?
 
     public init(
         task: TaskSummary, blocked: Bool = false, holdReasons: [HoldReason] = [],
         waitingForCredentialID: UUID? = nil, waitingUntil: Date? = nil, inboxItem: InboxItem? = nil,
         checking: Bool = false, checkReason: String? = nil,
-        waitsForBuilder: Bool = false, waitsForStrongerAgent: Bool = false, reviewerSeatExists: Bool? = nil
+        waitsForBuilder: Bool = false, waitsForStrongerAgent: Bool = false, reviewerSeatExists: Bool? = nil,
+        delegation: TaskDelegation? = nil, labels: [WorkspaceLabel] = [], agentID: UUID? = nil, lastChangedAt: Date? = nil
     ) {
         self.task = task
+        self.storedLabels = labels
+        self.storedAgentID = agentID
+        self.lastChangedAt = lastChangedAt
         self.blocked = blocked
         self.holdReasons = holdReasons
         self.waitingForCredentialID = waitingForCredentialID
@@ -70,12 +81,17 @@ public struct BoardTask: Codable, Equatable, Sendable {
         self.inboxItem = inboxItem
         self.checking = checking
         self.checkReason = checkReason
+        self.delegation = delegation
         self.waitsForBuilder = waitsForBuilder
         self.waitsForStrongerAgent = waitsForStrongerAgent
         self.reviewerSeatExists = reviewerSeatExists
     }
 
     enum CodingKeys: String, CodingKey {
+        case tags, delegation
+        case storedLabels = "labels"
+        case storedAgentID = "agent_id"
+        case lastChangedAt = "last_changed_at"
         case task, blocked, checking
         case holdReasons = "hold_reasons"
         case waitingForCredentialID = "waiting_for_credential_id"
@@ -95,14 +111,18 @@ public struct Board: Codable, Equatable, Sendable {
     /// Whether any reviewer seat exists (SC-11).
     public let reviewerSeatExists: Bool
 
-    public init(tasks: [BoardTask], asOfSeq: Int, reviewerSeatExists: Bool) {
+    public let asOf: Date?
+
+    public init(tasks: [BoardTask], asOfSeq: Int, reviewerSeatExists: Bool, asOf: Date? = nil) {
         self.tasks = tasks
+        self.asOf = asOf
         self.asOfSeq = asOfSeq
         self.reviewerSeatExists = reviewerSeatExists
     }
 
     enum CodingKeys: String, CodingKey {
         case tasks
+        case asOf = "as_of"
         case asOfSeq = "as_of_seq"
         case reviewerSeatExists = "reviewer_seat_exists"
     }
@@ -185,16 +205,19 @@ public struct EventRecord: Codable, Equatable, Sendable {
 /// `EventsPage`: `GET /v1/owner/events`.
 public struct EventsPage: Codable, Equatable, Sendable {
     public let events: [EventRecord]
+    /// The owner's notes named by events on this page, including erased notes.
+    public let notes: [InboxNote]?
     /// The `after_seq` to ask with next.
     public let nextAfterSeq: Int
 
-    public init(events: [EventRecord], nextAfterSeq: Int) {
+    public init(events: [EventRecord], nextAfterSeq: Int, notes: [InboxNote]? = nil) {
         self.events = events
+        self.notes = notes
         self.nextAfterSeq = nextAfterSeq
     }
 
     enum CodingKeys: String, CodingKey {
-        case events
+        case events, notes
         case nextAfterSeq = "next_after_seq"
     }
 }
@@ -202,6 +225,12 @@ public struct EventsPage: Codable, Equatable, Sendable {
 /// `TaskPage`: `GET /v1/owner/tasks/{id}`, with the task's events and the
 /// names its log needs (IN-35).
 public struct TaskPage: Codable, Equatable, Sendable {
+    public var labels: [WorkspaceLabel] { storedLabels ?? [] }
+    private let storedLabels: [WorkspaceLabel]?
+    public var tags: [OwnerTaskTag]?
+    public let delegation: TaskDelegation?
+    public var blockedReleaseSeatIDs: [UUID]?
+    public var inverseTags: [OwnerTaskTag]?
     public let task: TaskSummary
     public let criteria: [Criterion]
     public let actions: [Action]
@@ -209,6 +238,8 @@ public struct TaskPage: Codable, Equatable, Sendable {
     public var comments: [TaskComment] { storedComments ?? [] }
     // An older server omits this field.
     private let storedComments: [TaskComment]?
+    public var mentions: [OwnerMentionStatus] { storedMentions ?? [] }
+    private let storedMentions: [OwnerMentionStatus]?
     public let holds: [Hold]
     public let reviews: [Review]
     public let inboxItems: [InboxItem]
@@ -247,13 +278,17 @@ public struct TaskPage: Codable, Equatable, Sendable {
         recoveryTimes: [RecoveryTime] = [], reviewerSeatExists: Bool, asOfSeq: Int,
         steps: [TaskStepRow] = [], lifetimeSeconds: Double = 0, asOf: Date = Date(timeIntervalSince1970: 0),
         ruleChecks: [RuleCheckRow] = [], pending: PendingState? = nil, draft: DraftState = .none,
-        anyActionStarted: Bool = false, comments: [TaskComment] = [], liveApp: LiveApp? = nil
+        anyActionStarted: Bool = false, comments: [TaskComment] = [], liveApp: LiveApp? = nil,
+        mentions: [OwnerMentionStatus] = [], delegation: TaskDelegation? = nil, labels: [WorkspaceLabel] = []
     ) {
         self.task = task
+        self.storedLabels = labels
         self.criteria = criteria
         self.actions = actions
         self.questions = questions
         self.storedComments = comments
+        self.storedMentions = mentions
+        self.delegation = delegation
         self.holds = holds
         self.waitingForCredentialID = waitingForCredentialID
         self.waitingUntil = waitingUntil
@@ -275,9 +310,14 @@ public struct TaskPage: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case tags, delegation
+        case storedLabels = "labels"
+        case blockedReleaseSeatIDs = "blocked_release_seat_ids"
+        case inverseTags = "inverse_tags"
         case task, criteria, actions, questions, holds, reviews, events, names, steps, pending, draft
         case liveApp = "live_app"
         case storedComments = "comments"
+        case storedMentions = "mentions"
         case lifetimeSeconds = "lifetime_seconds"
         case asOf = "as_of"
         case ruleChecks = "rule_checks"

@@ -64,6 +64,13 @@ struct FramedOutput {
         }
     }
 
+    func recommendationReason(nonce: String) -> String? {
+        let reasons = fields(JobPrompts.reasonMarker(nonce))
+        guard reasons.count == 1, !reasons[0].value.isEmpty, reasons[0].value.unicodeScalars.count <= 500
+        else { return nil }
+        return reasons[0].value
+    }
+
     /// The JSON schema counts Unicode scalars, including each part of a
     /// combined character. Keep line breaks and indentation inside the text.
     static func limited(_ text: String, to limit: Int) -> String {

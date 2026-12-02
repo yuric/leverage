@@ -31,7 +31,10 @@ module Leverage
   # It reads and writes nothing else: the entries write the rows, and the
   # reads (get_task_briefing, GET /v1/next) call it outside any command.
   module Briefing
-    BUILDER_QUESTION_KEY = /\Arunner-question-(rework|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/
+    UUID_PATTERN = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/
+    TAG_SCOPE = /tag-#{UUID_PATTERN}-[1-9][0-9]*/
+    BUILDER_QUESTION_KEY = /\Arunner-question-(rework|#{UUID_PATTERN}|#{TAG_SCOPE})-#{UUID_PATTERN}\z/
+    BUILDER_ACCESS_KEY = /\Arunner-access-(#{TAG_SCOPE})-#{UUID_PATTERN}\z/
 
     module_function
 
@@ -53,10 +56,9 @@ module Leverage
       brief_version = project&.brief_version || 0
       role_file = RoleFiles.text(seat.role) if Roles.role_file?(seat.role)
       work_rules = Roles.work_rules(seat.role, review ? "reviewer" : "builder")
-      questions = review ? {} : builder_questions(task, seat)
       {
         "hash" => parts_hash(task, seat, review, brief_version),
-        **(questions.empty? ? {} : { "builder_questions" => questions }),
+        **(review ? {} : builder_requests(task, seat)),
         "versions" => {
           "rule_version_ids" => rules.map { |rule| rule.fetch("rule_version_id") },
           "brief_version" => brief_version,
@@ -69,6 +71,7 @@ module Leverage
         **(work_rules ? { "work_rules" => work_rules } : {}),
         "contract" => contract(task),
         "answers" => answers(task),
+        "tags" => Reads::TaskTags.new(task.workspace_id, [ task ]).briefing(task),
         "comments" => Comments.for_task(task)
       }
     end
@@ -146,6 +149,10 @@ module Leverage
       end
       parts << { "kind" => "contract", "id" => task.id, "version" => task.contract_version }
       parts.concat(rule_parts(task, seat, review))
+      TaskTags.blockers(task).order(:id).pluck(:id, :revision, :target_task_id, :statement).each do |id, revision, target, statement|
+        parts << { "kind" => "blocked", "id" => id, "version" => revision, "target_task_id" => target, "statement" => statement }
+      end
+      parts
     end
 
     def rule_parts(task, seat, review)
@@ -192,18 +199,29 @@ module Leverage
 
     # The runner's question keys name the work it was trying to finish.
     # Find them in events because an owner hold can outlast command receipts.
-    def builder_questions(task, seat)
+    def builder_requests(task, seat)
       return {} unless task.holder_seat_id == seat.id
 
       lease = lease_event(task, seat: seat)
       return {} unless lease
 
-      Event.where(workspace_id: task.workspace_id, task_id: task.id, type: "question.asked", actor_kind: "seat",
-        actor_id: seat.id).where("seq > ? AND command_id LIKE ?", lease.seq, "runner-question-%")
-        .order(:seq).pluck(:command_id, :subject_id).each_with_object({}) do |(key, question_id), questions|
-          target = BUILDER_QUESTION_KEY.match(key)&.[](1)
-          questions[target] ||= question_id if target
+      questions = {}
+      access = Set.new
+      Event.where(workspace_id: task.workspace_id, task_id: task.id, actor_kind: "seat", actor_id: seat.id)
+        .where("seq > ?", lease.seq)
+        .where("(type = 'question.asked' AND command_id LIKE 'runner-question-%') OR " \
+               "(type = 'hold.opened' AND payload->>'reason' = 'access' AND command_id LIKE 'runner-access-%')")
+        .order(:seq).pluck(:command_id, :subject_id).each do |key, id|
+          if (question = BUILDER_QUESTION_KEY.match(key))
+            questions[question[1]] ||= id
+          elsif (request = BUILDER_ACCESS_KEY.match(key))
+            access << request[1]
+          end
         end
+      result = {}
+      result["builder_questions"] = questions unless questions.empty?
+      result["builder_tag_access"] = access.to_a unless access.empty?
+      result
     end
 
     # The contract part (IF-25): the title, the details, the criteria in
@@ -262,7 +280,7 @@ module Leverage
       [ subject, review ]
     end
 
-    private_class_method :parts, :parts_hash, :rule_parts, :briefing_rules, :failed_rule_notes, :contract, :criterion_json,
+    private_class_method :parts, :parts_hash, :rule_parts, :briefing_rules, :failed_rule_notes, :criterion_json,
       :task_and_review, :project_for, :action_json
   end
 end

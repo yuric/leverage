@@ -57,7 +57,7 @@ on is its own pull request (FR-071).
 | --- | --- |
 | Provider name, kind, group | `api/contract/registry.json` |
 | Display name, carries out work, single login, a token's API (base address, token header, validity request, reader kind, allowed response headers, wire families, chat base address, HTTP outcome rules) | `api/contract/providers/<provider>.json` |
-| Runtime, accepted logins and wire families, can review, can act, can run commands, whether a token's key is hidden from its commands, the tool (program, version, account folder variable, key variable, status check, sign-in, installer, extra environment, extra search folders) | `api/contract/harnesses/<harness>.json` |
+| Runtime, accepted logins and wire families, can review, can act, can run commands, whether a mention can run with file and shell tools off, whether a token's key is hidden from its commands, the tool (program, version, account folder variable, key variable, status check, sign-in, installer, extra environment, extra search folders) | `api/contract/harnesses/<harness>.json` |
 | A login's models, efforts, default model, whether the driver passes an effort; a token provider's priced snapshot (each model's vendor, tools, context window and price) | `api/contract/models.json` |
 | The reply file each HTTP outcome rule names | `mac/Tests/StandIns/replies/<harness>/<provider>/run-*.json` |
 | Usage figures and tested tool versions | `api/contract/readers.json` |
@@ -135,6 +135,14 @@ stand-ins' copy from the descriptors. Never edit them by hand.
 
 ## Rules every descriptor follows
 
+- For FR-131, record `can_disable_file_and_shell_tools` in each harness
+  descriptor. Cite the vendor source and the CLI version checked in its
+  `sources` entry. Require a run-scoped setting that makes all file and
+  shell tools unavailable, including tools reachable through MCP or
+  delegation. Account, project and managed settings may load hooks and
+  plugins before the model responds. Cite the controls covering those
+  paths in the credential mode the harness uses. Leave the value false
+  while any path is unverified.
 - It carries `"schema_version": 1`. The generator refuses any version it
   does not read, so a new version changes the schema, the generator and
   this guide together.

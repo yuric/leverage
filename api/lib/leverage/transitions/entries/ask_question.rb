@@ -18,7 +18,7 @@ module Leverage
         def before_gate(ctx)
           params = ctx.request.params
           @question = Questions.ask(ctx, @task, text: params.fetch("text"),
-            assumption: params.fetch("assumption"), blocking: params.fetch("blocking"))
+            assumption: params.fetch("assumption"), blocking: params.fetch("blocking"), solutions: params["solutions"])
         end
 
         def gate_request_fields(_ctx)

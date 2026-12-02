@@ -12,7 +12,7 @@ class TimersTest < Minitest::Test
               question_job_queue_timeout question_job_run_timeout contract_draft_job_queue_timeout
               contract_draft_job_run_timeout credential_hold_release orchestrator_offline reviewer_eligibility
               command_key_retention seat_run_placement usage_read_due agent_restart reclaim_wait
-              hosted_request_timeout].freeze
+              mention_attempt_expiry hosted_request_timeout].freeze
 
   def timers = Leverage::Contract.timers.fetch("timers")
   def event_types = registry["event_types"].map { |entry| entry["type"] }

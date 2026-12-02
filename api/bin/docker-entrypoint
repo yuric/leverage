@@ -28,6 +28,7 @@ if $server; then
   ./bin/rails db:prepare
   ./bin/rails leverage:install_shipped_rules
   ./bin/rails leverage:install_imaginarium_project
+  ./bin/rails leverage:install_default_views
 fi
 
 # If running the tests then create or migrate the test database first, so

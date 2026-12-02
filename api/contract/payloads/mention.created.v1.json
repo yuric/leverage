@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mention.created v1",
+  "description": "The subject opens in waiting. The source and owner message each identify one chat message or task comment. A null seat identifies the owner.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "seat_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "source_chat_message_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "source_comment_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "owner_chat_message_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "owner_comment_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "billing_project_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "routed_as_orchestrator": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "seat_id",
+    "source_chat_message_id",
+    "source_comment_id",
+    "owner_chat_message_id",
+    "owner_comment_id",
+    "billing_project_id",
+    "routed_as_orchestrator"
+  ],
+  "examples": [
+    {
+      "seat_id": "00000000-0000-4000-8000-000000000001",
+      "source_chat_message_id": "00000000-0000-4000-8000-000000000001",
+      "source_comment_id": null,
+      "owner_chat_message_id": "00000000-0000-4000-8000-000000000001",
+      "owner_comment_id": null,
+      "billing_project_id": null,
+      "routed_as_orchestrator": false
+    }
+  ],
+  "allOf": [
+    {
+      "oneOf": [
+        {
+          "properties": {
+            "source_chat_message_id": {
+              "type": "string"
+            },
+            "source_comment_id": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "source_chat_message_id": {
+              "type": "null"
+            },
+            "source_comment_id": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "oneOf": [
+        {
+          "properties": {
+            "owner_chat_message_id": {
+              "type": "string"
+            },
+            "owner_comment_id": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "owner_chat_message_id": {
+              "type": "null"
+            },
+            "owner_comment_id": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

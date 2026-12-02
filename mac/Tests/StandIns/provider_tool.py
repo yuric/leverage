@@ -589,6 +589,10 @@ def answer(prompt, folder):
             if failing else "Every criterion is met.")
         lines.append(f"LEVERAGE-NOTES: {notes}")
         return "\n".join(lines)
+    if prompt.startswith("Resolve the open Blocked tag before starting any criterion."):
+        with open(os.path.join(folder, "unblocked.txt"), "w") as handle:
+            handle.write("The example is available.\n")
+        return "LEVERAGE-EVIDENCE: unblocked.txt"
     if "LEVERAGE-EVIDENCE" in prompt:
         found = CRITERION.search(prompt)
         number = int(found.group(1)) if found else 1

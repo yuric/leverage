@@ -42,7 +42,8 @@ module Leverage
           "rule_check" => JobResults::RuleCheck,
           "contract_draft" => JobResults::ContractDraft,
           "approval" => JobResults::Approval,
-          "question" => JobResults::Question
+          "question" => JobResults::Question,
+          "propose_solutions" => JobResults::ProposeSolutions
         }.freeze
 
         def load(ctx)
@@ -67,6 +68,9 @@ module Leverage
           codes << "forbidden" unless @seat.enabled && Jobs.role_matches?(@job, @seat)
           if @task&.content_deleted_at || @job.state != "claimed" || Jobs.due?(@job, :run, ctx.at)
             codes << Refusal.new(code: "invalid_state")
+          end
+          if @job.kind == SolutionJobs::KIND && !@handler.acceptable?(ctx, @job, @answer)
+            codes << "invalid_state"
           end
           codes.concat(@handler.refusals(@task))
           codes << state_refusal(nil)

@@ -3,7 +3,7 @@ module Leverage
     module_function
 
     def for_task(task)
-      Comment.where(workspace_id: task.workspace_id, task_id: task.id).order(:created_at, :id).map { |row| shape(row) }
+      Comment.with_content.where(workspace_id: task.workspace_id, task_id: task.id).order(:created_at, :id).map { |row| shape(row) }
     end
 
     def shape(row)

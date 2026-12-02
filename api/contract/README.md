@@ -92,7 +92,7 @@ the two differ:
 | --- | --- | --- |
 | `event_types` | `type`, `group` (the PRD's group cell), `subject_kinds`, `schema_versions`, `written_as_side_event` | type and group |
 | `hold_reasons` | `reason`, `lease_clock` (`pauses`, `runs`, `no_lease`), `in_blocked`, `step`, `needs_you_item` | reason, lease clock, In Blocked, step |
-| `refusals` | `code`, `precedence` (1 is returned first; `null` for a claims-only code), `claims_only`, `owner_only` | code, order, claims only, owner only |
+| `refusals` | `code`, `precedence` (1 is returned first; `null` for command-specific `not_eligible`), `claims_only`, `owner_only`, and `commands` for a command-specific refusal | code, order and caller or command scope |
 | `check_results` | a string | the value |
 
 What the other fields mean:
@@ -134,9 +134,11 @@ An operation's `caller`:
 | --- | --- |
 | `any` | Any signed-in seat. |
 | `builder`, `reviewer` | A seat with that role, or a General seat (`roles.json` `acts_as`). |
+| `asking_seat` | The seat that made this access request, including after its task lease ends (FR-138). |
 | `holder` | The task's holder (the builder with the lease, or the provisional claimant). |
-| `job_claimer` | A seat whose role claims jobs: the orchestrator claims rule checks, questions and approvals, the planner claims contract drafts, and a General seat claims all four. |
+| `job_claimer` | A seat whose role claims jobs: the orchestrator claims rule checks, questions, approvals and solution recommendations, the planner claims contract drafts, and a General seat can claim both roles’ work. A recommendation also requires its declared capability. |
 | `job_holder` | The seat that claimed the job, while the owner has not turned it off (UX-13b). |
+| `cost_reporter` | The task holder, its reviewer or the holder of a claimed job on it. An explicit job id requires its live claim on this task (FR-139). |
 | `creator` | An enabled seat whose permissions include Create tasks (UX-11, UX-13c). |
 | `owner` | The owner's signed-in session (`sign_in_owner` itself takes the sign-in identity instead). |
 | `helper` | The helper, with its own token. |
@@ -283,6 +285,13 @@ timer), `key`, `path_params`, `body` and `expect`: the `outcome`, the
 `refusal`, every event it writes in `seq` order, the steps it opens and
 closes, and optionally `result_fields`, fields of the result the trace
 fixes (trace 05 shows the credential and model its claims run on).
+
+A registered GET uses `command: read`, an empty body, a null key and any
+`query` parameters. The trace runner sends it through the HTTP interface
+with the caller’s bearer token and checks its response, events and steps.
+For the first read of an access response, the app's event uses
+`access-read-$access_response:name` as its `command_id`. The runner
+derives that key from the id bound when the response was saved.
 
 Values in a trace are written as symbols, never as literal ids or times:
 
@@ -948,7 +957,7 @@ and every seat has three permissions. Its decisions are UX-1 to UX-17 in
   `creator`, the operations `create_task` (`POST /v1/tasks`, running
   `add_task` and `complete_contract`) and `report_model`
   (`POST /v1/seat/model`, running `change_seat` as the seat), the refusal
-  `add_task_limit` (precedence 14), the release reason
+  `add_task_limit` (precedence 15), the release reason
   `deliver_turned_off`, the Needs you items `agent_task_incomplete` and
   `agent_tasks_at_limit`, the choices `complete_contract` and
   `draft_contract`, and the guards `seat_has_landed`,
@@ -1023,16 +1032,62 @@ Export workspace is [FR-085](../../docs/PRD.md#hosted-workspace-access).
   `read`, tag `owner`, security `ownerSession`), answered with
   `Cache-Control: no-store`. It is final, not `x-provisional`.
 - It returns `WorkspaceExport`: `format` (`leverage-workspace-export`),
-  `format_version` (1), `exported_at`, `as_of_seq`, the projects whose
+  `format_version` (2), `exported_at`, `as_of_seq`, the projects whose
   content is present (`ExportProject` with its `ExportBriefEntry` list),
   their tasks (`ExportTask` with `ExportCriterion`, `ExportEvidence`,
   `ExportAction`, `ExportQuestion`, `ExportComment`, `ExportReview` and
   `ExportEvent`), and how many projects and tasks were left out because
-  their content was deleted. People are named, not identified: a seat by
-  its name, the owner as `Owner`, the app as `Leverage`. An event carries
-  its `seq`, time, type and actor, never its payload. A change to this
-  shape raises `format_version`.
+  their content was deleted. Version 2 adds each task's delegate, tags
+  and label IDs, the label list, saved views, and retained chat
+  ([FR-153](../../docs/PRD.md#directing-agents)). A retained delegate and
+  a retained chat message written by a seat carry the seat's ID and
+  name. Each view carries removed label IDs and names for the seats its
+  filters reference. Other people are named in the export. The owner is
+  `Owner` and the app is `Leverage`. An event carries its `seq`, time,
+  type and actor. It omits its payload. A shape change raises
+  `format_version`. The Mac reads versions 1 and 2.
 - It adds no command, event, state table row or Needs you item.
+
+## Saving a view
+
+Save view accepts a name of up to 200 Unicode characters and stores it
+trimmed. The project, agent, delegate and label filters accept up to 200
+unique entries each. The state and priority filters accept their eight
+and three unique choices, respectively. The write bounds leave earlier
+saved views readable and exportable.
+
+## Deleting directing content
+
+[FR-136 and FR-153](../../docs/PRD.md#directing-agents) keep the event log
+and remove content from the data tables.
+
+| Scope | Columns cleared |
+| --- | --- |
+| Deleted chat message | `chat_messages.text` |
+| Deleted task or project member | `comments.text`, `task_tags.statement`, `task_tags.downgrade_reason`, `task_tags.resolution_evidence`, `questions.solutions`, `access_requests.solutions`, `access_responses.text` |
+| Needs you items on the deleted task or project | `inbox_items.recommendation_reason`, `inbox_items.suggested_value`, `inbox_notes.text` |
+
+`delete_chat_message` records `chat_messages.deleted_at`, withdraws open
+mentions on the message, and lapses its unused task request. Its retained
+row still identifies any mention source or reply. `delete_content`
+records `content_deleted_at` on the task's comments and tags and on the
+affected Needs you items. The question, access request and owner mention
+items keep only IDs in `inbox_items.facts`. The question is stored in
+`questions.text`, the access description in `holds.detail`, and a task
+reply in `comments.text`. Deletion clears those columns and preserves
+the references in facts and the choice ID in `recommended_choice`.
+Comment and reply IDs survive for the foreign
+keys on `mentions`. Task comment reads, claims, exports and the replay of
+retained comments use rows with text. Access responses keep their IDs and
+read times. Tag references keep the named task ID, and a chat attachment
+reads that task's current title or uses the deleted-task display.
+
+`jobs.input` and `jobs.result` use the existing task content deletion
+path for any copies of directing material. `mentions.reply_outcomes`
+holds per-entry outcome codes and targets, including refused entries that
+have no mention row. The export shows retained content, current labels
+and saved views. Change `labels.name` and `views.name`, or remove their
+label or view, through the corresponding label and view commands.
 
 ## What the subscription's Needs you item added
 
@@ -1154,6 +1209,44 @@ order is in [docs/analytics/PRD.md](../../docs/analytics/PRD.md#build-order).
   `(workspace_id, opened_at)` and `(workspace_id, closed_at)`, and
   `inbox_items` on `(workspace_id, opened_at)`. It adds no table, event,
   step kind, hold reason, command or Needs you item.
+
+## What Directing agents adds
+
+[Milestone 8](../../docs/PRD.md#directing-agents) extends the contract for
+the floor, command menu, solutions, tags, chat, delegation, labels and
+views. The state table's refusal guards name both the condition and its
+code. An event-triggered recommendation job names the item and revision
+it judges. Each server-side Needs you item specifies its numbered
+solutions, their values and the binding required to pick one.
+Its `revision_bumped_by` list names the commands that can change an
+open item's displayed choices or values. A change writes `inbox.revised`
+and withdraws a live recommendation for the superseded revision.
+
+Chat posts and mention replies accept 8,000 raw characters. The command
+trims the text and refuses `invalid_state` if the result is blank or
+longer than 4,000 characters. The receipt hashes the original bytes.
+
+The interface types distinguish a question answer from an access response,
+and distinguish a mention attempt from held work. A mention read needs
+an attempt id, and the optional chat cursor pages back from a message.
+The agent tool generator carries query parameters into the MCP schema
+and transport. The roles table defines the material permitted for each
+source of a mention. [ADR 0029](../../docs/adr/0029-bind-a-mention-reply-to-one-attempt.md)
+records the attempt protocol and harness isolation field. The state
+table’s `mention_machine` records the state and rearm flag on each
+mention event, including an interrupted or expired attempt. The
+`mention.started` payload carries the run's `credential_id` or null for
+a seat that connects on its own. Replay restores this id and the log
+audit checks that each helper interruption report names the credential
+and seat of the recorded attempt.
+
+Traces 30 through 37 cover delegate-only claims, attempt expiry and
+rearming, mention limits, deletion of chat and task content, and a
+requested task. They also cover a changed briefing, stale solution picks,
+once-only access response reads, blocked releases and offers, dependency
+cycles, and withdrawing a recommendation job when its item changes.
+Current writers and traces use the newest payload version. The loader
+keeps the earlier event schemas for replay of retained workspace logs.
 
 ## What Hosted apps added
 

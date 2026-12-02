@@ -174,7 +174,9 @@ module Leverage
       audit = { states: {}, rounds: Hash.new(0), rules: {}, seen: Set.new, reclaim_wait_items: {} }
       states = audit.fetch(:states)
       findings = []
+      directing = Directing.new(workspace_id)
       groups(workspace_id).each do |group|
+        findings.concat(directing.findings(group, after_seq))
         if group.events.first.seq > after_seq
           findings.concat(audit_group(workspace_id, group, states, audit))
         else
@@ -370,16 +372,67 @@ module Leverage
       end
       receipt_matches = !row || (row.result&.fetch("comment_id", nil) == event.subject_id &&
         row.caller_kind == event.actor_kind && row.caller_id == event.actor_id)
-      checks = events.drop(1)
-      side_effects_match = events.first == event && checks.size <= 2 && checks.all? do |check|
-        comment_check?(event, check)
+      replies = events.select { |other| Directing.comment_pair?(event, other) }
+      reply = replies.first
+      if reply
+        receipt_matches = !row || comment_reply_receipt?(row, event)
       end
+      side_effects_match = events.first == event && replies.size <= 1 && comment_side_effects?(event, reply, events.drop(1))
       if side_effects_match && event.task_id && event.payload["task_id"] == event.task_id &&
           event.subject_kind == "comment" && event.subject_id && author_matches && receipt_matches
         return []
       end
 
       [ "#{label}: comment.added has unexpected event or receipt metadata" ]
+    end
+
+    def comment_reply_receipt?(row, comment)
+      return false unless Directing::REPLY_COMMANDS.include?(row.command) &&
+        row.caller_kind == comment.actor_kind && row.caller_id == comment.actor_id
+
+      reply_id = row.result&.fetch("reply_id", nil)
+      reply_id == comment.subject_id || (row.command == "reply_to_agent_mention" && reply_id.nil?)
+    end
+
+    def comment_side_effects?(comment, reply, following)
+      children, effects = following.partition do |event|
+        event.type == "mention.created" && event.payload["source_comment_id"] == comment.subject_id &&
+          Directing.same_post?(comment, event) && (reply || comment.actor_kind == "owner")
+      end
+      unless reply
+        revision, *rest = effects
+        if revision&.type == "inbox.revised"
+          return false unless comment_revision?(comment, revision)
+          return true if rest.empty?
+          return false unless rest.one?
+
+          withdrawal = rest.first
+          return withdrawal.type == "job.withdrawn" && withdrawal.actor_kind == "app" && withdrawal.actor_id.nil? &&
+            withdrawal.task_id == comment.task_id && withdrawal.cause_id == revision.id && withdrawal.seq > revision.seq &&
+            Job.exists?(workspace_id: comment.workspace_id, id: withdrawal.subject_id, task_id: comment.task_id, kind: SolutionJobs::KIND,
+              target_id: revision.subject_id, item_revision: revision.payload.fetch("revision") - 1)
+        end
+        return effects.size <= 2 && effects.all? { |event| comment_check?(comment, event) }
+      end
+
+      effects.all? do |event|
+        next true if event == reply
+        if event.type == "inbox.opened" && event.payload["kind"] == "agent_mentioned_you"
+          children.any? { |child| child.id == event.cause_id && child.payload["seat_id"].nil? && child.seq < event.seq }
+        elsif event.type == "inbox.resolved"
+          event.payload["choice"] == "reply" && event.cause_id == reply.id && event.seq > reply.seq
+        else
+          false
+        end
+      end
+    end
+
+    def comment_revision?(comment, revision)
+      return false unless comment.actor_kind == "owner" && revision.actor_kind == "app" && revision.actor_id.nil? &&
+        revision.task_id == comment.task_id && revision.cause_id == comment.id && revision.subject_id == revision.payload["inbox_item_id"]
+
+      item = InboxItem.find_by(workspace_id: comment.workspace_id, id: revision.subject_id, about_kind: "task", about_id: comment.task_id)
+      item && InboxSolutions.definition(item.kind).fetch("revision_bumped_by").include?("add_comment")
     end
 
     def comment_check?(comment, check)
@@ -495,10 +548,18 @@ module Leverage
     end
 
     def timer_groups(group, states)
-      name = workspace_timer(group.events)
-      return named("events with no command (seq #{group.events.first.seq})", [ name ], group.events, states) if name
+      expiries, other = group.events.partition do |event|
+        event.type == "mention.attempt_ended" && event.payload["ending"] == "timed_out"
+      end
+      findings = expiries.flat_map do |event|
+        named("events with no command (seq #{event.seq})", [ "mention_attempt_expiry" ], [ event ], states)
+      end
+      return findings if other.empty?
 
-      group.events.group_by(&:task_id).flat_map do |task_id, task_events|
+      name = workspace_timer(other)
+      return findings + named("events with no command (seq #{other.first.seq})", [ name ], other, states) if name
+
+      findings + other.group_by(&:task_id).flat_map do |task_id, task_events|
         timer_runs(task_events).flat_map { |events| timer_run(task_id, events, states) }
       end
     end
@@ -512,6 +573,7 @@ module Leverage
       return "agent_restart" if events.any? { |event| event.type == "seat.run_restart_queued" }
       return INSTALL if events.any? { |event| event.type == "rule.created" || (event.type == "rule.reverted" && event.actor_kind == "app") }
       return INSTALL_IMAGINARIUM if events.any? { |event| event.type == "project.created" }
+      return "install_default_views" if events.all? { |event| event.type == "view.saved" }
       return if events.any? { |event| TIMER_EVENTS.key?(event.type) }
 
       events.select { |event| event.type.start_with?("inbox.") }.filter_map do |event|
@@ -686,7 +748,7 @@ module Leverage
         # it may write on another task.
         own = (events.find { |event| event.task_id && !allowed.include?(event.type) } || events.first).task_id
         others = events.select { |event| event.task_id && event.task_id != own }
-        unless others.all? { |event| allowed.include?(event.type) || cross_task_side_event?(event, events) }
+        unless others.all? { |event| allowed.include?(event.type) || cross_task_side_event?(event, events, states) }
           return [ "touches #{tasks.size} tasks" ]
         end
 
@@ -714,6 +776,10 @@ module Leverage
           action_override?(name, event, events, states[event.task_id])
       end
       problems = []
+      resolutions = events.select { |event| Directing.automatic_resolution_event?(event) }
+      unless resolutions.all? { |event| Directing.automatic_resolution?(event, events, states) }
+        problems << "resolved a Blocked tag without the named task's Done event"
+      end
       problems << "wrote #{stray.map(&:type).uniq.join(", ")}, which no matched row allows" unless stray.empty?
       stateful = kept.select { |row| row.fetch("from") || row.fetch("to") }
       if task && stateful.any? && stateful.none? { |row| (row.fetch("to") || row.fetch("from")) == observed }
@@ -867,7 +933,20 @@ module Leverage
       end
     end
 
-    def cross_task_side_event?(event, events)
+    def cross_task_side_event?(event, events, states)
+      if event.type == "job.queued" && event.subject_kind == "job" && event.payload["kind"] == SolutionJobs::KIND
+        opener = events.find { |other| other.id == event.cause_id }
+        return false unless opener&.type == "inbox.opened" && opener.subject_kind == "inbox_item" &&
+          event.actor_kind == "app" && event.actor_id.nil? && opener.seq < event.seq &&
+          opener.values_at(:task_id, :workspace_id, :project_id, :round, :command_id, :at, :effective_at) ==
+            event.values_at(:task_id, :workspace_id, :project_id, :round, :command_id, :at, :effective_at)
+
+        return Job.exists?(workspace_id: event.workspace_id, task_id: event.task_id, id: event.subject_id,
+          kind: SolutionJobs::KIND, target_kind: "inbox_item", target_id: opener.subject_id, item_revision: 1) &&
+          InboxItem.exists?(workspace_id: event.workspace_id, about_kind: "task", about_id: event.task_id,
+            id: opener.subject_id, kind: opener.payload["kind"])
+      end
+      return Directing.automatic_resolution?(event, events, states) if Directing.automatic_resolution_event?(event)
       return project_pause_hold?(event, events) if event.type == "hold.opened"
 
       withdrawal = event

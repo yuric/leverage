@@ -37,6 +37,7 @@ class ClaimGateReenableTest < ActiveSupport::TestCase
     assert_equal failed.id, hold.rule_check_id
     assert_equal [ hold.id ], claim_items.map(&:hold_id)
     assert_equal({ "rule_id" => @rule.id, "rule_check_id" => failed.id }, claim_items.sole.facts)
+    assert_includes Leverage::InboxSolutions.options(claim_items.sole).pluck(:choice), "override_once"
     assert_equal "ready", @task.reload.state
   end
 

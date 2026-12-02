@@ -39,6 +39,24 @@ struct FramedResultParserTests {
         ActionResultParser.parse(text, nonce: Frame.nonce)
     }
 
+    @Test("only one in-range supplied index with its own reason can recommend a passed-on answer")
+    func passedOnRecommendation() {
+        let marker = "LEVERAGE-RECOMMEND-\(Frame.nonce)"
+        let reason = "\(Frame.reason): Matches the brief."
+        let selection = "\(marker): 2\n\(reason)"
+        func parse(_ text: String, count: Int = 2) -> QuestionJobResult? {
+            AnswerJobParser.parse(text, nonce: Frame.nonce, solutionCount: count)
+        }
+        let accepted = parse(Frame.passOn + "\n" + selection)
+        #expect(accepted?.recommendedSolution == .init(index: 2, reason: "Matches the brief."))
+        for body in [Frame.quoted(selection), selection + "\n" + selection, "\(marker): 3\n\(reason)",
+                     "\(marker): 0\n\(reason)", "\(marker): 2", reason, "\(marker): 2\n\(Frame.reason):  "] {
+            #expect(parse(Frame.passOn + "\n" + body) == .init(outcome: .passedOn))
+        }
+        #expect(parse(Frame.passOn + "\n" + selection, count: 0) == .init(outcome: .passedOn))
+        #expect(parse(Frame.answer("Keep the label.") + "\n" + selection)?.recommendedSolution == nil)
+    }
+
     @Test("one approval decision with the run's nonce maps each decision word")
     func decisionWords() {
         #expect(decision("I checked the record.\n**\(Frame.decision): approve**\n`\(Frame.reason): Ready.`")

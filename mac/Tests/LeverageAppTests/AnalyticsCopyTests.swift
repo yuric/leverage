@@ -10,6 +10,7 @@ import Testing
 struct AnalyticsCopyTests {
     @Test("the section uses the PRD's sentences")
     func prdSentences() {
+        #expect(AnalyticsCopy.work(AnalyticsWork(rawValue: "propose_solutions")).text == "Suggesting solutions")
         #expect(AnalyticsCopy.title.text == "Analytics")
         #expect(AnalyticsCopy.loginNote.text == "Runs on a login report tokens, not spend, so their spend isn't shown.")
         #expect(AnalyticsCopy.noCeiling.text == "No ceiling set")

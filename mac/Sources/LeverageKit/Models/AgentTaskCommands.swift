@@ -32,16 +32,20 @@ public struct ReportedModel: Codable, Equatable, Sendable {
 
 /// The contract an agent supplies when adding a task.
 public struct CreateTaskRequest: Encodable, Equatable, Sendable {
+    public var tags: [ContractTag]?
     public let title: String
     public let details: String?
     public let criteria: [CriterionInput]
     public let projectID: UUID?
     public let priority: Priority?
     public let workReference: String?
+    public let mentionID: UUID?
+    public let labelNames: [String]?
 
     public init(
         title: String, details: String? = nil, criteria: [CriterionInput],
-        projectID: UUID? = nil, priority: Priority? = nil, workReference: String? = nil
+        projectID: UUID? = nil, priority: Priority? = nil, workReference: String? = nil, mentionID: UUID? = nil,
+        labelNames: [String]? = nil
     ) {
         self.title = title
         self.details = details
@@ -49,22 +53,29 @@ public struct CreateTaskRequest: Encodable, Equatable, Sendable {
         self.projectID = projectID
         self.priority = priority
         self.workReference = workReference
+        self.mentionID = mentionID
+        self.labelNames = labelNames
     }
 
     enum CodingKeys: String, CodingKey {
-        case title, details, criteria, priority
+        case labelNames = "label_names"
+        case tags, title, details, criteria, priority
         case projectID = "project_id"
         case workReference = "work_reference"
+        case mentionID = "mention_id"
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(tags, forKey: .tags)
         try container.encode(title, forKey: .title)
         try container.encodeIfPresent(details, forKey: .details)
         try container.encode(criteria, forKey: .criteria)
         try container.encodeIfPresent(projectID?.contractString, forKey: .projectID)
         try container.encodeIfPresent(priority, forKey: .priority)
         try container.encodeIfPresent(workReference, forKey: .workReference)
+        try container.encodeIfPresent(mentionID?.contractString, forKey: .mentionID)
+        try container.encodeIfPresent(labelNames, forKey: .labelNames)
     }
 }
 

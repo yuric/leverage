@@ -287,8 +287,12 @@ def refusals_from_prd(text):
         order = well_formed(spans, NAME, "refusals, precedence sentence", found)
 
     claims_only = marked(paragraph, "applies to claims only", "apply to claims only")
+    scoped = {}
+    for code, label_list in re.findall(r"`([a-z_]+)` applies only to ([^.]+)\.", paragraph):
+        scoped[code] = [label.strip().replace(" ", "_").lower()
+                        for label in re.split(r",\s*| and ", label_list)]
     owner_only = marked(paragraph, "are owner refusals", "is an owner refusal")
-    found.values = {"codes": codes, "precedence": order, "claims_only": claims_only, "owner_only": owner_only}
+    found.values = {"codes": codes, "precedence": order, "claims_only": claims_only, "owner_only": owner_only, "commands": scoped}
     return found
 
 
@@ -384,6 +388,9 @@ def compare_refusals(found, registry):
         messages.append("refusals: precedence differs: " + "; ".join(differences))
         messages += one_side("refusals with a precedence", prd_order, registry_order)
 
+    scoped = {entry["code"]: entry["commands"] for entry in entries if "commands" in entry}
+    if scoped != found.values["commands"]:
+        messages.append(f"refusals: command scopes differ: PRD {found.values['commands']}, registry {scoped}")
     for flag, phrase in (("claims_only", "claims only"), ("owner_only", "owner refusals")):
         prd_set = set(found.values[flag])
         registry_set = {entry.get("code") for entry in entries if entry.get(flag)}

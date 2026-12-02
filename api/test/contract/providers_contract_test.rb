@@ -58,6 +58,28 @@ class ProvidersContractTest < Minitest::Test
     harnesses.each { |name, descriptor| assert_empty meta_errors("harnesses", descriptor), name }
   end
 
+  def test_mention_isolation_is_explicit_and_sourced_for_each_harness
+    field = "can_disable_file_and_shell_tools"
+    harnesses.each do |name, descriptor|
+      assert_includes [ true, false ], descriptor[field], name
+      refute_empty meta_errors("harnesses", descriptor.except(field)), name
+      fact = descriptor.fetch("sources").fetch(field)
+      assert_match(/\d+\.\d+/, fact.fetch("note"), "#{name}: identify the tool version inspected")
+      refute_equal "unverified", fact.fetch("evidence"), name if descriptor.fetch(field)
+    end
+  end
+
+  def test_account_hooks_and_plugins_must_be_isolated_to_offer_mentions
+    # These inspected releases still load settings outside the per-run tool policy.
+    %w[claude_code agy opencode].each do |name|
+      descriptor = harnesses.fetch(name)
+      refute descriptor.fetch("can_disable_file_and_shell_tools"), name
+      fact = descriptor.dig("sources", "can_disable_file_and_shell_tools")
+      assert_equal "unverified", fact.fetch("evidence"), name
+      assert_match(/hook|plugin/i, fact.fetch("note"), name)
+    end
+  end
+
   def test_a_file_is_named_after_what_it_describes
     providers.each { |name, descriptor| assert_equal name, descriptor["provider"] }
     harnesses.each { |name, descriptor| assert_equal name, descriptor["harness"] }

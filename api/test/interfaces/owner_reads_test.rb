@@ -143,7 +143,7 @@ class OwnerReadsTest < CommittingTestCase
     assert_equal "open", item["state"]
     assert_equal [ "task", task.id, hold.id ], item.values_at("about_kind", "about_id", "hold_id")
     assert_equal({ "round" => 3 }, item["facts"])
-    assert_equal %w[allow_another_round edit_contract cancel], item["choices"]
+    assert_equal %w[allow_another_round edit_contract cancel other], item["choices"]
     assert_equal Event.where(type: "inbox.opened", subject_id: item["id"]).pick(:seq), item["opened_seq"]
     assert_nil item["resolved_at"]
     assert_equal false, body["tasks"].find { |candidate| candidate.dig("task", "id") == quiet.id }["blocked"]
@@ -194,7 +194,7 @@ class OwnerReadsTest < CommittingTestCase
   # event that opens that step is task.released with the cause.
   def waiting_ready_task(cause: "credential_limit")
     task = scenario.task(state: "ready")
-    scenario.append("task.released", task: task, payload: { reason: "unable_to_continue", wait_cause: cause })
+    scenario.append("task.released", task: task, payload: { reason: "unable_to_continue", wait_cause: cause, tag_revisions: [] })
     task
   end
 
@@ -562,7 +562,7 @@ class OwnerReadsTest < CommittingTestCase
     task = scenario.task(state: "ready")
     body = assert_read("/v1/owner/tasks/#{task.id}")
     created = body["events"].find { |event| event["type"] == "task.created" }
-    assert_equal({ "state" => "backlog", "added_action_ids" => [], "imaginarium_entry" => nil, "added_criterion_ids" => [] },
+    assert_equal({ "state" => "backlog", "added_action_ids" => [], "imaginarium_entry" => nil, "added_criterion_ids" => [], "mention_id" => nil },
       created["payload"])
     assert_equal scenario.workspace_id, created["workspace_id"]
     refute created.key?("xact_id")
@@ -578,7 +578,7 @@ class OwnerReadsTest < CommittingTestCase
     assert_equal "rounds_exceeded", body["holds"].sole["reason"]
     assert_nil body["holds"].sole["closed_at"]
     assert_equal [ "past_round_limit" ], body["inbox_items"].map { |item| item["kind"] }
-    assert_equal %w[hold.opened inbox.opened], body["events"].last(2).map { |event| event["type"] }
+    assert_equal %w[hold.opened inbox.opened job.queued], body["events"].last(3).map { |event| event["type"] }
 
     ActiveRecord::Base.transaction { Leverage::Holds.close(scenario.context, hold: hold, task: task, choice: "cancel") }
     body = assert_read("/v1/owner/tasks/#{task.id}")

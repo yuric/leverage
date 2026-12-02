@@ -1,0 +1,2 @@
+class SeatCapability < ApplicationRecord
+end

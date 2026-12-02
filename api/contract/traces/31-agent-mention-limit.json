@@ -1,0 +1,401 @@
+{
+  "name": "31-agent-mention-limit",
+  "description": "A builder routes its reply to the orchestrator. Two further entries are admitted from the orchestrator's reply, and a third entry hits the owner-message limit without blocking that reply.",
+  "covers": [
+    "FR-154: Alias orchestrator routes to a declared Orchestrator.",
+    "FR-154: The fourth descendant is refused mention_limit; the reply and two admitted entries still commit."
+  ],
+  "setup": {
+    "settings": {},
+    "users": [
+      {
+        "id": "$user:owner"
+      }
+    ],
+    "helpers": [],
+    "credentials": [],
+    "seats": [
+      {
+        "id": "$seat:sender",
+        "name": "Sender",
+        "provider": "codex",
+        "model": "",
+        "effort": "",
+        "role": "builder",
+        "strength_rank": 1,
+        "credential_id": null,
+        "enabled": true,
+        "paused": false,
+        "last_polled_at": null
+      },
+      {
+        "id": "$seat:hub",
+        "name": "Orchestrator",
+        "provider": "codex",
+        "model": "",
+        "effort": "",
+        "role": "orchestrator",
+        "strength_rank": 1,
+        "credential_id": null,
+        "enabled": true,
+        "paused": false,
+        "last_polled_at": null
+      },
+      {
+        "id": "$seat:builder",
+        "name": "Builder",
+        "provider": "codex",
+        "model": "",
+        "effort": "",
+        "role": "builder",
+        "strength_rank": 1,
+        "credential_id": null,
+        "enabled": true,
+        "paused": false,
+        "last_polled_at": null
+      },
+      {
+        "id": "$seat:other",
+        "name": "Other agent",
+        "provider": "codex",
+        "model": "",
+        "effort": "",
+        "role": "builder",
+        "strength_rank": 1,
+        "credential_id": null,
+        "enabled": true,
+        "paused": false,
+        "last_polled_at": null
+      },
+      {
+        "id": "$seat:backup",
+        "name": "Backup orchestrator",
+        "provider": "codex",
+        "model": "",
+        "effort": "",
+        "role": "general",
+        "strength_rank": 1,
+        "credential_id": null,
+        "enabled": true,
+        "paused": false,
+        "last_polled_at": null
+      }
+    ],
+    "projects": [],
+    "rules": []
+  },
+  "commands": [
+    {
+      "at": "@t:0",
+      "caller": "$seat:sender",
+      "command": "read",
+      "operation_id": "get_join",
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "role": "builder",
+          "connection": "mcp"
+        }
+      },
+      "query": {
+        "connection": "mcp"
+      }
+    },
+    {
+      "at": "@t:0",
+      "caller": "$seat:sender",
+      "command": "declare_capabilities",
+      "operation_id": "declare_capabilities",
+      "key": "$key:declare_capabilities_0",
+      "path_params": {},
+      "body": {
+        "capabilities": [
+          "mention"
+        ]
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:1", "type": "seat.capabilities_declared", "schema_version": 1, "at": "@t:0", "effective_at": "@t:0", "actor_kind": "seat", "actor_id": "$seat:sender", "project_id": null, "task_id": null, "round": null, "subject_kind": "seat", "subject_id": "$seat:sender", "cause_id": null, "command_id": "$key:declare_capabilities_0", "payload": {"capabilities": ["mention"]}}
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      },
+      "note": "The self-connected MCP seat declares the text reply capability."
+    },
+    {
+      "at": "@t:1",
+      "caller": "$seat:hub",
+      "command": "read",
+      "operation_id": "get_join",
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "role": "orchestrator",
+          "connection": "mcp"
+        }
+      },
+      "query": {
+        "connection": "mcp"
+      }
+    },
+    {
+      "at": "@t:1",
+      "caller": "$seat:hub",
+      "command": "declare_capabilities",
+      "operation_id": "declare_capabilities",
+      "key": "$key:declare_capabilities_1",
+      "path_params": {},
+      "body": {
+        "capabilities": [
+          "mention"
+        ]
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:2", "type": "seat.capabilities_declared", "schema_version": 1, "at": "@t:1", "effective_at": "@t:1", "actor_kind": "seat", "actor_id": "$seat:hub", "project_id": null, "task_id": null, "round": null, "subject_kind": "seat", "subject_id": "$seat:hub", "cause_id": null, "command_id": "$key:declare_capabilities_1", "payload": {"capabilities": ["mention"]}}
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      },
+      "note": "The self-connected MCP seat declares the text reply capability."
+    },
+    {
+      "at": "@t:5",
+      "caller": "$user:owner",
+      "command": "post_chat_message",
+      "operation_id": "post_chat_message",
+      "key": "$key:post_chat_message_5",
+      "path_params": {},
+      "body": {
+        "text": "Please ask the orchestrator to check this plan.",
+        "mentioned_seat_ids": [
+          "$seat:sender"
+        ]
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:3", "type": "chat.message_posted", "schema_version": 1, "at": "@t:5", "effective_at": "@t:5", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": null, "round": null, "subject_kind": "chat_message", "subject_id": "$chat_message:opening", "cause_id": null, "command_id": "$key:post_chat_message_5", "payload": {"task_id": null, "reply_to_mention_id": null}},
+          {"ref": "@event:4", "type": "mention.created", "schema_version": 1, "at": "@t:5", "effective_at": "@t:5", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": "@event:3", "command_id": "$key:post_chat_message_5", "payload": {"seat_id": "$seat:sender", "source_chat_message_id": "$chat_message:opening", "source_comment_id": null, "owner_chat_message_id": "$chat_message:opening", "owner_comment_id": null, "billing_project_id": null, "routed_as_orchestrator": false}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "message_id": "$chat_message:opening",
+          "mention_ids": [
+            "$mention:opening"
+          ]
+        }
+      }
+    },
+    {
+      "at": "@t:10",
+      "caller": "$seat:sender",
+      "command": "start_mention",
+      "operation_id": "start_mention",
+      "key": "$key:start_mention_10",
+      "path_params": {
+        "id": "$mention:opening"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:5", "type": "mention.started", "schema_version": 1, "at": "@t:10", "effective_at": "@t:10", "actor_kind": "seat", "actor_id": "$seat:sender", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": null, "command_id": "$key:start_mention_10", "payload": {"attempt_id": "$mention_attempt:first", "credential_id": null}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "attempt_id": "$mention_attempt:first",
+          "ends_at": "@t:610"
+        }
+      }
+    },
+    {
+      "at": "@t:20",
+      "caller": "$seat:sender",
+      "command": "reply_to_mention",
+      "operation_id": "reply_to_mention",
+      "key": "$key:reply_to_mention_20",
+      "path_params": {
+        "id": "$mention:opening"
+      },
+      "body": {
+        "attempt_id": "$mention_attempt:first",
+        "text": "I am asking the orchestrator to look.",
+        "mentions": [
+          {
+            "alias": "orchestrator"
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:6", "type": "chat.message_posted", "schema_version": 1, "at": "@t:20", "effective_at": "@t:20", "actor_kind": "seat", "actor_id": "$seat:sender", "project_id": null, "task_id": null, "round": null, "subject_kind": "chat_message", "subject_id": "$chat_message:agent_call", "cause_id": null, "command_id": "$key:reply_to_mention_20", "payload": {"task_id": null, "reply_to_mention_id": "$mention:opening"}},
+          {"ref": "@event:7", "type": "mention.replied", "schema_version": 1, "at": "@t:20", "effective_at": "@t:20", "actor_kind": "seat", "actor_id": "$seat:sender", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:opening", "cause_id": "@event:6", "command_id": "$key:reply_to_mention_20", "payload": {"attempt_id": "$mention_attempt:first", "reply_chat_message_id": "$chat_message:agent_call", "reply_comment_id": null}},
+          {"ref": "@event:8", "type": "mention.created", "schema_version": 1, "at": "@t:20", "effective_at": "@t:20", "actor_kind": "seat", "actor_id": "$seat:sender", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:routed", "cause_id": "@event:6", "command_id": "$key:reply_to_mention_20", "payload": {"seat_id": "$seat:hub", "source_chat_message_id": "$chat_message:agent_call", "source_comment_id": null, "owner_chat_message_id": "$chat_message:opening", "owner_comment_id": null, "billing_project_id": null, "routed_as_orchestrator": false}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "reply_id": "$chat_message:agent_call",
+          "outcomes": [
+            {
+              "target": {
+                "alias": "orchestrator"
+              },
+              "outcome": "admitted",
+              "mention_id": "$mention:routed"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": "@t:30",
+      "caller": "$seat:hub",
+      "command": "start_mention",
+      "operation_id": "start_mention",
+      "key": "$key:start_mention_30",
+      "path_params": {
+        "id": "$mention:routed"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:9", "type": "mention.started", "schema_version": 1, "at": "@t:30", "effective_at": "@t:30", "actor_kind": "seat", "actor_id": "$seat:hub", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:routed", "cause_id": null, "command_id": "$key:start_mention_30", "payload": {"attempt_id": "$mention_attempt:second", "credential_id": null}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "attempt_id": "$mention_attempt:second",
+          "ends_at": "@t:630"
+        }
+      }
+    },
+    {
+      "at": "@t:38",
+      "caller": "$seat:backup",
+      "command": "read",
+      "operation_id": "get_join",
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "query": {"connection": "mcp"},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {"role": "general", "connection": "mcp"}
+      }
+    },
+    {
+      "at": "@t:39",
+      "caller": "$seat:backup",
+      "command": "declare_capabilities",
+      "operation_id": "declare_capabilities",
+      "key": "$key:declare_backup_capabilities",
+      "path_params": {},
+      "body": {"capabilities": ["mention"]},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:10", "type": "seat.capabilities_declared", "schema_version": 1, "at": "@t:39", "effective_at": "@t:39", "actor_kind": "seat", "actor_id": "$seat:backup", "project_id": null, "task_id": null, "round": null, "subject_kind": "seat", "subject_id": "$seat:backup", "cause_id": null, "command_id": "$key:declare_backup_capabilities", "payload": {"capabilities": ["mention"]}}
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      },
+      "note": "The sender of a reply cannot receive its own orchestrator alias. The available backup keeps the final entry's refusal about the quota."
+    },
+    {
+      "at": "@t:40",
+      "caller": "$seat:hub",
+      "command": "reply_to_mention",
+      "operation_id": "reply_to_mention",
+      "key": "$key:reply_to_mention_40",
+      "path_params": {
+        "id": "$mention:routed"
+      },
+      "body": {
+        "attempt_id": "$mention_attempt:second",
+        "text": "Two other agents can check the remaining parts.",
+        "mentions": [
+          {
+            "seat_id": "$seat:builder"
+          },
+          {
+            "seat_id": "$seat:other"
+          },
+          {
+            "alias": "orchestrator"
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:11", "type": "chat.message_posted", "schema_version": 1, "at": "@t:40", "effective_at": "@t:40", "actor_kind": "seat", "actor_id": "$seat:hub", "project_id": null, "task_id": null, "round": null, "subject_kind": "chat_message", "subject_id": "$chat_message:hub_reply", "cause_id": null, "command_id": "$key:reply_to_mention_40", "payload": {"task_id": null, "reply_to_mention_id": "$mention:routed"}},
+          {"ref": "@event:12", "type": "mention.replied", "schema_version": 1, "at": "@t:40", "effective_at": "@t:40", "actor_kind": "seat", "actor_id": "$seat:hub", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:routed", "cause_id": "@event:11", "command_id": "$key:reply_to_mention_40", "payload": {"attempt_id": "$mention_attempt:second", "reply_chat_message_id": "$chat_message:hub_reply", "reply_comment_id": null}},
+          {"ref": "@event:13", "type": "mention.created", "schema_version": 1, "at": "@t:40", "effective_at": "@t:40", "actor_kind": "seat", "actor_id": "$seat:hub", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:recipient_one", "cause_id": "@event:11", "command_id": "$key:reply_to_mention_40", "payload": {"seat_id": "$seat:builder", "source_chat_message_id": "$chat_message:hub_reply", "source_comment_id": null, "owner_chat_message_id": "$chat_message:opening", "owner_comment_id": null, "billing_project_id": null, "routed_as_orchestrator": false}},
+          {"ref": "@event:14", "type": "mention.created", "schema_version": 1, "at": "@t:40", "effective_at": "@t:40", "actor_kind": "seat", "actor_id": "$seat:hub", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:recipient_two", "cause_id": "@event:11", "command_id": "$key:reply_to_mention_40", "payload": {"seat_id": "$seat:other", "source_chat_message_id": "$chat_message:hub_reply", "source_comment_id": null, "owner_chat_message_id": "$chat_message:opening", "owner_comment_id": null, "billing_project_id": null, "routed_as_orchestrator": false}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "reply_id": "$chat_message:hub_reply",
+          "outcomes": [
+            {
+              "target": {
+                "seat_id": "$seat:builder"
+              },
+              "outcome": "admitted",
+              "mention_id": "$mention:recipient_one"
+            },
+            {
+              "target": {
+                "seat_id": "$seat:other"
+              },
+              "outcome": "admitted",
+              "mention_id": "$mention:recipient_two"
+            },
+            {
+              "target": {
+                "alias": "orchestrator"
+              },
+              "outcome": "mention_limit",
+              "mention_id": null
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

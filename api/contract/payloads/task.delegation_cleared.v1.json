@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "task.delegation_cleared v1",
+  "description": "The named seat ceases to be the task's delegate.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "delegate_seat_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "reason": {
+      "enum": [
+        "owner_cleared",
+        "seat_removed",
+        "seat_disabled",
+        "cannot_build",
+        "gave_back",
+        "escalated"
+      ]
+    }
+  },
+  "required": [
+    "delegate_seat_id",
+    "reason"
+  ],
+  "examples": [
+    {
+      "delegate_seat_id": "00000000-0000-4000-8000-000000000001",
+      "reason": "owner_cleared"
+    }
+  ]
+}

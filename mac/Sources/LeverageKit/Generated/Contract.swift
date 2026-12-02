@@ -118,6 +118,37 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case usageReadDue = "usage_read_due"
     case agentRestart = "agent_restart"
     case reclaimWait = "reclaim_wait"
+    case declareCapabilities = "declare_capabilities"
+    case startMention = "start_mention"
+    case replyToMention = "reply_to_mention"
+    case reportMentionCost = "report_mention_cost"
+    case resolveTag = "resolve_tag"
+    case downgradeTag = "downgrade_tag"
+    case postChatMessage = "post_chat_message"
+    case deleteChatMessage = "delete_chat_message"
+    case withdrawMention = "withdraw_mention"
+    case askMentionAgain = "ask_mention_again"
+    case replyToAgentMention = "reply_to_agent_mention"
+    case dismissAgentMention = "dismiss_agent_mention"
+    case setDelegate = "set_delegate"
+    case clearDelegate = "clear_delegate"
+    case saveAccessResponse = "save_access_response"
+    case addInboxNote = "add_inbox_note"
+    case addTag = "add_tag"
+    case changeTag = "change_tag"
+    case removeTag = "remove_tag"
+    case createLabel = "create_label"
+    case changeLabel = "change_label"
+    case removeLabel = "remove_label"
+    case setTaskLabels = "set_task_labels"
+    case saveView = "save_view"
+    case removeView = "remove_view"
+    case offerBlockedTaskAgain = "offer_blocked_task_again"
+    case installDefaultViews = "install_default_views"
+    case markAccessResponseRead = "mark_access_response_read"
+    case reportMentionLimit = "report_mention_limit"
+    case reportMentionSignedOut = "report_mention_signed_out"
+    case mentionAttemptExpiry = "mention_attempt_expiry"
     case hostedRequestTimeout = "hosted_request_timeout"
     case recordWorkSnapshot = "record_work_snapshot"
     case reportSnapshotFailed = "report_snapshot_failed"
@@ -224,6 +255,32 @@ public enum EventType: String, Codable, CaseIterable, Sendable {
     case credentialOrderChanged = "credential.order_changed"
     case credentialLimitReached = "credential.limit_reached"
     case credentialSwitched = "credential.switched"
+    case chatMessagePosted = "chat.message_posted"
+    case chatMessageDeleted = "chat.message_deleted"
+    case mentionCreated = "mention.created"
+    case mentionStarted = "mention.started"
+    case mentionAttemptEnded = "mention.attempt_ended"
+    case mentionReplied = "mention.replied"
+    case mentionWithdrawn = "mention.withdrawn"
+    case taskDelegated = "task.delegated"
+    case taskDelegationCleared = "task.delegation_cleared"
+    case taskTagAdded = "task.tag_added"
+    case taskTagChanged = "task.tag_changed"
+    case taskTagResolved = "task.tag_resolved"
+    case taskTagRemoved = "task.tag_removed"
+    case taskLabelsChanged = "task.labels_changed"
+    case labelCreated = "label.created"
+    case labelChanged = "label.changed"
+    case labelRemoved = "label.removed"
+    case viewSaved = "view.saved"
+    case viewRemoved = "view.removed"
+    case inboxNoteAdded = "inbox.note_added"
+    case inboxRevised = "inbox.revised"
+    case mentionRearmed = "mention.rearmed"
+    case seatCapabilitiesDeclared = "seat.capabilities_declared"
+    case accessResponseSaved = "access.response_saved"
+    case accessResponseRead = "access.response_read"
+    case taskOfferedAgain = "task.offered_again"
 }
 
 /// registry.json `hold_reasons`.
@@ -285,11 +342,14 @@ public enum RefusalCode: String, Codable, CaseIterable, Sendable {
     case onHold = "on_hold"
     case briefingNotAcknowledged = "briefing_not_acknowledged"
     case briefingChanged = "briefing_changed"
+    case unblockFirst = "unblock_first"
     case criteriaIncomplete = "criteria_incomplete"
     case blockedByRule = "blocked_by_rule"
     case credentialInUse = "credential_in_use"
     case duplicateName = "duplicate_name"
     case addTaskLimit = "add_task_limit"
+    case dependencyCycle = "dependency_cycle"
+    case mentionLimit = "mention_limit"
     case workspaceLocked = "workspace_locked"
     case notEligible = "not_eligible"
 }
@@ -313,6 +373,7 @@ public enum ReleaseReason: String, Codable, CaseIterable, Sendable {
     case seatRemoved = "seat_removed"
     case newPrompt = "new_prompt"
     case deliverTurnedOff = "deliver_turned_off"
+    case blocked
 
     /// Whether a seat may send it with a release (`chosen_by: seat`).
     public var isChosenBySeat: Bool {
@@ -324,6 +385,7 @@ public enum ReleaseReason: String, Codable, CaseIterable, Sendable {
         case .seatRemoved: return false
         case .newPrompt: return false
         case .deliverTurnedOff: return false
+        case .blocked: return true
         }
     }
 }
@@ -336,6 +398,7 @@ public enum NextKind: String, Codable, CaseIterable, Sendable {
     case answer
     case action
     case rework
+    case mention
     case job
     case review
     case task
@@ -385,6 +448,7 @@ public enum NeedsYouItem: String, Codable, CaseIterable, Sendable {
     case agentRestartFailed = "agent_restart_failed"
     case reclaimedTaskWaiting = "reclaimed_task_waiting"
     case subscriptionPaymentFailed = "subscription_payment_failed"
+    case agentMentionedYou = "agent_mentioned_you"
     case snapshotFailed = "snapshot_failed"
     case buildUnavailable = "build_unavailable"
     case deployFailed = "deploy_failed"
@@ -473,6 +537,12 @@ public enum CallerKind: String, Codable, CaseIterable, Sendable {
     case helper
 }
 
+/// registry.json `lists.chat_author_kinds`.
+public enum ChatAuthorKind: String, Codable, CaseIterable, Sendable {
+    case owner
+    case seat
+}
+
 /// registry.json `lists.check_subject_kinds`.
 public enum CheckSubjectKind: String, Codable, CaseIterable, Sendable {
     case seat
@@ -526,6 +596,16 @@ public enum CriterionState: String, Codable, CaseIterable, Sendable {
     case passed
 }
 
+/// registry.json `lists.delegate_clearing_reasons`.
+public enum DelegateClearingReason: String, Codable, CaseIterable, Sendable {
+    case ownerCleared = "owner_cleared"
+    case seatRemoved = "seat_removed"
+    case seatDisabled = "seat_disabled"
+    case cannotBuild = "cannot_build"
+    case gaveBack = "gave_back"
+    case escalated
+}
+
 /// registry.json `lists.deploy_failure_causes`.
 public enum DeployFailureCause: String, Codable, CaseIterable, Sendable {
     case pushFailed = "push_failed"
@@ -559,6 +639,13 @@ public enum EventSubjectKind: String, Codable, CaseIterable, Sendable {
     case inboxItem = "inbox_item"
     case briefEntry = "brief_entry"
     case evidence
+    case chatMessage = "chat_message"
+    case mention
+    case mentionAttempt = "mention_attempt"
+    case accessRequest = "access_request"
+    case taskTag = "task_tag"
+    case label
+    case view
 }
 
 /// registry.json `lists.evidence_kinds`.
@@ -572,6 +659,22 @@ public enum FigureKind: String, Codable, CaseIterable, Sendable {
     case limit
     case activity
     case allowance
+}
+
+/// registry.json `lists.floor_states`.
+public enum FloorState: String, Codable, CaseIterable, Sendable {
+    case waitingOnYou = "waiting_on_you"
+    case waitingForAnAccount = "waiting_for_an_account"
+    case paused
+    case stopped
+    case notConnectedYet = "not_connected_yet"
+    case notConnected = "not_connected"
+    case startingATask = "starting_a_task"
+    case doingAJob = "doing_a_job"
+    case reviewing
+    case working
+    case replyingInChat = "replying_in_chat"
+    case idle
 }
 
 /// registry.json `lists.helper_request_kinds`.
@@ -636,6 +739,10 @@ public enum InboxChoice: String, Codable, CaseIterable, Sendable {
     case openTask = "open_task"
     case updatePaymentMethod = "update_payment_method"
     case openSubscription = "open_subscription"
+    case saveResponse = "save_response"
+    case reply
+    case dismiss
+    case other
     case tryAgain = "try_again"
 }
 
@@ -654,12 +761,60 @@ public enum JobState: String, Codable, CaseIterable, Sendable {
     case withdrawn
 }
 
+/// registry.json `lists.label_colours`.
+public enum LabelColour: String, Codable, CaseIterable, Sendable {
+    case red
+    case orange
+    case yellow
+    case green
+    case teal
+    case blue
+    case purple
+    case grey
+}
+
 /// registry.json `lists.limit_windows`.
 public enum LimitWindow: String, Codable, CaseIterable, Sendable {
     case fiveHour = "five_hour"
     case weekly
     case perModel = "per_model"
     case spend
+}
+
+/// registry.json `lists.mention_attempt_endings`.
+public enum MentionAttemptEnding: String, Codable, CaseIterable, Sendable {
+    case replied
+    case timedOut = "timed_out"
+    case interrupted
+}
+
+/// registry.json `lists.mention_entry_outcomes`.
+public enum MentionEntryDisposition: String, Codable, CaseIterable, Sendable {
+    case admitted
+    case duplicate
+    case noOrchestrator = "no_orchestrator"
+    case mentionLimit = "mention_limit"
+    case invalidState = "invalid_state"
+}
+
+/// registry.json `lists.mention_sources`.
+public enum MentionSource: String, Codable, CaseIterable, Sendable {
+    case chat
+    case task
+}
+
+/// registry.json `lists.mention_states`.
+public enum MentionState: String, Codable, CaseIterable, Sendable {
+    case waiting
+    case started
+    case replied
+    case withdrawn
+}
+
+/// registry.json `lists.mention_target_kinds`.
+public enum MentionTargetKind: String, Codable, CaseIterable, Sendable {
+    case owner
+    case seat
 }
 
 /// registry.json `lists.on_fail`.
@@ -677,7 +832,9 @@ public enum OperationCaller: String, Codable, CaseIterable, Sendable {
     case worker
     case jobClaimer = "job_claimer"
     case jobHolder = "job_holder"
+    case costReporter = "cost_reporter"
     case creator
+    case askingSeat = "asking_seat"
     case owner
     case helper
     case `public`
@@ -778,6 +935,12 @@ public enum RuleScopeKind: String, Codable, CaseIterable, Sendable {
     case checkerDecides = "checker_decides"
 }
 
+/// registry.json `lists.seat_capabilities`.
+public enum SeatCapability: String, Codable, CaseIterable, Sendable {
+    case mention
+    case proposeSolutions = "propose_solutions"
+}
+
 /// registry.json `lists.seat_permissions`.
 public enum SeatPermission: String, Codable, CaseIterable, Sendable {
     case work
@@ -832,6 +995,25 @@ public enum StepSubjectKind: String, Codable, CaseIterable, Sendable {
     case credential
 }
 
+/// registry.json `lists.tag_kinds`.
+public enum TagKind: String, Codable, CaseIterable, Sendable {
+    case blocked
+    case warning
+}
+
+/// registry.json `lists.tag_resolution_sources`.
+public enum TagResolutionSource: String, Codable, CaseIterable, Sendable {
+    case holder
+    case owner
+    case namedTaskDone = "named_task_done"
+}
+
+/// registry.json `lists.tag_states`.
+public enum TagState: String, Codable, CaseIterable, Sendable {
+    case `open`
+    case resolved
+}
+
 /// registry.json `lists.task_states`.
 public enum TaskState: String, Codable, CaseIterable, Sendable {
     case ideas
@@ -842,6 +1024,30 @@ public enum TaskState: String, Codable, CaseIterable, Sendable {
     case finishing
     case done
     case cancelled
+}
+
+/// registry.json `lists.view_groupings`.
+public enum ViewGrouping: String, Codable, CaseIterable, Sendable {
+    case none
+    case state
+    case project
+    case agent
+    case label
+    case priority
+}
+
+/// registry.json `lists.view_layouts`.
+public enum ViewLayout: String, Codable, CaseIterable, Sendable {
+    case board
+    case list
+}
+
+/// registry.json `lists.view_sortings`.
+public enum ViewSorting: String, Codable, CaseIterable, Sendable {
+    case priority
+    case timeInState = "time_in_state"
+    case lastChange = "last_change"
+    case spend
 }
 
 /// registry.json `lists.wait_causes`.
@@ -1037,6 +1243,43 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case reportLimit = "report_limit"
     case reportSignedOut = "report_signed_out"
     case reportReading = "report_reading"
+    case getChat = "get_chat"
+    case declareCapabilities = "declare_capabilities"
+    case startMention = "start_mention"
+    case getMention = "get_mention"
+    case replyToMention = "reply_to_mention"
+    case reportMentionCost = "report_mention_cost"
+    case getAccessResponse = "get_access_response"
+    case resolveTag = "resolve_tag"
+    case downgradeTag = "downgrade_tag"
+    case getAgentFloor = "get_agent_floor"
+    case searchWorkspace = "search_workspace"
+    case getOwnerChat = "get_owner_chat"
+    case postChatMessage = "post_chat_message"
+    case deleteChatMessage = "delete_chat_message"
+    case withdrawMention = "withdraw_mention"
+    case askMentionAgain = "ask_mention_again"
+    case replyToAgentMention = "reply_to_agent_mention"
+    case dismissAgentMention = "dismiss_agent_mention"
+    case setDelegate = "set_delegate"
+    case clearDelegate = "clear_delegate"
+    case saveAccessResponse = "save_access_response"
+    case addInboxNote = "add_inbox_note"
+    case addTag = "add_tag"
+    case changeTag = "change_tag"
+    case resolveTaskTag = "resolve_task_tag"
+    case removeTag = "remove_tag"
+    case listLabels = "list_labels"
+    case createLabel = "create_label"
+    case changeLabel = "change_label"
+    case removeLabel = "remove_label"
+    case setTaskLabels = "set_task_labels"
+    case listViews = "list_views"
+    case getViewTasks = "get_view_tasks"
+    case saveView = "save_view"
+    case removeView = "remove_view"
+    case getInboxNavigation = "get_inbox_navigation"
+    case offerBlockedTaskAgain = "offer_blocked_task_again"
     case recordWorkSnapshot = "record_work_snapshot"
     case reportSnapshotFailed = "report_snapshot_failed"
     case recordImageDigest = "record_image_digest"
@@ -1067,7 +1310,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .askQuestion: return (.post, "/v1/tasks/{id}/questions", .holder, .agent)
         case .getQuestion: return (.get, "/v1/tasks/{id}/questions/{qid}", .holder, .agent)
         case .requestAccess: return (.post, "/v1/tasks/{id}/access", .holder, .agent)
-        case .reportCost: return (.post, "/v1/tasks/{id}/cost", .holder, .agent)
+        case .reportCost: return (.post, "/v1/tasks/{id}/cost", .costReporter, .agent)
         case .submitTask: return (.post, "/v1/tasks/{id}/submit", .builder, .agent)
         case .startAction: return (.post, "/v1/tasks/{id}/actions/{aid}/start", .builder, .agent)
         case .reportActionDone: return (.post, "/v1/tasks/{id}/actions/{aid}/done", .builder, .agent)
@@ -1172,6 +1415,43 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .reportLimit: return (.post, "/v1/helper/credentials/{id}/limit-reached", .helper, .helper)
         case .reportSignedOut: return (.post, "/v1/helper/credentials/{id}/signed-out", .helper, .helper)
         case .reportReading: return (.post, "/v1/helper/credentials/{id}/readings", .helper, .helper)
+        case .getChat: return (.get, "/v1/chat", .any, .agent)
+        case .declareCapabilities: return (.post, "/v1/seat/capabilities", .any, .agent)
+        case .startMention: return (.post, "/v1/mentions/{id}/start", .any, .agent)
+        case .getMention: return (.get, "/v1/mentions/{id}", .any, .agent)
+        case .replyToMention: return (.post, "/v1/mentions/{id}/reply", .any, .agent)
+        case .reportMentionCost: return (.post, "/v1/mentions/{id}/cost", .any, .agent)
+        case .getAccessResponse: return (.get, "/v1/tasks/{id}/access/{rid}", .askingSeat, .agent)
+        case .resolveTag: return (.post, "/v1/tasks/{id}/tags/{tid}/resolve", .holder, .agent)
+        case .downgradeTag: return (.post, "/v1/tasks/{id}/tags/{tid}/downgrade", .holder, .agent)
+        case .getAgentFloor: return (.get, "/v1/owner/floor", .owner, .owner)
+        case .searchWorkspace: return (.get, "/v1/owner/search", .owner, .owner)
+        case .getOwnerChat: return (.get, "/v1/owner/chat", .owner, .owner)
+        case .postChatMessage: return (.post, "/v1/owner/chat", .owner, .owner)
+        case .deleteChatMessage: return (.post, "/v1/owner/chat/{id}/delete-content", .owner, .owner)
+        case .withdrawMention: return (.post, "/v1/owner/mentions/{id}/withdraw", .owner, .owner)
+        case .askMentionAgain: return (.post, "/v1/owner/mentions/{id}/ask-again", .owner, .owner)
+        case .replyToAgentMention: return (.post, "/v1/owner/mentions/{id}/reply", .owner, .owner)
+        case .dismissAgentMention: return (.post, "/v1/owner/mentions/{id}/dismiss", .owner, .owner)
+        case .setDelegate: return (.post, "/v1/owner/tasks/{id}/delegate", .owner, .owner)
+        case .clearDelegate: return (.post, "/v1/owner/tasks/{id}/clear-delegate", .owner, .owner)
+        case .saveAccessResponse: return (.post, "/v1/owner/tasks/{id}/access/{rid}/response", .owner, .owner)
+        case .addInboxNote: return (.post, "/v1/owner/inbox/{id}/notes", .owner, .owner)
+        case .addTag: return (.post, "/v1/owner/tasks/{id}/tags", .owner, .owner)
+        case .changeTag: return (.post, "/v1/owner/tasks/{id}/tags/{tid}/change", .owner, .owner)
+        case .resolveTaskTag: return (.post, "/v1/owner/tasks/{id}/tags/{tid}/resolve", .owner, .owner)
+        case .removeTag: return (.post, "/v1/owner/tasks/{id}/tags/{tid}/remove", .owner, .owner)
+        case .listLabels: return (.get, "/v1/owner/labels", .owner, .owner)
+        case .createLabel: return (.post, "/v1/owner/labels", .owner, .owner)
+        case .changeLabel: return (.post, "/v1/owner/labels/{id}/change", .owner, .owner)
+        case .removeLabel: return (.post, "/v1/owner/labels/{id}/remove", .owner, .owner)
+        case .setTaskLabels: return (.post, "/v1/owner/tasks/{id}/labels", .owner, .owner)
+        case .listViews: return (.get, "/v1/owner/views", .owner, .owner)
+        case .getViewTasks: return (.get, "/v1/owner/views/{id}/tasks", .owner, .owner)
+        case .saveView: return (.post, "/v1/owner/views", .owner, .owner)
+        case .removeView: return (.post, "/v1/owner/views/{id}/remove", .owner, .owner)
+        case .getInboxNavigation: return (.get, "/v1/owner/inbox/{id}/navigation", .owner, .owner)
+        case .offerBlockedTaskAgain: return (.post, "/v1/owner/tasks/{id}/offer-blocked-again", .owner, .owner)
         case .recordWorkSnapshot: return (.post, "/v1/helper/tasks/{id}/snapshot", .helper, .helper)
         case .reportSnapshotFailed: return (.post, "/v1/helper/tasks/{id}/snapshot-failed", .helper, .helper)
         case .recordImageDigest: return (.post, "/v1/helper/actions/{id}/image", .helper, .helper)
@@ -1193,6 +1473,18 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     public var path: String { info.path }
     public var caller: OperationCaller { info.caller }
     public var tag: OperationTag { info.tag }
+}
+
+/// Which read supplies the answer offered by the server. (openapi.json NextItem.answer_kind)
+public enum AnswerKind: String, Codable, CaseIterable, Sendable {
+    case question
+    case access
+}
+
+/// An alias an agent may name in a mention reply. (openapi.json MentionAliasTarget.alias)
+public enum MentionAlias: String, Codable, CaseIterable, Sendable {
+    case owner
+    case orchestrator
 }
 
 /// A transport error's code (IF-3). (openapi.json TransportError.error.code)
@@ -1290,6 +1582,7 @@ public enum JobKind: String, Codable, CaseIterable, Sendable {
     case question
     case approval
     case contractDraft = "contract_draft"
+    case proposeSolutions = "propose_solutions"
 }
 
 /// The label of a piece of task text a checker is given (RD-31). (openapi.json QuotedText.label)
@@ -1404,6 +1697,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: false,
                 canAct: true,
                 canRunCommands: true,
+                canDisableFileAndShellTools: false,
                 tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced(nil, .help), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
                 keyHiddenFromCommands: nil)
         case .claudeCode: return HarnessDescriptor(
@@ -1415,6 +1709,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: true,
                 canAct: true,
                 canRunCommands: true,
+                canDisableFileAndShellTools: false,
                 tool: HarnessTool(name: "claude", accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe), signIn: Evidenced(SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!, allowedHosts: ["claude.ai"]), .documented), environment: Evidenced(["USER"], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
                 keyHiddenFromCommands: nil)
         case .codex: return HarnessDescriptor(
@@ -1426,6 +1721,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: true,
                 canAct: true,
                 canRunCommands: true,
+                canDisableFileAndShellTools: false,
                 tool: HarnessTool(name: "codex", accountFolderVariable: Evidenced("CODEX_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["login", "status"], reading: .signedOutText("Not logged in")), .probe), signIn: Evidenced(SignIn(arguments: ["login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!, allowedHosts: ["chatgpt.com"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
                 keyHiddenFromCommands: nil)
         case .grok: return HarnessDescriptor(
@@ -1437,6 +1733,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: true,
                 canAct: true,
                 canRunCommands: true,
+                canDisableFileAndShellTools: false,
                 tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(nil, .unverified), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .unverified), keyVariable: nil),
                 keyHiddenFromCommands: nil)
         case .opencode: return HarnessDescriptor(
@@ -1448,6 +1745,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: true,
                 canAct: true,
                 canRunCommands: true,
+                canDisableFileAndShellTools: false,
                 tool: HarnessTool(name: "opencode", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .unverified), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .unverified), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .no, readsFromTerminal: .no), .documented), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://opencode.ai/v2/install")!, allowedHosts: ["opencode.ai", "registry.npmjs.org"]), .unverified), environment: Evidenced(["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_AUTOUPDATE"], .unverified), extraSearchFolders: Evidenced([".opencode/bin"], .unverified), keyVariable: Evidenced("LEVERAGE_OPENCODE_API_KEY", .unverified)),
                 keyHiddenFromCommands: Evidenced(false, .unverified))
         }
@@ -1582,6 +1880,8 @@ public struct HarnessDescriptor: Equatable, Sendable {
     public let canAct: Bool
     /// Whether it can run commands, as a build that runs checks needs (FR-072).
     public let canRunCommands: Bool
+    /// Whether the harness can start a mention with file and shell tools disabled (FR-131).
+    public let canDisableFileAndShellTools: Bool
     /// Nil for a harness that is not a command-line tool.
     public let tool: HarnessTool?
     /// For a harness that runs tokens: whether the commands it runs are kept
@@ -1591,7 +1891,7 @@ public struct HarnessDescriptor: Equatable, Sendable {
     public init(
         harness: Harness, displayName: String, runtime: HarnessRuntime, acceptedLogins: [Provider],
         acceptedTokenWireFamilies: [WireFamily], canReview: Bool, canAct: Bool, canRunCommands: Bool,
-        tool: HarnessTool?, keyHiddenFromCommands: Evidenced<Bool>? = nil
+        canDisableFileAndShellTools: Bool = false, tool: HarnessTool?, keyHiddenFromCommands: Evidenced<Bool>? = nil
     ) {
         self.harness = harness
         self.displayName = displayName
@@ -1601,6 +1901,7 @@ public struct HarnessDescriptor: Equatable, Sendable {
         self.canReview = canReview
         self.canAct = canAct
         self.canRunCommands = canRunCommands
+        self.canDisableFileAndShellTools = canDisableFileAndShellTools
         self.tool = tool
         self.keyHiddenFromCommands = keyHiddenFromCommands
     }

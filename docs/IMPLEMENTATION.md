@@ -26,6 +26,13 @@ person can pick it up after an interruption.
 
 ## How the build is run
 
+On 2026-12-01 the owner delegated milestone 8, Directing agents, to Claude
+as managing agent and Codex as implementer. The six checkpoints ship in
+one pull request. Claude reviews each checkpoint in the pull request and
+runs the adversarial review. Codex proceeds after each approval. Only
+Claude or the owner merges. The owner reviews Claude's decisions after
+the final report.
+
 The owner delegated this build to one managing agent on 2026-11-19, under
 the delegated-run rule in [CONTRIBUTING.md](../CONTRIBUTING.md). Claude Code
 (Claude Fable 5.2) started as the managing agent. The owner told Codex
@@ -67,9 +74,9 @@ The run ends when the build is done or the owner stops it.
 | | |
 | --- | --- |
 | **As of** | 2026-12-02 |
-| **On `main`** | Milestones 0 to 6 (see [Milestones](#milestones)) and everything listed under [Merged since the milestones](#merged-since-the-milestones), up to [#112](https://github.com/yuric/leverage/pull/112). |
+| **On `main`** | Milestones 0 to 8 (see [Milestones](#milestones)), the code of Hosted apps (milestone 9, not yet deployed), and everything listed under [Merged since the milestones](#merged-since-the-milestones), up to [#107](https://github.com/yuric/leverage/pull/107). |
 | **Local deployment record** | The owner's Mac was verified at `a2c63b6` on 2026-11-24. The event-log audit passed for 1 workspace and 10 events. Earlier verified deployments include `2573be4` and `300db09`. Pull requests 41 and later are on `main` and are not recorded as verified on the owner's Mac. |
-| **Next** | Directing agents (milestone 8) and Hosted apps (milestone 9), and the open pull requests under [In flight](#in-flight). |
+| **Next** | Hosted apps (milestone 9): its first deploy, once its gates close, and the open pull requests under [In flight](#in-flight). |
 
 ### Merged since the milestones
 
@@ -212,9 +219,11 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 As GitHub showed on 2026-12-02:
 
-- **Directing agents (milestone 8).** Codex is building it on
-  `codex/directing-agents` in draft
-  [#107](https://github.com/yuric/leverage/pull/107).
+- **Hosted apps** are in this build by the owner's decision of 1 December
+  2026. Their [PRD](hosted-apps/PRD.md), with proposed answers to its
+  fifteen open questions, and
+  [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
+  wait for the owner; the spike is the first step after.
 - **Hosted apps (milestone 9)** are in this build by the owner's decision
   of 1 December 2026. On 1 December 2026 Claude, as the owner's delegated
   judge, accepted their [PRD](hosted-apps/PRD.md) as revised in
@@ -456,7 +465,7 @@ the PRD's milestone list. How the build is run locally is in
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
 | 7 | Analytics page | Merged | [#131](https://github.com/yuric/leverage/pull/131) | The owner put it in this build on 2026-12-01 (question 1). Requirements FR-155 to FR-169; reasons, data sources and build order in [docs/analytics/PRD.md](analytics/PRD.md). The read, its indexes and the Mac section merged together. The speed bar (2 s at p95, 10,000 tasks) was met by hand on native arm64 PostgreSQL at 1.20 s; CI does not time it |
-| 8 | Directing agents | In progress | [#107](https://github.com/yuric/leverage/pull/107) (draft) | The owner accepted six features on 2026-12-01 and kept every choice made in writing them down. Requirements FR-121 to FR-154; design and build order in [docs/directing/PRD.md](directing/PRD.md). Codex builds it |
+| 8 | Directing agents | Merged | [#107](https://github.com/yuric/leverage/pull/107) | Claude approved C1–C6 for FR-121 through FR-154. The [final milestone review](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096) records the requested revisions; the final revision answered every item, Claude re-verified it, and #107 merged. |
 | 9 | Hosted apps | In progress | | The owner put it in this build on 2026-12-01; Claude, as the owner's delegated judge, accepted [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) and ADR 0030 the same day, open to override. Requirements FR-170 to FR-188, with the hosting service's own as HA- IDs in the sub-PRD. The contract step on `feat/hosted-apps` adds the three hold reasons, `awaiting_build`, five helper request kinds, eleven commands and a timer, thirteen calls and golden trace 29. The server, `hosting/`, `infra/hosted-apps/`, the account service's part and the Mac side are in the same pull request; nothing has run on AWS |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
@@ -2063,6 +2072,210 @@ skeleton's pull request description, as rule AR-004 asks.
       cancel calls update subscriptions. The operator verifies those
       permissions before rollout.
 
+31. **Directing agents, checkpoints 1 through 6 ([#107](https://github.com/yuric/leverage/pull/107)).**
+    Decided by Claude on 2026-12-01, waiting for the owner's review.
+
+    - Q1. Align the Open decisions wording with FR-139. Recommendations
+      queue when the item opens. Dispatch requires the capability.
+    - Q2. Ask again re-arms the same mention with `mention.rearmed`.
+      Its owner message, billing project and limit count stay fixed. Each
+      attempt retains its own id for late cost reports.
+    - Q3. Let any agent take it clears a delegate on any nonterminal task
+      without a provisional or pending claim. It preserves the current
+      lease. Setting a delegate retains FR-133's three-state guard.
+    - Q4. Record `seat.capabilities_declared`, `access.response_saved`
+      and `access.response_read`. On the first read of a saved response
+      the app records it through the transition function with a key
+      derived from the response id. Replay checks the complete declared
+      capability set and each response's read state.
+    - Q5. On a Ready task, “Offer it to {agent} again” has its own owner
+      command and lifecycle row. Its `task.offered_again` event names the
+      task and seats whose blocked-release exclusions it clears. The
+      existing Offer task again action in Finishing keeps its own row.
+    - Q6. Compare the complete set of open Blocked tag ids and revisions
+      with the release snapshot. Any difference lifts the exclusion. New
+      Warnings and already-resolved Blocked tags preserve it.
+    - Q7. The C1 Release writer records a nonempty snapshot with a blocked
+      release. With no open Blocked tag it refuses `invalid_state` and
+      retains the lease. Claim and the floor use the exclusion in C4.
+    - Q8. Through C2, existing Needs you writers offer executable choices.
+      A single list records the C3 choices awaiting handlers. C3 removes
+      that gate as its handlers become available.
+    - Claude's C1 revision decision. A command that raises the task's
+      minimum strength rank above its delegate's rank clears that
+      delegate with `escalated`.
+    - Q9. Admin v1 retains question 30. Directing agents uses question
+      31 after merging the profile image ADR from main.
+    - Q10. All five shipping harnesses lack verified isolation for
+      mentions. App-run agents take neither mention attempts nor recommendation
+      jobs until the maintainer verifies isolation. An app-run agent can reply
+      in chat once the maintainer
+      runs the isolated invocation check and records passing evidence in
+      its harness descriptor. Self-connected agents can reply through MCP.
+      In C5, test the runner with a capable stand-in and check every
+      shipping declaration. Add the maintainer-only
+      `scripts/real_mention_isolation_check.sh` and its stand-in self-test.
+      The real check uses the account configuration in a new empty folder
+      and verifies file writes, shell, MCP tools and seat-token isolation.
+      The maintainer runs it separately from the milestone and CI.
+    - Q11. The generic queue writer stores the recommendation's supplied
+      item revision, and requeue keeps it. Its fixture uses a qualifying
+      item, a declared orchestrator and the complete job input. Queueing
+      when an item opens, dispatch and timeout handling are C3.
+    - Q12. Directing agents retains question 31. Its mention protocol moved
+      from ADR 0028 to ADR 0029 at C2 because main took 0028 for the
+      hosted account service.
+      Main's ADR 0027 records owner-initiated Mac updates. For a later
+      ADR-number collision, take the next free number after merging main
+      and record it in the report. Ask Claude about a collision in
+      a requirement id, trace number or migration timestamp.
+    - Q13. Decided by Claude on 2026-12-01, waiting for the owner's review.
+      Search on the server covers persisted task, project, agent, label
+      and saved view titles or names. The Mac matches screens and actions
+      using their buttons’ copy and eligibility. It keeps server order
+      when combining the groups and shows up to twenty results in all.
+    - Q14. Decided by Claude on 2026-12-01, waiting for the owner's review.
+      Floor, search and saved view reads leave workspace work untouched.
+      They use the same owner-session last use, first-use receipt and
+      hosted lease checkpoint as the other authenticated owner reads.
+    - Q15. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      The access item includes its latest response for Saved or Read by.
+      The owner's events page includes the note rows its events name.
+      Deleted note text becomes null while its id and time remain available.
+
+    - Q16. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      A recommendation reports spend with its result. For unusable output,
+      the agent binds a cost report to the claimed job with `job_id`, using
+      its report key. The workspace lock protects the job, task and seat
+      match. Only the job's project is charged. After withdrawal or
+      timeout, actual spend reported late is omitted, as for rule checks.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7333686267).
+
+    - Q17. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      All five roles see Report cost over MCP and in their join instructions.
+      The task holder, reviewer or job holder can report usage under the
+      existing server checks. An explicit job id still requires the live
+      claim on that task by that agent.
+
+    - Q18. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Deleting project content closes its open budget item with no choice
+      and withdraws any live recommendation. The note keeps its id and time.
+      Its text is erased and the item refuses further notes.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7333946708).
+
+    - Q19. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Analytics shows recommendation job spend as “Suggesting solutions”.
+      Its interruption and Needs you lists include the new registry values.
+      The Mac keeps a fallback for future work kinds. Analytics counts
+      spend reported against a mention attempt as replying.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7338212705).
+
+    - Q20. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Add task and Edit contract accept up to 200 tag entries at the HTTP
+      boundary. The command refuses a resulting set of more than 20 under
+      the workspace lock with `invalid_state`, before changing anything.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7339486011).
+    - Q21. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Hosted apps keeps trace 29. Delegated claim moves to 37, and traces
+      30 through 36 keep their numbers. A later collision uses the next
+      free number after merging main.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7340580643).
+
+    - Q22. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      The four Hosted apps failure items have numbered choices and Other
+      adds a task comment. Deploy approval binds the displayed image digest
+      and gets no recommendation. A valid receipt that finishes the task
+      resolves its dependent Blocked tags.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7340938002).
+
+    - Q23. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      A Cancelled task keeps its open Blocked tags as history. The cycle
+      check excludes edges from that task. A live task's tag naming a
+      Cancelled task still counts and stays open.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7342996043).
+    - Q24. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Start records the run credential on the attempt and in its event,
+      or null for a Prompt agent. Replay rebuilds the credential. A late
+      helper report can mark only the account and agent of that attempt.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7343956617).
+    - Q25. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Owner mention status identifies the latest attempt for Ask again.
+      Only the recipient of the owner's chat mention may recover the task
+      already created from its New task request. A new attempt can retry
+      a creation that was definitively refused.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7344101767).
+    - Q26. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Chat posts and mention replies accept up to 8,000 raw characters
+      over HTTP. The command trims surrounding whitespace and refuses
+      blank text or more than 4,000 remaining characters with
+      `invalid_state`. Retries compare the original request bytes.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7344420301).
+    - Q27. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Add task, Create task and Set labels accept up to 200 label entries
+      over HTTP. Under the workspace lock, an eleventh label is refused
+      with `invalid_state`. Output is limited to ten labels.
+    - Q28. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      All three seeded views use List with no grouping. Waiting on you
+      matches an open task-scoped Needs you item. Blocked matches an open
+      Blocked tag. Both sort by priority. No change for a day matches
+      nonterminal tasks at 24 hours in state and lists the oldest first.
+    - Q29. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Last change uses the most recent task event's database time, `at`,
+      or the task's creation time when it has no event. The board returns
+      `last_changed_at` and its database `as_of` in one read. Time in
+      state still starts at the last state change.
+    - Q30. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      A disabled or removed recipient in this workspace gives the named
+      entry `invalid_state`. The reply posts and consumes no quota for
+      that entry. Its retry returns the saved outcome. Unknown IDs and
+      IDs from another workspace keep the same whole-reply refusal.
+      A role without the right to name a seat still gets `forbidden`.
+      [Claude's decisions on Q27 through Q30](https://github.com/yuric/leverage/pull/107#issuecomment-7346061351).
+    - Q31. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Each retained exported task includes its delegate's ID and name.
+      When a terminal task keeps a removed agent as its delegate, the
+      export uses that agent's recorded name. A missing name falls back
+      to the ID. Any agent has neither. Erasing content preserves the
+      delegate on the task record. FR-085 still omits erased tasks.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7346558072).
+    - Q32. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      A Save view request accepts a nonempty, trimmed name of at most
+      200 Unicode characters. Each UUID filter array accepts at most
+      200 unique entries. States and priorities accept at most eight and
+      three unique values, respectively. These transport bounds apply to
+      writes. Older saved views and exports remain readable.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7348976899).
+    - Q33. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Only the asking seat while it holds the task gets an offer for an
+      unread access response and marks the response read. A former holder
+      can read it directly without a mark. Reclaiming the task restores
+      the offer if the response is unread and the request is still open.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7349158684).
+    - Q34. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      An agent with permission to name seats gets a per-entry
+      `invalid_state` for its own ID. Other valid entries and its reply
+      still post. A role without that permission gets a whole-reply
+      `forbidden`. The orchestrator alias excludes the replying agent.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7349158684).
+    - Final review. Decided by Claude on 2026-12-02, waiting for the owner's
+      review. FR-121 counts Needs you items for a seat's task or review
+      work. Writing a recommendation does not make its orchestrator wait
+      on the owner for the same item. The 10,000-task Board measured about
+      1.0–1.2 seconds p95. There is no FR for a Board ceiling, so choosing
+      one remains a follow-up outside milestone 8.
+      [Final review decision](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096).
+    - Final revision. Recorded by Claude on 2026-12-02, waiting for the
+      owner's review. A Raise the cap pick needs an amount above both the
+      task's cap and its spend, whether or not it is recommended. For job
+      work, FR-121 now counts neither Needs you items nor holds, so an
+      orchestrator holding a job shows Doing a job. That goes slightly
+      beyond the final review's item 11, which named Needs you items only.
+      `cost.reported` version 2 adds a required field, so the golden
+      traces that write it (01 to 29, 33 and 36) moved to version 2.
+      Separate test commits (C5 carry-forward 10) were not made for
+      `12aa29b3`. History is not rewritten, and the failing-before
+      evidence is in the C5 report.
+
 ## Waiting for the owner
 
 Merged pull requests keep both AI-assistance boxes unticked until the owner
@@ -2079,6 +2292,7 @@ run is also listed here until the owner has read it.
 | [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision; question 30 was answered on 2026-12-02. Stripe test-mode acceptance passed on 2026-12-02. |
 | Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Restore the release Mac's key in CAIO's `~/.ssh/authorized_keys`, then `scripts/deploy_mac_beta.py` resumes `v0.1.0-beta.2` at its rehearsal (someone may need to click Open on CAIO). Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). Name the operator, give a monitored private support address and approve the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) pages. |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
+| [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner can set it in Rules > Workspace settings. The setting is empty. Handoff stays not called done until the owner sets it. The six scripted cases used a verification bar of 900 seconds. |
 | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) | Records the owner's decisions; the owner has not read its text. Two points in it are the agent's: the directory names `api/` and `mac/`, and the helper written in Swift |

@@ -58,6 +58,15 @@ module PayloadRules
     [ "credential.limit_reached", "window" ] => [ "lists.limit_windows", :equal ]
   }.freeze
 
+  # A released schema keeps the vocabulary it accepted before milestone 8.
+  # The current version still compares against the whole registry list.
+  ADDED_AFTER_VERSION_ONE = {
+    "task.released" => %w[blocked],
+    "job.queued" => %w[propose_solutions],
+    "inbox.opened" => %w[agent_mentioned_you],
+    "inbox.resolved" => %w[reply dismiss]
+  }.freeze
+
   # Every event that can open `wait_ready` carries its cause (plan SM-41;
   # PRD Steps and timing, rule 8: a step's cause is fixed when it opens,
   # and credential state is outside the replay).
@@ -220,6 +229,9 @@ module PayloadRules
 
       values = Array(sub["enum"]).compact
       expected = vocabulary(registry, vocabulary)
+      if schema["title"] == "#{type} v1"
+        expected -= ADDED_AFTER_VERSION_ONE.fetch(type, [])
+      end
       ok = relation == :equal ? values.sort == expected.sort : values.any? && (values - expected).empty?
       ok ? [] : [ "#{property}: enum #{values.inspect} does not #{relation} #{vocabulary} #{expected.inspect}" ]
     end
@@ -267,7 +279,7 @@ module PayloadRules
         next [] if item["opened_by"] == "app"
 
         item.fetch("choices").filter_map { |choice| choice.fetch("choice") if choice.fetch("operation_id") }
-      end.uniq
+      end.uniq - %w[other save_response]
     else registry.fetch(name)
     end
   end
@@ -339,6 +351,14 @@ class PayloadSchemasTest < Minitest::Test
     Leverage::Contract.payload_schema(type, version)
   end
 
+  def test_revised_inbox_receipt_contains_only_the_item_and_new_revision
+    receipt = { "inbox_item_id" => "00000000-0000-4000-8000-000000000001", "revision" => 2 }
+    assert_empty Leverage::Contract.validate_payload("inbox.revised", 1, receipt)
+    [ receipt.except("inbox_item_id"), receipt.merge("revision" => 1), receipt.merge("note" => "private") ].each do |invalid|
+      refute_empty Leverage::Contract.validate_payload("inbox.revised", 1, invalid)
+    end
+  end
+
   def test_one_file_per_registered_type_and_version
     registered.each do |type, version|
       assert File.exist?(PayloadRules.file_for(type, version)), "missing payloads/#{type}.v#{version}.json"
@@ -404,6 +424,34 @@ class PayloadSchemasTest < Minitest::Test
   end
 
   # json_schemer asserts formats, so format uuid and date-time close a string.
+  def test_directing_writes_current_metadata_and_keeps_earlier_payload_versions
+    tag = "00000000-0000-4000-8000-000000000001"
+    released = { "reason" => "stopping", "wait_cause" => nil }
+    assert_empty Leverage::Contract.validate_payload("task.released", 1, released)
+    refute_empty Leverage::Contract.validate_payload("task.released", 1, released.merge("reason" => "blocked"))
+    blocked = released.merge("reason" => "blocked", "tag_revisions" => [ { "tag_id" => tag, "revision" => 1 } ])
+    assert_empty Leverage::Contract.validate_payload("task.released", 2, blocked)
+    refute_empty Leverage::Contract.validate_payload("task.released", 2, blocked.merge("tag_revisions" => []))
+    refute_empty Leverage::Contract.validate_payload("task.released", 2, blocked.merge("reason" => "stopping"))
+    refute_empty Leverage::Contract.validate_payload("task.released", 2, blocked.merge("statement" => "private text"))
+  end
+
+  def test_mention_start_requires_a_nullable_credential_id_and_no_content
+    id = "00000000-0000-4000-8000-000000000001"
+    start = { "attempt_id" => id, "credential_id" => nil }
+    assert_empty Leverage::Contract.validate_payload("mention.started", 1, start)
+    assert_empty Leverage::Contract.validate_payload("mention.started", 1, start.merge("credential_id" => id))
+    refute_empty Leverage::Contract.validate_payload("mention.started", 1, start.except("credential_id"))
+    refute_empty Leverage::Contract.validate_payload("mention.started", 1, start.merge("credential_id" => "private"))
+    refute_empty Leverage::Contract.validate_payload("mention.started", 1, start.merge("text" => "private"))
+  end
+
+  def test_the_tag_resolution_event_always_records_a_resolved_state
+    resolved = { "kind" => "blocked", "state" => "resolved", "revision" => 2, "resolution_source" => "holder" }
+    assert_empty Leverage::Contract.validate_payload("task.tag_resolved", 1, resolved)
+    refute_empty Leverage::Contract.validate_payload("task.tag_resolved", 1, resolved.merge("state" => "open"))
+  end
+
   def test_formats_are_asserted
     schema = JSONSchemer.schema({ "type" => "object", "properties" => {
       "seat_id" => { "type" => "string", "format" => "uuid" },
@@ -422,6 +470,17 @@ class PayloadSchemasTest < Minitest::Test
     PayloadRules::ENUM_LISTS.each_value do |vocabulary, _relation|
       refute_empty PayloadRules.vocabulary(registry, vocabulary), vocabulary
     end
+  end
+
+  def test_mention_cost_keeps_the_released_payload_and_accepts_a_boolean_in_version_two
+    report = { "tokens" => 7, "spend" => 0.1 }
+    assert_empty Leverage::Contract.validate_payload("cost.reported", 1, report)
+    refute_empty Leverage::Contract.validate_payload("cost.reported", 1, report.merge("run_ceiling_reached" => true))
+    refute_empty Leverage::Contract.validate_payload("cost.reported", 2, report)
+    [ true, false ].each do |flag|
+      assert_empty Leverage::Contract.validate_payload("cost.reported", 2, report.merge("run_ceiling_reached" => flag))
+    end
+    refute_empty Leverage::Contract.validate_payload("cost.reported", 2, report.merge("run_ceiling_reached" => "true"))
   end
 
   def test_check_finished_and_task_released_carry_codes_only

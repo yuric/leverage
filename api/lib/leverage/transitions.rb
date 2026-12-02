@@ -94,11 +94,13 @@ module Leverage
       # pending transition completes: perform, then check its effects.
       def perform(ctx, entry, requested_at: ctx.at)
         first = ctx.events.length
+        displayed = InboxChoiceChanges.before(ctx, entry.command)
         entry.perform(ctx)
         SeatRestarts.completed_work(ctx, entry.command, first_event: first, requested_at: requested_at)
         ReclaimWait.after_command(ctx, first_event: first)
         ReviewerEligibility.after_command(ctx, entry) unless credential_bookkeeping?(entry, ctx)
         ClaimRefusals.after_command(ctx, entry)
+        InboxChoiceChanges.after(ctx, entry.command, displayed, first_event: first)
       end
 
       # Tests only: answers apply from the stand-in inside the block.
@@ -135,12 +137,16 @@ module Leverage
 
           Timers.apply_due(ctx)
           entry = entry_class.new(request.command)
-          entry.load(ctx)
-          refusal = Precedence.first(refusals(ctx, entry))
-          entry.refused(ctx, refusal) if refusal
-          outcome = refusal ? Outcome.refused(refusal) : gated(ctx, entry, timing)
-          Finishing.after_command(ctx) unless entry.command == "add_comment" || credential_bookkeeping?(entry, ctx)
-          AgentTasks.after_command(ctx, outcome)
+          if SolutionBinding.valid?(ctx)
+            entry.load(ctx)
+            refusal = Precedence.first(refusals(ctx, entry))
+            entry.refused(ctx, refusal) if refusal
+            outcome = refusal ? Outcome.refused(refusal) : gated(ctx, entry, timing)
+            Finishing.after_command(ctx) unless independent_of_finishing?(entry, ctx)
+            AgentTasks.after_command(ctx, outcome)
+          else
+            outcome = Outcome.refused(Refusal.new(code: "invalid_state"))
+          end
           pending = PendingTransitions.for_request(request)
           outcome = Outcome.new(outcome: :pending) if pending && !outcome.refused?
           unless request.by_app?
@@ -175,6 +181,13 @@ module Leverage
         return if Tokens.current_seat_token?(request.caller_id, workspace_id: request.workspace_id, token_hash: request.seat_token_hash)
 
         raise Unauthenticated, "Sign in with a valid bearer token"
+      end
+
+      # A conversation never grants an action lease on unrelated work (FR-128/129).
+      def independent_of_finishing?(entry, ctx)
+        %w[add_comment post_chat_message start_mention reply_to_mention report_mention_cost withdraw_mention ask_mention_again
+          reply_to_agent_mention dismiss_agent_mention delete_chat_message mention_attempt_expiry report_mention_signed_out
+          report_mention_limit].include?(entry.command) || credential_bookkeeping?(entry, ctx)
       end
 
       def credential_bookkeeping?(entry, ctx)

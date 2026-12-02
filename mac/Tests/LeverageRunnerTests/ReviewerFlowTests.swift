@@ -82,7 +82,7 @@ struct ReviewerFlowTests {
 
         #expect(await runToEnd(loop) == 0)
         #expect(harness.operations == [
-            .getNext, .claimNextReview, .acknowledgeReviewBriefing, .giveVerdict, .getNext,
+            .declareCapabilities, .getNext, .claimNextReview, .acknowledgeReviewBriefing, .giveVerdict, .getNext,
         ])
         #expect(harness.calls(.acknowledgeReviewBriefing).first?.body?["briefing_hash"]?.stringValue == "review-0")
         #expect(harness.calls(.acknowledgeReviewBriefing).first?.id == reviewID.contractString)
@@ -134,7 +134,7 @@ struct ReviewerFlowTests {
 
         #expect(await runToEnd(loop) == 0)
         #expect(harness.operations == [
-            .getNext, .claimNextReview, .acknowledgeReviewBriefing, .releaseReview, .getNext,
+            .declareCapabilities, .getNext, .claimNextReview, .acknowledgeReviewBriefing, .releaseReview, .getNext,
         ])
     }
 
@@ -169,7 +169,7 @@ struct ReviewerFlowTests {
 
         #expect(await runToEnd(loop) == 0)
         #expect(harness.operations == [
-            .getNext, .getReviewBriefing, .acknowledgeReviewBriefing, .giveVerdict, .getNext,
+            .declareCapabilities, .getNext, .getReviewBriefing, .acknowledgeReviewBriefing, .giveVerdict, .getNext,
         ])
         #expect(harness.calls(.acknowledgeReviewBriefing).first?.body?["briefing_hash"]?.stringValue
                 == "review-changed")
@@ -200,7 +200,7 @@ struct ReviewerFlowTests {
         harness.next([NextItem(kind: .task), NextItem(kind: .rework, id: taskID.contractString)], then: loop)
 
         #expect(await runToEnd(loop) == 0)
-        #expect(harness.operations == [.getNext, .getNext, .getNext])
+        #expect(harness.operations == [.declareCapabilities, .getNext, .getNext, .getNext])
     }
 }
 

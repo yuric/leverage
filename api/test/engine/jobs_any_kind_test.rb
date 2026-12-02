@@ -1,6 +1,8 @@
 require "test_helper"
 
 class JobsAnyKindTest < ActiveSupport::TestCase
+  include OpenapiAssertions
+
   setup do
     @scenario = Scenario.new
     @task = @scenario.task(state: "backlog")
@@ -10,9 +12,19 @@ class JobsAnyKindTest < ActiveSupport::TestCase
     definitions = Leverage::Contract.jobs.fetch("jobs")
     definitions.group_by { |job| job.fetch("claimer_role") }.each do |role, kinds|
       seat = @scenario.seat(role: role)
+      base = @scenario.database_now
       jobs = kinds.map.with_index do |definition, index|
-        Leverage::Jobs.queue(@scenario.context(at: @scenario.context.at + index.seconds),
-          kind: definition.fetch("kind"), task: @task, target: @task, seat_role: role, input: {})
+        kind = definition.fetch("kind")
+        task, target, input = @task, @task, {}
+        if kind == "propose_solutions"
+          capability = definition.fetch("capability")
+          SeatCapability.create!(workspace_id: @task.workspace_id, seat_id: seat.id, capability: capability)
+          @scenario.append("seat.capabilities_declared", subject: seat, actor_kind: "seat", actor_id: seat.id,
+            payload: { capabilities: [ capability ] })
+          next solution_job_fixture(at: base + index.seconds)
+        end
+        Leverage::Jobs.queue(@scenario.context(at: base + index.seconds),
+          kind: kind, task: task, target: target, seat_role: role, input: input)
       end
       # Use the last queue time, so all jobs are in the running for the offer.
       ctx = @scenario.context(at: jobs.last.queued_at)
@@ -27,6 +39,36 @@ class JobsAnyKindTest < ActiveSupport::TestCase
         Leverage::Jobs.finish(ctx, job, result: {}, tokens: 0, spend: 0)
       end
       assert_nil Leverage::Jobs.next_for(seat, at: ctx.at)
+    end
+  end
+
+  %w[symbol string].each do |keys|
+    test "queue and requeue keep the recommendation item revision from a #{keys}-key input" do
+      original = solution_job_fixture
+      item = InboxItem.find(original.target_id)
+      task = Task.find(original.task_id)
+      opened = Event.find_by!(type: "inbox.opened", subject_id: item.id)
+      Leverage::InboxItems.revise(@scenario.context, item, cause: opened, task: task)
+      assert_equal "withdrawn", original.reload.state
+      input = original.input.deep_symbolize_keys.merge(revision: item.revision)
+      input = input.deep_stringify_keys if keys == "string"
+
+      job = Leverage::Jobs.queue(@scenario.context, kind: "propose_solutions", task: task,
+        target: item, seat_role: "orchestrator", input: input)
+
+      assert_equal [ "inbox_item", item.id, 2 ], job.reload.values_at(:target_kind, :target_id, :item_revision)
+      assert_equal 2, job.input.fetch("revision")
+      assert_matches_component("ProposeSolutionsJobInput", job.input)
+      due = Leverage::Timers.job_due_at(job, :queue)
+      timed_out = @scenario.context(at: due)
+      Leverage::Jobs.time_out(timed_out, job, :queue)
+      retry_job = Leverage::Jobs.requeue(timed_out, job)
+
+      assert_equal "timed_out", job.reload.state
+      assert_equal [ "inbox_item", item.id, 2, "queued", 2, due, job.input ],
+        retry_job.reload.values_at(:target_kind, :target_id, :item_revision, :state, :attempt_number, :queued_at, :input)
+      assert_equal %w[job.queued job.timed_out job.requeued], Event.where(subject_id: job.id).order(:seq).pluck(:type)
+      refute Event.exists?(type: "job.queued", subject_id: retry_job.id)
     end
   end
 
@@ -89,5 +131,19 @@ class JobsAnyKindTest < ActiveSupport::TestCase
     assert_equal "error", check.reload.result
     assert Hold.exists?(task_id: task.id, rule_check_id: check.id, reason: "owner_approval", closed_at: nil)
     refute Job.exists?(target_id: check.id, state: "queued")
+  end
+
+  private
+
+  def solution_job_fixture(at: nil)
+    task = @scenario.task(state: "working")
+    task.update!(budget_cap: 2)
+    hold = Leverage::Holds.open(@scenario.context(at: at), task: task, reason: "budget")
+    item = InboxItem.find_by!(workspace_id: task.workspace_id, hold_id: hold.id, state: "open")
+    job = Job.find_by!(kind: "propose_solutions", task_id: task.id, target_id: item.id)
+    assert_equal %w[raise_cap cancel other], item.choices
+    assert_equal item.choices - [ "other" ], job.input.dig("material", "choices").pluck("choice")
+    assert_matches_component("ProposeSolutionsJobInput", job.input)
+    job
   end
 end
