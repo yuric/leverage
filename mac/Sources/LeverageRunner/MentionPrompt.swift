@@ -49,14 +49,20 @@ enum MentionPrompt {
         let decoder = LeverageJSON.decoder()
         guard let shape = try? decoder.decode([String: JSONValue].self, from: json),
               Set(shape.keys).isSubset(of: ["text", "mentions", "proposal"]),
-              let output = try? decoder.decode(MentionRunOutput.self, from: json),
-              validText(output.text, limit: 4_000),
-              validTargets(shape["mentions"], decoded: output.mentions, material: material) else { return nil }
-        if wantsTask {
-            guard let proposal = output.proposal, validProposal(proposal, shape: shape["proposal"]) else { return nil }
-        } else if shape["proposal"] != nil {
-            return nil
+              wantsTask || shape["proposal"] == nil else { return nil }
+
+        // A malformed proposal cannot discard the independently authorized text reply.
+        let decoded = try? decoder.decode(MentionRunOutput.self, from: json)
+        let output: MentionRunOutput?
+        if let proposal = shape["proposal"],
+           decoded?.proposal.map({ validProposal($0, shape: proposal) }) != true {
+            let reply = shape.filter { $0.key != "proposal" }
+            output = try? decoder.decode(MentionRunOutput.self, from: LeverageJSON.encoder().encode(reply))
+        } else {
+            output = decoded
         }
+        guard let output, validText(output.text, limit: 4_000),
+              validTargets(shape["mentions"], decoded: output.mentions, material: material) else { return nil }
         return output
     }
 

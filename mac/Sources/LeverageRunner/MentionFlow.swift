@@ -114,10 +114,14 @@ struct MentionFlow: Sendable {
                                             mentionID: mentionID)
             // The server applies the requested project and consumes the request once.
             // Transport retries keep this attempt's key. Ask again starts a fresh attempt.
-            guard case .completed(let created?) = try await context.command("create_task", key: key("task", id: attemptID), {
+            let creation = try await context.command("create_task", key: key("task", id: attemptID)) {
                 try await api.createTask(request, key: $0)
-            }) else { return }
-            taskID = created.taskID
+            }
+            switch creation {
+            case .completed(let created?): taskID = created.taskID
+            case .refused: taskID = nil
+            case .failed, .completed(nil): return
+            }
         } else {
             // The server's receipt identifies a created task even while its contract is checked.
             taskID = prepared.material.requestedTaskID

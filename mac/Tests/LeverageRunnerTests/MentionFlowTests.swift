@@ -59,8 +59,8 @@ struct MentionFlowTests {
         #expect(Set([task.key, reply.key, harness.calls(.reportMentionCost).first?.key]).count == 3)
     }
 
-    @Test("A refused task still posts its own reply, and a fresh attempt uses independent keys")
-    func rearmedAfterCreateRefusal() async throws {
+    @Test("A refused task still posts its own reply, and a new request uses independent keys")
+    func aRefusedCreatePreservesTheReply() async throws {
         let harness = try Harness()
         let creates = Counter()
         let first = attemptID
@@ -92,9 +92,9 @@ struct MentionFlowTests {
         }
 
         let driver = StandIn(response: validProposal)
-        for _ in 0..<2 {
+        for id in [mentionID, UUID()] {
             let runner = runner(harness, driver: driver, verified: true)
-            harness.next([.init(kind: .mention, id: mentionID.contractString)], then: runner)
+            harness.next([.init(kind: .mention, id: id.contractString)], then: runner)
             #expect(await runToEnd(runner) == 0)
         }
         #expect(driver.runs.value == 2)
