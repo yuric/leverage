@@ -49,11 +49,6 @@ public actor HelperSupervisor: HelperSupervising {
             EnvironmentKeys.home, EnvironmentKeys.path, EnvironmentKeys.tmpdir, EnvironmentKeys.lang,
             EnvironmentKeys.user, EnvironmentKeys.toolDir, EnvironmentKeys.runnerPath, EnvironmentKeys.tokenStore,
         ]
-
-        /// The helper next to the app's own program, as the bundle has it.
-        public static func bundledHelper(mainExecutable: URL? = Bundle.main.executableURL) -> URL? {
-            mainExecutable?.deletingLastPathComponent().appendingPathComponent("LeverageHelper")
-        }
     }
 
     private let removals: PendingCredentialRemovals
