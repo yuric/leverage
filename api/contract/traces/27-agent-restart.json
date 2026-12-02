@@ -495,7 +495,7 @@
           {
             "ref": "@event:5",
             "type": "inbox.opened",
-            "schema_version": 2,
+            "schema_version": 1,
             "at": "@t:1306",
             "effective_at": "@t:1306",
             "actor_kind": "app",
@@ -568,7 +568,7 @@
           {
             "ref": "@event:7",
             "type": "inbox.resolved",
-            "schema_version": 2,
+            "schema_version": 1,
             "at": "@t:1308",
             "effective_at": "@t:1308",
             "actor_kind": "owner",

@@ -30,7 +30,7 @@ class TracesTest < Minitest::Test
     20-questions-and-access 21-money-projects-escalation
     22-finishing-edges 23-owner-housekeeping 24-reading-ends-a-limit-wait
     25-agent-adds-task
-    26-task-comments 27-agent-restart 28-reclaimed-task-wait
+    26-task-comments 27-agent-restart 28-reclaimed-task-wait 29-hosted-app-deploy
   ].freeze
   # The traces whose workspace has no rule at all: in the core loop the
   # workspace is created with none (milestone 2 plan, EN-4, Q-12), and no
@@ -41,7 +41,7 @@ class TracesTest < Minitest::Test
     09-core-loop-no-rules 10-leases-no-rules 11-limit-handoff-no-rules
     12-signed-out-hold-verify-no-rules 13-limit-next-signed-out-no-rules
     14-handoff-edges-no-rules 15-owner-controls-no-rules
-    24-reading-ends-a-limit-wait 26-task-comments 27-agent-restart
+    24-reading-ends-a-limit-wait 26-task-comments 27-agent-restart 29-hosted-app-deploy
   ].freeze
   # The traces whose workspace was made before the rules arrived: their
   # setup has no rule, and their first command is the one-time write of
@@ -417,7 +417,7 @@ class TracesTest < Minitest::Test
         when "task.submitted" then "in_review"
         when "task.done" then "done"
         when "task.cancelled" then "cancelled"
-        when "action.requested" then current == "in_review" ? "finishing" : current
+        when "action.requested", "action.build_requested" then current == "in_review" ? "finishing" : current
         when "review.failed", "task.returned_for_rework" then payload[LEASE_FIELD] ? "working" : "ready"
         when "task.released", "task.lease_expired" then current == "working" ? "ready" : current
         else current

@@ -118,6 +118,7 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case usageReadDue = "usage_read_due"
     case agentRestart = "agent_restart"
     case reclaimWait = "reclaim_wait"
+    case hostedRequestTimeout = "hosted_request_timeout"
     case recordWorkSnapshot = "record_work_snapshot"
     case reportSnapshotFailed = "report_snapshot_failed"
     case retrySnapshot = "retry_snapshot"
@@ -127,6 +128,8 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case recordDeployReceipt = "record_deploy_receipt"
     case reportDeployFailed = "report_deploy_failed"
     case retryDeploy = "retry_deploy"
+    case setAppShare = "set_app_share"
+    case removeApp = "remove_app"
 }
 
 /// registry.json `event_types`.
@@ -456,6 +459,7 @@ public enum BriefEntryKind: String, Codable, CaseIterable, Sendable {
 public enum BuildUnavailableCause: String, Codable, CaseIterable, Sendable {
     case dockerNotRunning = "docker_not_running"
     case dockerNotInstalled = "docker_not_installed"
+    case noHelperRunning = "no_helper_running"
 }
 
 /// registry.json `lists.caller_kinds`.
@@ -524,6 +528,7 @@ public enum DeployFailureCause: String, Codable, CaseIterable, Sendable {
     case healthCheckFailed = "health_check_failed"
     case hostingUnreachable = "hosting_unreachable"
     case receiptInvalid = "receipt_invalid"
+    case noHelperRunning = "no_helper_running"
 }
 
 /// registry.json `lists.deploy_stop_causes`.
@@ -577,6 +582,8 @@ public enum HelperRequestKind: String, Codable, CaseIterable, Sendable {
     case snapshotWork = "snapshot_work"
     case buildImage = "build_image"
     case deployApp = "deploy_app"
+    case setShare = "set_share"
+    case removeApp = "remove_app"
 }
 
 /// registry.json `lists.helper_request_states`.
@@ -1036,6 +1043,8 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case retrySnapshot = "retry_snapshot"
     case retryBuild = "retry_build"
     case retryDeploy = "retry_deploy"
+    case setAppShare = "set_app_share"
+    case removeApp = "remove_app"
 
     /// The operation's method, path template, caller and tag.
     public var info: (method: HTTPMethod, path: String, caller: OperationCaller, tag: OperationTag) {
@@ -1168,6 +1177,8 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .retrySnapshot: return (.post, "/v1/owner/tasks/{id}/retry-snapshot", .owner, .owner)
         case .retryBuild: return (.post, "/v1/owner/actions/{id}/retry-build", .owner, .owner)
         case .retryDeploy: return (.post, "/v1/owner/actions/{id}/retry-deploy", .owner, .owner)
+        case .setAppShare: return (.post, "/v1/owner/actions/{id}/share", .owner, .owner)
+        case .removeApp: return (.post, "/v1/owner/actions/{id}/remove-app", .owner, .owner)
         }
     }
 

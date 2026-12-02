@@ -38,7 +38,8 @@ class QuestionsAndApprovalsContractTest < Minitest::Test
   def test_approve_requires_an_open_request_and_only_override_can_approve_a_stopped_action
     assert_equal %w[approval_asked_of_caller approval_not_asked_of_caller],
       guard_family("approval_asked")&.fetch("guards")&.map { |entry| entry["guard"] }
-    assert_equal 3, accepted("approve_action").size
+    assert_equal 3, accepted("approve_action").count { |row| row["guard"].include?("not_deploy_action") }
+    assert_equal 3, accepted("approve_action").count { |row| row["guard"].include?("deploy_action") } # FR-176
     accepted("approve_action").each { |row| assert_includes row["guard"], "approval_asked_of_caller" }
     refused = rows("approve_action").find { |row| row["guard"] == %w[approval_not_asked_of_caller] }
     assert_equal "invalid_state", refused&.fetch("refusal")
@@ -72,7 +73,7 @@ class QuestionsAndApprovalsContractTest < Minitest::Test
   # A seat disabled in Finishing can be re-enabled while its former lease
   # is still paused by the unconfirmed action hold (AP-19, DB-43).
   def test_reenabled_builder_that_still_holds_the_task_gets_a_fresh_offer
-    guards = %w[held_action_unconfirmed builder_seat_enabled approvals_complete builder_holds_task]
+    guards = %w[not_deploy_action held_action_unconfirmed builder_seat_enabled approvals_complete builder_holds_task]
     row = accepted("offer_task_again").find { |candidate| candidate["guard"] == guards }
     assert_equal "fresh", row&.fetch("builder_lease")
     assert_equal [ "hold.closed" ], row["events"]
@@ -80,7 +81,7 @@ class QuestionsAndApprovalsContractTest < Minitest::Test
   end
 
   def test_offer_again_closes_the_unconfirmed_hold_without_a_lease_while_approvals_are_pending
-    guards = %w[held_action_unconfirmed builder_seat_enabled approvals_pending]
+    guards = %w[not_deploy_action held_action_unconfirmed builder_seat_enabled approvals_pending]
     row = accepted("offer_task_again").find { |candidate| candidate["guard"] == guards }
     refute_nil row
     assert_nil row.fetch("builder_lease")
@@ -89,7 +90,7 @@ class QuestionsAndApprovalsContractTest < Minitest::Test
   end
 
   def test_marking_one_action_done_keeps_the_reenabled_builders_held_lease
-    guards = %w[held_action_unconfirmed not_last_open_action approvals_complete builder_holds_task]
+    guards = %w[not_deploy_action held_action_unconfirmed not_last_open_action approvals_complete builder_holds_task]
     row = accepted("mark_action_done").find { |candidate| candidate["guard"] == guards }
     assert_equal "finishing", row&.fetch("to")
     assert_nil row["builder_lease"]

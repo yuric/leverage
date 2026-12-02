@@ -225,7 +225,7 @@
         "refusal": null,
         "events": [
           {"ref": "@event:13", "type": "credential.limit_reached", "schema_version": 1, "at": "@t:900", "effective_at": "@t:900", "actor_kind": "app", "actor_id": "$helper:mac", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "credential", "subject_id": "$credential:codex_h", "cause_id": null, "command_id": "$key:helper_limit_900", "payload": {"seat_id": "$seat:builder", "review_id": null, "job_id": null, "window": "five_hour", "reset_at": "@t:3000"}},
-          {"ref": "@event:14", "type": "hold.opened", "schema_version": 2, "at": "@t:900", "effective_at": "@t:900", "actor_kind": "app", "actor_id": "$helper:mac", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "hold", "subject_id": "$hold:t1_limit", "cause_id": "@event:13", "command_id": "$key:helper_limit_900", "payload": {"reason": "credential_limit", "rule_id": null, "credential_id": "$credential:claude_a", "rule_check_id": null}}
+          {"ref": "@event:14", "type": "hold.opened", "schema_version": 1, "at": "@t:900", "effective_at": "@t:900", "actor_kind": "app", "actor_id": "$helper:mac", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "hold", "subject_id": "$hold:t1_limit", "cause_id": "@event:13", "command_id": "$key:helper_limit_900", "payload": {"reason": "credential_limit", "rule_id": null, "credential_id": "$credential:claude_a", "rule_check_id": null}}
         ],
         "steps_opened": [
           {"task_id": "$task:1", "kind": "wait_limit", "step_class": "waiting", "round": 0, "subject_kind": "credential", "subject_id": "$credential:claude_a", "seat_id": "$seat:builder", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:14"}
@@ -248,7 +248,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:15", "type": "hold.closed", "schema_version": 2, "at": "@t:2430", "effective_at": "@t:2400", "actor_kind": "app", "actor_id": null, "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "hold", "subject_id": "$hold:t1_limit", "cause_id": null, "command_id": null, "payload": {"reason": "credential_limit", "rule_id": null, "credential_id": "$credential:claude_a", "lease_seat_id": null, "wait_cause": null}},
+          {"ref": "@event:15", "type": "hold.closed", "schema_version": 1, "at": "@t:2430", "effective_at": "@t:2400", "actor_kind": "app", "actor_id": null, "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "hold", "subject_id": "$hold:t1_limit", "cause_id": null, "command_id": null, "payload": {"reason": "credential_limit", "rule_id": null, "credential_id": "$credential:claude_a", "lease_seat_id": null, "wait_cause": null}},
           {"ref": "@event:16", "type": "credential.switched", "schema_version": 1, "at": "@t:2430", "effective_at": "@t:2400", "actor_kind": "app", "actor_id": null, "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "credential", "subject_id": "$credential:claude_a", "cause_id": "@event:15", "command_id": null, "payload": {"from_credential_id": "$credential:codex_h", "model": "claude-model-1", "seat_id": "$seat:builder", "review_id": null, "job_id": null}}
         ],
         "steps_opened": [

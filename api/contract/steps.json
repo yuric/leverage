@@ -242,7 +242,8 @@
         {"event": "check.queued", "when": "the pass waits on a model check at task.before_done", "source": "derived"},
         {"event": "hold.opened", "when": "a hold opens on the task: the work or waiting step closes and the hold's step opens (L277)", "source": "derived"},
         {"event": "task.returned", "when": "a contract edit returns the task to Backlog (L205)", "source": "derived"},
-        {"event": "task.cancelled", "when": "the task is cancelled (L207)", "source": "derived"}
+        {"event": "task.cancelled", "when": "the task is cancelled (L207)", "source": "derived"},
+        {"event": "action.build_requested", "when": "the review passes and the only outward action is Deploy a live app, whose build step opens (FR-174)", "source": "derived"}
       ]
     },
     {
@@ -353,6 +354,7 @@
       "opened_by": [
         {"event": "action.build_requested", "when": "the review passes and the task's only work that is not waiting on a decision is building Deploy a live app (FR-174)", "source": "derived"},
         {"event": "action.approved", "when": "Deploy a live app is approved and no builder carries out another approved action, so the helper puts it online (FR-177)", "source": "derived"},
+        {"event": "action.reported_done", "when": "the builder reports its last other approved action done while an approved Deploy a live app is still being put online (FR-177)", "source": "derived"},
         {"event": "hold.closed", "when": "the last open hold lifts and the task's state calls for this step (L277)", "source": "derived"}
       ],
       "closed_by": [

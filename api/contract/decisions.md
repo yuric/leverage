@@ -1672,7 +1672,7 @@ is not deletable) and DB-56 (the shape of `task.created`).
 
 ## Hosted apps
 
-The contract step of Hosted apps (PRD FR-170 to FR-186; the accepted
+The contract step of Hosted apps (PRD FR-170 to FR-188; the accepted
 [sub-PRD](../../docs/hosted-apps/PRD.md) and ADR 0030). Its list of
 changes to the main PRD named the commands, the action state, the hold
 reasons and two helper request kinds; these entries fill what it left
@@ -1709,25 +1709,78 @@ open. Each is open to the owner's override with the acceptance.
   `try_again`.
 - **No helper at Submit (FR-173).** `[reading]` A snapshot cannot be
   asked of a helper that is not running, so Submit itself opens
-  `snapshot_failed`, with cause `no_helper_running`, when no helper has
-  reported within the last 90 seconds, the window the usage reads use.
-- **A third helper request kind (FR-177).** `[reading]` The proposal
-  listed the snapshot and the build; the approved image still has to be
-  pushed after the approval, which is a request of its own,
-  `deploy_app`, carrying the approved digest.
+  `snapshot_failed`, as a conditional `hold.opened` of its row, with cause
+  `no_helper_running`, when no helper has reported within the last 90
+  seconds, the window the usage reads use.
+- **More helper request kinds (FR-177, FR-187).** `[reading]` The
+  proposal listed the snapshot and the build; the approved image still has
+  to be pushed after the approval, which is a request of its own,
+  `deploy_app`, carrying the approved digest, the action, the task and the
+  workspace; Share and Remove app are `set_share` and `remove_app`.
 - **The deploy step (FR-174, FR-177).** `[reading]` The time the Mac
   builds the image and the helper puts it online is no builder's work and
   no wait on the owner. Rule 6 of Steps and timing needs a step for it,
   so the step kind `deploy` (Working, subject the action) opens on
   `action.build_requested` and on a deploy's approval when no builder
   carries out another approved action.
-- **New payload versions (FR-173, FR-175, FR-180).** `[shape]` The three
-  hold reasons, the three items and `try_again` are in version 2 of
-  `hold.opened`, `hold.closed`, `inbox.opened` and `inbox.resolved`, so
-  that version 1 keeps the vocabulary a beta build may have written. The
-  golden traces hold the newest version of each. The snapshot's hash and
-  the image digest are lower-case SHA-256 hex in the payloads; the
-  snapshot's path and the app's address stay out of the log.
+- **Version 1 widened in place (FR-173, FR-175, FR-176, FR-180).**
+  `[shape]` Decided by Claude as the owner's delegated judge on
+  2026-12-01, after an adversarial review: no release has written these
+  events yet (README, Versioning; the precedent of #92 and DB-48, DB-49),
+  so version 1 of `hold.opened`, `hold.closed`, `inbox.opened` and
+  `inbox.resolved` gains the three hold reasons, the three items and
+  `try_again` in place, and version 1 of `action.approved` gains
+  `image_digest`, null but for a deploy. This keeps one version of each
+  beside #107, which widens the same enums. The snapshot's hash and the
+  image digest are lower-case SHA-256 hex in the payloads; the snapshot's
+  path and the app's address stay out of the log.
+- **The approval rule never covers a deploy (FR-176).** `[reading]`
+  request_action splits on `deploy_kind`: a deploy's gates run, then it
+  holds with `owner_approval` and no approval job. Approve action splits
+  too, the owner alone approving a deploy. `RuleScope.action_kinds`
+  leaves `deploy` out, so no rule can name it.
+- **No lease, unconfirmed hold, Mark done or Offer again for a deploy
+  (FR-179).** `[reading]` `builder_free` needs an approved action of
+  another kind; when only deploys are left the builder counts as
+  `builder_busy` and gets no lease, and `needs_action_unconfirmed_hold`
+  and the `builder_seat_unavailable` openings leave deploys out. Mark
+  action done and Offer task again on a deploy are refused `forbidden`.
+- **A timer ends every helper wait (FR-173, FR-175, FR-180).** `[reading]`
+  `hosted_request_timeout` fires when a `snapshot_work`, `build_image` or
+  `deploy_app` request has had no progress for 120 seconds (the helper
+  reports progress at least every 30 seconds while it works), opening
+  `snapshot_failed`, `build_unavailable` or `deploy_failed` with cause
+  `no_helper_running`, or `hosting_unreachable` for a deploy while the
+  helper still reports. The helper's own reports cannot carry
+  `no_helper_running`. A request finished late still records its result
+  and closes the hold.
+- **The snapshot binding (FR-173, FR-174).** `[reading]` Of the review's
+  two options, the re-hash: Record work snapshot must name the round's
+  unfinished `snapshot_work` request, and Record image digest the action's
+  `build_image` request with the hash the helper took just before the
+  build, which must equal the one recorded at Submit. The snapshot's
+  folder is not out of the agents' reach (Risks), so the hash binds.
+- **The grant, the start and the canonical bytes (FR-177, FR-178,
+  FR-180).** `[shape]` The helper's Start action carries the push grant's
+  ID, which the server records; the receipt names it and must be signed at
+  or after that start; the signature covers the RFC 8785 (JCS) bytes of
+  the other fields. Retry deploy leaves the action started, and the next
+  Start action, `deploy_retried`, writes `action.started` again with the
+  new grant; a second start without a retry is refused. Start action is
+  blocked by every open hold, for the helper too, and the server queues
+  `deploy_app` only while the task has no open hold.
+- **Share, Remove app and the teardown on waive (FR-180, FR-187).**
+  `[reading]` Set app share and Remove app are owner commands with no
+  event, carried out by the helper through `set_share` and `remove_app`
+  requests; waiving a started deploy queues `remove_app` for what that
+  deploy created.
+- **The hosted session's Keychain item (FR-188).** `[reading]` A
+  requirement on the helper and the app, recorded so that an agent in the
+  owner's account cannot take the session that asks for push grants.
+- **The golden trace (FR-173 to FR-178).** `[shape]` Trace 29 runs with no
+  rules. Its runner binds `$project:imaginarium` to the workspace's
+  Imaginarium project, `$workspace:1` to the workspace, and the receipt's
+  signature to a test key it installs as a hosting service key.
 - **The receipt keys (FR-178).** `[open]` The hosting service's current
   and next public keys join the contract once its KMS key exists (step 2
   of the sub-PRD's build order). Until then Record deploy receipt has no

@@ -8716,6 +8716,16 @@
             "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartDeployRequest"
+              }
+            }
+          }
+        },
         "security": [
           {
             "helperBearer": []
@@ -9243,6 +9253,164 @@
           }
         }
       }
+    },
+    "/v1/owner/actions/{id}/share": {
+      "post": {
+        "operationId": "set_app_share",
+        "summary": "Turns Share on or off for a live app.",
+        "description": "The id is the Deploy a live app. Queues a set_share helper request; writes no event (FR-187).",
+        "tags": [
+          "owner"
+        ],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": [
+          "set_app_share"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAppShareRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedOutcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/v1/owner/actions/{id}/remove-app": {
+      "post": {
+        "operationId": "remove_app",
+        "summary": "Removes a live app.",
+        "description": "The id is the Deploy a live app. Queues a remove_app helper request, which takes the app, its database and its images down; writes no event (FR-187).",
+        "tags": [
+          "owner"
+        ],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": [
+          "remove_app"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedOutcome"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -9509,6 +9677,7 @@
           "usage_read_due",
           "agent_restart",
           "reclaim_wait",
+          "hosted_request_timeout",
           "record_work_snapshot",
           "report_snapshot_failed",
           "retry_snapshot",
@@ -9517,7 +9686,9 @@
           "retry_build",
           "record_deploy_receipt",
           "report_deploy_failed",
-          "retry_deploy"
+          "retry_deploy",
+          "set_app_share",
+          "remove_app"
         ]
       },
       "Refusal": {
@@ -12990,10 +13161,10 @@
                 "publish",
                 "pay",
                 "send",
-                "delete",
-                "deploy"
+                "delete"
               ]
-            }
+            },
+            "description": "Never deploy: the approval rule cannot cover Deploy a live app, which always waits for the owner (FR-176)."
           }
         },
         "required": [
@@ -15284,7 +15455,9 @@
               "read_usage",
               "snapshot_work",
               "build_image",
-              "deploy_app"
+              "deploy_app",
+              "set_share",
+              "remove_app"
             ]
           },
           "seat_id": {
@@ -20111,6 +20284,21 @@
             ],
             "format": "uuid",
             "description": "A start request's review to continue (milestone 3 plan HD-1, HD-9). At most one of task_id and review_id is set."
+          },
+          "workspace_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "A deploy_app request's workspace, which the push grant request names with the action and the task (FR-177)."
+          },
+          "shared": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A set_share request's setting: true for Share on, false for Share off (FR-187)."
           }
         },
         "examples": [
@@ -21537,6 +21725,11 @@
         "additionalProperties": false,
         "description": "The work snapshot of a submitted task with Deploy a live app (FR-173): the SHA-256 of its canonical archive, in lower-case hex. Its path stays on the Mac and is the review's work reference.",
         "properties": {
+          "helper_request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The round's snapshot_work request this snapshot answers; any other is refused (FR-173)."
+          },
           "snapshot_hash": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
@@ -21549,11 +21742,13 @@
           }
         },
         "required": [
+          "helper_request_id",
           "snapshot_hash",
           "snapshot_path"
         ],
         "examples": [
           {
+            "helper_request_id": "00000000-0000-4000-8000-000000000390",
             "snapshot_hash": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
             "snapshot_path": "/Users/example/Library/Application Support/Leverage/snapshots/example"
           }
@@ -21562,12 +21757,11 @@
       "ReportSnapshotFailedRequest": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Why the work snapshot could not be taken (FR-172, FR-173).",
+        "description": "Why the work snapshot could not be taken (FR-172, FR-173). The helper never reports no_helper_running: the server's timer sets it (FR-173, FR-175, FR-180).",
         "properties": {
           "cause": {
             "type": "string",
             "enum": [
-              "no_helper_running",
               "work_reference_not_a_folder",
               "copy_failed"
             ]
@@ -21578,15 +21772,19 @@
         ],
         "examples": [
           {
-            "cause": "no_helper_running"
+            "cause": "work_reference_not_a_folder"
           }
         ]
       },
       "RecordImageDigestRequest": {
         "type": "object",
         "additionalProperties": false,
-        "description": "The image the helper built from the work snapshot (FR-174): its SHA-256 digest in lower-case hex, without the sha256: prefix, and the snapshot hash it checked before the build.",
+        "description": "The image the helper built from the work snapshot (FR-174): its SHA-256 digest in lower-case hex, without the sha256: prefix, and the hash of the snapshot it re-hashed before the build. A hash other than the one recorded at Submit, or a request other than the action's build_image, is refused.",
         "properties": {
+          "helper_request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "image_digest": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
@@ -21597,10 +21795,13 @@
           }
         },
         "required": [
-          "image_digest"
+          "helper_request_id",
+          "image_digest",
+          "snapshot_hash"
         ],
         "examples": [
           {
+            "helper_request_id": "00000000-0000-4000-8000-000000000390",
             "image_digest": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
             "snapshot_hash": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e"
           }
@@ -21609,7 +21810,7 @@
       "ReportBuildUnavailableRequest": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Why the image build cannot start (FR-175).",
+        "description": "Why the image build cannot start (FR-175). The helper never reports no_helper_running: the server's timer sets it (FR-173, FR-175, FR-180).",
         "properties": {
           "cause": {
             "type": "string",
@@ -21655,9 +21856,14 @@
       "DeployReceipt": {
         "type": "object",
         "additionalProperties": false,
-        "description": "The hosting service's signed deploy receipt (FR-178, ADR 0030 Receipts). The signature is ECDSA P-256 over the receipt's other fields, by the key key_id names, one of the hosting service's public keys in the contract.",
+        "description": "The hosting service's signed deploy receipt (FR-178, ADR 0030 Receipts). signature is ECDSA P-256 with SHA-256, base64, over the RFC 8785 (JCS) canonical bytes of the receipt's other fields, by the key key_id names, one of the hosting service's public keys in the contract. grant_id is the push grant the last Start action recorded, and signed_at is at or after that start.",
         "properties": {
           "key_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "grant_id": {
             "type": "string",
             "minLength": 1,
             "maxLength": 128
@@ -21696,6 +21902,7 @@
         },
         "required": [
           "key_id",
+          "grant_id",
           "address",
           "image_digest",
           "action_id",
@@ -21707,6 +21914,7 @@
         "examples": [
           {
             "key_id": "example-key",
+            "grant_id": "example-grant",
             "address": "https://pocket-to-do-7k2q.apps.example",
             "image_digest": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
             "action_id": "00000000-0000-4000-8000-000000000301",
@@ -21733,6 +21941,7 @@
           {
             "receipt": {
               "key_id": "example-key",
+              "grant_id": "example-grant",
               "address": "https://pocket-to-do-7k2q.apps.example",
               "image_digest": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
               "action_id": "00000000-0000-4000-8000-000000000301",
@@ -21747,7 +21956,7 @@
       "ReportDeployFailedRequest": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Why Deploy a live app failed after Start action (FR-180).",
+        "description": "Why Deploy a live app failed after Start action (FR-180). The helper never reports no_helper_running: the server's timer sets it (FR-173, FR-175, FR-180).",
         "properties": {
           "cause": {
             "type": "string",
@@ -21765,6 +21974,50 @@
         "examples": [
           {
             "cause": "push_failed"
+          }
+        ]
+      },
+      "StartDeployRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The helper's Start action for Deploy a live app (FR-177): the deploy_app request it carries out and the push grant the hosting service issued for that one image. The server records grant_id; the receipt must name it (FR-178).",
+        "properties": {
+          "helper_request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "grant_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "helper_request_id",
+          "grant_id"
+        ],
+        "examples": [
+          {
+            "helper_request_id": "00000000-0000-4000-8000-000000000390",
+            "grant_id": "example-grant"
+          }
+        ]
+      },
+      "SetAppShareRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Share on (true) makes a public link; Share off (false) makes the app private to its owner again (FR-187, HA-14).",
+        "properties": {
+          "shared": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "shared"
+        ],
+        "examples": [
+          {
+            "shared": true
           }
         ]
       }

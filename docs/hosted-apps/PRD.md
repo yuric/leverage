@@ -11,7 +11,7 @@ override" were ruled on by the owner's delegated judge after an adversarial
 review; the owner can still change them. The bar for a month with 10 apps
 in use (HA-21) waits for the owner to confirm. The requirements that change
 the server, the helper, the Mac app, the account service and the marketing
-page are in the [main PRD](../PRD.md#hosted-apps) as FR-170 to FR-186,
+page are in the [main PRD](../PRD.md#hosted-apps) as FR-170 to FR-188,
 which name the `HA-` requirement each comes from; the hosting service's own
 stay here as `HA-` IDs. It needs the [admin page](../admin/PRD.md) first.
 

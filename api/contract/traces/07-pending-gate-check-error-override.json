@@ -91,7 +91,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:5", "type": "inbox.opened", "schema_version": 2, "at": "@t:40", "effective_at": "@t:30", "actor_kind": "app", "actor_id": null, "project_id": null, "task_id": null, "round": null, "subject_kind": "inbox_item", "subject_id": "$inbox:orchestrator_offline", "cause_id": null, "command_id": null, "payload": {"kind": "orchestrator_offline"}}
+          {"ref": "@event:5", "type": "inbox.opened", "schema_version": 1, "at": "@t:40", "effective_at": "@t:30", "actor_kind": "app", "actor_id": null, "project_id": null, "task_id": null, "round": null, "subject_kind": "inbox_item", "subject_id": "$inbox:orchestrator_offline", "cause_id": null, "command_id": null, "payload": {"kind": "orchestrator_offline"}}
         ],
         "steps_opened": [],
         "steps_closed": []
@@ -133,7 +133,7 @@
         "events": [
           {"ref": "@event:9", "type": "job.timed_out", "schema_version": 1, "at": "@t:260", "effective_at": "@t:250", "actor_kind": "app", "actor_id": null, "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "job", "subject_id": "$job:t1_details_2", "cause_id": null, "command_id": null, "payload": {}},
           {"ref": "@event:10", "type": "check.finished", "schema_version": 1, "at": "@t:260", "effective_at": "@t:250", "actor_kind": "app", "actor_id": null, "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "rule_check", "subject_id": "$rule_check:t1_details", "cause_id": null, "command_id": null, "payload": {"hook": "task.before_ready", "rule_id": "$rule:specific_details", "rule_version_id": "$rule_version:specific_details_1", "result": "error", "effect": null, "wait_cause": null, "subject_kind": null, "subject_id": null, "input_hash": "e7f78f204472c5518c1aefc660a9160f1ec306ead37f5ba513a8d9805303f68c"}},
-          {"ref": "@event:11", "type": "hold.opened", "schema_version": 2, "at": "@t:260", "effective_at": "@t:250", "actor_kind": "app", "actor_id": null, "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "hold", "subject_id": "$hold:t1_check_error", "cause_id": "@event:10", "command_id": null, "payload": {"reason": "check_error", "rule_id": "$rule:specific_details", "credential_id": null, "rule_check_id": "$rule_check:t1_details"}}
+          {"ref": "@event:11", "type": "hold.opened", "schema_version": 1, "at": "@t:260", "effective_at": "@t:250", "actor_kind": "app", "actor_id": null, "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "hold", "subject_id": "$hold:t1_check_error", "cause_id": "@event:10", "command_id": null, "payload": {"reason": "check_error", "rule_id": "$rule:specific_details", "credential_id": null, "rule_check_id": "$rule_check:t1_details"}}
         ],
         "steps_opened": [
           {"task_id": "$task:1", "kind": "wait_owner", "step_class": "waiting", "round": 0, "subject_kind": "hold", "subject_id": "$hold:t1_check_error", "seat_id": null, "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:11"}
@@ -156,7 +156,7 @@
         "refusal": null,
         "events": [
           {"ref": "@event:12", "type": "check.overridden", "schema_version": 1, "at": "@t:400", "effective_at": "@t:400", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "rule_check", "subject_id": "$rule_check:t1_details", "cause_id": null, "command_id": "$key:t1_override", "payload": {}},
-          {"ref": "@event:13", "type": "hold.closed", "schema_version": 2, "at": "@t:400", "effective_at": "@t:400", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "hold", "subject_id": "$hold:t1_check_error", "cause_id": null, "command_id": "$key:t1_override", "payload": {"reason": "check_error", "rule_id": "$rule:specific_details", "credential_id": null, "lease_seat_id": null, "wait_cause": null}},
+          {"ref": "@event:13", "type": "hold.closed", "schema_version": 1, "at": "@t:400", "effective_at": "@t:400", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": "hold", "subject_id": "$hold:t1_check_error", "cause_id": null, "command_id": "$key:t1_override", "payload": {"reason": "check_error", "rule_id": "$rule:specific_details", "credential_id": null, "lease_seat_id": null, "wait_cause": null}},
           {"ref": "@event:14", "type": "task.contract_changed", "schema_version": 1, "at": "@t:400", "effective_at": "@t:400", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": "@event:10", "command_id": "$key:t1_complete", "payload": {"contract_version": 1, "minimum_strength_rank": null, "added_criterion_ids": ["$criterion:t1_build", "$criterion:t1_review"], "reset_criterion_ids": [], "removed_criterion_ids": [], "added_action_ids": [], "removed_action_ids": []}},
           {"ref": "@event:15", "type": "task.ready", "schema_version": 1, "at": "@t:400", "effective_at": "@t:400", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": "$project:site", "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": "@event:10", "command_id": "$key:t1_complete", "payload": {"wait_cause": null}}
         ],
@@ -181,7 +181,7 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:16", "type": "inbox.resolved", "schema_version": 2, "at": "@t:500", "effective_at": "@t:490", "actor_kind": "app", "actor_id": null, "project_id": null, "task_id": null, "round": null, "subject_kind": "inbox_item", "subject_id": "$inbox:orchestrator_offline", "cause_id": null, "command_id": null, "payload": {"choice": null}}
+          {"ref": "@event:16", "type": "inbox.resolved", "schema_version": 1, "at": "@t:500", "effective_at": "@t:490", "actor_kind": "app", "actor_id": null, "project_id": null, "task_id": null, "round": null, "subject_kind": "inbox_item", "subject_id": "$inbox:orchestrator_offline", "cause_id": null, "command_id": null, "payload": {"choice": null}}
         ],
         "steps_opened": [],
         "steps_closed": []

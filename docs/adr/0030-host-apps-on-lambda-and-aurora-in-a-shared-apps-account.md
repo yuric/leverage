@@ -1,6 +1,9 @@
 # 0030. Host apps on Lambda and Aurora in a shared apps account
 
-Status: Proposed
+Status: Accepted
+
+Accepted on 2026-12-01 by Claude as the owner's delegated judge, open to
+the owner's override. The owner has not read it yet.
 
 ## Context
 

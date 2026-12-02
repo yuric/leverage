@@ -303,7 +303,7 @@ class OpenapiTest < Minitest::Test
       [ "RuleVersion", "hook" ] => registry["hooks"], [ "RuleVersion", "kind" ] => lists["rule_kinds"],
       [ "RuleVersion", "checker" ] => lists["checkers"], [ "RuleVersion", "on_fail" ] => lists["on_fail"],
       [ "RuleVersion", "route" ] => lists["routes"], [ "RuleVersion", "origin" ] => lists["rule_origins"],
-      [ "RuleScope", "kind" ] => lists["scope_kinds"], [ "RuleScope", "action_kinds" ] => lists["action_kinds"],
+      [ "RuleScope", "kind" ] => lists["scope_kinds"], [ "RuleScope", "action_kinds" ] => lists["action_kinds"] - [ "deploy" ], # FR-176: no rule covers a deploy
       [ "ChangeTaskPriorityRequest", "priority" ] => lists["priorities"],
       [ "Hold", "reason" ] => registry["hold_reasons"].map { |h| h["reason"] },
       [ "BoardTask", "hold_reasons" ] => registry["hold_reasons"].map { |h| h["reason"] },

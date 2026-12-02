@@ -1261,7 +1261,7 @@
           {
             "ref": "@event:20",
             "type": "hold.opened",
-            "schema_version": 2,
+            "schema_version": 1,
             "at": "@t:300",
             "effective_at": "@t:300",
             "actor_kind": "app",
@@ -1283,7 +1283,7 @@
           {
             "ref": "@event:21",
             "type": "inbox.opened",
-            "schema_version": 2,
+            "schema_version": 1,
             "at": "@t:300",
             "effective_at": "@t:300",
             "actor_kind": "app",
@@ -1394,7 +1394,7 @@
           {
             "ref": "@event:23",
             "type": "hold.closed",
-            "schema_version": 2,
+            "schema_version": 1,
             "at": "@t:340",
             "effective_at": "@t:340",
             "actor_kind": "app",
@@ -1417,7 +1417,7 @@
           {
             "ref": "@event:24",
             "type": "inbox.resolved",
-            "schema_version": 2,
+            "schema_version": 1,
             "at": "@t:340",
             "effective_at": "@t:340",
             "actor_kind": "app",
@@ -1563,7 +1563,7 @@
           {
             "ref": "@event:27",
             "type": "hold.opened",
-            "schema_version": 2,
+            "schema_version": 1,
             "at": "@t:500",
             "effective_at": "@t:500",
             "actor_kind": "app",
@@ -1881,7 +1881,7 @@
           {
             "ref": "@event:35",
             "type": "hold.opened",
-            "schema_version": 2,
+            "schema_version": 1,
             "at": "@t:1700",
             "effective_at": "@t:1700",
             "actor_kind": "app",
@@ -1939,7 +1939,7 @@
           {
             "ref": "@event:36",
             "type": "hold.closed",
-            "schema_version": 2,
+            "schema_version": 1,
             "at": "@t:1715",
             "effective_at": "@t:1700",
             "actor_kind": "app",
@@ -2188,7 +2188,7 @@
           {
             "ref": "@event:41",
             "type": "inbox.opened",
-            "schema_version": 2,
+            "schema_version": 1,
             "at": "@t:2020",
             "effective_at": "@t:2020",
             "actor_kind": "app",
@@ -2280,7 +2280,7 @@
           {
             "ref": "@event:43",
             "type": "inbox.resolved",
-            "schema_version": 2,
+            "schema_version": 1,
             "at": "@t:2200",
             "effective_at": "@t:2200",
             "actor_kind": "app",
@@ -2335,7 +2335,7 @@
           {
             "ref": "@event:45",
             "type": "hold.closed",
-            "schema_version": 2,
+            "schema_version": 1,
             "at": "@t:3625",
             "effective_at": "@t:3620",
             "actor_kind": "app",

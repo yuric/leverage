@@ -1,6 +1,6 @@
 require_relative "contract_helper"
 
-# Hosted apps (PRD FR-170 to FR-186, docs/hosted-apps/PRD.md): what the
+# Hosted apps (PRD FR-170 to FR-188, docs/hosted-apps/PRD.md): what the
 # contract gains for the server's, the helper's and the Mac's part of a
 # deploy. The PRD tables these copy are compared by
 # scripts/check_registry.py and scripts/check_contract_tables.py; here the
@@ -134,7 +134,7 @@ class HostedAppsContractTest < Minitest::Test
     refused = in_review.find { |row| row["refusal"] }
     allowed = in_review.find { |row| row["refusal"].nil? }
     assert_equal [ "not_held_snapshot_failed" ], refused["guard"]
-    assert_equal [ "held_snapshot_failed" ], allowed["guard"]
+    assert_equal [ "held_snapshot_failed", "deploy_action" ], allowed["guard"]
     assert_equal [ "in_review", [ "action.waived" ], [ "snapshot_failed" ] ], allowed.values_at("to", "events", "holds_closed")
     waived = machine.dig("action_machine", "transitions").select { |move| move["event"] == "action.waived" }.flat_map { |move| move["from"] }
     assert_includes waived, "contracted"
@@ -154,14 +154,21 @@ class HostedAppsContractTest < Minitest::Test
   # FR-173, FR-174, FR-178: a hash and a digest are lower-case SHA-256 hex,
   # and a receipt carries what Record deploy receipt checks.
   def test_the_request_bodies_carry_hashes_digests_and_the_receipt
-    snapshot = { "snapshot_hash" => DIGEST, "snapshot_path" => "/Users/example/Library/Application Support/Leverage/snapshots/one" }
+    request = "00000000-0000-4000-8000-000000000009"
+    snapshot = { "helper_request_id" => request, "snapshot_hash" => DIGEST, "snapshot_path" => "/Users/example/Library/Application Support/Leverage/snapshots/one" }
     assert validator("RecordWorkSnapshotRequest").valid?(snapshot)
     refute validator("RecordWorkSnapshotRequest").valid?(snapshot.merge("snapshot_hash" => "not-a-hash"))
     refute validator("RecordWorkSnapshotRequest").valid?(snapshot.except("snapshot_path"))
-    assert validator("RecordImageDigestRequest").valid?({ "image_digest" => DIGEST })
-    refute validator("RecordImageDigestRequest").valid?({ "image_digest" => DIGEST.upcase })
+    refute validator("RecordWorkSnapshotRequest").valid?(snapshot.except("helper_request_id"))
+    digest = { "helper_request_id" => request, "image_digest" => DIGEST, "snapshot_hash" => DIGEST }
+    assert validator("RecordImageDigestRequest").valid?(digest)
+    refute validator("RecordImageDigestRequest").valid?(digest.merge("image_digest" => DIGEST.upcase))
+    refute validator("RecordImageDigestRequest").valid?(digest.except("snapshot_hash"))
+    assert validator("StartDeployRequest").valid?({ "helper_request_id" => request, "grant_id" => "grant-1" })
+    refute validator("StartDeployRequest").valid?({ "helper_request_id" => request })
     receipt = schemas.fetch("DeployReceipt")
-    assert_equal %w[action_id address image_digest key_id signature signed_at task_id workspace_id], receipt.fetch("required").sort
+    assert_equal %w[action_id address grant_id image_digest key_id signature signed_at task_id workspace_id], receipt.fetch("required").sort
+    assert_includes receipt.fetch("description"), "RFC 8785"
     receipt.fetch("examples").each { |example| assert validator("DeployReceipt").valid?(example) }
     %w[ReportSnapshotFailedRequest ReportBuildUnavailableRequest StopDeployRequest ReportDeployFailedRequest].each do |name|
       assert_equal [ "cause" ], schemas.fetch(name).fetch("required"), name
@@ -169,29 +176,142 @@ class HostedAppsContractTest < Minitest::Test
     end
   end
 
-  # FR-173, FR-174, FR-177: three helper request kinds, whose parameters
-  # name the action, the snapshot's hash and the approved digest.
+  # FR-173, FR-174, FR-177, FR-187: five helper request kinds, whose
+  # parameters name the action, the snapshot's hash, the approved digest,
+  # the workspace the push grant is for and the share setting.
   def test_the_helper_request_kinds_and_their_parameters
-    assert_equal %w[snapshot_work build_image deploy_app], lists.fetch("helper_request_kinds").last(3)
+    assert_equal %w[snapshot_work build_image deploy_app set_share remove_app], lists.fetch("helper_request_kinds").last(5)
     params = schemas.fetch("HelperRequestParams").fetch("properties")
-    %w[action_id snapshot_hash image_digest].each { |field| assert params.key?(field), field }
+    %w[action_id snapshot_hash image_digest workspace_id shared].each { |field| assert params.key?(field), field }
     assert validator("HelperRequestParams").valid?({ "task_id" => "00000000-0000-4000-8000-000000000001", "action_id" => "00000000-0000-4000-8000-000000000002", "snapshot_hash" => DIGEST })
     refute validator("HelperRequestParams").valid?({ "snapshot_hash" => "abc" })
   end
 
-  # Released payload versions keep their vocabulary; the new reasons, items
-  # and choice are written in the new versions only.
-  def test_new_payload_versions_carry_the_new_names
-    assert_empty Leverage::Contract.validate_payload("hold.opened", 2, { "reason" => "snapshot_failed", "rule_id" => nil, "credential_id" => nil, "rule_check_id" => nil })
-    refute_empty Leverage::Contract.validate_payload("hold.opened", 1, { "reason" => "snapshot_failed", "rule_id" => nil, "credential_id" => nil, "rule_check_id" => nil })
-    assert_empty Leverage::Contract.validate_payload("inbox.opened", 2, { "kind" => "deploy_failed" })
-    refute_empty Leverage::Contract.validate_payload("inbox.opened", 1, { "kind" => "deploy_failed" })
-    assert_empty Leverage::Contract.validate_payload("inbox.resolved", 2, { "choice" => "try_again" })
-    refute_empty Leverage::Contract.validate_payload("inbox.resolved", 1, { "choice" => "try_again" })
+  # Before the first release version 1 widens in place (README, Versioning;
+  # decisions.md, Hosted apps): no version 2 of these four.
+  def test_version_one_carries_the_new_names_in_place
+    %w[hold.opened hold.closed inbox.opened inbox.resolved].each do |type|
+      assert_equal [ 1 ], registry.fetch("event_types").find { |entry| entry["type"] == type }.fetch("schema_versions"), type
+    end
+    assert_empty Leverage::Contract.validate_payload("hold.opened", 1, { "reason" => "snapshot_failed", "rule_id" => nil, "credential_id" => nil, "rule_check_id" => nil })
+    assert_empty Leverage::Contract.validate_payload("inbox.opened", 1, { "kind" => "deploy_failed" })
+    assert_empty Leverage::Contract.validate_payload("inbox.resolved", 1, { "choice" => "try_again" })
+    approved = { "lease_seat_id" => nil, "image_digest" => DIGEST }
+    assert_empty Leverage::Contract.validate_payload("action.approved", 1, approved)
+    assert_empty Leverage::Contract.validate_payload("action.approved", 1, approved.merge("image_digest" => nil))
+    refute_empty Leverage::Contract.validate_payload("action.approved", 1, approved.merge("image_digest" => "sha256:x"))
     assert_empty Leverage::Contract.validate_payload("task.snapshot_recorded", 1, { "snapshot_hash" => DIGEST, "action_id" => "00000000-0000-4000-8000-000000000001" })
     refute_empty Leverage::Contract.validate_payload("task.snapshot_recorded", 1, { "snapshot_hash" => "/Users/someone/work", "action_id" => "00000000-0000-4000-8000-000000000001" })
     assert_empty Leverage::Contract.validate_payload("action.image_recorded", 1, { "image_digest" => DIGEST, "snapshot_hash" => DIGEST })
     assert_empty Leverage::Contract.validate_payload("action.build_requested", 1, {})
+  end
+
+  # Finding 1, FR-176: a deploy's request skips the approval policy and always
+  # waits for the owner; only the owner approves it, with no builder lease
+  # for it, and the approval rule can never be scoped to it.
+  def test_a_deploy_is_requested_for_the_owner_and_approved_by_the_owner_only
+    deploy = rows_of("request_action").select { |row| row["guard"].include?("deploy_action") }
+    assert_equal 1, deploy.size
+    assert_equal [ "owner_approval" ], deploy.first["holds_opened"]
+    assert_includes deploy.first["note"], "approval policy"
+    rows_of("request_action").reject { |row| row["guard"].include?("deploy_action") }.each { |row| assert_includes row["guard"], "not_deploy_action" }
+    approvals = rows_of("approve_action").select { |row| row["guard"].include?("deploy_action") }
+    refute_empty approvals
+    approvals.each do |row|
+      assert_equal [ "owner" ], row["who"]
+      assert_includes row["note"], "deploy_app"
+    end
+    rows_of("approve_action").select { |row| row["guard"].include?("approval_asked_of_caller") }.each do |row|
+      refute_empty row["guard"] & %w[deploy_action not_deploy_action], row["guard"].inspect
+    end
+    refute_includes schemas.dig("RuleScope", "properties", "action_kinds", "items", "enum"), "deploy"
+  end
+
+  # Finding 2, FR-178, FR-179: a deploy is never unconfirmed, marked done or
+  # offered again; only a receipt finishes it.
+  def test_a_deploy_is_done_only_with_a_receipt
+    %w[mark_action_done offer_task_again report_action_done].each do |command|
+      refused = rows_of(command).find { |row| row["guard"] == [ "deploy_action" ] }
+      refute_nil refused, command
+      assert_equal "forbidden", refused["refusal"], command
+      rows_of(command).reject { |row| row.equal?(refused) }.each { |row| assert_includes row["guard"], "not_deploy_action", command }
+    end
+    conditions = machine.fetch("guard_conditions").to_h { |guard| [ guard["guard"], guard["means"] ] }
+    assert_includes conditions.fetch("needs_action_unconfirmed_hold"), "Deploy a live app"
+    families = machine.fetch("guard_families").flat_map { |family| family["guards"] }.to_h { |guard| [ guard["guard"], guard["means"] ] }
+    assert_includes families.fetch("builder_free"), "Deploy a live app"
+    rows.each do |row|
+      row["side_events"].select { |entry| entry["when"] == "builder_seat_unavailable" && entry["event"] == "hold.opened" }.each do |entry|
+        assert_includes entry["note"], "Deploy a live app", row["command"]
+      end
+    end
+  end
+
+  # Finding 3, FR-173, FR-175, FR-180: a helper request nobody finishes ends
+  # in its hold through a timer, including after Start action.
+  def test_unfinished_helper_requests_time_out_into_their_holds
+    timer = Leverage::Contract.timers.fetch("timers").find { |entry| entry["timer"] == "hosted_request_timeout" }
+    refute_nil timer
+    assert_equal [ "task", "helper_requests.updated_at" ], [ timer["scope"], timer.dig("due_at", "source") ]
+    opened = rows_of("hosted_request_timeout").flat_map { |row| row["holds_opened"] }.sort
+    assert_equal %w[build_unavailable deploy_failed snapshot_failed], opened
+    %w[build_unavailable_causes deploy_failure_causes snapshot_failure_causes].each { |list| assert_includes lists.fetch(list), "no_helper_running", list }
+    %w[ReportSnapshotFailedRequest ReportBuildUnavailableRequest ReportDeployFailedRequest].each do |name|
+      refute_includes schemas.dig(name, "properties", "cause", "enum"), "no_helper_running", name
+    end
+  end
+
+  # Finding 4: waiving In review waives only the deploy.
+  def test_waiving_in_review_names_the_deploy
+    in_review = rows_of("waive_action").select { |row| row["from"] == "in_review" }
+    moving = in_review.reject { |row| row["refusal"] }
+    assert_equal [ %w[deploy_action held_snapshot_failed] ], moving.map { |row| row["guard"].sort }
+    assert(in_review.any? { |row| row["refusal"] == "invalid_state" && row["guard"].include?("not_deploy_action") })
+  end
+
+  # Finding 5, FR-173, FR-174: the snapshot answers its own request, and the
+  # digest is refused unless it was built from the recorded snapshot.
+  def test_the_snapshot_and_digest_are_bound
+    snapshot = rows_of("record_work_snapshot")
+    assert(snapshot.any? { |row| row["guard"] == [ "no_snapshot_requested" ] && row["refusal"] == "invalid_state" })
+    assert(snapshot.any? { |row| row["guard"] == [ "snapshot_requested" ] && row["refusal"].nil? && row["holds_closed"] == [ "snapshot_failed" ] })
+    digest = rows_of("record_image_digest")
+    assert(digest.any? { |row| row["guard"] == [ "snapshot_hash_differs" ] && row["refusal"] == "invalid_state" })
+    assert(digest.any? { |row| row["guard"] == [ "snapshot_hash_matches" ] && row["refusal"].nil? })
+  end
+
+  # Findings 7 and 12, FR-178, FR-180: Start action records the grant, and a
+  # retried deploy starts again.
+  def test_a_retried_deploy_starts_again_with_a_new_grant
+    started = rows_of("start_action").select { |row| row["guard"].include?("deploy_action") }
+    assert_equal [ %w[deploy_action deploy_not_started], %w[deploy_action deploy_retried], %w[deploy_action deploy_in_progress] ].map(&:sort).sort,
+      started.map { |row| row["guard"].sort }.sort
+    assert(started.any? { |row| row["guard"].include?("deploy_in_progress") && row["refusal"] == "invalid_state" })
+    moves = machine.dig("action_machine", "transitions")
+    assert(moves.any? { |move| move["event"] == "action.started" && move["from"] == [ "started" ] && move["commands"] == [ "start_action" ] })
+    assert machine.fetch("commands").find { |entry| entry["command"] == "start_action" }["blocked_by_hold"]
+  end
+
+  # Finding 8, FR-187: Share and Remove app are owner commands that the
+  # helper carries out through its own request kinds.
+  def test_share_and_remove_app
+    by_id = registry.fetch("operations").to_h { |operation| [ operation["operation_id"], operation ] }
+    assert_equal [ "POST", "/v1/owner/actions/{id}/share", "owner", [ "set_app_share" ] ], by_id.fetch("set_app_share").values_at("method", "path", "caller", "commands")
+    assert_equal [ "POST", "/v1/owner/actions/{id}/remove-app", "owner", [ "remove_app" ] ], by_id.fetch("remove_app").values_at("method", "path", "caller", "commands")
+    assert validator("SetAppShareRequest").valid?({ "shared" => true })
+    %w[set_app_share remove_app].each do |command|
+      assert(rows_of(command).any? { |row| row["guard"] == [ "not_deploy_action" ] && row["refusal"] == "invalid_state" }, command)
+    end
+  end
+
+  # Finding 11: the golden trace of the whole flow.
+  def test_trace_29_runs_the_whole_flow
+    trace = Leverage::Contract.trace("29-hosted-app-deploy")
+    commands = trace.fetch("commands").map { |command| command["command"] }
+    %w[submit record_work_snapshot pass_review record_image_digest approve_action start_action record_deploy_receipt].each do |command|
+      assert_includes commands, command
+    end
+    assert_equal "task.done", trace.fetch("commands").last.dig("expect", "events").map { |event| event["type"] }.last
   end
 
   # The time the Mac builds and the helper puts the app online is a step of
@@ -203,5 +323,6 @@ class HostedAppsContractTest < Minitest::Test
     opened = step.fetch("opened_by").map { |entry| entry["event"] }
     assert_includes opened, "action.build_requested"
     assert_includes opened, "action.approved"
+    assert_includes opened, "action.reported_done"
   end
 end

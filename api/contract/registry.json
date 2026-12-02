@@ -24,8 +24,8 @@
     {"type": "review.lease_expired", "group": "Review", "subject_kinds": ["review"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "review.passed", "group": "Review", "subject_kinds": ["review"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "review.failed", "group": "Review", "subject_kinds": ["review"], "schema_versions": [1], "written_as_side_event": false},
-    {"type": "hold.opened", "group": "Holds", "subject_kinds": ["hold"], "schema_versions": [1, 2], "written_as_side_event": true},
-    {"type": "hold.closed", "group": "Holds", "subject_kinds": ["hold"], "schema_versions": [1, 2], "written_as_side_event": true},
+    {"type": "hold.opened", "group": "Holds", "subject_kinds": ["hold"], "schema_versions": [1], "written_as_side_event": true},
+    {"type": "hold.closed", "group": "Holds", "subject_kinds": ["hold"], "schema_versions": [1], "written_as_side_event": true},
     {"type": "question.asked", "group": "Questions", "subject_kinds": ["question"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "question.answered", "group": "Questions", "subject_kinds": ["question"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "question.overturned", "group": "Questions", "subject_kinds": ["question"], "schema_versions": [1], "written_as_side_event": false},
@@ -77,8 +77,8 @@
     {"type": "workspace.hosted_account_bound", "group": "Workspace", "subject_kinds": [null], "schema_versions": [1], "written_as_side_event": false},
     {"type": "workspace.settings_changed", "group": "Workspace", "subject_kinds": [null], "schema_versions": [1], "written_as_side_event": false},
     {"type": "content.deleted", "group": "Workspace", "subject_kinds": [null], "schema_versions": [1], "written_as_side_event": false},
-    {"type": "inbox.opened", "group": "Needs you", "subject_kinds": ["inbox_item"], "schema_versions": [1, 2], "written_as_side_event": true},
-    {"type": "inbox.resolved", "group": "Needs you", "subject_kinds": ["inbox_item"], "schema_versions": [1, 2], "written_as_side_event": true},
+    {"type": "inbox.opened", "group": "Needs you", "subject_kinds": ["inbox_item"], "schema_versions": [1], "written_as_side_event": true},
+    {"type": "inbox.resolved", "group": "Needs you", "subject_kinds": ["inbox_item"], "schema_versions": [1], "written_as_side_event": true},
     {"type": "credential.added", "group": "Credentials", "subject_kinds": ["credential"], "schema_versions": [1, 2], "written_as_side_event": false},
     {"type": "credential.verified", "group": "Credentials", "subject_kinds": ["credential"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "credential.signed_out", "group": "Credentials", "subject_kinds": ["credential"], "schema_versions": [1], "written_as_side_event": false},
@@ -185,9 +185,10 @@
     "check_queue_timeout", "check_run_timeout", "question_job_queue_timeout",
     "question_job_run_timeout", "contract_draft_job_queue_timeout",
     "contract_draft_job_run_timeout", "credential_hold_release", "orchestrator_offline",
-    "reviewer_eligibility", "command_key_retention", "seat_run_placement", "usage_read_due", "agent_restart", "reclaim_wait",
+    "reviewer_eligibility", "command_key_retention", "seat_run_placement", "usage_read_due", "agent_restart", "reclaim_wait", "hosted_request_timeout",
     "record_work_snapshot", "report_snapshot_failed", "retry_snapshot", "record_image_digest",
-    "report_build_unavailable", "retry_build", "record_deploy_receipt", "report_deploy_failed", "retry_deploy"
+    "report_build_unavailable", "retry_build", "record_deploy_receipt", "report_deploy_failed", "retry_deploy",
+    "set_app_share", "remove_app"
   ],
   "operations": [
     {"operation_id": "get_next", "method": "GET", "path": "/v1/next", "caller": "any", "commands": ["read"], "tag": "agent"},
@@ -317,7 +318,9 @@
     {"operation_id": "report_deploy_failed", "method": "POST", "path": "/v1/helper/actions/{id}/deploy-failed", "caller": "helper", "commands": ["report_deploy_failed"], "tag": "helper"},
     {"operation_id": "retry_snapshot", "method": "POST", "path": "/v1/owner/tasks/{id}/retry-snapshot", "caller": "owner", "commands": ["retry_snapshot"], "tag": "owner"},
     {"operation_id": "retry_build", "method": "POST", "path": "/v1/owner/actions/{id}/retry-build", "caller": "owner", "commands": ["retry_build"], "tag": "owner"},
-    {"operation_id": "retry_deploy", "method": "POST", "path": "/v1/owner/actions/{id}/retry-deploy", "caller": "owner", "commands": ["retry_deploy"], "tag": "owner"}
+    {"operation_id": "retry_deploy", "method": "POST", "path": "/v1/owner/actions/{id}/retry-deploy", "caller": "owner", "commands": ["retry_deploy"], "tag": "owner"},
+    {"operation_id": "set_app_share", "method": "POST", "path": "/v1/owner/actions/{id}/share", "caller": "owner", "commands": ["set_app_share"], "tag": "owner"},
+    {"operation_id": "remove_app", "method": "POST", "path": "/v1/owner/actions/{id}/remove-app", "caller": "owner", "commands": ["remove_app"], "tag": "owner"}
   ],
   "job_kinds": [
     {"kind": "rule_check", "input_component": "RuleCheckJobInput", "result_component": "RuleCheckJobResult"},
@@ -329,6 +332,8 @@
     "deploy_action", "not_deploy_action", "held_snapshot_failed", "not_held_snapshot_failed",
     "held_build_unavailable", "not_held_build_unavailable", "held_deploy_failed", "not_held_deploy_failed",
     "receipt_valid", "receipt_invalid", "has_deploy_action", "has_other_outward_action", "no_helper_running",
+    "snapshot_requested", "no_snapshot_requested", "snapshot_hash_matches", "snapshot_hash_differs",
+    "deploy_not_started", "deploy_retried", "deploy_in_progress", "build_request_timed_out", "deploy_request_timed_out",
     "held_owner_approval", "not_held_owner_approval", "question_task_active", "question_task_ended",
     "builder_holds_task", "approval_not_yet_overturned", "approval_already_overturned",
     "approval_asked_of_caller", "approval_not_asked_of_caller", "builder_seat_unavailable",
@@ -356,7 +361,7 @@
     "tasks.lease_due_at", "reviews.lease_due_at", "rule_check_attempts.queued_at",
     "rule_check_attempts.started_at", "jobs.queued_at", "jobs.claimed_at",
     "credentials.limited_until", "seats.last_polled_at", "commands.created_at",
-    "sweep_runs.ran_at", "seats.run_restart_due_at", "events.effective_at"
+    "sweep_runs.ran_at", "seats.run_restart_due_at", "events.effective_at", "helper_requests.updated_at"
   ],
   "policy_effects": {
     "review.assign": ["refused"],
@@ -458,13 +463,13 @@
     ],
     "helper_request_kinds": [
       "start_seat", "stop_seat", "run_add_checks", "verify", "install_tool", "open_sign_in",
-      "read_usage", "snapshot_work", "build_image", "deploy_app"
+      "read_usage", "snapshot_work", "build_image", "deploy_app", "set_share", "remove_app"
     ],
     "helper_request_states": ["queued", "picked_up", "finished", "failed"],
     "snapshot_failure_causes": ["no_helper_running", "work_reference_not_a_folder", "copy_failed"],
-    "build_unavailable_causes": ["docker_not_running", "docker_not_installed"],
+    "build_unavailable_causes": ["docker_not_running", "docker_not_installed", "no_helper_running"],
     "deploy_stop_causes": ["manifest_invalid", "build_failed", "snapshot_changed", "push_grant_refused"],
-    "deploy_failure_causes": ["push_failed", "health_check_failed", "hosting_unreachable", "receipt_invalid"],
+    "deploy_failure_causes": ["push_failed", "health_check_failed", "hosting_unreachable", "receipt_invalid", "no_helper_running"],
     "command_outcomes": ["pending", "completed", "refused"],
     "orchestrator_tested_providers": [
       "codex",
