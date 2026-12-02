@@ -1,0 +1,302 @@
+module Hosting
+  # The control API the Mac helper calls with the owner's hosted session
+  # (hosting-api.md, "Mac calls"; FR-177, FR-187, HA-8, HA-18, HA-23).
+  class ControlApi
+    GRANT_SECONDS = 15 * 60
+    NAME_ATTEMPTS = 8
+
+    def initialize(deps)
+      @deps = deps
+      @store = deps.store
+    end
+
+    def call(request)
+      response = route(request)
+      response.headers["cache-control"] = "no-store"
+      response
+    rescue Error => e
+      Http.error(e)
+    rescue StandardError => e
+      @deps.log.call({ "event" => "control_error", "error" => e.class.name })
+      Http.error(Error.new(500, "internal"))
+    end
+
+    private
+
+    APP_PATH = %r{\A/v1/workspaces/([^/]+)/tasks/([^/]+)/app(/share|/remove)?\z}
+
+    def route(request)
+      method, path = request.method, request.path
+      return keys if method == "GET" && path == "/v1/keys"
+
+      if method == "POST" && path == "/v1/push-grants"
+        push_grant(request)
+      elsif method == "POST" && path == "/v1/deploys"
+        start_deploy(request)
+      elsif method == "GET" && (match = %r{\A/v1/deploys/([^/]+)\z}.match(path))
+        read_deploy(request, match[1])
+      elsif (match = APP_PATH.match(path))
+        app_call(request, method, match[1], match[2], match[3])
+      else
+        raise Error.new(404, "not_found")
+      end
+    end
+
+    # --- Authentication ----------------------------------------------------
+
+    # The hosted session: asked of the account service on every call, never
+    # stored (hosting-api.md, "Mac calls").
+    def account_for!(request)
+      token = /\ABearer ([A-Za-z0-9_-]{20,200})\z/.match(request.header("authorization").to_s)&.[](1)
+      raise Error.new(401, "session_invalid") unless token
+      session = @deps.accounts.check_session(token)
+      raise Error.new(401, "session_invalid") unless session
+      account_id = session["account_id"]
+      raise Error.new(403, "account_unverified") unless session["verified"]
+      raise Error.new(403, "account_locked") if session["locked"]
+      ensure_usable!(@store.account(account_id))
+      account_id
+    end
+
+    def ensure_usable!(account)
+      raise Error.new(403, "account_locked") if account["state"] == "disabled"
+      raise Error.new(403, "account_deleted") if %w[tearing_down torn_down].include?(account["state"])
+    end
+
+    # --- Push grants -------------------------------------------------------
+
+    def push_grant(request)
+      fields = Http.body!(request, %w[workspace_id task_id action_id image_digest catalog_entry manifest])
+      account_id = account_for!(request)
+      workspace_id = Check.uuid(fields, "workspace_id")
+      task_id = Check.uuid(fields, "task_id")
+      action_id = Check.uuid(fields, "action_id")
+      digest = Check.digest(fields, "image_digest")
+      entry = Check.catalog_entry(fields["catalog_entry"])
+      manifest = Check.manifest(fields["manifest"])
+
+      app = @store.app_for_task(account_id, workspace_id, task_id)
+      new_app = app.nil?
+      if app
+        check_binding!(app, action_id)
+        raise Error.new(409, "stack_changed") unless app["stack"] == manifest["stack"]
+      else
+        app = new_app!(account_id, workspace_id, task_id, action_id, entry, manifest)
+        new_app = app.delete("new") { true }
+        check_binding!(app, action_id)
+      end
+
+      now = @deps.now
+      credentials = @deps.registry.push_credentials(app["app_id"], GRANT_SECONDS)
+      expires_at = [now + GRANT_SECONDS, credentials[:expires_at]].compact.min
+      grant = {
+        "grant_id" => Ids.grant_id(@deps.random), "account_id" => account_id, "app_id" => app["app_id"],
+        "workspace_id" => workspace_id, "task_id" => task_id, "action_id" => action_id,
+        "image_digest" => digest, "manifest" => manifest,
+        "issued_at" => Time3339.format(now), "expires_at" => Time3339.format(expires_at),
+        "ttl" => (now + (30 * 86_400)).to_i
+      }
+      @store.put_grant(grant)
+      # A newer grant supersedes every earlier one of the app.
+      app = @store.update_app(app["app_id"], set: { "latest_grant_id" => grant["grant_id"] })
+
+      Http.json(201, grant.slice("grant_id", "image_digest", "workspace_id", "task_id", "action_id").merge(
+        "new_app" => new_app, "app" => Views.app(app, @deps.config),
+        "registry" => credentials[:registry], "repository" => credentials[:repository],
+        "credentials" => { "username" => credentials[:username], "password" => credentials[:password] },
+        "issued_at" => grant["issued_at"], "expires_at" => grant["expires_at"]
+      ))
+    end
+
+    def check_binding!(app, action_id)
+      raise Error.new(409, "app_removed") if %w[removing removed].include?(app["state"])
+      raise Error.new(409, "binding_mismatch") unless app["action_id"] == action_id
+    end
+
+    # HA-18: a new app holds a place from its first grant. The limit is
+    # read from the account service and taken atomically.
+    def new_app!(account_id, workspace_id, task_id, action_id, entry, manifest)
+      limit = @deps.accounts.live_apps_limit(account_id)
+      raise Error.new(403, "app_limit_reached") unless @store.reserve_place(account_id, limit)
+
+      app_id = Ids.app_id(@deps.random)
+      name = claim_name!(app_id, account_id, entry, manifest)
+      app = {
+        "app_id" => app_id, "account_id" => account_id, "name" => name,
+        "workspace_id" => workspace_id, "task_id" => task_id, "action_id" => action_id,
+        "stack" => manifest["stack"], "catalog_entry" => entry && entry.slice("id", "version"),
+        "state" => "reserved", "shared" => false, "database_full" => false,
+        "created_at" => Time3339.format(@deps.now)
+      }
+      unless @store.create_app(app)
+        # Another call made the task's app first: give the place back.
+        @store.release_place(account_id)
+        @store.update_name(name, set: { "state" => "removed" })
+        return @store.app_for_task(account_id, workspace_id, task_id).merge("new" => false)
+      end
+      @deps.registry.ensure_repository(app_id)
+      app.merge("new" => true)
+    end
+
+    # The name is written only if absent and never given out again (HA-26).
+    def claim_name!(app_id, account_id, entry, manifest)
+      NAME_ATTEMPTS.times do
+        name = Ids.app_name(entry && entry["short_name"], @deps.random)
+        claimed = @store.claim_name(
+          "name" => name, "app_id" => app_id, "account_id" => account_id, "account_state" => "active",
+          "state" => "reserved", "stack" => manifest["stack"], "shared" => false, "gate_generation" => 1
+        )
+        return name if claimed
+      end
+      raise Error.new(500, "internal", "no free name")
+    end
+
+    # --- Deploys -----------------------------------------------------------
+
+    def start_deploy(request)
+      fields = Http.body!(request, %w[grant_id image_digest])
+      account_id = account_for!(request)
+      grant_id = Check.pattern(fields["grant_id"], Ids::GRANT_ID, "grant_id")
+      digest = Check.digest(fields, "image_digest")
+      grant = @store.grant(grant_id)
+      raise Error.new(404, "not_found") unless grant && grant["account_id"] == account_id
+      raise Error.new(409, "digest_mismatch") unless grant["image_digest"] == digest
+      if grant["deploy_id"]
+        return Http.json(200, Views.deploy(@store.deploy(grant["deploy_id"]), @store, @deps.config))
+      end
+
+      app = @store.app(grant["app_id"])
+      raise Error.new(409, "app_removed") if %w[removing removed].include?(app["state"])
+      raise Error.new(409, "grant_superseded") unless app["latest_grant_id"] == grant_id
+      raise Error.new(409, "grant_expired") if @deps.now > Time.iso8601(grant["expires_at"])
+      raise Error.new(409, "image_not_found") unless @deps.registry.image(app["app_id"], digest)
+
+      now = Time3339.format(@deps.now)
+      deploy_id = Ids.deploy_id(@deps.random)
+      deploy = @store.bind_deploy(grant_id, {
+                                    "deploy_id" => deploy_id, "grant_id" => grant_id,
+                                    "app_id" => app["app_id"], "account_id" => account_id,
+                                    "image_digest" => digest, "state" => "queued", "step" => "image",
+                                    "step_started_at" => now, "started_at" => now
+                                  })
+      # Another call bound the grant first: that deploy is the grant's one.
+      return Http.json(200, Views.deploy(deploy, @store, @deps.config)) unless deploy["deploy_id"] == deploy_id
+
+      @deps.functions.invoke_async(@deps.config.deploy_function_name, { "deploy_id" => deploy_id })
+      Http.json(202, Views.deploy(deploy, @store, @deps.config))
+    end
+
+    def read_deploy(request, deploy_id)
+      account_id = account_for_read!(request)
+      deploy = Ids::DEPLOY_ID.match?(deploy_id) && @store.deploy(deploy_id)
+      raise Error.new(404, "not_found") unless deploy && deploy["account_id"] == account_id
+      Http.json(200, Views.deploy(deploy, @store, @deps.config))
+    end
+
+    # Reads stay open to a locked account's own session, so the helper can
+    # see a deploy end; changes are refused.
+    def account_for_read!(request)
+      account_for!(request)
+    rescue Error => e
+      raise unless %w[account_locked account_deleted].include?(e.code)
+      token = request.header("authorization").to_s.split(" ", 2).last
+      @deps.accounts.check_session(token)["account_id"]
+    end
+
+    # --- A task's app: read, Share, Remove app -----------------------------
+
+    def app_call(request, method, workspace_id, task_id, suffix)
+      raise Error.new(404, "not_found") unless Check::UUID.match?(workspace_id) && Check::UUID.match?(task_id)
+
+      case [method, suffix]
+      when ["GET", nil]
+        account_id = account_for_read!(request)
+        app = @store.app_for_task(account_id, workspace_id, task_id) or raise Error.new(404, "not_found")
+        Http.json(200, { "app" => Views.app(app, @deps.config) })
+      when ["PUT", "/share"]
+        fields = Http.body!(request, %w[action_id shared])
+        account_id = account_for!(request)
+        app = bound_app!(account_id, workspace_id, task_id, Check.uuid(fields, "action_id"))
+        set_share(app, Check.boolean(fields, "shared"))
+      when ["POST", "/remove"]
+        fields = Http.body!(request, %w[action_id grant_id])
+        account_id = account_for_read!(request)
+        app = bound_app!(account_id, workspace_id, task_id, Check.uuid(fields, "action_id"), removed_ok: true)
+        grant_id = fields["grant_id"]
+        grant_id = Check.pattern(grant_id, Ids::GRANT_ID, "grant_id") unless grant_id.nil?
+        remove(app, grant_id)
+      else
+        raise Error.new(404, "not_found")
+      end
+    end
+
+    def bound_app!(account_id, workspace_id, task_id, action_id, removed_ok: false)
+      app = @store.app_for_task(account_id, workspace_id, task_id) or raise Error.new(404, "not_found")
+      raise Error.new(409, "binding_mismatch") unless app["action_id"] == action_id
+      raise Error.new(409, "app_removed") if !removed_ok && %w[removing removed].include?(app["state"])
+      app
+    end
+
+    def set_share(app, shared)
+      raise Error.new(409, "app_not_live") unless app["state"] == "live"
+      unless app["shared"] == shared
+        @store.update_name(app["name"], set: { "shared" => shared })
+        app = @store.update_app(app["app_id"], set: { "shared" => shared,
+                                                      "shared_at" => shared ? Time3339.format(@deps.now) : nil })
+      end
+      Http.json(200, { "app" => Views.app(app, @deps.config) })
+    end
+
+    def remove(app, grant_id)
+      remover = Remover.new(@deps)
+      if grant_id
+        grant = @store.grant(grant_id)
+        raise Error.new(404, "not_found") unless grant && grant["app_id"] == app["app_id"]
+        outcome = remover.remove_deploy(app, grant)
+        return removal_response(outcome[:app], "deploy", outcome[:done]) if outcome[:scope] == "deploy"
+        # The whole app goes: its first deploy never went live, or this is it.
+      end
+      app = remover.start(app)
+      removal_response(app, "app", app["state"] == "removed")
+    end
+
+    def removal_response(app, scope, done)
+      Http.json(done ? 200 : 202, {
+                  "removal" => { "state" => done ? "done" : "running", "scope" => scope },
+                  "app" => Views.app(app, @deps.config)
+                })
+    end
+
+    def keys
+      Http.json(200, { "keys" => @deps.config.receipt_keys.map do |key|
+        { "key_id" => key["key_id"], "status" => key["status"], "algorithm" => "ECDSA_SHA_256", "curve" => "P-256",
+          "public_key" => [@deps.signer.public_key(key["key_arn"])].pack("m0") }
+      end })
+    end
+  end
+
+  # The JSON shapes of hosting-api.md.
+  module Views
+    module_function
+
+    def app(app, config)
+      {
+        "app_id" => app["app_id"], "name" => app["name"], "address" => config.address(app["name"]),
+        "workspace_id" => app["workspace_id"], "task_id" => app["task_id"], "action_id" => app["action_id"],
+        "stack" => app["stack"], "state" => app["state"], "shared" => app["shared"] == true,
+        "database_full" => app["database_full"] == true,
+        "live_image_digest" => app["live_digest"], "deployed_at" => app["deployed_at"]
+      }
+    end
+
+    def deploy(deploy, store, config)
+      {
+        "deploy_id" => deploy["deploy_id"], "grant_id" => deploy["grant_id"], "image_digest" => deploy["image_digest"],
+        "state" => deploy["state"], "step" => deploy["step"], "step_started_at" => deploy["step_started_at"],
+        "started_at" => deploy["started_at"], "finished_at" => deploy["finished_at"],
+        "failure" => deploy["failure"], "receipt" => deploy["receipt"],
+        "app" => app(store.app(deploy["app_id"]), config)
+      }
+    end
+  end
+end

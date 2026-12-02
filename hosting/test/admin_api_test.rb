@@ -1,0 +1,129 @@
+require_relative "test_helper"
+
+# The account service's calls (HA-19, HA-23, HA-24).
+class AdminApiTest < Minitest::Test
+  def setup
+    @w = World.new
+  end
+
+  def test_only_the_named_role_may_make_each_call
+    assert_equal ["unauthenticated", 401], refusal(@w.admin_call("GET", "/admin/v1/accounts/42/apps", role: nil))
+    other = "arn:aws:iam::111111111111:role/someone-else"
+    assert_equal ["forbidden", 403], refusal(@w.admin_call("GET", "/admin/v1/accounts/42/apps", role: other))
+    lookalike = "arn:aws:iam::222222222222:role/leverage-accounts-production-web"
+    assert_equal ["forbidden", 403], refusal(@w.admin_call("GET", "/admin/v1/accounts/42/apps", role: lookalike))
+    assert_equal ["forbidden", 403], refusal(@w.admin_call("GET", "/admin/v1/accounts/42/apps", role: World::WORKER_ROLE))
+    assert_equal ["forbidden", 403],
+                 refusal(@w.admin_call("PUT", "/admin/v1/accounts/42/state", { "state" => "disabled", "version" => 1 }))
+    assert_equal ["forbidden", 403], refusal(@w.admin_call("POST", "/admin/v1/accounts/42/teardown", {}))
+    assert_equal 200, @w.admin_call("GET", "/admin/v1/accounts/42/apps").first
+  end
+
+  def test_listing_reading_and_finding_apps
+    deploy = @w.deploy!
+    app = deploy["app"]
+    @w.store.put_day(app["app_id"], "2026-12-01", { "views" => 5, "wake_ups" => 1, "server_errors" => 0 })
+    @w.store.put_day(app["app_id"], "2026-11-20", { "views" => 3, "wake_ups" => 0, "server_errors" => 0 })
+
+    status, list = @w.admin_call("GET", "/admin/v1/accounts/42/apps")
+    assert_equal [200, "active"], [status, list["account_state"]]
+    assert_equal [app["app_id"], "live", false, false], list["apps"].sole.values_at("app_id", "state", "shared", "awake")
+
+    status, detail = @w.admin_call("GET", "/admin/v1/apps/#{app["app_id"]}")
+    assert_equal 200, status
+    assert_equal ["42", "web_app", World::DIGEST, "app_#{app["app_id"]}", { "id" => "pocket-to-do", "version" => 1 }],
+                 detail.values_at("account_id", "stack", "image_digest", "database_name", "catalog_entry")
+    assert_equal 14, detail["figures"]["views_per_day"].length
+    assert_equal({ "date" => "2026-12-01", "views" => 5 }, detail["figures"]["views_per_day"].last)
+    assert_equal 8, detail["figures"]["views_all_time"]
+
+    status, found = @w.admin_call("GET", "/admin/v1/hosts/#{app["name"].upcase}.APPS.EXAMPLE")
+    assert_equal [200, "42", app["app_id"]], [status, found["account_id"], found["app_id"]]
+    assert_equal 404, @w.admin_call("GET", "/admin/v1/hosts/nothing-0000.apps.example").first
+    assert_equal 404, @w.admin_call("GET", "/admin/v1/apps/aaaaaaaaaaaa").first
+  end
+
+  # A late retry of an older Lock or Unlock never undoes a newer one.
+  def test_account_states_apply_in_version_order
+    state = ->(value, version) { @w.admin_call("PUT", "/admin/v1/accounts/42/state", { "state" => value, "version" => version }, role: World::WORKER_ROLE) }
+    assert_equal [200, "disabled", 10], state.call("disabled", 10).then { |s, b| [s, b["state"], b["version"]] }
+    assert_equal [200, "disabled", 10], state.call("active", 9).then { |s, b| [s, b["state"], b["version"]] }
+    assert_equal [200, "active", 11], state.call("active", 11).then { |s, b| [s, b["state"], b["version"]] }
+    assert_equal ["invalid_request", 400], refusal(state.call("deleted", 12))
+    assert_equal ["invalid_request", 400], refusal(state.call("active", "12"))
+  end
+
+  def test_lock_turns_share_off
+    deploy = @w.deploy!
+    @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share", { "action_id" => World::ACTION, "shared" => true })
+    @w.admin_call("PUT", "/admin/v1/accounts/42/state", { "state" => "disabled", "version" => 1 }, role: World::WORKER_ROLE)
+    entry = @w.store.name(deploy["app"]["name"])
+    assert_equal ["disabled", false, 2], entry.values_at("account_state", "shared", "gate_generation")
+    refute @w.store.app(deploy["app"]["app_id"])["shared"]
+  end
+
+  def test_take_down_removes_everything_and_is_idempotent
+    deploy = @w.deploy!
+    app_id = deploy["app"]["app_id"]
+    status, body = @w.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {})
+    assert_equal [202, "removing"], [status, body["state"]]
+    @w.run_teardown_worker
+    status, body = @w.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {})
+    assert_equal [200, "removed"], [status, body["state"]]
+    assert_equal "removed", @w.store.name(deploy["app"]["name"])["state"], "the name is kept, retired"
+    assert_nil @w.functions.functions["app-#{app_id}"]
+    assert_nil @w.registry.repositories[app_id]
+    assert_empty @w.database.roles
+    assert_empty @w.database.databases
+  end
+
+  # HA-24: the account first, then route, function, database, images and
+  # files, in that order; late grants and deploys are refused.
+  def test_teardown_order_and_fencing
+    @w.accounts.limits["42"] = 2
+    first = @w.deploy!
+    second_task = "00000000-0000-4000-8000-000000000402"
+    _, late_grant = @w.grant(task: second_task, action: "00000000-0000-4000-8000-000000000401")
+    @w.registry.push(late_grant["app"]["app_id"], World::DIGEST)
+    @w.journal.clear
+
+    status, body = @w.admin_call("POST", "/admin/v1/accounts/42/teardown", {}, role: World::WORKER_ROLE)
+    assert_equal [202, "tearing_down", 2], [status, body["state"], body["apps_left"]]
+    assert_equal "tearing_down", @w.store.account("42")["state"]
+    assert_equal "tearing_down", @w.store.name(first["app"]["name"])["account_state"]
+    assert_empty @w.journal.reject { |entry| entry.first == :invoke_async }, "nothing is removed before the mark"
+
+    assert_equal "account_deleted",
+                 @w.call("POST", "/v1/deploys", { "grant_id" => late_grant["grant_id"], "image_digest" => World::DIGEST }).last.dig("error", "code")
+    assert_equal "account_deleted", @w.grant(task: "00000000-0000-4000-8000-000000000602").last.dig("error", "code")
+    @w.time += 61
+    assert_equal 404, @w.visit("GET", "#{first["app"]["name"]}.apps.example", headers: { "accept" => "text/html" }).status
+
+    @w.run_teardown_worker
+    app_id = first["app"]["app_id"]
+    steps = @w.journal.select do |entry|
+      [[:delete_function, "app-#{app_id}"], [:delete_repository, app_id], [:delete_prefix, "sites/#{app_id}/"]].include?(entry) ||
+        (entry.first == :sql && entry.last.include?("app_#{app_id}"))
+    end
+    assert_equal [:delete_function, :sql, :sql, :delete_repository, :delete_prefix], steps.map(&:first)
+    assert_equal ["DROP DATABASE IF EXISTS app_#{app_id} WITH (FORCE)", "DROP ROLE IF EXISTS app_#{app_id}"], steps[1..2].map(&:last)
+
+    status, body = @w.admin_call("POST", "/admin/v1/accounts/42/teardown", {}, role: World::WORKER_ROLE)
+    assert_equal [200, "torn_down", 0], [status, body["state"], body["apps_left"]]
+    assert @w.store.apps_for_account("42").all? { |app| app["state"] == "removed" }
+    assert_equal 200, @w.admin_call("PUT", "/admin/v1/accounts/42/state", { "state" => "active", "version" => 99 }, role: World::WORKER_ROLE).first
+    assert_equal "torn_down", @w.store.account("42")["state"], "no state follows a teardown"
+  end
+
+  def test_teardown_of_an_unknown_account
+    status, body = @w.admin_call("POST", "/admin/v1/accounts/77/teardown", {}, role: World::WORKER_ROLE)
+    assert_equal [200, "torn_down", 0], [status, body["state"], body["apps_left"]]
+  end
+
+  private
+
+  def refusal(result)
+    status, body = result
+    [body.dig("error", "code"), status]
+  end
+end

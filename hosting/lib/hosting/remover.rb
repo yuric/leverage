@@ -1,0 +1,124 @@
+module Hosting
+  # Takes an app down (Remove app, Take down, a teardown) or only what one
+  # deploy made (Waive, HA-11). The route goes first, so nothing answers
+  # while the rest is removed; every step is safe to repeat (HA-24).
+  class Remover
+    def initialize(deps)
+      @deps = deps
+      @store = deps.store
+    end
+
+    # Marks the app removing and hands the work to the teardown worker.
+    def start(app)
+      return app if app["state"] == "removed"
+      unless app["state"] == "removing"
+        app = @store.update_app(app["app_id"], set: { "state" => "removing" }, condition: { not_in: { "state" => %w[removed] } })
+        @deps.functions.invoke_async(@deps.config.teardown_function_name, { "remove_app" => app["app_id"] })
+      end
+      app
+    rescue ConditionFailed
+      @store.app(app["app_id"])
+    end
+
+    # The teardown worker's part: every step, in order.
+    def run(app_id)
+      app = @store.app(app_id)
+      return app if app.nil? || app["state"] == "removed"
+      app = @store.update_app(app_id, set: { "state" => "removing" }) unless app["state"] == "removing"
+      @store.update_name(app["name"], set: { "state" => "removed", "shared" => false })
+      @deps.functions.delete_function(Deployer.function_name(app_id))
+      AppDatabase.new(@deps.database).drop!(app_id) if app["stack"] == "web_app"
+      @deps.registry.delete_repository(app_id)
+      @deps.sites.delete_prefix("sites/#{app_id}/")
+      @store.delete_figures(app_id)
+      begin
+        app = @store.update_app(app_id, set: { "state" => "removed", "shared" => false, "removed_at" => Time3339.format(@deps.now) },
+                                        condition: { equals: { "state" => "removing" } })
+        # Only the call that moved the app to removed gives its place back.
+        @store.release_place(app["account_id"])
+      rescue ConditionFailed
+        app = @store.app(app_id)
+      end
+      app
+    end
+
+    # Waive of a started deploy. Returns {scope: "app"} when the whole app
+    # must go (it never went live, or this deploy is what is live), or
+    # {scope: "deploy", done:, app:}: only that deploy's version, image and
+    # files go, by the teardown worker, and the live version stays.
+    def remove_deploy(app, grant)
+      return { scope: "app" } unless app["state"] == "live"
+      deploy = grant["deploy_id"] && @store.deploy(grant["deploy_id"])
+      return { scope: "app" } if deploy && deploy["deploy_id"] == app["live_deploy_id"]
+
+      unless %w[running done].include?(grant["removal"])
+        @store.update_grant(grant["grant_id"], set: { "removal" => "running" })
+        @deps.functions.invoke_async(@deps.config.teardown_function_name, { "remove_deploy" => grant["grant_id"] })
+      end
+      { scope: "deploy", done: grant["removal"] == "done", app: @store.app(app["app_id"]) }
+    end
+
+    # The teardown worker's part of a Waive.
+    def run_deploy_removal(grant_id)
+      grant = @store.grant(grant_id)
+      app = grant && @store.app(grant["app_id"])
+      return unless app && grant["removal"] == "running"
+      deploy = grant["deploy_id"] && @store.deploy(grant["deploy_id"])
+      if deploy && deploy["deploy_id"] != app["live_deploy_id"]
+        version = deploy["version"]
+        if version && version != app["live_version"]
+          @deps.functions.delete_version(Deployer.function_name(app["app_id"]), version)
+        end
+        prefix = deploy["site_prefix"]
+        @deps.sites.delete_prefix(prefix) if prefix && prefix != app["live_site_prefix"]
+      end
+      digest = grant["image_digest"]
+      @deps.registry.delete_image(app["app_id"], digest) if digest != app["live_digest"]
+      @store.update_grant(grant_id, set: { "removal" => "done" })
+    end
+  end
+
+  # An account deletion's teardown (HA-24, FR-185): the account is marked
+  # first, which refuses grants and stops deploys, then each app goes.
+  class Teardown
+    def initialize(deps)
+      @deps = deps
+      @store = deps.store
+    end
+
+    def mark(account_id)
+      account = @store.account(account_id)
+      unless account["state"] == "torn_down"
+        @store.mark_account(account_id, "tearing_down")
+        @store.names_for_account(account_id).each do |entry|
+          @store.update_name(entry["name"], set: { "account_state" => "tearing_down" })
+        end
+        if apps_left(account_id).zero?
+          @store.mark_account(account_id, "torn_down")
+        else
+          @deps.functions.invoke_async(@deps.config.teardown_function_name, { "teardown_account" => account_id })
+        end
+      end
+      progress(account_id)
+    end
+
+    def run(account_id)
+      remover = Remover.new(@deps)
+      @store.apps_for_account(account_id).each { |app| remover.run(app["app_id"]) }
+      @store.mark_account(account_id, "torn_down") if apps_left(account_id).zero?
+      progress(account_id)
+    end
+
+    def progress(account_id)
+      left = apps_left(account_id)
+      state = @store.account(account_id)["state"]
+      { "account_id" => account_id, "state" => left.zero? && state != "active" ? state : "tearing_down", "apps_left" => left }
+    end
+
+    private
+
+    def apps_left(account_id)
+      @store.apps_for_account(account_id).count { |app| app["state"] != "removed" }
+    end
+  end
+end

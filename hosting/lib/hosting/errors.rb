@@ -1,0 +1,35 @@
+module Hosting
+  # A refusal with the status and code of docs/hosted-apps/hosting-api.md,
+  # "Error codes". The message is plain words for logs.
+  class Error < StandardError
+    attr_reader :status, :code, :headers
+
+    def initialize(status, code, message = nil, headers: {})
+      @status = status
+      @code = code
+      @headers = headers
+      super(message || code.tr("_", " "))
+    end
+
+    def body
+      { "error" => { "code" => code, "message" => status >= 500 ? "The hosting service could not do this." : message } }
+    end
+  end
+
+  # A conditional write whose condition did not hold.
+  class ConditionFailed < StandardError; end
+
+  # An invoke the router or the deployer stopped waiting for.
+  class InvokeTimeout < StandardError; end
+
+  # A deploy step that cannot go on; code is a failure code of the deploy
+  # object.
+  class DeployFailure < StandardError
+    attr_reader :code
+
+    def initialize(code, message = nil)
+      @code = code
+      super(message || code.tr("_", " "))
+    end
+  end
+end

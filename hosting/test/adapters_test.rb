@@ -1,0 +1,95 @@
+require_relative "test_helper"
+require_relative "../lib/hosting/aws/dynamo"
+require_relative "../lib/hosting/aws/functions"
+require_relative "../lib/hosting/aws/registry"
+require_relative "../lib/hosting/aws/sts_identity"
+
+# The thin adapters, against the SDK's stubbed clients: no request leaves
+# the process.
+class AdaptersTest < Minitest::Test
+  def test_conditions_become_condition_expressions
+    expression = Hosting::AwsAdapters::Dynamo.update_expression(
+      set: { "account_id" => "42" }, add: { "places" => 1 }, remove: [],
+      condition: { below: { "places" => 1 }, not_in: { "state" => %w[disabled tearing_down] } }, key_attrs: %w[pk sk]
+    )
+    assert_equal "SET #s0 = :s0 ADD #a0 :a0", expression[:update_expression]
+    assert_equal "(attribute_not_exists(#c1) OR #c1 < :c2) AND (attribute_not_exists(#c3) OR NOT #c3 IN (:c4, :c5))",
+                 expression[:condition_expression]
+    assert_equal({ "#s0" => "account_id", "#a0" => "places", "#c1" => "places", "#c3" => "state" }, expression[:expression_attribute_names])
+    assert_equal({ ":s0" => "42", ":a0" => 1, ":c2" => 1, ":c4" => "disabled", ":c5" => "tearing_down" },
+                 expression[:expression_attribute_values])
+    absent = Hosting::AwsAdapters::Dynamo.condition_expression({ absent: true }, %w[name])
+    assert_equal "attribute_not_exists(#c1)", absent[:condition_expression]
+    assert_equal({ "#c1" => "name" }, absent[:expression_attribute_names])
+  end
+
+  def test_a_failed_condition_is_condition_failed_and_numbers_are_integers
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" })
+    client.stub_responses(:put_item, "ConditionalCheckFailedException")
+    assert_raises(Hosting::ConditionFailed) { kv.put(:names, { "name" => "x" }, condition: { absent: true }) }
+    client.stub_responses(:update_item, { attributes: { "places" => BigDecimal("2"), "state" => "active" } })
+    assert_equal({ "places" => 2, "state" => "active" }, kv.update(:records, { "pk" => "a", "sk" => "b" }, add: { "places" => 1 }))
+    request = client.api_requests.last[:params]
+    assert_equal "r", request[:table_name]
+    assert_equal "ALL_NEW", request[:return_values]
+  end
+
+  # HA-25: every change of an app function carries the whole VpcConfig.
+  def test_updating_a_function_sends_the_vpc_configuration_and_publishes_a_version
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:get_function_configuration, { environment: { variables: { "A" => "1" } } })
+    client.stub_responses(:get_function, { configuration: { state: "Active", last_update_status: "Successful" } })
+    client.stub_responses(:publish_version, { version: "3" })
+    functions = Hosting::AwsAdapters::Functions.new(client: client)
+    vpc = { subnet_ids: %w[subnet-aaaa subnet-bbbb], security_group_ids: ["sg-apps"] }
+    version = functions.publish(function_name: "app-aaaaaaaaaaaa", role: "arn:aws:iam::123456789012:role/leverage-hosting-app",
+                                image_uri: "repo@sha256:#{"a" * 64}", architectures: ["arm64"], memory_size: 512, timeout: 60,
+                                vpc_config: vpc, environment: { "PORT" => "8080" })
+    assert_equal "3", version
+    config = client.api_requests.find { |r| r[:operation_name] == :update_function_configuration }[:params]
+    assert_equal vpc, config[:vpc_config]
+    assert_equal "arn:aws:iam::123456789012:role/leverage-hosting-app", config[:role]
+    code = client.api_requests.find { |r| r[:operation_name] == :update_function_code }[:params]
+    assert_equal "repo@sha256:#{"a" * 64}", code[:image_uri]
+    refute client.api_requests.any? { |r| %i[create_function_url_config add_permission].include?(r[:operation_name]) }
+  end
+
+  def test_push_credentials_are_a_session_scoped_to_one_repository
+    sts = Aws::STS::Client.new(stub_responses: true, region: "us-east-1")
+    sts.stub_responses(:assume_role, { credentials: { access_key_id: "ASIAEXAMPLE", secret_access_key: "made-up",
+                                                      session_token: "made-up", expiration: Time.utc(2026, 12, 1, 10, 15) } })
+    ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
+    ecr.stub_responses(:get_authorization_token, { authorization_data: [{ authorization_token: ["AWS:made-up-token"].pack("m0"),
+                                                                          expires_at: Time.utc(2026, 12, 1, 22) }] })
+    registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: sts, account_id: "123456789012", region: "us-east-1",
+                                                  push_role_arn: "arn:aws:iam::123456789012:role/leverage-hosting-push",
+                                                  ecr_for_credentials: ->(_session) { ecr })
+    credentials = registry.push_credentials("aaaaaaaaaaaa", 900)
+    assert_equal ["AWS", "made-up-token", Time.utc(2026, 12, 1, 10, 15)], credentials.values_at(:username, :password, :expires_at)
+    assume = sts.api_requests.last[:params]
+    assert_equal 900, assume[:duration_seconds]
+    policy = JSON.parse(assume[:policy])
+    push = policy["Statement"].find { |s| s["Action"].is_a?(Array) }
+    assert_equal "arn:aws:ecr:us-east-1:123456789012:repository/apps/aaaaaaaaaaaa", push["Resource"]
+    assert_raises(ArgumentError) { Hosting::AwsAdapters::Registry.repository_name("../other") }
+  end
+
+  def test_the_identity_header_is_a_signed_sts_request_bound_to_the_call
+    credentials = Aws::Credentials.new("ASIAEXAMPLEEXAMPLE", "made-up-secret", "made-up-session-token")
+    identity = Hosting::AwsAdapters::StsIdentity.new(credentials_provider: credentials, clock: -> { Time.utc(2026, 12, 1, 10) })
+    body = JSON.generate({ "session" => "made-up" })
+    header = JSON.parse(identity.call("POST", "/hosting/v1/sessions/check", body).unpack1("m0"))
+    assert_equal ["POST", "https://sts.us-east-1.amazonaws.com/", "Action=GetCallerIdentity&Version=2011-06-15"],
+                 header.values_at("method", "url", "body")
+    headers = header["headers"]
+    assert_equal "leverage-accounts", headers["X-Leverage-Audience"]
+    assert_equal Hosting::AccountsClient.request_digest("POST", "/hosting/v1/sessions/check", body), headers["X-Leverage-Request-Digest"]
+    assert_equal "20261201T100000Z", headers["X-Amz-Date"]
+    assert_equal "made-up-session-token", headers["X-Amz-Security-Token"]
+    authorization = headers["Authorization"]
+    assert_match %r{\AAWS4-HMAC-SHA256 Credential=ASIAEXAMPLEEXAMPLE/20261201/us-east-1/sts/aws4_request, }, authorization
+    signed = authorization[/SignedHeaders=([^,]+)/, 1].split(";")
+    %w[host x-amz-date x-leverage-audience x-leverage-request-digest].each { |name| assert_includes signed, name }
+  end
+end
