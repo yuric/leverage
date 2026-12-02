@@ -380,6 +380,33 @@ extension OwnerClient {
     public func workspaceSettings() async throws -> WorkspaceSettings {
         try await transport.read(.getWorkspaceSettings)
     }
+
+    public func analytics(period: AnalyticsPeriod, timeZone: String, project: AnalyticsProjectFilter) async throws
+        -> Analytics {
+        try await transport.read(.getAnalytics, query: Self.analyticsQuery(period, timeZone, project))
+    }
+
+    public func analyticsTasks(
+        figure: AnalyticsFigure, value: String?, period: AnalyticsPeriod, timeZone: String,
+        project: AnalyticsProjectFilter
+    ) async throws -> AnalyticsTaskList {
+        var query = Self.analyticsQuery(period, timeZone, project)
+        query.append(URLQueryItem(name: "figure", value: figure.rawValue))
+        if let value { query.append(URLQueryItem(name: "value", value: value)) }
+        return try await transport.read(.getAnalytics, query: query)
+    }
+
+    /// The period, the time zone, and the project unless it is All projects.
+    static func analyticsQuery(
+        _ period: AnalyticsPeriod, _ timeZone: String, _ project: AnalyticsProjectFilter
+    ) -> [URLQueryItem] {
+        var query = [
+            URLQueryItem(name: "period", value: period.rawValue),
+            URLQueryItem(name: "time_zone", value: timeZone),
+        ]
+        if let id = project.queryValue { query.append(URLQueryItem(name: "project_id", value: id)) }
+        return query
+    }
 }
 
 package struct IssueLandingPromptRequest: Encodable, Sendable {
