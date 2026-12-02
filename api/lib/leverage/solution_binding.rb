@@ -34,7 +34,7 @@ module Leverage
       when "connect_seat" then id.nil?
       when "add_inbox_note" then id == item.id && item.about_kind != "task"
       when "answer_question" then id == item.facts["question_id"]
-      when "approve_action", "stop_action", "waive_action", "mark_action_done"
+      when "approve_action", "stop_action", "waive_action", "mark_action_done", "retry_build", "retry_deploy"
         [ item.facts["action_id"], *item.facts["action_ids"] ].compact.include?(id)
       when "rerun_check", "override_check" then id == item.facts["rule_check_id"]
       when "disable_rule" then id == item.facts["rule_id"]
@@ -58,7 +58,7 @@ module Leverage
         return false unless shown.keys.sort == entry.fetch("values").sort
       # The option binds the advertised amount. The editor sends the owner's
       # entered amount separately, even when the original field was empty.
-      when "raise_cap", "change_budget" then return shown == preset
+      when "raise_cap", "change_budget", "approve", "stop" then return shown == preset
       when "answer" then return shown == preset && params["answer"] == preset["answer"]
       when "mark_access_granted" then return shown == preset && params["note"] == preset["text"]
       when "save_response" then return shown == preset && params["text"] == preset["text"]

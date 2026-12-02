@@ -121,6 +121,12 @@ class DirectingOpenapiTest < Minitest::Test
 
   def test_each_bound_choice_can_express_the_values_from_the_choice_authority
     items = Leverage::Contract.needs_you.fetch("items")
+    choices = registry.fetch("lists").fetch("inbox_choices")
+    { "SolutionBinding" => "choice", "InboxSolution" => "choice", "ProposeSolutionsJobResult" => "recommended_choice" }.each do |name, key|
+      assert_equal choices, schemas.fetch(name).fetch("properties").fetch(key).fetch("enum"), name
+    end
+    assert_equal choices, schemas.dig("InboxItem", "properties", "recommended_choice", "anyOf", 0, "enum")
+    assert_equal items.reject { |item| item["opened_by"] == "app" }.pluck("item"), schemas.dig("SolutionsMaterial", "properties", "kind", "enum")
     offered_values = items.flat_map { |item| item["choices"].flat_map { |choice| choice.fetch("values") } }
     assert_equal offered_values.uniq.sort, schemas.fetch("SolutionValues").fetch("properties").keys.sort
     assert_equal %w[item_id revision choice shown_values].sort, schemas.fetch("SolutionBinding").fetch("required").sort

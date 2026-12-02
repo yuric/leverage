@@ -10785,7 +10785,8 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
-        }
+        },
+        "requestBody": {"required": false, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}}}
       }
     },
     "/v1/owner/actions/{id}/retry-build": {
@@ -10859,7 +10860,8 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
-        }
+        },
+        "requestBody": {"required": false, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}}}
       }
     },
     "/v1/owner/actions/{id}/retry-deploy": {
@@ -10933,7 +10935,8 @@
           "422": {
             "$ref": "#/components/responses/Unprocessable"
           }
-        }
+        },
+        "requestBody": {"required": false, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}}}
       }
     },
     "/v1/owner/actions/{id}/share": {
@@ -11930,7 +11933,8 @@
           },
           "reason": {"type": "string", "minLength": 1, "pattern": "\\S"},
           "mention_id": {"type": "string", "format": "uuid"},
-          "settles": {"type": "boolean"}
+          "settles": {"type": "boolean"},
+          "image_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
         },
         "required": [],
         "examples": [{}]
@@ -11975,7 +11979,8 @@
               "save_response",
               "reply",
               "dismiss",
-              "other"
+              "other",
+              "try_again"
             ]
           },
           "shown_values": {"$ref": "#/components/schemas/SolutionValues"}
@@ -12028,7 +12033,8 @@
               "save_response",
               "reply",
               "dismiss",
-              "other"
+              "other",
+              "try_again"
             ]
           },
           "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
@@ -12098,7 +12104,11 @@
               "agent_tasks_at_limit",
               "agent_restart_failed",
               "reclaimed_task_waiting",
-              "agent_mentioned_you"
+              "agent_mentioned_you",
+              "snapshot_failed",
+              "build_unavailable",
+              "deploy_failed",
+              "app_change_failed"
             ]
           },
           "detail": {"anyOf": [{"type": "string"}, {"type": "null"}]},
@@ -12235,7 +12245,8 @@
               "save_response",
               "reply",
               "dismiss",
-              "other"
+              "other",
+              "try_again"
             ]
           },
           "reason": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 500},
@@ -20419,7 +20430,8 @@
                   "save_response",
                   "reply",
                   "dismiss",
-                  "other"
+                  "other",
+                  "try_again"
                 ]
               },
               {"type": "null"}

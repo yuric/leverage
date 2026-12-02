@@ -15,6 +15,12 @@ module Leverage
       new(item.workspace_id, [ item ]).options(item)
     end
 
+    # The image recorded by the helper identifies the owner's approval (FR-176).
+    def self.deploy_approval?(item)
+      item.kind == "approval" && Action.exists?(workspace_id: item.workspace_id, task_id: item.about_id,
+        id: item.facts["action_id"], kind: HostedApps::DEPLOY)
+    end
+
     def self.navigation(workspace_id, item_id, revision, choice)
       item = InboxItem.find_by(id: item_id, workspace_id: workspace_id) || raise(Transitions::NotFound, "No such item")
       return unless item.state == "open" && item.revision == revision && options(item).any? { |option| option[:choice] == choice }
@@ -116,6 +122,12 @@ module Leverage
           choice = entry.fetch("choice")
           next if choice == "other" || !available?(item, choice)
 
+          if (action = deploy_approval(item))
+            digest = action.image_digest
+            next unless digest.present?
+
+            next option(choice, entry.fetch("deploy_solution").sub("{image_digest}", digest), "image_digest" => digest)
+          end
           values = recommendation == choice ? item.suggested_value.to_h : {}
           option(choice, wording(entry, values), values)
         end
@@ -132,7 +144,13 @@ module Leverage
 
     private
 
+    def deploy_approval(item)
+      action = @actions[item.facts["action_id"]]
+      action if item.kind == "approval" && HostedApps.deploy?(action)
+    end
+
     def current_recommendation(item)
+      return if deploy_approval(item)
       item.recommended_choice if valid_suggested_limit?(item, item.recommended_choice, item.suggested_value)
     end
 

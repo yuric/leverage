@@ -86,7 +86,7 @@ class HostedAppsTest < ActiveSupport::TestCase
 
     before = last_seq
     assert apply("retry_snapshot", @owner, { "id" => @task.id }).completed?
-    assert_equal %w[hold.closed inbox.resolved hold.opened inbox.opened], events_since(before).map(&:type)
+    assert_equal %w[hold.closed inbox.resolved job.withdrawn hold.opened inbox.opened job.queued], events_since(before).map(&:type)
     assert_nil request("snapshot_work"), "still no local folder"
     assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
   end
@@ -130,7 +130,7 @@ class HostedAppsTest < ActiveSupport::TestCase
     before = last_seq
     assert_equal [ asked.id ], timer.result.fetch("timed_out_request_ids")
     opened = events_since(before).to_a
-    assert_equal %w[hold.opened inbox.opened], opened.map(&:type)
+    assert_equal %w[hold.opened inbox.opened job.queued], opened.map(&:type)
     assert_equal [ "app", nil, nil ], opened.first.values_at(:actor_kind, :actor_id, :command_id)
     assert_equal "no_helper_running", InboxItem.find_by!(hold_id: held("snapshot_failed").id).facts["cause"]
     assert_equal [], timer.result.fetch("timed_out_request_ids"), "once per request and hold"
@@ -360,7 +360,7 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
     before = last_seq
     assert finish(request("set_share"), "failed").completed?
-    assert_equal %w[inbox.opened], events_since(before).map(&:type)
+    assert_equal %w[inbox.opened job.queued], events_since(before).map(&:type)
     assert_equal [ { "action_id" => @action.id, "change" => "share_on" } ], change_items.map(&:facts)
     assert_equal [ "live", false, nil ], card.values_at(:step, :shared, :pending)
 
@@ -372,7 +372,7 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert apply("remove_app", @owner, { "id" => @action.id }).completed?
     before = last_seq
     assert finish(request("remove_app")).completed?
-    assert_equal %w[app.removed inbox.resolved], events_since(before).map(&:type)
+    assert_equal %w[app.removed inbox.resolved job.withdrawn], events_since(before).map(&:type)
     assert_empty change_items
     assert_equal "removed", card[:step]
     assert_empty Leverage::Replay.diff(@workspace_id)

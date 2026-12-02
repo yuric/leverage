@@ -13,7 +13,7 @@ module Leverage
       fields = { effective_at: event.effective_at, actor_kind: "app", actor_id: nil, cause_id: event.id, command_id: event.command_id }
       if event.type == DEFINITION.fetch("queued_on")
         return unless item.about_kind == DEFINITION.fetch("about")
-        return if DEFINITION.fetch("excluded_items").include?(item.kind)
+        return if DEFINITION.fetch("excluded_items").include?(item.kind) || InboxSolutions.deploy_approval?(item)
 
         task ||= Task.find_by!(workspace_id: ctx.workspace.id, id: item.about_id)
         input = self.input(item, task)
@@ -33,8 +33,9 @@ module Leverage
     end
 
     def current_item(job)
-      InboxItem.find_by(workspace_id: job.workspace_id, id: job.target_id, state: "open",
+      item = InboxItem.find_by(workspace_id: job.workspace_id, id: job.target_id, state: "open",
         revision: job.item_revision, about_kind: "task", about_id: job.task_id, content_deleted_at: nil)
+      item if item && !InboxSolutions.deploy_approval?(item)
     end
 
     def input(item, task)

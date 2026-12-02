@@ -32,14 +32,8 @@
         "complete_contract",
         "draft_contract",
         "start",
-        "open_agents",
-        "open_task",
-        "update_payment_method",
-        "open_subscription",
-        "save_response",
         "reply",
         "dismiss",
-        "other",
         "try_again",
         null
       ]

@@ -225,7 +225,9 @@ As GitHub showed on 2026-12-02:
   [approved the contract](https://github.com/yuric/leverage/pull/107#issuecomment-7331231486).
   Claude [approved the floor and menu](https://github.com/yuric/leverage/pull/107#issuecomment-7333227427).
   Claude [approved Solutions](https://github.com/yuric/leverage/pull/107#issuecomment-7339189357).
-  C4 is implementing Blocked and Warning tags. C6 must bind every pick,
+  C4 has the tag commands, owner controls and runner flow. Its stand-in
+  blocked claim passed through the helper, runner, replay and audit.
+  C6 must bind every pick,
   require an amount when accepting a recommended increase, and quote and
   attribute its one-sentence reason. The waiting state for an unread
   access response and stale nonmonetary recommendations still need checks.
@@ -2123,6 +2125,13 @@ skeleton's pull request description, as rule AR-004 asks.
       30 through 36 keep their numbers. A later collision uses the next
       free number after merging main.
       [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7340580643).
+
+    - Q22. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      The four Hosted apps failure items have numbered choices and Other
+      adds a task comment. Deploy approval binds the displayed image digest
+      and gets no recommendation. A valid receipt that finishes the task
+      resolves its dependent Blocked tags.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7340938002).
 
 ## Waiting for the owner
 

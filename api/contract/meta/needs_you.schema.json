@@ -121,6 +121,11 @@
                     "pattern": "^[a-z][a-z0-9_]*$"
                   }
                 },
+                "deploy_solution": {
+                  "description": "The wording of an owner-only deploy decision, including the recorded image digest.",
+                  "type": "string",
+                  "pattern": "[{]image_digest[}]"
+                },
                 "settle_operation_id": {
                   "description": "The second operation of Other on an access request.",
                   "const": "grant_access"

@@ -277,6 +277,9 @@ extension NeedsYouModel {
         case .answer:
             guard let answer = shown["answer"] ?? shown["text"] else { return nil }
             return command(.answerQuestion, item.questionID, ["answer": answer])
+        case .tryAgain where item.kind == .snapshotFailed: return command(.retrySnapshot, task)
+        case .tryAgain where item.kind == .buildUnavailable: return command(.retryBuild, action)
+        case .tryAgain where item.kind == .deployFailed: return command(.retryDeploy, action)
         case .approve: return command(.approveAction, action)
         case .stop: return command(.stopAction, action)
         case .waive: return command(.waiveAction, action)

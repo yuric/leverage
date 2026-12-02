@@ -183,6 +183,18 @@ class SolutionJobsTest < ActiveSupport::TestCase
     assert_equal 1, @item.revision
   end
 
+  test "a recommendation for an ordinary action cannot supply a deploy image" do
+    task = scenario.finishing_task(actions: [ { state: "requested", description: "Publish the example." } ])
+    action = Action.find_by!(task_id: task.id)
+    hold = scenario.hold(task, reason: "owner_approval", facts: { action_id: action.id })
+    job = Job.find_by!(target_id: InboxItem.find_by!(hold_id: hold.id).id, kind: "propose_solutions")
+    declare("propose_solutions")
+    assert_completed(claim_job(@seat))
+    answer = { "recommended_choice" => "approve", "reason" => "The example is ready." }
+    assert_refused("invalid_state", submit_result(@seat, job, answer.merge("suggested_value" => { "image_digest" => "a" * 64 })))
+    assert_completed(submit_result(@seat, job, answer))
+  end
+
   test "a suggested contract must pass the editor's criterion and work reference validation" do
     hold = scenario.hold(@task, reason: "rounds_exceeded", facts: { round: 3 })
     item = InboxItem.find_by!(hold_id: hold.id)

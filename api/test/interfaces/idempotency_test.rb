@@ -197,6 +197,22 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     end
   end
 
+  { "retry_snapshot" => "snapshot_failed", "retry_build" => "build_unavailable", "retry_deploy" => "deploy_failed" }.each do |operation, kind|
+    test "#{operation} binds the shown retry to the owner, item and revision over HTTP" do
+      prepared = send(operation)
+      item = InboxItem.find_by!(workspace_id: @scenario.workspace_id, kind: kind, state: "open")
+      choices = Leverage::InboxSolutions.options(item)
+      assert_equal %w[try_again waive other], choices.pluck(:choice)
+      assert Job.exists?(workspace_id: @scenario.workspace_id, target_id: item.id, kind: "propose_solutions")
+      binding = { "item_id" => item.id, "revision" => item.revision, "choice" => "try_again", "shown_values" => choices.first.fetch(:shown_values) }
+      call(operation, token: prepared.token, ids: prepared.ids, key: new_key, body: { "binding" => binding.merge("revision" => item.revision + 1) })
+      assert_response :conflict
+      assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
+      assert_equal "open", item.reload.state
+      assert_writes_once(operation, prepared.with(body: { "binding" => binding }))
+    end
+  end
+
   test "sign_out_owner: the first call ends the session, a repeat answers 401 and writes nothing (IN-9)" do
     token = @scenario.owner_token
     key = new_key("sign-out")

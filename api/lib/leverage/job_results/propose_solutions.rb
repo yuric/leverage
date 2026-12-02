@@ -19,6 +19,8 @@ module Leverage
         choice = InboxSolutions.definition(item.kind).fetch("choices")
           .find { |entry| entry.fetch("choice") == selected }
         values = answer.fetch("suggested_value", {})
+        # Only the helper's recorded image may populate a deploy decision.
+        return false if values.key?("image_digest")
         return false unless (values.keys - choice.fetch("values")).empty?
         return false unless solutions.valid_suggested_limit?(item, selected, values)
 

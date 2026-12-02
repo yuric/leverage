@@ -854,25 +854,6 @@
             "payload": {
               "kind": "approval"
             }
-          },
-          {
-            "ref": "@event:19",
-            "type": "job.queued",
-            "schema_version": 2,
-            "at": "@t:300",
-            "effective_at": "@t:300",
-            "actor_kind": "app",
-            "actor_id": null,
-            "project_id": "$project:imaginarium",
-            "task_id": "$task:1",
-            "round": 0,
-            "subject_kind": "job",
-            "subject_id": "$job:solution_t1_owner_approval",
-            "cause_id": "@event:18",
-            "command_id": "$key:t1_image",
-            "payload": {
-              "kind": "propose_solutions"
-            }
           }
         ],
         "steps_opened": [
@@ -913,7 +894,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:20",
+            "ref": "@event:19",
             "type": "action.approved",
             "schema_version": 1,
             "at": "@t:400",
@@ -933,7 +914,7 @@
             }
           },
           {
-            "ref": "@event:21",
+            "ref": "@event:20",
             "type": "hold.closed",
             "schema_version": 1,
             "at": "@t:400",
@@ -956,7 +937,7 @@
             }
           },
           {
-            "ref": "@event:22",
+            "ref": "@event:21",
             "type": "inbox.resolved",
             "schema_version": 2,
             "at": "@t:400",
@@ -973,23 +954,6 @@
             "payload": {
               "choice": "approve"
             }
-          },
-          {
-            "ref": "@event:23",
-            "type": "job.withdrawn",
-            "schema_version": 1,
-            "at": "@t:400",
-            "effective_at": "@t:400",
-            "actor_kind": "app",
-            "actor_id": null,
-            "project_id": "$project:imaginarium",
-            "task_id": "$task:1",
-            "round": 0,
-            "subject_kind": "job",
-            "subject_id": "$job:solution_t1_owner_approval",
-            "cause_id": "@event:22",
-            "command_id": "$key:t1_approve",
-            "payload": {}
           }
         ],
         "steps_opened": [
@@ -1003,14 +967,14 @@
             "seat_id": null,
             "cause_kind": null,
             "cause_rule_id": null,
-            "opening_event_id": "@event:21"
+            "opening_event_id": "@event:20"
           }
         ],
         "steps_closed": [
           {
             "task_id": "$task:1",
             "kind": "wait_owner",
-            "closing_event_id": "@event:21"
+            "closing_event_id": "@event:20"
           }
         ]
       }
@@ -1033,7 +997,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:24",
+            "ref": "@event:22",
             "type": "action.started",
             "schema_version": 1,
             "at": "@t:410",
@@ -1083,7 +1047,7 @@
         "refusal": null,
         "events": [
           {
-            "ref": "@event:25",
+            "ref": "@event:23",
             "type": "action.reported_done",
             "schema_version": 1,
             "at": "@t:500",
@@ -1100,7 +1064,7 @@
             "payload": {}
           },
           {
-            "ref": "@event:26",
+            "ref": "@event:24",
             "type": "task.done",
             "schema_version": 1,
             "at": "@t:500",
@@ -1122,7 +1086,7 @@
           {
             "task_id": "$task:1",
             "kind": "deploy",
-            "closing_event_id": "@event:26"
+            "closing_event_id": "@event:24"
           }
         ]
       }
