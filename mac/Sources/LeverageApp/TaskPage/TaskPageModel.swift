@@ -77,6 +77,8 @@ final class TaskPageModel {
         set { commentDraft.text = newValue }
     }
     var showsDelegatePicker = false
+    var showsLabelPicker = false
+    @ObservationIgnored private var labelRetry: (ids: [UUID], key: IdempotencyKey)?
     var delegation: TaskDelegation? { page?.delegation }
     var delegateChoices: [NamedSeat] { delegation?.choices ?? [] }
     var canClearDelegate: Bool { delegation?.canClear == true }
@@ -635,6 +637,23 @@ final class TaskPageModel {
         } else if !keyIsKept {
             commentRetry = nil
         }
+    }
+
+    @discardableResult
+    func changeLabels(to selection: Set<UUID>) async -> Bool {
+        guard allows(.setLabels), selection.count <= SetTaskLabelsRequest.limit else { return false }
+        let ids = selection.sorted { $0.contractString < $1.contractString }
+        let key = labelRetry.flatMap { $0.ids == ids ? $0.key : nil } ?? IdempotencyKey()
+        labelRetry = (ids, key)
+        let changed = await run {
+            _ = try await self.api.setTaskLabels(taskID: self.taskID, labelIDs: ids, key: key).completedResult()
+        }
+        if changed { showsLabelPicker = false }
+        if changed || !keyIsKept {
+            labelRetry = nil
+            await load()
+        }
+        return changed
     }
 
     func changeDelegate(to seatID: UUID?) async {

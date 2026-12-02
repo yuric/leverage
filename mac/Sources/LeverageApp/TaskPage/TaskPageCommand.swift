@@ -3,7 +3,7 @@ import Foundation
 /// The task controls shared by the page and the command menu.
 enum TaskPageCommand: CaseIterable, Hashable {
     case addTag, changeTag, removeTag, resolveTag
-    case delegate, clearDelegate
+    case delegate, clearDelegate, setLabels
     case changePriority, moveToProject, hold, resume, draftContract, cancel
 
     var title: String {
@@ -14,6 +14,7 @@ enum TaskPageCommand: CaseIterable, Hashable {
         case .resolveTag: TaskTagCopy.resolve
         case .delegate: ChatCopy.delegateTo.text
         case .clearDelegate: ChatCopy.clearDelegate.text
+        case .setLabels: WorkspaceLabelCopy.setLabels.text
         case .changePriority: CommandMenuCopy.changePriority.text
         case .moveToProject: CommandMenuCopy.moveToProject.text
         case .hold: TaskPageCopy.pauseTask.text
@@ -34,7 +35,7 @@ extension TaskPageModel {
         case .resolveTag: canManageTags && (page?.tags ?? []).contains { $0.tag.blocksWork }
         case .delegate: !delegateChoices.isEmpty
         case .clearDelegate: canClearDelegate
-        case .changePriority, .moveToProject: canChangeSettings
+        case .changePriority, .moveToProject, .setLabels: canChangeSettings
         case .hold: canPause
         case .resume: canContinue
         case .draftContract: canDraftDetails
@@ -47,6 +48,7 @@ extension TaskPageModel {
         switch action {
         case .addTag, .changeTag, .removeTag, .resolveTag: tagCommand = action
         case .delegate: showsDelegatePicker = true
+        case .setLabels: showsLabelPicker = true
         case .clearDelegate: await changeDelegate(to: nil)
         case .changePriority, .moveToProject: beginChangingSettings()
         case .hold: await pauseTask()

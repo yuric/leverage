@@ -14,7 +14,8 @@ struct AddTaskSheet: View {
         let model = box.model {
             AddTaskModel(api: context.owner, boardFilter: navigator.boardFilter, onSaved: { navigator.finishAddTask() })
         }
-        AddTaskForm(model: model, projects: context.paneProjects, cancel: { navigator.isAddTaskPresented = false })
+        AddTaskForm(model: model, projects: context.paneProjects, labels: context.workspaceLabels,
+                    cancel: { navigator.isAddTaskPresented = false })
             .task { await model.loadRules() }
     }
 }
@@ -77,6 +78,7 @@ struct FormField<Content: View>: View {
 struct AddTaskForm: View {
     @Bindable var model: AddTaskModel
     var projects: [Project] = []
+    var labels: WorkspaceLabelsModel? = nil
     let cancel: () -> Void
 
     var body: some View {
@@ -85,7 +87,7 @@ struct AddTaskForm: View {
                 .font(.system(size: 20, weight: .semibold))
                 .padding(.bottom, 14)
             ScrollView {
-                AddTaskFields(model: model, projects: projects)
+                AddTaskFields(model: model, projects: projects, labels: labels)
                     .disabled(model.isBusy)
                     .padding(.trailing, 6)
             }
@@ -143,6 +145,7 @@ struct AddTaskForm: View {
 struct AddTaskFields: View {
     @Bindable var model: AddTaskModel
     var projects: [Project] = []
+    var labels: WorkspaceLabelsModel? = nil
     @FocusState private var titleFocused: Bool
 
     var body: some View {
@@ -177,6 +180,12 @@ struct AddTaskFields: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                }
+                if let labels {
+                    FormField(label: BoardListCopy.labels.text) {
+                        AddTaskLabels(labels: labels, selection: $model.selectedLabelIDs)
+                            .disabled(!model.canChooseLabels)
+                    }
                 }
                 ContractTagFields(tags: $model.tags, api: model.api)
                 WorkReferenceField(reference: $model.workReference, projectID: model.projectID)

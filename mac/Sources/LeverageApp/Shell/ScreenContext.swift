@@ -170,6 +170,8 @@ final class ScreenContext {
     let navigator: Navigator
     let runtime: any AppRuntime
     let board: BoardModel
+    let workspaceLabels: WorkspaceLabelsModel
+    @ObservationIgnored private var selectedTaskPage: TaskPageModel?
     @ObservationIgnored lazy var chat = ChatModel(api: owner)
     @ObservationIgnored lazy var needsYou = NeedsYouModel(
         api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) },
@@ -205,6 +207,7 @@ final class ScreenContext {
         self.navigator = navigator
         self.runtime = runtime
         self.board = BoardModel(api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) })
+        self.workspaceLabels = WorkspaceLabelsModel(api: owner)
         self.inbox = InboxWatcher(
             owner: owner, notifier: runtime.notifier, cursor: runtime.inboxCursor,
             select: { [navigator] in navigator.show(.needsYou) })
@@ -222,13 +225,22 @@ final class ScreenContext {
         if let presentation = navigator.taskPresentation, presentation.taskID == id {
             return taskPageModel(for: presentation)
         }
-        return makeTaskPageModel(for: id)
+        if let selectedTaskPage, selectedTaskPage.taskID == id { return selectedTaskPage }
+        let page = makeTaskPageModel(for: id)
+        selectedTaskPage = page
+        return page
     }
 
     func taskPageModel(for presentation: Navigator.TaskPresentation) -> TaskPageModel {
         if let model = presentation.model { return model }
         let editing = presentation === navigator.taskPresentation && navigator.takeEditRequest(for: presentation.taskID)
-        let model = makeTaskPageModel(for: presentation.taskID, editing: editing)
+        let model: TaskPageModel
+        if !editing, let selectedTaskPage, selectedTaskPage.taskID == presentation.taskID {
+            model = selectedTaskPage
+        } else {
+            model = makeTaskPageModel(for: presentation.taskID, editing: editing)
+            selectedTaskPage = model
+        }
         presentation.model = model
         return model
     }

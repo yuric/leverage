@@ -99,6 +99,11 @@ struct TaskPageContent: View {
                 TaskSettingsSheet(model: settings, projects: projects, dismiss: { model.endChangingSettings() })
             }
         }
+        .sheet(isPresented: $model.showsLabelPicker) {
+            if let context {
+                TaskLabelsSheet(task: model, labels: context.workspaceLabels, dismiss: { model.showsLabelPicker = false })
+            }
+        }
         .sheet(isPresented: $model.showsDelegatePicker) {
             DelegatePicker(model: model)
         }
@@ -137,6 +142,23 @@ struct TaskPageBody: View {
     @Bindable var model: TaskPageModel
     @Environment(ScreenContext.self) private var context: ScreenContext?
 
+    private var taskLabels: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(BoardListCopy.labels.text).font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button(WorkspaceLabelCopy.setLabels.text) { Task { await model.perform(.setLabels) } }
+                    .buttonStyle(.link)
+                    .disabled(!model.allows(.setLabels))
+            }
+            if let labels = model.page?.labels, !labels.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), alignment: .leading)], alignment: .leading) {
+                    ForEach(labels) { LabelPill(label: $0) }
+                }
+            }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             if case .failed(let copy) = model.state {
@@ -158,6 +180,7 @@ struct TaskPageBody: View {
                 noteBox(TaskPageCopy.contentDeleted.text)
             } else {
                 if model.showsContractForm { contractForm } else { contract }
+                if context != nil { taskLabels }
                 TaskTagsSection(model: model)
                 criteria
                 if !model.actions.isEmpty { ActionsSection(rows: model.actions) }

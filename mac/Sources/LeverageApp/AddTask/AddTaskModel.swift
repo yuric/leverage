@@ -48,6 +48,7 @@ struct ContractDraft: Equatable, Sendable {
         individualCriteria?.map(\.text).filter { Self.nonEmpty($0) != nil } ?? lineCriteria
     }
     var tags: [TagDraft] = []
+    var labelIDs: [UUID] = []
     var actions: [OutwardActionDraft] = []
     var minimumStrength = ""
     var spendingLimit = ""
@@ -83,7 +84,8 @@ struct ContractDraft: Equatable, Sendable {
     func addRequest(projectID: UUID?, state: TaskState = .backlog) -> AddTaskRequest {
         var request = AddTaskRequest(
             title: trimmedTitle, details: detailsInput, actions: actions.isEmpty ? nil : actionInputs,
-            projectID: projectID, priority: priority, workReference: Self.nonEmpty(workReference), state: state)
+            projectID: projectID, priority: priority, workReference: Self.nonEmpty(workReference), state: state,
+            labelIDs: labelIDs.isEmpty ? nil : labelIDs)
         request.tags = tags.isEmpty ? nil : tags.map(\.input)
         return request
     }
@@ -174,6 +176,14 @@ final class AddTaskModel {
         set { draft.tags = newValue }
     }
 
+    var selectedLabelIDs: Set<UUID> {
+        get { Set(draft.labelIDs) }
+        set {
+            guard canChooseLabels, newValue.count <= SetTaskLabelsRequest.limit else { return }
+            draft.labelIDs = newValue.sorted { $0.contractString < $1.contractString }
+        }
+    }
+
     var title: String {
         get { draft.title }
         set { draft.title = newValue }
@@ -248,6 +258,7 @@ final class AddTaskModel {
 
     /// After Add task creates the Backlog task, a retry only completes its contract.
     var canChooseProject: Bool { !isBusy && state != .saved && createdTaskID == nil }
+    var canChooseLabels: Bool { canChooseProject }
 
     /// A project selected on the board can be known before its metadata arrives.
     func updateProjects(_ projects: [Project]) {

@@ -8,6 +8,7 @@ struct BoardListRows: View {
     let selected: BoardListGroup.Row.ID?
     let select: (BoardListGroup.Row.ID) -> Void
     let open: (UUID) -> Void
+    var setLabels: ((UUID) -> Void)? = nil
 
     private enum Column: CGFloat {
         case priority = 62
@@ -111,6 +112,9 @@ struct BoardListRows: View {
         .accessibilityAction(named: BoardListCopy.openTask.text) { open(card.id) }
         .contextMenu {
             Button(BoardListCopy.openTask.text) { open(card.id) }
+            if let setLabels {
+                Button(WorkspaceLabelCopy.setLabels.text) { setLabels(card.id) }
+            }
         }
     }
 

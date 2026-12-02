@@ -47,6 +47,8 @@ struct BoardContent: View {
     let projects: [Project]
     let open: (UUID) -> Void
     @Environment(ScreenContext.self) private var context: ScreenContext?
+    @State private var isManagingLabels = false
+    @State private var labelTask: TaskPageModel?
 
     /// The finished task's card, while the setup checklist shows.
     private var litCardID: UUID? {
@@ -75,6 +77,9 @@ struct BoardContent: View {
             }
             scrollingCards
         }
+        .sheet(isPresented: $isManagingLabels, content: labelsManager)
+        .sheet(isPresented: Binding(get: { labelTask != nil }, set: { if !$0 { labelTask = nil } }),
+               content: labelsEditor)
         .onChange(of: listGroups.flatMap(\.rows).map(\.id), initial: true) { _, ids in
             guard navigator.boardLayout == .list else { return }
             if let selected = navigator.selectedListRowID, ids.contains(selected) { return }
@@ -100,6 +105,9 @@ struct BoardContent: View {
             agentPicker
             Spacer(minLength: 0)
             layoutPicker
+            if context != nil {
+                Button(WorkspaceLabelCopy.manage.text) { isManagingLabels = true }
+            }
             Toggle(BoardCopy.showCancelled.text, isOn: $model.showCancelled)
                 .toggleStyle(.checkbox)
                 .font(.system(size: Tokens.FontSize.small))
@@ -132,11 +140,25 @@ struct BoardContent: View {
     @ViewBuilder private var cards: some View {
         if navigator.boardLayout == .list {
             BoardListRows(groups: listGroups, projects: projects, asOf: model.asOf,
-                          selected: navigator.selectedListRowID, select: navigator.selectListRow, open: open)
+                          selected: navigator.selectedListRowID, select: navigator.selectListRow, open: open,
+                          setLabels: { id in beginSettingLabels(id) })
         } else {
             BoardLanes(lanes: model.lanes(matching: navigator.boardFilter),
                        open: open, selected: navigator.selectedBoardTaskID)
                 .padding(.bottom, 8)
+        }
+    }
+
+    @ViewBuilder private func labelsManager() -> some View {
+        if let context {
+            LabelManagerSheet(model: context.workspaceLabels, dismiss: { isManagingLabels = false })
+        }
+    }
+
+    @ViewBuilder private func labelsEditor() -> some View {
+        if let context, let labelTask {
+            TaskLabelsSheet(task: labelTask, labels: context.workspaceLabels, dismiss: { self.labelTask = nil },
+                            onSave: { await model.load() })
         }
     }
 
@@ -151,6 +173,10 @@ struct BoardContent: View {
         .frame(width: 120)
     }
 
+    private func beginSettingLabels(_ id: UUID) {
+        labelTask = context?.taskPageModel(for: id)
+    }
+
     private var listControls: some View {
         HStack {
             Picker(BoardListCopy.grouping.text, selection: $navigator.boardGrouping) {
@@ -162,6 +188,9 @@ struct BoardContent: View {
                 ForEach(ViewSorting.allCases, id: \.self) { sorting in
                     Text(BoardListCopy.sorting(sorting)).tag(sorting)
                 }
+            }
+            if context != nil, let id = navigator.selectedBoardTaskID {
+                Button(WorkspaceLabelCopy.setLabels.text) { beginSettingLabels(id) }
             }
         }
         .fixedSize(horizontal: true, vertical: false)
