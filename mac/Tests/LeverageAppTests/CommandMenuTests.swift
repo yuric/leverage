@@ -58,7 +58,11 @@ struct CommandMenuTests {
         ]
         let second = NeedsYouFixtures.pastRound(seq: 5)
         let open = Locked([first, second])
+        let page = TaskPage(
+            task: TaskSummary(id: first.aboutID, title: "Budget task", state: .working, budgetCap: 10, spent: 10),
+            reviewerSeatExists: true, asOfSeq: 5)
         rig.owner.script {
+            $0.task = { _ in page }
             $0.listInbox = { _, _ in InboxPage(items: open.value, nextAfterSeq: 5) }
             $0.submitSolution = { _, key in .refused(
                 Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .changeTaskCap) }

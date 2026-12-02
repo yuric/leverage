@@ -21,7 +21,9 @@ struct NumberedSolutionTests {
         var shown = item(.taskBudgetReached, choices: [cap])
         let open = Locked([shown])
         let owner = NeedsYouFixtures.owner(open: open)
+        let page = Self.budgetPage(shown.aboutID)
         owner.script {
+            $0.task = { _ in page }
             $0.submitSolution = { _, key in .refused(
                 Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .changeTaskCap) }
         }
@@ -41,30 +43,61 @@ struct NumberedSolutionTests {
         #expect(model.failure(for: row.id) != nil)
     }
 
-    @Test func recommendedRaiseNeedsAnAmountEvenWhenTheEditorWasNotPrefilled() async throws {
-        let option = InboxSolution(choice: .raiseCap, text: "Raise the cap.", recommended: true)
+    @Test(arguments: [false, true])
+    func raiseNeedsAnAmountAboveTheCurrentCapAndSpend(recommended: Bool) async throws {
+        let option = InboxSolution(choice: .raiseCap, text: "Raise the cap.", recommended: recommended)
         let shown = item(.taskBudgetReached, choices: [option])
         let owner = NeedsYouFixtures.owner(open: Locked([shown]))
+        let page = Self.budgetPage(shown.aboutID, spent: 20)
         owner.script {
+            $0.task = { _ in page }
             $0.submitSolution = { _, key in .completed(nil, key: key.value, command: .changeTaskCap) }
         }
         let model = NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { _, _ in }, locale: Locale(identifier: "en_US"))
         await model.pick(number: 1, on: model.row(for: shown))
         #expect(model.solutionText.isEmpty)
-        for bad in ["", " ", "0"] {
+        for bad in ["", " ", "invalid", "0", "9", "10", "15", "20", "20.0000001"] {
             model.solutionText = bad
             #expect(!model.canConfirmSolution)
         }
-        model.solutionText = " "
+        model.solutionText = "20"
         await model.confirmSolution()
         #expect(owner.calls.allSatisfy { $0.operation != .changeTaskCap })
 
-        model.solutionText = "18.25"
+        model.solutionText = "20.000001"
         #expect(model.canConfirmSolution)
         await model.confirmSolution()
         let command = try #require(owner.calls.first { $0.operation == .changeTaskCap })
-        #expect(command.body?["budget_cap"] == .number(18.25))
+        #expect(command.body?["budget_cap"] == .number(20.000001))
         #expect(command.body?["binding"]?["shown_values"] == .object([:]))
+    }
+
+    @Test func aNewCapMustExceedTheCurrentCapAndTheServerCanRejectAnAmountInline() async throws {
+        let shown = item(.taskBudgetReached, choices: [InboxSolution(choice: .raiseCap, text: "Raise the cap.")])
+        let owner = NeedsYouFixtures.owner(open: Locked([shown]))
+        let page = Self.budgetPage(shown.aboutID, cap: 20)
+        let reason = "Enter a cap above both the current cap and the reported spend, with up to six decimal places."
+        owner.script {
+            $0.task = { _ in page }
+            $0.submitSolution = { _, key in .refused(
+                Refusal(code: .invalidState, ruleID: nil, reason: reason), key: key.value, command: .changeTaskCap) }
+        }
+        let model = NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { _, _ in }, locale: Locale(identifier: "en_US"))
+        await model.pick(number: 1, on: model.row(for: shown))
+        model.solutionText = "15"
+        #expect(!model.canConfirmSolution)
+        model.solutionText = "21"
+        #expect(model.canConfirmSolution)
+        await model.confirmSolution()
+        #expect(model.solutionEditor?.id == shown.id)
+        #expect(model.solutionText == "21")
+        #expect(model.failure(for: shown.id) == reason)
+        #expect(model.unavailableSolution == nil)
+    }
+
+    private static func budgetPage(_ id: UUID, cap: Decimal = 10, spent: Decimal = 10) -> TaskPage {
+        TaskPage(task: TaskSummary(id: id, title: "Budget task", state: .working, budgetCap: cap, spent: spent),
+                 reviewerSeatExists: true, asOfSeq: 1)
     }
 
     @Test func openTaskContextUsesTheShownItemRevisionAndHonorsARefusal() async {
