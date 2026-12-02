@@ -13,7 +13,9 @@ SIGNED = "Leverage-signed-candidate.dmg"
 DMG = "Leverage-macOS-arm64.dmg"
 SUMS = "SHA256SUMS"
 RECEIPT = "build.json"
+APPCAST = "Leverage-appcast.xml"
 FINAL = {DMG, SUMS, RECEIPT}
+FINAL_WITH_APPCAST = FINAL | {APPCAST}
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 SHA = r"[0-9a-f]{64}"
 
@@ -25,6 +27,17 @@ def require(condition, reason):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def appcast_identity(assets):
+    if APPCAST not in assets:
+        return None
+    require(assets.keys() == FINAL_WITH_APPCAST and not assets[DMG].get("label"),
+            "Unexpected appcast before notarization is finalized")
+    appcast = assets[APPCAST]
+    require(type(appcast["id"]) is int and appcast["id"] > 0
+            and re.fullmatch("sha256:" + SHA, appcast["digest"] or ""), "Invalid appcast identity")
+    return appcast["id"], appcast["digest"]
 
 
 class Draft:
@@ -39,8 +52,9 @@ class Draft:
         require(release["draft"] and release["tag_name"] == self.tag
                 and release["prerelease"] == ("-beta." in self.tag), "Incorrect release or no longer a draft")
         assets = {a["name"]: a for a in release["assets"]}
-        require(len(assets) == len(release["assets"]) and assets.keys() <= FINAL | {SIGNED},
+        require(len(assets) == len(release["assets"]) and assets.keys() <= FINAL_WITH_APPCAST | {SIGNED},
                 "Duplicate or unexpected draft assets")
+        appcast_identity(assets)
         # GitHub can retain an empty "starter" asset after an interrupted upload.
         # Only the serialized workflow may clean up its own failed final upload.
         starters = [a for a in assets.values() if a["state"] == "starter"]
@@ -68,7 +82,7 @@ class Draft:
                 subprocess.run(cmd, stdout=stream, check=True)
             return
         data = subprocess.check_output(cmd)
-        require("sha256:" + digest(data) == asset["digest"], "Downloaded asset digest mismatch")
+        require("sha256:" + digest(data) == asset["digest"], f"Downloaded {asset['name']} digest mismatch")
         return data
 
     def upload(self, file, label=""):
@@ -95,13 +109,15 @@ def receipt(data, tag, source, sha):
 
 def stage(draft, tag, source, candidate, mode, folder):
     assets = draft.inspect(candidate if mode != "verify" else None)
+    original_appcast = appcast_identity(assets)
+    expected_final = FINAL_WITH_APPCAST if original_appcast else FINAL
 
     def checked_input(current):
         if SIGNED in current:
             require(candidate and current[SIGNED]["digest"] == "sha256:" + candidate,
                     "Signed input changed")
         else:
-            require(current.keys() == FINAL, "Missing original signed input")
+            require(current.keys() == expected_final, "Missing original signed input")
 
     checked_input(assets)
     if DMG not in assets:
@@ -153,13 +169,16 @@ def stage(draft, tag, source, candidate, mode, folder):
     # Re-read by immutable release and asset IDs before removing anything. The
     # workflow's concurrency group serializes every writer of the final set.
     final = draft.inspect()
+    require(appcast_identity(final) == original_appcast, "Final appcast changed during staging")
     checked_input(final)
+    if original_appcast:
+        draft.read(final[APPCAST])
     require(FINAL <= final.keys() and final[DMG]["id"] == disk["id"] and final[DMG]["digest"] == disk["digest"]
             and (final[DMG].get("label") or "") == label
             and json.loads(draft.read(final[RECEIPT])) == data and draft.read(final[SUMS]) == sidecars[SUMS],
             "Final asset set changed during staging")
     if mode == "verify":
-        require(final.keys() == FINAL and not label, "Draft still requires serialized cleanup")
+        require(final.keys() == expected_final and not label, "Draft still requires serialized cleanup")
         return False
     if label:
         draft.clear_label(disk)
@@ -167,8 +186,8 @@ def stage(draft, tag, source, candidate, mode, folder):
         require(final[SIGNED]["id"] == assets[SIGNED]["id"], "Signed candidate was replaced")
         draft.delete(final[SIGNED])
     verified = draft.inspect()
-    require(verified.keys() == FINAL and all(verified[n]["id"] == final[n]["id"] and
-            verified[n]["digest"] == final[n]["digest"] for n in FINAL) and not verified[DMG].get("label"),
+    require(verified.keys() == expected_final and all(verified[n]["id"] == final[n]["id"] and
+            verified[n]["digest"] == final[n]["digest"] for n in expected_final) and not verified[DMG].get("label"),
             "Final draft changed during cleanup")
     return False
 

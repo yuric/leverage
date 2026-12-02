@@ -25,6 +25,11 @@ let defaultLane = "all"
 let lane = Context.environment["LEVERAGE_ONLY"].flatMap { $0.isEmpty ? nil : $0 } ?? defaultLane
 let lanes = ["kit", "runner", "helper", "services", "app", "mcp", "e2e", "all"]
 precondition(lanes.contains(lane), "LEVERAGE_ONLY must be one of \(lanes.dropLast().joined(separator: ", ")), or unset")
+#if os(Linux)
+let publicRelease = false
+#else
+let publicRelease = Context.environment["LEVERAGE_PUBLIC_RELEASE"] == "1"
+#endif
 
 func when(_ names: String...) -> Bool { lane == "all" || names.contains(lane) }
 
@@ -67,9 +72,17 @@ if when("services") {
 if when("app") {
     // In the `app` lane the services are not built: Live.swift checks
     // canImport(LeverageAppServices).
-    let appDependencies: [Target.Dependency] = lane == "all" ? [kit, "LeverageAppServices"] : [kit]
+    var appDependencies: [Target.Dependency] = lane == "all" ? [kit, "LeverageAppServices"] : [kit]
+    if publicRelease {
+        appDependencies.append(.product(name: "Sparkle", package: "Sparkle"))
+    }
     products.append(.executable(name: "LeverageApp", targets: ["LeverageApp"]))
-    targets.append(.executableTarget(name: "LeverageApp", dependencies: appDependencies))
+    targets.append(.executableTarget(
+        name: "LeverageApp",
+        dependencies: appDependencies,
+        linkerSettings: publicRelease ? [
+            .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
+        ] : []))
     targets.append(.testTarget(
         name: "LeverageAppTests", dependencies: [kit, "LeverageApp", support]))
 }
@@ -90,5 +103,11 @@ let package = Package(
         .macOS(.v14)
     ],
     products: products,
+    dependencies: publicRelease ? [
+        // Pin the audited Sparkle release by immutable source revision. SwiftPM's resolved file
+        // is conditional on this environment flag, so it is intentionally ignored per-package.
+        .package(url: "https://github.com/sparkle-project/Sparkle",
+                 revision: "79bc9e872948e47877e76f194cb0c8e0412b0b90") // 2.9.5
+    ] : [],
     targets: targets
 )

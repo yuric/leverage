@@ -71,6 +71,10 @@ The run ends when the build is done or the owner stops it.
 | **Local deployment record** | The owner's Mac was verified at `a2c63b6` on 2026-11-24. The event-log audit passed for 1 workspace and 10 events. Earlier verified deployments include `2573be4` and `300db09`. Pull requests 41 to 57 are on `main` and are not recorded as verified on the owner's Mac. |
 | **Next** | The first orchestrated run, planned in `docs/runs/first-orchestrated-run.md` (it lands in its own pull request), and Providers phase 1 (see [In flight](#in-flight)). The [subscription decisions](PRD.md#open-decisions) still have to be settled before the billing service is built. |
 
+The Update App change to FR-001 uses the existing release channel and adds
+[ADR 0027](adr/0027-owner-initiated-mac-updates.md). The owner selected
+in-place installation for signed releases and the download for source builds.
+
 ### Recent merges
 
 - App round 1. See the [contract decisions](../api/contract/decisions.md#app-round-1-ui)
@@ -3304,6 +3308,8 @@ run is also listed here until the owner has read it.
 
 | Item | What is waiting |
 | --- | --- |
+| Signed Mac update rehearsal | On a separate Mac, install a Developer ID release into Applications and update to a newer approved build of the same marketing version. Verify normal quit during download, extraction and the ready dialog. Check that Sparkle finishes cancellation before exit. Verify confirmed replacement and relaunch, helper shutdown and workspace migration. The disposable signing test verifies the two signatures and rejects altered bytes. |
+| [ADR 0027](adr/0027-owner-initiated-mac-updates.md) | Read the implementation of the owner-selected Mac update strategy, including release signing and source ordering. |
 | [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105) and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | Claude reviews and approves the change. The owner reads the profile storage decision and the questions in item 30. |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102) and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and acknowledge the PR after review. |
 | [ADR 0024](adr/0024-tokens-through-opencode.md) | The owner chose path 2a on 2026-12-01 and delegated its decisions. Read the ADR: the per-credential harness, the token on standard input, the inline opencode configuration, the key that build commands can read, the per-run spend ceiling and its budget hold. Merging it as `Accepted` is the review |

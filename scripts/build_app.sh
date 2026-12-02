@@ -11,7 +11,8 @@
 # 3. Assembles dist/Leverage.app: the four programs in Contents/MacOS; in
 #    Contents/Resources the icon and the compose file scripts/app_compose.py
 #    makes from compose.yaml; Info.plist from mac/Packaging/Info.plist with
-#    the version and the image tag.
+#    the marketing version, the API image tag and, for clean complete
+#    mainline history, the first-parent source revision.
 # 4. Signs the bundle and checks the signature and the Info.plist. The
 #    default is an ad hoc signature for development on this Mac.
 #
@@ -56,18 +57,34 @@ say() { printf 'build_app: %s\n' "$*"; }
 source="$root"
 work=$(mktemp -d "${TMPDIR:-/tmp}/leverage-build.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+commit=$(git -C "$root" rev-parse --verify HEAD 2>/dev/null || true)
+source_revision=
+if [ -n "$commit" ]; then
+  source_revision=$(python3 -I "$root/scripts/source_revision.py" "$root" "$commit" 2>/dev/null || true)
+fi
 if [ "$bundle_image" = 1 ]; then
   [ "$image" = 1 ] || { echo "build_app: --bundle-image requires building the image" >&2; exit 2; }
   [ "$(uname -m)" = arm64 ] || { echo "build_app: bundled images require an Apple Silicon Mac" >&2; exit 2; }
   commit=$(git -C "$root" rev-parse --verify HEAD)
   changes=$(git -C "$root" status --porcelain --untracked-files=all)
   [ -z "$changes" ] || { echo "build_app: use a clean checkout of the release commit" >&2; exit 1; }
+  [ -n "$source_revision" ] || { echo "build_app: public builds require complete clean mainline source history" >&2; exit 1; }
   build_id=$(uuidgen | tr "[:upper:]" "[:lower:]")
   tag="release-$build_id-arm64"
   source="$work/source"
   mkdir "$source"
   git -C "$root" archive "$commit" api compose.yaml mac scripts/app_compose.py | tar -xf - -C "$source"
-  arch=(--arch arm64 -Xswiftc -DLEVERAGE_PUBLIC_RELEASE)
+  arch=(--arch arm64)
+  LEVERAGE_PUBLIC_RELEASE=1
+fi
+case "${LEVERAGE_PUBLIC_RELEASE:-0}" in
+  0) public_release=0 ;;
+  1) public_release=1 ;;
+  *) echo 'build_app: LEVERAGE_PUBLIC_RELEASE must be 0 or 1' >&2; exit 2 ;;
+esac
+if [ "$public_release" = 1 ]; then
+  export LEVERAGE_PUBLIC_RELEASE=1
+  arch+=( -Xswiftc -DLEVERAGE_PUBLIC_RELEASE )
 fi
 
 version=$(sed -n 's/^[[:space:]]*VERSION = "\([^"]*\)"[[:space:]]*$/\1/p' "$source/api/config/application.rb")
@@ -110,14 +127,54 @@ contents="$app/Contents"
 say "assembling $app"
 rm -rf "$app"
 mkdir -p "$contents/MacOS" "$contents/Resources"
+if [ "$public_release" = 1 ]; then mkdir -p "$contents/Frameworks"; fi
 for product in LeverageApp LeverageHelper LeverageRunner LeverageMCP; do
   install -m 0755 "$bin/$product" "$contents/MacOS/$product"
 done
 
 cp "$source/mac/Packaging/Info.plist" "$contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.plist"
-plutil -replace CFBundleVersion -string "$version" "$contents/Info.plist"
+plutil -replace CFBundleVersion -string "${source_revision:-$version}" "$contents/Info.plist"
+if [ -n "$source_revision" ]; then
+  plutil -insert LeverageSourceRevision -integer "$source_revision" "$contents/Info.plist"
+fi
 plutil -replace LeverageAPIImageTag -string "$tag" "$contents/Info.plist"
+if [ "$public_release" = 1 ]; then
+  build_root=$(dirname "$(dirname "$bin")")
+  sparkle="$build_root/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+  sparkle_license="$build_root/artifacts/sparkle/Sparkle/LICENSE"
+  [ -d "$sparkle/Versions/B" ] \
+    || { echo 'build_app: public release did not resolve the pinned Sparkle framework' >&2; exit 1; }
+  [ -f "$sparkle_license" ] \
+    || { echo 'build_app: pinned Sparkle license file is missing' >&2; exit 1; }
+  ditto "$sparkle" "$contents/Frameworks/Sparkle.framework"
+  install -m 0644 "$sparkle_license" "$contents/Resources/Sparkle-LICENSE.txt"
+  set_plist_bool() {
+    local key="$1" value="$2"
+    if plutil -extract "$key" raw -o /dev/null "$contents/Info.plist" >/dev/null 2>&1; then
+      plutil -replace "$key" -bool "$value" "$contents/Info.plist"
+    else
+      plutil -insert "$key" -bool "$value" "$contents/Info.plist"
+    fi
+  }
+  set_plist_bool SUEnableAutomaticChecks false
+  set_plist_bool SUAllowsAutomaticUpdates false
+  set_plist_bool SUAutomaticallyUpdate false
+  set_plist_bool SUVerifyUpdateBeforeExtraction true
+  set_plist_bool SURequireSignedFeed true
+  if [ "$bundle_image" = 1 ]; then
+    generate_keys="$build_root/artifacts/sparkle/Sparkle/bin/generate_keys"
+    [ -x "$generate_keys" ] \
+      || { echo 'build_app: pinned Sparkle generate_keys tool is missing' >&2; exit 1; }
+    public_key=$("$generate_keys" --account leverage-production -p)
+    [[ "$public_key" =~ ^[A-Za-z0-9+/]{43}=$ ]] \
+      || { echo 'build_app: Leverage Sparkle Keychain account returned an invalid public key' >&2; exit 1; }
+    decoded_bytes=$(printf '%s' "$public_key" | base64 -D | wc -c | tr -d ' ')
+    [ "$decoded_bytes" = 32 ] \
+      || { echo 'build_app: Sparkle public key is not 32 bytes' >&2; exit 1; }
+    plutil -insert SUPublicEDKey -string "$public_key" "$contents/Info.plist"
+  fi
+fi
 printf 'APPL????' > "$contents/PkgInfo"
 
 compose_args=()
@@ -158,10 +215,38 @@ fi
 for product in LeverageHelper LeverageRunner LeverageMCP; do
   codesign "${signing[@]}" "$contents/MacOS/$product"
 done
+if [ "$public_release" = 1 ]; then
+  sparkle="$contents/Frameworks/Sparkle.framework"
+  sparkle_version="$sparkle/Versions/B"
+  codesign "${signing[@]}" "$sparkle_version/XPCServices/Installer.xpc"
+  codesign "${signing[@]}" --preserve-metadata=entitlements "$sparkle_version/XPCServices/Downloader.xpc"
+  codesign "${signing[@]}" "$sparkle_version/Autoupdate"
+  codesign "${signing[@]}" "$sparkle_version/Updater.app"
+  codesign "${signing[@]}" "$sparkle"
+fi
 codesign "${signing[@]}" "$app"
 
 plutil -lint "$contents/Info.plist"
 codesign --verify --deep --strict "$app"
+if [ "$public_release" = 1 ]; then
+  otool -L "$contents/MacOS/LeverageApp" \
+    | grep -Fq '@rpath/Sparkle.framework/Versions/B/Sparkle' \
+    || { echo 'build_app: LeverageApp is not linked to embedded Sparkle' >&2; exit 1; }
+  otool -l "$contents/MacOS/LeverageApp" \
+    | grep -Fq '@executable_path/../Frameworks' \
+    || { echo 'build_app: LeverageApp has no runtime path to embedded Sparkle' >&2; exit 1; }
+  codesign --verify --deep --strict "$contents/Frameworks/Sparkle.framework"
+  [ -s "$contents/Resources/Sparkle-LICENSE.txt" ] \
+    || { echo 'build_app: Sparkle license was not copied into the app bundle' >&2; exit 1; }
+  if [ "$bundle_image" = 1 ]; then
+    [ "$(plutil -extract SUPublicEDKey raw -o - "$contents/Info.plist")" = "$public_key" ]
+    [ "$(plutil -extract SUEnableAutomaticChecks raw -o - "$contents/Info.plist")" = false ]
+    [ "$(plutil -extract SUAllowsAutomaticUpdates raw -o - "$contents/Info.plist")" = false ]
+    [ "$(plutil -extract SUAutomaticallyUpdate raw -o - "$contents/Info.plist")" = false ]
+    [ "$(plutil -extract SUVerifyUpdateBeforeExtraction raw -o - "$contents/Info.plist")" = true ]
+    [ "$(plutil -extract SURequireSignedFeed raw -o - "$contents/Info.plist")" = true ]
+  fi
+fi
 if [ -n "$identity" ]; then
   codesign -d --verbose=2 "$app" 2>&1 | awk '
     /^Authority=Developer ID Application:/ { signed = 1 }

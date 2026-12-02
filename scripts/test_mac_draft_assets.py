@@ -14,6 +14,8 @@ spec.loader.exec_module(release)
 TAG, SOURCE = "v0.1.0-beta.1", "a" * 40
 INPUT = b"one signed input"
 DISK = b"previously notarized bytes"
+APPCAST_NAME = "Leverage-appcast.xml"
+APPCAST = b"immutable signed feed bytes"
 HASH = release.digest(INPUT)
 BUILD, APPLE = "b9d94129-889c-46af-809a-fd5b4510030c", "a5ae1fdd-89cf-467e-82f4-8d1d8da6d82a"
 DATA = dict(id=BUILD, version="0.1.0", tag=TAG, source_commit=SOURCE,
@@ -41,6 +43,8 @@ class MemoryDraft:
         if destination:
             destination.write_bytes(data)
         else:
+            release.require("sha256:" + release.digest(data) == asset["digest"],
+                            f"Downloaded {asset['name']} digest mismatch")
             return data
 
     def record(self, event):
@@ -98,6 +102,66 @@ class DraftTests(unittest.TestCase):
         draft.insert(release.RECEIPT, json.dumps(data).encode())
         draft.insert(release.SUMS, f'{DATA["sha256"]}  {release.DMG}\n'.encode())
         return draft
+
+    def test_finalized_appcast_is_verified_by_asset_id_and_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            draft = self.legacy_draft()
+            del draft.assets[release.SIGNED]
+            draft.insert(APPCAST_NAME, APPCAST)
+            original = copy.deepcopy(draft.assets)
+            with patch.object(draft, "read", wraps=draft.read) as reads:
+                for mode in ("verify", "prepare", "finish"):
+                    self.assertFalse(self.run_stage(draft, Path(tmp), mode, None))
+                self.assertIn(original[APPCAST_NAME], [call.args[0] for call in reads.call_args_list])
+            self.assertEqual(draft.assets, original)
+            self.assertEqual(draft.contents[APPCAST_NAME], APPCAST)
+            self.assertEqual(draft.events, [])
+
+    def test_never_accepts_appcast_on_partial_notarization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for partial in (release.SIGNED, release.SUMS, release.RECEIPT, release.DMG, "recovery label"):
+                with self.subTest(partial=partial):
+                    draft = self.legacy_draft()
+                    if partial != release.SIGNED:
+                        del draft.assets[release.SIGNED]
+                        if partial == "recovery label":
+                            draft.assets[release.DMG]["label"] = "notary recovery marker"
+                        else:
+                            del draft.assets[partial]
+                    draft.insert(APPCAST_NAME, APPCAST)
+                    with self.assertRaisesRegex(ValueError, "appcast"):
+                        self.run_stage(draft, Path(tmp), "prepare")
+                    self.assertEqual(draft.events, [])
+
+    def test_will_not_accept_a_replaced_or_mismatched_appcast(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for metadata in ("id", "digest", "content"):
+                with self.subTest(metadata=metadata):
+                    draft = self.legacy_draft()
+                    del draft.assets[release.SIGNED]
+                    draft.insert(APPCAST_NAME, APPCAST)
+                    original = draft.inspect()
+                    changed = draft.inspect()
+                    if metadata == "content":
+                        draft.contents[APPCAST_NAME] = b"different bytes"
+                    else:
+                        changed[APPCAST_NAME][metadata] = 23 if metadata == "id" else "sha256:" + "1" * 64
+                    with patch.object(draft, "inspect", side_effect=[original, changed]):
+                        with self.assertRaisesRegex(ValueError, "appcast"):
+                            self.run_stage(draft, Path(tmp), "verify", None)
+                    self.assertEqual(draft.events, [])
+
+    def test_partial_notarization_never_cleans_up_when_appcast_present(self):
+        signed = dict(id=10, name=release.SIGNED, state="uploaded", digest="sha256:" + HASH)
+        starter = dict(id=11, name=release.DMG, state="starter", size=0, digest=None)
+        feed = dict(id=12, name=APPCAST_NAME, state="uploaded", digest="sha256:" + release.digest(APPCAST))
+        remote = dict(draft=True, tag_name=TAG, prerelease=True, assets=[signed, starter, feed])
+        draft = release.Draft.__new__(release.Draft)
+        draft.tag, draft.path = TAG, "release-by-immutable-id"
+        with patch.object(release.subprocess, "check_output", return_value=json.dumps(remote)), patch.object(draft, "delete") as delete:
+            with self.assertRaisesRegex(ValueError, "appcast"):
+                draft.inspect(HASH)
+            delete.assert_not_called()
 
     def test_existing_complete_receipt_deletes_only_original_candidate(self):
         with tempfile.TemporaryDirectory() as tmp:

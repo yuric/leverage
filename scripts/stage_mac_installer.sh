@@ -36,7 +36,11 @@ fi
 jq -e --arg tag "$tag" '.isDraft and .tagName == $tag' "$tmp/release.json" >/dev/null || {
   echo 'Staging requires an unpublished draft.' >&2; exit 1;
 }
-if jq -e '[.assets[].name] | sort == ["Leverage-macOS-arm64.dmg","SHA256SUMS","build.json"]' "$tmp/release.json" >/dev/null; then
+# An existing completed draft may also carry the signed appcast. The verifier
+# checks the exact asset set and ties each download to its GitHub asset ID.
+if jq -e --arg input "$input" '
+  .assets | length > 0 and (all(.[]; .name != $input) or any(.[]; .name == "Leverage-appcast.xml"))
+' "$tmp/release.json" >/dev/null; then
   python3 -I scripts/mac_draft_assets.py verify "$tag" "$source_commit" "$tmp"
   echo "The notarized draft for $tag is staged."
   exit 0

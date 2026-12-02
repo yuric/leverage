@@ -5,6 +5,7 @@ import SwiftUI
 struct RootView: View {
     let model: AppModel
     var settingsAreOpen = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -28,6 +29,10 @@ struct RootView: View {
                                 .padding(6)
                         }
                         AppShell(context: context, settingsAreOpen: settingsAreOpen, signOut: model.signOut)
+                            .environment(model)
+                            .task(id: scenePhase) {
+                                if scenePhase == .active { await model.watchSourceUpdates() }
+                            }
                     }
                 }
             }
