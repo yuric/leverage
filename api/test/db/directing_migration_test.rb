@@ -10,6 +10,29 @@ class DirectingMigrationTest < ActiveSupport::TestCase
 
   DIRECTING_MIGRATIONS = [ AddDirectingTaskData, CreateDirectingSolutions, CreateDirectingChat, CreateDirectingViews ].freeze
 
+  # These fixtures start at the earlier schema. Other committing tests in a
+  # Rails worker can already have recommendation jobs that never existed there.
+  def before_setup
+    @original = ActiveRecord::Base.connection_db_config
+    name = "directing_migration_#{SecureRandom.hex(6)}"
+    @scratch = @original.configuration_hash.merge(database: name)
+    connection = ActiveRecord::Base.lease_connection
+    connection.execute("CREATE DATABASE #{connection.quote_table_name(name)}")
+    ActiveRecord::Tasks::DatabaseTasks.structure_load(@scratch, Rails.root.join("db/structure.sql").to_s)
+    ActiveRecord::Base.establish_connection(@scratch)
+    super
+  end
+
+  def after_teardown
+    super
+  ensure
+    if @scratch
+      ActiveRecord::Base.establish_connection(@original)
+      connection = ActiveRecord::Base.lease_connection
+      connection.execute("DROP DATABASE IF EXISTS #{connection.quote_table_name(@scratch.fetch(:database))}")
+    end
+  end
+
   test "the four Directing agents migrations roll down and back up on an empty workspace" do
     round_trip
 
