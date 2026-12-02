@@ -1537,4 +1537,4 @@ missing from this list):
 - [0026. Store profile images on S3 with Active Storage](adr/0026-store-profile-images-on-s3-with-active-storage.md)
 - [0027. Owner-initiated Mac updates](adr/0027-owner-initiated-mac-updates.md)
 - [0028. Host the account service on AWS, with a web task role for images](adr/0028-host-the-account-service-with-a-web-task-role.md)
-- [0029. Host apps on Lambda and Aurora in a shared apps account](adr/0029-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
+- [0030. Host apps on Lambda and Aurora in a shared apps account](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
