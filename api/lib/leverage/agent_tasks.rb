@@ -78,6 +78,6 @@ module Leverage
 
     def cap_items(ctx) = InboxItem.where(workspace_id: ctx.workspace.id, kind: CAP_ITEM, state: "open")
 
-    private_class_method :creations, :at_cap?, :cap_items
+    private_class_method :at_cap?, :cap_items
   end
 end

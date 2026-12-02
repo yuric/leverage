@@ -83,7 +83,10 @@ module Leverage
         @project_id = project_id
         @seat_id = ctx.request.caller_id if ctx.request.caller_kind == "seat"
         @existing = task ? TaskTags.current(task).order(:added_at, :id).index_by(&:id) : {}
-        kept, @added = submitted.partition { |input| input.key?("id") }
+        definitions = submitted.map do |input|
+          input.merge(input.slice("id", "target_task_id").transform_values { |id| id&.downcase })
+        end
+        kept, @added = definitions.partition { |input| input.key?("id") }
         @kept = kept.index_by { |input| input["id"] }
         @duplicate_ids = kept.size != @kept.size
         @removed = replace ? @existing.except(*@kept.keys).values : []

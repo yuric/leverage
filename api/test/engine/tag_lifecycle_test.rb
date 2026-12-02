@@ -33,7 +33,7 @@ class TagLifecycleTest < ActiveSupport::TestCase
   test "a Submit which completed first refuses a Blocked tag and an upgrade to Blocked, also in Finishing" do
     working = ready_to_submit(@builder)
     assert_completed seat_command(@builder, "submit", submit_body(working))
-    [ working.reload, scenario.finishing_task(builder: @builder) ].each do |task|
+    [ working.reload, scenario.finishing_task(builder: @builder, actions: [ { state: "requested", description: "Publish the example." } ]) ].each do |task|
       warning = add(task, kind: "warning", statement: "Check the sample.")
       assert_empty events_written {
         assert_refused "invalid_state", owner_command("add_tag", { "id" => task.id, "kind" => "blocked", "statement" => "Sample." })

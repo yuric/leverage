@@ -10,7 +10,7 @@ module Leverage
 
         def refusals(ctx)
           codes = [ state_refusal(@task.state) ].compact
-          codes << "invalid_state" if @seats.empty? || ctx.request.params.fetch("seat_ids").sort != @seats
+          codes << "invalid_state" if @seats.empty? || ctx.request.params.fetch("seat_ids").map(&:downcase).sort != @seats
           codes
         end
 
