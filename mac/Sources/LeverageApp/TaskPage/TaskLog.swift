@@ -389,6 +389,7 @@ enum TaskLog {
         case .viewSaved: return TaskPageCopy.logViewSaved.text
         case .viewRemoved: return TaskPageCopy.logViewRemoved.text
         case .inboxNoteAdded: return TaskPageCopy.logInboxNoteAdded.text
+        case .inboxRevised: return TaskPageCopy.logInboxRevised.text
         case .seatCapabilitiesDeclared: return TaskPageCopy.logSeatCapabilitiesDeclared.text
         case .accessResponseSaved: return TaskPageCopy.logAccessResponseSaved.text
         case .accessResponseRead: return TaskPageCopy.logAccessResponseRead.text

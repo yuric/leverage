@@ -180,7 +180,7 @@ module Leverage
       comments = if ids.empty?
         {}
       else
-        Comment.where(workspace_id: workspace_id, task_id: work_claim_task_id(result), id: ids).index_by(&:id)
+        Comment.with_content.where(workspace_id: workspace_id, task_id: work_claim_task_id(result), id: ids).index_by(&:id)
       end
       snapshot = ids.filter_map { |id| Comments.shape(comments[id]) if comments.key?(id) }
       result.merge("briefing" => briefing.merge("comments" => snapshot))

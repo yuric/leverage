@@ -2,6 +2,8 @@ require "digest"
 require "json"
 require "set"
 require "time"
+require_relative "http_calls"
+require_relative "openapi_assertions"
 
 # Runs a golden trace through the engine (PRD test 8; milestone 2 plan TS-8)
 # and compares what it writes with what the trace expects, event for event
@@ -10,7 +12,8 @@ require "time"
 # The trace's setup (the owner, the helper, the credentials, the seats and
 # the projects, with the ids TraceBinder gives their symbols) is built by
 # Scenario#seed, which appends the setup's events through EventLog; only the
-# trace's commands go through Transitions.apply.
+# trace’s commands go through Transitions.apply. Reads reach the actual API with
+# the calling seat’s, owner’s or helper’s token.
 #
 # The engine makes its own ids and reads its own clock (EN-18); the reclaim timer
 # uses an elapsed clock because its expiry event is immutable. A trace's symbols are matched, not bound in advance:
@@ -200,7 +203,7 @@ class TraceRunner
       place_polls(command)
       if command.fetch("caller") == "app"
         make_due(command, index)
-        together = following && following.fetch("caller") != "app" && following.fetch("at") == command.fetch("at")
+        together = following && following.fetch("caller") != "app" && following.fetch("command") != "read" && following.fetch("at") == command.fetch("at")
         with_timer_clock(command, index) do
           if together
             run_command(following, index + 1, timer: [ command, index ])
@@ -332,7 +335,44 @@ class TraceRunner
 
   # --- running -----------------------------------------------------------
 
+  # GETs use the actual controller, seat token and database. The access
+  # read is significant even on a repeat: compare every row written since
+  # this request started, including when the trace expects none.
+  def run_read(command, index, token)
+    where = label(command, index)
+    @command_seconds = seconds(command.fetch("at"))
+    operation = HttpCalls.operation(command.fetch("operation_id"))
+    path = HttpCalls.path(operation.fetch("operation_id"), resolve(command.fetch("path_params")))
+    before = scenario.workspace.reload.last_seq
+    session = ActionDispatch::Integration::Session.new(Rails.application)
+    session.get(path, params: resolve(command.fetch("query", {})), headers: { "Authorization" => "Bearer #{token}" })
+    response = session.response
+    expect = command.fetch("expect")
+    written = Event.where(workspace_id: workspace_id).where("seq > ?", before).order(:seq).to_a
+    compare_events(expect.fetch("events"), written, where)
+    compare_steps([ expect ], written, where)
+    return fail_at(where, "GET answered #{response.status}, expected 200") unless response.status == 200
+
+    pointer = Leverage::Contract.openapi.dig("paths", operation.fetch("path"), "get", "responses", "200", "content", "application/json", "schema", "$ref")
+    result = response.parsed_body
+    errors = OpenapiAssertions.schemer.ref(pointer).validate(result).map { |error| error.fetch("error") }
+    return fail_at(where, "GET response does not match #{pointer}: #{errors.inspect}") unless errors.empty?
+
+    expect.fetch("result_fields", {}).each { |field, value| match_value(value, result[field], where, "result #{field}") }
+  end
+
+  def read_token(command)
+    kind, id = caller_of(command)
+    case kind
+    when "seat" then scenario.token_for(Seat.find(id))
+    when "owner" then scenario.token_for(scenario.owner_session(User.find(id)))
+    when "helper" then scenario.token_for(Helper.find(id))
+    end
+  end
+
   def run_command(command, index, timer: nil)
+    return run_read(command, index, read_token(command)) if command.fetch("command") == "read"
+
     where = label(command, index)
     caller_kind, caller_id = caller_of(command)
     params = request_params(command, caller_id)
@@ -584,11 +624,22 @@ class TraceRunner
     end
     EVENT_IDS.each { |field| match_id(event.fetch(field), row[field], at, field) }
     match_event(event.fetch("cause_id"), row.cause_id, at, "cause_id")
-    command_id = event.fetch("command_id")
-    fail_at(at, "command_id #{row.command_id.inspect}, expected #{command_id.inspect}") if (command_id && key_id(command_id)) != row.command_id
+    key = event.fetch("command_id")
+    if (match = Leverage::Contract::TraceBinder::ACCESS_READ_KEY.match(key.to_s))
+      command_id = AccessRequest.response_read_key(bound(match[1]))
+    else
+      command_id = key && key_id(key)
+    end
+    fail_at(at, "command_id #{row.command_id.inspect}, expected #{key.inspect}") if row.command_id != command_id
     match_time(event.fetch("at"), row.at, at, "at")
     match_time(event.fetch("effective_at"), row.effective_at, at, "effective_at")
-    match_value(event.fetch("payload"), row.payload, at, "payload")
+    payload = event.fetch("payload")
+    if row.type == "task.released" && payload["tag_revisions"]
+      # The release writer orders this complete set by database UUID.
+      # Trace symbols acquire those UUIDs when each tag is added.
+      payload = payload.merge("tag_revisions" => payload.fetch("tag_revisions").sort_by { |tag| bound(tag.fetch("tag_id")) })
+    end
+    match_value(payload, row.payload, at, "payload")
     note_lease(event, row)
   end
 

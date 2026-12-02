@@ -105,6 +105,7 @@
     {"type": "view.saved", "group": "Views", "subject_kinds": ["view"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "view.removed", "group": "Views", "subject_kinds": ["view"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "inbox.note_added", "group": "Needs you", "subject_kinds": ["inbox_item"], "schema_versions": [1], "written_as_side_event": false},
+    {"type": "inbox.revised", "group": "Needs you", "subject_kinds": ["inbox_item"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "mention.rearmed", "group": "Mentions", "subject_kinds": ["mention"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "seat.capabilities_declared", "group": "Projects and seats", "subject_kinds": ["seat"], "schema_versions": [1], "written_as_side_event": false},
     {"type": "access.response_saved", "group": "Access requests", "subject_kinds": ["access_request"], "schema_versions": [1], "written_as_side_event": false},
@@ -148,7 +149,7 @@
     {"code": "dependency_cycle", "precedence": 16, "claims_only": false, "owner_only": false},
     {"code": "mention_limit", "precedence": 17, "claims_only": false, "owner_only": false},
     {"code": "workspace_locked", "precedence": null, "claims_only": false, "owner_only": false},
-    {"code": "not_eligible", "precedence": null, "claims_only": false, "owner_only": false, "commands": ["claim", "claim_review", "claim_job", "set_delegate"]}
+    {"code": "not_eligible", "precedence": null, "claims_only": false, "owner_only": false, "commands": ["claim", "claim_review", "claim_job", "set_delegate", "post_chat_message"]}
   ],
   "check_results": ["passed", "failed", "not_applicable", "applied", "error", "withdrawn"],
   "release_reasons": [
@@ -364,7 +365,7 @@
     {"operation_id": "get_mention", "method": "GET", "path": "/v1/mentions/{id}", "caller": "any", "commands": ["read"], "tag": "agent"},
     {"operation_id": "reply_to_mention", "method": "POST", "path": "/v1/mentions/{id}/reply", "caller": "any", "commands": ["reply_to_mention"], "tag": "agent"},
     {"operation_id": "report_mention_cost", "method": "POST", "path": "/v1/mentions/{id}/cost", "caller": "any", "commands": ["report_mention_cost"], "tag": "agent"},
-    {"operation_id": "get_access_response", "method": "GET", "path": "/v1/tasks/{id}/access/{rid}", "caller": "any", "commands": ["read"], "tag": "agent"},
+    {"operation_id": "get_access_response", "method": "GET", "path": "/v1/tasks/{id}/access/{rid}", "caller": "asking_seat", "commands": ["read"], "tag": "agent"},
     {"operation_id": "resolve_tag", "method": "POST", "path": "/v1/tasks/{id}/tags/{tid}/resolve", "caller": "holder", "commands": ["resolve_tag"], "tag": "agent"},
     {"operation_id": "downgrade_tag", "method": "POST", "path": "/v1/tasks/{id}/tags/{tid}/downgrade", "caller": "holder", "commands": ["downgrade_tag"], "tag": "agent"},
     {"operation_id": "get_agent_floor", "method": "GET", "path": "/v1/owner/floor", "caller": "owner", "commands": ["read"], "tag": "owner"},
@@ -404,6 +405,7 @@
     {"kind": "propose_solutions", "input_component": "ProposeSolutionsJobInput", "result_component": "ProposeSolutionsJobResult"}
   ],
   "guards": [
+    "mention_task_request", "open_inbox_item_changed", "qualifying_solution_item_opened", "live_solution_job_for_item", "conflicting_mention_project",
     "held_owner_approval", "not_held_owner_approval", "question_task_active", "question_task_ended",
     "builder_holds_task", "approval_not_yet_overturned", "approval_already_overturned",
     "approval_asked_of_caller", "approval_not_asked_of_caller", "builder_seat_unavailable",
@@ -555,7 +557,7 @@
     "actor_kinds": ["owner", "seat", "app"],
     "caller_kinds": ["seat", "owner", "helper"],
     "operation_callers": [
-      "any", "builder", "holder", "reviewer", "worker", "job_claimer", "job_holder", "creator", "owner",
+      "any", "builder", "holder", "reviewer", "worker", "job_claimer", "job_holder", "creator", "asking_seat", "owner",
       "helper", "public"
     ],
     "operation_tags": ["agent", "owner", "helper", "infrastructure"],

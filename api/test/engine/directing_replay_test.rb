@@ -15,12 +15,15 @@ class DirectingReplayTest < ActiveSupport::TestCase
     assert_equal({ "author_kind" => "owner", "author_seat_id" => nil, "created_at" => at },
       project.fetch(:chat_messages).fetch(chat))
     apply.call("mention.created", mention)
+    assert_equal({ "state" => "waiting", "rearm_required" => false }, project.fetch(:mentions).fetch(mention))
     apply.call("mention.started", mention, { "attempt_id" => first })
     apply.call("mention.attempt_ended", mention, { "attempt_id" => first, "ending" => "timed_out" })
+    assert_equal({ "state" => "waiting", "rearm_required" => true }, project.fetch(:mentions).fetch(mention))
     apply.call("mention.rearmed", mention, { "attempt_id" => first })
+    assert_equal({ "state" => "waiting", "rearm_required" => false }, project.fetch(:mentions).fetch(mention))
     apply.call("mention.started", mention, { "attempt_id" => second })
     apply.call("mention.replied", mention, { "attempt_id" => second })
-    assert_equal "replied", project.fetch(:mentions).fetch(mention).fetch("state")
+    assert_equal({ "state" => "replied", "rearm_required" => false }, project.fetch(:mentions).fetch(mention))
     assert_equal "timed_out", project.fetch(:mention_attempts).fetch(first).fetch("ending")
     assert_equal "replied", project.fetch(:mention_attempts).fetch(second).fetch("ending")
     apply.call("chat.message_deleted", chat)
@@ -36,6 +39,21 @@ class DirectingReplayTest < ActiveSupport::TestCase
     apply.call("access.response_read", request, { "response_id" => response })
     assert_equal at, project.fetch(:access_responses).fetch(response).fetch("read_at")
     assert_nil project.fetch(:access_responses).fetch(another).fetch("read_at")
+  end
+
+  test "a withdrawal after an interrupted attempt clears the rearm requirement" do
+    projection = Leverage::Replay.project(Workspace.create!.id)
+    mention = SecureRandom.uuid
+    attempt = SecureRandom.uuid
+    apply = ->(type, payload) {
+      Leverage::Replay.project_directing(projection, Event.new(type: type, subject_id: mention, payload: payload))
+    }
+    apply.call("mention.created", {})
+    apply.call("mention.started", { "attempt_id" => attempt })
+    apply.call("mention.attempt_ended", { "attempt_id" => attempt, "ending" => "interrupted" })
+    assert_equal({ "state" => "waiting", "rearm_required" => true }, projection.fetch(:mentions).fetch(mention))
+    apply.call("mention.withdrawn", {})
+    assert_equal({ "state" => "withdrawn", "rearm_required" => false }, projection.fetch(:mentions).fetch(mention))
   end
 
   test "FR-144: an exclusion lasts exactly while the entire open Blocked tag set and revisions match" do

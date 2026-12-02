@@ -342,6 +342,14 @@ class PayloadSchemasTest < Minitest::Test
     Leverage::Contract.payload_schema(type, version)
   end
 
+  def test_revised_inbox_receipt_contains_only_the_item_and_new_revision
+    receipt = { "inbox_item_id" => "00000000-0000-4000-8000-000000000001", "revision" => 2 }
+    assert_empty Leverage::Contract.validate_payload("inbox.revised", 1, receipt)
+    [ receipt.except("inbox_item_id"), receipt.merge("revision" => 1), receipt.merge("note" => "private") ].each do |invalid|
+      refute_empty Leverage::Contract.validate_payload("inbox.revised", 1, invalid)
+    end
+  end
+
   def test_one_file_per_registered_type_and_version
     registered.each do |type, version|
       assert File.exist?(PayloadRules.file_for(type, version)), "missing payloads/#{type}.v#{version}.json"

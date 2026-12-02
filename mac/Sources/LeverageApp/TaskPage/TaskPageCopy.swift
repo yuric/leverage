@@ -43,7 +43,7 @@ enum TaskPageCopy: OwnerFacingCopy {
     case logTaskDelegationCleared, logTaskTagAdded, logTaskTagChanged
     case logTaskTagResolved, logTaskTagRemoved, logTaskLabelsChanged
     case logLabelCreated, logLabelChanged, logLabelRemoved
-    case logViewSaved, logViewRemoved, logInboxNoteAdded
+    case logViewSaved, logViewRemoved, logInboxNoteAdded, logInboxRevised
     case logSeatCapabilitiesDeclared, logAccessResponseSaved, logAccessResponseRead
     case logReleasedUnable, logReleasedNotSuited, logReleasedStopping, logReleasedSwitchedOff
     case logReleasedRemoved, logReleasedNewPrompt, logReleasedOther, logLeaseExpired
@@ -236,6 +236,7 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .logViewSaved: "A view was saved."
         case .logViewRemoved: "A view was removed."
         case .logInboxNoteAdded: "A note was added in Needs you."
+        case .logInboxRevised: "An item in Needs you changed."
         case .logSeatCapabilitiesDeclared: "An agent reported what it can do."
         case .logAccessResponseSaved: "A response was saved on the access request."
         case .logAccessResponseRead: "The asking agent read the access response."

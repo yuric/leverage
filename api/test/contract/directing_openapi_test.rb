@@ -107,6 +107,44 @@ class DirectingOpenapiTest < Minitest::Test
     refute tag.valid?({ "kind" => "warning" })
   end
 
+  def test_floor_reports_an_open_reply_attempt_and_a_task_total
+    card = schemas.fetch("FloorCard").fetch("examples").first
+    shape = validator("FloorCard")
+    assert shape.valid?(card.merge("open_mention_attempt_id" => nil))
+    refute shape.valid?(card.except("open_mention_attempt_id"))
+    replying = card.merge("state" => "replying_in_chat", "open_mention_attempt_id" => id(1),
+                          "reply_started_at" => "2026-01-01T00:00:00Z")
+    assert shape.valid?(replying)
+    refute shape.valid?(replying.merge("open_mention_attempt_id" => nil))
+    refute shape.valid?(replying.merge("reply_started_at" => nil))
+
+    work = schemas.fetch("FloorWork").fetch("examples").first
+    assert validator("FloorWork").valid?(work.merge("spent" => 200_000))
+    refute validator("FloorWork").valid?(work.merge("spent" => 100_000_000))
+  end
+
+  def test_blocked_offer_names_every_excluded_seat_without_duplicates
+    shape = validator("OfferBlockedTaskRequest")
+    assert shape.valid?({ "seat_ids" => [ id(1), id(2) ] })
+    [ [], [ id(1), id(1) ] ].each { |ids| refute shape.valid?({ "seat_ids" => ids }) }
+    refute shape.valid?({ "seat_id" => id(1) })
+    receipt = Leverage::Contract.payload_schema("task.offered_again", 1)
+    assert_equal receipt.dig("properties", "seat_ids"), schemas.dig("OfferBlockedTaskRequest", "properties", "seat_ids")
+  end
+
+  def test_mention_cost_keeps_the_run_ceiling_flag_optional_and_boolean
+    report = { "attempt_id" => id(1), "spend" => 1, "tokens" => 3 }
+    shape = validator("MentionCostRequest")
+    assert shape.valid?(report)
+    [ true, false ].each { |flag| assert shape.valid?(report.merge("run_ceiling_reached" => flag)) }
+    refute shape.valid?(report.merge("run_ceiling_reached" => "true"))
+  end
+
+  def test_only_the_asking_seat_reads_an_access_response
+    operation = Leverage::Contract.openapi.dig("paths", "/v1/tasks/{id}/access/{rid}", "get")
+    assert_equal "asking_seat", operation.fetch("x-leverage-caller")
+  end
+
   def test_agent_made_task_mentions_and_chat_do_not_expose_full_task_material
     shape = validator("MentionMaterial")
     examples = schemas.fetch("MentionMaterial").fetch("examples")

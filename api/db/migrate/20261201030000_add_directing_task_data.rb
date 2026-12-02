@@ -13,6 +13,14 @@ class AddDirectingTaskData < ActiveRecord::Migration[8.1]
     create_release_exclusions
   end
 
+  def down
+    drop_table :tag_release_exclusions
+    drop_table :task_tags
+    execute "DROP TRIGGER tasks_date_state_change ON tasks"
+    execute "DROP FUNCTION leverage_date_task_state_change()"
+    remove_columns :tasks, :state_changed_at, :delegate_seat_id
+  end
+
   private
 
   # Released and expired builder leases return Working tasks to Ready.
@@ -112,11 +120,19 @@ class AddDirectingTaskData < ActiveRecord::Migration[8.1]
       t.references :added_by_seat, type: :uuid, foreign_key: { to_table: :seats }
       t.timestamptz :added_at, null: false
       t.timestamptz :removed_at
+      t.timestamptz :content_deleted_at
 
       t.index [ :task_id, :target_task_id ], unique: true, where: "target_task_id IS NOT NULL AND removed_at IS NULL",
         name: "index_task_tags_one_live_target_per_task"
-      t.check_constraint "num_nonnulls(target_task_id, statement) = 1", name: "task_tags_one_target_or_statement"
+      t.check_constraint "num_nonnulls(target_task_id, statement) <= 1 AND " \
+        "(content_deleted_at IS NOT NULL OR num_nonnulls(target_task_id, statement) = 1)",
+        name: "task_tags_one_target_or_statement"
+      t.check_constraint "content_deleted_at IS NULL OR num_nonnulls(statement, downgrade_reason, resolution_evidence) = 0",
+        name: "task_tags_deleted_content"
       t.check_constraint "char_length(statement) BETWEEN 1 AND 200", name: "task_tags_statement_length"
+      t.check_constraint "kind IN ('blocked', 'warning')", name: "task_tags_kind"
+      t.check_constraint "state IN ('open', 'resolved')", name: "task_tags_state"
+      t.check_constraint "resolution_source IN ('holder', 'owner', 'named_task_done')", name: "task_tags_resolution_source"
       t.check_constraint "revision > 0", name: "task_tags_positive_revision"
       t.check_constraint "(added_by_kind = 'owner' AND added_by_seat_id IS NULL) OR " \
         "(added_by_kind = 'seat' AND added_by_seat_id IS NOT NULL)", name: "task_tags_added_by"

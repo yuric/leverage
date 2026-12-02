@@ -195,6 +195,11 @@ class HttpTraceRunner < TraceRunner
     @command_seconds = seconds(command.fetch("at"))
     token = @tokens.fetch(command.fetch("caller")) { raise ArgumentError, "#{where}: no token for #{command.fetch("caller")}" }
     ask_next(token, @next_before.fetch(index), where) if @next_before.key?(index)
+    if command.fetch("command") == "read"
+      run_read(command, index, token)
+      after(index)
+      return
+    end
     operation_id = command.fetch("operation_id")
     ids = resolve(command.fetch("path_params"))
     body = resolve(command.fetch("body"))

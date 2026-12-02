@@ -3,11 +3,25 @@ class CreateDirectingChat < ActiveRecord::Migration[8.1]
   def up
     # A task's deleted comments may still be named by a retained mention.
     change_column_null :comments, :text, true
+    add_column :comments, :content_deleted_at, :timestamptz
+    add_check_constraint :comments, "(text IS NULL) = (content_deleted_at IS NOT NULL)", name: "comments_deleted_text"
     create_chat_messages
     create_mentions
     add_foreign_key :chat_messages, :mentions, column: :reply_to_mention_id
     create_mention_attempts
     create_seat_capabilities
+  end
+
+  def down
+    drop_table :seat_capabilities
+    drop_table :mention_attempts
+    remove_foreign_key :chat_messages, :mentions, column: :reply_to_mention_id
+    drop_table :mentions
+    drop_table :chat_messages
+    # Earlier versions removed the rows of erased comments.
+    execute "DELETE FROM comments WHERE content_deleted_at IS NOT NULL"
+    remove_column :comments, :content_deleted_at
+    change_column_null :comments, :text, false
   end
 
   private
@@ -47,7 +61,6 @@ class CreateDirectingChat < ActiveRecord::Migration[8.1]
       t.references :owner_chat_message, type: :uuid, foreign_key: { to_table: :chat_messages }
       t.references :owner_comment, type: :uuid, foreign_key: { to_table: :comments }
       t.boolean :routed_as_orchestrator, null: false, default: false
-      t.text :entry_outcome, null: false, default: "admitted"
       t.references :source_chat_message, type: :uuid, foreign_key: { to_table: :chat_messages }
       t.references :source_comment, type: :uuid, foreign_key: { to_table: :comments }
       # No seat id means the mention is for the workspace owner.
@@ -55,13 +68,14 @@ class CreateDirectingChat < ActiveRecord::Migration[8.1]
       t.references :task, type: :uuid, foreign_key: true
       t.references :billing_project, type: :uuid, foreign_key: { to_table: :projects }
       t.text :state, null: false, default: "waiting"
+      t.boolean :rearm_required, null: false, default: false
       t.references :reply_chat_message, type: :uuid, foreign_key: { to_table: :chat_messages }, index: { unique: true }
       t.references :reply_comment, type: :uuid, foreign_key: { to_table: :comments }, index: { unique: true }
       t.jsonb :reply_outcomes, null: false, default: []
       t.timestamptz :opened_at, null: false
       t.timestamptz :closed_at
 
-      t.index [ :workspace_id, :seat_id, :opened_at ], where: "state = 'waiting'",
+      t.index [ :workspace_id, :seat_id, :opened_at ], where: "state = 'waiting' AND NOT rearm_required",
         name: "index_mentions_waiting_for_seat"
       t.index [ :workspace_id, :opened_at ], where: "author_kind = 'seat'",
         name: "index_mentions_agent_window"
@@ -75,6 +89,8 @@ class CreateDirectingChat < ActiveRecord::Migration[8.1]
       t.check_constraint "num_nonnulls(reply_chat_message_id, reply_comment_id) <= 1", name: "mentions_one_reply"
       t.check_constraint "(closed_at IS NOT NULL) = (state IN ('replied', 'withdrawn')) AND " \
         "(closed_at IS NULL OR closed_at >= opened_at)", name: "mentions_closed_state"
+      t.check_constraint "state IN ('waiting', 'started', 'replied', 'withdrawn')", name: "mentions_state"
+      t.check_constraint "NOT rearm_required OR state = 'waiting'", name: "mentions_rearm_only_waiting"
       t.check_constraint "jsonb_typeof(reply_outcomes) = 'array'", name: "mentions_array_reply_outcomes"
     end
   end
@@ -95,6 +111,7 @@ class CreateDirectingChat < ActiveRecord::Migration[8.1]
       t.index [ :workspace_id, :ends_at ], where: "ended_at IS NULL", name: "index_mention_attempts_due"
       t.check_constraint "ends_at > opened_at AND (ended_at IS NULL OR ended_at >= opened_at) AND " \
         "(ending IS NULL) = (ended_at IS NULL)", name: "mention_attempts_ending"
+      t.check_constraint "ending IN ('replied', 'timed_out', 'interrupted')", name: "mention_attempts_ending_kind"
       t.check_constraint "num_nonnulls(tokens, spend, reported_at) IN (0, 3) AND tokens >= 0 AND spend >= 0",
         name: "mention_attempts_report"
     end
@@ -108,6 +125,7 @@ class CreateDirectingChat < ActiveRecord::Migration[8.1]
 
       t.index [ :seat_id, :capability ], unique: true
       t.index [ :workspace_id, :capability ]
+      t.check_constraint "capability IN ('mention', 'propose_solutions')", name: "seat_capabilities_kind"
     end
   end
 end

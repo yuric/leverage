@@ -387,7 +387,8 @@ module ExpectedSchema
         "author_seat_id" => uuid(null: true),
         "author_kind" => text,
         "text" => text(null: true),
-        "created_at" => time(null: false)
+        "created_at" => time(null: false),
+        "content_deleted_at" => time
       ),
       indexes: [ idx("workspace_id"), idx("task_id", "created_at", "id") ],
       foreign_keys: [ fk("workspace_id", "workspaces"), fk("task_id", "tasks"), fk("author_seat_id", "seats") ]
@@ -480,9 +481,14 @@ module ExpectedSchema
         "credential_id" => uuid(null: true),
         # Which try of its check or draft the job is: a draft's second miss
         # must know it is the second (DB-31, milestone 4 plan §2.3).
-        "attempt_number" => int(default: "1")
+        "attempt_number" => int(default: "1"),
+        "item_revision" => int(null: true)
       ).merge(STAMPS),
-      indexes: [ idx("workspace_id"), idx("task_id"), idx("project_id"), idx("claimed_by_seat_id") ],
+      indexes: [
+        idx("workspace_id"), idx("task_id"), idx("project_id"), idx("claimed_by_seat_id"),
+        idx("workspace_id", "target_id", "item_revision", unique: true,
+            where: "((kind = 'propose_solutions'::text) AND (state = ANY (ARRAY['queued'::text, 'claimed'::text])))")
+      ],
       foreign_keys: [
         fk("workspace_id", "workspaces"), fk("task_id", "tasks"),
         fk("project_id", "projects"), fk("claimed_by_seat_id", "seats")
@@ -590,6 +596,7 @@ module ExpectedSchema
         "recommended_choice" => text(null: true),
         "recommendation_reason" => text(null: true),
         "suggested_value" => jsonb(null: true),
+        "content_deleted_at" => time,
         "state" => text(default: "'open'::text"),
         "opened_at" => time(null: false),
         "resolved_by_kind" => text(null: true),
@@ -672,13 +679,13 @@ module ExpectedSchema
         "owner_chat_message_id" => uuid(null: true),
         "owner_comment_id" => uuid(null: true),
         "routed_as_orchestrator" => bool("false"),
-        "entry_outcome" => text(default: "'admitted'::text"),
         "source_chat_message_id" => uuid(null: true),
         "source_comment_id" => uuid(null: true),
         "seat_id" => uuid(null: true),
         "task_id" => uuid(null: true),
         "billing_project_id" => uuid(null: true),
         "state" => text(default: "'waiting'::text"),
+        "rearm_required" => bool("false"),
         "reply_chat_message_id" => uuid(null: true),
         "reply_comment_id" => uuid(null: true),
         "reply_outcomes" => jsonb(default: "'[]'::jsonb"),
@@ -688,7 +695,7 @@ module ExpectedSchema
       indexes: [
         idx("owner_chat_message_id"), idx("owner_comment_id"), idx("source_chat_message_id"), idx("source_comment_id"),
         idx("task_id"), idx("billing_project_id"), idx("reply_chat_message_id", unique: true), idx("reply_comment_id", unique: true),
-        idx("workspace_id", "seat_id", "opened_at", where: "(state = 'waiting'::text)"),
+        idx("workspace_id", "seat_id", "opened_at", where: "((state = 'waiting'::text) AND (NOT rearm_required))"),
         idx("workspace_id", "opened_at", where: "(author_kind = 'seat'::text)"),
         idx("workspace_id", "author_seat_id", "opened_at", where: "((seat_id IS NULL) AND (closed_at IS NULL))")
       ],
@@ -737,7 +744,8 @@ module ExpectedSchema
         "added_by_kind" => text,
         "added_by_seat_id" => uuid(null: true),
         "added_at" => time(null: false),
-        "removed_at" => time
+        "removed_at" => time,
+        "content_deleted_at" => time
       ),
       indexes: [
         idx("workspace_id"), idx("task_id"), idx("target_task_id"), idx("resolution_event_id"), idx("added_by_seat_id"),
@@ -769,7 +777,7 @@ module ExpectedSchema
         "position" => int,
         "filters" => jsonb(default: "'{}'::jsonb"),
         "layout" => text,
-        "grouping" => text(null: true),
+        "grouping" => text(default: "'none'::text"),
         "sorting" => text,
         "default_key" => text(null: true)
       ),
@@ -903,11 +911,13 @@ module ExpectedSchema
     "tasks waiting for a Finishing lease" => [ "finishing", "task_states" ],
     "questions.outcome default 'open'" => [ "open", "question_outcomes" ],
     "mentions.state default 'waiting'" => [ "waiting", "mention_states" ],
-    "mentions.entry_outcome default 'admitted'" => [ "admitted", "mention_entry_outcomes" ],
     "mentions.author_kind = 'seat'" => [ "seat", "chat_author_kinds" ],
     "task_tags.state default 'open'" => [ "open", "tag_states" ],
+    "views.grouping default 'none'" => [ "none", "view_groupings" ],
     "actions.state default 'contracted'" => [ "contracted", "action_states" ],
     "jobs.state default 'queued'" => [ "queued", "job_states" ],
+    "jobs live recommendations use kind 'propose_solutions'" => [ "propose_solutions", :job_kinds ],
+    "jobs live recommendations include state 'claimed'" => [ "claimed", "job_states" ],
     "helper_requests.state default 'queued'" => [ "queued", "helper_request_states" ]
   }.freeze
 end

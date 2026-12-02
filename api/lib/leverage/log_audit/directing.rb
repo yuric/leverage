@@ -135,7 +135,7 @@ module Leverage
           end
         end
         @mentions[id] = { seat: seat, project: project, owner_message: owner_message_of(payload),
-          source_kind: source&.subject_kind, task: source&.task_id, state: "waiting" }
+          source_kind: source&.subject_kind, task: source&.task_id, state: "waiting", rearm_required: false }
         problems
       end
 
@@ -181,6 +181,8 @@ module Leverage
       def start(event)
         mention = @mentions[event.subject_id]
         id = event.payload["attempt_id"]
+        return [ "mention start requires Ask again for this waiting mention" ] if mention&.fetch(:rearm_required)
+
         problems = []
         unless mention && mention[:state] == "waiting" && id && !@attempts.key?(id)
           return [ "mention start requires a waiting mention and a new attempt id" ]
@@ -215,6 +217,7 @@ module Leverage
           [ "mention attempt interruption has no paired withdrawal or helper report" ]
         end
         attempt[:ending] = ending
+        mention.merge!(state: "waiting", rearm_required: true) if mention[:state] == "started"
         problems
       end
 
@@ -229,8 +232,8 @@ module Leverage
 
       def rearm(event)
         mention, attempt = current_attempt(event)
-        if owner_actor?(event) && mention && mention[:state] == "started" && attempt && %w[timed_out interrupted].include?(attempt[:ending])
-          mention[:state] = "waiting"
+        if owner_actor?(event) && mention && mention[:rearm_required] && attempt && %w[timed_out interrupted].include?(attempt[:ending])
+          mention[:rearm_required] = false
           []
         else
           [ "mention rearm must be by the owner and name the latest ended attempt" ]
@@ -244,7 +247,7 @@ module Leverage
         attempt = @attempts[mention[:attempt]]
         needs_end = attempt && attempt[:ending].nil?
         paired = !needs_end || siblings.any? { |other| ends_same_attempt?(other, event.subject_id, mention[:attempt]) }
-        mention[:state] = "withdrawn"
+        mention.merge!(state: "withdrawn", rearm_required: false)
         return [] if paired && (owner_actor?(event) || event.actor_kind == "app")
 
         [ "mention withdrawal must end its live attempt and be by the owner or app" ]
@@ -266,7 +269,7 @@ module Leverage
         if siblings.any? { |other| lease_change?(other) }
           problems << "mention reply cannot renew, release, or grant a lease"
         end
-        mention[:state] = "replied" if problems.empty?
+        mention.merge!(state: "replied", rearm_required: false) if problems.empty?
         problems
       end
 

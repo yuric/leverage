@@ -1,6 +1,6 @@
 # FR-149 to FR-153: workspace labels, task memberships and saved views.
 class CreateDirectingViews < ActiveRecord::Migration[8.1]
-  def up
+  def change
     add_column :workspaces, :default_views_seeded_at, :timestamptz
     create_labels
     create_task_labels
@@ -19,6 +19,7 @@ class CreateDirectingViews < ActiveRecord::Migration[8.1]
       t.index "workspace_id, lower(name)", unique: true, where: "removed_at IS NULL",
         name: "index_labels_on_workspace_and_live_name"
       t.check_constraint "char_length(name) BETWEEN 1 AND 32", name: "labels_name_length"
+      t.check_constraint "colour IN ('red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'grey')", name: "labels_colour"
     end
   end
 
@@ -39,7 +40,7 @@ class CreateDirectingViews < ActiveRecord::Migration[8.1]
       t.integer :position, null: false
       t.jsonb :filters, null: false, default: {}
       t.text :layout, null: false
-      t.text :grouping
+      t.text :grouping, null: false, default: "none"
       t.text :sorting, null: false
       t.text :default_key
 
@@ -47,6 +48,10 @@ class CreateDirectingViews < ActiveRecord::Migration[8.1]
       t.index [ :workspace_id, :default_key ], unique: true, where: "default_key IS NOT NULL",
         name: "index_views_once_per_default"
       t.check_constraint "jsonb_typeof(filters) = 'object'", name: "views_object_filters"
+      t.check_constraint "layout IN ('board', 'list')", name: "views_layout"
+      t.check_constraint "grouping IN ('none', 'state', 'project', 'agent', 'label', 'priority')", name: "views_grouping"
+      t.check_constraint "sorting IN ('priority', 'time_in_state', 'last_change', 'spend')", name: "views_sorting"
+      t.check_constraint "default_key IN ('waiting_on_you', 'blocked', 'no_change_for_a_day')", name: "views_default_key"
     end
   end
 end

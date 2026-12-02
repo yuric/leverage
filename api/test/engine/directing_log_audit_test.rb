@@ -51,6 +51,28 @@ class DirectingLogAuditTest < ActiveSupport::TestCase
     assert finding?(audit, "mention timeout", "deadline")
   end
 
+  test "a waiting mention is not offered again until the owner rearms its latest ended attempt" do
+    opened = open_mention
+    expire(opened)
+    premature = write("mention.started", 620, subject: [ "mention", opened[:mention] ], actor: [ "seat", opened[:seat] ],
+      payload: { attempt_id: SecureRandom.uuid }, project_id: opened[:project])
+    assert finding?(audit(after_seq: find(premature).seq - 1), "mention start", "requires Ask again")
+
+    write("mention.rearmed", 625, subject: [ "mention", opened[:mention] ], actor: [ "owner", user ],
+      payload: { attempt_id: opened[:attempt] }, project_id: opened[:project])
+    second = SecureRandom.uuid
+    write("mention.started", 630, subject: [ "mention", opened[:mention] ], actor: [ "seat", opened[:seat] ],
+      payload: { attempt_id: second }, project_id: opened[:project])
+    write("mention.attempt_ended", 1230, subject: [ "mention", opened[:mention] ], project_id: opened[:project],
+      key: nil, payload: { attempt_id: second, ending: "timed_out" })
+    rearm = write("mention.rearmed", 1240, subject: [ "mention", opened[:mention] ], actor: [ "owner", user ],
+      payload: { attempt_id: second }, project_id: opened[:project])
+    assert_empty audit(after_seq: find(premature).seq)
+    write("mention.rearmed", 1250, subject: [ "mention", opened[:mention] ], actor: [ "owner", user ],
+      payload: { attempt_id: second }, project_id: opened[:project])
+    assert finding?(audit(after_seq: find(rearm).seq), "mention rearm", "latest ended attempt")
+  end
+
   test "a helper cannot use a mention interruption to name a task or another seat's work" do
     opened = open_mention
     account = credential

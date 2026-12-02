@@ -127,7 +127,9 @@ class TaskCommentsTest < ActionDispatch::IntegrationTest
     assert_equal "invalid_state", response.parsed_body.dig("refusal", "code")
     refute_includes Command.where(workspace_id: @scenario.workspace_id, command: "add_comment").pluck(:result).to_json,
       note.fetch("text")
-    refute Comment.exists?(note.fetch("id"))
+    erased = Comment.find(note.fetch("id"))
+    assert_nil erased.text
+    assert_equal task.reload.content_deleted_at, erased.content_deleted_at
     assert_empty Leverage::Replay.diff(@scenario.workspace_id)
     assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup_seq)
   end
@@ -164,7 +166,9 @@ class TaskCommentsTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_response_matches_contract
     assert_empty task_page(member).fetch("comments")
-    refute Comment.exists?(removed.fetch("id"))
+    erased = Comment.find(removed.fetch("id"))
+    assert_nil erased.text
+    assert_equal member.reload.content_deleted_at, erased.content_deleted_at
     assert_equal [ kept ], task_page.fetch("comments")
     assert_empty Leverage::Replay.diff(@scenario.workspace_id)
   end

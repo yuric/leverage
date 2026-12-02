@@ -3307,7 +3307,7 @@ skeleton's pull request description, as rule AR-004 asks.
     now names Subscriptions write access alongside Prices read access.
     The operator verifies those restricted-key permissions before rollout.
 
-30. **Directing agents, checkpoint 1 ([#107](https://github.com/yuric/leverage/pull/107)).**
+31. **Directing agents, checkpoint 1 ([#107](https://github.com/yuric/leverage/pull/107)).**
     Decided by Claude on 2026-12-01, waiting for the owner's review.
 
     - Q1. Align the Open decisions wording with FR-139. Recommendations
@@ -3336,6 +3336,21 @@ skeleton's pull request description, as rule AR-004 asks.
     - Q8. Through C2, existing Needs you writers offer executable choices.
       A single list records the C3 choices awaiting handlers. C3 removes
       that gate as its handlers become available.
+    - Claude's C1 revision decision. A command that raises the task's
+      minimum strength rank above its delegate's rank clears that
+      delegate with `escalated`.
+    - Q9. Admin v1 retains question 30. Directing agents uses question
+      31 and ADR 0027 after merging the profile image ADR from main.
+    - Q10. All five shipping harnesses lack verified isolation for
+      mentions. An app-run agent can reply in chat once the maintainer
+      runs the isolated invocation check and records passing evidence in
+      its harness descriptor. Self-connected agents can reply through MCP.
+      In C5, test the runner with a capable stand-in and check every
+      shipping declaration. Add the maintainer-only
+      `scripts/real_mention_isolation_check.sh` and its stand-in self-test.
+      The real check uses the account configuration in a new empty folder
+      and verifies file writes, shell, MCP tools and seat-token isolation.
+      The maintainer runs it separately from the milestone and CI.
 
 ## Waiting for the owner
 

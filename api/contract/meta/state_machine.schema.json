@@ -4,7 +4,7 @@
   "description": "The table of states and commands. Names are checked against registry.json by state_machine_test.rb; this schema fixes the shape.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["unlisted_pair_refusal", "guard_families", "guard_conditions", "side_event_exceptions", "commands", "groups", "action_machine"],
+  "required": ["unlisted_pair_refusal", "guard_families", "guard_conditions", "side_event_exceptions", "commands", "groups", "mention_machine", "action_machine"],
   "properties": {
     "unlisted_pair_refusal": {
       "description": "The refusal for a (command, task state) pair that no row lists, for a command whose rows are bound to task states.",
@@ -79,6 +79,23 @@
         "if": {"properties": {"source": {"const": "prd"}}},
         "then": {"required": ["prd_cells"], "not": {"anyOf": [{"required": ["prd_lines"]}, {"required": ["decision"]}]}},
         "else": {"required": ["prd_lines", "decision"], "not": {"required": ["prd_cells"]}}
+      }
+    },
+    "mention_machine": {
+      "description": "Each mention event's change to its subject's state and rearm_required flag. A withdrawn mention's attempt may be ended in the same command.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["event", "from", "from_rearm_required", "to", "rearm_required"],
+        "properties": {
+          "event": {"$ref": "#/$defs/event"},
+          "from": {"$ref": "#/$defs/state"},
+          "from_rearm_required": {"type": ["boolean", "null"]},
+          "to": {"$ref": "#/$defs/name"},
+          "rearm_required": {"type": "boolean"},
+          "note": {"type": "string", "minLength": 1}
+        }
       }
     },
     "action_machine": {

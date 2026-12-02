@@ -8704,7 +8704,7 @@
         "operationId": "get_access_response",
         "summary": "Read this access request's responses as the agent that asked for access.",
         "tags": ["agent"],
-        "x-leverage-caller": "any",
+        "x-leverage-caller": "asking_seat",
         "x-leverage-command": ["read"],
         "parameters": [
           {"$ref": "#/components/parameters/PathId"},
@@ -9860,7 +9860,7 @@
     "/v1/owner/tasks/{id}/offer-blocked-again": {
       "post": {
         "operationId": "offer_blocked_task_again",
-        "summary": "Let the specified agent take this task again after giving it back as blocked.",
+        "summary": "Offer the Ready task again to all agents currently excluded by a blocked release.",
         "tags": ["owner"],
         "x-leverage-caller": "owner",
         "x-leverage-command": ["offer_blocked_task_again"],
@@ -10604,6 +10604,10 @@
             "minimum": 0,
             "maximum": 100000,
             "description": "US dollars since the last report. One report carries at most 100000; a total holds at most 99999999.999999."
+          },
+          "run_ceiling_reached": {
+            "type": "boolean",
+            "description": "True when this token run reached the credential's per-run spend ceiling. Absent means false. The attempt charges its captured project or workspace."
           }
         },
         "required": ["attempt_id", "tokens", "spend"],
@@ -11369,6 +11373,13 @@
           }
         ]
       },
+      "TaskTotalSpend": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 99999999.999999,
+        "description": "Total reported spend on this task in US dollars.",
+        "examples": [200000]
+      },
       "FloorWork": {
         "oneOf": [
           {
@@ -11381,12 +11392,7 @@
               "criterion": {"anyOf": [{"type": "string"}, {"type": "null"}]},
               "passed": {"type": "integer", "minimum": 0},
               "total": {"type": "integer", "minimum": 0},
-              "spent": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 100000,
-                "description": "US dollars since the last report. One report carries at most 100000; a total holds at most 99999999.999999."
-              }
+              "spent": {"$ref": "#/components/schemas/TaskTotalSpend"}
             },
             "required": ["kind", "task", "started_at", "criterion", "passed", "total", "spent"]
           },
@@ -11473,6 +11479,7 @@
           "since": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
           "work": {"anyOf": [{"$ref": "#/components/schemas/FloorWork"}, {"type": "null"}]},
           "next_build_task": {"anyOf": [{"$ref": "#/components/schemas/FloorTask"}, {"type": "null"}]},
+          "open_mention_attempt_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
           "reply_started_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
           "waiting_for_credential_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
           "credential_name": {"anyOf": [{"type": "string"}, {"type": "null"}]},
@@ -11487,6 +11494,7 @@
           "since",
           "work",
           "next_build_task",
+          "open_mention_attempt_id",
           "reply_started_at",
           "waiting_for_credential_id",
           "credential_name",
@@ -11494,6 +11502,22 @@
           "wait_reason",
           "oldest_item",
           "more_items"
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "open_mention_attempt_id": {"type": "string"},
+              "reply_started_at": {"type": "string"},
+              "state": {"not": {"const": "idle"}}
+            }
+          },
+          {
+            "properties": {
+              "open_mention_attempt_id": {"type": "null"},
+              "reply_started_at": {"type": "null"},
+              "state": {"not": {"const": "replying_in_chat"}}
+            }
+          }
         ],
         "examples": [
           {
@@ -11520,6 +11544,7 @@
             "since": null,
             "work": null,
             "next_build_task": null,
+            "open_mention_attempt_id": null,
             "reply_started_at": null,
             "waiting_for_credential_id": null,
             "credential_name": null,
@@ -12280,9 +12305,12 @@
       "OfferBlockedTaskRequest": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {"seat_id": {"type": "string", "format": "uuid"}},
-        "required": ["seat_id"],
-        "examples": [{"seat_id": "00000000-0000-4000-8000-000000000001"}]
+        "description": "The complete set of agents currently excluded by a blocked release on this task.",
+        "properties": {
+          "seat_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "minItems": 1, "uniqueItems": true}
+        },
+        "required": ["seat_ids"],
+        "examples": [{"seat_ids": ["00000000-0000-4000-8000-000000000001"]}]
       },
       "OwnerContractRequest": {
         "type": "object",
@@ -18768,6 +18796,7 @@
               "view.saved",
               "view.removed",
               "inbox.note_added",
+              "inbox.revised",
               "mention.rearmed",
               "seat.capabilities_declared",
               "access.response_saved",

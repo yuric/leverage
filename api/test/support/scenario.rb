@@ -513,7 +513,8 @@ class Scenario
       job = Job.create!(workspace_id: workspace_id, kind: kind, task_id: task&.id, project_id: task&.project_id,
         target_kind: Leverage::EventLog.kind_of(target), target_id: target.id,
         seat_role: seat_role, state: "queued", queued_at: at,
-        input: input, attempt_number: attempt_number)
+        input: input, attempt_number: attempt_number,
+        item_revision: (input.stringify_keys.fetch("revision") if kind == "propose_solutions"))
       job_event("job.queued", job, task, payload: { kind: kind })
       claim_job(job, task, seat) if seat && state != "queued"
       job.update!(state: state, finished_at: (at if %w[finished timed_out withdrawn].include?(state)))

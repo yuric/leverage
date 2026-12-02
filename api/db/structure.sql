@@ -241,7 +241,9 @@ CREATE TABLE public.comments (
     author_kind text NOT NULL,
     text text,
     created_at timestamp with time zone NOT NULL,
+    content_deleted_at timestamp with time zone,
     CONSTRAINT comments_author CHECK ((((author_kind = 'owner'::text) AND (author_seat_id IS NULL)) OR ((author_kind = 'seat'::text) AND (author_seat_id IS NOT NULL)))),
+    CONSTRAINT comments_deleted_text CHECK (((text IS NULL) = (content_deleted_at IS NOT NULL))),
     CONSTRAINT comments_text_length CHECK (((char_length(text) >= 1) AND (char_length(text) <= 4000)))
 );
 
@@ -476,8 +478,13 @@ CREATE TABLE public.inbox_items (
     recommended_choice text,
     recommendation_reason text,
     suggested_value jsonb,
+    content_deleted_at timestamp with time zone,
     CONSTRAINT inbox_items_positive_revision CHECK ((revision > 0)),
-    CONSTRAINT inbox_items_recommendation CHECK ((((recommended_choice IS NULL) = (recommendation_reason IS NULL)) AND ((suggested_value IS NULL) OR (recommended_choice IS NOT NULL))))
+    CONSTRAINT inbox_items_recommendation CHECK (
+CASE
+    WHEN ((content_deleted_at IS NOT NULL) OR (recommended_choice IS NULL)) THEN (num_nonnulls(recommendation_reason, suggested_value) = 0)
+    ELSE (recommendation_reason IS NOT NULL)
+END)
 );
 
 
@@ -519,7 +526,13 @@ CREATE TABLE public.jobs (
     credential_id uuid,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    attempt_number integer DEFAULT 1 NOT NULL
+    attempt_number integer DEFAULT 1 NOT NULL,
+    item_revision integer,
+    CONSTRAINT jobs_item_revision CHECK (
+CASE
+    WHEN (kind = 'propose_solutions'::text) THEN ((target_kind = 'inbox_item'::text) AND (item_revision IS NOT NULL) AND (item_revision > 0))
+    ELSE (item_revision IS NULL)
+END)
 );
 
 
@@ -533,6 +546,7 @@ CREATE TABLE public.labels (
     name text NOT NULL,
     colour text NOT NULL,
     removed_at timestamp with time zone,
+    CONSTRAINT labels_colour CHECK ((colour = ANY (ARRAY['red'::text, 'orange'::text, 'yellow'::text, 'green'::text, 'teal'::text, 'blue'::text, 'purple'::text, 'grey'::text]))),
     CONSTRAINT labels_name_length CHECK (((char_length(name) >= 1) AND (char_length(name) <= 32)))
 );
 
@@ -553,6 +567,7 @@ CREATE TABLE public.mention_attempts (
     spend numeric(14,6),
     reported_at timestamp with time zone,
     CONSTRAINT mention_attempts_ending CHECK (((ends_at > opened_at) AND ((ended_at IS NULL) OR (ended_at >= opened_at)) AND ((ending IS NULL) = (ended_at IS NULL)))),
+    CONSTRAINT mention_attempts_ending_kind CHECK ((ending = ANY (ARRAY['replied'::text, 'timed_out'::text, 'interrupted'::text]))),
     CONSTRAINT mention_attempts_report CHECK (((num_nonnulls(tokens, spend, reported_at) = ANY (ARRAY[0, 3])) AND (tokens >= 0) AND (spend >= (0)::numeric)))
 );
 
@@ -569,13 +584,13 @@ CREATE TABLE public.mentions (
     owner_chat_message_id uuid,
     owner_comment_id uuid,
     routed_as_orchestrator boolean DEFAULT false NOT NULL,
-    entry_outcome text DEFAULT 'admitted'::text NOT NULL,
     source_chat_message_id uuid,
     source_comment_id uuid,
     seat_id uuid,
     task_id uuid,
     billing_project_id uuid,
     state text DEFAULT 'waiting'::text NOT NULL,
+    rearm_required boolean DEFAULT false NOT NULL,
     reply_chat_message_id uuid,
     reply_comment_id uuid,
     reply_outcomes jsonb DEFAULT '[]'::jsonb NOT NULL,
@@ -586,7 +601,9 @@ CREATE TABLE public.mentions (
     CONSTRAINT mentions_closed_state CHECK ((((closed_at IS NOT NULL) = (state = ANY (ARRAY['replied'::text, 'withdrawn'::text]))) AND ((closed_at IS NULL) OR (closed_at >= opened_at)))),
     CONSTRAINT mentions_one_owner_message CHECK ((num_nonnulls(owner_chat_message_id, owner_comment_id) = 1)),
     CONSTRAINT mentions_one_reply CHECK ((num_nonnulls(reply_chat_message_id, reply_comment_id) <= 1)),
-    CONSTRAINT mentions_one_source CHECK (((num_nonnulls(source_chat_message_id, source_comment_id) = 1) AND ((source_comment_id IS NULL) = (task_id IS NULL))))
+    CONSTRAINT mentions_one_source CHECK (((num_nonnulls(source_chat_message_id, source_comment_id) = 1) AND ((source_comment_id IS NULL) = (task_id IS NULL)))),
+    CONSTRAINT mentions_rearm_only_waiting CHECK (((NOT rearm_required) OR (state = 'waiting'::text))),
+    CONSTRAINT mentions_state CHECK ((state = ANY (ARRAY['waiting'::text, 'started'::text, 'replied'::text, 'withdrawn'::text])))
 );
 
 
@@ -802,7 +819,8 @@ CREATE TABLE public.seat_capabilities (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     workspace_id uuid NOT NULL,
     seat_id uuid NOT NULL,
-    capability text NOT NULL
+    capability text NOT NULL,
+    CONSTRAINT seat_capabilities_kind CHECK ((capability = ANY (ARRAY['mention'::text, 'propose_solutions'::text])))
 );
 
 
@@ -949,9 +967,14 @@ CREATE TABLE public.task_tags (
     added_by_seat_id uuid,
     added_at timestamp with time zone NOT NULL,
     removed_at timestamp with time zone,
+    content_deleted_at timestamp with time zone,
     CONSTRAINT task_tags_added_by CHECK ((((added_by_kind = 'owner'::text) AND (added_by_seat_id IS NULL)) OR ((added_by_kind = 'seat'::text) AND (added_by_seat_id IS NOT NULL)))),
-    CONSTRAINT task_tags_one_target_or_statement CHECK ((num_nonnulls(target_task_id, statement) = 1)),
+    CONSTRAINT task_tags_deleted_content CHECK (((content_deleted_at IS NULL) OR (num_nonnulls(statement, downgrade_reason, resolution_evidence) = 0))),
+    CONSTRAINT task_tags_kind CHECK ((kind = ANY (ARRAY['blocked'::text, 'warning'::text]))),
+    CONSTRAINT task_tags_one_target_or_statement CHECK (((num_nonnulls(target_task_id, statement) <= 1) AND ((content_deleted_at IS NOT NULL) OR (num_nonnulls(target_task_id, statement) = 1)))),
     CONSTRAINT task_tags_positive_revision CHECK ((revision > 0)),
+    CONSTRAINT task_tags_resolution_source CHECK ((resolution_source = ANY (ARRAY['holder'::text, 'owner'::text, 'named_task_done'::text]))),
+    CONSTRAINT task_tags_state CHECK ((state = ANY (ARRAY['open'::text, 'resolved'::text]))),
     CONSTRAINT task_tags_statement_length CHECK (((char_length(statement) >= 1) AND (char_length(statement) <= 200)))
 );
 
@@ -1018,10 +1041,14 @@ CREATE TABLE public.views (
     "position" integer NOT NULL,
     filters jsonb DEFAULT '{}'::jsonb NOT NULL,
     layout text NOT NULL,
-    "grouping" text,
+    "grouping" text DEFAULT 'none'::text NOT NULL,
     sorting text NOT NULL,
     default_key text,
-    CONSTRAINT views_object_filters CHECK ((jsonb_typeof(filters) = 'object'::text))
+    CONSTRAINT views_default_key CHECK ((default_key = ANY (ARRAY['waiting_on_you'::text, 'blocked'::text, 'no_change_for_a_day'::text]))),
+    CONSTRAINT views_grouping CHECK (("grouping" = ANY (ARRAY['none'::text, 'state'::text, 'project'::text, 'agent'::text, 'label'::text, 'priority'::text]))),
+    CONSTRAINT views_layout CHECK ((layout = ANY (ARRAY['board'::text, 'list'::text]))),
+    CONSTRAINT views_object_filters CHECK ((jsonb_typeof(filters) = 'object'::text)),
+    CONSTRAINT views_sorting CHECK ((sorting = ANY (ARRAY['priority'::text, 'time_in_state'::text, 'last_change'::text, 'spend'::text])))
 );
 
 
@@ -1934,6 +1961,13 @@ CREATE INDEX index_jobs_on_workspace_id ON public.jobs USING btree (workspace_id
 
 
 --
+-- Name: index_jobs_one_live_solution_per_revision; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_jobs_one_live_solution_per_revision ON public.jobs USING btree (workspace_id, target_id, item_revision) WHERE ((kind = 'propose_solutions'::text) AND (state = ANY (ARRAY['queued'::text, 'claimed'::text])));
+
+
+--
 -- Name: index_labels_on_workspace_and_live_name; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2035,7 +2069,7 @@ CREATE INDEX index_mentions_open_for_owner ON public.mentions USING btree (works
 -- Name: index_mentions_waiting_for_seat; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX index_mentions_waiting_for_seat ON public.mentions USING btree (workspace_id, seat_id, opened_at) WHERE (state = 'waiting'::text);
+CREATE INDEX index_mentions_waiting_for_seat ON public.mentions USING btree (workspace_id, seat_id, opened_at) WHERE ((state = 'waiting'::text) AND (NOT rearm_required));
 
 
 --

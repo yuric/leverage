@@ -149,6 +149,7 @@ class SchemaTest < ActiveSupport::TestCase
     ExpectedSchema::INDEX_VALUES.each do |where, (value, list)|
       values = case list
       when :credential_providers then registry.fetch("credential_providers").map { |entry| entry.fetch("provider") }
+      when :job_kinds then registry.fetch("job_kinds").pluck("kind")
       when Symbol then registry.fetch(list.to_s)
       else registry.fetch("lists").fetch(list)
       end

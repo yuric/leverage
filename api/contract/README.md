@@ -134,6 +134,7 @@ An operation's `caller`:
 | --- | --- |
 | `any` | Any signed-in seat. |
 | `builder`, `reviewer` | A seat with that role, or a General seat (`roles.json` `acts_as`). |
+| `asking_seat` | The seat that made this access request, including after its task lease ends (FR-138). |
 | `holder` | The task's holder (the builder with the lease, or the provisional claimant). |
 | `job_claimer` | A seat whose role claims jobs: the orchestrator claims rule checks, questions, approvals and solution recommendations, the planner claims contract drafts, and a General seat can claim both roles’ work. A recommendation also requires its declared capability. |
 | `job_holder` | The seat that claimed the job, while the owner has not turned it off (UX-13b). |
@@ -283,6 +284,13 @@ timer), `key`, `path_params`, `body` and `expect`: the `outcome`, the
 `refusal`, every event it writes in `seq` order, the steps it opens and
 closes, and optionally `result_fields`, fields of the result the trace
 fixes (trace 05 shows the credential and model its claims run on).
+
+A registered GET uses `command: read`, an empty body, a null key and any
+`query` parameters. The trace runner sends it through the HTTP interface
+with the caller’s bearer token and checks its response, events and steps.
+For the first read of an access response, the app's event uses
+`access-read-$access_response:name` as its `command_id`. The runner
+derives that key from the id bound when the response was saved.
 
 Values in a trace are written as symbols, never as literal ids or times:
 
@@ -948,7 +956,7 @@ and every seat has three permissions. Its decisions are UX-1 to UX-17 in
   `creator`, the operations `create_task` (`POST /v1/tasks`, running
   `add_task` and `complete_contract`) and `report_model`
   (`POST /v1/seat/model`, running `change_seat` as the seat), the refusal
-  `add_task_limit` (precedence 14), the release reason
+  `add_task_limit` (precedence 15), the release reason
   `deliver_turned_off`, the Needs you items `agent_task_incomplete` and
   `agent_tasks_at_limit`, the choices `complete_contract` and
   `draft_contract`, and the guards `seat_has_landed`,
@@ -1033,6 +1041,34 @@ Export workspace is [FR-085](../../docs/PRD.md#hosted-workspace-access).
   its `seq`, time, type and actor, never its payload. A change to this
   shape raises `format_version`.
 - It adds no command, event, state table row or Needs you item.
+
+## Deleting directing content
+
+[FR-136 and FR-153](../../docs/PRD.md#directing-agents) keep the event log
+and remove content from the data tables.
+
+| Scope | Columns cleared |
+| --- | --- |
+| Deleted chat message | `chat_messages.text` |
+| Deleted task or project member | `comments.text`, `task_tags.statement`, `task_tags.downgrade_reason`, `task_tags.resolution_evidence`, `questions.solutions`, `access_requests.solutions`, `access_responses.text` |
+| Needs you items on the deleted task or project | `inbox_items.recommendation_reason`, `inbox_items.suggested_value`, `inbox_notes.text` |
+
+`delete_chat_message` records `chat_messages.deleted_at`, withdraws open
+mentions on the message, and lapses its unused task request. Its retained
+row still identifies any mention source or reply. `delete_content`
+records `content_deleted_at` on the task's comments and tags and on the
+affected Needs you items. Comment and reply IDs survive for the foreign
+keys on `mentions`. Task comment reads, claims, exports and the replay of
+retained comments use rows with text. Access responses keep their IDs and
+read times. Tag references keep the named task ID, and a chat attachment
+reads that task's current title or uses the deleted-task display.
+
+`jobs.input` and `jobs.result` use the existing task content deletion
+path for any copies of directing material. `mentions.reply_outcomes`
+holds per-entry outcome codes and targets, including refused entries that
+have no mention row. The export shows retained content, current labels
+and saved views. Change `labels.name` and `views.name`, or remove their
+label or view, through the corresponding label and view commands.
 
 ## What the subscription's Needs you item added
 
@@ -1130,6 +1166,9 @@ views. The state table's refusal guards name both the condition and its
 code. An event-triggered recommendation job names the item and revision
 it judges. Each server-side Needs you item specifies its numbered
 solutions, their values and the binding required to pick one.
+Its `revision_bumped_by` list names the commands that can change an
+open item's displayed choices or values. A change writes `inbox.revised`
+and withdraws a live recommendation for the superseded revision.
 
 The interface types distinguish a question answer from an access response,
 and distinguish a mention attempt from held work. A mention read needs
@@ -1137,10 +1176,14 @@ an attempt id, and the optional chat cursor pages back from a message.
 The agent tool generator carries query parameters into the MCP schema
 and transport. The roles table defines the material permitted for each
 source of a mention. [ADR 0027](../../docs/adr/0027-bind-a-mention-reply-to-one-attempt.md)
-records the attempt protocol and harness isolation field.
+records the attempt protocol and harness isolation field. The state
+table’s `mention_machine` records the state and rearm flag on each
+mention event, including an interrupted or expired attempt.
 
-Traces 29 through 34 cover delegation, attempt expiry and rearming,
-the per-entry mention limit, a requested task, a resolved Blocked tag
-and a stale solution pick. Current writers and traces use the newest
-payload version. The loader keeps the earlier event schemas for replay
-of retained workspace logs.
+Traces 29 through 36 cover delegate-only claims, attempt expiry and
+rearming, mention limits, deletion of chat and task content, and a
+requested task. They also cover a changed briefing, stale solution picks,
+once-only access response reads, blocked releases and offers, dependency
+cycles, and withdrawing a recommendation job when its item changes.
+Current writers and traces use the newest payload version. The loader
+keeps the earlier event schemas for replay of retained workspace logs.

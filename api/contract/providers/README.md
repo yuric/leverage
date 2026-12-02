@@ -139,7 +139,10 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   descriptor. Cite the vendor source and the CLI version checked in its
   `sources` entry. Require a run-scoped setting that makes all file and
   shell tools unavailable, including tools reachable through MCP or
-  delegation. Leave the value false while that support is unverified.
+  delegation. Account, project and managed settings may load hooks and
+  plugins before the model responds. Cite the controls covering those
+  paths in the credential mode the harness uses. Leave the value false
+  while any path is unverified.
 - It carries `"schema_version": 1`. The generator refuses any version it
   does not read, so a new version changes the schema, the generator and
   this guide together.

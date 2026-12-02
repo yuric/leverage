@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "task.offered_again v1",
-  "description": "On a Ready task the owner clears the blocked-release exclusions of the named seats.",
+  "description": "On a Ready task the owner clears the blocked-release exclusions of all currently excluded seats.",
   "type": "object",
   "additionalProperties": false,
   "properties": {

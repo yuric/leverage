@@ -75,6 +75,29 @@
     {
       "at": "@t:0",
       "caller": "$seat:sender",
+      "command": "read",
+      "operation_id": "get_join",
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "role": "builder",
+          "connection": "mcp"
+        }
+      },
+      "query": {
+        "connection": "mcp"
+      }
+    },
+    {
+      "at": "@t:0",
+      "caller": "$seat:sender",
       "command": "declare_capabilities",
       "operation_id": "declare_capabilities",
       "key": "$key:declare_capabilities_0",
@@ -92,6 +115,30 @@
         ],
         "steps_opened": [],
         "steps_closed": []
+      },
+      "note": "The self-connected MCP seat declares the text reply capability."
+    },
+    {
+      "at": "@t:1",
+      "caller": "$seat:hub",
+      "command": "read",
+      "operation_id": "get_join",
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "role": "orchestrator",
+          "connection": "mcp"
+        }
+      },
+      "query": {
+        "connection": "mcp"
       }
     },
     {
@@ -114,7 +161,8 @@
         ],
         "steps_opened": [],
         "steps_closed": []
-      }
+      },
+      "note": "The self-connected MCP seat declares the text reply capability."
     },
     {
       "at": "@t:5",

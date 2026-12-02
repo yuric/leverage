@@ -4,9 +4,20 @@ class CreateDirectingSolutions < ActiveRecord::Migration[8.1]
     add_column :questions, :solutions, :jsonb
     constrain_solutions(:questions)
     change_inbox_items
+    add_job_item_revision
     create_access_requests
     create_access_responses
     create_inbox_notes
+  end
+
+  def down
+    drop_table :inbox_notes
+    drop_table :access_responses
+    drop_table :access_requests
+    remove_column :jobs, :item_revision
+    remove_index :inbox_items, name: "index_inbox_items_open_by_subject"
+    remove_columns :inbox_items, :revision, :recommended_choice, :recommendation_reason, :suggested_value, :content_deleted_at
+    remove_column :questions, :solutions
   end
 
   private
@@ -25,12 +36,27 @@ class CreateDirectingSolutions < ActiveRecord::Migration[8.1]
       t.text :recommended_choice
       t.text :recommendation_reason
       t.jsonb :suggested_value
+      t.timestamptz :content_deleted_at
       t.index [ :workspace_id, :about_kind, :about_id, :opened_at ], where: "state = 'open'",
         name: "index_inbox_items_open_by_subject"
       t.check_constraint "revision > 0", name: "inbox_items_positive_revision"
-      t.check_constraint "(recommended_choice IS NULL) = (recommendation_reason IS NULL) AND " \
-        "(suggested_value IS NULL OR recommended_choice IS NOT NULL)", name: "inbox_items_recommendation"
+      t.check_constraint <<~SQL.squish, name: "inbox_items_recommendation"
+        CASE WHEN content_deleted_at IS NOT NULL OR recommended_choice IS NULL
+             THEN num_nonnulls(recommendation_reason, suggested_value) = 0
+             ELSE recommendation_reason IS NOT NULL END
+      SQL
     end
+  end
+
+  def add_job_item_revision
+    add_column :jobs, :item_revision, :integer
+    add_check_constraint :jobs, <<~SQL.squish, name: "jobs_item_revision"
+      CASE WHEN kind = 'propose_solutions'
+           THEN target_kind = 'inbox_item' AND item_revision IS NOT NULL AND item_revision > 0
+           ELSE item_revision IS NULL END
+    SQL
+    add_index :jobs, [ :workspace_id, :target_id, :item_revision ], unique: true,
+      where: "kind = 'propose_solutions' AND state IN ('queued', 'claimed')", name: "index_jobs_one_live_solution_per_revision"
   end
 
   def create_access_requests

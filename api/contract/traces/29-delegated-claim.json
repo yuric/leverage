@@ -1,9 +1,10 @@
 {
   "name": "29-delegated-claim",
-  "description": "The owner names the builder as delegate. Only that seat claims the task. Its give-back clears the delegation and leaves the task Ready.",
+  "description": "The owner names the builder as delegate. Only that seat claims the task. Its give-back clears the delegation and leaves the task Ready. A second builder with standing tries first.",
   "covers": [
     "FR-133: The named delegate claims while the task is Ready.",
-    "FR-134: A give-back clears delegation, with the cleared seat and gave_back reason."
+    "FR-134: A give-back clears delegation, with the cleared seat and gave_back reason.",
+    "FR-133: An otherwise eligible builder is refused while the only Ready task has another delegate."
   ],
   "setup": {
     "settings": {},
@@ -67,6 +68,19 @@
         "role": "reviewer",
         "strength_rank": 1,
         "credential_id": "$credential:codex_login",
+        "enabled": true,
+        "paused": false,
+        "last_polled_at": null
+      },
+      {
+        "id": "$seat:second_builder",
+        "name": "Second builder",
+        "provider": "codex",
+        "model": "",
+        "effort": "",
+        "role": "builder",
+        "strength_rank": 1,
+        "credential_id": null,
         "enabled": true,
         "paused": false,
         "last_polled_at": null
@@ -166,6 +180,25 @@
         "events": [
           {"ref": "@event:4", "type": "task.delegated", "schema_version": 1, "at": "@t:15", "effective_at": "@t:15", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:set_delegate_15", "payload": {"delegate_seat_id": "$seat:builder"}}
         ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:17",
+      "caller": "$seat:second_builder",
+      "command": "claim",
+      "operation_id": "claim_next_task",
+      "key": "$key:claim_17",
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "refused",
+        "refusal": {
+          "code": "not_eligible",
+          "rule_id": null
+        },
+        "events": [],
         "steps_opened": [],
         "steps_closed": []
       }

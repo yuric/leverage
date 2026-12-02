@@ -1,0 +1,2 @@
+class InboxNote < ApplicationRecord
+end

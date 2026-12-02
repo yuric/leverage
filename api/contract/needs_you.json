@@ -13,6 +13,7 @@
       "facts": {"type": "object", "additionalProperties": false, "properties": {"question_id": {"type": "string", "format": "uuid"}}, "required": ["question_id"]},
       "closes": "Answering resolves the item and closes its hold when the question blocks. The hold is null for a question that does not block (AP-3). Cancelling the task or deleting its content also resolves the item.",
       "initial_revision": 1,
+      "revision_bumped_by": ["delete_content"],
       "solution_fallback": "Go with your assumption: {assumption}"
     },
     {
@@ -28,7 +29,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}}, "required": ["action_id"]},
       "closes": null,
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result"]
     },
     {
       "item": "stopped_action",
@@ -45,7 +47,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}, "rule_check_id": {"type": ["string", "null"], "format": "uuid"}, "any_action_started": {"type": "boolean"}}, "required": ["action_id", "rule_check_id", "any_action_started"]},
       "closes": null,
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result", "start_action"]
     },
     {
       "item": "unconfirmed_action",
@@ -62,7 +65,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"action_ids": {"type": "array", "minItems": 1, "items": {"type": "string", "format": "uuid"}}, "approved_by_kind": {"type": "string", "enum": ["owner", "seat"]}, "approved_by_id": {"type": "string", "format": "uuid"}, "builder_announced_start": {"type": "boolean"}}, "required": ["action_ids", "approved_by_kind", "approved_by_id", "builder_announced_start"]},
       "closes": null,
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result", "change_seat", "remove_seat"]
     },
     {
       "item": "past_round_limit",
@@ -78,7 +82,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"round": {"type": "integer", "minimum": 0}}, "required": ["round"]},
       "closes": null,
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result", "edit_contract"]
     },
     {
       "item": "refused_for_every_agent",
@@ -95,7 +100,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"rule_id": {"type": "string", "format": "uuid"}, "rule_check_id": {"type": ["string", "null"], "format": "uuid"}}, "required": ["rule_id", "rule_check_id"]},
       "closes": null,
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result", "edit_contract"]
     },
     {
       "item": "check_past_rerun_limit",
@@ -111,7 +117,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"rule_id": {"type": "string", "format": "uuid"}, "rule_check_id": {"type": "string", "format": "uuid"}}, "required": ["rule_id", "rule_check_id"]},
       "closes": null,
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result", "edit_contract"]
     },
     {
       "item": "check_could_not_run",
@@ -127,7 +134,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"rule_id": {"type": "string", "format": "uuid"}, "rule_check_id": {"type": "string", "format": "uuid"}}, "required": ["rule_id", "rule_check_id"]},
       "closes": null,
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result"]
     },
     {
       "item": "access_request",
@@ -144,6 +152,7 @@
       "facts": {"type": "object", "additionalProperties": false, "properties": {"access_request_id": {"type": "string", "format": "uuid"}, "asking_seat_id": {"type": "string", "format": "uuid"}}, "required": ["access_request_id", "asking_seat_id"]},
       "closes": null,
       "initial_revision": 1,
+      "revision_bumped_by": ["save_access_response", "mark_access_response_read", "delete_content"],
       "solution_fallback": "I've granted this access."
     },
     {
@@ -159,7 +168,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
       "closes": null,
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result", "change_task_cap"]
     },
     {
       "item": "project_budget_reached",
@@ -174,7 +184,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
       "closes": null,
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_inbox_note", "change_budget"]
     },
     {
       "item": "account_signed_out",
@@ -189,7 +200,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"credential_id": {"type": "string", "format": "uuid"}}, "required": ["credential_id"]},
       "closes": "When this item’s credential is verified or its hold closes. A reading that restores a signed-in candidate closes the hold and resolves its item at the reading command time.",
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result"]
     },
     {
       "item": "token_stopped",
@@ -205,7 +217,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"credential_id": {"type": "string", "format": "uuid"}}, "required": ["credential_id"]},
       "closes": "When this item’s token is verified (credential.verified) or removed, or its hold closes (FR-065, ADR 0024 item 13).",
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result"]
     },
     {
       "item": "limit_with_no_reset_time",
@@ -218,7 +231,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"credential_id": {"type": "string", "format": "uuid"}}, "required": ["credential_id"]},
       "closes": "When a new ok reading shows capacity in every window refused since the current limit began. When any refusal named no window the reading must also show room in every limit figure and include at least one (milestone 6 plan CR-14). A passed Verify or Sign in again of the credential still clears a limit with no reset time (milestone 3 plan HE-2). The item is also resolved when its hold has a reset time to wait for again (milestone 6 plan CR-28).",
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content"]
     },
     {
       "item": "no_reviewer_eligible",
@@ -233,7 +247,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"review_id": {"type": "string", "format": "uuid"}, "rule_id": {"type": "string", "format": "uuid"}}, "required": ["review_id", "rule_id"]},
       "closes": "On its own when a connected seat may review the task (L200, plan SM-42).",
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result"]
     },
     {
       "item": "orchestrator_offline",
@@ -246,7 +261,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"role": {"type": "string", "enum": ["orchestrator", "planner"], "description": "The role that is offline. planner is never written: no item opens for an offline planner (DB-31; milestone 4 plan RD-20)."}, "waiting_checks": {"type": "integer", "minimum": 0, "description": "Rule check and approval jobs queued and not claimed, plus checks held with check_error, counted by the read each time: the count now, not the count when the item opened (milestone 4 plan RD-18)."}, "credential_id": {"type": ["string", "null"], "format": "uuid"}}, "required": ["role", "waiting_checks", "credential_id"]},
       "closes": "On its own when a seat with the role polls again (L201, L402), and not before. A check waits for the orchestrator while its rule_check or approval job is queued or while it is held with check_error. A General seat counts for the orchestrator's presence while it has polled in the last 90 seconds and holds an orchestrator job, or holds nothing and, for a waiting check, could claim it (Jobs.next_for), as a new attempt when the check is held with check_error, or holds nothing while no check waits (GA-6). It opens only while at least one rule_check or approval job is queued or one check is held with check_error (L401; milestone 4 plan RD-16).",
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_inbox_note"]
     },
     {
       "item": "agent_task_incomplete",
@@ -262,7 +278,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"seat_id": {"type": "string", "format": "uuid", "description": "The seat that added the task (its task.created actor)."}}, "required": ["seat_id"]},
       "closes": "With the contract_incomplete hold it was opened beside: on the next task.contract_changed (the owner's Complete contract or Edit contract, or a planner's draft), or when the task is cancelled. inbox.resolved carries complete_contract for the owner's Complete contract, draft_contract for a planner's draft (only the owner's Draft contract queues one), cancel for Cancel, and null for Edit contract (HE-29). The app opens it when a contract_incomplete hold opens on a task whose task.created actor is a seat (UX-16); the owner's own Add task shows the failure on its form and opens none.",
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result", "edit_contract"]
     },
     {
       "item": "agent_tasks_at_limit",
@@ -275,7 +292,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
       "closes": "On its own when fewer than 50 open tasks (not Done and not Cancelled) were added by a seat, checked by the sweep and after every task.done and task.cancelled. It opens when an agent's Add task is refused with add_task_limit because 50 are open, if it is not open already (UX-14).",
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_inbox_note"]
     },
     {
       "item": "agent_restart_failed",
@@ -290,7 +308,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
       "closes": "When completed work resets the seat’s restart count (FR-048), or the owner stops, turns off, removes or starts the agent. The completed-work event is the cause of the resolution. Start resolves with choice start. Open Agents opens the roster and leaves the item open.",
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_inbox_note"]
     },
     {
       "item": "reclaimed_task_waiting",
@@ -305,7 +324,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"seat_id": {"type": "string", "format": "uuid"}, "waited_minutes": {"type": "integer", "minimum": 0}}, "required": ["seat_id", "waited_minutes"]},
       "closes": "When task.claimed, task.returned or task.cancelled is written. Opening the task or Agents leaves the item open.",
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result"]
     },
     {
       "item": "subscription_payment_failed",
@@ -321,6 +341,7 @@
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
       "closes": "On its own when the subscription's state on this Mac is no longer payment due: the payment was made (FR-019), or the subscription was cancelled or ended. Update payment method and Open Subscription leave it open. The app opens and closes it from that state; the server never stores it and no event names it, so the log carries no subscription state (FR-023).",
       "initial_revision": 1,
+      "revision_bumped_by": [],
       "local_other": "Save a note on this Mac. The item closes when payment is made."
     },
     {
@@ -336,7 +357,8 @@
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {"seat_id": {"type": "string", "format": "uuid"}, "mention_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "uniqueItems": true}}, "required": ["seat_id", "mention_ids"]},
       "closes": "When the last entry is replied to or dismissed.",
-      "initial_revision": 1
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_inbox_note", "reply_to_mention", "reply_to_agent_mention", "dismiss_agent_mention", "withdraw_mention", "delete_chat_message", "delete_content", "cancel"]
     }
   ]
 }

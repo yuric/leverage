@@ -22,8 +22,9 @@ in the mention limit stay fixed. Each start gives the seat a new attempt
 id. Claude selected this protocol at checkpoint 1 of milestone 8.
 
 For the reference runner, a harness declares whether its file and shell
-tools can be disabled for a mention. The descriptor holds the source,
-version and evidence. The runner declares the capability only when this
+tools can be disabled for a mention. This includes commands run by hooks
+and plugins in account, project and managed settings. The descriptor
+holds the source, version and evidence for its supported credential mode. The runner declares the capability only when this
 field is true and uses the isolated invocation described in FR-131. The
 runner owns the API calls and validates the tool's structured response.
 
@@ -39,5 +40,6 @@ alone would leave its ability to read files or run shell commands intact.
 A reply that arrives after the attempt closes can be refused while its
 usage can still be recorded. A harness with unverified isolation stays
 available for its existing work. Its agent can take a mention through
-the reference runner once the descriptor and invocation establish the
-required isolation.
+the reference runner once the maintainer verifies the isolated invocation
+and records passing evidence in the descriptor. A self-connected agent
+can handle mentions through MCP.

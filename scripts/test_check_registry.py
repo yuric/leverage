@@ -119,7 +119,7 @@ def doctored_prd_cases(prd, registry):
          replace_once(prd, refusals, replace_once(refusals, precedence_old, precedence_new)),
          ["refusals", "precedence", "`pending`", "`on_hold`"]),
         ("the claims-only sentence lost",
-         replace_once(prd, " `not_eligible` applies only to Claim, Claim review, Claim job and Set delegate.", ""),
+         replace_once(prd, " `not_eligible` applies only to Claim, Claim review, Claim job, Set delegate and Post chat message.", ""),
          ["refusals", "not_eligible", "command scopes"]),
         ("the owner-refusal sentence lost",
          replace_once(prd, " `credential_in_use` and `duplicate_name` are owner refusals"

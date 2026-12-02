@@ -69,6 +69,17 @@ class ProvidersContractTest < Minitest::Test
     end
   end
 
+  def test_account_hooks_and_plugins_must_be_isolated_to_offer_mentions
+    # These inspected releases still load settings outside the per-run tool policy.
+    %w[claude_code agy opencode].each do |name|
+      descriptor = harnesses.fetch(name)
+      refute descriptor.fetch("can_disable_file_and_shell_tools"), name
+      fact = descriptor.dig("sources", "can_disable_file_and_shell_tools")
+      assert_equal "unverified", fact.fetch("evidence"), name
+      assert_match(/hook|plugin/i, fact.fetch("note"), name)
+    end
+  end
+
   def test_a_file_is_named_after_what_it_describes
     providers.each { |name, descriptor| assert_equal name, descriptor["provider"] }
     harnesses.each { |name, descriptor| assert_equal name, descriptor["harness"] }

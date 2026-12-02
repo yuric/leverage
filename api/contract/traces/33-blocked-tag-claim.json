@@ -1,9 +1,10 @@
 {
   "name": "33-blocked-tag-claim",
-  "description": "A Blocked tag does not prevent a claim or open a hold. The builder cannot start a criterion or submit until it resolves the tag and acknowledges the revised briefing.",
+  "description": "A Blocked tag does not prevent a claim or open a hold. The builder cannot start a criterion or submit until it resolves the tag and acknowledges the revised briefing. After review passes, deletion withdraws a mention on the finished task.",
   "covers": [
     "FR-142 to FR-144: Claim with an open Blocked tag, refuse work with unblock_first, then resolve it with lease-bound evidence.",
-    "FR-145: The updated briefing is acknowledged before the builder starts and submits."
+    "FR-145: The updated briefing is acknowledged before the builder starts and submits.",
+    "FR-136: Deleting a Done task’s content withdraws a waiting comment mention and prevents its start."
   ],
   "setup": {
     "settings": {},
@@ -67,6 +68,19 @@
         "role": "reviewer",
         "strength_rank": 1,
         "credential_id": "$credential:codex_login",
+        "enabled": true,
+        "paused": false,
+        "last_polled_at": null
+      },
+      {
+        "id": "$seat:followup",
+        "name": "Follow-up agent",
+        "provider": "codex",
+        "model": "",
+        "effort": "",
+        "role": "builder",
+        "strength_rank": 1,
+        "credential_id": null,
         "enabled": true,
         "paused": false,
         "last_polled_at": null
@@ -300,6 +314,28 @@
       }
     },
     {
+      "at": "@t:47",
+      "caller": "$seat:builder",
+      "command": "start_criterion",
+      "operation_id": "start_criterion",
+      "key": "$key:start_criterion_47",
+      "path_params": {
+        "id": "$task:1",
+        "cid": "$criterion:t1_copy"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "refused",
+        "refusal": {
+          "code": "briefing_changed",
+          "rule_id": null
+        },
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
       "at": "@t:50",
       "caller": "$seat:builder",
       "command": "acknowledge_briefing",
@@ -458,10 +494,166 @@
     },
     {
       "at": "@t:110",
+      "caller": "$seat:reviewer",
+      "command": "claim_review",
+      "operation_id": "claim_next_review",
+      "key": "$key:claim_review_110",
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:16", "type": "review.started", "schema_version": 1, "at": "@t:110", "effective_at": "@t:110", "actor_kind": "seat", "actor_id": "$seat:reviewer", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:claim_review_110", "payload": {"credential_id": "$credential:codex_login", "model": null}}
+        ],
+        "steps_opened": [
+          {"task_id": "$task:1", "kind": "review", "step_class": "working", "round": 0, "subject_kind": "criterion", "subject_id": "$criterion:t1_review", "seat_id": "$seat:reviewer", "cause_kind": null, "cause_rule_id": null, "opening_event_id": "@event:16"}
+        ],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "wait_review", "closing_event_id": "@event:16"}
+        ],
+        "result_fields": {
+          "credential_id": "$credential:codex_login",
+          "model": null
+        }
+      }
+    },
+    {
+      "at": "@t:120",
+      "caller": "$seat:reviewer",
+      "command": "acknowledge_review_briefing",
+      "operation_id": "acknowledge_review_briefing",
+      "key": "$key:acknowledge_review_briefing_120",
+      "path_params": {
+        "id": "$review:t1_r0"
+      },
+      "body": {
+        "briefing_hash": "review-briefing-hash-t1_review_ack_230"
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:17", "type": "task.briefing_acknowledged", "schema_version": 1, "at": "@t:120", "effective_at": "@t:120", "actor_kind": "seat", "actor_id": "$seat:reviewer", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:acknowledge_review_briefing_120", "payload": {}}
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:130",
+      "caller": "$seat:reviewer",
+      "command": "pass_review",
+      "operation_id": "give_verdict",
+      "key": "$key:pass_review_130",
+      "path_params": {
+        "id": "$review:t1_r0"
+      },
+      "body": {
+        "verdict": "passed",
+        "failed_criteria": [],
+        "notes": "Every criterion holds.",
+        "tokens": 1200,
+        "spend": 0.42
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:18", "type": "review.passed", "schema_version": 1, "at": "@t:130", "effective_at": "@t:130", "actor_kind": "seat", "actor_id": "$seat:reviewer", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:pass_review_130", "payload": {}},
+          {"ref": "@event:19", "type": "task.done", "schema_version": 1, "at": "@t:130", "effective_at": "@t:130", "actor_kind": "seat", "actor_id": "$seat:reviewer", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:pass_review_130", "payload": {}},
+          {"ref": "@event:20", "type": "cost.reported", "schema_version": 1, "at": "@t:130", "effective_at": "@t:130", "actor_kind": "seat", "actor_id": "$seat:reviewer", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "review", "subject_id": "$review:t1_r0", "cause_id": null, "command_id": "$key:pass_review_130", "payload": {"tokens": 1200, "spend": 0.42}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [
+          {"task_id": "$task:1", "kind": "review", "closing_event_id": "@event:19"}
+        ]
+      }
+    },
+    {
+      "at": "@t:135",
+      "caller": "$seat:followup",
+      "command": "read",
+      "operation_id": "get_join",
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "role": "builder",
+          "connection": "mcp"
+        }
+      },
+      "query": {
+        "connection": "mcp"
+      }
+    },
+    {
+      "at": "@t:135",
+      "caller": "$seat:followup",
+      "command": "declare_capabilities",
+      "operation_id": "declare_capabilities",
+      "key": "$key:declare_capabilities_135",
+      "path_params": {},
+      "body": {
+        "capabilities": [
+          "mention"
+        ]
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:21", "type": "seat.capabilities_declared", "schema_version": 1, "at": "@t:135", "effective_at": "@t:135", "actor_kind": "seat", "actor_id": "$seat:followup", "project_id": null, "task_id": null, "round": null, "subject_kind": "seat", "subject_id": "$seat:followup", "cause_id": null, "command_id": "$key:declare_capabilities_135", "payload": {"capabilities": ["mention"]}}
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      },
+      "note": "The self-connected MCP seat declares the text reply capability."
+    },
+    {
+      "at": "@t:140",
       "caller": "$user:owner",
-      "command": "cancel",
-      "operation_id": "cancel_task",
-      "key": "$key:cancel_110",
+      "command": "add_comment",
+      "operation_id": "add_task_comment",
+      "key": "$key:add_comment_140",
+      "path_params": {
+        "id": "$task:1"
+      },
+      "body": {
+        "text": "Please check the finished work.",
+        "mentioned_seat_ids": [
+          "$seat:followup"
+        ]
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:22", "type": "comment.added", "schema_version": 1, "at": "@t:140", "effective_at": "@t:140", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "comment", "subject_id": "$comment:followup", "cause_id": null, "command_id": "$key:add_comment_140", "payload": {"task_id": "$task:1", "author_seat_id": null}},
+          {"ref": "@event:23", "type": "mention.created", "schema_version": 1, "at": "@t:140", "effective_at": "@t:140", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "mention", "subject_id": "$mention:followup", "cause_id": "@event:22", "command_id": "$key:add_comment_140", "payload": {"seat_id": "$seat:followup", "source_chat_message_id": null, "source_comment_id": "$comment:followup", "owner_chat_message_id": null, "owner_comment_id": "$comment:followup", "billing_project_id": null, "routed_as_orchestrator": false}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "comment_id": "$comment:followup",
+          "mention_ids": [
+            "$mention:followup"
+          ]
+        }
+      }
+    },
+    {
+      "at": "@t:150",
+      "caller": "$user:owner",
+      "command": "delete_content",
+      "operation_id": "delete_task_content",
+      "key": "$key:delete_content_150",
       "path_params": {
         "id": "$task:1"
       },
@@ -470,12 +662,32 @@
         "outcome": "completed",
         "refusal": null,
         "events": [
-          {"ref": "@event:16", "type": "task.cancelled", "schema_version": 1, "at": "@t:110", "effective_at": "@t:110", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:cancel_110", "payload": {}}
+          {"ref": "@event:24", "type": "content.deleted", "schema_version": 1, "at": "@t:150", "effective_at": "@t:150", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": null, "subject_id": null, "cause_id": null, "command_id": "$key:delete_content_150", "payload": {}},
+          {"ref": "@event:25", "type": "mention.withdrawn", "schema_version": 1, "at": "@t:150", "effective_at": "@t:150", "actor_kind": "app", "actor_id": null, "project_id": null, "task_id": "$task:1", "round": 0, "subject_kind": "mention", "subject_id": "$mention:followup", "cause_id": "@event:24", "command_id": "$key:delete_content_150", "payload": {}}
         ],
         "steps_opened": [],
-        "steps_closed": [
-          {"task_id": "$task:1", "kind": "wait_review", "closing_event_id": "@event:16"}
-        ]
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:160",
+      "caller": "$seat:followup",
+      "command": "start_mention",
+      "operation_id": "start_mention",
+      "key": "$key:start_mention_160",
+      "path_params": {
+        "id": "$mention:followup"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "refused",
+        "refusal": {
+          "code": "invalid_state",
+          "rule_id": null
+        },
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
       }
     }
   ]

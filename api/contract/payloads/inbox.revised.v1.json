@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "inbox.revised v1",
+  "description": "An open Needs you item changed. Its revision starts at one and advances for each change.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "inbox_item_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 2
+    }
+  },
+  "required": [
+    "inbox_item_id",
+    "revision"
+  ],
+  "examples": [
+    {
+      "inbox_item_id": "00000000-0000-4000-8000-000000000001",
+      "revision": 2
+    }
+  ]
+}

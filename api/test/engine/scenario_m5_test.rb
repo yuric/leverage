@@ -127,6 +127,13 @@ class ScenarioM5Test < ActiveSupport::TestCase
         @scenario.append("seat.capabilities_declared", subject: seat, actor_kind: "seat", actor_id: seat.id,
           payload: { capabilities: [ capability ] })
       end
+      if kind == "propose_solutions"
+        target_task = @scenario.task(state: "working")
+        target_task.update!(budget_cap: 2)
+        another_hold = @scenario.hold(target_task, reason: "budget")
+        target = InboxItem.find_by!(hold_id: another_hold.id)
+        input = solutions_input(target_task, target)
+      end
       claimed = @scenario.job(kind: kind, task: target_task, target: target, state: "claimed", seat: seat, input: input)
 
       assert_equal [ "queued", role, nil ], [ queued.state, queued.seat_role, queued.claimed_by_seat_id ], kind
@@ -137,6 +144,8 @@ class ScenarioM5Test < ActiveSupport::TestCase
         assert_equal [ kind ], SeatCapability.where(seat_id: seat.id).pluck(:capability)
         assert_equal [ 2, { "kind" => kind } ], Event.find_by!(subject_id: queued.id, type: "job.queued").values_at(:schema_version, :payload)
         assert_equal [ target.id, target.revision ], claimed.input.values_at("inbox_item_id", "revision")
+        refute_equal queued.target_id, claimed.target_id
+        assert_equal [ 1, 1 ], [ queued.item_revision, claimed.item_revision ]
         assert_matches_component("ProposeSolutionsJobInput", claimed.input)
       end
     end

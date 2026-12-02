@@ -12,7 +12,7 @@
   "can_review": true,
   "can_act": true,
   "can_run_commands": true,
-  "can_disable_file_and_shell_tools": true,
+  "can_disable_file_and_shell_tools": false,
   "key_hidden_from_commands": false,
   "tool": {
     "name": "opencode",
@@ -139,9 +139,9 @@
       "evidence": "unverified"
     },
     "can_disable_file_and_shell_tools": {
-      "source": "https://github.com/anomalyco/opencode/blob/4e517ca4987fd57daffef1b47dd16c31c165b114/services/site/src/docs/content/permissions.mdx",
-      "evidence": "documented",
-      "note": "OpenCode 2.4.3 documents a final per-agent wildcard deny rule covering every action and resource. The verified release binary’s run --help lists --agent and --standalone for an isolated invocation with that primary agent."
+      "source": "https://github.com/anomalyco/opencode/blob/4e517ca4987fd57daffef1b47dd16c31c165b114/packages/core/src/config/discovery.ts",
+      "evidence": "unverified",
+      "note": "OpenCode 2.4.3: --standalone, empty XDG roots and OPENCODE_DISABLE_PROJECT_CONFIG isolate the service, user config and project. System config and managed settings still load. Excluding every plugin and hook with an inline deny rule is unverified."
     }
   }
 }

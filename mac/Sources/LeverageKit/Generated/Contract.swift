@@ -258,6 +258,7 @@ public enum EventType: String, Codable, CaseIterable, Sendable {
     case viewSaved = "view.saved"
     case viewRemoved = "view.removed"
     case inboxNoteAdded = "inbox.note_added"
+    case inboxRevised = "inbox.revised"
     case mentionRearmed = "mention.rearmed"
     case seatCapabilitiesDeclared = "seat.capabilities_declared"
     case accessResponseSaved = "access.response_saved"
@@ -770,6 +771,7 @@ public enum OperationCaller: String, Codable, CaseIterable, Sendable {
     case jobClaimer = "job_claimer"
     case jobHolder = "job_holder"
     case creator
+    case askingSeat = "asking_seat"
     case owner
     case helper
     case `public`
@@ -1334,7 +1336,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .getMention: return (.get, "/v1/mentions/{id}", .any, .agent)
         case .replyToMention: return (.post, "/v1/mentions/{id}/reply", .any, .agent)
         case .reportMentionCost: return (.post, "/v1/mentions/{id}/cost", .any, .agent)
-        case .getAccessResponse: return (.get, "/v1/tasks/{id}/access/{rid}", .any, .agent)
+        case .getAccessResponse: return (.get, "/v1/tasks/{id}/access/{rid}", .askingSeat, .agent)
         case .resolveTag: return (.post, "/v1/tasks/{id}/tags/{tid}/resolve", .holder, .agent)
         case .downgradeTag: return (.post, "/v1/tasks/{id}/tags/{tid}/downgrade", .holder, .agent)
         case .getAgentFloor: return (.get, "/v1/owner/floor", .owner, .owner)
@@ -1564,7 +1566,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: false,
                 canAct: true,
                 canRunCommands: true,
-                canDisableFileAndShellTools: true,
+                canDisableFileAndShellTools: false,
                 tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced(nil, .help), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
                 keyHiddenFromCommands: nil)
         case .claudeCode: return HarnessDescriptor(
@@ -1576,7 +1578,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: true,
                 canAct: true,
                 canRunCommands: true,
-                canDisableFileAndShellTools: true,
+                canDisableFileAndShellTools: false,
                 tool: HarnessTool(name: "claude", accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe), signIn: Evidenced(SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!, allowedHosts: ["claude.ai"]), .documented), environment: Evidenced(["USER"], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
                 keyHiddenFromCommands: nil)
         case .codex: return HarnessDescriptor(
@@ -1612,7 +1614,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canReview: true,
                 canAct: true,
                 canRunCommands: true,
-                canDisableFileAndShellTools: true,
+                canDisableFileAndShellTools: false,
                 tool: HarnessTool(name: "opencode", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .unverified), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .unverified), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .no, readsFromTerminal: .no), .documented), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://opencode.ai/v2/install")!, allowedHosts: ["opencode.ai", "registry.npmjs.org"]), .unverified), environment: Evidenced(["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_AUTOUPDATE"], .unverified), extraSearchFolders: Evidenced([".opencode/bin"], .unverified), keyVariable: Evidenced("LEVERAGE_OPENCODE_API_KEY", .unverified)),
                 keyHiddenFromCommands: Evidenced(false, .unverified))
         }

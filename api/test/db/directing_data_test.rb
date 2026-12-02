@@ -97,6 +97,80 @@ class DirectingDataTest < ActiveSupport::TestCase
     assert_rejected(ActiveRecord::RecordNotUnique) { insert("task_labels", **membership) }
   end
 
+  test "FR-139: only one queued or claimed solutions job may use an item revision" do
+    task_id = task
+    at = Time.current
+    item_id = insert("inbox_items", workspace_id: workspace, kind: "approval", about_kind: "task", about_id: task_id,
+      choices: [ "approve" ], facts: {}, opened_at: at)
+    values = { workspace_id: workspace, task_id: task_id, kind: "propose_solutions", target_kind: "inbox_item",
+      target_id: item_id, seat_role: "orchestrator", queued_at: at }
+    assert_rejected { insert("jobs", **values) }
+    assert_rejected { insert("jobs", **values, item_revision: 0) }
+    assert_rejected { insert("jobs", **values.merge(target_kind: "question"), item_revision: 1) }
+    assert_rejected { insert("jobs", **values.merge(kind: "question"), item_revision: 1) }
+    first = insert("jobs", **values, item_revision: 1)
+    assert_rejected(ActiveRecord::RecordNotUnique) { insert("jobs", **values, item_revision: 1, state: "claimed") }
+    assert_accepted { insert("jobs", **values, item_revision: 2) }
+    assert_accepted { insert("jobs", **values, item_revision: 1, state: "finished") }
+    sql("UPDATE jobs SET state = 'withdrawn' WHERE id = $1", first)
+    assert_accepted { insert("jobs", **values, item_revision: 1) }
+  end
+
+  test "Directing agents enumerations reject values outside the contract" do
+    at = Time.current
+    task_id = task
+    agent = seat
+    message = insert("chat_messages", workspace_id: workspace, author_kind: "owner", text: "A made-up request", created_at: at)
+    mention = insert("mentions", workspace_id: workspace, author_kind: "owner", owner_chat_message_id: message,
+      source_chat_message_id: message, seat_id: agent, opened_at: at)
+    attempt = insert("mention_attempts", workspace_id: workspace, mention_id: mention, opened_at: at, ends_at: at + 10.minutes)
+    label = insert("labels", workspace_id: workspace, name: "Sample", colour: "blue")
+    view = insert("views", workspace_id: workspace, name: "Sample", position: 1, layout: "list", sorting: "priority")
+    tag = insert("task_tags", workspace_id: workspace, task_id: task_id, kind: "blocked", statement: "A made-up reason",
+      added_by_kind: "owner", added_at: at)
+
+    assert_rejected { sql("UPDATE mentions SET state = 'unknown' WHERE id = $1", mention) }
+    assert_rejected do
+      sql("UPDATE mention_attempts SET ending = 'unknown', ended_at = $2 WHERE id = $1", attempt, at + 1.minute)
+    end
+    assert_rejected { insert("seat_capabilities", workspace_id: workspace, seat_id: agent, capability: "unknown") }
+    assert_rejected { sql("UPDATE labels SET colour = 'unknown' WHERE id = $1", label) }
+    assert_rejected { sql("UPDATE views SET layout = 'unknown' WHERE id = $1", view) }
+    assert_rejected { sql("UPDATE views SET grouping = 'unknown' WHERE id = $1", view) }
+    assert_rejected(ActiveRecord::NotNullViolation) { sql("UPDATE views SET grouping = NULL WHERE id = $1", view) }
+    assert_equal [ [ "none" ] ], sql("SELECT grouping FROM views WHERE id = $1", view).rows
+    assert_rejected { sql("UPDATE views SET sorting = 'unknown' WHERE id = $1", view) }
+    assert_rejected { sql("UPDATE views SET default_key = 'unknown' WHERE id = $1", view) }
+    assert_rejected { sql("UPDATE task_tags SET kind = 'unknown' WHERE id = $1", tag) }
+    assert_rejected { sql("UPDATE task_tags SET state = 'unknown' WHERE id = $1", tag) }
+    assert_rejected { sql("UPDATE task_tags SET resolution_source = 'unknown' WHERE id = $1", tag) }
+    assert_rejected { sql("UPDATE mentions SET state = 'started', rearm_required = true WHERE id = $1", mention) }
+    assert_accepted { sql("UPDATE mentions SET rearm_required = true WHERE id = $1", mention) }
+    refute db.column_exists?(:mentions, :entry_outcome)
+    assert_equal [ [ "[]" ] ], sql("SELECT reply_outcomes::text FROM mentions WHERE id = $1", mention).rows
+  end
+
+  test "FR-136: deletion marks require clearing retained comment, tag and recommendation text" do
+    at = Time.current
+    task_id = task
+    comment = insert("comments", workspace_id: workspace, task_id: task_id, author_kind: "owner",
+      text: "A made-up comment", created_at: at)
+    tag = insert("task_tags", workspace_id: workspace, task_id: task_id, kind: "warning", statement: "A made-up tag",
+      downgrade_reason: "A made-up reason", added_by_kind: "owner", added_at: at)
+    item = insert("inbox_items", workspace_id: workspace, kind: "approval", about_kind: "task", about_id: task_id,
+      choices: [ "approve" ], facts: {}, opened_at: at, recommended_choice: "approve",
+      recommendation_reason: "A made-up recommendation", suggested_value: { text: "A made-up value" })
+
+    assert_rejected { sql("UPDATE comments SET text = NULL WHERE id = $1", comment) }
+    assert_rejected { sql("UPDATE comments SET content_deleted_at = $2 WHERE id = $1", comment, at) }
+    assert_rejected { sql("UPDATE task_tags SET statement = NULL WHERE id = $1", tag) }
+    assert_rejected { sql("UPDATE task_tags SET statement = NULL, content_deleted_at = $2 WHERE id = $1", tag, at) }
+    assert_rejected { sql("UPDATE inbox_items SET recommendation_reason = NULL WHERE id = $1", item) }
+    assert_rejected do
+      sql("UPDATE inbox_items SET recommendation_reason = NULL, content_deleted_at = $2 WHERE id = $1", item, at)
+    end
+  end
+
   private
 
   def access_hold(task_id, seat_id, at)

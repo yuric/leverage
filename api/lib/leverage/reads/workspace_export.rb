@@ -48,7 +48,7 @@ module Leverage
           .where.not(value: nil).order(:created_at, :id).group_by(&:criterion_id)
         actions = Action.where(scope).order(:position, :id).group_by(&:task_id)
         questions = ::Question.where(scope).order(:asked_at, :id).group_by(&:task_id)
-        comments = Comment.where(scope).order(:created_at, :id).group_by(&:task_id)
+        comments = Comment.with_content.where(scope).order(:created_at, :id).group_by(&:task_id)
         reviews = Review.where(scope).order(:round, :created_at, :id).group_by(&:task_id)
         events = Event.where(scope).order(:seq).group_by(&:task_id)
         names = Seat.where(workspace_id: workspace_id).pluck(:id, :name).to_h

@@ -113,6 +113,7 @@ TERMINAL_STATES = ("done", "cancelled")
 # (api/contract/README.md, "An operation's caller").
 SEAT_CALLERS = {
     "Any": "any",
+    "Asking seat": "asking_seat",
     "Builder": "builder",
     "Holder": "holder",
     "Reviewer": "reviewer",

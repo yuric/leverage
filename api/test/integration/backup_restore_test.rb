@@ -216,8 +216,9 @@ class BackupRestoreTest < CommittingTestCase
     DROP TABLE access_responses, access_requests, inbox_notes;
     DROP INDEX index_inbox_items_open_by_subject;
     ALTER TABLE inbox_items DROP COLUMN revision, DROP COLUMN recommended_choice,
-      DROP COLUMN recommendation_reason, DROP COLUMN suggested_value;
+      DROP COLUMN recommendation_reason, DROP COLUMN suggested_value, DROP COLUMN content_deleted_at;
     ALTER TABLE questions DROP COLUMN solutions;
+    ALTER TABLE jobs DROP COLUMN item_revision;
     DROP TABLE tag_release_exclusions, task_tags;
     DROP TRIGGER tasks_date_state_change ON tasks;
     DROP FUNCTION leverage_date_task_state_change();
@@ -296,12 +297,15 @@ class BackupRestoreTest < CommittingTestCase
                 chat_messages mentions mention_attempts seat_capabilities labels task_labels views]
     tables.each { |table| assert db.table_exists?(table), "#{table} is missing from the restore" }
     { tasks: %w[delegate_seat_id state_changed_at], questions: %w[solutions],
-      inbox_items: %w[revision recommended_choice recommendation_reason suggested_value],
+      comments: %w[content_deleted_at], jobs: %w[item_revision], mentions: %w[rearm_required], task_tags: %w[content_deleted_at],
+      inbox_items: %w[revision recommended_choice recommendation_reason suggested_value content_deleted_at],
       workspaces: %w[default_views_seeded_at] }.each do |table, columns|
       columns.each { |column| assert db.column_exists?(table, column), "#{table}.#{column} is missing from the restore" }
     end
     assert_includes triggers_on("tasks"), "tasks_date_state_change"
     assert db.index_name_exists?(:inbox_items, "index_inbox_items_open_by_subject")
+    assert db.index_name_exists?(:jobs, "index_jobs_one_live_solution_per_revision")
+    refute db.column_exists?(:mentions, :entry_outcome)
   end
 
   # A dump carries the schema of the day it was made, and the replay test

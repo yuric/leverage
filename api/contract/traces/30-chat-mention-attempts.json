@@ -1,9 +1,10 @@
 {
   "name": "30-chat-mention-attempts",
-  "description": "A chat mention's first attempt expires. The owner rearms the same mention, a new attempt starts, and only the new attempt can post a reply.",
+  "description": "A chat mention's first attempt expires. The owner rearms the same mention, a new attempt starts, and only the new attempt can post a reply. Deleting a second chat message ends its open attempt and withdraws its mention.",
   "covers": [
     "FR-128: An attempt expires at ten minutes and does not restart by itself.",
-    "FR-128: Ask again preserves the mention id and an earlier attempt cannot reply during its replacement."
+    "FR-128: Ask again preserves the mention id and an earlier attempt cannot reply during its replacement.",
+    "FR-136: Deleting the chat message withdraws its started mention and refuses a late reply."
   ],
   "setup": {
     "settings": {},
@@ -36,6 +37,29 @@
     {
       "at": "@t:0",
       "caller": "$seat:builder",
+      "command": "read",
+      "operation_id": "get_join",
+      "key": null,
+      "path_params": {},
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "role": "builder",
+          "connection": "mcp"
+        }
+      },
+      "query": {
+        "connection": "mcp"
+      }
+    },
+    {
+      "at": "@t:0",
+      "caller": "$seat:builder",
       "command": "declare_capabilities",
       "operation_id": "declare_capabilities",
       "key": "$key:declare_capabilities_0",
@@ -53,7 +77,8 @@
         ],
         "steps_opened": [],
         "steps_closed": []
-      }
+      },
+      "note": "The self-connected MCP seat declares the text reply capability."
     },
     {
       "at": "@t:5",
@@ -242,6 +267,106 @@
           "reply_id": "$chat_message:reply",
           "outcomes": []
         }
+      }
+    },
+    {
+      "at": "@t:670",
+      "caller": "$user:owner",
+      "command": "post_chat_message",
+      "operation_id": "post_chat_message",
+      "key": "$key:post_chat_message_670",
+      "path_params": {},
+      "body": {
+        "text": "Can you check this last detail?",
+        "mentioned_seat_ids": [
+          "$seat:builder"
+        ]
+      },
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:10", "type": "chat.message_posted", "schema_version": 1, "at": "@t:670", "effective_at": "@t:670", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": null, "round": null, "subject_kind": "chat_message", "subject_id": "$chat_message:deleted", "cause_id": null, "command_id": "$key:post_chat_message_670", "payload": {"task_id": null, "reply_to_mention_id": null}},
+          {"ref": "@event:11", "type": "mention.created", "schema_version": 1, "at": "@t:670", "effective_at": "@t:670", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:deleted", "cause_id": "@event:10", "command_id": "$key:post_chat_message_670", "payload": {"seat_id": "$seat:builder", "source_chat_message_id": "$chat_message:deleted", "source_comment_id": null, "owner_chat_message_id": "$chat_message:deleted", "owner_comment_id": null, "billing_project_id": null, "routed_as_orchestrator": false}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "message_id": "$chat_message:deleted",
+          "mention_ids": [
+            "$mention:deleted"
+          ]
+        }
+      }
+    },
+    {
+      "at": "@t:680",
+      "caller": "$seat:builder",
+      "command": "start_mention",
+      "operation_id": "start_mention",
+      "key": "$key:start_mention_680",
+      "path_params": {
+        "id": "$mention:deleted"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:12", "type": "mention.started", "schema_version": 1, "at": "@t:680", "effective_at": "@t:680", "actor_kind": "seat", "actor_id": "$seat:builder", "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:deleted", "cause_id": null, "command_id": "$key:start_mention_680", "payload": {"attempt_id": "$mention_attempt:deleted"}}
+        ],
+        "steps_opened": [],
+        "steps_closed": [],
+        "result_fields": {
+          "attempt_id": "$mention_attempt:deleted",
+          "ends_at": "@t:1280"
+        }
+      }
+    },
+    {
+      "at": "@t:690",
+      "caller": "$user:owner",
+      "command": "delete_chat_message",
+      "operation_id": "delete_chat_message",
+      "key": "$key:delete_chat_message_690",
+      "path_params": {
+        "id": "$chat_message:deleted"
+      },
+      "body": {},
+      "expect": {
+        "outcome": "completed",
+        "refusal": null,
+        "events": [
+          {"ref": "@event:13", "type": "chat.message_deleted", "schema_version": 1, "at": "@t:690", "effective_at": "@t:690", "actor_kind": "owner", "actor_id": "$user:owner", "project_id": null, "task_id": null, "round": null, "subject_kind": "chat_message", "subject_id": "$chat_message:deleted", "cause_id": null, "command_id": "$key:delete_chat_message_690", "payload": {}},
+          {"ref": "@event:14", "type": "mention.attempt_ended", "schema_version": 1, "at": "@t:690", "effective_at": "@t:690", "actor_kind": "app", "actor_id": null, "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:deleted", "cause_id": "@event:13", "command_id": "$key:delete_chat_message_690", "payload": {"attempt_id": "$mention_attempt:deleted", "ending": "interrupted"}},
+          {"ref": "@event:15", "type": "mention.withdrawn", "schema_version": 1, "at": "@t:690", "effective_at": "@t:690", "actor_kind": "app", "actor_id": null, "project_id": null, "task_id": null, "round": null, "subject_kind": "mention", "subject_id": "$mention:deleted", "cause_id": "@event:13", "command_id": "$key:delete_chat_message_690", "payload": {}}
+        ],
+        "steps_opened": [],
+        "steps_closed": []
+      }
+    },
+    {
+      "at": "@t:700",
+      "caller": "$seat:builder",
+      "command": "reply_to_mention",
+      "operation_id": "reply_to_mention",
+      "key": "$key:reply_to_mention_700",
+      "path_params": {
+        "id": "$mention:deleted"
+      },
+      "body": {
+        "attempt_id": "$mention_attempt:deleted",
+        "text": "This reply arrives after its source was deleted."
+      },
+      "expect": {
+        "outcome": "refused",
+        "refusal": {
+          "code": "invalid_state",
+          "rule_id": null
+        },
+        "events": [],
+        "steps_opened": [],
+        "steps_closed": []
       }
     }
   ]

@@ -22,9 +22,16 @@
           "choices",
           "facts",
           "closes",
-          "initial_revision"
+          "initial_revision",
+          "revision_bumped_by"
         ],
         "properties": {
+          "revision_bumped_by": {
+            "description": "Commands that may change this open item's displayed content, entries, available choices or shown values. A command that leaves them unchanged does not bump the revision.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"type": "string", "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"}
+          },
           "item": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"

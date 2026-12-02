@@ -12,7 +12,7 @@
   "can_review": true,
   "can_act": true,
   "can_run_commands": true,
-  "can_disable_file_and_shell_tools": true,
+  "can_disable_file_and_shell_tools": false,
   "tool": {
     "name": "claude",
     "version_arguments": [
@@ -120,8 +120,8 @@
     },
     "can_disable_file_and_shell_tools": {
       "source": "https://code.claude.com/docs/en/cli-reference",
-      "evidence": "help",
-      "note": "Claude Code 2.1.325 help specifies an empty --tools list to disable built-ins. Use --strict-mcp-config with no servers and disable skills and slash commands for a mention."
+      "evidence": "unverified",
+      "note": "Claude Code 2.1.325: --bare disables settings and plugin hooks but skips OAuth and keychain for this login harness. --safe-mode retains managed settings and built-in plugins. Isolation of all hooks with login authentication is unverified."
     }
   }
 }

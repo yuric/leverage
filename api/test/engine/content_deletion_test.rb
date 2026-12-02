@@ -73,6 +73,51 @@ class ContentDeletionTest < ActiveSupport::TestCase
     assert_equal before.slice(*unchanged), snapshot(unchanged)
   end
 
+  test "task content deletion erases directing text while retaining mention and response references" do
+    task = scenario.task(state: "cancelled")
+    workspace_id = scenario.workspace_id
+    seat = own_seat
+    at = scenario.database_now
+    assert_completed owner_command("add_comment", { id: task.id, text: "A made-up source comment" })
+    source = Comment.find_by!(task_id: task.id)
+    assert_completed owner_command("add_comment", { id: task.id, text: "A made-up reply comment" })
+    reply = Comment.where(task_id: task.id).where.not(id: source.id).sole
+    mention = Mention.create!(workspace_id: workspace_id, task_id: task.id, author_kind: "owner", seat_id: seat.id,
+      source_comment_id: source.id, owner_comment_id: source.id, reply_comment_id: reply.id,
+      state: "replied", opened_at: at, closed_at: at)
+    tag = TaskTag.create!(workspace_id: workspace_id, task_id: task.id, kind: "warning", state: "resolved",
+      statement: "A made-up tag statement", resolution_source: "owner", resolution_evidence: { note: "A made-up proof" },
+      downgrade_reason: "A made-up downgrade reason", added_by_kind: "owner", added_at: at)
+    hold = scenario.hold(task, reason: "access", item: false)
+    request = AccessRequest.create!(workspace_id: workspace_id, task_id: task.id, asking_seat_id: seat.id, hold_id: hold.id,
+      solutions: [ { text: "First solution", settles: true }, { text: "Second solution", settles: false } ], opened_at: at)
+    response = AccessResponse.create!(workspace_id: workspace_id, access_request_id: request.id, text: "A made-up response",
+      settles: true, created_at: at, read_at: at)
+    item = InboxItem.create!(workspace_id: workspace_id, kind: "access_request", about_kind: "task", about_id: task.id, choices: [],
+      facts: {}, opened_at: at, state: "resolved", recommended_choice: "mark_access_granted",
+      recommendation_reason: "A made-up recommendation", suggested_value: { text: "A made-up value" })
+    note = InboxNote.create!(workspace_id: workspace_id, inbox_item_id: item.id, text: "A made-up note", created_at: at)
+    question = Question.create!(workspace_id: workspace_id, task_id: task.id, asking_seat_id: seat.id, text: "A made-up question",
+      solutions: [ { text: "First proposal" }, { text: "Second proposal" } ], blocking: false, asked_at: at)
+    export = Leverage::Reads::WorkspaceExport.call(workspace_id)
+    assert_equal [ source.text, reply.text ], export.fetch(:tasks).sole.fetch(:comments).pluck(:text)
+
+    assert_completed owner_command("delete_content", { task_id: task.id })
+
+    deleted_at = task.reload.content_deleted_at
+    assert_equal [ source.id, reply.id ], mention.reload.attributes.values_at("source_comment_id", "reply_comment_id")
+    [ source, reply ].each { |comment| assert_equal [ nil, deleted_at ], comment.reload.attributes.values_at("text", "content_deleted_at") }
+    assert_empty Leverage::Comments.for_task(task)
+    assert_equal [ nil, nil, nil, deleted_at ], tag.reload.attributes.values_at("statement", "resolution_evidence", "downgrade_reason", "content_deleted_at")
+    assert_equal [ "mark_access_granted", nil, nil, deleted_at ],
+      item.reload.attributes.values_at("recommended_choice", "recommendation_reason", "suggested_value", "content_deleted_at")
+    assert_nil request.reload.solutions
+    assert_nil question.reload.solutions
+    assert_nil note.reload.text
+    assert_equal [ nil, at ], response.reload.attributes.values_at("text", "read_at")
+    assert_empty Leverage::Reads::WorkspaceExport.call(workspace_id).fetch(:tasks)
+  end
+
   %w[app model].each do |checker|
     test "task deletion removes the #{checker} gate reason from command outcomes without changing another task" do
       builder = own_seat
@@ -212,6 +257,10 @@ class ContentDeletionTest < ActiveSupport::TestCase
     outside = scenario.task(state: "done", project: project_with_brief)
     outside_before = outside.attributes
     brief = BriefEntry.find_by!(project_id: project.id)
+    at = scenario.database_now
+    item = InboxItem.create!(workspace_id: scenario.workspace_id, kind: "project_budget_reached", about_kind: "project",
+      about_id: project.id, choices: [], facts: {}, opened_at: at, state: "resolved")
+    note = InboxNote.create!(workspace_id: scenario.workspace_id, inbox_item_id: item.id, text: "A made-up project note", created_at: at)
     project_before = project.reload.attributes
     brief_before = brief.attributes
     before_steps = step_snapshot
@@ -230,6 +279,8 @@ class ContentDeletionTest < ActiveSupport::TestCase
     assert_equal project_before.merge("name" => nil, "goal" => nil, "content_deleted_at" => written.first.at),
       project.reload.attributes
     assert_equal brief_before.merge("text" => nil), brief.reload.attributes
+    assert_nil note.reload.text
+    assert_equal written.first.at, item.reload.content_deleted_at
     [ done, cancelled ].each do |task|
       assert_nil task.reload.title
       assert_equal written.first.at, task.content_deleted_at
