@@ -118,7 +118,8 @@ jobs:
     # macos-26 defaults to Xcode 26.6, the toolchain the package is built
     # with locally; its swift-tools-version needs Xcode 26 or later.
     runs-on: macos-26
-    timeout-minutes: 30
+    # The debug tests, updater and two release bundles share this job.
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: mac
