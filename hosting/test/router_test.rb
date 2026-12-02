@@ -76,12 +76,12 @@ class RouterTest < Minitest::Test
   end
 
   def test_gate_codes_must_be_valid_for_this_host_and_owner_or_admin
-    @w.accounts.codes["c1"] = { "account_id" => "43", "host" => @host, "role" => "owner" }
+    @w.accounts.codes["c1"] = { "account_id" => World::OTHER_ACCOUNT, "host" => @host, "role" => "owner" }
     assert_equal 403, @w.visit("GET", @host, "/.leverage/gate?code=c1&return=/").status
-    @w.accounts.codes["c2"] = { "account_id" => "42", "host" => "someone-else-0000.apps.example", "role" => "owner" }
+    @w.accounts.codes["c2"] = { "account_id" => World::ACCOUNT, "host" => "someone-else-0000.apps.example", "role" => "owner" }
     assert_equal 403, @w.visit("GET", @host, "/.leverage/gate?code=c2&return=/").status
     assert_equal 403, @w.visit("GET", @host, "/.leverage/gate?code=never-issued").status
-    admin = sign_in("admin", account_id: "7")
+    admin = sign_in("admin", account_id: World::ADMIN_ACCOUNT)
     assert_equal 200, @w.visit("GET", @host, "/", headers: PAGE, cookies: [pair(admin)]).status
   end
 
@@ -90,7 +90,7 @@ class RouterTest < Minitest::Test
       "/lists" => "/lists", "//evil.example/" => "/", "https://evil.example/" => "/", "/\\evil.example" => "/",
       "/.leverage/gate" => "/", "" => "/"
     }.each do |given, expected|
-      @w.accounts.codes["c"] = { "account_id" => "42", "host" => @host, "role" => "owner" }
+      @w.accounts.codes["c"] = { "account_id" => World::ACCOUNT, "host" => @host, "role" => "owner" }
       response = @w.visit("GET", @host, "/.leverage/gate?#{URI.encode_www_form("code" => "c", "return" => given)}")
       assert_equal [302, expected], [response.status, response.headers["location"]], given
     end
@@ -100,7 +100,7 @@ class RouterTest < Minitest::Test
     cookie = pair(sign_in("owner"))
     payload, mac = cookie.split("=", 2).last.split(".")
     data = JSON.parse(payload.tr("-_", "+/").unpack1("m"))
-    forged = [data.merge("a" => "43"), data.merge("h" => "other-0000.apps.example"), data.merge("e" => data["e"] + 1)].map do |changed|
+    forged = [data.merge("a" => World::OTHER_ACCOUNT), data.merge("h" => "other-0000.apps.example"), data.merge("e" => data["e"] + 1)].map do |changed|
       "__Host-leverage-gate=#{[JSON.generate(changed)].pack("m0").tr("+/", "-_").delete("=")}.#{mac}"
     end
     forged << "__Host-leverage-gate=#{payload}.#{mac.reverse}"
@@ -127,13 +127,13 @@ class RouterTest < Minitest::Test
   # stops working (HA-23, FR-098).
   def test_lock_and_make_private_end_existing_cookies_within_a_minute
     cookie = pair(sign_in("owner"))
-    assert_equal 200, @w.admin_call("PUT", "/admin/v1/accounts/42/state", { "state" => "disabled", "version" => 1 }, role: World::WORKER_ROLE).first
+    assert_equal 200, @w.admin_call("PUT", "/admin/v1/accounts/#{World::ACCOUNT}/state", { "state" => "disabled", "version" => 1 }, role: World::WORKER_ROLE).first
     @w.time += 61
     response = @w.visit("GET", @host, "/", headers: PAGE, cookies: [cookie])
     assert_equal 403, response.status
     assert_includes response.body, "abuse@example.test"
 
-    @w.admin_call("PUT", "/admin/v1/accounts/42/state", { "state" => "active", "version" => 2 }, role: World::WORKER_ROLE)
+    @w.admin_call("PUT", "/admin/v1/accounts/#{World::ACCOUNT}/state", { "state" => "active", "version" => 2 }, role: World::WORKER_ROLE)
     @w.time += 61
     assert_equal 302, @w.visit("GET", @host, "/", headers: PAGE, cookies: [cookie]).status, "the old cookie stays dead"
 
@@ -146,7 +146,7 @@ class RouterTest < Minitest::Test
 
   def test_a_shared_app_of_a_locked_account_is_refused
     share(true)
-    @w.admin_call("PUT", "/admin/v1/accounts/42/state", { "state" => "disabled", "version" => 1 }, role: World::WORKER_ROLE)
+    @w.admin_call("PUT", "/admin/v1/accounts/#{World::ACCOUNT}/state", { "state" => "disabled", "version" => 1 }, role: World::WORKER_ROLE)
     @w.time += 61
     assert_equal 403, @w.visit("GET", @host, "/", headers: PAGE).status
     assert_empty @seen
@@ -217,7 +217,7 @@ class RouterTest < Minitest::Test
 
   private
 
-  def sign_in(role, account_id: "42")
+  def sign_in(role, account_id: World::ACCOUNT)
     @w.accounts.codes["code-#{role}"] = { "account_id" => account_id, "host" => @host, "role" => role }
     response = @w.visit("GET", @host, "/.leverage/gate?code=code-#{role}&return=%2Flists")
     assert_equal [302, "/lists"], [response.status, response.headers["location"]]

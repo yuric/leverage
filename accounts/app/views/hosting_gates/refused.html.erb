@@ -1,0 +1,9 @@
+<% content_for :title, "Leverage app" %>
+<h1>Leverage app</h1>
+<p role="status"><%= message %></p>
+<% if Hosting.abuse_address %>
+  <p>To report an app that breaks the rules, write to <%= mail_to Hosting.abuse_address %>.</p>
+<% end %>
+<nav aria-label="Leverage account">
+  <%= link_to "Your account", account_path %>
+</nav>

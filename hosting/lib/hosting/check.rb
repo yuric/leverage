@@ -5,7 +5,8 @@ module Hosting
 
     UUID = /\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/
     DIGEST = /\A[0-9a-f]{64}\z/
-    ACCOUNT_ID = /\A[1-9][0-9]{0,18}\z/
+    # The hosted account ID: the account service's user UUID, in lower case.
+    ACCOUNT_ID = UUID
 
     def bad(field)
       raise Error.new(400, "invalid_request", "#{field} is missing or has the wrong shape")

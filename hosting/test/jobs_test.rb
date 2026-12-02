@@ -9,7 +9,7 @@ class JobsTest < Minitest::Test
 
   def test_the_weekly_warm_invoke_reaches_only_live_web_apps_without_waiting
     deploy = @w.deploy!
-    @w.accounts.limits["42"] = 3
+    @w.accounts.limits[World::ACCOUNT] = 3
     @w.grant(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")
     @w.functions.async.clear
     assert_equal 1, @jobs.warm

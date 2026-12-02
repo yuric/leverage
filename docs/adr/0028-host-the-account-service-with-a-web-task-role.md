@@ -1,6 +1,6 @@
 # 0028. Host the account service on AWS, with a web task role for images
 
-Status: Accepted
+Status: Superseded by 0031
 
 ## Context
 

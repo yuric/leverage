@@ -9,14 +9,14 @@ require_relative "../lib/hosting/aws/sts_identity"
 class AdaptersTest < Minitest::Test
   def test_conditions_become_condition_expressions
     expression = Hosting::AwsAdapters::Dynamo.update_expression(
-      set: { "account_id" => "42" }, add: { "places" => 1 }, remove: [],
+      set: { "account_id" => World::ACCOUNT }, add: { "places" => 1 }, remove: [],
       condition: { below: { "places" => 1 }, not_in: { "state" => %w[disabled tearing_down] } }, key_attrs: %w[pk sk]
     )
     assert_equal "SET #s0 = :s0 ADD #a0 :a0", expression[:update_expression]
     assert_equal "(attribute_not_exists(#c1) OR #c1 < :c2) AND (attribute_not_exists(#c3) OR NOT #c3 IN (:c4, :c5))",
                  expression[:condition_expression]
     assert_equal({ "#s0" => "account_id", "#a0" => "places", "#c1" => "places", "#c3" => "state" }, expression[:expression_attribute_names])
-    assert_equal({ ":s0" => "42", ":a0" => 1, ":c2" => 1, ":c4" => "disabled", ":c5" => "tearing_down" },
+    assert_equal({ ":s0" => World::ACCOUNT, ":a0" => 1, ":c2" => 1, ":c4" => "disabled", ":c5" => "tearing_down" },
                  expression[:expression_attribute_values])
     absent = Hosting::AwsAdapters::Dynamo.condition_expression({ absent: true }, %w[name])
     assert_equal "attribute_not_exists(#c1)", absent[:condition_expression]
@@ -90,6 +90,20 @@ class AdaptersTest < Minitest::Test
     authorization = headers["Authorization"]
     assert_match %r{\AAWS4-HMAC-SHA256 Credential=ASIAEXAMPLEEXAMPLE/20261201/us-east-1/sts/aws4_request, }, authorization
     signed = authorization[/SignedHeaders=([^,]+)/, 1].split(";")
-    %w[host x-amz-date x-leverage-audience x-leverage-request-digest].each { |name| assert_includes signed, name }
+    %w[host x-amz-date x-leverage-audience x-leverage-nonce x-leverage-request-digest].each { |name| assert_includes signed, name }
+  end
+
+  # Each header carries a signed random nonce of 128 bits, base64url without
+  # padding, so two identical calls in the same second are two distinct
+  # headers, and neither is taken for a replay of the other.
+  def test_each_identity_header_carries_a_fresh_signed_nonce
+    credentials = Aws::Credentials.new("ASIAEXAMPLEEXAMPLE", "made-up-secret", "made-up-session-token")
+    identity = Hosting::AwsAdapters::StsIdentity.new(credentials_provider: credentials, clock: -> { Time.utc(2026, 12, 1, 10) })
+    headers = Array.new(2) { JSON.parse(identity.call("GET", "/hosting/v1/accounts/x/live-apps-limit", "").unpack1("m0"))["headers"] }
+    nonces = headers.map { |each| each["X-Leverage-Nonce"] }
+    nonces.each { |nonce| assert_match(/\A[A-Za-z0-9_-]{22}\z/, nonce) }
+    refute_equal(*nonces)
+    refute_equal(*headers.map { |each| each["Authorization"] })
+    assert_equal(*headers.map { |each| each["X-Amz-Date"] })
   end
 end

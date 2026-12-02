@@ -29,8 +29,8 @@ class HttpTest < Minitest::Test
     calls = []
     client = Hosting::AccountsClient.new(base_url: "https://accounts.example.test", http: http,
                                          identity: ->(method, path, body) { calls << [method, path, body] && "identity" })
-    http.answers << [200, { "account_id" => "42", "verified" => true, "locked" => false }]
-    assert_equal "42", client.check_session("tok")["account_id"]
+    http.answers << [200, { "account_id" => World::ACCOUNT, "verified" => true, "locked" => false }]
+    assert_equal World::ACCOUNT, client.check_session("tok")["account_id"]
     request = http.requests.last
     assert_equal ["/hosting/v1/sessions/check", "identity", '{"session":"tok"}'],
                  [request.path, request["x-leverage-hosting-identity"], request.body]
@@ -38,13 +38,28 @@ class HttpTest < Minitest::Test
 
     http.answers << [404, { "error" => { "code" => "session_invalid" } }]
     assert_nil client.check_session("tok")
-    http.answers << [200, { "account_id" => "42", "live_apps_limit" => 3 }]
-    assert_equal 3, client.live_apps_limit("42")
+    http.answers << [200, { "account_id" => World::ACCOUNT, "live_apps_limit" => 3 }]
+    assert_equal 3, client.live_apps_limit(World::ACCOUNT)
     http.answers << [401, { "error" => { "code" => "unauthenticated" } }]
-    error = assert_raises(Hosting::Error) { client.live_apps_limit("42") }
+    error = assert_raises(Hosting::Error) { client.live_apps_limit(World::ACCOUNT) }
     assert_equal [502, "account_service_unavailable"], [error.status, error.code]
-    http.answers << [200, { "account_id" => "42", "host" => "h", "role" => "owner" }]
+    http.answers << [200, { "account_id" => World::ACCOUNT, "host" => "h", "role" => "owner" }]
     assert_equal "owner", client.redeem_gate_code("c", "h")["role"]
+  end
+
+  # The account ID an answer names keys the account's records, so only the
+  # account service's user UUID is taken from it.
+  def test_an_answer_naming_another_shape_of_account_id_is_unavailable
+    http = FakeHttp.new
+    client = Hosting::AccountsClient.new(base_url: "https://accounts.example.test", http: http, identity: ->(*) { "identity" })
+    ["42", World::ACCOUNT.upcase, nil].each do |bad|
+      http.answers << [200, { "account_id" => bad, "verified" => true, "locked" => false }]
+      error = assert_raises(Hosting::Error) { client.check_session("tok") }
+      assert_equal [502, "account_service_unavailable"], [error.status, error.code]
+      http.answers << [200, { "account_id" => bad, "host" => "h", "role" => "owner" }]
+      error = assert_raises(Hosting::Error) { client.redeem_gate_code("c", "h") }
+      assert_equal [502, "account_service_unavailable"], [error.status, error.code]
+    end
   end
 
   class FakeHttp

@@ -2,6 +2,11 @@
 class World
   TOKEN = "made-up-native-session-token-aaaaaaaaaaa".freeze
   OTHER_TOKEN = "made-up-native-session-token-bbbbbbbbbbb".freeze
+  # Hosted account IDs: the account service's user UUIDs (hosting-api.md, Conventions).
+  ACCOUNT = "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18".freeze
+  OTHER_ACCOUNT = "9a1d4e7b-2c5f-4e8a-b3d6-0f7c1a2e5b94".freeze
+  ADMIN_ACCOUNT = "c27e5b90-4a1f-4d3c-8e6b-7f2a9d0c1e35".freeze
+  UNKNOWN_ACCOUNT = "e5b8d3a2-6f0c-4b9e-a714-2c8f5d1e0a67".freeze
   WORKSPACE = "00000000-0000-4000-8000-000000000303".freeze
   TASK = "00000000-0000-4000-8000-000000000302".freeze
   ACTION = "00000000-0000-4000-8000-000000000301".freeze
@@ -23,8 +28,8 @@ class World
     @kv = Fakes::KV.new
     @store = Hosting::Store.new(@kv)
     @accounts = Fakes::Accounts.new
-    @accounts.sessions[TOKEN] = { "account_id" => "42", "verified" => true, "locked" => false }
-    @accounts.sessions[OTHER_TOKEN] = { "account_id" => "43", "verified" => true, "locked" => false }
+    @accounts.sessions[TOKEN] = { "account_id" => ACCOUNT, "verified" => true, "locked" => false }
+    @accounts.sessions[OTHER_TOKEN] = { "account_id" => OTHER_ACCOUNT, "verified" => true, "locked" => false }
     @registry = Fakes::Registry.new(@journal)
     @functions = Fakes::Functions.new(@journal, -> { @time })
     @database = Fakes::Database.new(@journal)

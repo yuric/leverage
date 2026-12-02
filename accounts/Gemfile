@@ -9,6 +9,10 @@ gem "pg", "1.7.0"
 gem "puma", "8.1.2"
 gem "aws-actionmailer-ses", "1.2.0"
 gem "aws-sdk-s3", "1.246.0"
+# Hosted apps (ADR 0031): SigV4 for the hosting admin API's function URL,
+# and the ECS task role's credentials. Both were already in the bundle.
+gem "aws-sdk-core", "3.272.0"
+gem "aws-sigv4", "1.12.1"
 gem "stripe", "21.1.0"
 
 group :test do

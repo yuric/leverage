@@ -37,12 +37,12 @@ class ControlApiTest < Minitest::Test
     assert_equal ["account_locked", 403], refusal(@w.grant)
     @w.accounts.sessions[World::TOKEN]["locked"] = false
 
-    @w.store.set_account_state("42", "disabled", 5)
+    @w.store.set_account_state(World::ACCOUNT, "disabled", 5)
     assert_equal ["account_locked", 403], refusal(@w.grant)
-    @w.store.set_account_state("42", "active", 6)
+    @w.store.set_account_state(World::ACCOUNT, "active", 6)
     assert_equal 201, @w.grant.first
 
-    @w.store.mark_account("42", "tearing_down")
+    @w.store.mark_account(World::ACCOUNT, "tearing_down")
     assert_equal ["account_deleted", 403], refusal(@w.grant)
 
     @w.accounts.down = true
@@ -71,28 +71,28 @@ class ControlApiTest < Minitest::Test
     again = @w.deploy!(digest: World::OTHER_DIGEST)
     assert_equal "succeeded", again["state"]
     assert_equal first["app"]["app_id"], again["app"]["app_id"]
-    assert_equal 1, @w.store.account("42")["places"]
+    assert_equal 1, @w.store.account(World::ACCOUNT)["places"]
 
-    @w.accounts.limits["42"] = 2
+    @w.accounts.limits[World::ACCOUNT] = 2
     assert_equal 201, @w.grant(task: second_task, action: "00000000-0000-4000-8000-000000000401").first
-    assert_equal 2, @w.store.account("42")["places"]
+    assert_equal 2, @w.store.account(World::ACCOUNT)["places"]
   end
 
   def test_a_lowered_limit_leaves_apps_alone_and_refuses_new_ones
-    @w.accounts.limits["42"] = 2
+    @w.accounts.limits[World::ACCOUNT] = 2
     @w.deploy!
     @w.deploy!(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")
-    @w.accounts.limits["42"] = 1
+    @w.accounts.limits[World::ACCOUNT] = 1
     assert_equal ["app_limit_reached", 403],
                  refusal(@w.grant(task: "00000000-0000-4000-8000-000000000502", action: "00000000-0000-4000-8000-000000000501"))
     assert_equal 201, @w.grant.first
   end
 
   def test_the_place_is_taken_atomically
-    assert @w.store.reserve_place("42", 1)
-    refute @w.store.reserve_place("42", 1)
-    @w.store.release_place("42")
-    assert @w.store.reserve_place("42", 1)
+    assert @w.store.reserve_place(World::ACCOUNT, 1)
+    refute @w.store.reserve_place(World::ACCOUNT, 1)
+    @w.store.release_place(World::ACCOUNT)
+    assert @w.store.reserve_place(World::ACCOUNT, 1)
   end
 
   def test_a_waived_first_deploy_and_a_removed_app_release_the_place
@@ -103,7 +103,7 @@ class ControlApiTest < Minitest::Test
     @w.run_teardown_worker
     status, body = @w.call("POST", app_path("/remove"), { "action_id" => World::ACTION, "grant_id" => nil })
     assert_equal [200, "done", "removed"], [status, body["removal"]["state"], body["app"]["state"]]
-    assert_equal 0, @w.store.account("42")["places"]
+    assert_equal 0, @w.store.account(World::ACCOUNT)["places"]
     assert_equal 201, @w.grant(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401").first
     # The removed app's task cannot deploy again, and its name is not given out.
     assert_equal ["app_removed", 409], refusal(@w.grant)

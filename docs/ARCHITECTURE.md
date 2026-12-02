@@ -754,9 +754,15 @@ units that do not run on the owner's Mac.
   ([admin PRD](admin/PRD.md#what-ships-first)), whose profile images
   Active Storage keeps in S3
   ([ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md)).
+  For [Hosted apps](hosted-apps/PRD.md) it answers the hosting service's
+  calls under `/hosting/v1/` (the session check, the live apps limit and
+  gate codes), sends a signed-in owner or admin through the gate with a
+  one-time code, and shows an account's apps on the admin page
+  ([ADR 0031](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)).
   A second process of the same image, `bin/mail-worker`, delivers the mail
-  outbox tables and prunes expired sessions, grants, rate counters and
-  Stripe events. It is a Rails application of its own, with its own
+  outbox tables and the hosting service's account states and teardown
+  requests, and prunes expired sessions, grants, gate codes, rate counters
+  and Stripe events. It is a Rails application of its own, with its own
   PostgreSQL database; it shares no code, table or contract file with the
   API.
 - **Owns:** its PostgreSQL database (RDS in production), the account
@@ -764,11 +770,14 @@ units that do not run on the owner's Mac.
   `api/contract/`), the Stripe customer binding and the profile image
   bucket.
 - **Depends on:** PostgreSQL, the gems in `accounts/Gemfile`, Stripe, SES
-  or an SMTP server for mail, and S3. It calls no other component.
+  or an SMTP server for mail, S3, STS (only to forward the hosting
+  service's signed identity requests), and the hosting service's admin
+  API over HTTP, signed with SigV4
+  ([hosting-api.md](hosted-apps/hosting-api.md#account-service-calls)).
 - **Errors:** a native caller gets `{"error": "<message>"}`, a browser an
   HTML page (`ApplicationController#problem`).
 - **Runs on:** AWS, from the templates in `infra/accounts/`
-  ([ADR 0028](adr/0028-host-the-account-service-with-a-web-task-role.md),
+  ([ADR 0031](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md),
   [operations](../infra/accounts/README.md)).
 - **Code:** `accounts/`; tests in `accounts/test/`, run by
   `accounts/compose.test.yaml` ([its README](../accounts/README.md)).
@@ -1512,7 +1521,7 @@ Each choice is recorded in the ADR named beside it.
 | Usage readers | Bounded parsers in the helper. Login usage requires a recorded, exact tool version. | [ADR 0018](adr/0018-usage-readers-and-their-tested-versions.md) |
 | Finishing | A shared settlement path for action decisions and one scan for delayed leases | [ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md) |
 | Hosted accounts | A Rails service of its own, with its own PostgreSQL database, for web and Mac sign-in; the Mac keeps a native bearer in the Keychain and the API redeems a single-use workspace grant | [ADR 0020](adr/0020-hosted-leverage-accounts.md) |
-| Account service hosting | ECS Fargate in us-east-1, RDS PostgreSQL, SES for mail, a web task role for the profile-image bucket, from CloudFormation templates in `infra/accounts/` | [ADR 0028](adr/0028-host-the-account-service-with-a-web-task-role.md), superseding [ADR 0021](adr/0021-host-the-account-service-on-aws.md) |
+| Account service hosting | ECS Fargate in us-east-1, RDS PostgreSQL, SES for mail, a web task role for the profile-image bucket, both task roles allowed the hosting admin API's function URL, from CloudFormation templates in `infra/accounts/` | [ADR 0031](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md), superseding [ADR 0028](adr/0028-host-the-account-service-with-a-web-task-role.md) and, through it, [ADR 0021](adr/0021-host-the-account-service-on-aws.md) |
 | Hosted apps | The hosting service in `hosting/`, Ruby on Lambda with the AWS SDK's service gems pinned in `hosting/Gemfile.lock`; DynamoDB for its records; one Lambda function per app with the Lambda Web Adapter; Aurora Serverless v2 PostgreSQL; CloudFront; a KMS P-256 receipt key; from CloudFormation templates in `infra/hosted-apps/` | [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) |
 | Generated app images | The helper's generated Dockerfiles (`mac/Sources/LeverageHelper/HostedApps/AppManifest.swift`), built on the owner's Mac for `linux/arm64`: a static site `FROM scratch`; a web app on `public.ecr.aws/docker/library/node:22.20.0-slim@sha256:b21fe589dfbe5cc39365d0544b9be3f1f33f55f3c86c87a76ff65a02f8f5848e` (Node.js, MIT) with the AWS Lambda Web Adapter 0.9.1 from `public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1@sha256:46d6625e68cbbdd2efab4a20245977664513f13ffef47915b000d431adcea0b4` (Apache-2.0), which Lambda needs to serve an HTTP app and which no standard library replaces; a Node.js standard-library front in the image answers the hosting service's events | [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) |
 | Subscriptions | Part of the account service; Stripe Checkout, the customer portal and signed webhooks | [ADR 0023](adr/0023-the-subscription-service.md) |
@@ -1584,3 +1593,4 @@ missing from this list):
 - [0027. Owner-initiated Mac updates](adr/0027-owner-initiated-mac-updates.md)
 - [0028. Host the account service on AWS, with a web task role for images](adr/0028-host-the-account-service-with-a-web-task-role.md)
 - [0030. Host apps on Lambda and Aurora in a shared apps account](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
+- [0031. The account service's task roles call the hosting admin API](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)

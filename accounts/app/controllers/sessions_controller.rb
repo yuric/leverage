@@ -16,9 +16,14 @@ class SessionsController < ApplicationController
     if native_request?
       render json: { token: token, user: user.public_identity }, status: :created
     else
+      gate = session[:gate]
       current_session&.destroy!
       reset_session
       session[:credential] = token
+      # A visit to a private app returns to the gate, which checks it again.
+      if gate.is_a?(Hash) && gate["host"].is_a?(String) && gate["return"].is_a?(String)
+        return redirect_to hosting_gate_path(params: { host: gate["host"], return: gate["return"] }), status: :see_other
+      end
       redirect_to account_path, status: :see_other
     end
   end

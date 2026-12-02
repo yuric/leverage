@@ -1,0 +1,155 @@
+require "test_helper"
+require_relative "../support/hosting_stub"
+
+# The hosting service's calls to the account service (hosting-api.md,
+# "Calls to the account service"; FR-182, FR-183).
+class HostingCallsTest < ActionDispatch::IntegrationTest
+  include HostingStub
+
+  PASSWORD = "a synthetic hosted passphrase"
+
+  setup do
+    @owner = User.create!(email_address: "owner@example.test", password: PASSWORD, verified_at: Time.current)
+  end
+
+  def native_token(user = @owner)
+    UserSession.issue(user, "native")
+  end
+
+  def error_code
+    response.parsed_body.dig("error", "code")
+  end
+
+  test "every route refuses a call without a valid identity" do
+    post "/hosting/v1/sessions/check", params: JSON.generate({ session: native_token }), headers: { "Content-Type" => "application/json" }
+    assert_response :unauthorized
+    assert_equal "unauthenticated", error_code
+    assert_equal "no-store", response.headers["Cache-Control"]
+    get "/hosting/v1/accounts/#{@owner.id}/live-apps-limit"
+    assert_response :unauthorized
+    post "/hosting/v1/gate-codes/redeem", params: "{}", headers: { "Content-Type" => "application/json" }
+    assert_response :unauthorized
+    assert_empty @sts.calls
+  end
+
+  test "STS unreachable answers unavailable" do
+    @sts.failure = true
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token })
+    assert_response :service_unavailable
+    assert_equal "unavailable", error_code
+  end
+
+  test "the session check names a live native session's account without extending it" do
+    token = native_token
+    session_row = UserSession.find_by!(token_digest: Digest::SHA256.hexdigest(token))
+    expires_at = session_row.expires_at
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: token })
+    assert_response :ok
+    assert_equal({ "account_id" => @owner.id, "verified" => true, "locked" => false }, response.parsed_body)
+    assert_match(Hosting::ACCOUNT_ID, response.parsed_body["account_id"])
+    assert_equal expires_at, session_row.reload.expires_at
+    assert_equal "no-store", response.headers["Cache-Control"]
+  end
+
+  test "the session check refuses tokens that are not live native sessions" do
+    browser = UserSession.issue(@owner, "browser")
+    ["x" * 43, browser, 42].each do |token|
+      hosting_call("POST", "/hosting/v1/sessions/check", { session: token })
+      assert_response :not_found
+      assert_equal "session_invalid", error_code
+    end
+    expired = native_token
+    travel UserSession::LIFETIME + 1.minute do
+      hosting_call("POST", "/hosting/v1/sessions/check", { session: expired }, time: Time.current)
+      assert_response :not_found
+    end
+  end
+
+  test "the session check reports an unverified account" do
+    unverified = User.create!(email_address: "new@example.test", password: PASSWORD)
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token(unverified) })
+    assert_response :ok
+    assert_equal false, response.parsed_body["verified"]
+  end
+
+  test "request bodies are strict JSON objects of the documented fields" do
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token, extra: true })
+    assert_response :bad_request
+    assert_equal "invalid_request", error_code
+    hosting_call("POST", "/hosting/v1/sessions/check", {})
+    assert_response :bad_request
+    hosting_call("POST", "/hosting/v1/sessions/check", ["a list"])
+    assert_response :bad_request
+  end
+
+  test "a body over 16 KiB is refused before anything else" do
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: "x" * 17_000 })
+    assert_response :content_too_large
+    assert_equal "too_large", error_code
+    assert_empty @sts.calls
+  end
+
+  test "the session check answers only the hosting role" do
+    hosting_call("POST", "/hosting/v1/sessions/check", { session: native_token }, role: "leverage-hosting-router")
+    assert_response :unauthorized
+  end
+
+  test "the live apps limit follows the setting, defaulting to 1" do
+    path = "/hosting/v1/accounts/#{@owner.id}/live-apps-limit"
+    hosting_call("GET", path)
+    assert_response :ok
+    assert_equal({ "account_id" => @owner.id, "live_apps_limit" => 1 }, response.parsed_body)
+    Setting.create!(id: "live_apps_per_account", value: 3)
+    hosting_call("GET", path)
+    assert_equal 3, response.parsed_body["live_apps_limit"]
+    hosting_call("GET", path, role: "leverage-hosting-router")
+    assert_response :unauthorized
+  end
+
+  test "the live apps limit of an unknown account is not found" do
+    hosting_call("GET", "/hosting/v1/accounts/#{SecureRandom.uuid}/live-apps-limit")
+    assert_response :not_found
+    assert_equal "not_found", error_code
+    hosting_call("GET", "/hosting/v1/accounts/42/live-apps-limit")
+    assert_response :not_found
+    hosting_call("GET", "/hosting/v1/accounts/#{@owner.id.upcase}/live-apps-limit")
+    assert_response :not_found
+  end
+
+  test "a gate code redeems once, for its host, from the router role only" do
+    code = GateCode.issue(@owner, "pocket-to-do-7k2q.apps.example", "owner")
+    hosting_call("POST", "/hosting/v1/gate-codes/redeem", { code: code, host: "pocket-to-do-7k2q.apps.example" })
+    assert_response :unauthorized
+    assert_equal 1, GateCode.count
+    hosting_call("POST", "/hosting/v1/gate-codes/redeem", { code: code, host: "other-app-1a2b.apps.example" },
+      role: "leverage-hosting-router")
+    assert_response :not_found
+    assert_equal "code_invalid", error_code
+    hosting_call("POST", "/hosting/v1/gate-codes/redeem", { code: code, host: "pocket-to-do-7k2q.apps.example" },
+      role: "leverage-hosting-router")
+    assert_response :ok
+    assert_equal({ "account_id" => @owner.id, "host" => "pocket-to-do-7k2q.apps.example", "role" => "owner" },
+      response.parsed_body)
+    hosting_call("POST", "/hosting/v1/gate-codes/redeem", { code: code, host: "pocket-to-do-7k2q.apps.example" },
+      role: "leverage-hosting-router")
+    assert_response :not_found
+    assert_equal "code_invalid", error_code
+  end
+
+  test "a late gate code or one of a locked account is invalid" do
+    late = GateCode.issue(@owner, "pocket-to-do-7k2q.apps.example", "owner")
+    travel 31.seconds do
+      hosting_call("POST", "/hosting/v1/gate-codes/redeem", { code: late, host: "pocket-to-do-7k2q.apps.example" },
+        role: "leverage-hosting-router", time: Time.current)
+      assert_response :not_found
+    end
+    locked = GateCode.issue(@owner, "pocket-to-do-7k2q.apps.example", "owner")
+    @owner.update!(disabled_at: Time.current)
+    hosting_call("POST", "/hosting/v1/gate-codes/redeem", { code: locked, host: "pocket-to-do-7k2q.apps.example" },
+      role: "leverage-hosting-router")
+    assert_response :not_found
+    hosting_call("POST", "/hosting/v1/gate-codes/redeem", { code: "unknown", host: "pocket-to-do-7k2q.apps.example" },
+      role: "leverage-hosting-router")
+    assert_response :not_found
+  end
+end
