@@ -20,14 +20,18 @@ module Leverage
 
           hold = Hold.find_by!(workspace_id: seat.workspace_id, task_id: task.id, id: access.hold_id)
           responses = AccessResponse.where(workspace_id: seat.workspace_id, access_request_id: access.id).order(:created_at, :id)
-          responses.where(read_at: nil).pluck(:id).each do |id|
-            Transitions.apply(Request.new(command: "mark_access_response_read", workspace_id: seat.workspace_id, caller_kind: nil,
-              caller_id: nil, key: AccessRequest.response_read_key(id), request_hash: nil,
-              params: { "asking_seat_id" => seat.id, "response_id" => id }))
-          end
+          mark_read(seat, responses) if task.holder_seat_id == seat.id
           { id: access.id, task_id: task.id, asking_seat_id: seat.id, hold_id: hold.id, description: hold.detail.to_s,
             opened_at: Reads::Shapes.time(access.opened_at), solutions: access.solutions,
             responses: responses.map { |row| Reads::Shapes.access_response(row) } }
+        end
+      end
+
+      def mark_read(seat, responses)
+        responses.where(read_at: nil).pluck(:id).each do |id|
+          Transitions.apply(Request.new(command: "mark_access_response_read", workspace_id: seat.workspace_id, caller_kind: nil,
+            caller_id: nil, key: AccessRequest.response_read_key(id), request_hash: nil,
+            params: { "asking_seat_id" => seat.id, "response_id" => id }))
         end
       end
     end

@@ -701,6 +701,7 @@
     "invalid_chat_text",
     "chat_delegate_claim_in_progress",
     "stale_solution_pick",
+    "invalid_cap_increase",
     "last_owner_mention",
     "mention_project_budget_reached",
     "requests_delegate",

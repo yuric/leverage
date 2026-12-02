@@ -13,7 +13,7 @@ module Leverage
         end
 
         def perform(ctx)
-          return if @response.read_at
+          return if @response.read_at || @task.holder_seat_id != @access.asking_seat_id
 
           @response.update!(read_at: ctx.at)
           read = ctx.emit("access.response_read", task: @task, subject: @access,
