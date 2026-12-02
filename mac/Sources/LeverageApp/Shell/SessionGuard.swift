@@ -316,6 +316,21 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.workspaceSettings() }
     }
 
+    func analytics(period: AnalyticsPeriod, timeZone: String, project: AnalyticsProjectFilter) async throws
+        -> Analytics {
+        try await guarded { try await base.analytics(period: period, timeZone: timeZone, project: project) }
+    }
+
+    func analyticsTasks(
+        figure: AnalyticsFigure, value: String?, period: AnalyticsPeriod, timeZone: String,
+        project: AnalyticsProjectFilter
+    ) async throws -> AnalyticsTaskList {
+        try await guarded {
+            try await base.analyticsTasks(
+                figure: figure, value: value, period: period, timeZone: timeZone, project: project)
+        }
+    }
+
     func issueLandingPrompt(seatID: UUID, connection: LandingPromptConnection, key: IdempotencyKey)
         async throws -> CommandOutcome<LandingPromptIssuedAnswer> {
         try await guarded { try await base.issueLandingPrompt(seatID: seatID, connection: connection, key: key) }

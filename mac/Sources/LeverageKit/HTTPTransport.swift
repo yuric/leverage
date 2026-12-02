@@ -176,6 +176,10 @@ public struct HTTPTransport: Sendable {
             throw LeverageClientError.invalidBody
         }
         components.queryItems = query
+        // URLComponents leaves "+" as it is, which a server reads as a space;
+        // a time zone such as Etc/GMT+5 must arrive whole.
+        components.percentEncodedQuery = components.percentEncodedQuery?
+            .replacingOccurrences(of: "+", with: "%2B")
         guard let withQuery = components.url else { throw LeverageClientError.invalidBody }
         return withQuery
     }
