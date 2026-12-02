@@ -97,10 +97,10 @@ change names its question.
 | HA-9 | The hosting service returns a signed receipt naming the app's address, the digest it answers with, and the action, task and workspace it was deployed for. A new command, Record deploy receipt (caller: the helper), checks the signature against the hosting service's public keys shipped in the contract, and checks the digest, action, task and workspace against its own, and reports the action done. A builder's report alone does not finish it. (Question 9.) |
 | HA-10 | The builder's fresh Finishing lease excludes Deploy a live app, and a task whose only open action is a deploy grants no builder lease. |
 | HA-11 | A build failure, before Start action, lets the helper stop the action (`action_stopped`, the helper becomes an allowed caller of Stop action for it) with the usual choices, including Return for rework. A failure after Start action holds the task with a new reason, `deploy_failed`, and a Needs you item offers Try again and Waive. Try again is a new command, Retry deploy (caller: the owner), which closes the hold and deploys the same digest under the same approval. Waive tears down only what that deploy created: an earlier version of the same app that is live stays, with its database. (Question 14 adds the last sentence's limit.) |
-| HA-12 | Each app gets a database and a database login of its own on the shared cluster, created at its first deploy and kept across later deploys of the same app. The login owns only its database, is the only role allowed to connect to it, has a connection limit, and has its idle sessions closed after 60 seconds. A database over 1 GB stops accepting the login's connections, and the Live app card says the database is full. Taking the app down deletes both. (Questions 1, 2 and 10.) |
-| HA-13 | One CloudFront distribution with a wildcard certificate serves `*.<apps domain>`. A router function in the apps account, outside the apps' network, picks the app by host from a name table, checks access, and invokes the app's function or, for a static site, answers with its files from S3 (no function and no database). A static file over 4 MB is answered with a redirect to an S3 address signed for one minute. The router answers every request within 30 seconds; CloudFront's origin response timeout is 45 seconds and an app's function timeout is 60 seconds. (Questions 4 and 8.) |
+| HA-12 | Each app gets a database and a database login of its own on the shared cluster, created at its first deploy and kept across later deploys of the same app. The login owns only its database, is the only role allowed to connect to it, has a connection limit, and has its idle sessions closed after 60 seconds. A database over 1 GB is closed: its login's connection limit goes to 0 and the login's sessions are ended, and the Live app card says the database is full. Making the database read-only and revoking the login's privileges on it are tried as well, best effort: the login owns its database and can undo both with `SET` or as the owner, so they are not counted on. Taking the app down deletes both. (Questions 1, 2 and 10. The closing and its best-effort steps were decided by Claude as the owner's delegated judge, 2026-12-02, open to override.) |
+| HA-13 | One CloudFront distribution with a wildcard certificate serves `*.<apps domain>`. A router function in the apps account, outside the apps' network, picks the app by host from a name table, checks access, and invokes the app's function or, for a static site, answers with its files from S3 (no function and no database). A static site with a file over 4 MB is refused at deploy. A shared static site is served by CloudFront from S3 through its cache, chosen per app by a viewer function from an edge copy of the name table; every other request goes to the router, which never lets CloudFront keep an answer. A WAF rate rule limits each address, and at all of the month's budget spent the router and the control API are stopped and no site is served from the cache until the owner restores them. The router answers every request within 30 seconds; CloudFront's origin response timeout is 45 seconds and an app's function timeout is 60 seconds. (Questions 4 and 8. The cache, the WAF and the budget stop were decided by Claude as the owner's delegated judge, 2026-12-02, open to override.) |
 | HA-14 | A visitor without a valid gate cookie is sent to `accounts.ageoflever.com`, which, when the signed-in account owns the app or is an admin ([AD-7](../admin/PRD.md#requirements)), sends them back with a one-time code valid for seconds to the reserved path `/.leverage/gate` of the app's host. The router answers that path itself, never the app, exchanges the code with the account service, server to server, and sets a `__Host-` cookie for that one app host. The router removes the gate cookie from every request before the app sees it, and drops any `Set-Cookie` for the gate cookie's name from the app's answers. An admin's open is recorded. With Share on, the router lets anyone in. The apps domain is submitted to the Public Suffix List. (Questions 4 and 12.) |
-| HA-15 | App responses are not cached at the edge, and the router reads the name table, which also carries the owning account's state (HA-23), with at most a 60-second cache, so turning Share off or locking the account takes effect within one minute. (Question 12 adds the account's state.) |
+| HA-15 | App responses are not cached at the edge, except a shared static site's files (HA-13), which leave the edge when the viewer function's copy of the name table drops the app at Share off, Make private or Lock (the copy's propagation is for the spike to measure; a browser may keep a file a minute more), and the router reads the name table, which also carries the owning account's state (HA-23), with at most a 60-second cache, so turning Share off or locking the account takes effect within one minute. (Question 12 adds the account's state. The static site exception was decided by Claude as the owner's delegated judge, 2026-12-02, open to override.) |
 | HA-16 | The task page shows a Live app card in these states: building, waiting for approval (with the digest, Approve deploy, Stop and the apps it uses), putting it online, live and private (Open, Copy, a QR code, Share off, Remove app, apps used), shared (Copy link, Share on), no app left, failed before start (Return for rework, Waive), and failed after start (Try again, Waive, and Remove app when the receipt failed its check). A Share or Remove app change shows as being made until the helper reports it. |
 | HA-17 | An app that nobody uses costs no compute. If an app has not answered a GET or HEAD request within 5 seconds, a page visit gets a "Waking up" page that retries on its own, and any other GET or HEAD gets 503 with Retry-After, never HTML. A request with any other method waits up to 30 seconds and then gets 503 with Retry-After, so that a slow write is not reported failed while it may still finish. (Question 10 adds the other methods.) |
 | HA-18 | The hosting service enforces the live apps limit from the admin page ([AD-16](../admin/PRD.md#requirements)) by app, not by deploy: an app holds a place from its first push grant until it is taken down or its failed first deploy is waived, and a later deploy from the same task updates that app without another place. The hosting service refuses a push grant for a new app over the limit. A lowered limit leaves running apps alone and refuses new apps until the account is under it. (Question 14.) |
@@ -220,7 +220,8 @@ Resources:
   only the cluster's endpoint names and blocks every other name.
 - An Aurora PostgreSQL cluster, version 17.4 or later (auto-pause needs
   16.3 or later, the Data API 17.4 or later in this version line), with one
-  `db.serverless` writer, minimum 0 ACU, maximum 4 ACU, 300 seconds until
+  `db.serverless` writer, minimum 0 ACU, maximum 2 ACU (the database
+  stack's `MaxCapacity`, default 2, allowed 1 to 2), 300 seconds until
   auto-pause, the Data API on, no IAM roles, `rds.allowed_extensions` set
   as in answer 1, and its administrator password in Secrets Manager.
 - Two databases and logins made through the Data API as in
@@ -286,6 +287,22 @@ Measurements:
     origins][cf-oac-lambda-web]). This lets the per-app Lambda choice be
     revisited on evidence (decided by Claude for the owner, 2026-12-01,
     open to override).
+14. As the administrator, a member of `rds_superuser`, on a database its
+    login owns: setting the login's connection limit to 0, ending its
+    sessions, setting `default_transaction_read_only` on the database,
+    revoking and granting back `CONNECT, CREATE, TEMPORARY`, and setting
+    the timeouts on the login; and which of these the login can undo
+    (HA-12).
+15. The edge of HA-13: a shared static site served from the bucket through
+    the cache, a private site and a web app never answered from it, even
+    for simultaneous requests, and how long a change of the edge's copy of
+    the name table takes to apply.
+16. The WAF rate rule, and the budget stop invoked by hand, then restored.
+
+Measurements 14 to 16 were added by Claude as the owner's delegated judge,
+2026-12-02, open to override. The operator checklist in
+[infra/hosted-apps/README.md](../../infra/hosted-apps/README.md#the-spike-as-an-operator-checklist)
+numbers them 14 to 17.
 
 Cost of a day, from the price pages: Aurora at about 2 ACU awake for 4
 hours of tests is about $0.96 at $0.12 per ACU-hour ([Aurora
@@ -331,8 +348,8 @@ full.
 3. **The shared cluster wakes for everyone.** Any active app keeps it awake,
    about $44 a month while it is. Accept, or split it.
 
-   **Answer.** Accept one cluster, capped at 4 ACU: [ADR 0030,
-   Database][adr-db]. The figure of about $44 holds; answer 10 prices the
+   **Answer.** Accept one cluster, capped by `MaxCapacity`, which
+   defaults to 2 ACU and allows 1 to 2: [ADR 0030, Database][adr-db]. The figure of about $44 holds; answer 10 prices the
    month in which apps are used. Wrong if: one app keeps the cluster busy
    for days, when it moves to a cluster of its own.
 

@@ -3,6 +3,7 @@
 # its environment once per execution environment.
 require_relative "lib/hosting"
 require_relative "lib/hosting/aws/dynamo"
+require_relative "lib/hosting/aws/edge"
 require_relative "lib/hosting/aws/functions"
 require_relative "lib/hosting/aws/registry"
 require_relative "lib/hosting/aws/services"
@@ -34,6 +35,13 @@ module Hosting
       nil
     end
 
+    # Copies a static site's files for the deploy worker (SiteUnpacker),
+    # with a role that may only read the apps' repositories and write the
+    # sites bucket.
+    def site_unpack(event:, context:)
+      SiteUnpacker.new(deps).run(event)
+    end
+
     def teardown_worker(event:, context:)
       if event["remove_app"]
         Remover.new(deps).run(event["remove_app"])
@@ -63,22 +71,34 @@ module Hosting
       nil
     end
 
-    # Clients are made only for what the function's environment names.
+    # The budget's SNS topic, which only AWS Budgets may publish to, calls
+    # this at all of the month spent (gate 1).
+    def budget_stop(event:, context:)
+      { "stopped" => Jobs.new(deps).budget_stop(ENV.fetch("STOP_FUNCTION_NAMES").split(",")) }
+    end
+
+    # Clients are made only for what the function's environment names. A
+    # waited-for invoke (the router's, the deploy worker's health check and
+    # site unpacking) uses a client whose read timeout is its wait, never
+    # retried, so an invoke is never sent twice.
     def deps(timeouts: false)
       @deps ||= begin
         config = Config.from_env
         lambda_client = ::Aws::Lambda::Client.new(region: REGION)
-        for_timeout = if timeouts
-                        clients = Hash.new do |hash, seconds|
-                          hash[seconds] = ::Aws::Lambda::Client.new(region: REGION, http_read_timeout: seconds, retry_limit: 0)
-                        end
-                        ->(seconds) { clients[seconds] }
-                      end
+        clients = Hash.new do |hash, seconds|
+          hash[seconds] = ::Aws::Lambda::Client.new(region: REGION, http_read_timeout: seconds, retry_limit: 0)
+        end
+        for_timeout = ->(seconds) { clients[seconds] }
         Deps.new(
           config: config,
           store: Store.new(AwsAdapters::Dynamo.new(client: ::Aws::DynamoDB::Client.new(region: REGION), tables: {
                                                      names: ENV["NAMES_TABLE"], records: ENV["RECORDS_TABLE"], figures: ENV["FIGURES_TABLE"]
-                                                   })),
+                                                   }),
+                           # Every function that writes a name entry keeps the edge in step (EdgeSites).
+                           edge: ENV["EDGE_STORE_ARN"] && AwsAdapters::Edge.new(
+                             client: ::Aws::CloudFrontKeyValueStore::Client.new(region: REGION), arn: ENV["EDGE_STORE_ARN"]
+                           ),
+                           log: ->(line) { $stdout.puts(JSON.generate(line)) }),
           accounts: ENV["ACCOUNTS_URL"] && AccountsClient.new(
             base_url: ENV["ACCOUNTS_URL"],
             identity: AwsAdapters::StsIdentity.new(credentials_provider: ::Aws::CredentialProviderChain.new.resolve)

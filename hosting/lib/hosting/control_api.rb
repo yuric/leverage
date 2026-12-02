@@ -1,16 +1,32 @@
 module Hosting
-  # The control API the Mac helper calls with the owner's hosted session
-  # (hosting-api.md, "Mac calls"; FR-177, FR-187, HA-8, HA-18, HA-23).
+  # The control API the Mac helper calls with a hosting token the account
+  # service minted from the owner's hosted session (hosting-api.md, "Mac
+  # calls"; FR-177, FR-187, HA-8, HA-18, HA-23). Its function URL is public,
+  # so each address is limited, a token's signature is checked before the
+  # account service is asked, a signed token the account service called
+  # invalid is remembered for a minute, and the receipt public keys are
+  # read from KMS once per execution environment.
   class ControlApi
     GRANT_SECONDS = 15 * 60
     NAME_ATTEMPTS = 8
+    BEARER = /\ABearer ([A-Za-z0-9_.-]{20,512})\z/
+    # Seconds to wait before a call again while no token key is set.
+    UNAVAILABLE_RETRY = "60".freeze
+    # Seconds to wait before a Share again whose transaction met another.
+    BUSY_RETRY = "1".freeze
 
-    def initialize(deps)
+    def initialize(deps, limiter: RateLimiter.new, invalid: RecentSet.new)
       @deps = deps
       @store = deps.store
+      @limiter = limiter
+      @invalid = invalid
+      @public_keys = {}
+      @token_keys = HostingToken.public_keys(deps.config.hosting_token_keys || [])
     end
 
     def call(request)
+      wait = @limiter.wait_for(request.source_ip.to_s, @deps.now)
+      raise Error.new(429, "rate_limited", headers: { "retry-after" => wait.to_s }) if wait
       response = route(request)
       response.headers["cache-control"] = "no-store"
       response
@@ -44,15 +60,31 @@ module Hosting
 
     # --- Authentication ----------------------------------------------------
 
-    # The hosted session: asked of the account service on every call, never
-    # stored (hosting-api.md, "Mac calls").
-    def account_for!(request)
-      token = /\ABearer ([A-Za-z0-9_-]{20,200})\z/.match(request.header("authorization").to_s)&.[](1)
-      raise Error.new(401, "session_invalid") unless token
+    # The hosting token: its signature, audience and expiry checked here
+    # with the account service's public keys first, so a forged or random
+    # bearer costs no call; then its session asked of the account service
+    # on every call, never stored (hosting-api.md, "Mac calls"). A signed
+    # token the account service called invalid is refused for the next
+    # minute without asking again. Reads stay open to a locked account's own
+    # token, so the helper can see a deploy end; changes are refused.
+    def account_for!(request, read: false)
+      # With no public key configured no token can be checked: that is this
+      # service's fault, not the caller's, so it is never a session_invalid
+      # that would sign the Mac out.
+      if @token_keys.empty?
+        raise Error.new(503, "unavailable", "HOSTING_TOKEN_KEYS is not set", headers: { "retry-after" => UNAVAILABLE_RETRY })
+      end
+      token = BEARER.match(request.header("authorization").to_s)&.[](1)
+      raise Error.new(401, "session_invalid") unless token && HostingToken.verify(token, keys: @token_keys, now: @deps.now)
+      raise Error.new(401, "session_invalid") if @invalid.include?(token, @deps.now)
       session = @deps.accounts.check_session(token)
-      raise Error.new(401, "session_invalid") unless session
+      unless session
+        @invalid.add(token, @deps.now)
+        raise Error.new(401, "session_invalid")
+      end
       account_id = session["account_id"]
       raise Error.new(403, "account_unverified") unless session["verified"]
+      return account_id if read
       raise Error.new(403, "account_locked") if session["locked"]
       ensure_usable!(@store.account(account_id))
       account_id
@@ -101,7 +133,7 @@ module Hosting
       app = @store.update_app(app["app_id"], set: { "latest_grant_id" => grant["grant_id"] })
 
       Http.json(201, grant.slice("grant_id", "image_digest", "workspace_id", "task_id", "action_id").merge(
-        "new_app" => new_app, "app" => Views.app(app, @deps.config),
+        "new_app" => new_app, "app" => view(app),
         "registry" => credentials[:registry], "repository" => credentials[:repository],
         "credentials" => { "username" => credentials[:username], "password" => credentials[:password] },
         "issued_at" => grant["issued_at"], "expires_at" => grant["expires_at"]
@@ -193,14 +225,8 @@ module Hosting
       Http.json(200, Views.deploy(deploy, @store, @deps.config))
     end
 
-    # Reads stay open to a locked account's own session, so the helper can
-    # see a deploy end; changes are refused.
     def account_for_read!(request)
-      account_for!(request)
-    rescue Error => e
-      raise unless %w[account_locked account_deleted].include?(e.code)
-      token = request.header("authorization").to_s.split(" ", 2).last
-      @deps.accounts.check_session(token)["account_id"]
+      account_for!(request, read: true)
     end
 
     # --- A task's app: read, Share, Remove app -----------------------------
@@ -212,7 +238,7 @@ module Hosting
       when ["GET", nil]
         account_id = account_for_read!(request)
         app = @store.app_for_task(account_id, workspace_id, task_id) or raise Error.new(404, "not_found")
-        Http.json(200, { "app" => Views.app(app, @deps.config) })
+        Http.json(200, { "app" => view(app) })
       when ["PUT", "/share"]
         fields = Http.body!(request, %w[action_id shared])
         account_id = account_for!(request)
@@ -237,14 +263,37 @@ module Hosting
       app
     end
 
+    # An admin's Make private holds until an admin clears it (AD-7): the
+    # app's flag, or its account's hold, which covers every app of the
+    # account, a new one included. Share on writes the app, then the name
+    # entry, each only while no admin flag is on it; the app's write is one
+    # transaction with a check that the account is not held. So a Make
+    # private of this app or of another app of the account that lands after
+    # the first check still wins. Share off writes the name entry first,
+    # which is what the router and the edge read.
     def set_share(app, shared)
       raise Error.new(409, "app_not_live") unless app["state"] == "live"
+      raise Error.new(409, "admin_private") if shared && (app["admin_private"] == true || @store.admin_hold?(app["account_id"]))
       unless app["shared"] == shared
-        @store.update_name(app["name"], set: { "shared" => shared })
-        app = @store.update_app(app["app_id"], set: { "shared" => shared,
-                                                      "shared_at" => shared ? Time3339.format(@deps.now) : nil })
+        if shared
+          unflagged = { not_in: { "admin_private" => [true] } }
+          app = @store.update_app_unless_held(app, set: { "shared" => true, "shared_at" => Time3339.format(@deps.now) },
+                                                   condition: unflagged)
+          @store.update_name(app["name"], set: { "shared" => true }, condition: unflagged)
+        else
+          @store.update_name(app["name"], set: { "shared" => false })
+          app = @store.update_app(app["app_id"], set: { "shared" => false, "shared_at" => nil })
+        end
       end
-      Http.json(200, { "app" => Views.app(app, @deps.config) })
+      Http.json(200, { "app" => view(app) })
+    rescue ConditionFailed
+      raise Error.new(409, "admin_private")
+    rescue Busy
+      raise Error.new(503, "unavailable", "another write of the app ran at once", headers: { "retry-after" => BUSY_RETRY })
+    end
+
+    def view(app)
+      Views.app(app, @deps.config, held: @store.admin_hold?(app["account_id"]))
     end
 
     def remove(app, grant_id)
@@ -263,14 +312,17 @@ module Hosting
     def removal_response(app, scope, done)
       Http.json(done ? 200 : 202, {
                   "removal" => { "state" => done ? "done" : "running", "scope" => scope },
-                  "app" => Views.app(app, @deps.config)
+                  "app" => view(app)
                 })
     end
 
+    # A key's public half never changes, so each is read from KMS once per
+    # execution environment.
     def keys
       Http.json(200, { "keys" => @deps.config.receipt_keys.map do |key|
+        public_key = (@public_keys[key["key_arn"]] ||= [@deps.signer.public_key(key["key_arn"])].pack("m0"))
         { "key_id" => key["key_id"], "status" => key["status"], "algorithm" => "ECDSA_SHA_256", "curve" => "P-256",
-          "public_key" => [@deps.signer.public_key(key["key_arn"])].pack("m0") }
+          "public_key" => public_key }
       end })
     end
   end
@@ -279,12 +331,14 @@ module Hosting
   module Views
     module_function
 
-    def app(app, config)
+    # held: the account's admin hold, which Share treats as the app's own
+    # admin_private.
+    def app(app, config, held: false)
       {
         "app_id" => app["app_id"], "name" => app["name"], "address" => config.address(app["name"]),
         "workspace_id" => app["workspace_id"], "task_id" => app["task_id"], "action_id" => app["action_id"],
         "stack" => app["stack"], "state" => app["state"], "shared" => app["shared"] == true,
-        "database_full" => app["database_full"] == true,
+        "admin_private" => app["admin_private"] == true || held, "database_full" => app["database_full"] == true,
         "live_image_digest" => app["live_digest"], "deployed_at" => app["deployed_at"]
       }
     end
@@ -295,7 +349,7 @@ module Hosting
         "state" => deploy["state"], "step" => deploy["step"], "step_started_at" => deploy["step_started_at"],
         "started_at" => deploy["started_at"], "finished_at" => deploy["finished_at"],
         "failure" => deploy["failure"], "receipt" => deploy["receipt"],
-        "app" => app(store.app(deploy["app_id"]), config)
+        "app" => store.app(deploy["app_id"]).then { |record| app(record, config, held: store.admin_hold?(record["account_id"])) }
       }
     end
   end

@@ -11,9 +11,14 @@ module Hosting
   class Store
     KEYS = { names: %w[name], records: %w[pk sk], figures: %w[app_id day] }.freeze
     PLACE_HOLDING = %w[reserved live].freeze
+    STOP = { "pk" => "STOP", "sk" => "STOP" }.freeze
 
-    def initialize(kv)
+    # edge: the key value store CloudFront's viewer function reads
+    # (EdgeSites), or nil where a function never writes a name entry.
+    def initialize(kv, edge: nil, log: ->(_line) {})
       @kv = kv
+      @edge = edge
+      @log = log
     end
 
     attr_reader :kv
@@ -50,6 +55,21 @@ module Hosting
                  condition: { below: { "state_version" => version }, not_in: { "state" => %w[tearing_down torn_down] } })
     rescue ConditionFailed
       account(account_id)
+    end
+
+    # An admin's Make private holds the whole account until Allow share
+    # (AD-7): while it is set, no app of the account may be shared.
+    def set_admin_hold(account_id, held)
+      @kv.update(:records, account_key(account_id), set: { "account_id" => account_id, "admin_hold" => held })
+    end
+
+    # The condition, on the account record, that no admin hold is set.
+    def unheld(account_id)
+      [:records, account_key(account_id), { not_in: { "admin_hold" => [true] } }]
+    end
+
+    def admin_hold?(account_id)
+      account(account_id)["admin_hold"] == true
     end
 
     def mark_account(account_id, state)
@@ -92,6 +112,14 @@ module Hosting
       @kv.update(:records, { "pk" => "APP##{app_id}", "sk" => "APP" }, set: set, remove: remove, condition: condition)
     end
 
+    # Writes the app only while its condition holds and its account is not
+    # held by an admin, in one transaction. Returns the app as it now is.
+    def update_app_unless_held(app, set:, condition:)
+      @kv.update_checked(:records, { "pk" => "APP##{app["app_id"]}", "sk" => "APP" }, set: set, condition: condition,
+                                                                                    checks: [unheld(app["account_id"])])
+      app(app["app_id"])
+    end
+
     # --- Names (HA-26) -----------------------------------------------------
 
     def claim_name(entry)
@@ -105,12 +133,55 @@ module Hosting
       @kv.get(:names, { "name" => name })
     end
 
+    # Every write of an entry syncs the edge from the entry as it was and
+    # as written (EdgeSites). The write returns the entry as it was; the
+    # entry as written is that with the write applied, as the table applies
+    # it, so knowing both costs no read.
     def update_name(name, set: {}, add: {}, condition: nil)
-      @kv.update(:names, { "name" => name }, set: set, add: add, condition: condition)
+      key = { "name" => name }
+      old = @kv.update(:names, key, set: set, add: add, condition: condition, returning: :old)
+      entry = Store.applied(old || key, set: set, add: add)
+      EdgeSites.sync(@edge, old, entry, reread: -> { @kv.get(:names, key) }, stopped: -> { stopped? },
+                                        mark: ->(on) { mark_edge_stale(name, on) }, log: @log)
+      entry
+    end
+
+    # An update's SET and ADD on an item, as DynamoDB applies them: ADD to
+    # a missing number starts from 0.
+    def self.applied(item, set:, add:)
+      result = item.merge(set)
+      add.each { |attr, n| result[attr] = (result[attr] || 0) + n }
+      result
+    end
+
+    # Sets or clears EdgeSites::STALE, with no sync of its own.
+    def mark_edge_stale(name, on)
+      change = on ? { set: { EdgeSites::STALE => true } } : { remove: [EdgeSites::STALE] }
+      @kv.update(:names, { "name" => name }, **change, condition: { exists: true })
+    rescue ConditionFailed
+      nil
     end
 
     def names_for_account(account_id)
       @kv.query(:names, index: "by-account", key: { "account_id" => account_id })
+    end
+
+    # The hourly mend of the edge from the whole name table. While the
+    # budget's stop holds, the edge holds nothing.
+    def reconcile_edge
+      @edge && EdgeSites.reconcile(@edge, stopped? ? [] : @kv.scan(:names))
+    end
+
+    # --- The budget's stop (gate 1) ----------------------------------------
+
+    # Written by the budget's stop and removed only by the owner (infra
+    # README, Budget stop): while it is there no site is published.
+    def stop!
+      @kv.put(:records, STOP.merge("stopped" => true))
+    end
+
+    def stopped?
+      !@kv.get(:records, STOP).nil?
     end
 
     # --- Grants and deploys ------------------------------------------------

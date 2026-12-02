@@ -278,99 +278,166 @@ As GitHub showed on 2026-12-02:
 Merging Hosted apps deploys nothing in `hosting/`, `accounts/` or
 `infra/`. The final adversarial review of the pull request named twelve
 things that must be fixed before anything of Hosted apps is deployed.
-Each is open until a pull request closes it; the places cited are those of
-this revision.
+The pull request from `fix/hosted-apps-gates` closes every one, except
+what only the spike can prove. Its measurements are listed under
+[Unverified](../infra/hosted-apps/README.md#unverified), among them
+what the administrator, a member of `rds_superuser`, can do to a
+login-owned database: the connection limit, ending sessions, read-only and
+the revoke (checklist item 14), whether the Data API runs
+`CREATE DATABASE` outside a transaction (measurement 4), the VPC condition
+keys the placement guard tests (measurement 7), whether apps resolve only
+the cluster endpoint (measurement 5), the edge's CloudFront Function, key
+value store, cache key and origin access control, and how fast the store
+propagates (checklist item 15), the WAF rule (item 16), the budget stop
+and whether AWS Budgets reaches its topic (item 17), whether the AWS
+Budgets budget deploys in a member account, and what the Lambda Web
+Adapter answers to a pass-through event. A second adversarial review
+reopened gates 1, 2, 4 and 6 and parts of 3, 5 and 8; Claude, as the
+owner's delegated judge, ruled on each on 2026-12-02, open to override,
+and the texts below say what the pull request now does. The places cited
+are those of that pull request.
 
-1. **Cost has no ceiling.** Open. No `AWS::Budgets` budget or cost anomaly
-   monitor exists in `infra/hosted-apps/`. The cluster's `MaxCapacity: 4`
-   (`infra/hosted-apps/database.yaml:68`) lets one busy app cost about
-   $350 a month. The only cost alarm, `leverage-hosting-cluster-awake-24h`
-   (`infra/hosted-apps/alarms.yaml:64-80`), fires after 24 hours awake. A
-   shared static site has no total-size or file-count cap
-   (`hosting/lib/hosting/deployer.rb:219-230`), files over 4 MB are
-   redirected to presigned S3 URLs (`hosting/lib/hosting/router.rb:151-152`),
-   and CloudFront uses the CachingDisabled policy
-   (`infra/hosted-apps/service.yaml:505`), so egress has no limit. To
-   close: a $50 budget with alerts, ACU capped at 1 to 2 until the spike
-   measures real use, an alarm after a few hours awake, a cap on a site's
-   bytes and file count, and large files served through CloudFront with
-   caching.
+1. **Cost has no ceiling.** Closed, with the egress worst case stated, not
+   bounded. `infra/hosted-apps/alarms.yaml` has an `AWS::Budgets` budget,
+   `leverage-hosting-monthly`, of $50 (`MonthlyBudget`), emailing
+   `AlarmEmail` at 50, 80 and 100 percent spent and on a forecast over
+   $50. At 100 percent it also publishes to the service stack's topic
+   `leverage-hosting-budget-stop`, whose function records a stop,
+   withdraws every site from the edge and sets the router's and control's
+   reserved concurrency to 0, with alarms when it runs and when it fails;
+   the README's Budget stop says how to restore (tested in `jobs_test.rb`).
+   Shared static sites are served by CloudFront from the sites bucket,
+   behind origin access control and through its cache, chosen per app by
+   the viewer function from a key value store that holds only live,
+   shared, static sites of active accounts; every other request goes to
+   the router with a cache key of its own, and the router never sends an
+   answer CloudFront may keep, so a private app is never cached
+   (`hosting/lib/hosting/edge_sites.rb`, `router.rb`,
+   `infra/hosted-apps/service.yaml`, tested in `edge_sites_test.rb`,
+   `router_test.rb` and `infra/hosted-apps/test_viewer_function.mjs`,
+   which CI runs in the accounts job). A WAFv2 web ACL rate-limits each address
+   (`WafRateLimit`, 1,000 requests in 5 minutes). `RouterConcurrency` (50)
+   stays, and caps all apps' visits together. The cluster's `MaxCapacity`
+   defaults to 2, allowed 1 to 2, which `check-guardrails.sh` checks; the
+   awake alarm is `leverage-hosting-cluster-awake-3h`. The site unpacker
+   refuses a static site over 2,000 files, 100 MiB or 4 MB a file. The
+   worst case, in the README's Costs: one address can draw about 50 GB an
+   hour (about $4.30) of cached files or about $6 an hour through the
+   router; addresses add up, the router path tops out near 1 TB an hour
+   for one-second answers, and the cached path has no ceiling of ours. The
+   budget stop ends both only once AWS Budgets reads the spend, hours and
+   up to about a day late.
 2. **The public control API has the database administrator's role and no
-   throttle.** Open. Its function URL is `AuthType: NONE`
-   (`infra/hosted-apps/service.yaml:191-195`) and no hosting function has
-   reserved concurrency in `service.yaml`. Any well-formed bearer makes an
-   account service call and an STS call
-   (`hosting/lib/hosting/control_api.rb:50-52`), and `GET /v1/keys` calls
-   KMS on every request (`control_api.rb:270-275`,
-   `hosting/lib/hosting/aws/services.rb:37`). Control runs as
-   `leverage-hosting` (`service.yaml:165`), which holds the database
-   administrator secret, `rds-data:ExecuteStatement` and invoke rights on
-   `app-*` (`infra/hosted-apps/roles.yaml:147-167`). To close: a narrow
-   role of control's own; CloudFront and WAF rate rules or a concurrency
-   cap in front; public keys and invalid tokens cached.
-3. **The owner's session token goes to the hosting service.** Open. The
-   helper sends the owner's full hosted account session as the hosting
-   bearer (`mac/Sources/LeverageKit/HostingClient.swift:423`), and the
-   hosting service forwards it to the account service
-   (`hosting/lib/hosting/accounts_client.rb:24-25`). To close: the account
-   service mints a short-lived token whose audience is only the hosting
-   service.
-4. **One app can starve the shared database.** Open. `statement_timeout`
-   is a role setting the app's login can override
-   (`hosting/lib/hosting/app_database.rb:12`, `:40`); the guard ends only
-   statements over 60 seconds (`app_database.rb:59-62`), once a minute
-   (`infra/hosted-apps/service.yaml:440`). At the 1 GB cap the login only
-   gets `CONNECTION LIMIT 0` (`hosting/lib/hosting/jobs.rb:91-94`,
-   `app_database.rb:50`), which leaves open sessions writing. To close: at
-   the cap, end the role's sessions and make its database read-only, and
-   tighten the guard.
-5. **Lock then Unlock can leave apps shared (FR-098).** Open.
-   `HostingRequest.set_state` (`accounts/app/models/hosting_request.rb:11-23`)
-   replaces an undelivered `disabled` with `active`, and the hosting
-   service turns Share off only on an applied `disabled`
-   (`hosting/lib/hosting/admin_api.rb:161-166`). To close: never replace
-   an undelivered `disabled`, or have Unlock also send Make private; and
-   alarm on the age of the oldest `hosting_requests` row.
-6. **An admin's Make private the owner can undo.** Open. Make private
-   (`hosting/lib/hosting/admin_api.rb:135-139`) sets no flag that
-   `set_share` (`hosting/lib/hosting/control_api.rb:240-247`) checks, so
-   the owner can share the app again at once. To close: a sticky
-   admin-private flag that `set_share` refuses with a 409.
-7. **The privacy page.** Open. [docs/admin/PRD.md](admin/PRD.md) (AD-7
-   and its privacy notice) requires the Privacy page to say that admins
-   can open private apps, and `marketing-page/privacy.html:38` still says
-   workspace files stay out of the hosted service.
-8. **Layer unpacking in the deploy worker.** Open. `read_layer`
-   (`hosting/lib/hosting/aws/registry.rb:106-118`) reads a whole layer
-   into memory, caps only its compressed size at 512 MB (`registry.rb:19`)
-   and gunzips and untars it with no limit on the decompressed size. It
-   runs in the deploy worker (`hosting/lib/hosting/deployer.rb:223`), whose
-   role `leverage-hosting-deploy` holds `lambda:CreateFunction`
-   (`infra/hosted-apps/roles.yaml:209`), the database administrator
-   secret (`roles.yaml:249-250`) and `kms:Sign` (`roles.yaml:288`). To
-   close: stream with a byte cap, and move extraction into a function that
-   can only read from ECR and write to S3.
-9. **Share and Remove app requests have no timeout.** Open. `set_share`
-   and `remove_app` are not covered by `hosted_request_timeout`, so a
-   request no helper ever finishes leaves the Live app card pending for
-   good. To close: give both the same silence timeout as the other hosted
-   requests, ending in Live app change failed.
+   throttle.** Closed. Control runs alone as `leverage-hosting`, narrowed
+   to records, push grants, starting deploys and teardowns, and the
+   receipt keys' public halves: no Data API, no database secret, no invoke
+   on `app-*`. The admin API and the jobs run as `leverage-hosting-jobs`.
+   Router and control have reserved concurrency (`RouterConcurrency`,
+   `ControlConcurrency`) and a control throttle alarm. With no CloudFront
+   in front of control, each execution environment limits an address to
+   60 calls a minute (`429 rate_limited`) before any account service
+   call. The public keys are read from KMS once per environment, a
+   hosting token's signature is checked locally first (gate 3), and a
+   signed token called invalid is refused for 60 seconds without asking
+   again (`hosting/lib/hosting/control_api.rb`, `limits.rb`, tested in
+   `control_api_test.rb`). The deploy worker checks each deploy against
+   its grant and the app (digest, action, task, workspace, account, the
+   grant's one deploy and its expiry) before any step
+   (`hosting/lib/hosting/deployer.rb`, tested in `deployer_test.rb`). The
+   control role's remaining reach, its writes to the records and the name
+   table and its invoke of the deploy and teardown workers, is recorded in
+   ADR 0030, Hosting service: DynamoDB's condition keys cannot tie an item
+   to the caller's account.
+3. **The owner's session token goes to the hosting service.** Closed. The
+   account service mints at `POST /hosting_tokens` a signed token for a
+   native session, with audience `leverage-hosting`, a 15-minute expiry
+   and the account, valid only while its session is live
+   (`accounts/app/models/hosting_token.rb`). It is signed with an ECDSA
+   P-256 key, `lht2.`, whose private half only the account service holds
+   (`HOSTING_TOKEN_SIGNING_KEY`, production fails closed without it); the
+   hosting service checks the signature, audience and expiry with the
+   public key (`HostingTokenKeys`, two during a rotation) before any
+   account service call, so only a validly signed token reaches the
+   session check, which accepts only such tokens. The Mac's
+   `HostingClient` sends the hosting service the token alone, never the
+   session. hosting-api.md and `infra/accounts/README.md` document it and
+   the key rotation; both services have tests, and a cross-check verifies
+   the account service's tokens with the hosting service's code.
+4. **One app can starve the shared database.** Closed, with known limits.
+   Closing a full database at the 1 GB cap means its login's connection
+   limit becomes 0 and then its sessions are ended; both are required.
+   Setting the database `default_transaction_read_only` and revoking
+   `CONNECT, CREATE, TEMPORARY` follow, best effort, each rescued and
+   logged, because the login owns its database and can undo both with
+   `SET` or as the owner (`hosting/lib/hosting/app_database.rb`, tested in
+   `app_database_test.rb` with a fake that raises on `ALTER DATABASE` and
+   on `REVOKE`). The timeouts are set on the login only; the deploy no
+   longer sets anything on the database, so a web app deploy never fails
+   on it. The guard returns at once while the cluster is asleep, makes
+   four passes a minute while it is awake, ending statements past 30
+   seconds, and closes each full database on its own, so one failure
+   never stops the others (`hosting/lib/hosting/jobs.rb`, tested in
+   `jobs_test.rb`). Known limits, in ADR 0030: a database can pass 1 GB
+   for up to a minute before it is closed, longer while its size cannot be
+   read, and nothing caps one app's CPU below the cluster's
+   `MaxCapacity`. What `rds_superuser` can do to a login-owned database
+   waits for checklist item 14 of the spike.
+5. **Lock then Unlock can leave apps shared (FR-098).** Closed.
+   `HostingRequest.set_state` never replaces an undelivered `disabled`
+   with `active`. A confirmed Lock queues the Unlock that came while it
+   waited, so the hosting service always applies the Lock first. The
+   worker logs the oldest undelivered request's wait once a minute, from
+   its `created_at`, which a newer state replacing it does not reset
+   (tested in `hosting_request_test.rb`), and
+   `infra/accounts/service.yaml` alarms through a metric filter
+   (`leverage-accounts-hosting-request-backlog`) at 30 minutes, or when no
+   report arrives for 15.
+6. **An admin's Make private the owner can undo.** Closed. Make private
+   sets `admin_private` on the app and its name entry and holds the
+   account. `set_share(true)` is refused `409 admin_private` while either
+   is set, for every app of the account, new ones included, so taking the
+   app down and deploying it again does not get around it. Share writes
+   the app and the name entry each only while no admin flag is on it, so
+   a Make private that lands while Share runs wins. Only the admin call
+   `POST /admin/v1/apps/{app_id}/allow-share` clears the flag and the hold
+   (tested in `admin_api_test.rb`, documented in hosting-api.md). The account
+   service's admin page offers it as Allow share on an app's page while
+   `admin_private` is set, behind a confirmation, recording the change
+   before the call (`accounts/app/controllers/admin/apps_controller.rb`,
+   tested in `admin_apps_test.rb`).
+7. **The privacy page.** Closed. `marketing-page/privacy.html` says that a
+   deployed app's files go to the hosting service, and that admins can
+   open any app, private ones included, with every open recorded (AD-7).
+   `scripts/test_marketing_demo.mjs` checks both.
+8. **Layer unpacking in the deploy worker.** Closed. Each layer streams to
+   a temporary file capped at 512 MB compressed, and
+   `hosting/lib/hosting/layer_reader.rb` caps an image's decompressed
+   bytes at 1 GiB and its entries at 100,000, refusing an oversized site
+   file from its tar header. Extraction runs in the function
+   `leverage-hosting-site-unpack`, whose role can only read the apps'
+   repositories and write under `sites/`. The deploy worker invokes it and
+   no longer writes site files. OCI whiteouts (`.wh.<name>` and
+   `.wh..wh..opq`) hide what lower layers hold, and a file an upper layer
+   replaces counts once (tested in `layer_reader_test.rb`,
+   `site_unpacker_test.rb` and `deployer_test.rb`).
+9. **Share and Remove app requests have no timeout.** Closed.
+   `hosted_request_timeout` covers `set_share` and `remove_app` with the
+   same 120 seconds of silence, in Finishing, Done and Cancelled. A silent
+   request ends as failed and opens Live app change failed.
 10. **A failed teardown after Waive or Cancel opens an item that never
-    closes.** Open. When the scoped teardown a Waive or a Cancel queues
-    fails, Live app change failed opens, but the task is no longer in a
-    state where Share or Remove app is offered, so nothing resolves it. To
-    close: offer Try again on that item for a scoped teardown, and resolve
-    it when the teardown succeeds.
+    closes.** Closed. The guard `teardown_failed` lets Remove app queue the
+    same scoped teardown again. That teardown's Live app change failed
+    item offers Try again (`remove_app`) and resolves when the teardown
+    succeeds.
 11. **The card and the server disagree on when Remove app is offered.**
-    Open. The Mac's Live app card and the server's `remove_app` guards
-    (`live_app?`, `app_unrecorded`) use different conditions, so the card
-    can offer Remove app the server refuses, or hide it when the server
-    would accept it. To close: drive the card's offer from the owner read
-    rather than a Mac-side rule.
-12. **No API test for Stop on a requested deploy.** Open. The card now
-    offers Stop while a deploy waits for approval (FR-181), but no server
-    test covers Stop on a deploy in that state. To close: add the API test
-    and the refusal cases.
+    Closed. The owner read's `live_app` carries `share_offered` and
+    `remove_offered`, computed from the state table guards the two
+    commands use. The Mac card shows exactly those.
+12. **No API test for Stop on a requested deploy.** Closed.
+    `api/test/engine/hosted_apps_test.rb` covers the owner's Stop on a
+    deploy waiting for approval, and its refusals: a builder seat, the
+    helper, and the owner on a deploy awaiting its build, approved, started
+    or done.
 
 ## Milestones
 
@@ -2111,8 +2178,9 @@ points here.
    sandbox organization needs a management account of its own. Choose
    that, or another place for the spike. The maintainer then runs it.
 8. **The AWS sign-in.** The spike and the deploy wait for it, and the
-   deploy also waits for the
-   [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy).
+   deploy also waits for the spike's measurements that the
+   [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy)
+   leave unverified.
 9. **The final review's contract decisions.** Read
    [The final review of Hosted apps](../api/contract/decisions.md#the-final-review-of-hosted-apps):
    no deploy without a receipt key, Share and Remove app recorded from the

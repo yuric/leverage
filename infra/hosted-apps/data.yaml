@@ -97,6 +97,26 @@ Resources:
             Action: 's3:*'
             Resource: [!GetAtt Sites.Arn, !Sub '${Sites.Arn}/*']
             Condition: {Bool: {'aws:SecureTransport': 'false'}}
+          # CloudFront's origin access control reads site files for the
+          # shared static sites its viewer function sends to this bucket
+          # (gate 1). The distribution is the service stack's, made after
+          # this one, so the condition names the account's distributions;
+          # it has one. Listing lets a missing file answer 404, not 403.
+          - Sid: CloudFrontReadsSites
+            Effect: Allow
+            Principal: {Service: cloudfront.amazonaws.com}
+            Action: s3:GetObject
+            Resource: !Sub '${Sites.Arn}/sites/*'
+            Condition:
+              StringLike: {'AWS:SourceArn': !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*'}
+          - Sid: CloudFrontListsSites
+            Effect: Allow
+            Principal: {Service: cloudfront.amazonaws.com}
+            Action: s3:ListBucket
+            Resource: !GetAtt Sites.Arn
+            Condition:
+              StringLike: {'AWS:SourceArn': !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*'}
+              StringLikeIfExists: {'s3:prefix': 'sites/*'}
   RouterLog:
     Type: AWS::Logs::LogGroup
     DeletionPolicy: Retain

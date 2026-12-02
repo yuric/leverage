@@ -17,12 +17,7 @@ module Leverage
         end
 
         def refusals(_ctx)
-          guards = if HostedApps.deploy?(@action)
-            [ "deploy_action", HostedApps.app_guard(@action) ]
-          else
-            [ "not_deploy_action" ]
-          end
-          [ state_refusal(@task.state, guards) ].compact
+          [ state_refusal(@task.state, HostedApps.app_guards(@action)) ].compact
         end
 
         def perform(ctx)

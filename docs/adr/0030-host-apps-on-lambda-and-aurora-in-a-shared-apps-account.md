@@ -104,14 +104,18 @@ hosting role may pass only the app execution role, to Lambda.
 ### Database
 
 One Aurora PostgreSQL Serverless v2 cluster, 17.4 or later, minimum 0 ACU,
-maximum 4 ACU, 300 seconds to auto-pause, with the Data API on. The paused
+maximum set by the database stack's `MaxCapacity`, which defaults to 2 ACU
+and allows 1 to 2, 300 seconds to auto-pause, with the Data API on. The paused
 cluster bills storage only ([Aurora auto-pause][aurora-pause]). One cluster
 for all apps: any app in use keeps it awake, at least 0.5 ACU × $0.12 × 730
 hours = $43.80 a month ([Aurora pricing][aurora-price]), but more clusters
-would each add their own cost when woken. The 4 ACU cap bounds the worst
-month at about $350; a CloudWatch alarm on `ServerlessDatabaseCapacity`
-shows when it stays above its minimum. At a 4 ACU maximum the cluster allows
-about 840 connections, and with a minimum of 0 never more than 2,000
+would each add their own cost when woken. The 2 ACU cap bounds a month
+awake at about 2 × $0.12 × 730 = $175 until the spike measures real use;
+a CloudWatch alarm on `ServerlessDatabaseCapacity` fires after 3 hours
+awake, and a monthly budget of $50 emails at 50, 80 and 100 percent spent
+and on a forecast over it, and at 100 percent stops the router and the
+control API ([Routing and the gate](#routing-and-the-gate)). With a minimum of 0 the cluster never allows
+more than 2,000 connections, and fewer at a lower maximum
 ([Aurora capacity][aurora-capacity]).
 
 The cluster has no IAM roles, so the extensions that reach S3 or Lambda
@@ -136,15 +140,39 @@ Each login has:
   one connection per environment; reserved concurrency costs nothing but
   counts against the account's quota, of which 100 must stay unreserved
   ([reserved concurrency][lambda-reserved], [Lambda quotas][lambda-quotas]);
-- `idle_session_timeout` of 60 seconds, so a frozen, warm environment's
-  connection closes; Aurora does not pause while any user connection is
+- `idle_session_timeout` of 60 seconds, on the login, so a frozen, warm
+  environment's connection closes; Aurora does not pause while any user connection is
   open ([Aurora auto-pause][aurora-pause]);
 - `temp_file_limit` of 256 MB, which the login cannot change in its session;
-- `statement_timeout` of 25 seconds, which the login can override, so a job
-  that runs each minute only while `ServerlessDatabaseCapacity` shows the
-  cluster awake ends any app statement running over 60 seconds;
-- a size limit of 1 GB: over it, its connection limit becomes 0, with the
-  size read as in [Figures](#figures).
+- `statement_timeout` of 25 seconds, set on the login, which the login
+  can override for its session, so a guard that
+  runs each minute only while `ServerlessDatabaseCapacity` shows the
+  cluster awake, in four passes 14 seconds apart, ends any app statement
+  running over 30 seconds;
+- a size limit of 1 GB, with the size read as in [Figures](#figures).
+  Closing a full database means its login's connection limit becomes 0
+  and the login's sessions are ended, in that order, until the size is
+  under the cap again. The hosting service then also sets the database
+  `default_transaction_read_only` and revokes `CONNECT, CREATE,
+  TEMPORARY` on it from the login, best effort: each is tried, and a
+  failure is logged, not raised, because the login owns its database and
+  can undo both, with `SET` in its session or as the owner. The guard
+  closes each full database on its own, so one failure never stops the
+  others.
+
+The settings are on the login (`ALTER ROLE … SET`), which only the
+administrator can change, and no longer on the database: the login owns its
+database, so a setting there protects nothing, and a deploy must never fail
+on one (decided by Claude as the owner's delegated judge, 2026-12-02, open
+to override). Whether the administrator, a member of `rds_superuser`, can
+set a login's connection limit, end its sessions, and set and revoke on a
+database the login owns is spike measurement 4.
+
+Two limits are known. A database can pass 1 GB before it is closed: the
+guard reads sizes once a minute and only while the cluster is awake, so an
+app can write for up to a minute past the cap, and more while the size
+cannot be read. And nothing caps one app's CPU: one busy app can hold the
+cluster at its `MaxCapacity` and slow every other app's database.
 
 No RDS Proxy: it costs money idle and keeps the cluster from pausing
 ([Aurora auto-pause][aurora-pause]). The Data API is for the hosting
@@ -171,8 +199,8 @@ needs it, and run migrations only on the hosting service's migrate event
 ### Routing and the gate
 
 A router function, one Lambda function outside the VPC, behind one
-CloudFront distribution with a wildcard certificate and no caching for apps,
-reads the name table in DynamoDB with a 60-second cache. Each name table
+CloudFront distribution with a wildcard certificate, reads the name table
+in DynamoDB with a 60-second cache. Each name table
 entry carries its account's state, so the router checks a lock on every
 request at no extra cost. The router answers the reserved path
 `/.leverage/gate` itself, exchanges the code there, removes the gate cookie
@@ -196,8 +224,43 @@ CloudFront's origin response timeout is 45 seconds, inside its 1 to 120
 second range ([CloudFront quotas][cf-quotas]), so CloudFront cuts a request
 only if the router itself fails (decided by Claude for the owner,
 2026-12-01, open to override). A buffered answer is at most 6 MB each way
-([Lambda quotas][lambda-quotas]), hence the 4 MB static file limit and the
-signed S3 redirect of HA-13.
+([Lambda quotas][lambda-quotas]), hence HA-13's 4 MB static file limit:
+a larger file is refused at deploy.
+
+A shared static site is served from CloudFront's cache (gate 1; decided
+by Claude as the owner's delegated judge, 2026-12-02, open to override).
+The distribution has a second origin, the sites bucket behind origin
+access control. A CloudFront Function on every viewer request reads the
+host's name from a CloudFront key value store, which holds a name only
+while its app is live, static, shared, of an active account and not made
+private by an admin, and then sends the `GET` or `HEAD` to the bucket
+under the site's prefix. Every other request goes to the router with a
+header of its own in the cache key, so no router request shares a key
+with another; the router marks every answer so CloudFront never keeps it
+(`no-store`, or `private` for a shared app's own caching), because the
+cache key holds no cookie. Every write of a name entry updates the store,
+and the hourly figures reconcile it. A private app is never cached.
+
+A WAFv2 web ACL on the distribution, in us-east-1 as CloudFront requires,
+limits each address to `WafRateLimit` requests in 5 minutes (1,000 by
+default). The router's reserved concurrency (`RouterConcurrency`, 50)
+caps every app's visits together, so one busy app slows the others.
+
+The monthly budget has teeth: at all of it spent, AWS Budgets publishes to
+a topic whose function records a stop, withdraws every site from the key
+value store, and sets the router's and the control API's reserved
+concurrency to 0. Nothing is served or called until the owner restores
+them, and nothing is published again until the stop record is removed.
+
+The worst case is not bounded by these. One address may fetch the largest
+file, 4 MB, about 3.3 times a second under the WAF rule: about 50 GB an
+hour, about $4.30 an hour at $0.085 a GB, and about $6 an hour through the
+router's 6 MB answers. Addresses add up: the router path tops out near 50
+concurrent answers of 6 MB, about 1 TB an hour (about $90) if each answer
+takes a second and more if answers are quicker, and the cached path has
+no ceiling of ours. The
+budget's stop ends both, but AWS Budgets reads spend only a few times a
+day, so it can come hours, up to about a day, after the budget is passed.
 
 ### Figures
 
@@ -240,7 +303,8 @@ release without it; Mac updates are owner-initiated
 The hosting admin API is a function URL with IAM authentication whose
 policy allows only two roles of
 [ADR 0028](0028-host-the-account-service-with-a-web-task-role.md): the web
-task role, for the admin page's reads, Make private and Take down; and the
+task role, for the admin page's reads, Make private, Allow share and Take
+down; and the
 worker role, which delivers account states, Lock and Unlock, and teardown
 requests as it delivers mail requests today
 (`accounts/app/models/account_mail_request.rb`), retrying until confirmed.
@@ -250,7 +314,15 @@ databases and logins, images and files, each step safe to repeat.
 
 The other way, the hosting service signs an `sts:GetCallerIdentity` request
 with its role and sends it with each call: the code exchange, the live apps
-limit and the check of a Mac's hosted session for a push grant. The request
+limit and the check of the hosting token a Mac sends for a push grant, which
+the account service mints from the Mac's hosted session so that the session
+itself never reaches the hosting service. The account service signs each
+hosting token with an ECDSA P-256 key whose private half only it holds; the
+hosting service holds the public halves, at most two so the key can be
+rotated, and checks a token's signature, audience and expiry before it
+calls the account service at all, so a forged or random bearer costs no
+call. Only a validly signed token is checked for a live session (decided by
+Claude as the owner's delegated judge, 2026-12-02, open to override). The request
 carries a header naming the account service as its audience, among the
 signed headers, and the account service sends it only to
 `sts.us-east-1.amazonaws.com`, with `us-east-1` in the signature's scope,
@@ -263,10 +335,34 @@ secret is stored or rotated.
 
 A new code unit, `hosting/`, in Ruby like the account service, run as
 Lambda functions outside the VPC: the control API at its own host, which
-issues push grants, runs each deploy as steps safe to repeat, signs
-receipts and serves the admin API; the router; and the scheduled jobs named
-above. Its records, the name table and the figures are DynamoDB tables in
-the apps account.
+issues push grants and starts deploys and teardowns; the deploy and
+teardown workers, which run each as steps safe to repeat and sign
+receipts; the site unpacker, which alone reads a static site's image
+layers; the admin API; the router; and the scheduled jobs named above. The
+control API's role has no Data API, no database secret and no invoke on
+app functions; the admin API and the jobs hold those under a role of their
+own. The router and the control API have reserved concurrency, and the
+control API limits each address's calls. Its records, the name table and
+the figures are DynamoDB tables in the apps account.
+
+The control API's narrowed role still carries risk, recorded here as
+accepted (decided by Claude as the owner's delegated judge, 2026-12-02,
+open to override). It may write the records and the name table, and invoke
+the deploy and teardown workers. Code running as that role, through a bug
+or a leaked credential, could write a grant and a deploy and start the
+worker on them, point a name entry, which the router and the edge serve,
+at any app's version or site, or start a teardown of any app. The deploy
+worker narrows the first: before any step it checks the deploy against its
+grant and the app (the grant names the deploy, the app, the account and
+the digest, the app's action, task and workspace match, and the deploy
+began before the grant expired), so a record changed on its own is refused,
+but a grant and deploy written whole are not told apart from real ones.
+DynamoDB's condition keys cannot narrow this per item: `dynamodb:LeadingKeys`
+limits the shape of a key, and nothing ties an item to the account whose
+token the call carried. A forged deploy runs only an image in that app's
+own repository, but the role may take the push role and push one there.
+Its receipt names an action the owner's Mac never asked for, so no Mac
+records it, but the image still goes live at the app's address.
 
 ### Pushing and images
 
@@ -300,7 +396,8 @@ in ECR ([ECR pricing][ecr-price]).
   measures both, and decides it; until then the per-app Lambda function
   stays (decided by Claude for the owner, 2026-12-01, open to override).
 - **A CloudFront Function with a key-value store** as the router, ruled out
-  in [Routing and the gate](#routing-and-the-gate).
+  in [Routing and the gate](#routing-and-the-gate). It only chooses the
+  origin for a shared static site, which needs no gate.
 - **RDS Proxy**, ruled out in [Database](#database).
 - **VPC interface endpoints or a NAT gateway**, which would give apps a way
   out and cost money idle.

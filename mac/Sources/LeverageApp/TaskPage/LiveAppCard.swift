@@ -80,9 +80,12 @@ struct LiveAppCard: Equatable, Sendable {
     let state: LiveAppState
     /// Whether the stopped action's Needs you item offers Return for rework.
     let offersReturnForRework: Bool
-    /// The change the owner asked for that the helper has not yet reported
-    /// (FR-187): its button is not offered again until the result arrives.
-    let pending: LiveApp.Pending?
+    /// Whether Share is on, from `live_app`; it picks Share on or Share off.
+    let shared: Bool
+    /// Whether the server offers Share on or Share off, and Remove app: the
+    /// card adds no rule of its own to either (FR-181).
+    let shareOffered: Bool
+    let removeOffered: Bool
 
     /// The card for `page`, or nil when the read has no `live_app`. The
     /// server folds the action, its holds' causes, the receipt and the
@@ -96,7 +99,8 @@ struct LiveAppCard: Equatable, Sendable {
         }
         return LiveAppCard(
             taskID: page.task.id, actionID: live.actionID, state: state(of: live, in: page, app: app),
-            offersReturnForRework: rework, pending: live.pending)
+            offersReturnForRework: rework, shared: live.shared,
+            shareOffered: live.shareOffered, removeOffered: live.removeOffered)
     }
 
     private static func state(of live: LiveApp, in page: TaskPage, app: HostedApp?) -> LiveAppState {
@@ -243,27 +247,28 @@ struct LiveAppCard: Equatable, Sendable {
     /// What the QR code holds: the app's address, when it is known.
     var qrText: String? { address?.absoluteString }
 
-    /// The choices FR-181 gives each state. A Share or Remove app still
-    /// being made is not offered again until the helper reports it (FR-187).
+    /// The choices FR-181 gives each state. Share on, Share off and Remove
+    /// app are offered exactly when the server says so (`share_offered`,
+    /// `remove_offered`); no state, step, cause or pending change adds or
+    /// hides them here.
     var buttons: [LiveAppButton] {
+        var buttons = otherButtons
+        if shareOffered { buttons.append(shared ? .shareOff : .shareOn) }
+        if removeOffered { buttons.append(.removeApp) }
+        return buttons
+    }
+
+    private var otherButtons: [LiveAppButton] {
         switch state {
         case .waitingForReview, .noAppLeft, .unknown: return []
-        case .snapshotFailed, .buildNotPossible: return [.tryAgain, .waive]
-        case .failedAfterStart(_, let cause):
-            // A receipt that failed its check may name an app the deploy
-            // made: Remove app takes down what it created (FR-178).
-            guard cause == .receiptInvalid, pending != .remove else { return [.tryAgain, .waive] }
-            return [.tryAgain, .waive, .removeApp]
+        case .snapshotFailed, .buildNotPossible, .failedAfterStart: return [.tryAgain, .waive]
         case .working(_, _, let started): return started ? [.waive] : []
         // The deploy holds for the owner's approval, which Waive cannot
         // answer: Stop does (FR-176, FR-181).
         case .waitingForApproval: return [.approveDeploy, .stop]
         case .failedBeforeStart: return (offersReturnForRework ? [.returnForRework] : []) + [.waive]
-        case .live(let details):
-            // Every live app has its receipt's address; with none, nothing is offered.
-            guard details.address != nil else { return [] }
-            if details.pending != nil { return [.open, .copyLink] }
-            return [.open, .copyLink, details.shared ? .shareOff : .shareOn, .removeApp]
+        // Every live app has its receipt's address; with none, no Open or Copy.
+        case .live(let details): return details.address == nil ? [] : [.open, .copyLink]
         }
     }
 }

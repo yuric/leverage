@@ -19,6 +19,9 @@ module Hosting
   # A conditional write whose condition did not hold.
   class ConditionFailed < StandardError; end
 
+  # A transaction that met another on the same items: worth trying again.
+  class Busy < StandardError; end
+
   # An invoke the router or the deployer stopped waiting for.
   class InvokeTimeout < StandardError; end
 

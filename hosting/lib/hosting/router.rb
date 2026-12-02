@@ -9,10 +9,9 @@ module Hosting
     MAX_REQUEST_BODY = 4 * 1024 * 1024
     MAX_STATIC_BODY = 4 * 1024 * 1024
     MAX_RESPONSE_BODY = 6 * 1024 * 1024
-    PRESIGN_SECONDS = 60
     RETRY_AFTER = "5".freeze
     # Headers that are the router's and CloudFront's, never the app's.
-    PRIVATE_HEADERS = %w[cookie x-leverage-origin x-leverage-host].freeze
+    PRIVATE_HEADERS = %w[cookie x-leverage-origin x-leverage-host x-leverage-nonce].freeze
 
     def initialize(deps, secret:)
       @deps = deps
@@ -26,13 +25,37 @@ module Hosting
       return page(403, "Not available", "This address cannot be reached this way.") unless from_cloudfront?(request)
       host = request_host(request)
       entry = host && lookup(host)
-      return answer_alone(request, host, entry) || serve(request, host, entry)
+      edge_cache_control(answer_alone(request, host, entry) || serve(request, host, entry), entry)
     rescue StandardError => e
       @deps.log.call({ "event" => "router_error", "error" => e.class.name })
       page(502, "Something went wrong", "The app could not be reached. Try again in a moment.")
     end
 
+    # Directives that let a shared cache, CloudFront's, keep an answer.
+    SHARED_CACHE_DIRECTIVES = %w[public s-maxage proxy-revalidate].freeze
+
     private
+
+    # CloudFront keeps what an origin's Cache-Control lets it keep, and its
+    # cache key holds no cookie, so no router answer may be kept there
+    # (gate 1; ADR 0030, Routing and the gate). An app that is not shared
+    # is never cached; a shared app's own caching is marked private, which
+    # CloudFront never stores and the browser still honours. Shared static
+    # sites are cached by CloudFront from the sites bucket instead.
+    def edge_cache_control(response, entry)
+      given = response.headers["cache-control"].to_s
+      shared = entry && entry["shared"] == true && entry["account_state"] == "active"
+      response.headers["cache-control"] =
+        if !shared || given.empty? || given.downcase.include?("no-store")
+          "no-store"
+        else
+          kept = given.split(",").map(&:strip).reject do |part|
+            part.empty? || SHARED_CACHE_DIRECTIVES.include?(part.downcase.split("=", 2).first) || part.casecmp?("private")
+          end
+          (["private"] + kept).join(", ")
+        end
+      response
+    end
 
     # CloudFront adds the secret header; a request without it did not come
     # through the distribution (ADR 0030, Routing and the gate).
@@ -148,9 +171,11 @@ module Hosting
       return page(404, "Not found", "There is nothing at this address.") if parts.any? { |part| part.empty? || part.start_with?(".") }
       key = entry["target"] + parts.join("/")
       size = @deps.sites.size(key) or return page(404, "Not found", "There is nothing at this address.")
-      if size > MAX_STATIC_BODY
-        return Http::Response.new(status: 302, headers: { "location" => @deps.sites.presign(key, PRESIGN_SECONDS), "cache-control" => "no-store" }, body: "")
-      end
+      # The site unpacker copies no file over this size, so the router can
+      # serve any file in one answer. A shared static site is served by
+      # CloudFront from the sites bucket instead (EdgeSites); the rest
+      # comes here. No file is handed out as a link to the bucket.
+      return page(502, "Too large", "This file is too large to serve.") if size > MAX_STATIC_BODY
       object = @deps.sites.get(key)
       Http::Response.new(status: 200, headers: { "content-type" => object[:content_type], "cache-control" => "no-store" },
                          body: request.method == "HEAD" ? "" : object[:body])

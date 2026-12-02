@@ -11,7 +11,10 @@ import CryptoKit
 
 /// A stand-in for the hosting service's control API (docs/hosted-apps/
 /// hosting-api.md, "Mac calls"), answering in process through
-/// `StubURLProtocol` on a host of its own. It checks the bearer, keeps one
+/// `StubURLProtocol` on a host of its own. It also stands in for the account
+/// service's `POST /hosting_tokens` on a second host: only a session equal to
+/// `StandInHostingService.session` gets a token, and the hosting host takes
+/// no other bearer than a token minted that way (FR-188). It checks the bearer, keeps one
 /// app per task, issues grants that supersede earlier ones, starts a deploy
 /// only for a digest the stand-in `docker` pushed to the grant's repository,
 /// walks a deploy through its steps one per read, and signs its receipt
@@ -33,6 +36,8 @@ final class StandInHostingService: @unchecked Sendable {
 
     private let lock = NSLock()
     let host = "hosting-\(UUID().uuidString.lowercased()).example"
+    /// The stand-in account service's host.
+    let accountsHost = "accounts-\(UUID().uuidString.lowercased()).example"
     /// The stand-in docker's state folder, where its pushes are recorded.
     let dockerState: URL
 
@@ -56,6 +61,8 @@ final class StandInHostingService: @unchecked Sendable {
     private var deployByGrant: [String: String] = [:]
     private var removalReads: [String: Int] = [:]
     private var seen: [Seen] = []
+    private var mintedTokens: Set<String> = []
+    private var mintCalls: [Seen] = []
 
     init(dockerState: URL) { self.dockerState = dockerState }
 
@@ -71,12 +78,40 @@ final class StandInHostingService: @unchecked Sendable {
     var receipts: [String] { lock.withLock { Array(receiptTexts.values) } }
 
     var requests: [Seen] { lock.withLock { seen } }
+    /// Every request the stand-in account service saw.
+    var accountRequests: [Seen] { lock.withLock { mintCalls } }
+    /// Every hosting token the stand-in account service minted.
+    var hostingTokens: Set<String> { lock.withLock { mintedTokens } }
     func app(task: UUID) -> HostedApp? { lock.withLock { apps[task.contractString] } }
 
     /// A client of this service with the given hosted session.
     func client(session: String? = StandInHostingService.session) -> HostingClient {
+        _ = StubURLProtocol.session(host: accountsHost) { [self] request, body in mint(request, body) }
         let urlSession = StubURLProtocol.session(host: host) { [self] request, body in answer(request, body) }
-        return HostingClient(baseURL: URL(string: "https://\(host)")!, session: { session }, urlSession: urlSession)
+        return HostingClient(
+            baseURL: URL(string: "https://\(host)")!, session: { session }, urlSession: urlSession,
+            accountsURL: URL(string: "https://\(accountsHost)")!)
+    }
+
+    /// `POST /hosting_tokens`: a hosting token for the stand-in session
+    /// alone.
+    private func mint(_ request: URLRequest, _ body: Data?) -> StubURLProtocol.Answer {
+        lock.withLock {
+            let authorization = request.value(forHTTPHeaderField: "Authorization")
+            mintCalls.append(Seen(
+                method: request.httpMethod ?? "GET", path: request.url?.path ?? "", authorization: authorization,
+                body: nil))
+            guard request.httpMethod == "POST", request.url?.path == "/hosting_tokens",
+                  authorization == "Bearer \(Self.session)" else {
+                return json(401, ["error": "A valid Leverage credential is required."])
+            }
+            let token = "lht2." + Self.id("standin", 20)
+            mintedTokens.insert(token)
+            return json(201, [
+                "token": token, "audience": "leverage-hosting",
+                "expires_at": ISO8601DateFormatter().string(from: Date().addingTimeInterval(900)),
+            ])
+        }
     }
 
     // MARK: - Answers
@@ -115,7 +150,8 @@ final class StandInHostingService: @unchecked Sendable {
             seen.append(Seen(
                 method: method, path: path, authorization: request.value(forHTTPHeaderField: "Authorization"),
                 body: decoded))
-            guard request.value(forHTTPHeaderField: "Authorization") == "Bearer \(Self.session)" else {
+            guard let bearer = request.value(forHTTPHeaderField: "Authorization"), bearer.hasPrefix("Bearer "),
+                  mintedTokens.contains(String(bearer.dropFirst("Bearer ".count))) else {
                 return error(401, "session_invalid")
             }
             if unavailableAnswers > 0 {

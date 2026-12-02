@@ -240,7 +240,10 @@ struct LiveAppCardTests {
             ("failed before start, no rework", Fixtures.stopped(.buildFailed, rework: false), [.waive]),
             ("live", Fixtures.live(), [.open, .copyLink, .shareOn, .removeApp]),
             ("shared", Fixtures.live(shared: true), [.open, .copyLink, .shareOff, .removeApp]),
-            ("live, no address", Fixtures.live(address: nil), []),
+            // No address means no Open or Copy; Share and Remove app follow the server alone.
+            ("live, no address", Fixtures.live(address: nil), [.shareOn, .removeApp]),
+            ("waived, teardown failed", Fixtures.waivedTeardownFailed, [.removeApp]),
+            ("cancelled, teardown failed", Fixtures.cancelledTeardownFailed, [.removeApp]),
             ("removed", Fixtures.removed, []),
             ("waived", Fixtures.waived, []),
             ("cancelled", Fixtures.cancelled, []),
@@ -249,6 +252,85 @@ struct LiveAppCardTests {
         for (name, page, expected) in cases {
             #expect(card(page)?.buttons == expected, "\(name)")
         }
+    }
+
+    @Test("Share on, Share off and Remove app follow share_offered and remove_offered exactly, in every step (FR-181)")
+    func offeredFlags() {
+        let none = Fixtures.liveApp(.live, address: Fixtures.address)
+        #expect(none.shareOffered == false && none.removeOffered == false)
+        func page(_ step: LiveApp.Step, shared: Bool, share: Bool, remove: Bool, pending: LiveApp.Pending?) -> TaskPage {
+            Fixtures.page(
+                Fixtures.liveApp(
+                    step, cause: step == .failed ? DeployFailureCause.healthCheckFailed.rawValue : nil,
+                    address: Fixtures.address, shared: shared, pending: pending, shareOffered: share,
+                    removeOffered: remove),
+                holds: step == .failed ? [Fixtures.hold(.deployFailed)] : [])
+        }
+        let steps: [LiveApp.Step] = [
+            .notStarted, .snapshot, .build, .waitingForApproval, .uploading, .deploying, .live, .failed, .removed,
+            .waived, .cancelled, .unknown("later"),
+        ]
+        let pendings: [LiveApp.Pending?] = [nil] + LiveApp.Pending.allCases
+        for step in steps {
+            for shared in [false, true] {
+                for pending in pendings {
+                    for (share, remove) in [(false, false), (true, false), (false, true), (true, true)] {
+                        let made = card(page(step, shared: shared, share: share, remove: remove, pending: pending))
+                        let buttons = made?.buttons ?? []
+                        let label = "\(step) shared \(shared) pending \(String(describing: pending)) \(share) \(remove)"
+                        let sharing = buttons.filter { $0 == .shareOn || $0 == .shareOff }
+                        #expect(sharing == (share ? [shared ? .shareOff : .shareOn] : []), "\(label)")
+                        #expect(buttons.contains(.removeApp) == remove, "\(label)")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("a live app with a change pending offers Share and Remove app only if the server says so")
+    func pendingFollowsServer() {
+        let both = card(Fixtures.live(pending: .shareOn, shareOffered: true, removeOffered: true))
+        #expect(both?.buttons == [.open, .copyLink, .shareOn, .removeApp])
+        #expect(card(Fixtures.live(shared: true, shareOffered: false, removeOffered: true))?.buttons
+            == [.open, .copyLink, .removeApp])
+        #expect(card(Fixtures.live(shared: true, shareOffered: true, removeOffered: false))?.buttons
+            == [.open, .copyLink, .shareOff])
+    }
+
+    @Test("Remove app is offered on a waived or cancelled app only when its teardown failed, and sends Remove app")
+    func removeAfterTeardownFailed() async throws {
+        for page in [Fixtures.waived, Fixtures.cancelled] {
+            #expect(card(page)?.buttons == [])
+        }
+        for page in [Fixtures.waivedTeardownFailed, Fixtures.cancelledTeardownFailed] {
+            let (model, owner, _, _, _) = await loaded(page)
+            #expect(model.card?.buttons == [.removeApp])
+            await model.perform(.removeApp)
+            #expect(model.isConfirmingRemove)
+            await model.confirmRemove()
+            let call = try #require(owner.calls.last)
+            #expect(call.operation == .removeApp)
+            #expect(call.path == ["id": Fixtures.actionID.contractString])
+        }
+    }
+
+    @Test("a button the server does not offer sends nothing, even when Remove app was confirmed")
+    func notOffered() async {
+        let page = Fixtures.live(shareOffered: false, removeOffered: false)
+        let (model, owner, _, _, _) = await loaded(page)
+        await model.perform(.shareOn)
+        await model.perform(.shareOff)
+        await model.perform(.removeApp)
+        await model.confirmRemove()
+        #expect(owner.calls.isEmpty)
+        #expect(!model.isConfirmingRemove)
+        // Confirmed, then the next read withdraws the offer: nothing is sent.
+        let (later, laterOwner, _, _, _) = await loaded(Fixtures.live())
+        await later.perform(.removeApp)
+        #expect(later.isConfirmingRemove)
+        await later.update(page: Fixtures.live(pending: .remove))
+        await later.confirmRemove()
+        #expect(laterOwner.calls.isEmpty)
     }
 
     @Test("every button has a label in the PRD's words and a VoiceOver label")

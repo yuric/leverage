@@ -1,5 +1,6 @@
 require_relative "test_helper"
 require_relative "../lib/hosting/aws/dynamo"
+require_relative "../lib/hosting/aws/edge"
 require_relative "../lib/hosting/aws/functions"
 require_relative "../lib/hosting/aws/registry"
 require_relative "../lib/hosting/aws/sts_identity"
@@ -34,6 +35,40 @@ class AdaptersTest < Minitest::Test
     request = client.api_requests.last[:params]
     assert_equal "r", request[:table_name]
     assert_equal "ALL_NEW", request[:return_values]
+    client.stub_responses(:update_item, { attributes: { "name" => "x", "shared" => true } })
+    assert_equal({ "name" => "x", "shared" => true }, kv.update(:names, { "name" => "x" }, set: { "shared" => false }, returning: :old))
+    assert_equal "ALL_OLD", client.api_requests.last[:params][:return_values]
+  end
+
+  # Share's write of the app and the check that its account is not held
+  # are one transaction; a failed check is ConditionFailed.
+  def test_a_checked_update_is_one_transaction
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" })
+    kv.update_checked(:records, { "pk" => "APP#a", "sk" => "APP" }, set: { "shared" => true },
+                                                                   condition: { not_in: { "admin_private" => [true] } },
+                                                                   checks: [[:records, { "pk" => "ACCOUNT#b", "sk" => "ACCOUNT" },
+                                                                             { not_in: { "admin_hold" => [true] } }]])
+    check, update = client.api_requests.last[:params][:transact_items]
+    assert_equal "r", check[:condition_check][:table_name]
+    assert_equal({ "pk" => { s: "ACCOUNT#b" }, "sk" => { s: "ACCOUNT" } }, check[:condition_check][:key])
+    assert_equal "(attribute_not_exists(#c1) OR NOT #c1 IN (:c2))", check[:condition_check][:condition_expression]
+    assert_equal({ "#c1" => "admin_hold" }, check[:condition_check][:expression_attribute_names])
+    assert_equal "SET #s0 = :s0", update[:update][:update_expression]
+    assert_includes update[:update][:condition_expression], "NOT"
+
+    client.stub_responses(:transact_write_items, Aws::DynamoDB::Errors::TransactionCanceledException.new(
+      nil, "cancelled", cancellation_reasons: [Aws::DynamoDB::Types::CancellationReason.new(code: "ConditionalCheckFailed"),
+                                                Aws::DynamoDB::Types::CancellationReason.new(code: "None")]
+    ))
+    assert_raises(Hosting::ConditionFailed) { kv.update_checked(:records, { "pk" => "a", "sk" => "b" }, checks: []) }
+
+    # Another transaction on the same items: worth trying again.
+    client.stub_responses(:transact_write_items, Aws::DynamoDB::Errors::TransactionCanceledException.new(
+      nil, "cancelled", cancellation_reasons: [Aws::DynamoDB::Types::CancellationReason.new(code: "TransactionConflict"),
+                                                Aws::DynamoDB::Types::CancellationReason.new(code: "None")]
+    ))
+    assert_raises(Hosting::Busy) { kv.update_checked(:records, { "pk" => "a", "sk" => "b" }, checks: []) }
   end
 
   # HA-25: every change of an app function carries the whole VpcConfig.
@@ -65,6 +100,26 @@ class AdaptersTest < Minitest::Test
     s3 = Aws::S3::Client.new(stub_responses: true, region: "us-east-1")
     s3.stub_responses(:head_object, { content_length: 7 })
     assert_equal 7, Hosting::AwsAdapters::Sites.new(client: s3, bucket: "b").size("k")
+  end
+
+  # Gate 1: the edge's key value store. Each write names the store's ETag
+  # and is tried again when another write took it first; a name that is not
+  # there counts as withdrawn; the list reads every page.
+  def test_the_edge_store_writes_with_the_etag_and_lists_every_page
+    arn = "arn:aws:cloudfront::123456789012:key-value-store/made-up"
+    client = Aws::CloudFrontKeyValueStore::Client.new(stub_responses: true, region: "us-east-1")
+    store = { kvs_arn: arn, item_count: 1, total_size_in_bytes: 9, created: Time.utc(2026, 12, 1) }
+    client.stub_responses(:describe_key_value_store, [store.merge(etag: "e1"), store.merge(etag: "e2")])
+    client.stub_responses(:put_key, ["ConflictException", { etag: "e3", item_count: 1, total_size_in_bytes: 9 }])
+    client.stub_responses(:delete_key, "ResourceNotFoundException")
+    client.stub_responses(:list_keys, [{ items: [{ key: "a", value: "sites/a/" }], next_token: "t" },
+                                       { items: [{ key: "b", value: "sites/b/" }] }])
+    edge = Hosting::AwsAdapters::Edge.new(client: client, arn: arn)
+    edge.put("a", "sites/a/")
+    puts_sent = client.api_requests.select { |r| r[:operation_name] == :put_key }.map { |r| r[:params][:if_match] }
+    assert_equal %w[e1 e2], puts_sent
+    assert_nil edge.delete("gone")
+    assert_equal({ "a" => "sites/a/", "b" => "sites/b/" }, edge.list)
   end
 
   # Only a fresh datapoint says anything about the cluster; otherwise the

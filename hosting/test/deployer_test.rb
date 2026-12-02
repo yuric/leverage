@@ -69,9 +69,13 @@ class DeployerTest < Minitest::Test
       "ALTER ROLE #{login} CONNECTION LIMIT 5", "CREATE DATABASE #{login} OWNER #{login}",
       "REVOKE ALL ON DATABASE #{login} FROM PUBLIC", "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC",
       "REVOKE CONNECT ON DATABASE template1 FROM PUBLIC", "ALTER ROLE #{login} SET idle_session_timeout = '60s'",
-      "ALTER ROLE #{login} SET statement_timeout = '25s'", "ALTER ROLE #{login} SET temp_file_limit = '256MB'"
+      "ALTER ROLE #{login} SET statement_timeout = '25s'", "ALTER ROLE #{login} SET temp_file_limit = '256MB'",
+      # Gate 4: open while under the cap. No database-level setting is made.
+      "GRANT CONNECT, CREATE, TEMPORARY ON DATABASE #{login} TO #{login}",
+      "ALTER DATABASE #{login} RESET default_transaction_read_only"
     ]
     hardening.each { |statement| assert_includes sql, statement }
+    refute sql.any? { |statement| statement.start_with?("ALTER DATABASE") && statement.include?(" SET ") }
 
     @w.database.statements.clear
     @w.deploy!(digest: World::OTHER_DIGEST)
@@ -179,6 +183,36 @@ class DeployerTest < Minitest::Test
     end
   end
 
+  # M5: the control API's role can write the records, so before it acts
+  # the deploy worker checks the deploy against its grant and the app: the
+  # digest, the action, the task, the workspace, the account, the grant's
+  # one deploy and its expiry. A mismatch fails the deploy before any step.
+  def test_a_deploy_that_does_not_match_its_grant_is_refused_before_any_step
+    {
+      "digest" => ->(deploy, _grant) { @w.store.update_deploy(deploy, set: { "image_digest" => World::OTHER_DIGEST }) },
+      "grant's deploy" => ->(_deploy, grant) { @w.store.update_grant(grant, set: { "deploy_id" => "deploy_#{"a" * 26}" }) },
+      "account" => ->(deploy, _grant) { @w.store.update_deploy(deploy, set: { "account_id" => World::OTHER_ACCOUNT }) },
+      "action" => ->(_deploy, grant) { @w.store.update_grant(grant, set: { "action_id" => "00000000-0000-4000-8000-000000000999" }) },
+      "task" => ->(_deploy, grant) { @w.store.update_grant(grant, set: { "task_id" => "00000000-0000-4000-8000-000000000998" }) },
+      "workspace" => ->(_deploy, grant) { @w.store.update_grant(grant, set: { "workspace_id" => "00000000-0000-4000-8000-000000000997" }) },
+      "started after expiry" => ->(deploy, _grant) { @w.store.update_deploy(deploy, set: { "started_at" => "2026-12-01T10:15:01.000Z" }) },
+      "no grant" => ->(deploy, _grant) { @w.store.update_deploy(deploy, set: { "grant_id" => "grant_#{"b" * 26}" }) }
+    }.each do |what, tamper|
+      @w = World.new
+      status, grant = @w.grant
+      assert_equal 201, status
+      @w.registry.push(grant["app"]["app_id"], World::DIGEST)
+      _, started = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+      tamper.call(started["deploy_id"], grant["grant_id"])
+      @w.journal.clear
+      deploy = Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+      assert_equal ["failed", "internal"], [deploy["state"], deploy.dig("failure", "code")], what
+      assert_empty @w.journal, "#{what}: nothing was done"
+      assert(@w.lines.any? { |line| line["event"] == "deploy_binding_mismatch" }, what)
+      assert_empty @w.signer.signed
+    end
+  end
+
   def test_a_static_site_unpacks_its_files_and_has_no_function_or_database
     manifest = { "stack" => "static_site" }
     _, grant = @w.grant(manifest: manifest)
@@ -190,8 +224,79 @@ class DeployerTest < Minitest::Test
     assert_equal({ body: "<h1>hi</h1>", content_type: "text/html; charset=utf-8" }, @w.sites.objects[prefix + "index.html"])
     assert_equal "text/css; charset=utf-8", @w.sites.objects[prefix + "css/site.css"][:content_type]
     assert_equal 2, @w.sites.objects.length
-    refute @w.journal.any? { |entry| %i[publish sql invoke].include?(entry.first) }
+    refute @w.journal.any? { |entry| %i[publish sql].include?(entry.first) }
+    # Gate 8: the deploy worker only asks the site unpacker function, and
+    # waits a little longer than that function's 600-second timeout.
+    assert_equal [[:invoke, "leverage-hosting-site-unpack", nil, 610]], @w.journal.select { |entry| entry.first == :invoke }
     assert_equal %w[live static] + [prefix], @w.store.name(grant["app"]["name"]).values_at("state", "kind", "target")
+  end
+
+  # Gate 1: a site's caps, checked before any file is written, so a refused
+  # site leaves nothing in the bucket.
+  def test_a_static_site_over_its_caps_is_refused_and_writes_nothing
+    four_mb = Hosting::SiteUnpacker::MAX_FILE_BYTES
+    assert_equal 4 * 1024 * 1024, four_mb, "the router serves a file in one answer"
+    cases = {
+      "a file over 4 MB" => { "index.html" => "x", "big.bin" => "x" * (four_mb + 1) },
+      "too many files" => (0..Hosting::SiteUnpacker::MAX_FILES).to_h { |n| ["f#{n}.txt", "x"] },
+      "too many bytes" => (0..25).to_h { |n| ["part#{n}.bin", "x" * four_mb] }
+    }
+    cases.each do |label, files|
+      @w = World.new
+      _, grant = @w.grant(manifest: { "stack" => "static_site" })
+      @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: files)
+      deploy = run_deploy(grant, push: false)
+      assert_equal ["failed", "image_invalid"], [deploy["state"], deploy["failure"]["code"]], label
+      assert_empty @w.sites.objects, label
+      assert_equal "reserved", deploy["app"]["state"], label
+    end
+  end
+
+  def test_a_static_site_at_its_caps_is_unpacked
+    four_mb = Hosting::SiteUnpacker::MAX_FILE_BYTES
+    files = (1..24).to_h { |n| ["part#{n}.bin", "x" * four_mb] }.merge("index.html" => "x" * (4 * 1024 * 1024 - 24))
+    assert_equal Hosting::SiteUnpacker::MAX_SITE_BYTES, files.values.sum(&:bytesize) + 24
+    _, grant = @w.grant(manifest: { "stack" => "static_site" })
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: files)
+    assert_equal "succeeded", run_deploy(grant, push: false)["state"]
+    assert_equal 25, @w.sites.objects.length
+  end
+
+  # A later layer's file replaces an earlier one's, and only the files kept
+  # count toward the caps.
+  def test_a_replaced_file_counts_once
+    unpacker = Hosting::SiteUnpacker.new(@w.deps)
+    app_id = @w.grant(manifest: { "stack" => "static_site" }).last["app"]["app_id"]
+    big = "x" * Hosting::SiteUnpacker::MAX_FILE_BYTES
+    layers = Array.new(40) { ["same.bin", big] } + [["index.html", "<h1>hi</h1>"]]
+    @w.registry.define_singleton_method(:site_files) { |*, **, &block| layers.each { |path, bytes| block.call(:layer); block.call(:file, path, bytes) } }
+    prefix = "sites/#{app_id}/deploy_#{"a" * 26}/"
+    assert_equal({ "files" => 2, "bytes" => big.bytesize + 11 },
+                 unpacker.run({ "app_id" => app_id, "image_digest" => World::DIGEST, "prefix" => prefix }))
+  end
+
+  def test_the_site_unpacker_writes_only_under_the_deploys_own_prefix
+    unpacker = Hosting::SiteUnpacker.new(@w.deps)
+    app_id = @w.grant(manifest: { "stack" => "static_site" }).last["app"]["app_id"]
+    good = "sites/#{app_id}/deploy_#{"a" * 26}/"
+    ["sites/#{app_id}/", "sites/aaaaaaaaaaaa/deploy_#{"a" * 26}/", "#{good}../", "other/#{app_id}/deploy_#{"a" * 26}/"].each do |prefix|
+      assert_raises(ArgumentError, prefix) { unpacker.run({ "app_id" => app_id, "image_digest" => World::DIGEST, "prefix" => prefix }) }
+    end
+    assert_raises(ArgumentError) { unpacker.run({ "app_id" => app_id, "image_digest" => "sha256:#{World::DIGEST}", "prefix" => good }) }
+    assert_equal({ "failure" => { "code" => "image_not_found", "message" => "image not found" } },
+                 unpacker.run({ "app_id" => app_id, "image_digest" => World::DIGEST, "prefix" => good }))
+  end
+
+  def test_an_unpacker_that_fails_fails_the_function_step
+    _, grant = @w.grant(manifest: { "stack" => "static_site" })
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: { "index.html" => "x" })
+    @w.functions.handlers["leverage-hosting-site-unpack"] = ->(*) { raise Fakes::FunctionError, "boom" }
+    assert_equal "function_failed", run_deploy(grant, push: false)["failure"]["code"]
+    @w = World.new
+    _, grant = @w.grant(manifest: { "stack" => "static_site" })
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: { "index.html" => "x" })
+    @w.functions.handlers["leverage-hosting-site-unpack"] = ->(*) { JSON.generate({ "failure" => { "code" => "made_up", "message" => "m" } }) }
+    assert_equal "function_failed", run_deploy(grant, push: false)["failure"]["code"], "only the image codes pass through"
   end
 
   # A dot file or folder in the image is never uploaded (HA-13).

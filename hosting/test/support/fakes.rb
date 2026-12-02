@@ -24,7 +24,7 @@ module Fakes
       nil
     end
 
-    def update(table, key, set: {}, add: {}, remove: [], condition: nil)
+    def update(table, key, set: {}, add: {}, remove: [], condition: nil, returning: :new)
       current = @tables[table][key_of(table, key)]
       check!(current, condition)
       item = Fakes.copy(current || key)
@@ -32,7 +32,13 @@ module Fakes
       add.each { |attr, n| item[attr] = item[attr].to_i + n }
       remove.each { |attr| item.delete(attr) }
       @tables[table][key_of(table, key)] = item
-      Fakes.copy(item)
+      Fakes.copy(returning == :old ? current : item)
+    end
+
+    def update_checked(table, key, set: {}, condition: nil, checks: [])
+      checks.each { |check_table, check_key, check_condition| check!(@tables[check_table][key_of(check_table, check_key)], check_condition) }
+      update(table, key, set: set, condition: condition)
+      nil
     end
 
     def delete(table, key, condition: nil)
@@ -74,17 +80,23 @@ module Fakes
 
   class Accounts
     attr_accessor :sessions, :limits, :codes, :down
+    attr_reader :checks
 
     def initialize
       @sessions = {}
       @limits = Hash.new(1)
       @codes = {}
       @down = false
+      @checks = []
     end
 
+    # A signed token names its session by its sub (World.mint); the check
+    # records that name.
     def check_session(token)
+      name = JSON.parse(Base64.urlsafe_decode64(token.split(".")[1]))["sub"]
+      @checks << name
       raise Hosting::Error.new(502, "account_service_unavailable") if down
-      Fakes.copy(sessions[token])
+      Fakes.copy(sessions[name])
     end
 
     def live_apps_limit(account_id)
@@ -143,8 +155,13 @@ module Fakes
       @repositories.delete(app_id)
     end
 
-    def site_files(app_id, digest, &block)
-      @images[app_id].fetch(digest).fetch(:files).each(&block)
+    # The pushed files as one layer's events, as the adapter yields them
+    # (:layer, then :file, path, bytes for each); the real adapter's caps
+    # are LayerReader's, tested on their own.
+    def site_files(app_id, digest, max_file_bytes:)
+      raise Hosting::DeployFailure.new("image_not_found") unless @images[app_id].key?(digest)
+      yield :layer
+      @images[app_id].fetch(digest).fetch(:files).each { |path, bytes| yield :file, path, bytes }
     end
   end
 
@@ -239,11 +256,12 @@ module Fakes
   end
 
   class Signer
-    attr_reader :key, :signed
+    attr_reader :key, :signed, :public_key_reads
 
     def initialize
       @key = OpenSSL::PKey::EC.generate("prime256v1")
       @signed = []
+      @public_key_reads = 0
     end
 
     def sign(key_arn, bytes)
@@ -252,6 +270,7 @@ module Fakes
     end
 
     def public_key(_key_arn)
+      @public_key_reads += 1
       @key.public_to_der
     end
   end
@@ -276,10 +295,6 @@ module Fakes
       @objects[key]
     end
 
-    def presign(key, seconds)
-      "https://sites.s3.example/#{key}?expires=#{seconds}"
-    end
-
     def delete_prefix(prefix)
       @journal << [:delete_prefix, prefix]
       @objects.delete_if { |key, _| key.start_with?(prefix) }
@@ -300,5 +315,48 @@ module Fakes
 
   class Metrics
     attr_accessor :database_state
+  end
+
+  # The CloudFront key value store the viewer function reads: name =>
+  # the site's prefix, for a shared static app alone (lib/hosting/edge_sites.rb).
+  class Edge
+    attr_reader :entries
+    attr_accessor :down
+
+    def initialize(journal)
+      @journal = journal
+      @entries = {}
+      @down = false
+    end
+
+    def put(name, prefix)
+      raise "made-up key value store failure" if down
+      @journal << [:edge_put, name, prefix]
+      @entries[name] = prefix
+    end
+
+    def delete(name)
+      raise "made-up key value store failure" if down
+      @journal << [:edge_delete, name]
+      @entries.delete(name)
+    end
+
+    def list
+      raise "made-up key value store failure" if down
+      @entries.dup
+    end
+  end
+
+  # The Lambda concurrency settings the budget's stop changes.
+  class Concurrency
+    attr_reader :reserved
+
+    def initialize
+      @reserved = {}
+    end
+
+    def reserve_concurrency(name, count)
+      @reserved[name] = count
+    end
   end
 end

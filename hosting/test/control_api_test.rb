@@ -178,6 +178,154 @@ class ControlApiTest < Minitest::Test
     assert_equal @w.signer.key.public_to_der, key["public_key"].unpack1("m0")
   end
 
+  # Gate 2: the public keys are read from KMS once per execution
+  # environment, not on every call.
+  def test_public_keys_are_read_from_kms_once
+    3.times { assert_equal 200, @w.call("GET", "/v1/keys", token: nil).first }
+    assert_equal 1, @w.signer.public_key_reads
+  end
+
+  # Gate 2: a signed token the account service called invalid (its session
+  # ended) is refused for a minute without asking it again; a valid one is
+  # asked every time.
+  def test_an_invalid_bearer_is_remembered_for_a_minute
+    ended = World.mint("made-up-ended-session", now: @w.time)
+    3.times { assert_equal ["session_invalid", 401], refusal(@w.grant(token: ended)) }
+    assert_equal ["made-up-ended-session"], @w.accounts.checks
+    @w.time += 61
+    assert_equal ["session_invalid", 401], refusal(@w.grant(token: ended))
+    assert_equal ["made-up-ended-session"] * 2, @w.accounts.checks
+
+    @w.accounts.checks.clear
+    2.times { @w.call("GET", app_path) }
+    assert_equal [World::TOKEN, World::TOKEN], @w.accounts.checks, "a valid bearer is checked on every call"
+
+    # An account service that cannot answer is never taken for a refusal.
+    @w.accounts.down = true
+    other = "made-up-other-session"
+    assert_equal ["account_service_unavailable", 502], refusal(@w.grant(token: other))
+    @w.accounts.down = false
+    @w.accounts.sessions[other] = { "account_id" => World::OTHER_ACCOUNT, "verified" => true, "locked" => false }
+    assert_equal 201, @w.grant(token: other).first
+  end
+
+  # Gate 3 and M4: the bearer is the account service's hosting token. Its
+  # signature, audience and expiry are checked with the account service's
+  # public key before any account service call, so a forged or random
+  # bearer costs nothing.
+  def test_a_bearer_that_is_not_a_signed_hosting_token_costs_no_account_service_call
+    now = @w.time
+    forger = OpenSSL::PKey::EC.generate("prime256v1")
+    signed = World.mint(World::TOKEN, now: now)
+    payload, signature = signed.delete_prefix("lht2.").split(".")
+    claims = JSON.parse(Base64.urlsafe_decode64(payload))
+    swapped = Base64.urlsafe_encode64(JSON.generate(claims.merge("sub" => World::OTHER_TOKEN)), padding: false)
+    refused = {
+      "random" => "random-#{"x" * 40}",
+      "the old HMAC token" => "lht1.#{"a" * 120}.#{"b" * 43}",
+      "a key it does not hold" => World.mint(World::TOKEN, now: now, key: forger, key_id: "test-9"),
+      "its key ID, another key" => World.mint(World::TOKEN, now: now, key: forger),
+      "an altered payload" => "lht2.#{swapped}.#{signature}",
+      "another audience" => World.mint(World::TOKEN, now: now, claims: { "aud" => "leverage-accounts" }),
+      "expired" => World.mint(World::TOKEN, now: now - 901),
+      "too long a life" => World.mint(World::TOKEN, now: now, claims: { "exp" => now.to_i + 3600 }),
+      "a session that is not a number" => World.mint(World::TOKEN, now: now, claims: { "sid" => "1" }),
+      "spaces" => "lht2 with spaces in it",
+      "too long" => "lht2.#{"a" * 600}.#{"b" * 90}"
+    }
+    refused.each { |why, token| assert_equal ["session_invalid", 401], refusal(@w.grant(token: token)), why }
+    assert_empty @w.accounts.checks, "no refused bearer reached the account service"
+    assert_equal 201, @w.grant(token: signed).first
+    assert_equal [World::TOKEN], @w.accounts.checks
+  end
+
+  # Only the canonical base64url of a signature verifies, as on the account
+  # service: a spelling that differs only in the last character's unused
+  # bits is refused.
+  def test_a_signature_spelled_other_than_canonically_is_refused
+    keys = Hosting::HostingToken.public_keys([World.token_key_entry])
+    now = @w.time
+    token = (1..200).lazy.map { |sid| World.mint(World::TOKEN, now: now, claims: { "sid" => sid }) }
+                    .find { |minted| (minted.split(".").last.length % 4).nonzero? }
+    refute_nil token, "a signature whose length leaves unused bits"
+    assert Hosting::HostingToken.verify(token, keys: keys, now: now)
+    alphabet = [*"A".."Z", *"a".."z", *"0".."9", "-", "_"]
+    last = alphabet.index(token[-1])
+    respelled = "#{token[0...-1]}#{alphabet[last ^ 1]}"
+    refute_equal token, respelled
+    assert_nil Hosting::HostingToken.verify(respelled, keys: keys, now: now)
+    assert_equal ["session_invalid", 401], refusal(@w.grant(token: respelled))
+    assert_empty @w.accounts.checks
+  end
+
+  # A Share on whose transaction met another on the same items is worth
+  # trying again: 503 unavailable with Retry-After, not a 500, and nothing
+  # is shared.
+  def test_a_share_whose_transaction_conflicts_is_unavailable
+    deploy = @w.deploy!
+    @w.store.kv.define_singleton_method(:update_checked) { |*_args, **_options| raise Hosting::Busy }
+    response = @w.control.call(@w.request("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share",
+                                          { "action_id" => World::ACTION, "shared" => true }))
+    assert_equal [503, "unavailable"], [response.status, JSON.parse(response.body).dig("error", "code")]
+    assert_equal Hosting::ControlApi::BUSY_RETRY, response.headers["retry-after"]
+    refute @w.store.app(deploy["app"]["app_id"])["shared"]
+    refute @w.store.name(deploy["app"]["name"])["shared"]
+  end
+
+  # With no hosting token key configured, no token can be checked: every
+  # call that needs one answers 503 unavailable, never session_invalid,
+  # and nothing reaches the account service.
+  def test_no_hosting_token_keys_is_unavailable_not_session_invalid
+    @w.deps.config.hosting_token_keys = []
+    control = Hosting::ControlApi.new(@w.deps)
+    response = control.call(@w.request("GET", app_path, token: World.mint(World::TOKEN, now: @w.time)))
+    assert_equal 503, response.status
+    assert_equal "unavailable", JSON.parse(response.body).dig("error", "code")
+    assert_equal "60", response.headers["retry-after"]
+    assert_equal 200, control.call(@w.request("GET", "/v1/keys", token: nil)).status, "the public keys need no token"
+    assert_empty @w.accounts.checks
+  end
+
+  # M4: two public keys are accepted, so the account service's key can be
+  # rotated without a gap; a third is a bad setting.
+  def test_two_public_keys_are_accepted_for_a_rotation
+    next_key = OpenSSL::PKey::EC.generate("prime256v1")
+    @w.deps.config.hosting_token_keys = [World.token_key_entry, World.token_key_entry(next_key, "test-2")]
+    control = Hosting::ControlApi.new(@w.deps)
+    [World.mint(World::TOKEN, now: @w.time), World.mint(World::TOKEN, now: @w.time, key: next_key, key_id: "test-2")].each do |token|
+      assert_equal 404, control.call(@w.request("GET", app_path, token: token)).status, "authenticated: the task has no app"
+    end
+    assert_equal [World::TOKEN, World::TOKEN], @w.accounts.checks
+    @w.deps.config.hosting_token_keys = Array.new(3) { |i| World.token_key_entry(next_key, "test-#{i}") }
+    assert_raises(ArgumentError) { Hosting::ControlApi.new(@w.deps) }
+  end
+
+  # Gate 2: each address gets 60 calls a minute in one execution
+  # environment, before any account service call.
+  def test_each_address_is_limited_before_any_account_service_call
+    control = Hosting::ControlApi.new(@w.deps)
+    60.times { assert_equal 200, control.call(@w.request("GET", "/v1/keys", token: nil)).status }
+    response = control.call(@w.request("GET", app_path))
+    assert_equal [429, "rate_limited", "60"], [response.status, JSON.parse(response.body).dig("error", "code"), response.headers["retry-after"]]
+    assert_empty @w.accounts.checks, "a limited call costs no account service call"
+    assert_equal 200, control.call(@w.request("GET", "/v1/keys", token: nil, source_ip: "203.0.113.9")).status, "another address"
+    @w.time += 60
+    assert_equal 200, control.call(@w.request("GET", "/v1/keys", token: nil)).status, "the next minute"
+  end
+
+  def test_the_limiter_keeps_a_bounded_number_of_addresses
+    limiter = Hosting::RateLimiter.new(limit: 1, max_keys: 3)
+    now = Time.utc(2026, 12, 1, 10)
+    %w[a b c d].each { |ip| assert_nil limiter.wait_for(ip, now) }
+    assert_nil limiter.wait_for("a", now), "the oldest address was forgotten"
+    refute_nil limiter.wait_for("d", now)
+    recent = Hosting::RecentSet.new(seconds: 60, max_items: 2)
+    %w[x y z].each { |token| recent.add(token, now) }
+    refute recent.include?("x", now)
+    assert recent.include?("z", now)
+    refute recent.include?("z", now + 60)
+  end
+
   def test_unknown_routes_and_no_store
     response = @w.control.call(@w.request("GET", "/v1/nothing"))
     assert_equal 404, response.status

@@ -87,6 +87,19 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # A removed app is still read while an admin's Make private holds its
+  # account, but there is nothing left to take down.
+  test "Take down is offered until the app is removing or removed" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail)
+    get "/admin/apps/#{APP_ID}"
+    assert_select "a", text: "Take down"
+    %w[removing removed].each do |state|
+      stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(state: state, admin_private: true))
+      get "/admin/apps/#{APP_ID}"
+      assert_select "a", text: "Take down", count: 0
+    end
+  end
+
   test "an unknown app is not found" do
     stub_admin(:get, "/admin/v1/apps/#{APP_ID}", { error: { code: "not_found", message: "No app" } }, status: 404)
     get "/admin/apps/#{APP_ID}"
@@ -119,6 +132,64 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     assert_equal "Taking the app down.", flash[:notice]
     assert_admin_called(:post, "/admin/v1/apps/#{APP_ID}/take-down") { |request| request.body == "{}" }
     assert_equal "take_down", AdminChange.sole.field
+  end
+
+  # Gate 6 (AD-7): Make private holds until an admin allows Share again
+  # (hosting-api.md, "Allow Share again").
+  test "Allow share is offered only while an admin's Make private holds" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(shared: false, shared_at: nil, admin_private: true))
+    get "/admin/apps/#{APP_ID}"
+    assert_select ".locked-tag", text: "Made private by an admin"
+    assert_select "a[href=?]", "/admin/apps/#{APP_ID}/allow_share", text: "Allow share"
+
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(admin_private: false))
+    get "/admin/apps/#{APP_ID}"
+    assert_select "a", text: "Allow share", count: 0
+
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(state: "removing", admin_private: true))
+    get "/admin/apps/#{APP_ID}"
+    assert_select "a", text: "Allow share", count: 0
+
+    # A removed app that was made private still holds its account, so it
+    # is still read and can still be allowed.
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(state: "removed", admin_private: true))
+    get "/admin/apps/#{APP_ID}"
+    assert_select "a[href=?]", "/admin/apps/#{APP_ID}/allow_share", text: "Allow share"
+  end
+
+  test "Allow share asks for confirmation, then is recorded and sent" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(shared: false, shared_at: nil, admin_private: true))
+    stub_admin(:post, "/admin/v1/apps/#{APP_ID}/allow-share", { app_id: APP_ID, admin_private: false })
+    get "/admin/apps/#{APP_ID}/allow_share"
+    assert_response :success
+    assert_select "form[action=?]", "/admin/apps/#{APP_ID}/allow_share"
+    admin_post "/admin/apps/#{APP_ID}/allow_share"
+    assert_response :unprocessable_entity
+    assert_not_requested :post, "#{HostingStub::ADMIN_URL}/admin/v1/apps/#{APP_ID}/allow-share"
+    assert_empty AdminChange.all
+
+    admin_post "/admin/apps/#{APP_ID}/allow_share", confirmed: "1"
+    assert_redirected_to "/admin/apps/#{APP_ID}"
+    assert_equal "The owner can share the app again. It stays private until they do.", flash[:notice]
+    assert_admin_called(:post, "/admin/v1/apps/#{APP_ID}/allow-share") { |request| request.body == "{}" }
+    change = AdminChange.sole
+    assert_equal [@admin.id, @owner.id, "allow_share"], [change.actor_id, change.target_id, change.field]
+  end
+
+  test "Allow share is recorded before the call, even when the call fails" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(admin_private: true))
+    stub_request(:post, "#{HostingStub::ADMIN_URL}/admin/v1/apps/#{APP_ID}/allow-share").to_return(status: 503)
+    admin_post "/admin/apps/#{APP_ID}/allow_share", confirmed: "1"
+    assert_response :service_unavailable
+    assert_equal "allow_share", AdminChange.sole.field
+  end
+
+  test "Allow share for an unknown app is not found and not recorded" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", { error: { code: "not_found", message: "No app" } }, status: 404)
+    admin_post "/admin/apps/#{APP_ID}/allow_share", confirmed: "1"
+    assert_response :not_found
+    assert_not_requested :post, "#{HostingStub::ADMIN_URL}/admin/v1/apps/#{APP_ID}/allow-share"
+    assert_empty AdminChange.all
   end
 
   test "an app is found by its address or host" do

@@ -434,7 +434,7 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "the card follows the deploy from its snapshot to the owner's approval" do
     at(:submitted)
     assert_equal({ action_id: @action.id, workspace_id: @workspace_id, step: "snapshot", helper_step: nil, cause: nil, address: nil,
-                   shared: false, pending: nil }, card)
+                   shared: false, pending: nil, share_offered: false, remove_offered: false }, card)
     assert apply("report_request_progress", @helper, { "id" => request("snapshot_work").id, "step" => "snapshot" }).completed?
     assert_equal "snapshot", card[:helper_step]
   end
@@ -468,6 +468,266 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "Share is refused before a receipt names an app" do
     at(:started)
     assert_equal "invalid_state", refused(apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }))
+  end
+
+  # --- Share and Remove app that fall silent (gate 9) --------------------------
+
+  test "a silent Share or Remove app ends in Live app change failed, and the card stops waiting" do
+    at(:done)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    share = request("set_share")
+    assert_equal [], timer.result.fetch("timed_out_request_ids"), "not before 120 seconds of silence"
+    silent(share)
+    before = last_seq
+    assert_equal [ share.id ], timer.result.fetch("timed_out_request_ids")
+    assert_equal %w[inbox.opened], events_since(before).map(&:type)
+    assert_equal [ "app", nil ], events_since(before).first.values_at(:actor_kind, :actor_id), "written as the timer"
+    assert_equal "failed", share.reload.state
+    assert_equal [ { "action_id" => @action.id, "change" => "share_on" } ], change_items.map(&:facts)
+    assert_equal [ "live", false, nil ], card.values_at(:step, :shared, :pending)
+    assert_equal [], timer.result.fetch("timed_out_request_ids"), "it times out once"
+
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    silent(request("remove_app"))
+    before = last_seq
+    assert_equal 1, timer.result.fetch("timed_out_request_ids").size
+    assert_equal %w[inbox.resolved inbox.opened], events_since(before).map(&:type)
+    assert_equal [ "remove" ], change_items.map { |item| item.facts["change"] }
+    assert_equal [ "live", nil ], card.values_at(:step, :pending)
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  # --- a result reported after the timer ended the request (M7) -----------------
+
+  def timed_out(command, params, kind)
+    at(:done)
+    assert apply(command, @owner, { "id" => @action.id }.merge(params)).completed?
+    asked = request(kind)
+    silent(asked)
+    assert_equal [ asked.id ], timer.result.fetch("timed_out_request_ids")
+    [ asked, change_items.sole ]
+  end
+
+  test "a late Share on reported done after the timeout records the app shared and closes the item" do
+    share, item = timed_out("set_app_share", { "shared" => true }, "set_share")
+    assert_equal [ "failed", false ], [ share.reload.state, card[:shared] ]
+    before = last_seq
+    assert finish(share).completed?
+    events = events_since(before)
+    assert_equal %w[app.share_set inbox.resolved], events.map(&:type)
+    assert_equal [ { "shared" => true }, "app" ], events.first.values_at(:payload, :actor_kind)
+    assert_equal [ "finished", "resolved" ], [ share.reload.state, item.reload.state ]
+    assert_equal [ "live", true, nil, true ], card.values_at(:step, :shared, :pending, :share_offered)
+    before = last_seq
+    assert_equal "invalid_state", refused(finish(share)), "a result is applied once"
+    assert_equal "invalid_state", refused(finish(share, "failed"))
+    assert_equal [], events_since(before).map(&:type)
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "a late Remove app reported done after the timeout records the app removed and closes the item" do
+    removal, item = timed_out("remove_app", {}, "remove_app")
+    before = last_seq
+    assert finish(removal).completed?
+    assert_equal %w[app.removed inbox.resolved], events_since(before).map(&:type)
+    assert_equal "resolved", item.reload.state
+    assert_equal [ "removed", false, false ], card.values_at(:step, :share_offered, :remove_offered)
+    assert_equal "invalid_state", refused(finish(removal)), "a result is applied once"
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "a late failure after the timeout changes nothing" do
+    share, item = timed_out("set_app_share", { "shared" => true }, "set_share")
+    before = last_seq
+    assert_equal "invalid_state", refused(finish(share, "failed"))
+    assert_equal [], events_since(before).map(&:type)
+    assert_equal [ "failed", nil, "open" ], [ share.reload.state, share.result, item.reload.state ]
+    assert_equal [ "live", false ], card.values_at(:step, :shared)
+  end
+
+  test "a late result is refused once the owner has asked for another change of the app" do
+    share, item = timed_out("set_app_share", { "shared" => true }, "set_share")
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
+    newer = request("set_share")
+    before = last_seq
+    assert_equal "invalid_state", refused(finish(share)), "the newer change decides what the app is"
+    assert_equal [], events_since(before).map(&:type)
+    assert_equal "open", item.reload.state
+    assert finish(newer).completed?
+    assert_equal [ false, "resolved" ], [ card[:shared], item.reload.state ]
+  end
+
+  test "a Share or Remove app request waits only in Finishing, Done or Cancelled, where its timer has rows" do
+    at(:done)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    silent(request("set_share"))
+    %w[ready working in_review].each do |state|
+      @task.update_columns(state: state)
+      assert_equal [], timer.result.fetch("timed_out_request_ids"), state
+    end
+    @task.update_columns(state: "done")
+    assert_equal 1, timer.result.fetch("timed_out_request_ids").size
+  end
+
+  test "the progress the helper reports on a Share keeps it from timing out" do
+    at(:done)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
+    share = request("set_share")
+    silent(share)
+    share.update_columns(updated_at: Time.current - 10)
+    assert_equal [], timer.result.fetch("timed_out_request_ids")
+  end
+
+  # --- a teardown after Waive or Cancel that fails (gate 10) --------------------
+
+  def waived_after_start
+    at(:started)
+    asked = request("deploy_app")
+    assert apply("report_deploy_failed", @helper, { "id" => @action.id, "helper_request_id" => asked.id, "cause" => "push_failed" }).completed?
+    assert apply("waive_action", @owner, { "id" => @action.id }).completed?
+    request("remove_app")
+  end
+
+  def assert_try_again_queues_the_same_teardown
+    item = change_items.sole
+    assert_equal %w[try_again open_task], item.choices
+    assert_equal [ true, false ], card.values_at(:remove_offered, :share_offered)
+    assert_equal "invalid_state", refused(apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }))
+    before = last_seq
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    assert_equal [], events_since(before).map(&:type)
+    again = request("remove_app")
+    assert_equal [ "deploy", "grant-t1", @workspace_id ], again.params.values_at("scope", "grant_id", "workspace_id")
+    assert_equal "open", item.reload.state, "the item waits for the teardown's result"
+    assert_equal [ "remove", false ], card.values_at(:pending, :remove_offered)
+    assert_equal "invalid_state", refused(apply("remove_app", @owner, { "id" => @action.id })), "not twice at once"
+    before = last_seq
+    assert finish(again).completed?
+    assert_equal %w[app.removed inbox.resolved], events_since(before).map(&:type)
+    assert_equal "resolved", item.reload.state
+    assert_equal "invalid_state", refused(apply("remove_app", @owner, { "id" => @action.id })), "nothing is left to remove"
+    assert_equal [ false, false ], card.values_at(:remove_offered, :share_offered)
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "a failed teardown after Waive offers Try again, which queues it again, and closes when it succeeds" do
+    teardown = waived_after_start
+    assert finish(teardown, "failed").completed?
+    assert_equal "done", @task.reload.state
+    assert_try_again_queues_the_same_teardown
+  end
+
+  test "a failed teardown after Cancel offers Try again too" do
+    at(:started)
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    assert finish(request("remove_app"), "failed").completed?
+    assert_equal "cancelled", @task.reload.state
+    assert_try_again_queues_the_same_teardown
+  end
+
+  test "a teardown after Waive that falls silent offers Try again" do
+    teardown = waived_after_start
+    silent(teardown)
+    assert_equal [ teardown.id ], timer.result.fetch("timed_out_request_ids")
+    assert_try_again_queues_the_same_teardown
+  end
+
+  test "a failed Remove app of a live app offers only Open task" do
+    at(:done)
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    assert finish(request("remove_app"), "failed").completed?
+    assert_equal %w[open_task], change_items.sole.choices
+  end
+
+  # --- the card offers what the server accepts (gate 11) ------------------------
+
+  # Each offer on the card is what the command would answer now: the card
+  # reads the same guards (FR-181, FR-187).
+  def assert_offers_match_the_server
+    offers = card.values_at(:share_offered, :remove_offered)
+    pending = card[:pending]
+    accepted = [ [ "set_app_share", { "id" => @action.id, "shared" => true } ], [ "remove_app", { "id" => @action.id } ] ].map do |command, params|
+      outcome = nil
+      ActiveRecord::Base.transaction(requires_new: true) do
+        outcome = apply(command, @owner, params)
+        raise ActiveRecord::Rollback
+      end
+      outcome.completed?
+    end
+    # While a change is being made the card offers neither (FR-181).
+    assert_equal(pending ? [ false, false ] : accepted, offers)
+    offers
+  end
+
+  test "the card offers neither while the deploy waits for approval" do
+    at(:image)
+    assert_equal [ false, false ], assert_offers_match_the_server
+  end
+
+  test "the card offers Remove app alone when a receipt failed its check" do
+    at(:started)
+    assert_equal [ false, false ], assert_offers_match_the_server, "deploying"
+    with_hosting_key do
+      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t1", digest: HASH) }).completed?
+    end
+    assert_equal [ false, true ], assert_offers_match_the_server, "a receipt that failed its check leaves an app to remove"
+  end
+
+  test "the card offers Share and Remove app exactly when the server accepts them on a live app" do
+    at(:done)
+    assert_equal [ true, true ], assert_offers_match_the_server, "live"
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    assert_equal [ false, false ], assert_offers_match_the_server, "a change is being made"
+    assert finish(request("set_share")).completed?
+    assert_equal [ true, true ], assert_offers_match_the_server, "shared"
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    assert finish(request("remove_app")).completed?
+    assert_equal [ false, false ], assert_offers_match_the_server, "removed"
+  end
+
+  # --- Stop on a deploy waiting for approval (gate 12) ------------------------------
+
+  test "the owner's Stop on a deploy waiting for approval stops it and asks the helper for nothing" do
+    at(:image)
+    assert_equal "requested", @action.reload.state
+    approval = held("owner_approval")
+    assert approval
+    before = last_seq
+    assert apply("stop_action", @owner, { "id" => @action.id }).completed?
+    written = events_since(before).map(&:type)
+    assert_includes written, "action.stopped"
+    assert_equal "stopped", @action.reload.state
+    assert approval.reload.closed_at, "the Approval item's hold closes"
+    assert held("action_stopped")
+    assert_nil request("deploy_app"), "no deploy is asked for"
+    assert_equal [ "failed", nil ], card.values_at(:step, :cause)
+    assert_equal "invalid_state", refused(apply("approve_action", @owner, { "id" => @action.id })), "a stopped deploy is not approved"
+    assert_equal "invalid_state", refused(apply("stop_action", @owner, { "id" => @action.id })), "nor stopped twice"
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "Stop on a deploy waiting for approval is the owner's alone" do
+    at(:image)
+    assert_equal "forbidden", refused(apply("stop_action", @builder, { "id" => @action.id }))
+    assert_equal "invalid_state", refused(apply("stop_action", @helper, { "id" => @action.id, "helper_request_id" => SecureRandom.uuid,
+                                                                           "cause" => "build_failed" })),
+      "the helper stops a deploy only naming its build before approval or its deploy after it"
+    assert_equal "requested", @action.reload.state
+    assert held("owner_approval")
+  end
+
+  { review_passed: "awaiting its build", approved: "approved", started: "started", done: "done" }.each do |point, label|
+    test "the owner's Stop is refused for a deploy #{label}, not waiting for approval" do
+      at(point)
+      before = last_seq
+      assert_equal "invalid_state", refused(apply("stop_action", @owner, { "id" => @action.id }))
+      assert_equal [], events_since(before).map(&:type)
+    end
   end
 
   # --- the deploy step (N12) -------------------------------------------------

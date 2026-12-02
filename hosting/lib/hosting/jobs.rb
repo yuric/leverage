@@ -5,6 +5,11 @@ module Hosting
   class Jobs
     SALT_DAYS = 8
     FIGURE_DAYS = 2
+    # The guard's passes in one invocation, the pause between them and the
+    # seconds it may spend, within its function's 55-second timeout.
+    GUARD_PASSES = 4
+    GUARD_PAUSE = 14
+    GUARD_BUDGET = 45
 
     # The ISO week a visitor key's salt belongs to.
     def self.week(time)
@@ -35,10 +40,25 @@ module Hosting
       end
     end
 
-    # Ends app statements over 60 seconds, only while the cluster is awake.
+    # Ends app statements past the timeout, only while the cluster is awake,
+    # in several passes a minute: the schedule's finest rate is one minute,
+    # and the login can turn its statement timeout off for its own session.
+    # The first pass also closes any database over the size cap, so a full
+    # one is closed within a minute rather than at the next hourly figures.
     def database_guard
       return 0 unless awake?
-      AppDatabase.new(@deps.database).end_long_statements!
+      started = @deps.now
+      ended = 0
+      database = AppDatabase.new(@deps.database, log: @deps.log)
+      GUARD_PASSES.times do |pass|
+        if pass.positive?
+          break if @deps.now - started + GUARD_PAUSE > GUARD_BUDGET
+          @deps.sleeper.call(GUARD_PAUSE)
+        end
+        close_full_databases(database) if pass.zero?
+        ended += database.end_long_statements!
+      end
+      ended
     end
 
     # The hourly fold of the router's lines into each app's figures, with
@@ -57,7 +77,7 @@ module Hosting
                                    "filter ispresent(app) | stats count_distinct(visitor) as visitors, " \
                                    "max(@timestamp) as last_visit by app")
       weekly = week_rows.to_h { |row| [row["app"], row] }
-      sizes = awake? ? AppDatabase.new(@deps.database).sizes : nil
+      sizes = awake? ? AppDatabase.new(@deps.database, log: @deps.log).sizes : nil
 
       @store.all_apps.each do |app|
         next unless %w[live reserved].include?(app["state"])
@@ -83,16 +103,70 @@ module Hosting
         end
         @store.update_app(app_id, set: set)
       end
+      reconcile_edge
+    end
+
+    # Budget's stop (gate 1): an SNS message from the month's budget at all
+    # of it spent records the stop, withdraws every site from the edge, so
+    # CloudFront's cache serves none, and sets the reserved concurrency of
+    # the router and the control API to 0, so no visit and no Mac call runs
+    # until the owner restores them (infra/hosted-apps/README.md, Budget
+    # stop). Each step runs even when one before it failed; any failure is
+    # raised at the end, which the stop's error alarm reports.
+    def budget_stop(function_names)
+      steps = { "record" => -> { @store.stop! }, "edge" => -> { @store.reconcile_edge } }
+      function_names.each { |name| steps[name] = -> { @deps.functions.reserve_concurrency(name, 0) } }
+      failed = steps.filter_map do |what, run|
+        run.call
+        nil
+      rescue StandardError => e
+        @deps.log.call({ "event" => "budget_stop_step_failed", "step" => what, "error" => e.class.name })
+        what
+      end
+      @deps.log.call({ "event" => "budget_stop", "functions" => function_names, "failed" => failed })
+      raise "the budget's stop failed at #{failed.join(", ")}" unless failed.empty?
+      function_names
     end
 
     private
 
-    # Over 1 GB a login may not connect; under it again, it may (HA-12).
+    # The edge's copy of the name table, mended hourly (EdgeSites).
+    def reconcile_edge
+      changes = @store.reconcile_edge
+      @deps.log.call({ "event" => "edge_reconciled" }.merge(changes)) if changes
+    rescue StandardError => e
+      @deps.log.call({ "event" => "edge_reconcile_failed", "error" => e.class.name })
+    end
+
+    # Over 1 GB a login may not connect and its sessions end; making the
+    # database read-only and revoking its writes are best effort, since the
+    # login owns it and can undo both. Under it again, it may connect
+    # (HA-12).
     def database_limit(app, bytes)
       full = bytes > AppDatabase::SIZE_LIMIT
       return {} if full == (app["database_full"] == true)
-      AppDatabase.new(@deps.database).connection_limit!(app["app_id"], full ? 0 : AppDatabase::CONNECTION_LIMIT)
+      database = AppDatabase.new(@deps.database, log: @deps.log)
+      full ? database.close!(app["app_id"]) : database.open!(app["app_id"])
       { "database_full" => full }
+    rescue StandardError => e
+      @deps.log.call({ "event" => "database_close_failed", "app_id" => app["app_id"], "error" => e.class.name })
+      {}
+    end
+
+    # The guard's part of the cap: only closing. Opening again waits for the
+    # hourly figures, which read every app.
+    def close_full_databases(database)
+      database.sizes.each do |app_id, bytes|
+        next unless bytes > AppDatabase::SIZE_LIMIT && Ids::APP_ID.match?(app_id)
+        app = @store.app(app_id)
+        next unless app && app["database_full"] != true && !%w[removing removed].include?(app["state"])
+        begin
+          database.close!(app_id)
+          @store.update_app(app_id, set: { "database_full" => true })
+        rescue StandardError => e
+          @deps.log.call({ "event" => "database_close_failed", "app_id" => app_id, "error" => e.class.name })
+        end
+      end
     end
 
     def awake?

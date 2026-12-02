@@ -5,8 +5,10 @@ import FoundationNetworking
 
 // The hosting service's control API, as docs/hosted-apps/hosting-api.md
 // gives it ("Mac calls"): push grants, deploys, a task's app, Share and
-// Remove app. Every call carries the Mac's hosted session as its bearer
-// (FR-188); the session is read for each call and never kept here.
+// Remove app. Every call carries a short-lived hosting token as its bearer
+// (FR-188), minted at the account service from the Mac's hosted session.
+// The session itself goes only to the account service, never to the
+// hosting service's host; it is read for each call and not kept here.
 
 /// The app object of the hosting service (hosting-api.md, "The app object").
 public struct HostedApp: Codable, Equatable, Sendable {
@@ -312,20 +314,62 @@ public protocol HostingAPI: Sendable {
     func removeApp(workspaceID: UUID, taskID: UUID, actionID: UUID, grantID: String?) async throws -> HostedRemoval
 }
 
+/// A hosting token minted from one session, until it expires. Only a
+/// digest of the session is kept, to tell when the session changed.
+final class HostingTokenCache: @unchecked Sendable {
+    private struct Minted {
+        let sessionDigest: String
+        let token: String
+        let expiresAt: Date
+    }
+
+    /// A token is reused until this long before its `expires_at`.
+    static let margin: TimeInterval = 60
+
+    private let lock = NSLock()
+    private var minted: Minted?
+
+    /// The cached token for `session`, if one is left with its margin.
+    func token(for session: String, now: Date = Date()) -> String? {
+        let digest = SHA256Hasher.hex(Data(session.utf8))
+        return lock.withLock {
+            guard let minted, minted.sessionDigest == digest,
+                  minted.expiresAt.timeIntervalSince(now) > Self.margin else { return nil }
+            return minted.token
+        }
+    }
+
+    func store(_ token: String, for session: String, expiresAt: Date) {
+        let digest = SHA256Hasher.hex(Data(session.utf8))
+        lock.withLock { minted = Minted(sessionDigest: digest, token: token, expiresAt: expiresAt) }
+    }
+
+    func drop(_ token: String) {
+        lock.withLock { if minted?.token == token { minted = nil } }
+    }
+}
+
 /// `HostingAPI` over HTTP. `session` is asked for the hosted session on
-/// every call (FR-188); nil fails the call `notSignedIn`.
+/// every call (FR-188); nil fails the call `notSignedIn`. The session is
+/// sent only to the account service (`POST /hosting_tokens`), which
+/// answers a token for the hosting service alone; that token, kept until
+/// a minute before it expires, is the only bearer the hosting service sees.
 public struct HostingClient: HostingAPI {
     public let baseURL: URL
+    private let accountsURL: URL
     private let session: @Sendable () -> String?
     private let urlSession: URLSession
+    private let tokens = HostingTokenCache()
 
     public init(
         baseURL: URL, session: @escaping @Sendable () -> String?,
-        urlSession: URLSession = HTTPTransport.uncachedSession
+        urlSession: URLSession = HTTPTransport.uncachedSession,
+        accountsURL: URL? = nil
     ) {
         self.baseURL = baseURL
         self.session = session
         self.urlSession = urlSession
+        self.accountsURL = accountsURL ?? HostedSessionClient.origin
     }
 
     public func requestPushGrant(_ body: PushGrantRequest) async throws -> PushGrant {
@@ -414,32 +458,107 @@ public struct HostingClient: HostingAPI {
     }
 
     /// The body of a 2xx answer; any other status throws its error code.
+    /// A 401 `session_invalid` drops the hosting token and tries once more
+    /// with a new one.
     private func sendForData<Body: Encodable>(_ method: String, _ path: String, body: Body?) async throws -> Data {
-        guard let token = session(), !token.isEmpty else { throw HostingError.notSignedIn }
-        var request = URLRequest(url: baseURL.appending(path: path))
-        request.httpMethod = method
-        request.timeoutInterval = HTTPTransport.requestTimeout
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        if let body {
-            request.httpBody = try JSONEncoder().encode(body)
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        guard let sessionToken = session(), !sessionToken.isEmpty else { throw HostingError.notSignedIn }
+        let encoded = try body.map { try JSONEncoder().encode($0) }
+        var retried = false
+        while true {
+            let token = try await hostingToken(for: sessionToken)
+            var request = URLRequest(url: baseURL.appending(path: path))
+            request.httpMethod = method
+            request.timeoutInterval = HTTPTransport.requestTimeout
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            if let encoded {
+                request.httpBody = encoded
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            }
+            let (data, status) = try await perform(request)
+            if (200..<300).contains(status) { return data }
+            let code = (try? JSONDecoder().decode(ErrorAnswer.self, from: data))?.error.code ?? "internal"
+            if status == 401, code == "session_invalid", !retried {
+                tokens.drop(token)
+                retried = true
+                continue
+            }
+            throw HostingError.refused(status: status, code: code)
         }
-        // dataTask under a continuation, as HTTPTransport, so it builds on
-        // Linux's FoundationNetworking too.
-        let (data, status): (Data, Int) = try await withCheckedThrowingContinuation { continuation in
-            urlSession.dataTask(with: request) { data, response, error in
+    }
+
+    // dataTask under a continuation, as HTTPTransport, so it builds on
+    // Linux's FoundationNetworking too. A redirect is never followed, so
+    // a bearer stays on the host it was meant for.
+    private func perform(_ request: URLRequest) async throws -> (Data, Int) {
+        try await withCheckedThrowingContinuation { continuation in
+            let task = urlSession.dataTask(with: request) { data, response, error in
                 guard error == nil, let status = (response as? HTTPURLResponse)?.statusCode else {
                     continuation.resume(throwing: HostingError.unreachable)
                     return
                 }
                 continuation.resume(returning: (data ?? Data(), status))
-            }.resume()
+            }
+            task.delegate = NoAccountRedirects.shared
+            task.resume()
         }
-        guard (200..<300).contains(status) else {
-            let code = (try? JSONDecoder().decode(ErrorAnswer.self, from: data))?.error.code ?? "internal"
-            throw HostingError.refused(status: status, code: code)
+    }
+
+    // MARK: - The hosting token
+
+    private struct MintAnswer: Decodable {
+        let token: String
+        let audience: String
+        let expiresAt: String
+        enum CodingKeys: String, CodingKey {
+            case token, audience
+            case expiresAt = "expires_at"
         }
-        return data
+    }
+
+    /// The longest hosting token the Mac accepts (hosting-api.md, "Mint a
+    /// hosting token"). The token is otherwise opaque: no prefix or inner
+    /// shape is checked, only that it is safe to send as a bearer.
+    public static let maxTokenLength = 512
+
+    private static func isTokenCharacter(_ byte: UInt8) -> Bool {
+        (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte)
+            || byte == 45 || byte == 95 || byte == 46
+    }
+
+    private static func date(_ text: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return fractional.date(from: text) ?? plain.date(from: text)
+    }
+
+    /// The hosting token minted from `sessionToken`: the cached one, or a
+    /// new one from the account service.
+    private func hostingToken(for sessionToken: String) async throws -> String {
+        if let cached = tokens.token(for: sessionToken) { return cached }
+        var request = URLRequest(url: accountsURL.appending(path: "hosting_tokens"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = HTTPTransport.requestTimeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(sessionToken)", forHTTPHeaderField: "Authorization")
+        request.httpBody = Data("{}".utf8)
+        let (data, status) = try await perform(request)
+        switch status {
+        case 201: break
+        case 401: throw HostingError.refused(status: 401, code: "session_invalid")
+        case 429, 500...599: throw HostingError.refused(status: status, code: "account_service_unavailable")
+        default: throw HostingError.unreachable
+        }
+        guard let answer = try? JSONDecoder().decode(MintAnswer.self, from: data),
+              answer.audience == "leverage-hosting", answer.token != sessionToken,
+              !answer.token.isEmpty, answer.token.utf8.count <= Self.maxTokenLength,
+              answer.token.utf8.allSatisfy(Self.isTokenCharacter),
+              let expiresAt = Self.date(answer.expiresAt)
+        else { throw HostingError.unreachable }
+        tokens.store(answer.token, for: sessionToken, expiresAt: expiresAt)
+        return answer.token
     }
 }

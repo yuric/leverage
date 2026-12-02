@@ -1,10 +1,10 @@
 # The hosting service's HTTP API
 
 This document is the exact HTTP interface of the hosting service of
-[Hosted apps](PRD.md): the calls the Mac helper makes with the owner's
-hosted session, the admin API the account service calls with its AWS
-roles, the calls the hosting service makes to the account service, and
-the events the hosting service sends an app.
+[Hosted apps](PRD.md): the calls the Mac helper makes with a hosting token
+minted from the owner's hosted session, the admin API the account service
+calls with its AWS roles, the calls the hosting service makes to the
+account service, and the events the hosting service sends an app.
 
 It implements the requirements HA-8, HA-9, HA-12 to HA-14, HA-17 to HA-19
 and HA-23 to HA-26 of the [Hosted apps PRD](PRD.md#requirements) and
@@ -55,7 +55,7 @@ request as the code on both sides.
 
 | Host | Who calls it | Authentication |
 | --- | --- | --- |
-| Control API, `https://<control host>` | The Mac helper | The owner's hosted session, [Mac calls](#mac-calls) |
+| Control API, `https://<control host>` | The Mac helper | A hosting token minted from the owner's hosted session, [Mac calls](#mac-calls) |
 | Admin API, the admin function URL `https://<id>.lambda-url.us-east-1.on.aws` | The account service's web task role and worker role | AWS SigV4 (IAM), [Account service calls](#account-service-calls) |
 | Account service, `https://accounts.ageoflever.com` | The hosting service's own role | A signed `sts:GetCallerIdentity` request with an audience header, [Calls to the account service](#calls-to-the-account-service) |
 | Apps, `https://<name>.<apps domain>` | Visitors' browsers | The gate cookie, [The router](#the-router) |
@@ -68,15 +68,77 @@ contract.
 
 ## Mac calls
 
-The helper calls the control API with the Mac's hosted session (FR-188):
-the account service's native session token, sent as
-`Authorization: Bearer <token>`. The hosting service never stores it. On
-each call it asks the account service whether the token is a live native
-session ([Check a hosted session](#check-a-hosted-session)) and acts for
-the account it names. A token that is not a live session is refused
-`401 session_invalid`; an unverified account `403 account_unverified`; a
-locked account `403 account_locked`; an account being torn down or torn
-down `403 account_deleted`.
+The helper never sends the Mac's hosted session (FR-188), the account
+service's native session token, to the hosting service. It exchanges the
+session at the account service for a hosting token
+([Mint a hosting token](#mint-a-hosting-token)) and calls the control API
+with that token, sent as `Authorization: Bearer <token>`. It keeps the
+token until a minute before it expires, mints another then, and mints
+another once and retries once when a call is refused `401
+session_invalid`. The hosting service never stores the token. On each
+call it first checks the token itself, with the account service's public
+keys from its configuration: the signature, the audience
+`leverage-hosting` and the expiry. A token that fails is refused `401
+session_invalid` without any call to the account service, so a forged or
+random bearer costs nothing. Only a validly signed token is then asked
+about ([Check a hosted session](#check-a-hosted-session)): whether its
+session is still live, and for which account, for which the call acts. A
+signed token whose session is not live is refused `401 session_invalid`,
+and the same token is refused for the next 60 seconds without asking the
+account service again; an unverified account
+`403 account_unverified`; a locked account `403 account_locked`; an
+account being torn down or torn down `403 account_deleted`. A locked or
+deleted account's own token may still read a deploy, read its task's app
+and remove it. While the hosting service has no public key configured
+(`HOSTING_TOKEN_KEYS` missing or empty), no token can be checked, so every
+call that needs one answers `503 unavailable` with `Retry-After: 60`,
+never `401 session_invalid`.
+
+The control API's function URL is public, with no CloudFront in front of
+it. Its reserved concurrency caps the calls it runs at once, and each
+execution environment answers an address at most 60 calls a minute,
+before anything else, so a flood of bad bearers costs no account service
+calls; the 61st call is refused `429 rate_limited` with `Retry-After`, the
+seconds to the minute's end.
+
+The hosting service accepts up to two public keys at once, so the account
+service's signing key can be rotated without a gap: the new key's public
+half is added first, the account service then signs with the new key, and
+the old one is dropped from both 15 minutes later
+([infra/accounts/README.md](../../infra/accounts/README.md#hosting-tokens)).
+
+### Mint a hosting token
+
+`POST https://accounts.ageoflever.com/hosting_tokens`, a call to the
+account service, with the Mac's native session as
+`Authorization: Bearer <session>` and the body `{}`.
+
+Response `201 Created`:
+
+```json
+{
+  "token": "lht2.eyJhdWQiOiJsZXZlcmFnZS1ob3N0aW5nIiwi...",
+  "audience": "leverage-hosting",
+  "expires_at": "2026-12-01T10:15:00Z"
+}
+```
+
+The token is good for 15 minutes, for the hosting service alone, and only
+while the session it was minted from is live: signing out, deleting the
+account or a password reset ends it at once. It is `lht2.`, then
+characters of `[A-Za-z0-9_.-]`, at most 512 in all. The Mac treats it as
+opaque: it checks no prefix or inner shape, only that the token is not
+empty, is of those characters and is at most 512 long. The account service signs it with an ECDSA P-256 key of its own,
+whose private half only it holds, and keeps nothing. The token is
+`lht2.`, the base64url JSON payload, `.`, and the base64url DER
+ECDSA-SHA256 signature of everything before the second `.`, all without
+padding. The payload is `{"aud": "leverage-hosting", "kid": <the signing
+key's ID>, "sid": <the session>, "sub": <the account service's user>,
+"exp": <Unix seconds>}`. The hosting service checks the signature with the
+public key `kid` names. A locked or unverified account still gets a
+token, so the hosting service can report either. A bearer that is not a
+live native session is refused `401` with
+`{"error": "A valid Leverage credential is required."}`.
 
 An app belongs to one task: its key is the account, the workspace and the
 task, and the first push grant for a task makes it (HA-18, answer 14). The
@@ -99,6 +161,7 @@ The Mac calls answer with this object wherever they say `app`.
   "stack": "web_app",
   "state": "live",
   "shared": false,
+  "admin_private": false,
   "database_full": false,
   "live_image_digest": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
   "deployed_at": "2026-12-01T10:15:30.250Z"
@@ -112,9 +175,17 @@ The Mac calls answer with this object wherever they say `app`.
   - `removed`: nothing of it is left but its name, which is never given out
     again (HA-26).
 - `shared` is true while Share is on (HA-14).
-- `database_full` is true while the database is over 1 GB and its login
-  may not connect (HA-12); the Live app card says "The app's database is
-  full".
+- `admin_private` is true from an admin's
+  [Make private](#make-an-app-private) until an admin
+  [allows Share again](#allow-share-again), for the app made private and
+  for every other app of its account, new ones included; while it is
+  true, Share on is refused `409 admin_private`.
+- `database_full` is true while the database is over 1 GB (HA-12): its
+  login's connection limit is 0 and its open sessions were ended. The
+  hosting service also tries to make the database read-only and to revoke
+  the login's privileges on it, best effort: the login owns the database
+  and can undo both with `SET` or as the owner. The Live app card says
+  "The app's database is full".
 - `live_image_digest` and `deployed_at` are null until a deploy goes live.
 
 ### Request a push grant
@@ -287,7 +358,7 @@ reports to the server at least every 30 seconds.
   | Failure code | Meaning | Report deploy failed cause |
   | --- | --- | --- |
   | `image_not_found` | The repository has no image with the digest | `push_failed` |
-  | `image_invalid` | The image is not a `linux/arm64` image Lambda accepts, or a static site's image has no `/site/` folder | `push_failed` |
+  | `image_invalid` | The image is not a `linux/arm64` image Lambda accepts, or a static site's image has no `/site/` folder or is over a [static site's caps](#static-site-caps) | `push_failed` |
   | `database_failed` | The database or login could not be made | `hosting_unreachable` |
   | `function_failed` | The function or its version could not be made | `hosting_unreachable` |
   | `migration_failed` | The migrate event did not answer 2xx | `health_check_failed` |
@@ -304,6 +375,26 @@ reports to the server at least every 30 seconds.
 A failed deploy changes nothing that was live: the live version, its route
 and its database stay (HA-11). A failed first deploy keeps the app
 `reserved`, holding its place, until Remove app with its grant waives it.
+
+#### Static site caps
+
+A `static_site` deploy's `function` step copies the files under `/site/`
+from the image with a function of its own, the site unpacker, whose role
+may only read the apps' repositories and write the sites bucket. The deploy
+fails `image_invalid` before any file is written when:
+
+- a layer is over 512 MB compressed, or the image's layers unpack to over
+  1 GiB or hold over 100,000 entries;
+- a file under `/site/` is over 4 MB, the most the router sends in one
+  answer;
+- the site has over 2,000 files, or over 100 MiB in all (a file a later
+  layer replaces counts once).
+
+Files and folders whose name starts with `.` are never copied. A private
+site's files are served by the router; a shared site's by CloudFront from
+the bucket, through its cache ([The edge](#the-edge)). No file is handed
+out as a link to the bucket. A file layers hide with OCI whiteouts
+(`.wh.<name>`, `.wh..wh..opq`) is not copied.
 
 ### The receipt
 
@@ -391,7 +482,9 @@ show Share, the address and a full database. A task with no app answers
 
 Turns Share on or off (FR-187, HA-14). With Share on the router lets
 anyone in; with it off only the owner and admins, through the gate. The
-router sees the change within 60 seconds (HA-15).
+router sees the change within 60 seconds (HA-15). A shared static site is
+also published to the edge, so CloudFront serves its files from its
+cache, and withdrawn when Share goes off ([The edge](#the-edge)).
 
 Request:
 
@@ -406,7 +499,14 @@ Response `200 OK`: `{"app": <the app object>}`.
 
 Refusals, besides the session's: `404 not_found` when the task has no app;
 `409 binding_mismatch`; `409 app_not_live` while the app is `reserved` or
-`removing`; `409 app_removed`.
+`removing`; `409 app_removed`; `409 admin_private` for `shared: true` while
+an admin's Make private holds (`admin_private` in the app object). Share
+on writes the app and its name entry each only while no admin flag is on
+it, so a Make private that lands while Share runs still wins and Share
+answers `409 admin_private`. Share off is never refused for that. Share
+on writes the app in one transaction with a check that the account is
+not held; when that transaction meets another write of the same items it
+answers `503 unavailable` with `Retry-After: 1`, and nothing changed.
 
 Idempotency: sets the value; setting the value the app already has
 changes nothing and answers `200`.
@@ -477,6 +577,7 @@ another allowed role is refused `403 forbidden`.
 | Read an app | web |
 | Find an app by host | web |
 | Make an app private | web |
+| Allow Share again | web |
 | Take an app down | web |
 | Set an account's state | worker |
 | Tear an account down | worker |
@@ -498,6 +599,7 @@ Response `200 OK` (FR-092, AD-4):
       "address": "https://pocket-to-do-7k2q.apps.example",
       "state": "live",
       "shared": false,
+      "admin_private": false,
       "awake": false,
       "views_7d": 12,
       "last_visit_at": "2026-12-01T09:00:00.000Z",
@@ -507,10 +609,11 @@ Response `200 OK` (FR-092, AD-4):
 }
 ```
 
-Apps `removed` are left out. An account the hosting service has never seen
-answers `200` with `account_state` `active` and no apps. `awake` is true
-when the app's last visit was in the 15 minutes before the last hourly
-fold of its figures.
+Apps `removed` are left out, except one an admin made private and has not
+yet allowed, which still holds the account. An account the hosting
+service has never seen answers `200` with `account_state` `active` and no
+apps. `awake` is true when the app's last visit was in the 15 minutes
+before the last hourly fold of its figures.
 
 ### Read an app
 
@@ -529,6 +632,7 @@ Response `200 OK` (FR-093, AD-7). Figures are as of the last hourly fold;
   "stack": "web_app",
   "shared": false,
   "shared_at": null,
+  "admin_private": false,
   "catalog_entry": { "id": "pocket-to-do", "version": 1 },
   "workspace_id": "00000000-0000-4000-8000-000000000303",
   "task_id": "00000000-0000-4000-8000-000000000302",
@@ -556,7 +660,10 @@ Response `200 OK` (FR-093, AD-7). Figures are as of the last hourly fold;
 
 `views_per_day` has 14 entries, the oldest first, ending today (UTC).
 Unknown `app_id`: `404 not_found`. A `removed` app answers `404` too: its
-figures went with it (HA-20).
+figures went with it (HA-20). The one exception is a `removed` app that
+an admin made private and has not yet allowed: it still holds its account
+([Allow Share again](#allow-share-again)), so it is read, with no figures,
+until it is allowed.
 
 ### Find an app by host
 
@@ -581,10 +688,33 @@ not_found`.
 body.
 
 Turns Share off and raises the app's gate generation, so every gate cookie
-issued for it stops working within 60 seconds (HA-15, AD-7). Response
-`200 OK`: `{"app_id": "...", "shared": false, "gate_generation": 4}`.
+issued for it stops working within 60 seconds (HA-15, AD-7). It also sets
+the app's `admin_private` flag and holds its account, until an admin
+clears both with [Allow Share again](#allow-share-again): while they are
+set, the owner's [Set share](#set-share) with `shared: true` is refused
+`409 admin_private` for every app of the account, so taking the app down
+and deploying it again as a new app does not get around it. The app
+object and the admin reads show `admin_private` true for each of them.
+Response `200 OK`:
+`{"app_id": "...", "shared": false, "admin_private": true, "gate_generation": 4}`.
 Idempotent: each call raises the generation again, which only ends
 cookies, and Share stays off.
+
+### Allow Share again
+
+`POST /admin/v1/apps/{app_id}/allow-share`, with an empty object as the
+body.
+
+Clears the app's `admin_private` flag, which Make private set, and its
+account's hold once no app of the account, a `removed` one included,
+still carries its own flag: each app an admin made private is allowed on
+its own. While the hold remains, the owner's Share stays refused for
+every app of the account. Share itself stays off until the owner turns it
+on. Response `200 OK`:
+`{"app_id": "...", "admin_private": false, "account_held": false}`, where
+`account_held` is true while another app's flag keeps the account held.
+Idempotent. Unknown `app_id`, or a `removed` one that no longer carries
+the flag: `404 not_found`.
 
 ### Take an app down
 
@@ -658,7 +788,7 @@ has never seen is recorded `torn_down` and answers `200`.
 ## Calls to the account service
 
 The hosting service calls the account service for three things: checking a
-Mac's hosted session, reading an account's live apps limit, and redeeming
+Mac's hosting token, reading an account's live apps limit, and redeeming
 a gate code (FR-183). These are new routes of the account service, under
 `/hosting/v1/`; they answer only a caller the identity check below accepts,
 and anything else `401` with `{"error": {"code": "unauthenticated",
@@ -732,18 +862,23 @@ calls are not counted.
 `POST /hosting/v1/sessions/check`, from `leverage-hosting`.
 
 ```json
-{ "session": "<the Mac's native session token>" }
+{ "session": "<the hosting token the Mac sent>" }
 ```
 
-Response `200 OK` for a live native session:
+Response `200 OK` for a live hosting token
+([Mint a hosting token](#mint-a-hosting-token)):
 
 ```json
 { "account_id": "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18", "verified": true, "locked": false }
 ```
 
-`404` with code `session_invalid` for a token that is not a live native
-session. The account service neither extends nor records the session
-because of this check.
+`404` with code `session_invalid` for anything else: a token that is not
+a hosting token, the native session's own token or an `lht1.` token
+included, or one whose signature fails, whose audience is not
+`leverage-hosting`, whose 15 minutes are over, or whose session has
+ended. The hosting service asks only about a token whose signature,
+audience and expiry it has already checked. The account service neither
+extends nor records the session because of this check.
 
 ### Read the live apps limit
 
@@ -843,12 +978,42 @@ app's answer, in its headers and in its `cookies` list.
 | Any other `GET` or `HEAD` not answered within 5 seconds | `503` with `Retry-After: 5`, no body |
 | Any other method not answered within 30 seconds | `503` with `Retry-After: 5`, no body |
 | A request body over 4 MB, or an app's answer over 6 MB | `413` or `502` |
-| A static file over 4 MB | `302` to an S3 address signed for 60 seconds |
+| A static file over 4 MB, which the site unpacker never copies ([Static site caps](#static-site-caps)) | `502`, a plain page; no link to the bucket is ever given |
 | A static path with a segment that starts with `.` (`/.env`, `/.git/config`), or that is not a file of the site | `404`, a plain page |
 
 The "Waking up" and gate pages show the abuse address (HA-27). The
 router's answers to the app's own requests pass through unchanged but for
-the gate cookie. Responses are never cached at the edge (HA-15).
+the gate cookie and `Cache-Control`: no answer of the router may be kept
+by CloudFront (HA-15). A private app's answers, and every answer the
+router gives itself, carry `Cache-Control: no-store`. A shared app's own
+`Cache-Control` is kept for the browser, with `public`, `s-maxage` and
+`proxy-revalidate` taken out and `private` put first; an answer without
+one, or with `no-store`, carries `no-store`.
+
+### The edge
+
+CloudFront's viewer function runs before every request (HA-13). It copies
+the viewer's `Host` into `X-Leverage-Host` for the router. For a `GET` or
+`HEAD` to `<name>.<apps domain>` whose name the edge store, a CloudFront
+key value store, holds, it serves the file from the sites bucket under the
+prefix the store gives, through CloudFront's cache, with no cookie and no
+query string; a path ending in `/` gets `index.html`, and a path with an
+empty segment or one starting with `.` goes to the router. Every other
+request goes to the router with `X-Leverage-Nonce`, a value of its own,
+in its cache key, so no router request is answered from the cache or
+joined to another visitor's. The router removes that header before an
+app sees the request.
+
+The store holds an app's name only while its name entry is `live`, its
+kind static, `shared` true, its account `active` and no admin flag is on
+it, and while the budget's stop does not hold. Every write of a name entry
+updates the store at once; a withdrawal that fails fails the call, which
+is then tried again, and a publish that fails leaves the site on the
+router. The hourly figures reconcile the whole store with the name table.
+A file from the bucket carries `Cache-Control: public, max-age=60` for
+the browser. A WAF rate rule limits each address to `WafRateLimit`
+requests in 5 minutes (1,000 by default), shared static sites and the
+router alike.
 
 ## Events the hosting service sends an app
 
@@ -876,7 +1041,7 @@ ending in `/`.
 | Status | Code | Meaning |
 | --- | --- | --- |
 | 400 | `invalid_request` | The body is not JSON, has an unknown or missing field, or a value of the wrong shape |
-| 401 | `session_invalid` | The bearer is not a live native session of the account service |
+| 401 | `session_invalid` | The bearer is not a live hosting token of the account service |
 | 401 | `unauthenticated` | An admin API call with no usable IAM identity, or an account service call that fails the identity check |
 | 401 | `gate_required` | A non-page request to a private app without a valid gate cookie |
 | 403 | `forbidden` | The calling role may not make this admin call |
@@ -893,8 +1058,9 @@ ending in `/`.
 | 409 | `image_not_found` | The app's repository has no image with the grant's digest |
 | 409 | `app_not_live` | Share on an app not `live` |
 | 409 | `app_removed` | The app was taken down |
+| 409 | `admin_private` | Share on while an admin's Make private holds |
 | 413 | `too_large` | The request body is over 16 KiB |
-| 429 | `rate_limited` | Too many calls; retry after `Retry-After` seconds |
+| 429 | `rate_limited` | Too many calls from this address; retry after `Retry-After` seconds |
 | 500 | `internal` | An error in the hosting service; the message is hidden |
 | 502 | `account_service_unavailable` | The account service could not be asked |
 | 503 | `unavailable` | The hosting service cannot serve now; retry after `Retry-After` seconds |

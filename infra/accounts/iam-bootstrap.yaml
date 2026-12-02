@@ -130,6 +130,9 @@ Resources:
                   # task's definition names them.
                   - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:leverage-accounts-production/stripe-api-key-??????'
                   - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:leverage-accounts-production/stripe-webhook-secret-??????'
+                  # The hosting token signing key (README, Hosting tokens);
+                  # only the web task's definition names it.
+                  - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:leverage-accounts-production/hosting-token-key-??????'
   BootstrapExecutionRole:
     Type: AWS::IAM::Role
     Properties:

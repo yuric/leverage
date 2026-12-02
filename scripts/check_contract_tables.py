@@ -160,6 +160,7 @@ CHOICE_PHRASES = (
     (r"\btry the snapshot again\b", "retry_snapshot"),
     (r"\btry the build again\b", "retry_build"),
     (r"\btry the deploy again\b", "retry_deploy"),
+    (r"\btry the teardown again\b", "remove_app"),
 )
 NAVIGATION_PHRASES = (
     (r"\bopen agents\b", "open_agents"),
