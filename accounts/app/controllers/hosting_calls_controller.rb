@@ -29,7 +29,7 @@ class HostingCallsController < ActionController::API
   # GET /hosting/v1/accounts/{account_id}/live-apps-limit (FR-102, HA-18).
   def live_apps_limit
     account_id = request.path_parameters[:account_id].to_s
-    user = Hosting::ACCOUNT_ID.match?(account_id) && User.find_by(numeric_id: account_id.to_i)
+    user = Hosting::ACCOUNT_ID.match?(account_id) && User.find_by(id: account_id)
     return error(:not_found, "not_found", "No such account.") unless user
 
     render json: { account_id: user.hosting_account_id, live_apps_limit: Setting.live_apps_per_account }

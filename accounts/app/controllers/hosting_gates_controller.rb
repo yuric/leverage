@@ -30,7 +30,7 @@ class HostingGatesController < ApplicationController
 
     if role == "admin"
       # Every admin open of an app is recorded (FR-103), before the code.
-      owner = User.find_by(numeric_id: app["account_id"].to_i)
+      owner = User.find_by(id: app["account_id"]) if Hosting::ACCOUNT_ID.match?(app["account_id"].to_s)
       AdminChange.authorized(user_session) { |actor| AdminChange.record!(actor, owner, "open_app") }
     end
     code = GateCode.issue(user, host, role)

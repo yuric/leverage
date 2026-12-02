@@ -63,7 +63,7 @@ module Admin
       @app = @admin_api.app(params[:id])
       return head :not_found unless @app
 
-      @owner = User.find_by(numeric_id: @app["account_id"].to_i) if Hosting::ACCOUNT_ID.match?(@app["account_id"].to_s)
+      @owner = User.find_by(id: @app["account_id"]) if Hosting::ACCOUNT_ID.match?(@app["account_id"].to_s)
     end
 
     # Records the change, naming the app's owner read from the app itself;
@@ -72,7 +72,7 @@ module Admin
       app = @admin_api.app(app_id)
       return false unless app
 
-      owner = User.find_by(numeric_id: app["account_id"].to_i) if Hosting::ACCOUNT_ID.match?(app["account_id"].to_s)
+      owner = User.find_by(id: app["account_id"]) if Hosting::ACCOUNT_ID.match?(app["account_id"].to_s)
       AdminChange.authorized(@admin_session) { |actor| AdminChange.record!(actor, owner, field) }
       true
     end

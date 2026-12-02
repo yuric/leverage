@@ -25,7 +25,7 @@ class HostingCallsTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
     assert_equal "unauthenticated", error_code
     assert_equal "no-store", response.headers["Cache-Control"]
-    get "/hosting/v1/accounts/#{@owner.numeric_id}/live-apps-limit"
+    get "/hosting/v1/accounts/#{@owner.id}/live-apps-limit"
     assert_response :unauthorized
     post "/hosting/v1/gate-codes/redeem", params: "{}", headers: { "Content-Type" => "application/json" }
     assert_response :unauthorized
@@ -45,8 +45,8 @@ class HostingCallsTest < ActionDispatch::IntegrationTest
     expires_at = session_row.expires_at
     hosting_call("POST", "/hosting/v1/sessions/check", { session: token })
     assert_response :ok
-    assert_equal({ "account_id" => @owner.numeric_id.to_s, "verified" => true, "locked" => false }, response.parsed_body)
-    assert_match(/\A[1-9][0-9]*\z/, response.parsed_body["account_id"])
+    assert_equal({ "account_id" => @owner.id, "verified" => true, "locked" => false }, response.parsed_body)
+    assert_match(Hosting::ACCOUNT_ID, response.parsed_body["account_id"])
     assert_equal expires_at, session_row.reload.expires_at
     assert_equal "no-store", response.headers["Cache-Control"]
   end
@@ -95,10 +95,10 @@ class HostingCallsTest < ActionDispatch::IntegrationTest
   end
 
   test "the live apps limit follows the setting, defaulting to 1" do
-    path = "/hosting/v1/accounts/#{@owner.numeric_id}/live-apps-limit"
+    path = "/hosting/v1/accounts/#{@owner.id}/live-apps-limit"
     hosting_call("GET", path)
     assert_response :ok
-    assert_equal({ "account_id" => @owner.numeric_id.to_s, "live_apps_limit" => 1 }, response.parsed_body)
+    assert_equal({ "account_id" => @owner.id, "live_apps_limit" => 1 }, response.parsed_body)
     Setting.create!(id: "live_apps_per_account", value: 3)
     hosting_call("GET", path)
     assert_equal 3, response.parsed_body["live_apps_limit"]
@@ -107,12 +107,12 @@ class HostingCallsTest < ActionDispatch::IntegrationTest
   end
 
   test "the live apps limit of an unknown account is not found" do
-    hosting_call("GET", "/hosting/v1/accounts/#{User.maximum(:numeric_id) + 1}/live-apps-limit")
+    hosting_call("GET", "/hosting/v1/accounts/#{SecureRandom.uuid}/live-apps-limit")
     assert_response :not_found
     assert_equal "not_found", error_code
-    hosting_call("GET", "/hosting/v1/accounts/#{@owner.id}/live-apps-limit")
+    hosting_call("GET", "/hosting/v1/accounts/42/live-apps-limit")
     assert_response :not_found
-    hosting_call("GET", "/hosting/v1/accounts/0#{@owner.numeric_id}/live-apps-limit")
+    hosting_call("GET", "/hosting/v1/accounts/#{@owner.id.upcase}/live-apps-limit")
     assert_response :not_found
   end
 
@@ -128,7 +128,7 @@ class HostingCallsTest < ActionDispatch::IntegrationTest
     hosting_call("POST", "/hosting/v1/gate-codes/redeem", { code: code, host: "pocket-to-do-7k2q.apps.example" },
       role: "leverage-hosting-router")
     assert_response :ok
-    assert_equal({ "account_id" => @owner.numeric_id.to_s, "host" => "pocket-to-do-7k2q.apps.example", "role" => "owner" },
+    assert_equal({ "account_id" => @owner.id, "host" => "pocket-to-do-7k2q.apps.example", "role" => "owner" },
       response.parsed_body)
     hosting_call("POST", "/hosting/v1/gate-codes/redeem", { code: code, host: "pocket-to-do-7k2q.apps.example" },
       role: "leverage-hosting-router")

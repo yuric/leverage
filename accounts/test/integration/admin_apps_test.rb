@@ -24,7 +24,7 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
 
   def app_detail(**overrides)
     {
-      app_id: APP_ID, account_id: @owner.numeric_id.to_s, name: "pocket-to-do-7k2q", address: "https://#{HOST}", state: "live",
+      app_id: APP_ID, account_id: @owner.id, name: "pocket-to-do-7k2q", address: "https://#{HOST}", state: "live",
       stack: "web_app", shared: true, shared_at: "2026-11-30T11:00:00.000Z", catalog_entry: { id: "pocket-to-do", version: 1 },
       workspace_id: "00000000-0000-4000-8000-000000000303", task_id: "00000000-0000-4000-8000-000000000302",
       deployed_at: "2026-11-30T10:00:00.000Z", image_digest: "5d1e" + ("0" * 60), image_size_bytes: 151_000_000,
@@ -40,8 +40,8 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
   end
 
   test "the profile lists the account's apps from the admin API" do
-    stub_admin(:get, "/admin/v1/accounts/#{@owner.numeric_id}/apps",
-      { account_id: @owner.numeric_id.to_s, account_state: "active", apps: [app_summary] })
+    stub_admin(:get, "/admin/v1/accounts/#{@owner.id}/apps",
+      { account_id: @owner.id, account_state: "active", apps: [app_summary] })
     get "/admin/users/#{@owner.id}"
     assert_response :success
     assert_select "#apps td", text: "pocket-to-do-7k2q"
@@ -49,11 +49,11 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     assert_select "#apps td", text: "Asleep"
     assert_select "#apps a[href=?]", "/admin/apps/#{APP_ID}", text: "Details"
     assert_select "#apps a[href=?]", "https://#{HOST}", text: "Open"
-    assert_admin_called(:get, "/admin/v1/accounts/#{@owner.numeric_id}/apps")
+    assert_admin_called(:get, "/admin/v1/accounts/#{@owner.id}/apps")
   end
 
   test "the profile still opens when the apps cannot be read" do
-    stub_request(:get, "#{HostingStub::ADMIN_URL}/admin/v1/accounts/#{@owner.numeric_id}/apps").to_timeout
+    stub_request(:get, "#{HostingStub::ADMIN_URL}/admin/v1/accounts/#{@owner.id}/apps").to_timeout
     get "/admin/users/#{@owner.id}"
     assert_response :success
     assert_select "#apps", text: /couldn’t be read/
@@ -107,7 +107,7 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
   end
 
   test "an app is found by its address or host" do
-    stub_admin(:get, "/admin/v1/hosts/#{HOST}", { app_id: APP_ID, account_id: @owner.numeric_id.to_s, host: HOST, state: "live" })
+    stub_admin(:get, "/admin/v1/hosts/#{HOST}", { app_id: APP_ID, account_id: @owner.id, host: HOST, state: "live" })
     get "/admin/apps", params: { host: "https://#{HOST.upcase}/lists?page=2" }
     assert_redirected_to "/admin/apps/#{APP_ID}"
     get "/admin/apps"

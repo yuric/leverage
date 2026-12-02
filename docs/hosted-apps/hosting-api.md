@@ -25,8 +25,10 @@ request as the code on both sides.
   does not know.
 - **Identifiers.** `workspace_id`, `task_id` and `action_id` are the
   contract's UUIDs, written in lower case. `account_id` is the hosted
-  account ID, the account service's numeric user ID written as a decimal
-  string. The hosting service's own IDs are opaque strings:
+  account ID: the account service's user ID, a UUID written in lower case,
+  the same ID a workspace is bound to (`hosted_account_id`). Any other
+  shape is refused `invalid_request`. The hosting service's own IDs are
+  opaque strings:
   - `app_id`: 12 characters of `[a-z2-7]`, which name the app's function
     (`app-<app_id>`), database and login (`app_<app_id>`) and image
     repository (`apps/<app_id>`); it says nothing about the owner;
@@ -88,7 +90,7 @@ The Mac calls answer with this object wherever they say `app`.
 
 ```json
 {
-  "app_id": "k7q2m4x9a3bd",
+  "app_id": "k7q2m4xpa3bd",
   "name": "pocket-to-do-7k2q",
   "address": "https://pocket-to-do-7k2q.apps.example",
   "workspace_id": "00000000-0000-4000-8000-000000000303",
@@ -168,9 +170,9 @@ Response `201 Created`:
   "task_id": "00000000-0000-4000-8000-000000000302",
   "action_id": "00000000-0000-4000-8000-000000000301",
   "new_app": true,
-  "app": { "app_id": "k7q2m4x9a3bd", "name": "pocket-to-do-7k2q", "...": "the app object" },
+  "app": { "app_id": "k7q2m4xpa3bd", "name": "pocket-to-do-7k2q", "...": "the app object" },
   "registry": "123456789012.dkr.ecr.us-east-1.amazonaws.com",
-  "repository": "123456789012.dkr.ecr.us-east-1.amazonaws.com/apps/k7q2m4x9a3bd",
+  "repository": "123456789012.dkr.ecr.us-east-1.amazonaws.com/apps/k7q2m4xpa3bd",
   "credentials": {
     "username": "AWS",
     "password": "<registry token>"
@@ -260,7 +262,7 @@ reports to the server at least every 30 seconds.
   "finished_at": null,
   "failure": null,
   "receipt": null,
-  "app": { "app_id": "k7q2m4x9a3bd", "...": "the app object" }
+  "app": { "app_id": "k7q2m4xpa3bd", "...": "the app object" }
 }
 ```
 
@@ -442,7 +444,7 @@ Response `202 Accepted` while the removal runs, `200 OK` once it is done:
     "state": "running",
     "scope": "app"
   },
-  "app": { "app_id": "k7q2m4x9a3bd", "state": "removing", "...": "the app object" }
+  "app": { "app_id": "k7q2m4xpa3bd", "state": "removing", "...": "the app object" }
 }
 ```
 
@@ -487,11 +489,11 @@ Response `200 OK` (FR-092, AD-4):
 
 ```json
 {
-  "account_id": "42",
+  "account_id": "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18",
   "account_state": "active",
   "apps": [
     {
-      "app_id": "k7q2m4x9a3bd",
+      "app_id": "k7q2m4xpa3bd",
       "name": "pocket-to-do-7k2q",
       "address": "https://pocket-to-do-7k2q.apps.example",
       "state": "live",
@@ -519,8 +521,8 @@ Response `200 OK` (FR-093, AD-7). Figures are as of the last hourly fold;
 
 ```json
 {
-  "app_id": "k7q2m4x9a3bd",
-  "account_id": "42",
+  "app_id": "k7q2m4xpa3bd",
+  "account_id": "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18",
   "name": "pocket-to-do-7k2q",
   "address": "https://pocket-to-do-7k2q.apps.example",
   "state": "live",
@@ -533,7 +535,7 @@ Response `200 OK` (FR-093, AD-7). Figures are as of the last hourly fold;
   "deployed_at": "2026-11-30T10:00:00.000Z",
   "image_digest": "5d1e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e",
   "image_size_bytes": 151000000,
-  "database_name": "app_k7q2m4x9a3bd",
+  "database_name": "app_k7q2m4xpa3bd",
   "database_size_bytes": 9000000,
   "database_full": false,
   "figures": {
@@ -567,7 +569,7 @@ host. `host` is the whole host name, such as
 Response `200 OK`:
 
 ```json
-{ "app_id": "k7q2m4x9a3bd", "account_id": "42", "host": "pocket-to-do-7k2q.apps.example", "state": "live" }
+{ "app_id": "k7q2m4xpa3bd", "account_id": "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18", "host": "pocket-to-do-7k2q.apps.example", "state": "live" }
 ```
 
 A host that names no app that is `reserved` or `live` answers `404
@@ -616,11 +618,15 @@ Delivers Lock and Unlock (FR-184, HA-23).
   seconds, whatever cookie it carries, and the hosting service refuses
   push grants and deploys.
 
-Response `200 OK`: `{"account_id": "42", "state": "disabled", "version":
-1733047200123}`, the state now in force, which is the request's or a newer
-one. An account being torn down answers `200` with `state`
-`tearing_down` or `torn_down`, which the worker takes as delivered: no
-state follows a teardown.
+Response `200 OK`, the state now in force:
+
+```json
+{ "account_id": "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18", "state": "disabled", "version": 1733047200123 }
+```
+
+It is the request's state or a newer one. An account being torn down
+answers `200` with `state` `tearing_down` or `torn_down`, which the worker
+takes as delivered: no state follows a teardown.
 
 Idempotency: safe to repeat; the worker repeats it until it gets `200`.
 
@@ -641,7 +647,7 @@ figures, and marks the account `torn_down`.
 Response `202 Accepted` while apps remain, `200 OK` once nothing is left:
 
 ```json
-{ "account_id": "42", "state": "tearing_down", "apps_left": 1 }
+{ "account_id": "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18", "state": "tearing_down", "apps_left": 1 }
 ```
 
 The worker takes either as confirmed: the mark is durable once the
@@ -722,7 +728,7 @@ unavailable`, which the hosting service treats as
 Response `200 OK` for a live native session:
 
 ```json
-{ "account_id": "42", "verified": true, "locked": false }
+{ "account_id": "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18", "verified": true, "locked": false }
 ```
 
 `404` with code `session_invalid` for a token that is not a live native
@@ -734,8 +740,13 @@ because of this check.
 `GET /hosting/v1/accounts/{account_id}/live-apps-limit`, from
 `leverage-hosting`.
 
-Response `200 OK`: `{"account_id": "42", "live_apps_limit": 1}` (FR-102,
-AD-16). An unknown account: `404 not_found`.
+Response `200 OK` (FR-102, AD-16):
+
+```json
+{ "account_id": "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18", "live_apps_limit": 1 }
+```
+
+An unknown account: `404 not_found`.
 
 ### Redeem a gate code
 
@@ -748,7 +759,7 @@ AD-16). An unknown account: `404 not_found`.
 Response `200 OK`:
 
 ```json
-{ "account_id": "42", "host": "pocket-to-do-7k2q.apps.example", "role": "owner" }
+{ "account_id": "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18", "host": "pocket-to-do-7k2q.apps.example", "role": "owner" }
 ```
 
 `role` is `owner` or `admin`. The code is single use, valid for at most

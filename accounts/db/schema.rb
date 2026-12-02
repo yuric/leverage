@@ -109,7 +109,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_000001) do
   end
 
   create_table "hosting_requests", force: :cascade do |t|
-    t.bigint "account_id", null: false
+    t.uuid "account_id", null: false
     t.string "kind", null: false
     t.string "state"
     t.bigint "version"
@@ -202,13 +202,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_000001) do
     t.datetime "last_sign_in_at"
     t.boolean "stripe_email_pending", default: false, null: false
     t.bigint "email_revision", default: 0, null: false
-    t.bigserial "numeric_id", null: false
     t.bigint "hosting_state_version", default: 0, null: false
     t.index "lower((first_name)::text) text_pattern_ops", name: "index_users_on_first_name_prefix"
     t.index "lower((last_name)::text) text_pattern_ops", name: "index_users_on_last_name_prefix"
     t.index ["email_address"], name: "index_users_on_email_address", unique: true
     t.index ["email_address"], name: "index_users_on_email_prefix", opclass: :text_pattern_ops
-    t.index ["numeric_id"], name: "index_users_on_numeric_id", unique: true
     t.check_constraint "role::text = ANY (ARRAY['user'::character varying, 'admin'::character varying]::text[])", name: "valid_account_role"
   end
 

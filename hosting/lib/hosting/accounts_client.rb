@@ -24,7 +24,7 @@ module Hosting
     def check_session(token)
       status, body = post("/hosting/v1/sessions/check", { "session" => token })
       return nil if status == 404
-      raise unavailable unless status == 200
+      raise unavailable unless status == 200 && Check::ACCOUNT_ID.match?(body["account_id"].to_s)
       body
     end
 
@@ -37,7 +37,7 @@ module Hosting
     def redeem_gate_code(code, host)
       status, body = post("/hosting/v1/gate-codes/redeem", { "code" => code, "host" => host })
       return nil if status == 404
-      raise unavailable unless status == 200
+      raise unavailable unless status == 200 && Check::ACCOUNT_ID.match?(body["account_id"].to_s)
       body
     end
 

@@ -5,7 +5,9 @@
 # from the hosting service is accepted.
 module Hosting
   APP_ID = /\A[a-z2-7]{12}\z/
-  ACCOUNT_ID = /\A[1-9][0-9]{0,18}\z/
+  # The hosted account ID: the user's UUID, in lower case (hosting-api.md,
+  # Conventions).
+  ACCOUNT_ID = /\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/
   # One DNS label under the apps domain (hosting-api.md, "Find an app by host").
   LABEL = /\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/
 

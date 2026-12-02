@@ -135,7 +135,7 @@ apps account. A header is good for one call.
 | POST | `/hosting/v1/gate-codes/redeem` | `leverage-hosting-router` | Redeems a gate code once, for its host, within 30 seconds. |
 
 `account_id` is the hosted account ID the hosting service names accounts
-by, the account's numeric ID (`users.numeric_id`) as a decimal string.
+by: the account's user ID, a UUID in lower case.
 
 `GET /hosting/gate?host=<host>&return=<path>` is the browser page the
 router sends a visitor to. A signed-in owner of the app, or an admin, goes

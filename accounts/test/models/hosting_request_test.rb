@@ -17,13 +17,13 @@ class HostingRequestTest < ActiveSupport::TestCase
       expires_at: 1.day.from_now)
   end
 
-  def state_path = "/admin/v1/accounts/#{@owner.numeric_id}/state"
-  def teardown_path = "/admin/v1/accounts/#{@owner.numeric_id}/teardown"
+  def state_path = "/admin/v1/accounts/#{@owner.id}/state"
+  def teardown_path = "/admin/v1/accounts/#{@owner.id}/teardown"
 
   test "Lock and Unlock write versioned state requests in their own transactions" do
     AdminChange.lock!(@admin_session, @owner)
     lock = HostingRequest.sole
-    assert_equal [@owner.numeric_id, "state", "disabled"], [lock.account_id, lock.kind, lock.state]
+    assert_equal [@owner.id, "state", "disabled"], [lock.account_id, lock.kind, lock.state]
     AdminChange.unlock!(@admin_session, @owner)
     unlock = HostingRequest.sole
     assert_equal "active", unlock.state
@@ -40,7 +40,7 @@ class HostingRequestTest < ActiveSupport::TestCase
     AdminChange.lock!(@admin_session, @owner)
     version = HostingRequest.sole.version
     stub_request(:put, "#{HostingStub::ADMIN_URL}#{state_path}").to_return(status: 503).then
-      .to_return(admin_json({ account_id: @owner.numeric_id.to_s, state: "disabled", version: version }))
+      .to_return(admin_json({ account_id: @owner.id, state: "disabled", version: version }))
     assert HostingRequest.deliver_next
     assert_equal 1, HostingRequest.sole.attempts
     refute HostingRequest.deliver_next
@@ -67,17 +67,17 @@ class HostingRequestTest < ActiveSupport::TestCase
 
   test "an account torn down takes a late state as delivered" do
     AdminChange.lock!(@admin_session, @owner)
-    stub_admin(:put, state_path, { account_id: @owner.numeric_id.to_s, state: "tearing_down", version: 1 })
+    stub_admin(:put, state_path, { account_id: @owner.id, state: "tearing_down", version: 1 })
     assert HostingRequest.deliver_next
     assert_empty HostingRequest.all
   end
 
   test "deleting an account writes its teardown request in the same transaction" do
     AdminChange.lock!(@admin_session, @owner)
-    numeric_id = @owner.numeric_id
+    account_id = @owner.id
     assert_equal :deleted, AdminChange.delete!(@admin_session, @owner, @owner.email_address)
     teardown = HostingRequest.sole
-    assert_equal [numeric_id, "teardown", nil, nil], [teardown.account_id, teardown.kind, teardown.state, teardown.version]
+    assert_equal [account_id, "teardown", nil, nil], [teardown.account_id, teardown.kind, teardown.state, teardown.version]
   end
 
   test "a deletion that does not happen writes no teardown request" do
@@ -96,17 +96,17 @@ class HostingRequestTest < ActiveSupport::TestCase
   end
 
   test "the worker delivers a teardown until the hosting service accepts it" do
-    numeric_id = @owner.numeric_id
+    account_id = @owner.id
     AdminChange.delete!(@admin_session, @owner, @owner.email_address)
-    stub_request(:post, "#{HostingStub::ADMIN_URL}/admin/v1/accounts/#{numeric_id}/teardown").to_return(status: 500).then
-      .to_return(admin_json({ account_id: numeric_id.to_s, state: "tearing_down", apps_left: 1 }, status: 202))
+    stub_request(:post, "#{HostingStub::ADMIN_URL}/admin/v1/accounts/#{account_id}/teardown").to_return(status: 500).then
+      .to_return(admin_json({ account_id: account_id, state: "tearing_down", apps_left: 1 }, status: 202))
     assert HostingRequest.deliver_next
     assert_equal 1, HostingRequest.sole.attempts
     travel 2.seconds do
       assert HostingRequest.deliver_next
     end
     assert_empty HostingRequest.all
-    assert_requested(:post, "#{HostingStub::ADMIN_URL}/admin/v1/accounts/#{numeric_id}/teardown", times: 2) do |request|
+    assert_requested(:post, "#{HostingStub::ADMIN_URL}/admin/v1/accounts/#{account_id}/teardown", times: 2) do |request|
       signed_for_lambda?(request) && request.body == "{}"
     end
   end

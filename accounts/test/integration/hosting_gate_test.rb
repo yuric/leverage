@@ -30,7 +30,7 @@ class HostingGateTest < ActionDispatch::IntegrationTest
   end
 
   test "a visitor signs in and returns to the app's host with a code for the owner" do
-    stub_host(@owner.numeric_id)
+    stub_host(@owner.id)
     get "/hosting/gate", params: { host: HOST, return: "/lists?page=2" }
     assert_redirected_to new_session_path
     sign_in_and_follow
@@ -45,7 +45,7 @@ class HostingGateTest < ActionDispatch::IntegrationTest
   end
 
   test "the return path keeps to one leading slash" do
-    stub_host(@owner.numeric_id)
+    stub_host(@owner.id)
     sign_in(@owner)
     ["//evil.example/path", "https://evil.example/", "relative", "/\\evil.example"].each do |unsafe|
       get "/hosting/gate", params: { host: HOST, return: unsafe }
@@ -55,7 +55,7 @@ class HostingGateTest < ActionDispatch::IntegrationTest
 
   test "an admin opens a private app as admin, and the open is recorded" do
     admin = account("operator@example.test", role: "admin")
-    stub_host(@owner.numeric_id)
+    stub_host(@owner.id)
     sign_in(admin)
     get "/hosting/gate", params: { host: HOST, return: "/" }
     gate_redirect
@@ -66,7 +66,7 @@ class HostingGateTest < ActionDispatch::IntegrationTest
 
   test "an admin who owns the app opens it as its owner" do
     admin = account("operator@example.test", role: "admin")
-    stub_host(admin.numeric_id)
+    stub_host(admin.id)
     sign_in(admin)
     get "/hosting/gate", params: { host: HOST }
     gate_redirect
@@ -75,7 +75,7 @@ class HostingGateTest < ActionDispatch::IntegrationTest
   end
 
   test "anyone else is refused with the abuse address and no code" do
-    stub_host(@owner.numeric_id)
+    stub_host(@owner.id)
     sign_in(account("visitor@example.test"))
     get "/hosting/gate", params: { host: HOST, return: "/" }
     assert_response :forbidden

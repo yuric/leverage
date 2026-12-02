@@ -179,9 +179,9 @@ class User < ApplicationRecord
     true
   end
 
-  # The hosted account ID the hosting service names this account by: the
-  # numeric ID as a decimal string (hosting-api.md, Conventions).
-  def hosting_account_id = numeric_id.to_s
+  # The hosted account ID the hosting service names this account by: its
+  # UUID (hosting-api.md, Conventions), the ID a workspace is bound to.
+  def hosting_account_id = id
 
   def public_identity
     { id: id, email_address: email_address, email_verified: verified_at? }

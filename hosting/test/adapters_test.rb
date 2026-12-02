@@ -9,14 +9,14 @@ require_relative "../lib/hosting/aws/sts_identity"
 class AdaptersTest < Minitest::Test
   def test_conditions_become_condition_expressions
     expression = Hosting::AwsAdapters::Dynamo.update_expression(
-      set: { "account_id" => "42" }, add: { "places" => 1 }, remove: [],
+      set: { "account_id" => World::ACCOUNT }, add: { "places" => 1 }, remove: [],
       condition: { below: { "places" => 1 }, not_in: { "state" => %w[disabled tearing_down] } }, key_attrs: %w[pk sk]
     )
     assert_equal "SET #s0 = :s0 ADD #a0 :a0", expression[:update_expression]
     assert_equal "(attribute_not_exists(#c1) OR #c1 < :c2) AND (attribute_not_exists(#c3) OR NOT #c3 IN (:c4, :c5))",
                  expression[:condition_expression]
     assert_equal({ "#s0" => "account_id", "#a0" => "places", "#c1" => "places", "#c3" => "state" }, expression[:expression_attribute_names])
-    assert_equal({ ":s0" => "42", ":a0" => 1, ":c2" => 1, ":c4" => "disabled", ":c5" => "tearing_down" },
+    assert_equal({ ":s0" => World::ACCOUNT, ":a0" => 1, ":c2" => 1, ":c4" => "disabled", ":c5" => "tearing_down" },
                  expression[:expression_attribute_values])
     absent = Hosting::AwsAdapters::Dynamo.condition_expression({ absent: true }, %w[name])
     assert_equal "attribute_not_exists(#c1)", absent[:condition_expression]

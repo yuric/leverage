@@ -53,6 +53,7 @@ Non-goals for version 1:
 | Live app | An app an agent built from a deployable Imaginarium entry, running on Leverage's hosting service at its own address on the apps domain, private to its owner until the owner shares it. Deploy a live app is the outward action that puts it there (see [Hosted apps](#hosted-apps)). |
 | Apps domain | The domain bought for live apps alone, under which each live app has its own address. Never `ageoflever.com`. |
 | Hosting service | The service on Leverage's AWS that runs live apps: it issues push grants, runs the approved image with its database, serves the apps and signs deploy receipts. |
+| Hosted account ID | The ID of an owner's account at the account service: its user UUID, written in lower case. A workspace is bound to it (`workspace.hosted_account_bound`), and the hosting service names accounts by it. There is no other account number. |
 | Work snapshot | A read-only copy of a submitted task's work folder that the helper makes on the owner's Mac, with its SHA-256 content hash recorded on the submission. The review reads it and the image is built from it. |
 | Deploy receipt | The hosting service's signed statement that a live app answers at its address with the approved image digest, for one action, task and workspace. |
 | Transition | A change of task state, requested by a command and carried out only by the server. |

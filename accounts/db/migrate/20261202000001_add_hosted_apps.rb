@@ -1,17 +1,14 @@
 class AddHostedApps < ActiveRecord::Migration[8.1]
   def change
-    # The hosted account ID the hosting service names accounts by: a
-    # numeric ID, written as a decimal string (hosting-api.md, Conventions).
-    # PostgreSQL numbers existing accounts when the column is added.
-    add_column :users, :numeric_id, :bigserial, null: false
-    add_index :users, :numeric_id, unique: true
     # The version of the last Lock or Unlock sent to the hosting service.
     add_column :users, :hosting_state_version, :bigint, null: false, default: 0
 
     # Lock, Unlock and teardown requests for the hosting service's admin API
-    # (FR-184, FR-185). No foreign key: a teardown outlives its account.
+    # (FR-184, FR-185). account_id is the hosted account ID, the user's
+    # UUID (hosting-api.md, Conventions). No foreign key: a teardown outlives
+    # its account.
     create_table :hosting_requests do |t|
-      t.bigint :account_id, null: false
+      t.uuid :account_id, null: false
       t.string :kind, null: false
       t.string :state
       t.bigint :version
@@ -32,8 +29,8 @@ class AddHostedApps < ActiveRecord::Migration[8.1]
       t.check_constraint "role IN ('owner', 'admin')", name: "valid_gate_code_role"
     end
 
-    # Signatures of identity headers already accepted, kept for their
-    # freshness window so a captured header cannot be replayed.
+    # Digests of the nonces of identity headers already accepted, kept for
+    # their freshness window so a captured header cannot be replayed.
     create_table :hosting_call_nonces, id: { type: :string, limit: 64 } do |t|
       t.datetime :expires_at, null: false, index: true
     end

@@ -12,7 +12,7 @@ class HostingRequest < ApplicationRecord
     version = [(Time.current.to_r * 1000).floor, user.hosting_state_version + 1].max
     user.update_columns(hosting_state_version: version)
     now = Time.current
-    sql = sanitize_sql_array([<<~SQL, user.numeric_id, state, version, now])
+    sql = sanitize_sql_array([<<~SQL, user.hosting_account_id, state, version, now])
       INSERT INTO hosting_requests (account_id, kind, state, version, available_at, attempts)
       VALUES (?, 'state', ?, ?, ?, 0)
       ON CONFLICT (account_id, kind) DO UPDATE SET
@@ -24,8 +24,8 @@ class HostingRequest < ApplicationRecord
 
   # Called in the deletion's transaction. No state follows a teardown.
   def self.teardown(user)
-    where(account_id: user.numeric_id, kind: "state").delete_all
-    insert_all([{ account_id: user.numeric_id, kind: "teardown", available_at: Time.current }], unique_by: %i[account_id kind])
+    where(account_id: user.hosting_account_id, kind: "state").delete_all
+    insert_all([{ account_id: user.hosting_account_id, kind: "teardown", available_at: Time.current }], unique_by: %i[account_id kind])
   end
 
   def self.deliver_next

@@ -160,8 +160,8 @@ class DeployerTest < Minitest::Test
   # HA-23, HA-24 and a newer grant stop a running deploy at its next step.
   def test_fences_stop_a_deploy_at_its_next_step
     [
-      [->(_) { @w.store.set_account_state("42", "disabled", 9) }, "account_locked"],
-      [->(_) { @w.store.mark_account("42", "tearing_down") }, "account_deleted"],
+      [->(_) { @w.store.set_account_state(World::ACCOUNT, "disabled", 9) }, "account_locked"],
+      [->(_) { @w.store.mark_account(World::ACCOUNT, "tearing_down") }, "account_deleted"],
       [->(app_id) { @w.store.update_app(app_id, set: { "state" => "removing" }) }, "app_removed"],
       [->(_) { @w.grant }, "superseded"]
     ].each do |interrupt, code|
