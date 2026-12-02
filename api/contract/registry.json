@@ -696,6 +696,7 @@
     "mention_cost_reported",
     "stale_tag_revision",
     "invalid_mention_task",
+    "invalid_chat_text",
     "chat_delegate_claim_in_progress",
     "stale_solution_pick",
     "last_owner_mention",

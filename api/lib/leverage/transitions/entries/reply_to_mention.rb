@@ -11,7 +11,7 @@ module Leverage
 
         def refusals(ctx)
           codes = super + @targets.refusals
-          codes << "invalid_state" unless @mention.state == "started" && Mentions.open_attempt?(attempt, ctx.at)
+          codes << "invalid_state" unless @text && @mention.state == "started" && Mentions.open_attempt?(attempt, ctx.at)
           if @params["new_task_id"] && TaskRequests.source(@mention)&.requested_task_id != @params["new_task_id"]
             codes << "invalid_state"
           end

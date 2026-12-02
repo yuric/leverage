@@ -1209,6 +1209,10 @@ Its `revision_bumped_by` list names the commands that can change an
 open item's displayed choices or values. A change writes `inbox.revised`
 and withdraws a live recommendation for the superseded revision.
 
+Chat posts and mention replies accept 8,000 raw characters. The command
+trims the text and refuses `invalid_state` if the result is blank or
+longer than 4,000 characters. The receipt hashes the original bytes.
+
 The interface types distinguish a question answer from an access response,
 and distinguish a mention attempt from held work. A mention read needs
 an attempt id, and the optional chat cursor pages back from a message.

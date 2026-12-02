@@ -5,8 +5,7 @@ module Leverage
 
     def text(value)
       trimmed = value.to_s.gsub(/\A[[:space:]]+|[[:space:]]+\z/, "")
-      raise Transitions::Invalid, "Enter text between 1 and 4000 characters." unless trimmed.length.between?(1, 4000) && !trimmed.include?("\0")
-      trimmed
+      trimmed if trimmed.length.between?(1, 4000) && !trimmed.include?("\0")
     end
 
     def targets(workspace, ids)

@@ -3,7 +3,7 @@ module Leverage
     module Entries
       class ReplyToAgentMention < ReplyToMention
         def refusals(_ctx)
-          @mention.seat_id.nil? && @mention.state == "waiting" && Seat.exists?(workspace_id: @mention.workspace_id, id: @mention.author_seat_id,
+          @text && @mention.seat_id.nil? && @mention.state == "waiting" && Seat.exists?(workspace_id: @mention.workspace_id, id: @mention.author_seat_id,
             enabled: true, removed_at: nil) ? [] : [ "invalid_state" ]
         end
 

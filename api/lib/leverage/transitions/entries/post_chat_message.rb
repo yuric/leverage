@@ -13,7 +13,7 @@ module Leverage
         end
 
         def refusals(_ctx)
-          return [ "invalid_state" ] if @targets.any?(&:nil?) || (@delegate || @request) && @targets.size != 1
+          return [ "invalid_state" ] if !@text || @targets.any?(&:nil?) || (@delegate || @request) && @targets.size != 1
           return [ "invalid_state" ] if @targets.any? && (@task&.state == "cancelled" || @task&.content_deleted_at)
           return [] unless @delegate
           return [ "invalid_state" ] unless @task

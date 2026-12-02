@@ -11403,7 +11403,7 @@
         "additionalProperties": false,
         "properties": {
           "attempt_id": {"type": "string", "format": "uuid"},
-          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "text": {"type": "string", "maxLength": 8000, "description": "The command trims surrounding whitespace and requires 1 to 4000 characters."},
           "mentions": {
             "type": "array",
             "items": {"$ref": "#/components/schemas/MentionTarget"},
@@ -12995,7 +12995,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "text": {"type": "string", "maxLength": 8000, "description": "The command trims surrounding whitespace and requires 1 to 4000 characters."},
           "task_id": {"type": "string", "format": "uuid"},
           "mentioned_seat_ids": {
             "type": "array",
@@ -13165,7 +13165,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "text": {"type": "string", "minLength": 1, "pattern": "\\S", "maxLength": 4000},
+          "text": {"type": "string", "maxLength": 8000, "description": "The command trims surrounding whitespace and requires 1 to 4000 characters."},
           "binding": {"$ref": "#/components/schemas/SolutionBinding"}
         },
         "required": ["text"],
