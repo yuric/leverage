@@ -33,7 +33,7 @@ module Leverage
         opening = { id: source.id, author_kind: source.author_kind, author_seat_id: source.author_seat_id,
           author_name: Chat.author_name(source.author_kind, name), text: source.text, attached_task: Chat.attachment(task) }
         named = if MentionTargets.can_name_seats?(seat, mention)
-          Seat.where(workspace_id: mention.workspace_id, enabled: true, removed_at: nil).order(:name, :id)
+          Seat.where(workspace_id: mention.workspace_id, enabled: true, removed_at: nil).where.not(id: seat.id).order(:name, :id)
             .pluck(:id, :name).map { |id, name| { id: id, name: name } }
         else
           []

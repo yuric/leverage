@@ -31,7 +31,7 @@ module Leverage
           "duplicate"
         elsif alias_name == "orchestrator" && !target
           "no_orchestrator"
-        elsif target && (!target.enabled || target.removed_at)
+        elsif target && (target.id == @seat.id || !target.enabled || target.removed_at)
           "invalid_state"
         elsif left <= 0
           "mention_limit"
@@ -50,6 +50,7 @@ module Leverage
       Seat.where(workspace_id: @seat.workspace_id, enabled: true, removed_at: nil, paused: false, may_work: true,
         role: Roles.roles_acting_as("orchestrator"),
         id: SeatCapability.where(workspace_id: @seat.workspace_id, capability: "mention").select(:seat_id))
+        .where.not(id: @seat.id)
         .order(Arel.sql("CASE WHEN role = 'orchestrator' THEN 0 ELSE 1 END, last_polled_at DESC NULLS LAST, id")).first
     end
   end
