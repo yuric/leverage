@@ -5,9 +5,9 @@ in this repository. Follows the [AGENTS.md](https://agents.md) convention.
 
 ## Current state
 
-Claude approved the milestone 8 contract, floor and menu, Solutions, Tags,
-and Chat and delegation. On the Directing agents branch, Agents opens a live floor, and Command-K
-or Command-F opens the command menu. The floor previews the next build
+Claude approved all six Directing agents checkpoints and recorded the
+[final milestone review](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096).
+Agents opens a live floor. Command-K or Command-F opens the command menu. The floor previews the next build
 task and shows reported spend since midnight on the owner’s Mac.
 Needs you and the floor show numbered solutions. The command menu offers the
 focused item's options. Access requests can be answered individually, and the
@@ -27,8 +27,9 @@ Task board has Board and List layouts with grouped rows, priority marks,
 labels and saved views. A task's agent is its holder, builder or delegate,
 in that order. The Views heading shows distinct task counts. Saved views
 and label results in the command menu open the matching board or list.
-Export Workspace includes each task's delegate, tags and labels, the
-workspace labels and views, and retained chat messages in both files.
+Export Workspace writes format version 2 with each retained task's
+delegate, tags and labels, the workspace labels and views, and retained
+chat messages. The Mac also reads version 1.
 The six checkpoints and Claude’s decisions are in
 [the implementation record](docs/IMPLEMENTATION.md#in-flight).
 

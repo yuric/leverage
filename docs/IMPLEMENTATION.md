@@ -219,8 +219,7 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 As GitHub showed on 2026-12-02:
 
-- **Directing agents (milestone 8).** Codex is building it on
-  `codex/directing-agents` in draft
+- **Directing agents (milestone 8)** is in final review in
   [#107](https://github.com/yuric/leverage/pull/107). Claude
   [approved the contract](https://github.com/yuric/leverage/pull/107#issuecomment-7331231486).
   Claude [approved the floor and menu](https://github.com/yuric/leverage/pull/107#issuecomment-7333227427).
@@ -240,7 +239,10 @@ As GitHub showed on 2026-12-02:
   its original project and binds a helper interruption to its original
   account. All five shipping harnesses still lack verified tool isolation.
   Claude [approved Chat and delegation](https://github.com/yuric/leverage/pull/107#issuecomment-7345844920).
-  C6 adds List, labels, saved views and their exports. The Mac verifies
+  Claude [approved Views and the final menu](https://github.com/yuric/leverage/pull/107#issuecomment-7348085164).
+  The [final milestone review](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096)
+  requested revisions across the six approved checkpoints.
+  Task board includes List, labels, saved views and their exports. The Mac verifies
   both a retained chat message and erased content in JSON and Markdown.
   The board and list use the holder, builder or delegate as the task’s
   agent. Counts and lists come from the same saved-view query. Directing
@@ -493,7 +495,7 @@ the PRD's milestone list. How the build is run locally is in
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
 | 7 | Analytics page | Merged | [#131](https://github.com/yuric/leverage/pull/131) | The owner put it in this build on 2026-12-01 (question 1). Requirements FR-155 to FR-169; reasons, data sources and build order in [docs/analytics/PRD.md](analytics/PRD.md). The read, its indexes and the Mac section merged together. The speed bar (2 s at p95, 10,000 tasks) was met by hand on native arm64 PostgreSQL at 1.20 s; CI does not time it |
-| 8 | Directing agents | In progress | [#107](https://github.com/yuric/leverage/pull/107) (draft) | The owner accepted six features on 2026-12-01 and kept every choice made in writing them down. Requirements FR-121 to FR-154; design and build order in [docs/directing/PRD.md](directing/PRD.md). Codex builds it in six checkpoints reviewed by Claude. |
+| 8 | Directing agents | In review | [#107](https://github.com/yuric/leverage/pull/107) | Claude approved C1–C6 for FR-121 through FR-154. The [final milestone review](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096) records the requested revisions. The milestone moves to Merged when #107 lands on main. |
 | 9 | Hosted apps | In progress | | The owner put it in this build on 2026-12-01; Claude, as the owner's delegated judge, accepted [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) and ADR 0030 the same day, open to override. Requirements FR-170 to FR-188, with the hosting service's own as HA- IDs in the sub-PRD. The contract step on `feat/hosted-apps` adds the three hold reasons, `awaiting_build`, five helper request kinds, eleven commands and a timer, thirteen calls and golden trace 29. The server, `hosting/`, `infra/hosted-apps/`, the account service's part and the Mac side are in the same pull request; nothing has run on AWS |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
@@ -2266,6 +2268,13 @@ skeleton's pull request description, as rule AR-004 asks.
       to the ID. Any agent has neither. Erasing content preserves the
       delegate on the task record. FR-085 still omits erased tasks.
       [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7346558072).
+    - Final review. Decided by Claude on 2026-12-02, waiting for the owner's
+      review. FR-121 counts Needs you items for a seat's task or review
+      work. Writing a recommendation does not make its orchestrator wait
+      on the owner for the same item. The 10,000-task Board measured about
+      1.0–1.2 seconds p95. There is no FR for a Board ceiling, so choosing
+      one remains a follow-up outside milestone 8.
+      [Final review decision](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096).
 
 ## Waiting for the owner
 
