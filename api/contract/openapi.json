@@ -26362,7 +26362,8 @@
               "rule_check",
               "question",
               "approval",
-              "contract_draft"
+              "contract_draft",
+              "propose_solutions"
             ]
           },
           "count": {
@@ -26507,7 +26508,8 @@
               "agent_task_incomplete",
               "agent_tasks_at_limit",
               "agent_restart_failed",
-              "reclaimed_task_waiting"
+              "reclaimed_task_waiting",
+              "agent_mentioned_you"
             ]
           },
           "opened": {
@@ -28456,6 +28458,7 @@
               "question",
               "approval",
               "contract_draft",
+              "propose_solutions",
               "replying"
             ]
           },
