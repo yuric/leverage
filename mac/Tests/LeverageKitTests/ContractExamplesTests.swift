@@ -93,6 +93,8 @@ enum ContractDocument {
         "get_chat", "get_owner_chat", "post_chat_message", "delete_chat_message",
         "start_mention", "get_mention", "reply_to_mention", "report_mention_cost", "withdraw_mention",
         "ask_mention_again", "reply_to_agent_mention", "dismiss_agent_mention", "set_delegate", "clear_delegate",
+        "list_labels", "create_label", "change_label", "remove_label", "set_task_labels",
+        "list_views", "get_view_tasks", "save_view", "remove_view",
     ]
 
     /// The registry entry of one operation.
