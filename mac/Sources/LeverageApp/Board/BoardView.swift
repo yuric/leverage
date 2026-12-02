@@ -100,7 +100,8 @@ struct BoardContent: View {
                content: labelsEditor)
         .onChange(of: listGroups.flatMap(\.rows).map(\.id), initial: true) { _, ids in
             guard navigator.boardLayout == .list else { return }
-            if let selected = navigator.selectedListRowID, ids.contains(selected) { return }
+            if let selected = navigator.selectedListRowID, ids.contains(selected),
+               selected.task == navigator.selectedBoardTaskID { return }
             if let task = navigator.selectedBoardTaskID {
                 navigator.selectListRow(ids.first { $0.task == task })
             }

@@ -105,7 +105,7 @@ struct CommandMenuView: View {
                     shortcut(MainWindowShortcut.addTask.label, accessibility: ShellCopy.addTask.text)
                 } else if case .solution(_, let number) = entry.destination {
                     shortcut(String(number), accessibility: entry.title)
-                } else if isSelected {
+                } else if isSelected || entry.group == .action {
                     shortcut("↩", accessibility: CommandMenuCopy.useReturn.text)
                 }
             }

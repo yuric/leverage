@@ -27,7 +27,7 @@ enum TaskPageCommand: CaseIterable, Hashable {
 
 extension TaskPageModel {
     func allows(_ action: TaskPageCommand) -> Bool {
-        guard state != .notFound, state != .signedOut else { return false }
+        guard state != .notFound, state != .signedOut, !isBusy else { return false }
         return switch action {
         case .addTag: canManageTags && (page?.tags?.count ?? 0) < 20
         case .removeTag: canManageTags && !(page?.tags ?? []).isEmpty

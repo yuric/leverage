@@ -8,19 +8,27 @@ struct TaskCard: View {
     var isSelected = false
     /// Setup lights the card of the first finished task; absent outside the shell.
     @Environment(ScreenContext.self) private var context: ScreenContext?
+    @State private var clearingDelegate = false
+    @State private var delegateFailure: ShellCopy?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             cardButton
-            if let model = context?.board {
-                if card.delegation?.canClear == true {
-                    Button(ChatCopy.clearDelegate.text) { Task { await model.clearDelegate(taskID: card.id) } }
-                        .buttonStyle(.link)
-                        .disabled(model.clearingDelegates.contains(card.id))
+            if let context, card.delegation?.canClear == true {
+                Button(ChatCopy.clearDelegate.text) {
+                    guard !clearingDelegate else { return }
+                    clearingDelegate = true
+                    delegateFailure = nil
+                    Task {
+                        delegateFailure = await context.clearDelegateFromBoard(taskID: card.id)
+                        clearingDelegate = false
+                    }
                 }
-                if let failure = model.delegateFailures[card.id] {
-                    Text(failure.text).font(.callout).foregroundStyle(Tokens.Tone.stop.foreground)
-                }
+                .buttonStyle(.link)
+                .disabled(clearingDelegate)
+            }
+            if let delegateFailure {
+                Text(delegateFailure.text).font(.callout).foregroundStyle(Tokens.Tone.stop.foreground)
             }
         }
     }

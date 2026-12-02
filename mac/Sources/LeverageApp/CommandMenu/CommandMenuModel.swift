@@ -39,6 +39,7 @@ struct CommandMenuEntry: Identifiable {
         case addTask
         case openSelectedTask
         case taskAction(TaskPageCommand)
+        case delegateTo(UUID)
         case taskInbox(UUID)
         case solution(item: UUID, number: Int)
     }
@@ -129,8 +130,9 @@ final class CommandMenuModel {
     }
 
     func readTask() async {
-        guard !taskWasOpen else { return }
-        await task?.loadIfNeeded()
+        guard !taskWasOpen, let task else { return }
+        if task.page == nil { await task.loadIfNeeded() }
+        else { await task.load() }
     }
 
     /// The first loaded page supplies the target when the task was still
@@ -196,7 +198,13 @@ final class CommandMenuModel {
         let subtitle = task.title.isEmpty ? taskTitle : task.title
         actions.append(CommandMenuEntry(destination: .openSelectedTask, group: .action,
                                         title: CommandMenuCopy.openTask.text, subtitle: subtitle))
-        actions += TaskPageCommand.allCases.filter(task.allows).map {
+        if task.allows(.delegate) {
+            actions += task.delegateChoices.map {
+                CommandMenuEntry(destination: .delegateTo($0.id), group: .action,
+                                 title: ChatCopy.delegateName.filled(["agent": $0.name]), subtitle: subtitle)
+            }
+        }
+        actions += TaskPageCommand.allCases.filter { $0 != .delegate && task.allows($0) }.map {
             CommandMenuEntry(destination: .taskAction($0), group: .action, title: $0.title, subtitle: subtitle)
         }
         if let id = taskInboxID, task.hasOpenInboxItem(id) {
@@ -238,6 +246,10 @@ final class CommandMenuModel {
             guard let task, task.allows(action) else { return }
             context.openTaskPage(task)
             await task.perform(action)
+        case .delegateTo(let seat):
+            guard let task, task.allows(.delegate), task.delegateChoices.contains(where: { $0.id == seat }) else { return }
+            context.openTaskPage(task)
+            await task.changeDelegate(to: seat)
         case .solution(let id, let number):
             guard let row = focusedInbox, row.id == id else { return }
             navigator.open(inboxItem: id)

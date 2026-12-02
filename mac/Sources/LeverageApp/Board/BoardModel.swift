@@ -243,29 +243,6 @@ final class BoardModel {
     private(set) var cards: [BoardCard] = []
     private(set) var agents: [Seat] = []
     private(set) var asOf: Date?
-    private(set) var clearingDelegates: Set<UUID> = []
-    private(set) var delegateFailures: [UUID: ShellCopy] = [:]
-    @ObservationIgnored private var delegateKeys: [UUID: IdempotencyKey] = [:]
-
-    func clearDelegate(taskID: UUID) async {
-        guard cards.first(where: { $0.id == taskID })?.delegation?.canClear == true,
-              clearingDelegates.insert(taskID).inserted else { return }
-        defer { clearingDelegates.remove(taskID) }
-        delegateFailures[taskID] = nil
-        let key = delegateKeys[taskID] ?? IdempotencyKey()
-        delegateKeys[taskID] = key
-        do {
-            _ = try await api.clearDelegate(taskID: taskID, key: key).completedResult()
-            delegateKeys[taskID] = nil
-            await load()
-        } catch {
-            delegateFailures[taskID] = ShellCopy.sentence(for: error)
-            if !IdempotencyKey.isKept(after: error) {
-                delegateKeys[taskID] = nil
-                await load()
-            }
-        }
-    }
     /// The Show cancelled switch (MA-1).
     var showCancelled = false
 

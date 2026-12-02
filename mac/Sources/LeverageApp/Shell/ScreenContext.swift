@@ -304,7 +304,20 @@ final class ScreenContext {
 
     func openTaskPage(_ page: TaskPageModel) {
         guard navigator.taskPresentation?.model !== page else { return }
+        if selectedTaskPage === page { selectedTaskPage = nil }
         navigator.open(task: page.taskID, model: page)
+    }
+
+    func clearDelegateFromBoard(taskID: UUID) async -> ShellCopy? {
+        let page = taskPageModel(for: taskID)
+        await page.loadIfNeeded()
+        guard page.allows(.clearDelegate) else {
+            if case .failed(let failure) = page.state { return failure }
+            return nil
+        }
+        await page.perform(.clearDelegate)
+        await board.load()
+        return page.actionFailure
     }
 
     /// A task page can be opened from search even when its card is filtered out.
