@@ -28,6 +28,13 @@ struct WorkspaceExportErasureIntegrationTests {
         let retained = try await addTask(owner: owner, AddTaskRequest(
             title: retainedTitle, details: retainedDetails, state: .ideas))
 
+        let delegateName = "Silent orchard delegate"
+        let delegateReceipt = try await owner.connectSeat(
+            ConnectSeatRequest(name: delegateName, role: .builder, provider: .claude), key: IdempotencyKey())
+        let delegate = try #require(try delegateReceipt.completedResult()).seatID
+        _ = try await owner.setDelegate(taskID: retained, seatID: delegate, key: IdempotencyKey()).completedResult()
+        _ = try await owner.cancelTask(taskID: retained, key: IdempotencyKey()).completedResult()
+
         let comment = try await owner.addComment(taskID: task, .init(text: taskOpening, mentionedSeatIDs: [agent.id]),
                                                  key: IdempotencyKey())
         let taskMentionIDs = try #require(try comment.completedResult()).mentionIDs
@@ -56,7 +63,7 @@ struct WorkspaceExportErasureIntegrationTests {
         let job = WorkspaceExportJob(api: owner)
         let before = try await job.run(into: directories.folder("before"))
         let taskText = [taskTitle, taskDetails, workReference, taskOpening, taskReply, ordinaryComment]
-        let retainedText = [retainedTitle, retainedDetails, retainedChat]
+        let retainedText = [retainedTitle, retainedDetails, retainedChat, delegateName]
         try checkFiles(before, include: taskText + retainedText + [chatOpening], exclude: [])
         let beforeJSON = try readJSON(before)
         #expect(Set(beforeJSON.tasks.map(\.id)) == [task.contractString, retained.contractString])
@@ -78,11 +85,14 @@ struct WorkspaceExportErasureIntegrationTests {
         #expect(attachment.message.attachedTask == ChatTask(title: "a deleted task", state: .cancelled))
         #expect(try await owner.task(id: task).comments.isEmpty)
 
+        _ = try await owner.removeSeat(seatID: delegate, key: IdempotencyKey()).completedResult()
         let after = try await job.run(into: directories.folder("after"))
         try checkFiles(after, include: retainedText, exclude: taskText + [chatOpening, "A late chat reply"])
         let afterJSON = try readJSON(after)
         #expect(afterJSON.tasks.map(\.id) == [retained.contractString])
         #expect(afterJSON.deletedTasks == 1)
+        #expect(afterJSON.tasks.first?.delegateSeatID == delegate.contractString)
+        #expect(afterJSON.tasks.first?.delegateName == delegateName)
     }
 
     private func promptAgent(owner: OwnerClient, at url: URL) async throws -> (id: UUID, client: AgentClient) {

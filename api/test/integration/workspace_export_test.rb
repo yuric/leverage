@@ -101,6 +101,20 @@ class WorkspaceExportTest < ActionDispatch::IntegrationTest
     refute_includes JSON.generate(export), "Old orchard colour"
   end
 
+  test "a silent delegate on a terminal task retains its name after seat removal and content erasure" do
+    silent = @scenario.seat(role: "builder", name: "Silent orchard delegate")
+    @task.update!(delegate_seat_id: silent.id)
+    gone = @scenario.task(state: "cancelled")
+    gone.update!(delegate_seat_id: silent.id)
+    assert_empty ChatMessage.where(workspace_id: @scenario.workspace_id, author_seat_id: silent.id)
+    assert_equal silent.name, read_export.fetch("tasks").find { |row| row["id"] == @task.id }.fetch("delegate_name")
+    call("remove_seat", token: @owner_token, key: new_key, ids: { "id" => silent.id })
+    assert_response :success
+    delete_content("delete_task_content", gone)
+    assert_equal silent.id, gone.reload.delegate_seat_id
+    assert_equal [ silent.id, silent.name ], read_export.fetch("tasks").sole.values_at("delegate_seat_id", "delegate_name")
+  end
+
   test "the export carries no token, session, credential or other secret" do
     text = JSON.generate(read_export)
 
