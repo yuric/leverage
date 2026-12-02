@@ -513,6 +513,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .question: .workQuestion
         case .approval: .workApproval
         case .contractDraft: .workContractDraft
+        case .proposeSolutions: .jobProposeSolutions
         case .replying: .workReplying
         case .other: .workOther
         }

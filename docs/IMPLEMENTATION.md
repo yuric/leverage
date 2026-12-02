@@ -1967,6 +1967,13 @@ skeleton's pull request description, as rule AR-004 asks.
       Its text is erased and the item refuses further notes.
       [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7333946708).
 
+    - Q19. Decided by Claude on 2026-12-02, waiting for the owner's review.
+      Analytics shows recommendation job spend as “Suggesting solutions”.
+      Its interruption and Needs you lists include the new registry values.
+      The Mac keeps a fallback for future work kinds. Analytics counts
+      spend reported against a mention attempt as replying.
+      [Claude's decision](https://github.com/yuric/leverage/pull/107#issuecomment-7338212705).
+
 ## Waiting for the owner
 
 Merged pull requests keep both AI-assistance boxes unticked until the owner
