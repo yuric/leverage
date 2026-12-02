@@ -125,6 +125,17 @@ class HostingGateTest < ActionDispatch::IntegrationTest
     assert_empty GateCode.all
   end
 
+  test "the refusal says nothing about abuse reports when no address is configured" do
+    ["", nil].each do |value|
+      value.nil? ? ENV.delete("HOSTING_ABUSE_ADDRESS") : ENV["HOSTING_ABUSE_ADDRESS"] = value
+      stub_host(@owner.id)
+      sign_in(account("visitor-#{value.inspect.length}@example.test"))
+      get "/hosting/gate", params: { host: HOST, return: "/" }
+      assert_response :forbidden
+      assert_no_match(/abuse|report an app|to be filled|\[/i, response.body)
+    end
+  end
+
   test "a host that names no app, or no host of the apps domain, is refused" do
     stub_admin(:get, "/admin/v1/hosts/#{HOST}", { error: { code: "not_found", message: "No app" } }, status: 404)
     sign_in(@owner)
