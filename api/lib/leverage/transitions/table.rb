@@ -11,7 +11,7 @@ module Leverage
       TASK_LOOP = %w[
         add_task complete_contract claim acknowledge_briefing acknowledge_review_briefing start_criterion pass_criterion
         submit claim_review release_review pass_review fail_review release heartbeat heartbeat_review cancel
-        allow_another_round add_comment add_tag change_tag remove_tag resolve_tag downgrade_tag offer_blocked_task_again
+        allow_another_round add_comment
       ].freeze
       TIMERS = %w[
         builder_lease_expiry review_lease_expiry command_key_retention credential_hold_release seat_run_placement
@@ -41,8 +41,9 @@ module Leverage
       CREDENTIALS = %w[
         rename_credential set_spend_ceiling remove_credential reorder_credentials refresh_usage report_reading
       ].freeze
+      TAGS = %w[add_tag change_tag remove_tag resolve_tag downgrade_tag offer_blocked_task_again].freeze
       COMMANDS = (TASK_LOOP + TIMERS + SIGN_IN + ACCOUNTS + HANDOFF + OWNER_CONTROLS + RULES + CHECKS + JOBS +
-        FINISHING + QUESTIONS + PROJECTS + WORKSPACE + CREDENTIALS).freeze
+        FINISHING + QUESTIONS + PROJECTS + WORKSPACE + CREDENTIALS + TAGS).freeze
 
       @overrides = {}
 
