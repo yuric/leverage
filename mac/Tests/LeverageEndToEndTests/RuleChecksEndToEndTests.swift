@@ -258,7 +258,7 @@ struct SubmitRuleEndToEndTests {
                 try await world.owner.listInbox(afterSeq: nil, wait: nil).items.first {
                     $0.kind == .checkPastRerunLimit && $0.aboutID == task && $0.state == .open
                 }, "the item is open")
-            #expect(item.choices.count == 3, "its three choices: \(item.choices)")
+            #expect(item.choices == [.overrideOnce, .editContract, .cancel, .other])
 
             let check = try #require(held.id("rule_check_id"), "the hold names its check")
             let reason = "Let it through for \(world.markers[2])."

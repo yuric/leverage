@@ -92,7 +92,7 @@ struct OutwardActionEndToEndTests {
             let item = try await openInboxItem(opened, kind: .stoppedAction, task: task, world: world)
             #expect(action.state == .stopped)
             #expect(item.actionID == action.id && item.anyActionStarted == false)
-            #expect(Set(item.choices) == [.waive, .returnForRework, .cancel])
+            #expect(item.choices == [.waive, .returnForRework, .cancel, .other])
             let showedStopReason = item.detail == "The stand-in stopped it."
             #expect(showedStopReason, "Needs you shows the orchestrator's reason for stopping the action")
             let touchFile = world.folder.url.appendingPathComponent("published.txt")
@@ -118,8 +118,10 @@ struct OutwardActionEndToEndTests {
             _ = try await world.waitForDone(task)
             let done = try await world.owner.task(id: task)
             let reworkEvents = done.events.filter { $0.commandID == reworkKey.value }
+            let proposal = try #require(done.events.first { $0.type == .jobQueued && $0.causeID == opened.id })
+            let resolvedItem = try #require(reworkEvents.first { $0.type == .inboxResolved && $0.subjectID == item.id })
             #expect(reworkEvents.map(\.type) == [
-                .taskReturnedForRework, .criterionReopened, .criterionReopened, .actionWithdrawn, .holdClosed, .inboxResolved,
+                .taskReturnedForRework, .criterionReopened, .criterionReopened, .actionWithdrawn, .holdClosed, .inboxResolved, .jobWithdrawn,
             ])
             try questionsApprovalsOrder(reworkEvents, after: opened.seq, [
                 .type(.taskReturnedForRework) { $0.actorKind == .owner && $0.id("lease_seat_id") == builder },
@@ -128,6 +130,7 @@ struct OutwardActionEndToEndTests {
                 .type(.actionWithdrawn) { $0.subjectID == action.id },
                 .type(.holdClosed) { $0.subjectID == item.holdID && $0.string("reason") == "action_stopped" },
                 .type(.inboxResolved) { $0.subjectID == item.id && $0.string("choice") == "return_for_rework" },
+                .type(.jobWithdrawn) { $0.subjectID == proposal.subjectID && $0.causeID == resolvedItem.id },
             ])
             let resolved = try #require(reworkEvents.last?.seq)
             let reviewer = world.reviewer
@@ -202,13 +205,16 @@ struct OutwardActionEndToEndTests {
             _ = try await world.waitForDone(task)
             let done = try await world.owner.task(id: task)
             let ownerEvents = done.events.filter { $0.commandID == markKey.value }
+            let proposal = try #require(done.events.first { $0.type == .jobQueued && $0.causeID == opened.id })
+            let resolvedItem = try #require(ownerEvents.first { $0.type == .inboxResolved && $0.subjectID == item.id })
             // Trace 22 settles the task when the last hold closes, before its item resolves.
-            #expect(ownerEvents.map(\.type) == [.actionMarkedDone, .holdClosed, .taskDone, .inboxResolved])
+            #expect(ownerEvents.map(\.type) == [.actionMarkedDone, .holdClosed, .taskDone, .inboxResolved, .jobWithdrawn])
             try questionsApprovalsOrder(ownerEvents, after: opened.seq, [
                 .type(.actionMarkedDone) { $0.actorKind == .owner && $0.subjectID == action },
                 .type(.holdClosed) { $0.subjectID == item.holdID && $0.string("reason") == "action_unconfirmed" },
                 .type(.taskDone),
                 .type(.inboxResolved) { $0.subjectID == item.id && $0.string("choice") == "mark_done" },
+                .type(.jobWithdrawn) { $0.subjectID == proposal.subjectID && $0.causeID == resolvedItem.id },
             ])
             #expect(done.task.state == .done && done.task.holderSeatID == nil)
             #expect(try publishAction(done).state == .done)
