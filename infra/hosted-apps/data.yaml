@@ -1,0 +1,127 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Hosted apps data (ADR 0030): the name, record and figure tables in
+  DynamoDB, the static sites bucket, the router's log group and the
+  router's key.
+Rules:
+  UsEast1:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', us-east-1]
+        AssertDescription: Hosted apps run in us-east-1 only.
+Resources:
+  Names:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: leverage-hosting-names
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      SSESpecification: {SSEEnabled: true}
+      AttributeDefinitions:
+        - {AttributeName: name, AttributeType: S}
+        - {AttributeName: account_id, AttributeType: S}
+      KeySchema:
+        - {AttributeName: name, KeyType: HASH}
+      GlobalSecondaryIndexes:
+        - IndexName: by-account
+          KeySchema: [{AttributeName: account_id, KeyType: HASH}]
+          Projection: {ProjectionType: ALL}
+  Records:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: leverage-hosting-records
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      SSESpecification: {SSEEnabled: true}
+      TimeToLiveSpecification: {AttributeName: ttl, Enabled: true}
+      AttributeDefinitions:
+        - {AttributeName: pk, AttributeType: S}
+        - {AttributeName: sk, AttributeType: S}
+        - {AttributeName: gsi1pk, AttributeType: S}
+        - {AttributeName: gsi1sk, AttributeType: S}
+      KeySchema:
+        - {AttributeName: pk, KeyType: HASH}
+        - {AttributeName: sk, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        - IndexName: by-account
+          KeySchema:
+            - {AttributeName: gsi1pk, KeyType: HASH}
+            - {AttributeName: gsi1sk, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+  Figures:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: leverage-hosting-figures
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      SSESpecification: {SSEEnabled: true}
+      AttributeDefinitions:
+        - {AttributeName: app_id, AttributeType: S}
+        - {AttributeName: day, AttributeType: S}
+      KeySchema:
+        - {AttributeName: app_id, KeyType: HASH}
+        - {AttributeName: day, KeyType: RANGE}
+  Sites:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub 'leverage-hosting-sites-${AWS::AccountId}'
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+  SitesPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Sites
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt Sites.Arn, !Sub '${Sites.Arn}/*']
+            Condition: {Bool: {'aws:SecureTransport': 'false'}}
+  RouterLog:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: /leverage/hosting/router
+      RetentionInDays: 14
+  # One generated value; the router derives the gate cookie's key and the
+  # CloudFront origin header from it with HMAC labels (README, Router key).
+  RouterKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: leverage-hosting/router
+      Description: The router's key; the gate key and the origin header are derived from it.
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: key
+        PasswordLength: 64
+        ExcludePunctuation: true
+Outputs:
+  NamesTable: {Value: !Ref Names, Export: {Name: LeverageHostingNamesTable}}
+  RecordsTable: {Value: !Ref Records, Export: {Name: LeverageHostingRecordsTable}}
+  FiguresTable: {Value: !Ref Figures, Export: {Name: LeverageHostingFiguresTable}}
+  SitesBucket: {Value: !Ref Sites, Export: {Name: LeverageHostingSitesBucket}}
+  RouterLogGroup: {Value: !Ref RouterLog, Export: {Name: LeverageHostingRouterLogGroup}}
+  RouterSecretArn: {Value: !Ref RouterKey, Export: {Name: LeverageHostingRouterSecret}}

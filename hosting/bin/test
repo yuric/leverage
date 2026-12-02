@@ -1,0 +1,4 @@
+#!/usr/bin/env ruby
+# Runs every test under test/. Nothing reaches AWS: the domain tests use
+# in-memory fakes, and the adapters' tests use the SDK's stubbed clients.
+Dir[File.expand_path("../test/**/*_test.rb", __dir__)].sort.each { |file| require file }

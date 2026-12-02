@@ -1,0 +1,287 @@
+# Hosted apps infrastructure
+
+These templates and checks make the AWS side of
+[Hosted apps](../../docs/hosted-apps/PRD.md): a new AWS Organization, its
+apps member account, and in it the network, database, keys, data and the
+hosting service, as [ADR 0030](../../docs/adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
+decides. The hosting service's HTTP interface is in
+[the hosting API](../../docs/hosted-apps/hosting-api.md). Nothing here has
+been deployed yet.
+
+## Provisioning order
+
+Everything runs in us-east-1. Select the AWS CLI profile explicitly and
+check `aws sts get-caller-identity` before each deployment. Review every
+change with a change set. The operator needs AWS CLI v2, Bash, jq and
+Python 3.
+
+| Stack | Template | Account | Responsibility |
+| --- | --- | --- | --- |
+| `leverage-hosting-organization` | [Organization](organization.yaml) | Management | The apps member account and the service control policies at the root and on it (HA-25). |
+| `leverage-hosting-roles` | [Roles](roles.yaml) | Apps | An IAM administrator creates the app execution role, the router, hosting, deploy and push roles, and one role per schedule. |
+| `leverage-hosting-network` | [Network](network.yaml) | Apps | The VPC, two private subnets with only the local route, the `apps` and `db` security groups and the DNS Firewall. |
+| `leverage-hosting-data` | [Data](data.yaml) | Apps | The names, records and figures tables, the static sites bucket, the router's log group and the router's key. |
+| `leverage-hosting-database` | [Database](database.yaml) | Apps | The shared Aurora PostgreSQL Serverless v2 cluster, its parameter group and its administrator secret. |
+| `leverage-hosting-receipt-key-N` | [Receipt key](receipt-key.yaml) | Apps | One P-256 receipt key per stack, `hosting-p256-N`. |
+| `leverage-hosting-service` | [Service](service.yaml) | Apps | The hosting functions, their function URLs and schedules, CloudFront and the optional DNS alias. |
+| `leverage-hosting-alarms` | [Alarms](alarms.yaml) | Apps | The alarm topic and alarms. |
+
+Stacks in the apps account read each other through exports named
+`LeverageHosting…`. Role, table, bucket, secret and cluster names are
+fixed, so the roles stack can name them before they exist.
+
+1. Create the Organization from a new AWS account that will be its
+   management account and hold no workloads, since service control
+   policies never apply to it. Give its root user MFA and keep it unused.
+   With an administrator of that account:
+
+   ```sh
+   aws organizations create-organization --feature-set ALL
+   root_id=$(aws organizations list-roots --query 'Roots[0].Id' --output text)
+   aws organizations enable-policy-type --root-id "$root_id" \
+     --policy-type SERVICE_CONTROL_POLICY
+   ```
+
+   Invite the account service's account (138035228493) as a member
+   separately; the account service's own stacks do not change.
+2. Deploy the organization stack with `RootId`, `AppsAccountEmail` and
+   the three network parameters left empty. It creates the apps account,
+   whose `OrganizationAccountAccessRole` the management account can
+   assume, and attaches the root guard, the region guard and the
+   permission guard. Record the `AppsAccountId` output; the checks read it
+   as `APPS_ACCOUNT_ID`.
+3. In the apps account, as an IAM administrator, create two roles by hand:
+   the infrastructure role (`InfraRoleName`, default
+   `leverage-hosting-infra`), the CloudFormation service role every apps
+   account stack is deployed with (`--role-arn`), and the break-glass role
+   (`BreakGlassRoleName`, default `leverage-hosting-break-glass`), trusted
+   only by the management account's administrators with MFA and otherwise
+   never used. Delete the default VPC in every Region the account has.
+4. Request, through Service Quotas in the apps account, Lambda's
+   Concurrent executions in us-east-1 raised to about 2,200: each app
+   reserves 2, and 100 must stay unreserved (ADR 0030, Database;
+   question 2 of the PRD). The router and the hosting functions share
+   what is left unreserved.
+5. Buy the apps domain, a domain for apps alone, and make its public
+   hosted zone in the apps account. Request a DNS-validated ACM
+   certificate for `*.<apps domain>` in us-east-1 and validate it in that
+   zone. Submit the domain to the
+   [Public Suffix List](https://github.com/publicsuffix/list/wiki/Guidelines)
+   with the `_psl` TXT record its guidelines ask for (HA-14).
+6. Have the IAM administrator deploy the roles stack with
+   `ReceiptKeyArns` empty.
+7. Deploy the network stack with `ClusterNames` at its placeholder, then
+   the data stack, then the database stack with `EngineVersion` set to an
+   Aurora PostgreSQL release of 17.4 or later that offers auto-pause and
+   the Data API in us-east-1. Enable termination protection on the data
+   and database stacks.
+8. Update the network stack with `ClusterNames` set to the database
+   stack's `ClusterEndpoint` and `WriterEndpoint` outputs. See
+   [The DNS Firewall's names](#the-dns-firewalls-names).
+9. Deploy `leverage-hosting-receipt-key-1` with `KeyNumber=1`,
+   `KeyStatus=current`, and `leverage-hosting-receipt-key-2` with
+   `KeyNumber=2`, `KeyStatus=next`. Then have the IAM administrator update
+   the roles stack with both `KeyArn` outputs in `ReceiptKeyArns`.
+10. Build the hosting service's zip package (`handlers.rb` at its root,
+    module `Hosting::Handlers`) for arm64, upload it to an artifact bucket
+    in the apps account under a key of its own, and compute the origin
+    header as in [Router key](#router-key).
+11. Deploy the service stack with `Publish=false`, `CurrentReceiptKey=1`,
+    `NextReceiptKey=2`, the certificate ARN, the abuse address of HA-27
+    and the origin header from a parameters file only you can read; remove
+    the file afterwards. Test an app host through the distribution's
+    `cloudfront.net` name with a `Host` header, then update with
+    `Publish=true` and `HostedZoneId`.
+12. Update the organization stack with `AppsVpcId`, `AppsSubnetIds` and
+    `AppsSecurityGroupId` from the network stack's outputs. This attaches
+    the placement guard. Run step 7 of [the spike](#the-spike-as-an-operator-checklist)
+    against it before the first app.
+13. Deploy the alarms stack and confirm the subscription email.
+14. The database needs no bootstrap task: the hosting service runs its
+    whole grant script through the Data API on every deploy, each
+    statement safe to repeat (ADR 0030, Database). Confirm only that the
+    writer shows the parameter group `leverage-hosting-apps` as `in-sync`;
+    reboot the writer once if it shows `pending-reboot`.
+15. Run `infra/hosted-apps/check-guardrails.sh`.
+16. Copy the public keys from the control API's `GET /v1/keys` into the
+    contract, as step 2 of the PRD's [build order](../../docs/hosted-apps/PRD.md#build-order)
+    and [Public keys](../../docs/hosted-apps/hosting-api.md#public-keys)
+    say. The Mac never fetches them.
+17. Give the account service the admin URL (the service stack's
+    `AdminUrl` output) in its environment, and point the Mac's
+    configuration at the `ControlUrl` output; there is no control host
+    alias yet. The account service's web and worker roles also need
+    `lambda:InvokeFunctionUrl` on the `AdminFunctionArn` output in their
+    own account; that change belongs to the ADR superseding ADR 0028.
+
+## Router key
+
+The data stack's secret `leverage-hosting/router` holds one generated
+64-character value under the JSON key `key`. The router derives two values
+from it with HMAC-SHA256 and a fixed label each, lower-case hex: the gate
+cookie's key with the label `gate`, and the value of the `X-Leverage-Origin`
+header CloudFront adds with the label `origin`. Compute the header for the
+service stack without putting the key on a command line:
+
+```sh
+aws --profile "$AWS_PROFILE" --region us-east-1 secretsmanager get-secret-value \
+  --secret-id leverage-hosting/router --query SecretString --output text |
+  python3 -I -c 'import sys, json, hmac, hashlib
+key = json.load(sys.stdin)["key"].encode()
+print(hmac.new(key, b"origin", hashlib.sha256).hexdigest())' > origin-secret.txt
+```
+
+To change the key, put a new value, update the service stack with the new
+header, and expect every gate cookie to stop working.
+
+## The DNS Firewall's names
+
+The allow list holds the cluster's exact endpoint names, a parameter,
+rather than a wildcard on the account's RDS DNS suffix. The suffix would
+also allow names that do not exist, which are still sent to the public
+resolvers and so carry data out; exact names allow nothing else. The cost
+is step 8 after any change of the cluster's endpoints. The allow rule
+trusts the CNAME chain behind an allowed name, and every other name gets
+an empty answer. The firewall fails closed.
+
+## Design choices the ADR leaves open
+
+- The placement guard tests each VPC key in its own statement: a missing
+  key (`Null`) and a value outside the allowed ones
+  (`ForAnyValue:StringNotEquals` for the subnet and group lists). The
+  deploy worker must send `VpcConfig` on every `UpdateFunctionConfiguration`
+  of an app, since a request without it may carry no VPC keys.
+- The guard on disabling, deleting or changing the policy of a key covers
+  every KMS key in the apps account, which holds no other customer managed
+  key, so a new receipt key is covered without an update. Changing a
+  receipt key stack's key policy therefore needs the break-glass role.
+- Only the deploy role may pass the app execution role, and the hosting
+  and deploy roles may pass no other role; CloudFormation's infrastructure
+  role passing the hosting roles to their functions is unaffected.
+- The receipt key policy also requires `ECDSA_SHA_256` for signing.
+- The router's lines and Lambda's own lines for the router go to
+  `/leverage/hosting/router`, so the figures query skips lines that are
+  not the router's JSON.
+- The cluster's parameter group also sets `rds.force_ssl`, since the
+  apps' database URL uses `sslmode=require`.
+- The deploy and teardown workers retry twice on an asynchronous failure.
+- The service stack grants each function URL's callers both
+  `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` through a function
+  URL.
+
+## Operator checks
+
+Both checks are read only, need `AWS_PROFILE` and `APPS_ACCOUNT_ID`, and
+stop unless the profile is in that account.
+
+- `check-guardrails.sh` checks the apps VPC for internet gateways, NAT
+  gateways, endpoints and any route but the local one, the security
+  groups' rules, the DNS Firewall's association, rules and fail-closed
+  setting, the cluster's capacity, Data API, roles and extensions, the
+  receipt keys' spec, state and signing deny, and the app execution role.
+- `check-receipt-signatures.sh` is the monthly receipt check of
+  ADR 0030: it counts the successful `kms:Sign` calls on every receipt key
+  in CloudTrail's event history over the last 30 days and the `DEPLOY#`
+  records in `succeeded` state whose `signed_at` falls in the same window,
+  and fails when the counts differ. A deploy whose receipt was signed but
+  which then failed counts as a difference to explain.
+
+## The spike, as an operator checklist
+
+The spike of the [PRD](../../docs/hosted-apps/PRD.md#the-spike) runs in a
+sandbox organization, never here. The bar is a wake under 30 seconds in 5
+of 5 cold wakes and in the wake after more than 24 hours paused, with
+every wall and guard holding; otherwise the runtime is reconsidered.
+
+- [ ] 1. Five cold wakes, cluster paused and no warm function: record the
+  time to the app's first byte and when "Waking up" showed. Pass: each
+  under 30 seconds.
+- [ ] 2. One wake after more than 24 hours paused. Pass: under 30 seconds.
+- [ ] 3. The cluster pauses within 10 minutes of the last request while
+  the functions are still warm. Record the minutes.
+- [ ] 4. `CREATE ROLE` with a SCRAM verifier, `CREATE DATABASE`, `REVOKE`,
+  `ALTER ROLE … SET` and `pg_database_size` run through the Data API.
+  Record which settings the login can override.
+- [ ] 5. From an app: HTTPS out, a public DNS lookup, an AWS API call, a
+  connection to the other app's function, the other app's database, and
+  `CREATE EXTENSION dblink`. Pass: all six fail.
+- [ ] 6. The app's credentials used from outside AWS. Pass:
+  `GetCallerIdentity` answers and the log write, network interface and
+  invoke calls all fail.
+- [ ] 7. Each placement guard as the stand-in hosting role: no VPC,
+  another subnet, another group, a function URL on an app, an invoke
+  grant to another principal, passing another role. Pass: all refused.
+- [ ] 8. Deploy timing, push to health check, including Pending. Record
+  it.
+- [ ] 9. A side-by-side update: the old version runs while its image is
+  kept and goes Inactive once its image is deleted. Record both.
+- [ ] 10. The images' compressed size in ECR. Record it for the costs.
+- [ ] 11. An invocation the router stops waiting for at 5 seconds runs to
+  its end. Pass: the next visit finds the app awake.
+- [ ] 12. The weekly warm invoke. Pass: the cluster stays paused.
+- [ ] 13. Optional: a Lambda Web Function's idle billing and whether
+  origin access control passes a browser POST to it. Record both.
+
+## Costs
+
+The priced model, idle and with 10 apps in use, is
+[answer 10 of the PRD](../../docs/hosted-apps/PRD.md#proposed-answers).
+These stacks add nothing to it.
+
+## Unverified
+
+- That a 15-minute ECR global token can be issued from the push session,
+  as ADR 0030 assumes.
+- Whether `lambda:SourceFunctionArn` still applies when the app's
+  credentials are used outside AWS (spike measurement 6).
+- Whether the Data API runs `CREATE DATABASE` outside a transaction
+  (spike measurement 4).
+- Whether an `OriginReadTimeout` of 45 seconds needs a CloudFront quota
+  increase for the origin response timeout; if the service stack fails on
+  it, request one.
+- That `ruby3.4` is an available Lambda runtime for arm64 when deployed,
+  and that the zip's gems, among them `bigdecimal`'s native extension,
+  load on it when built for arm64 Linux.
+- What the Lambda Web Adapter returns to the invoker for a pass-through
+  event: the hosting service fails the migrate step on a function error
+  or a non-2xx status, and treats an answer with no status as done.
+- That the figures' Logs Insights query accepts
+  `by app, datefloor(@timestamp, 1d) as day`, and that its rows' times
+  read as UTC.
+- Whether the registry token made from the 15-minute push session stops
+  working when the session ends, or lasts its own lifetime.
+- Whether an Inactive app function comes back when other functions share
+  its network interface (ADR 0030, Waking and warm invokes).
+- Whether Lambda sets the VPC condition keys on an
+  `UpdateFunctionConfiguration` without `VpcConfig`, and whether
+  `lambda:SubnetIds` and `lambda:SecurityGroupIds` arrive as lists, which
+  the placement guard's `ForAnyValue` tests assume (spike measurement 7).
+- That trusting the CNAME chain lets apps resolve the cluster endpoint and
+  nothing else (spike measurement 5).
+- Whether a member account's root user can still close the account; the
+  root guard denies only the API actions.
+- That the parameter group's settings take effect without a reboot.
+- That `aws dynamodb scan --select COUNT` totals the count across pages.
+- Whether function URLs need the `lambda:InvokeFunction` permission with
+  `InvokedViaFunctionUrl` besides `lambda:InvokeFunctionUrl`; the service
+  stack grants both, which is harmless if only the second is needed.
+
+## Rollback and teardown
+
+- Roll back the service by updating it with the previous `ArtifactKey`.
+  A failed service stack update rolls back on its own.
+- Stateful resources are retained when their stack is deleted: the
+  tables, the bucket, the router's log group, the secrets, the cluster and
+  its writer, and the keys. The cluster also has deletion protection, and
+  the tables deletion protection.
+- App functions, `apps/` repositories, app databases and logins, and site
+  files belong to no stack: the hosting service makes them. Tear every
+  account's apps down through the admin API before removing the service.
+- Rotate the receipt key by deploying `leverage-hosting-receipt-key-3`
+  with `KeyStatus=next`, adding its ARN to the roles stack, shipping its
+  public key in a release, then updating the service stack to
+  `CurrentReceiptKey=2`, `NextReceiptKey=3` and the key stacks' labels.
+  Keep a retired key enabled until no released Mac build carries it;
+  scheduling its deletion needs the break-glass role.
+- To retire the account, detach the placement, permission and region
+  guards, then close it from the management account.

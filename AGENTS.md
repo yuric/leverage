@@ -144,6 +144,14 @@ research, and the following code and checks.
   Prices are set. The public Mac build calls it.
 - `infra/accounts/`: the CloudFormation templates and operator checks for
   the [production account service](infra/accounts/README.md).
+- `hosting/`: the hosting service of Hosted apps, Ruby for Lambda, with
+  its Minitest tests on in-memory fakes and stubbed AWS clients (run by
+  `hosting/compose.test.yaml`, and by CI). Its HTTP interface is
+  [docs/hosted-apps/hosting-api.md](docs/hosted-apps/hosting-api.md). It
+  has never run on AWS;
+- `infra/hosted-apps/`: the CloudFormation templates, operator checks and
+  the spike's checklist for [Hosted apps](infra/hosted-apps/README.md),
+  checked with cfn-lint and not yet deployed.
 - `api/contract/`: the contract every part is built against (the fixed
   lists, event payloads, state and step tables, hooks, jobs, roles, timers,
   Needs you, the provider and harness descriptors, the interface schema and

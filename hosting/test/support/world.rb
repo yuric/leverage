@@ -1,0 +1,133 @@
+# A hosting service wired to fakes, with helpers that speak hosting-api.md.
+class World
+  TOKEN = "made-up-native-session-token-aaaaaaaaaaa".freeze
+  OTHER_TOKEN = "made-up-native-session-token-bbbbbbbbbbb".freeze
+  WORKSPACE = "00000000-0000-4000-8000-000000000303".freeze
+  TASK = "00000000-0000-4000-8000-000000000302".freeze
+  ACTION = "00000000-0000-4000-8000-000000000301".freeze
+  DIGEST = ("5d1e3f2a" * 8).freeze
+  OTHER_DIGEST = ("a1b2c3d4" * 8).freeze
+  WEB_ROLE = "arn:aws:iam::111111111111:role/leverage-accounts-production-web".freeze
+  WORKER_ROLE = "arn:aws:iam::111111111111:role/leverage-accounts-production-worker".freeze
+  ROUTER_SECRET = "made-up-router-secret".freeze
+  WEB_APP = { "stack" => "web_app", "port" => 8080, "health_check_path" => "/health", "database" => true }.freeze
+
+  attr_reader :deps, :journal, :kv, :store, :accounts, :registry, :functions, :database, :signer, :sites, :logs,
+              :metrics, :lines
+  attr_accessor :time
+
+  def initialize
+    @time = Time.utc(2026, 12, 1, 10, 0, 0)
+    @journal = []
+    @lines = []
+    @kv = Fakes::KV.new
+    @store = Hosting::Store.new(@kv)
+    @accounts = Fakes::Accounts.new
+    @accounts.sessions[TOKEN] = { "account_id" => "42", "verified" => true, "locked" => false }
+    @accounts.sessions[OTHER_TOKEN] = { "account_id" => "43", "verified" => true, "locked" => false }
+    @registry = Fakes::Registry.new(@journal)
+    @functions = Fakes::Functions.new(@journal, -> { @time })
+    @database = Fakes::Database.new(@journal)
+    @signer = Fakes::Signer.new
+    @sites = Fakes::Sites.new(@journal)
+    @logs = Fakes::Logs.new
+    @metrics = Fakes::Metrics.new
+    @deps = Hosting::Deps.new(
+      config: Hosting::Config.new(
+        apps_domain: "apps.example", abuse_address: "abuse@example.test", accounts_url: "https://accounts.example.test",
+        deploy_function_name: "leverage-hosting-deploy", teardown_function_name: "leverage-hosting-teardown",
+        app_role_arn: "arn:aws:iam::123456789012:role/leverage-hosting-app",
+        app_subnet_ids: %w[subnet-aaaa subnet-bbbb], app_security_group_id: "sg-apps",
+        cluster_endpoint: "cluster.example.internal",
+        receipt_keys: [{ "key_id" => "hosting-p256-1", "key_arn" => "arn:aws:kms:us-east-1:123456789012:key/current", "status" => "current" }],
+        accounts_web_role_arn: WEB_ROLE, accounts_worker_role_arn: WORKER_ROLE
+      ),
+      store: @store, accounts: @accounts, registry: @registry, functions: @functions, database: @database,
+      signer: @signer, sites: @sites, logs: @logs, metrics: @metrics,
+      log: ->(line) { @lines << line }, clock: -> { @time }, random: Random.new(7),
+      sleeper: ->(seconds) { @time += seconds }
+    )
+  end
+
+  def control
+    @control ||= Hosting::ControlApi.new(@deps)
+  end
+
+  def admin
+    @admin ||= Hosting::AdminApi.new(@deps)
+  end
+
+  def router
+    @router ||= Hosting::Router.new(@deps, secret: ROUTER_SECRET)
+  end
+
+  def request(method, path, body = nil, token: TOKEN, headers: {}, caller_arn: nil, cookies: [], source_ip: "198.51.100.7")
+    raw = body.is_a?(String) ? body : (body && JSON.generate(body))
+    path, query = path.split("?", 2)
+    all = headers.transform_keys(&:downcase)
+    all["authorization"] = "Bearer #{token}" if token
+    Hosting::Http::Request.new(method: method, path: path, raw_query: query.to_s, query: Hosting::Http.decode_query(query.to_s),
+                               headers: all, cookies: cookies, body: raw.to_s, source_ip: source_ip, caller_arn: caller_arn)
+  end
+
+  def call(method, path, body = nil, **options)
+    response = control.call(request(method, path, body, **options))
+    [response.status, JSON.parse(response.body)]
+  end
+
+  def admin_call(method, path, body = nil, role: WEB_ROLE)
+    arn = role && role.sub("arn:aws:iam::", "arn:aws:sts::").sub(":role/", ":assumed-role/") + "/session-1"
+    response = admin.call(request(method, path, body, token: nil, caller_arn: arn))
+    [response.status, JSON.parse(response.body)]
+  end
+
+  def grant_body(task: TASK, action: ACTION, digest: DIGEST, manifest: WEB_APP, short_name: "pocket-to-do")
+    { "workspace_id" => WORKSPACE, "task_id" => task, "action_id" => action, "image_digest" => digest,
+      "catalog_entry" => { "id" => "pocket-to-do", "version" => 1, "short_name" => short_name }, "manifest" => manifest }
+  end
+
+  def grant(**options)
+    token = options.delete(:token) || TOKEN
+    call("POST", "/v1/push-grants", grant_body(**options), token: token)
+  end
+
+  # A grant, a push of the approved image and a started deploy, run by the
+  # deploy worker. Returns the deploy object.
+  def deploy!(digest: DIGEST, **options)
+    status, grant = grant(digest: digest, **options)
+    raise "grant refused: #{grant}" unless status == 201
+    registry.push(grant["app"]["app_id"], digest, files: { "index.html" => "<h1>hi</h1>" })
+    status, deploy = call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => digest })
+    raise "deploy refused: #{deploy}" unless status == 202
+    Hosting::Deployer.new(@deps).run(deploy["deploy_id"])
+    call("GET", "/v1/deploys/#{deploy["deploy_id"]}").last
+  end
+
+  def public_keys
+    { "hosting-p256-1" => OpenSSL::PKey.read(@signer.public_key(nil)) }
+  end
+
+  def origin_header
+    Hosting::Gate.derive(ROUTER_SECRET, "origin")
+  end
+
+  def visit(method, host, path = "/", headers: {}, cookies: [], body: nil)
+    all = { "x-leverage-origin" => origin_header, "x-leverage-host" => host }.merge(headers)
+    router.call(request(method, path, body, token: nil, headers: all, cookies: cookies))
+  end
+
+  # Runs the queued asynchronous invokes of the teardown worker.
+  def run_teardown_worker
+    while (job = @functions.async.find { |name, _| name == "leverage-hosting-teardown" })
+      @functions.async.delete(job)
+      payload = job[1]
+      if payload["remove_app"]
+        Hosting::Remover.new(@deps).run(payload["remove_app"])
+      elsif payload["remove_deploy"]
+        Hosting::Remover.new(@deps).run_deploy_removal(payload["remove_deploy"])
+      else
+        Hosting::Teardown.new(@deps).run(payload["teardown_account"])
+      end
+    end
+  end
+end
