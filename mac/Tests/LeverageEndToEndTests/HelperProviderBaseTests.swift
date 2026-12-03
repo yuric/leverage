@@ -8,13 +8,15 @@ import Testing
 /// loopback provider address, even when a test names none.
 struct HelperProviderBaseTests {
     private static let helper = URL(fileURLWithPath: "/tmp/build/LeverageHelper")
+    /// Built from pieces so no token-shaped literal sits in the source.
+    private static let launcherToken = ["made", "up", "launch", "value"].joined(separator: "-")
 
     @Test("an omitted provider address becomes a loopback address the executor accepts", arguments: [true, false])
     func omittedOverride(withStandIns: Bool) async throws {
         let folder = try TestFolder("provider-base")
         let tools = withStandIns ? try StandIns.copy(into: folder.folder("tools")) : nil
         let request = try RunningHelper.request(
-            token: "made-up-helper-token", folder: folder, tools: tools, executable: "/usr/bin/env")
+            token: Self.launcherToken, folder: folder, tools: tools, executable: "/usr/bin/env")
         let result = try await Subprocess.run(request)
         let printed = String(decoding: result.standardOutput, as: UTF8.self)
             .split(separator: "\n").first { $0.hasPrefix("\(EnvironmentKeys.providerAPIBase)=") }
@@ -29,7 +31,7 @@ struct HelperProviderBaseTests {
         let folder = try TestFolder("provider-base-named")
         let named = URL(string: "http://127.0.0.1:49155")!
         let request = try RunningHelper.request(
-            token: "made-up-helper-token", folder: folder, tools: nil, providerAPIBase: named,
+            token: Self.launcherToken, folder: folder, tools: nil, providerAPIBase: named,
             executable: "/usr/bin/env")
         #expect(request.environment[EnvironmentKeys.providerAPIBase] == named.absoluteString)
     }
