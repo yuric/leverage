@@ -139,6 +139,19 @@ struct ToolInstallerTests {
         #expect(HTTPSDownload.accepts(finalURL: allowed.url, for: allowed))
     }
 
+    @Test("a vendor installer may redirect only to its own approved download hosts", arguments: [
+        ("claude", "https://downloads.claude.ai/claude-code-releases/bootstrap.sh", true),
+        ("codex", "https://releases.openai.com/codex/install.sh", true),
+        ("claude", "https://releases.openai.com/codex/install.sh", false),
+        ("codex", "https://downloads.claude.ai/claude-code-releases/bootstrap.sh", false),
+        ("codex", "https://elsewhere.example.test/install.sh", false),
+    ])
+    func catalogRedirect(provider: String, destination: String, permitted: Bool) throws {
+        let installer = try #require(ProviderCatalog.entry(for: provider)?.installer.value)
+        let finalURL = try #require(URL(string: destination))
+        #expect(HTTPSDownload.accepts(finalURL: finalURL, for: installer) == permitted)
+    }
+
     @Test("an install_tool request installs the tool and reports it installed with its version")
     func installRequest() async throws {
         let rig = try HelperRig(emptyToolDir: true)

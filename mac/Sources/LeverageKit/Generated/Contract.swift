@@ -1712,7 +1712,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canAct: true,
                 canRunCommands: true,
                 canDisableFileAndShellTools: false,
-                tool: HarnessTool(name: "claude", accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe), signIn: Evidenced(SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!, allowedHosts: ["claude.ai"]), .documented), environment: Evidenced(["USER"], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
+                tool: HarnessTool(name: "claude", accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe), signIn: Evidenced(SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!, allowedHosts: ["claude.ai", "downloads.claude.ai"]), .documented), environment: Evidenced(["USER"], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
                 keyHiddenFromCommands: nil)
         case .codex: return HarnessDescriptor(
                 harness: .codex,
@@ -1724,7 +1724,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canAct: true,
                 canRunCommands: true,
                 canDisableFileAndShellTools: false,
-                tool: HarnessTool(name: "codex", accountFolderVariable: Evidenced("CODEX_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["login", "status"], reading: .signedOutText("Not logged in")), .probe), signIn: Evidenced(SignIn(arguments: ["login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!, allowedHosts: ["chatgpt.com"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
+                tool: HarnessTool(name: "codex", accountFolderVariable: Evidenced("CODEX_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["login", "status"], reading: .signedOutText("Not logged in")), .probe), signIn: Evidenced(SignIn(arguments: ["login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!, allowedHosts: ["chatgpt.com", "releases.openai.com"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
                 keyHiddenFromCommands: nil)
         case .grok: return HarnessDescriptor(
                 harness: .grok,
