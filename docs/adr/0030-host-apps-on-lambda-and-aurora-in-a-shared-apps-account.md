@@ -9,6 +9,12 @@ Amended on 2026-12-02 by the owner's own decision: the Organization is
 created in the shared account, which becomes its management account. See
 [the amendment][amendment].
 
+Amended on 2026-12-03 by the owner's decision: for now, apps live under
+`ageoflever.com`, with no separate apps domain and no Public Suffix List
+entry; the domain risk is open. See [the second amendment][amendment-domain].
+At the cost bar, only new apps and deploys stop. See
+[the third amendment][amendment-budget].
+
 ## Context
 
 [Hosted apps](../hosted-apps/PRD.md) put an app an agent built on
@@ -17,7 +23,8 @@ it. The session of 1 December 2026 decided the runtime (one Lambda function
 per app with the Lambda Web Adapter, one database per app on Aurora
 Serverless v2 PostgreSQL scaling to 0), one shared member account for every
 owner's apps in a new AWS Organization, and four walls between apps
-(HA-22). The cost bar is 1,000 idle apps under $50 a month (HA-21). This
+(HA-22). The cost bar was 1,000 idle apps under $50 a month; on 2 December 2026
+the owner set it to $800 a month for the apps account (HA-21). This
 record holds the hosting service's design and its reasons; the PRD's
 [proposed answers](../hosted-apps/PRD.md#proposed-answers) link here.
 Choices marked "decided by Claude for the owner, 2026-12-01, open to
@@ -44,6 +51,11 @@ VPC endpoints except by the infrastructure role, and the guards of
 [Receipts](#receipts).
 
 ### Domain
+
+Set aside for now on 2026-12-03 by the owner: apps live at
+`<name>.ageoflever.com` ([the amendment][amendment-domain]). The reasoning
+below stays, because its four reasons still apply and the owner has not
+answered them.
 
 Apps live at `<name>.<apps domain>`, a domain bought for apps alone and
 submitted to the Public Suffix List, not under `ageoflever.com` (decided by
@@ -112,7 +124,8 @@ hours = $43.80 a month ([Aurora pricing][aurora-price]), but more clusters
 would each add their own cost when woken. The 2 ACU cap bounds a month
 awake at about 2 × $0.12 × 730 = $175 until the spike measures real use;
 a CloudWatch alarm on `ServerlessDatabaseCapacity` fires after 3 hours
-awake, and a monthly budget of $50 emails at 50, 80 and 100 percent spent
+awake, and a monthly budget, $50 as first written and $800 by the owner's
+decision (see [the third amendment][amendment-budget]), emails at 50, 80 and 100 percent spent
 and on a forecast over it, and at 100 percent stops the router and the
 control API ([Routing and the gate](#routing-and-the-gate)). With a minimum of 0 the cluster never allows
 more than 2,000 connections, and fewer at a lower maximum
@@ -246,7 +259,9 @@ limits each address to `WafRateLimit` requests in 5 minutes (1,000 by
 default). The router's reserved concurrency (`RouterConcurrency`, 50)
 caps every app's visits together, so one busy app slows the others.
 
-The monthly budget has teeth: at all of it spent, AWS Budgets publishes to
+As built today, the monthly budget has teeth (the owner's decision of
+2026-12-03 replaces this with stopping new apps and deploys only; see
+[the third amendment][amendment-budget]): at all of it spent, AWS Budgets publishes to
 a topic whose function records a stop, withdraws every site from the key
 value store, and sets the router's and the control API's reserved
 concurrency to 0. Nothing is served or called until the owner restores
@@ -436,7 +451,7 @@ the runtime.
 ## Amendment, 2026-12-02: the shared account is the management account (owner's decision)
 
 On 2 December 2026 the owner, asked directly, decided to create the AWS
-Organization in the shared account 138035228493, where the account
+Organization in the shared account, where the account
 service and other projects already run, which then becomes the
 Organization's management account, and to deploy as root. This replaces
 two points of [Accounts](#accounts): there is no new management account,
@@ -463,6 +478,56 @@ administrator there, as
 [the operator guide](../../infra/hosted-apps/README.md#provisioning-order)
 says.
 
+## Amendment, 2026-12-03: apps live under ageoflever.com (owner's decision)
+
+On 3 December 2026 the owner, asked where apps should live, decided: "lets
+use ageoflever.com for now `<appname>.ageoflever.com`". For now, apps live
+at `<name>.ageoflever.com`. This sets aside [Domain](#domain), which chose
+a domain bought for apps alone and submitted to the Public Suffix List. The
+buying of that domain and the submission are deferred, not ruled out. The
+owner deferred renaming an app the same way ("Forget about renaming for
+now"). Renaming by the user and in the admin page is wanted backlog.
+Leverage chooses each name for now (HA-26), and the service's own hosts
+stay reserved.
+
+Open risk, waiting for the owner. Domain's four reasons still apply under
+`ageoflever.com`, and the owner has not answered whether to accept them:
+
+- An app can set cookies for `.ageoflever.com` that every visitor sends to
+  `accounts.ageoflever.com`, which can make sign-in fail until they clear
+  them. The accounts session cookie is a `__Host-` cookie, so it cannot be
+  overwritten, but it can be crowded out.
+- Apps can set cookies that other apps receive, until a separate domain
+  with a list entry replaces this choice. The gate's `__Host-` cookie stays
+  safe from that, and the router still strips it both ways.
+- A harmful shared app can put the domain that the account service and the
+  site use on browser safe-browsing lists.
+- An app is same-site with the account service, so browsers send the
+  account service's cookies on requests an app's page starts, leaving the
+  account service to its own CSRF checks.
+
+How the wildcard record and certificate for `ageoflever.com` sit beside the
+records already in that domain is settled when the stacks are deployed.
+
+## Amendment, 2026-12-03: at the cost bar, only new apps and deploys stop (owner's decision)
+
+On 2 and 3 December 2026 the owner set the cost bar at $800 a month and,
+asked what happens there, chose "Stop new apps only". The decision is
+closed. At the bar the hosting service refuses new apps and new deploys.
+Apps already live keep serving, and spend can pass $800. This replaces the
+budget stop of [Routing and the gate](#routing-and-the-gate) as
+built, which takes every app offline; the built stop changes in a later
+pull request. Alerts: from $100, one email every $40 through $780, then one
+at $800, 19 in all, and none beyond $800. They go to several recipients.
+
+Open risk, recorded and not closed: nothing in the product caps what live
+apps cost, and AWS Budgets reads spend hours late. A flood of traffic can
+pass $800 before any alert or refusal. No figure in this record or in the
+operator guide is a maximum. The infra README's Budget stop lists what in
+the documents and templates still describes the stop built today.
+
+[amendment-budget]: #amendment-2026-12-03-at-the-cost-bar-only-new-apps-and-deploys-stop-owners-decision
+[amendment-domain]: #amendment-2026-12-03-apps-live-under-ageoflevercom-owners-decision
 [amendment]: #amendment-2026-12-02-the-shared-account-is-the-management-account-owners-decision
 [orgs-mgmt]: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_best-practices_mgmt-acct.html
 [psl]: https://github.com/publicsuffix/list/wiki/Guidelines

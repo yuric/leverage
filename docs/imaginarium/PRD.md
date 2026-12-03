@@ -7,9 +7,9 @@ can answer in one reply: (1) Imaginarium Part 3, start or hold? (2)
 Payments step 1, start or hold?", with the approval field as item 3 and a
 test fix as item 4, and he answered "1", picking the first item (the
 managing agent's Codex session, 00:22 UTC on 25 November). The wording of FR-030 to FR-041 in the main PRD
-and the build's answers to the [open questions](#open-questions) are the
-managing agent's and wait for the maintainer (question 18 in
-[IMPLEMENTATION.md](../IMPLEMENTATION.md#questions-for-the-owner)).
+is the managing agent's and waits for the maintainer (question 18 in
+[IMPLEMENTATION.md](../IMPLEMENTATION.md#questions-for-the-owner)). The
+owner answered the four [questions](#decided-questions) on 2026-12-03.
 
 The Imaginarium is a tab in the Mac app where the owner browses ready-made
 prompts that make something fun: a picture in a style, a website in a style,
@@ -131,27 +131,28 @@ requirements and the [catalog publishing procedure](../DEPLOY.md#publishing-an-i
 4. The tab, the Try it sheet, and the Copy, Edit, Send to Ready and Save to
    Ideas actions (Part 3).
 
-## Open questions
+## Decided questions
+
+The owner answered these on 2026-12-03. The code changes are separate pull
+requests, and the main PRD's FR-030 to FR-041 change with them. Until then
+the build keeps the answers it made meanwhile, listed after each question.
 
 - **Where agents build.** An Imaginarium task needs a folder to work in.
-  Proposal: a new folder per task under `~/Leverage/Imaginarium/`, set as the
-  task's work reference when it is sent.
-- **Picture prompts with no image tool.** Should Send to Ready be refused, or
-  should the task wait in Blocked with a Needs you item until an agent with an
-  image tool connects?
-- **Renaming or deleting the project.** Proposal: the owner may rename the
-  Imaginarium project but not delete it. Until the owner answers, the
-  server refuses to delete that project's content, because nothing creates
-  another one and the gallery could then send no task; the content of its
-  Done and Cancelled tasks can still be deleted.
-- **The specific-details check.** Catalog prompts are written to pass it.
-  Should it still run, at a model-check cost, on prompts the owner has not
-  edited?
-
-The build answered each question for now, and the maintainer has not
-confirmed the answers: gallery tasks use the app's ordinary per-task work
-folder; Send to Ready is not refused for a picture prompt, whose tile and
-sheet say it needs an agent with an image tool; the gallery adds tasks to
-the workspace's recorded Imaginarium project while that project's content
-has not been deleted, and says the project is unavailable after that; and
-every Send to Ready runs the usual rule checks.
+  Decided: a new folder per task, `~/Leverage/Imaginarium/<task>`, set as
+  the task's work reference when it is sent. Today gallery tasks use the
+  app's ordinary per-task work folder.
+- **Picture prompts with no image tool.** Decided: "Hold until one
+  connects". The task waits in Blocked with a Needs you item until an
+  agent with an image tool connects. Today Send to Ready is not refused,
+  and the tile and sheet say it needs an agent with an image tool.
+- **Renaming or deleting the project.** Decided: "Keep today's
+  (Recommended)". The server refuses to delete the Imaginarium project's
+  content, because nothing creates another one and the gallery could then
+  send no task; the content of its Done and Cancelled tasks can still be
+  deleted. The gallery adds tasks to the workspace's recorded Imaginarium
+  project and says the project is unavailable after its content is
+  deleted.
+- **The specific-details check.** Decided: "Skip unedited (Recommended)".
+  Catalog prompts are written to pass it, so it does not run on a prompt
+  the owner has not edited. Today every Send to Ready runs the usual rule
+  checks, at a model-check cost.

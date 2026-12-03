@@ -8,8 +8,8 @@ requirement changes they make and
 [ADR 0030](../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md).
 Answers marked "Decided by Claude for the owner, 2026-12-01, open to
 override" were ruled on by the owner's delegated judge after an adversarial
-review; the owner can still change them. The bar for a month with 10 apps
-in use (HA-21) waits for the owner to confirm. The requirements that change
+review; the owner can still change them. The owner set the cost bar to $800 a
+month on 2 December 2026 (HA-21). The requirements that change
 the server, the helper, the Mac app, the account service and the marketing
 page are in the [main PRD](../PRD.md#hosted-apps) as FR-170 to FR-188,
 which name the `HA-` requirement each comes from; the hosting service's own
@@ -50,9 +50,8 @@ Two decisions were changed after the session, as marked.
   becomes its management account and runs no Hosted apps workload
   ([ADR 0030's amendment](../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-02-the-shared-account-is-the-management-account-owners-decision),
   the owner's decision of 2026-12-02). Apps live at `<name>.<apps
-  domain>`, on a domain bought for apps alone, not under `ageoflever.com`
-  (changed by answer 4; decided by Claude for the owner, 2026-12-01, open
-  to override).
+  domain>`, which is `<name>.ageoflever.com` for now (the owner's decision of
+  2026-12-03, setting aside a domain bought for apps alone; answer 4).
 - **Runtime.** The app's container image runs on AWS Lambda with the Lambda
   Web Adapter, one function per app. The database is Aurora Serverless v2
   PostgreSQL scaling to 0 capacity, one database per app. A Fargate service
@@ -98,20 +97,20 @@ change names its question.
 | HA-10 | The builder's fresh Finishing lease excludes Deploy a live app, and a task whose only open action is a deploy grants no builder lease. |
 | HA-11 | A build failure, before Start action, lets the helper stop the action (`action_stopped`, the helper becomes an allowed caller of Stop action for it) with the usual choices, including Return for rework. A failure after Start action holds the task with a new reason, `deploy_failed`, and a Needs you item offers Try again and Waive. Try again is a new command, Retry deploy (caller: the owner), which closes the hold and deploys the same digest under the same approval. Waive tears down only what that deploy created: an earlier version of the same app that is live stays, with its database. (Question 14 adds the last sentence's limit.) |
 | HA-12 | Each app gets a database and a database login of its own on the shared cluster, created at its first deploy and kept across later deploys of the same app. The login owns only its database, is the only role allowed to connect to it, has a connection limit, and has its idle sessions closed after 60 seconds. A database over 1 GB is closed: its login's connection limit goes to 0 and the login's sessions are ended, and the Live app card says the database is full. Making the database read-only and revoking the login's privileges on it are tried as well, best effort: the login owns its database and can undo both with `SET` or as the owner, so they are not counted on. Taking the app down deletes both. (Questions 1, 2 and 10. The closing and its best-effort steps were decided by Claude as the owner's delegated judge, 2026-12-02, open to override.) |
-| HA-13 | One CloudFront distribution with a wildcard certificate serves `*.<apps domain>`. A router function in the apps account, outside the apps' network, picks the app by host from a name table, checks access, and invokes the app's function or, for a static site, answers with its files from S3 (no function and no database). A static site with a file over 4 MB is refused at deploy. A shared static site is served by CloudFront from S3 through its cache, chosen per app by a viewer function from an edge copy of the name table; every other request goes to the router, which never lets CloudFront keep an answer. A WAF rate rule limits each address, and at all of the month's budget spent the router and the control API are stopped and no site is served from the cache until the owner restores them. The router answers every request within 30 seconds; CloudFront's origin response timeout is 45 seconds and an app's function timeout is 60 seconds. (Questions 4 and 8. The cache, the WAF and the budget stop were decided by Claude as the owner's delegated judge, 2026-12-02, open to override.) |
-| HA-14 | A visitor without a valid gate cookie is sent to `accounts.ageoflever.com`, which, when the signed-in account owns the app or is an admin ([AD-7](../admin/PRD.md#requirements)), sends them back with a one-time code valid for seconds to the reserved path `/.leverage/gate` of the app's host. The router answers that path itself, never the app, exchanges the code with the account service, server to server, and sets a `__Host-` cookie for that one app host. The router removes the gate cookie from every request before the app sees it, and drops any `Set-Cookie` for the gate cookie's name from the app's answers. An admin's open is recorded. With Share on, the router lets anyone in. The apps domain is submitted to the Public Suffix List. (Questions 4 and 12.) |
+| HA-13 | One CloudFront distribution with a wildcard certificate serves `*.<apps domain>`. A router function in the apps account, outside the apps' network, picks the app by host from a name table, checks access, and invokes the app's function or, for a static site, answers with its files from S3 (no function and no database). A static site with a file over 4 MB is refused at deploy. A shared static site is served by CloudFront from S3 through its cache, chosen per app by a viewer function from an edge copy of the name table; every other request goes to the router, which never lets CloudFront keep an answer. A WAF rate rule limits each address. At the $800 bar the hosting service refuses new apps and new deploys, and live apps keep serving, so spend can pass the bar (the owner's decision of 2026-12-03, "Stop new apps only"). The budget stop built today takes every app offline and changes in a later pull request; the [operator guide](../../infra/hosted-apps/README.md#budget-stop) lists what is still to rework. The router answers every request within 30 seconds; CloudFront's origin response timeout is 45 seconds and an app's function timeout is 60 seconds. (Questions 4 and 8. The cache, the WAF and the budget stop were decided by Claude as the owner's delegated judge, 2026-12-02, open to override.) |
+| HA-14 | A visitor without a valid gate cookie is sent to `accounts.ageoflever.com`, which, when the signed-in account owns the app or is an admin ([AD-7](../admin/PRD.md#requirements)), sends them back with a one-time code valid for seconds to the reserved path `/.leverage/gate` of the app's host. The router answers that path itself, never the app, exchanges the code with the account service, server to server, and sets a `__Host-` cookie for that one app host. The router removes the gate cookie from every request before the app sees it, and drops any `Set-Cookie` for the gate cookie's name from the app's answers. An admin's open is recorded. With Share on, the router lets anyone in. For now the apps domain is `ageoflever.com` and is not submitted to the Public Suffix List. (Questions 4 and 12.) |
 | HA-15 | App responses are not cached at the edge, except a shared static site's files (HA-13), which leave the edge when the viewer function's copy of the name table drops the app at Share off, Make private or Lock (the copy's propagation is for the spike to measure; a browser may keep a file a minute more), and the router reads the name table, which also carries the owning account's state (HA-23), with at most a 60-second cache, so turning Share off or locking the account takes effect within one minute. (Question 12 adds the account's state. The static site exception was decided by Claude as the owner's delegated judge, 2026-12-02, open to override.) |
 | HA-16 | The task page shows a Live app card in these states: building, waiting for approval (with the digest, Approve deploy, Stop and the apps it uses), putting it online, live and private (Open, Copy, a QR code, Share off, Remove app, apps used), shared (Copy link, Share on), no app left, failed before start (Return for rework, Waive), and failed after start (Try again, Waive, and Remove app when the receipt failed its check). A Share or Remove app change shows as being made until the helper reports it. |
 | HA-17 | An app that nobody uses costs no compute. If an app has not answered a GET or HEAD request within 5 seconds, a page visit gets a "Waking up" page that retries on its own, and any other GET or HEAD gets 503 with Retry-After, never HTML. A request with any other method waits up to 30 seconds and then gets 503 with Retry-After, so that a slow write is not reported failed while it may still finish. (Question 10 adds the other methods.) |
 | HA-18 | The hosting service enforces the live apps limit from the admin page ([AD-16](../admin/PRD.md#requirements)) by app, not by deploy: an app holds a place from its first push grant until it is taken down or its failed first deploy is waived, and a later deploy from the same task updates that app without another place. The hosting service refuses a push grant for a new app over the limit. A lowered limit leaves running apps alone and refuses new apps until the account is under it. (Question 14.) |
 | HA-19 | The hosting service owns app records and figures. It offers the account service an admin API to list an account's apps, read an app's figures, make an app private, take it down, set an account's state (HA-23) and tear an account down (HA-24), and it reads the live apps limit from the account service. Accounts are identified by the hosted account ID. Both directions authenticate with the calling service's AWS role, with no shared secret: the account service's web task role reads and makes the admin's changes, and its worker role delivers account states and teardowns. (Questions 12, 13 and 15.) |
 | HA-20 | The router writes one line per request, with no IP address in it, and the hosting service folds the lines each hour into each app's figures for the admin page as [AD-7](../admin/PRD.md#requirements) lists them. Visitors are counted with a key that changes weekly. A database's size is read only while the cluster is already awake. The lines are kept 14 days; the daily figures are kept until the app is taken down. (Question 7.) |
-| HA-21 | 1,000 idle apps cost under $50 a month. A month in which 10 of 1,000 apps are used during the day costs what [answer 10](#proposed-answers) prices, and the owner confirms that bar. That rules out a NAT gateway, VPC interface endpoints, RDS Proxy and a Secrets Manager secret per app; per-app database credentials go in the function's encrypted environment. (Questions 1 and 10.) |
+| HA-21 | The apps account's cost bar is $800 a month, set by the owner on 2 December 2026: the monthly budget (`MonthlyBudget`) that the alerts count towards and at which new apps and new deploys are refused. It is not a ceiling on spend: live apps keep serving past it, and AWS Budgets reads spend hours late. Idle apps still cost close to nothing: [answer 10](#proposed-answers) prices 1,000 idle apps at about $20 and a month with 10 of them in use at about $55 to $65. That rules out a NAT gateway, VPC interface endpoints, RDS Proxy and a Secrets Manager secret per app; per-app database credentials go in the function's encrypted environment. (Questions 1 and 10.) |
 | HA-22 | Apps are walled off from each other: an app cannot reach another app's function or network; it has no outbound internet; its code runs with no AWS permissions; and its database login reaches only its own database, with no grants on any other. |
 | HA-23 | The hosting service keeps a state for each account: active, disabled or being torn down. The account service sets it to disabled when the account is locked ([AD-12](../admin/PRD.md#requirements)) and back to active on Unlock. The router refuses every request to a disabled account's apps, whatever cookie it carries, and the hosting service refuses push grants and deploys for it. (Question 12.) |
 | HA-24 | Deleting a hosted account writes a teardown request in the account service's database in the same transaction, and the account service's worker sends it to the hosting service until the hosting service confirms it. The hosting service first marks the account as being torn down, which refuses new grants and stops any deploy in progress at its next step, then removes each app's route, function, database, image and files. (Question 13.) |
 | HA-25 | Only the hosting service can make or change an app's function, and only inside the apps' network: an organization policy refuses making or changing an app function outside the apps' VPC, subnets and security group, refuses a function URL on any function but the hosting service's own, refuses granting another principal the right to invoke an app, and lets the hosting service pass only the app execution role. (Question 1.) |
-| HA-26 | Every app has an address on the apps domain whose name Leverage chooses: the catalog entry's short name and four random lowercase letters and digits. A name is never given to another app, even after its app is taken down. (Question 6; decided by Claude for the owner, 2026-12-01, open to override.) |
+| HA-26 | Every app has an address `<name>.ageoflever.com` whose name Leverage chooses: the catalog entry's short name and four random lowercase letters and digits. A name is never given to another app, even after its app is taken down. The owner cannot rename an app for now: the owner deferred renaming on 2026-12-03, and renaming by the user and in the admin page is wanted backlog. (Question 6; decided by Claude for the owner, 2026-12-01, open to override.) |
 | HA-27 | An abuse address is published on the marketing site, in the terms, and on the "Waking up" and gate pages. An admin who reads a report uses Make private or Take down ([AD-7](../admin/PRD.md#requirements)). (Question 5; decided by Claude for the owner, 2026-12-01, open to override.) |
 
 ### Settled during the build
@@ -165,9 +164,9 @@ Decided in the design review on 1 December 2026, for HA-16.
    (HA-4 to HA-9).
 6. A static-site entry deploys to S3 and opens at its address (HA-13).
 7. The priced model in [answer 10](#proposed-answers), with its inputs
-   replaced by the measured sample that answer describes, shows 1,000 idle
-   apps under $50 a month, and gives the cost of the month with 10 apps in
-   use for the owner to confirm (HA-21).
+   replaced by the measured sample that answer describes, gives the cost
+   of 1,000 idle apps and of a month with 10 apps in use, both under the
+   $800 bar (HA-21).
 8. With two apps of two accounts deployed, each app's code fails to reach
    the other app, the internet, any AWS API, and the other app's database,
    and the credentials an app can read do nothing useful outside it
@@ -188,7 +187,8 @@ Decided in the design review on 1 December 2026, for HA-16.
    account, which becomes its management account, the apps member account and its organization policies as
    CloudFormation under `infra/hosted-apps/`, with the Lambda concurrency
    quota raised for the apps' reserved concurrency (question 2), and the
-   apps domain bought and its hosted zone made.
+   hosted zone and wildcard certificate for the apps domain,
+   `ageoflever.com` for now, made.
 3. The manifest formats, the Dockerfiles and two deployable Imaginarium
    entries.
 4. The hosting service: push grants, functions, databases, the router,
@@ -204,12 +204,11 @@ Decided in the design review on 1 December 2026, for HA-16.
 
 The spike answers what reading cannot: wake times, and whether the walls,
 the guards and the database setup work as answered below. The maintainer
-runs it, in a sandbox account in us-east-1 that belongs to a sandbox
-organization, so that its organization policies can be tried; never the
-account service's account. With the shared account as the Organization's
-management account, a sandbox organization needs a management account of
-its own; where the spike runs waits for the owner
-([IMPLEMENTATION.md](../IMPLEMENTATION.md)). Nothing in it is kept.
+runs it in the apps member account in us-east-1, where the organization
+policies already bind, as the owner decided on 2026-12-03 ("run the Hosted
+apps spike in the apps member account"); never in the account service's
+account. The operator signs in as a new IAM user of the apps account.
+Nothing in it is kept.
 
 Resources:
 
@@ -237,7 +236,7 @@ Resources:
 - A router function, not in the VPC, with a function URL that checks a
   secret header, behind a CloudFront distribution on its default
   `cloudfront.net` name with a 45-second origin response timeout.
-- The organization policy of HA-25 attached to the sandbox account, and a
+- The organization policy of HA-25, which binds the apps account, and a
   role standing in for the hosting service.
 
 Measurements:
@@ -359,11 +358,14 @@ full.
    gate's or the accounts cookie). Accept that at launch, or use a separate
    domain.
 
-   **Answer.** Decided by Claude for the owner, 2026-12-01, open to
-   override: a separate domain bought for apps alone, `<name>.<apps
-   domain>`, submitted to the list instead; the four reasons are in
-   [ADR 0030, Domain][adr-domain]. The domain's name is the owner's to
-   choose. HA-13, HA-14 and the decision "Where it runs" name it.
+   **Answer.** Decided by the owner, 2026-12-03: "lets use ageoflever.com
+   for now `<appname>.ageoflever.com`". For now, apps live at
+   `<name>.ageoflever.com`, with no separate domain and no Public Suffix
+   List entry. This sets aside Claude's ruling of 2026-12-01, which chose a
+   domain bought for apps alone; buying one is deferred, not ruled out. The
+   cookie and safe-browsing risks stay open and wait for the owner: see
+   [ADR 0030's amendment of 2026-12-03][adr-domain-amend] and the four
+   reasons in [ADR 0030, Domain][adr-domain]. HA-13, HA-14 and the decision "Where it runs" name it.
 
 5. **Abuse.** Is an abuse report channel needed at launch?
 
@@ -395,7 +397,11 @@ full.
    which never carry a suffix. The owner cannot choose or change a name in
    version 1. Cost: names are less friendly. Wrong if: owners want names of
    their own, which then need a reserved list, a check for brand and
-   offensive names and a first-come rule.
+   offensive names and a first-come rule. The owner, 2026-12-03: "Forget
+   about renaming for now." Renaming, by the user and in the admin page, is
+   deferred and wanted as backlog. The reserved names stay the service's own
+   hosts, which now share `ageoflever.com` with the apps; a chosen name
+   always carries a suffix, so it cannot equal one (HA-26).
 
 7. **Analytics.** Whether views come from CloudFront logs or the router,
    and how long they are kept.
@@ -456,8 +462,8 @@ full.
     10 apps is in use, at 0.5 ACU at least and more just after a resume,
     which AWS's example starts at 2 ACU. At 1 ACU on average it is about
     $65; awake all month at 0.5 ACU it is about $64. So the realistic month
-    costs about $55 to $65, above the $50 bar. That is not a silent pass:
-    the owner confirms or changes the realistic bar (HA-21).
+    costs about $55 to $65, under the $800 bar the owner set on 2 December
+    2026 (HA-21).
 
     Done when 7 is measured in two parts. The model above, per item, is
     checked against a measured sample: 20 idle apps deployed for 7 days
@@ -574,6 +580,7 @@ Read on 1 December 2026. The ADR holds the sources of the design.
 [adr-net]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#network-and-permissions
 [adr-db]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#database
 [adr-domain]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#domain
+[adr-domain-amend]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-03-apps-live-under-ageoflevercom-owners-decision
 [adr-figures]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#figures
 [adr-routing]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#routing-and-the-gate
 [adr-receipts]: ../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#receipts
