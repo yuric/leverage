@@ -21,7 +21,8 @@ it. The session of 1 December 2026 decided the runtime (one Lambda function
 per app with the Lambda Web Adapter, one database per app on Aurora
 Serverless v2 PostgreSQL scaling to 0), one shared member account for every
 owner's apps in a new AWS Organization, and four walls between apps
-(HA-22). The cost bar is 1,000 idle apps under $50 a month (HA-21). This
+(HA-22). The cost bar was 1,000 idle apps under $50 a month; on 2 December 2026
+the owner set it to $800 a month for the apps account (HA-21). This
 record holds the hosting service's design and its reasons; the PRD's
 [proposed answers](../hosted-apps/PRD.md#proposed-answers) link here.
 Choices marked "decided by Claude for the owner, 2026-12-01, open to

@@ -8,8 +8,8 @@ requirement changes they make and
 [ADR 0030](../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md).
 Answers marked "Decided by Claude for the owner, 2026-12-01, open to
 override" were ruled on by the owner's delegated judge after an adversarial
-review; the owner can still change them. The bar for a month with 10 apps
-in use (HA-21) waits for the owner to confirm. The requirements that change
+review; the owner can still change them. The owner set the cost bar to $800 a
+month on 2 December 2026 (HA-21). The requirements that change
 the server, the helper, the Mac app, the account service and the marketing
 page are in the [main PRD](../PRD.md#hosted-apps) as FR-170 to FR-188,
 which name the `HA-` requirement each comes from; the hosting service's own
@@ -105,7 +105,7 @@ change names its question.
 | HA-18 | The hosting service enforces the live apps limit from the admin page ([AD-16](../admin/PRD.md#requirements)) by app, not by deploy: an app holds a place from its first push grant until it is taken down or its failed first deploy is waived, and a later deploy from the same task updates that app without another place. The hosting service refuses a push grant for a new app over the limit. A lowered limit leaves running apps alone and refuses new apps until the account is under it. (Question 14.) |
 | HA-19 | The hosting service owns app records and figures. It offers the account service an admin API to list an account's apps, read an app's figures, make an app private, take it down, set an account's state (HA-23) and tear an account down (HA-24), and it reads the live apps limit from the account service. Accounts are identified by the hosted account ID. Both directions authenticate with the calling service's AWS role, with no shared secret: the account service's web task role reads and makes the admin's changes, and its worker role delivers account states and teardowns. (Questions 12, 13 and 15.) |
 | HA-20 | The router writes one line per request, with no IP address in it, and the hosting service folds the lines each hour into each app's figures for the admin page as [AD-7](../admin/PRD.md#requirements) lists them. Visitors are counted with a key that changes weekly. A database's size is read only while the cluster is already awake. The lines are kept 14 days; the daily figures are kept until the app is taken down. (Question 7.) |
-| HA-21 | 1,000 idle apps cost under $50 a month. A month in which 10 of 1,000 apps are used during the day costs what [answer 10](#proposed-answers) prices, and the owner confirms that bar. That rules out a NAT gateway, VPC interface endpoints, RDS Proxy and a Secrets Manager secret per app; per-app database credentials go in the function's encrypted environment. (Questions 1 and 10.) |
+| HA-21 | The apps account's cost bar is $800 a month, set by the owner on 2 December 2026: the monthly budget (`MonthlyBudget`) at which the budget alerts and the budget stop act. Idle apps still cost close to nothing: [answer 10](#proposed-answers) prices 1,000 idle apps at about $20 and a month with 10 of them in use at about $55 to $65. That rules out a NAT gateway, VPC interface endpoints, RDS Proxy and a Secrets Manager secret per app; per-app database credentials go in the function's encrypted environment. (Questions 1 and 10.) |
 | HA-22 | Apps are walled off from each other: an app cannot reach another app's function or network; it has no outbound internet; its code runs with no AWS permissions; and its database login reaches only its own database, with no grants on any other. |
 | HA-23 | The hosting service keeps a state for each account: active, disabled or being torn down. The account service sets it to disabled when the account is locked ([AD-12](../admin/PRD.md#requirements)) and back to active on Unlock. The router refuses every request to a disabled account's apps, whatever cookie it carries, and the hosting service refuses push grants and deploys for it. (Question 12.) |
 | HA-24 | Deleting a hosted account writes a teardown request in the account service's database in the same transaction, and the account service's worker sends it to the hosting service until the hosting service confirms it. The hosting service first marks the account as being torn down, which refuses new grants and stops any deploy in progress at its next step, then removes each app's route, function, database, image and files. (Question 13.) |
@@ -164,9 +164,9 @@ Decided in the design review on 1 December 2026, for HA-16.
    (HA-4 to HA-9).
 6. A static-site entry deploys to S3 and opens at its address (HA-13).
 7. The priced model in [answer 10](#proposed-answers), with its inputs
-   replaced by the measured sample that answer describes, shows 1,000 idle
-   apps under $50 a month, and gives the cost of the month with 10 apps in
-   use for the owner to confirm (HA-21).
+   replaced by the measured sample that answer describes, gives the cost
+   of 1,000 idle apps and of a month with 10 apps in use, both under the
+   $800 bar (HA-21).
 8. With two apps of two accounts deployed, each app's code fails to reach
    the other app, the internet, any AWS API, and the other app's database,
    and the credentials an app can read do nothing useful outside it
@@ -460,8 +460,8 @@ full.
     10 apps is in use, at 0.5 ACU at least and more just after a resume,
     which AWS's example starts at 2 ACU. At 1 ACU on average it is about
     $65; awake all month at 0.5 ACU it is about $64. So the realistic month
-    costs about $55 to $65, above the $50 bar. That is not a silent pass:
-    the owner confirms or changes the realistic bar (HA-21).
+    costs about $55 to $65, under the $800 bar the owner set on 2 December
+    2026 (HA-21).
 
     Done when 7 is measured in two parts. The model above, per item, is
     checked against a measured sample: 20 idle apps deployed for 7 days

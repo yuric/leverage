@@ -327,9 +327,10 @@ are those of that pull request.
 
 1. **Cost has no ceiling.** Closed, with the egress worst case stated, not
    bounded. `infra/hosted-apps/alarms.yaml` has an `AWS::Budgets` budget,
-   `leverage-hosting-monthly`, of $50 (`MonthlyBudget`), emailing
+   `leverage-hosting-monthly`, of $800 (`MonthlyBudget`, the owner's bar of
+   2026-12-02), emailing
    `AlarmEmail` at 50, 80 and 100 percent spent and on a forecast over
-   $50. At 100 percent it also publishes to the service stack's topic
+   $800. At 100 percent it also publishes to the service stack's topic
    `leverage-hosting-budget-stop`, whose function records a stop,
    withdraws every site from the edge and sets the router's and control's
    reserved concurrency to 0, with alarms when it runs and when it fails;
@@ -2446,18 +2447,16 @@ changes they need are separate pull requests.
    `<name>.ageoflever.com`; nothing is bought and nothing is submitted to
    the Public Suffix List. What waits is the DNS and certificate for
    `*.ageoflever.com` beside the records already there, at deploy.
-6. **The cost bar.** Confirm or change the bar for a month with 10 apps in
-   use (about $55 to $65 against $50).
-7. **Where the spike runs.** Decided on 2026-12-03: in the apps member
+6. **Where the spike runs.** Decided on 2026-12-03: in the apps member
    account, with a new operator IAM user (the Hosted apps list above).
    What waits is creating that account and user; the maintainer then runs
    the spike.
-8. **The AWS sign-in.** The new operator IAM user of the apps account. The
+7. **The AWS sign-in.** The new operator IAM user of the apps account. The
    spike and the deploy wait for it, and the
    deploy also waits for the spike's measurements that the
    [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy)
    leave unverified.
-9. **The final review's contract decisions.** Read
+8. **The final review's contract decisions.** Read
    [The final review of Hosted apps](../api/contract/decisions.md#the-final-review-of-hosted-apps):
    no deploy without a receipt key, Share and Remove app recorded from the
    helper's result with the new Needs you item Live app change failed,
