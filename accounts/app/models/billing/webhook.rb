@@ -12,7 +12,7 @@ module Billing
     ].freeze
 
     def self.settlement_event?(type)
-      type.start_with?("refund.", "charge.dispute.", "credit_note.")
+      type == "customer.subscription.deleted" || type.start_with?("refund.", "charge.dispute.", "credit_note.")
     end
 
     # Returns :handled or :duplicate.
@@ -30,6 +30,7 @@ module Billing
       object_id = event.data.object.id
       case event.type
       when /\Acheckout\.session\./ then Sync.checkout_session!(object_id, event: event)
+      when "customer.subscription.deleted" then Sync.subscription!(object_id, event: event, client: Billing.settlement_client)
       when /\Acustomer\.subscription\./ then Sync.subscription!(object_id, event: event)
       when "invoice.payment_failed" then Sync.invoice!(object_id, failed_at: Time.zone.at(event.created), event: event)
       when "invoice.paid", "invoice.voided" then Sync.invoice!(object_id, event: event)

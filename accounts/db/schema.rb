@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_03_200011) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_200012) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -237,6 +237,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_200011) do
     t.datetime "available_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.boolean "cancel_write_started", default: false
     t.index ["available_at"], name: "index_subscription_revocations_on_available_at", where: "(available_at IS NOT NULL)"
     t.index ["livemode", "customer_id"], name: "index_subscription_revocations_on_livemode_and_customer_id"
     t.index ["livemode", "subscription_id"], name: "index_subscription_revocations_on_livemode_and_subscription_id", unique: true

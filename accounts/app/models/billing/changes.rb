@@ -100,6 +100,7 @@ module Billing
           row = Subscription.for(user)
           next :no_subscription unless row&.ongoing?
           next :unavailable if block_given? && !yield(row)
+          next :unavailable if SubscriptionRevocation.blocks_checkout?(user)
           next :changed if row.ending?
 
           params = { cancel_at_period_end: true, expand: Sync::EXPAND }

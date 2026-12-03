@@ -28,19 +28,19 @@ module Billing
         end
       end
 
-      def subscription!(subscription_id, event: nil, signup: nil, binding: nil)
+      def subscription!(subscription_id, event: nil, signup: nil, binding: nil, client: Billing.client)
         known = Subscription.current_environment.find_by(stripe_subscription_id: subscription_id)
         binding ||= StripeCustomer.for(known.user) if known
         if binding
           binding.user.with_lock do
-            remote = Billing.client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND })
+            remote = client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND })
             next unless id_of(remote.customer) == binding.customer_id
 
             apply!(remote, event: event, signup: signup)
             remote
           end
         else
-          remote = Billing.client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND })
+          remote = client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND })
           apply!(remote, event: event)
         end
       end

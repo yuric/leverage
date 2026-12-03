@@ -9,7 +9,19 @@ class SubscriptionRevocation < ApplicationRecord
   class Stale < StandardError; end
 
   def self.blocks_checkout?(user)
-    environment.where(user: user, cleared_at: nil).exists?
+    outstanding = environment.where(user: user, cleared_at: nil)
+    current = Subscription.for(user)
+    if current&.ongoing?
+      # This subscription can keep changing if no cancellation write was
+      # sent. Pending writes and older, untracked outcomes remain guarded.
+      outstanding = outstanding.where("subscription_id <> ? OR status <> 'needs_review' OR revoked_at IS NOT NULL OR cancel_write_started IS DISTINCT FROM FALSE",
+        current.stripe_subscription_id)
+    else
+      # A state refresh can discover an ending before its webhook arrives.
+      # Check the old subscription’s items before starting new Checkout.
+      outstanding.where(revoked_at: nil, status: "needs_review", available_at: nil).update_all(available_at: Time.current)
+    end
+    outstanding.exists?
   end
 
   def self.review(session, user)
@@ -42,7 +54,7 @@ class SubscriptionRevocation < ApplicationRecord
           existing
         else
           attributes = { actor_id: actor.id, quote: terms, reviewed_at: Time.zone.at(fields.fetch("at")),
-            status: "pending", problem: nil, available_at: Time.current }
+            status: "pending", problem: nil, cleared_at: nil, available_at: Time.current }
           if existing
             existing.claim_revision!
             raise Stale unless existing.revoked_at.nil? && existing.status == "needs_review" &&
@@ -86,6 +98,9 @@ class SubscriptionRevocation < ApplicationRecord
         settlement.run
       rescue Stripe::AuthenticationError, Stripe::PermissionError
         update!(**(settlement&.evidence || {}), status: "needs_review", available_at: nil, problem: "Stripe permissions prevent reading or settling this operation. Check the restricted key and retry.")
+      rescue Stripe::IdempotencyError
+        update!(**(settlement&.evidence || {}), status: "needs_review", available_at: nil,
+          problem: "Stripe rejected the idempotency key. Check the earlier request and review the settlement terms.")
       rescue Stripe::InvalidRequestError
         update!(**(settlement&.evidence || {}), status: "needs_review", available_at: nil,
           problem: "Stripe rejected this settlement request. Check the invoice and provider records before retrying.")
@@ -128,7 +143,9 @@ class SubscriptionRevocation < ApplicationRecord
     # Narrow every signal to its invoice, subscription, charge or recorded
     # refund. In particular a later goodwill refund cannot reopen a
     # finished zero-return settlement on the same Stripe customer.
-    if kind.start_with?("refund.")
+    if kind == "customer.subscription.deleted"
+      related = rows.where(subscription_id: object.id, revoked_at: nil).where.not(status: "succeeded")
+    elsif kind.start_with?("refund.")
       related = rows.where(refund_id: object.id)
         .or(rows.where("jsonb_exists(quote #> '{settled_sources,refunds}', ?)", object.id))
       if (charge = object[:charge]).is_a?(String)
@@ -246,8 +263,9 @@ class SubscriptionRevocation < ApplicationRecord
   end
 
   def public_summary
+    verified = status == "succeeded" || (status == "pending" && quote["review_problem"].nil? && !quote["waiting_for_payment"])
     displayed_quote.slice("amount_cents", "currency", "cash_cents", "balance_cents", "adjustment_cents", "destination", "invoice_id")
-      .merge("amount_verified" => status == "succeeded" || (quote["review_problem"].nil? && !quote["waiting_for_payment"]), "id" => id, "revoked_on" => revoked_at&.utc&.iso8601, "status" => status)
+      .merge("amount_verified" => verified, "id" => id, "revoked_on" => revoked_at&.utc&.iso8601, "status" => status)
   end
 
   def record_activity(kind)

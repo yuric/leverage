@@ -66,7 +66,9 @@ class SubscriptionsController < ActionController::API
   def cancel
     return problem("Review this subscription before cancelling it.", :conflict) if reviewed_client?
 
-    return problem("There is no subscription to cancel.", :conflict) if Billing::Changes.cancel(@user) == :no_subscription
+    outcome = Billing::Changes.cancel(@user)
+    return problem("There is no subscription to cancel.", :conflict) if outcome == :no_subscription
+    return problem("The subscription is being settled. Try again shortly.", :conflict) if outcome == :unavailable
 
     render json: { subscription: state }
   end

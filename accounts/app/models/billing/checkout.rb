@@ -10,8 +10,9 @@ module Billing
       # subscription that has not ended.
       def open(user, plan)
         user.with_lock do
+          current = Changes.reconcile_expiry(user)
           next :settling if SubscriptionRevocation.blocks_checkout?(user)
-          next :subscribed if Changes.reconcile_expiry(user)&.ongoing?
+          next :subscribed if current&.ongoing?
 
           attempt = CheckoutAttempt.open_for(user)
           # A released service could mark a session complete without the

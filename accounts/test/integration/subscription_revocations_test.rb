@@ -644,4 +644,71 @@ class SubscriptionRevocationsTest < ActionDispatch::IntegrationTest
     assert_nil op.revoked_at
     assert_not_requested :delete, %r{/subscriptions/}
   end
+
+  test "expiry before any cancellation write leaves the customer's existing subscription manageable and deletion wakes cleanup" do
+    @remote[:items][:data].first[:price].merge!(id: StripeStub::PRICES.fetch("plus"), currency: "usd", unit_amount: 2000,
+      recurring: { interval: "month", interval_count: 1 })
+    Billing::Sync.apply!(Stripe::Subscription.construct_from(@remote))
+    financials(paid: 1000, unused: 1000, adjustment: 1000)
+    op = SubscriptionRevocation.confirm!(UserSession.where(kind: "browser", user: @admin).sole, @owner, review)
+    headers = { "Authorization" => "Bearer #{UserSession.issue(@owner, 'native')}" }
+    travel 16.minutes do
+      op.reconcile!
+      assert_equal "needs_review", op.reload.status
+      assert_not SubscriptionRevocation.blocks_checkout?(@owner)
+      op.update!(cancel_write_started: nil)
+      assert SubscriptionRevocation.blocks_checkout?(@owner), "an older instruction has no proof its write never started"
+      op.update!(cancel_write_started: false)
+      assert_not_requested :delete, %r{/subscriptions/}
+      post "/subscription/review", params: { operation: "cancel" }, headers: headers, as: :json
+      assert_response :success
+      token = response.parsed_body.fetch("review").fetch("token")
+      stub_stripe(:post, "/subscriptions/#{@sub}") { @remote.merge!(cancel_at_period_end: true) }
+      post "/subscription/confirm", params: { token: token }, headers: headers, as: :json
+      assert_response :success
+      assert Subscription.for(@owner).ending?
+      @remote.merge!(status: "canceled", ended_at: Time.current.to_i, cancellation_details: { comment: nil })
+      @pending.clear
+      Plan.update_all(offered: false)
+      deliver event_payload("customer.subscription.deleted", @remote)
+      assert_response :ok
+      assert SubscriptionRevocation.blocks_checkout?(@owner), "the old subscription's pending items still need inspection"
+      assert op.reload.available_at
+      assert SubscriptionRevocation.deliver_next
+      assert_not SubscriptionRevocation.blocks_checkout?(@owner)
+    end
+  end
+
+  test "a lost cancellation response stays guarded after expiry until Stripe confirms its marker" do
+    financials(paid: 1000, unused: 1000, adjustment: 1000)
+    op = SubscriptionRevocation.confirm!(UserSession.where(kind: "browser", user: @admin).sole, @owner, review)
+    stub_stripe(:delete, "/subscriptions/#{@sub}", { error: { type: "api_error", message: "outcome uncertain" } }, status: 503)
+    op.reconcile!
+    travel 16.minutes do
+      op.reconcile!
+      assert_nil op.reload.revoked_at
+      assert SubscriptionRevocation.blocks_checkout?(@owner)
+      @remote.merge!(status: "canceled", ended_at: Time.current.to_i, cancellation_details: { comment: op.id })
+      @pending.clear
+      deliver event_payload("customer.subscription.deleted", @remote)
+      assert_response :ok
+      assert SubscriptionRevocation.deliver_next
+      assert op.reload.revoked_at
+      assert_equal "succeeded", op.status
+    end
+  end
+
+  test "an idempotency mismatch needs a new review and does not verify an unresolved refund amount" do
+    financials(paid: 3000, unused: 333, adjustment: -1000)
+    allow_cancel
+    stub_stripe(:post, "/credit_notes", { error: { type: "idempotency_error", message: "different request" } }, status: 400)
+    confirm(review)
+    op = SubscriptionRevocation.sole
+    assert_equal "needs_review", op.status
+    assert_nil op.available_at
+    assert_equal false, op.public_summary.fetch("amount_verified")
+    assert_includes op.problem, "idempotency"
+    op.update!(status: "failed")
+    assert_equal false, op.public_summary.fetch("amount_verified")
+  end
 end

@@ -25,51 +25,66 @@ module Billing
       remote = @api.subscriptions.retrieve(@op.subscription_id)
       reader = RevocationQuote.new(remote, @op.customer_id, expected_id: @op.subscription_id)
       @op.with_lock { settle_items!(reader) }
-      @op.class.transaction do
-        # Deletion nullifies the operation's user and deletes its history.
-        # Take locks in the same order before writing a new history entry.
-        User.lock.find_by(id: @op.user_id) if @op.user_id
-        @op.with_lock { settle_payment!(reader) }
-      end
+      with_account_and_operation { settle_payment!(reader) }
     end
 
     private
 
-    def cancel!
-      # Plan changes also lock the account. Confirm the reviewed terms
-      # immediately before the cancellation, including the source of funds.
+    # Keep the deletion and billing locks in the same order.
+    def with_account_and_operation(&block)
       @op.class.transaction do
         User.lock.find_by(id: @op.user_id) if @op.user_id
-        @op.with_lock do
-          next if @op.revoked_at
-          remote = @api.subscriptions.retrieve(@op.subscription_id, { expand: Sync::EXPAND })
-          reader = RevocationQuote.new(remote, @op.customer_id, expected_id: @op.subscription_id)
-          if remote.status == "canceled"
-            unless remote.cancellation_details&.comment == @op.id
-              # Stripe ended the subscription without our operation marker.
-              # Refresh access and keep ambiguous money for support; once
-              # no item can spill into Checkout, let the owner subscribe.
-              Sync.apply!(remote)
-              @externally_ended = reader
-              clear = reader.pending_items.empty? && reader.subscription_invoices.none? { |inv| %w[draft open].include?(inv.status) }
-              @op.update!(status: "needs_review", cleared_at: clear ? Time.current : nil, available_at: nil,
-                problem: "Stripe reports this subscription already ended without the revocation reference. Review its settlement.")
-              next
-            end
-          else
-            unless @op.reviewed_at >= SubscriptionRevocation::TTL.ago && reader.quote(at: @op.reviewed_at.to_i) == @op.quote
-              raise Review, "The reviewed terms changed or expired. Review the subscription again."
-            end
-            remote = @api.subscriptions.cancel(@op.subscription_id, { invoice_now: false, prorate: false,
-              cancellation_details: { comment: @op.id }, expand: Sync::EXPAND })
-          end
-          raise Review, "Stripe did not confirm cancellation." unless remote.id == @op.subscription_id &&
-            remote.status == "canceled" && remote.ended_at
-          Sync.apply!(remote, actor: "admin", actor_id: @op.actor_id, source: @op.id)
-          @op.update!(revoked_at: Time.zone.at(remote.ended_at), available_at: Time.current)
-          @op.record_activity("revoked")
-        end
+        @op.with_lock(&block)
       end
+    end
+
+    def cancel!
+      first_write = false
+      ready = with_account_and_operation do
+        next false if @op.revoked_at
+        remote = @api.subscriptions.retrieve(@op.subscription_id, { expand: Sync::EXPAND })
+        reader = RevocationQuote.new(remote, @op.customer_id, expected_id: @op.subscription_id)
+        if remote.status == "canceled"
+          if remote.cancellation_details&.comment == @op.id
+            record_cancellation!(remote)
+          else
+            Sync.apply!(remote)
+            @externally_ended = reader
+            clear = reader.pending_items.empty? && reader.subscription_invoices.none? { |inv| %w[draft open].include?(inv.status) }
+            @op.update!(status: "needs_review", cleared_at: clear ? Time.current : nil, available_at: nil,
+              problem: "Stripe reports this subscription already ended without the revocation reference. Review its settlement.")
+          end
+          next false
+        end
+        unless @op.reviewed_at >= SubscriptionRevocation::TTL.ago && reader.quote(at: @op.reviewed_at.to_i) == @op.quote
+          raise Review, "The reviewed terms changed or expired. Review the subscription again."
+        end
+        first_write = @op.cancel_write_started == false
+        # Commit before sending DELETE. The operation advisory lock spans
+        # both transactions, and all customer writes see the durable guard.
+        @op.update!(cancel_write_started: true, cleared_at: nil)
+        true
+      end
+      return unless ready
+
+      begin
+        remote = @api.subscriptions.cancel(@op.subscription_id, { invoice_now: false, prorate: false,
+          cancellation_details: { comment: @op.id }, expand: Sync::EXPAND })
+      rescue Stripe::PermissionError, Stripe::AuthenticationError, Stripe::InvalidRequestError
+        # Stripe definitively rejected this attempt. A previous lost
+        # response, if any, must still be reconciled against the marker.
+        @op.update!(cancel_write_started: false) if first_write
+        raise
+      end
+      with_account_and_operation { record_cancellation!(remote) }
+    end
+
+    def record_cancellation!(remote)
+      raise Review, "Stripe did not confirm cancellation." unless remote.id == @op.subscription_id &&
+        remote.status == "canceled" && remote.ended_at
+      Sync.apply!(remote, actor: "admin", actor_id: @op.actor_id, source: @op.id)
+      @op.update!(revoked_at: Time.zone.at(remote.ended_at), available_at: Time.current)
+      @op.record_activity("revoked")
     end
 
     def settle_items!(reader)
