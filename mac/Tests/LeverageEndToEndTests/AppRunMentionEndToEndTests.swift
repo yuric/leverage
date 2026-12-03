@@ -29,6 +29,9 @@ extension LeverageEndToEnd {
         func appRunReply(_ test: Case) async throws {
             let folder = try TestFolder("app-run-mention-\(test.tool)")
             let tools = try StandIns.copy(into: folder.url)
+            // Antigravity has no sign-in command: one sign-in for the Mac,
+            // made before the helper checks the login.
+            if test.tool == "agy" { try tools.signIn("agy") }
             let owner = try await EndToEnd.owner()
             try folder.record(secrets: [
                 EndToEnd.ownerPassword, owner.transport.token ?? "",
