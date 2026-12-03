@@ -41,7 +41,7 @@ setting.
 A new plan starts with the features of No subscription. A blank count is
 unlimited. "Off" means the plan does not include the feature.
 
-| Feature | No subscription | Starter (retired, $7) | Plus ($20) | Pro ($100) |
+| Feature | No subscription | Starter ($7) | Plus ($20) | Pro ($100) |
 | --- | --- | --- | --- | --- |
 | Agents | 3 | 5 | 8 | unlimited |
 | API tokens | 1 | 2 | 5 | unlimited |
