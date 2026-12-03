@@ -373,12 +373,15 @@ itself each login and leaves `NOSUPERUSER` and `NOREPLICATION` out of
 database URL's `sslmode=require` failed every node-postgres connection, so
 it is now `sslmode=no-verify` (question 33); app names now skip HA-26's
 reserved names; and `check-guardrails.sh` now checks the budget against the
-alarms stack's `MonthlyBudget`. Still to do before a web app with a
-database can deploy: the events front that the Mac generates
-(`mac/Sources/LeverageHelper/HostedApps/AppManifest.swift`) answers a
-migrate event with an empty body, which now fails the deploy; it must
-answer `{"leverage": "migrate", "status": 200}` when the migrations are
-done ([the hosting API](hosted-apps/hosting-api.md#events-the-hosting-service-sends-an-app)).
+alarms stack's `MonthlyBudget`. The events front that the Mac generates
+(`mac/Sources/LeverageHelper/HostedApps/AppManifest.swift`) now answers a
+migrate event with `{"leverage":"migrate","status":200}` only when
+`npm run migrate` exits 0, and with status 500 and
+`{"leverage":"migrate","status":500}` when it exits non-zero, cannot start
+or throws, which the hosting service counts as `migration_failed`
+([the hosting API](hosted-apps/hosting-api.md#events-the-hosting-service-sends-an-app)).
+Tests run the generated front under Node against a passing, a failing and a
+throwing migration.
 
 1. **Cost has no ceiling.** Closed as built, with the egress worst case
    stated, not bounded. The owner's decision of 2026-12-03, "Stop new apps
@@ -556,7 +559,9 @@ an agent made without the owner are listed here until the owner has seen
 them.
 
 - **Imaginarium gallery defaults (2026-11-24).** The build answered the
-  gallery's open questions for itself. The gallery creates tasks in its
+  gallery's open questions for itself. Gallery tasks sent to Ready build
+  in `~/Leverage/Imaginarium/<task id>`, the owner's answer of question
+  28. The gallery creates tasks in its
   recorded project, whose content can no longer be deleted
   ([DB-55](../api/contract/decisions.md#data-db), question 22). See the
   [gallery's decided questions](imaginarium/PRD.md#decided-questions); the
@@ -589,7 +594,12 @@ them.
     the check ([ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md#2026-12-03-prompt-frame-update)).
   - A seat with Work on tasks off: "Finish what it holds (Recommended)". It
     cannot claim new work or create tasks while off, but may finish a job
-    or review it holds.
+    or review it holds. The join call now lists `claim_next_job` for a
+    seat with Work off only while it holds a job, and a turned-off seat's
+    join answer reads `create: false`
+    ([UX-13d](../api/contract/decisions.md#app-round-2-ux)); the rest was
+    already so, and the PRD's Permissions section now says it in full.
+    How a job result from a turned-off seat is read is question 34.
   - A General seat that drafted a task's contract: "No, allow it". It may
     approve that task's actions. This needs no code change: `own_draft_check?`
     in `api/lib/leverage/jobs.rb` (lines 250 to 296, read on 2026-12-03)
@@ -2034,7 +2044,6 @@ skeleton's pull request description, as rule AR-004 asks.
     | Finishing task and a lapsed review lease | A General builder an open review still names is not free for a waiting Finishing task until that review lease ends. | Block only on a lapsed task lease. |
     | Owner identity read (`get_owner_identity`, [Account menu](../api/contract/decisions.md#account-menu)) | Stays final, as pull request 41 shipped it. | Mark provisional until subscription work settles the account row. |
     | Repair of old step rows | Migration `20261125190000` rebuilds steps of promoted Imaginarium ideas from the log; `bin/restore` repairs only a dump not recording it. | Rake task at every start and before every restore (hides drift from `leverage:verify_log`). |
-    | Join answer of a seat with Work on tasks off, or turned off | Unchanged: `claim_next_job` unlisted with Work off even while holding a job; `permissions.create` shows the stored permission for a turned-off seat. | List `claim_next_job` while a job is held; `create: false` when turned off. |
 
     **Log audit.**
 
@@ -2176,7 +2185,7 @@ skeleton's pull request description, as rule AR-004 asks.
 
     | Question | The owner's answer | The build today |
     | --- | --- | --- |
-    | Where agents build | `~/Leverage/Imaginarium/<task>`: a new folder per task, set as the work reference when sent. | Ordinary per-task work folder. |
+    | Where agents build | `~/Leverage/Imaginarium/<task>`: a new folder per task, set as the work reference when sent. | Built: Send to Ready makes `~/Leverage/Imaginarium/<task id>` and sends it as the work reference (FR-038). |
     | Picture prompts, no image tool | "Hold until one connects": the task waits in Blocked with a Needs you item. | Send to Ready not refused; tile and sheet say it needs an agent with an image tool. |
     | Renaming or deleting the project | "Keep today's (Recommended)". | Server refuses to delete its content; gallery says unavailable if deleted; Done and Cancelled task content can be deleted. |
     | Specific-details check | "Skip unedited (Recommended)": it does not run on prompts the owner has not edited. | Built: the rule records not applicable while a gallery task's contract is its entry's, with any fill-ins (FR-038). |
@@ -2189,6 +2198,15 @@ skeleton's pull request description, as rule AR-004 asks.
     catalog entry and version, so a later Edit contract back to the
     entry's own text skips the check again. Alternative: only the
     defaults count as unedited, or the app says whether the owner edited.
+
+    Building "Where agents build", Claude chose the folder's name and when
+    it is made: `<task>` is the task id, and the app makes the folder on
+    the owner's Mac just before Send to Ready's Complete contract, writing
+    the reference from `~` so that no home folder path reaches the task or
+    the log. Save to Ideas makes no folder and sets no reference, so an
+    idea promoted and completed later uses the ordinary per-task folder.
+    Alternative: a folder named from the title, or one made at Save to
+    Ideas too.
 
 29. **OpenRouter in the tokens' switch-on.** Answered 2026-12-01: OpenRouter
     counts as its own provider and carries out work through opencode
@@ -2457,6 +2475,31 @@ skeleton's pull request description, as rule AR-004 asks.
     full check, needs the RDS certificate bundle in the generated
     Dockerfile, `NODE_EXTRA_CA_CERTS` and `sslmode=verify-full`, a Mac
     change the spike did not test. Keep it, or ask for the full check.
+34. **A job result from a turned-off seat.** The owner's answer of
+    2026-12-03 to "A seat with Work on tasks off, or turned off" says the
+    seat "may finish a job or review it holds". For Work on tasks off that
+    is what the server does. For a seat the owner has turned off, UX-13b
+    still refuses its job result `forbidden` and leaves the job to its run
+    timeout; the question the owner answered asked only about the join
+    call, `permissions.create` and a held review. Claude kept UX-13b
+    unchanged, the smaller reading. The alternative is to accept a
+    turned-off seat's result until the job's run timeout.
+35. **Purchase gate: who may buy while production runs sandbox keys.**
+    Decided by Claude in a delegated run on 2026-12-02, waiting for the
+    owner. Production runs Stripe sandbox keys, and any verified account
+    could open a Checkout. The account service now reads
+    `BILLING_PURCHASE_ACCOUNTS` (stack parameter
+    `BillingPurchaseAccounts`): empty lets every account start a purchase,
+    `none` lets none, and a list of account UUIDs lets only those; any
+    other value lets none. A purchase is opening or reopening a Checkout
+    or a plan change from the app; the plan list, the state read,
+    receipts, the portal, cancelling, the webhook and the admin page are
+    not gated. A refusal is the service's 503, which the current Mac app
+    shows as "Subscriptions aren't available yet." The default stays
+    empty, so nothing changes until the operator sets it: the owner
+    decides whether production should run with a list of test accounts
+    until the live cutover, and whether `none` is the cutover's pause.
+    See [Pausing purchases](../infra/accounts/README.md#pausing-purchases).
 
 34. **Antigravity and Grok stay off; turn on? (question 31, Q10;
     [ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md)).**

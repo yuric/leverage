@@ -67,7 +67,8 @@ over HTTP or the bundled MCP server. General briefings carry build or
 review instructions as text, and the join instructions bound each job to
 its own material. Prompt agents report their model and effort to the
 roster. Remove ends the token. Connect and Change have Work on tasks,
-Deliver tasks and Create tasks. A Prompt agent with Create tasks can add
+Deliver tasks and Create tasks; with Work on tasks off a seat finishes
+what it holds and takes no new work. A Prompt agent with Create tasks can add
 a task with criteria, and the task log and Activity name the creating
 seat. Credentials lists both kinds of
 credential, with token Add, Refresh, Verify all,
@@ -141,9 +142,10 @@ the local API. The first revision has 32 illustrated prompts. The owner can
 copy a prompt, send it to Ready or save it to Ideas in that project
 ([docs/imaginarium/PRD.md](docs/imaginarium/PRD.md)). A gallery task
 records its catalog entry and version (`task.created` version 3) and shows
-an Imaginarium badge on the board. "Every task needs specific details"
-does not judge a gallery task whose prompt the owner has not edited. A
-gallery task can carry a deploy
+an Imaginarium badge on the board. A task sent to Ready builds in
+`~/Leverage/Imaginarium/<task id>`, which the app makes. "Every task needs
+specific details" does not judge a gallery task whose prompt the owner has
+not edited. A gallery task can carry a deploy
 action (Hosted apps, FR-170 to FR-188): at Submit the helper snapshots its
 local folder, after review it builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting

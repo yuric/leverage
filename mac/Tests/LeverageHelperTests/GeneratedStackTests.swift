@@ -39,6 +39,44 @@ struct GeneratedStackTests {
         #expect(AppManifest.dockerfile(for: HostedManifest(stack: .staticSite)) == "FROM scratch\nCOPY . /site/\n")
     }
 
+    @Test("the events front answers a failing migration with a status 500 body the hosting service refuses",
+          .enabled(if: nodeFolder != nil, "needs Node.js and npm"),
+          arguments: ["process.exit(3);\n", "throw new Error('made-up failure');\n"])
+    func eventsFrontFailedMigration(migrate: String) async throws {
+        let folder = try TemporaryFolder(prefix: "events-front-failing")
+        let app = try folder.folder("app")
+        try write(AppManifest.eventsFront, to: folder.url.appendingPathComponent("events.mjs"))
+        try write(#"{"name": "made-up", "scripts": {"start": "node app.js", "migrate": "node migrate.js"}}"#,
+                  to: app.appendingPathComponent("package.json"))
+        try write("""
+            require("node:http").createServer((req, res) => { res.end("ok"); })
+              .listen(Number(process.env.PORT), "127.0.0.1");
+            """, to: app.appendingPathComponent("app.js"))
+        try write(migrate, to: app.appendingPathComponent("migrate.js"))
+        let port = Int.random(in: 41000...48000)
+        let front = try Subprocess.start(SubprocessRequest(
+            executable: nodeFolder! + "/node", arguments: [folder.url.appendingPathComponent("events.mjs").path],
+            environment: ["PATH": nodeFolder! + ":/usr/bin:/bin", "HOME": folder.url.path, "PORT": String(port)],
+            workingDirectory: app.path, timeLimit: Patience.scaled(.seconds(60))))
+        defer { front.stop() }
+
+        var answered: (Int, String)?
+        let deadline = Date().addingTimeInterval(Patience.seconds(30))
+        while Date() < deadline {
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/events")!)
+            request.httpMethod = "POST"
+            request.httpBody = Data(#"{"leverage": "migrate"}"#.utf8)
+            if let (data, response) = try? await HTTPTransport.uncachedSession.data(for: request),
+               let status = (response as? HTTPURLResponse)?.statusCode {
+                answered = (status, String(decoding: data, as: UTF8.self))
+                break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(answered?.0 == 500)
+        #expect(answered?.1 == #"{"leverage":"migrate","status":500}"#, "not the migrated body")
+    }
+
     @Test("the events front answers warm without running anything, runs migrate, and passes the rest to the app",
           .enabled(if: nodeFolder != nil, "needs Node.js and npm"))
     func eventsFront() async throws {
@@ -79,7 +117,10 @@ struct GeneratedStackTests {
         #expect(await call("POST", "/events", #"{"leverage": "warm"}"#)?.0 == 200)
         #expect(!FileManager.default.fileExists(atPath: app.appendingPathComponent("migrated").path),
                 "warm runs nothing")
-        #expect(await call("POST", "/events", #"{"leverage": "migrate"}"#)?.0 == 200)
+        let migrated = await call("POST", "/events", #"{"leverage": "migrate"}"#)
+        #expect(migrated?.0 == 200)
+        #expect(migrated?.1 == #"{"leverage":"migrate","status":200}"#,
+                "the hosting service counts the migrations done only on exactly this body")
         #expect(FileManager.default.fileExists(atPath: app.appendingPathComponent("migrated").path))
         #expect(await call("POST", "/events", #"{"leverage": "other"}"#)?.0 == 400)
         #expect(await call("POST", "/orders", "x")?.1 == "app POST /orders")

@@ -192,7 +192,8 @@ struct ImaginariumTrySheet: View {
     @State private var model: ImaginariumTryModel
 
     init(entry: ImaginariumCatalog.Entry, catalogVersion: Int, api: any OwnerAPI) {
-        self.init(model: ImaginariumTryModel(entry: entry, catalogVersion: catalogVersion, api: api))
+        self.init(model: ImaginariumTryModel(
+            entry: entry, catalogVersion: catalogVersion, api: api, home: FileManager.default.homeDirectoryForCurrentUser))
     }
 
     /// The sheet on a model already in hand; the tests draw it in each state.

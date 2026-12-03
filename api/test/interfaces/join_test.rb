@@ -178,6 +178,17 @@ class JoinTest < ActionDispatch::IntegrationTest
       assert_includes text, "Submit completed work with `submit_task`."
       assert_empty listed & %w[claim_next_task claim_next_review claim_next_job create_task]
       assert_empty %w[submit_task give_verdict submit_job_result start_action report_action_done] - listed
+      assert_includes text, "- `job`: continue the job you hold."
+
+      # A job the seat holds can be read again with claim_next_job, which
+      # gives no new one while Work is off.
+      @scenario.job(kind: "contract_draft", task: @scenario.task, state: "claimed", seat: seat)
+      join(seat, connection: connection)
+      text = response.parsed_body.fetch("text")
+      listed = listed_operations(text, connection)
+      assert_includes listed, "claim_next_job"
+      assert_empty listed & %w[claim_next_task claim_next_review create_task]
+      assert_includes text, "- `job`: continue the job you hold: `claim_next_job` gives it to you again, never a new one."
     end
 
     test "#{connection} join for a seat turned off leaves out create_task and says why" do
@@ -191,7 +202,7 @@ class JoinTest < ActionDispatch::IntegrationTest
       assert_response :ok
       assert_response_matches_contract
       body = response.parsed_body
-      assert_equal({ "work" => true, "deliver" => true, "create" => true }, body.fetch("permissions"))
+      assert_equal({ "work" => true, "deliver" => true, "create" => false }, body.fetch("permissions"))
       text = body.fetch("text")
       refute_includes text, "`create_task`"
       assert_includes text, "The owner has turned this agent off: you are offered no new work, you may not add tasks, " \
@@ -274,9 +285,11 @@ class JoinTest < ActionDispatch::IntegrationTest
       seat.update!(state)
       join(seat)
       assert_response :ok
-      # A seat turned off reads its own text (no create_task, and why);
-      # everything else is the same.
-      assert_equal instructions.except("text"), response.parsed_body.except("text")
+      # A seat turned off reads its own text (no create_task, and why) and
+      # create false; everything else is the same.
+      expected = instructions.except("text")
+      expected = expected.merge("permissions" => expected.fetch("permissions").merge("create" => false)) unless seat.enabled
+      assert_equal expected, response.parsed_body.except("text")
       assert_equal instructions, response.parsed_body if seat.enabled
       assert_equal before, [ seat.reload.last_polled_at, Event.count, Command.count ]
     end
