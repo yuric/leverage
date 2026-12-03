@@ -38,12 +38,13 @@ enum AnalyticsCopy: OwnerFacingCopy {
     case reasonContractIncomplete, reasonCheckError, reasonRoundsExceeded, reasonActionStopped
     case reasonActionUnconfirmed, reasonClaimGateFailed, reasonRerunLimit, reasonOwnerHold, reasonSeatPaused
     case reasonCredentialLimit, reasonCredentialSignedOut, reasonSnapshotFailed, reasonBuildUnavailable
-    case reasonDeployFailed
+    case reasonDeployFailed, reasonNoImageTool
     case itemQuestion, itemApproval, itemStoppedAction, itemUnconfirmedAction, itemPastLimit, itemRefused
     case itemCheckTooOften, itemCheckCouldNotRun, itemAccess, itemTaskBudget, itemProjectBudget
     case itemSignedOut, itemTokenStopped, itemLimitNoReset, itemNoReviewer, itemOrchestratorOffline
     case itemAgentTaskIncomplete, itemAgentTasksAtLimit, itemAgentRestartFailed, itemReclaimedTask
     case itemSubscription, itemSnapshotFailed, itemBuildUnavailable, itemDeployFailed, itemAppChangeFailed, itemAgentMentionedYou
+    case itemNoImageTool
 
     // Criteria (FR-160).
     case criteria, onCriterion, unattributed, byAgent, agentBuild, reviewCriterion, reworkHeading, reworkTry
@@ -217,6 +218,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .reasonSnapshotFailed: "A work snapshot that failed"
         case .reasonBuildUnavailable: "A build that was not possible"
         case .reasonDeployFailed: "A deploy that failed"
+        case .reasonNoImageTool: "An agent with an image tool"
         case .itemQuestion: "Questions passed on to you"
         case .itemApproval: "Approvals"
         case .itemStoppedAction: "Stopped actions"
@@ -243,6 +245,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .itemBuildUnavailable: "Builds not possible"
         case .itemDeployFailed: "Deploys that failed"
         case .itemAppChangeFailed: "Live app changes that failed"
+        case .itemNoImageTool: "Picture tasks waiting for an image tool"
 
         case .criteria: "Criteria"
         case .onCriterion: "Building on a criterion"
@@ -449,6 +452,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .snapshotFailed: .reasonSnapshotFailed
         case .buildUnavailable: .reasonBuildUnavailable
         case .deployFailed: .reasonDeployFailed
+        case .noImageTool: .reasonNoImageTool
         }
     }
 
@@ -480,6 +484,7 @@ enum AnalyticsCopy: OwnerFacingCopy {
         case .buildUnavailable: .itemBuildUnavailable
         case .deployFailed: .itemDeployFailed
         case .appChangeFailed: .itemAppChangeFailed
+        case .noImageTool: .itemNoImageTool
         }
     }
 

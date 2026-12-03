@@ -297,7 +297,7 @@ step 3.
   Antigravity's file and shell tools, so it replies with full tools under
   the owner's own Antigravity settings
   ([IMPLEMENTATION.md](../IMPLEMENTATION.md#questions-for-the-owner),
-  question 36).
+  question 37).
 
 ## Open questions
 

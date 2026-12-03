@@ -304,6 +304,7 @@ public enum HoldReason: String, Codable, CaseIterable, Sendable {
     case snapshotFailed = "snapshot_failed"
     case buildUnavailable = "build_unavailable"
     case deployFailed = "deploy_failed"
+    case noImageTool = "no_image_tool"
 
     /// Whether an open hold of this reason puts its task in Blocked (`in_blocked`).
     public var isInBlocked: Bool {
@@ -327,6 +328,7 @@ public enum HoldReason: String, Codable, CaseIterable, Sendable {
         case .snapshotFailed: return true
         case .buildUnavailable: return true
         case .deployFailed: return true
+        case .noImageTool: return true
         }
     }
 }
@@ -453,6 +455,7 @@ public enum NeedsYouItem: String, Codable, CaseIterable, Sendable {
     case buildUnavailable = "build_unavailable"
     case deployFailed = "deploy_failed"
     case appChangeFailed = "app_change_failed"
+    case noImageTool = "no_image_tool"
 }
 
 /// registry.json `credential_providers`.
@@ -939,6 +942,7 @@ public enum RuleScopeKind: String, Codable, CaseIterable, Sendable {
 public enum SeatCapability: String, Codable, CaseIterable, Sendable {
     case mention
     case proposeSolutions = "propose_solutions"
+    case imageTool = "image_tool"
 }
 
 /// registry.json `lists.seat_permissions`.

@@ -833,7 +833,7 @@ CREATE TABLE public.seat_capabilities (
     workspace_id uuid NOT NULL,
     seat_id uuid NOT NULL,
     capability text NOT NULL,
-    CONSTRAINT seat_capabilities_kind CHECK ((capability = ANY (ARRAY['mention'::text, 'propose_solutions'::text])))
+    CONSTRAINT seat_capabilities_kind CHECK ((capability = ANY (ARRAY['mention'::text, 'propose_solutions'::text, 'image_tool'::text])))
 );
 
 
@@ -3718,6 +3718,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261203010000'),
 ('20261202013800'),
 ('20261202013700'),
 ('20261202013647'),
