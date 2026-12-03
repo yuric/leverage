@@ -63,6 +63,36 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         _ = try await request("DELETE", path: "subscription/checkout", status: 204)
     }
 
+    /// A GET of subscription/checkout with the plan and expiry the service
+    /// answered Checkout with. An answer about another Checkout is not
+    /// understood.
+    public func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus? {
+        struct Answer: Decodable {
+            struct Checkout: Decodable {
+                let plan: SubscriptionPlan
+                let expiresAt: Date
+                let status: String
+
+                enum CodingKeys: String, CodingKey {
+                    case plan, status
+                    case expiresAt = "expires_at"
+                }
+            }
+
+            let checkout: Checkout?
+        }
+        guard let expiresAt = checkout.expiresAt else { throw SubscriptionServiceError.invalidResponse }
+        let data = try await request("GET", path: "subscription/checkout", status: 200, query: [
+            URLQueryItem(name: "plan", value: checkout.plan.key),
+            URLQueryItem(name: "expires_at", value: expiresAt.formatted(.iso8601)),
+        ])
+        guard let answer = try decode(Answer.self, from: data).checkout else { return nil }
+        guard answer.plan == checkout.plan, answer.expiresAt == expiresAt,
+              let status = SubscriptionCheckoutStatus(rawValue: answer.status)
+        else { throw SubscriptionServiceError.invalidResponse }
+        return status
+    }
+
     public func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL {
         struct Answer: Decodable {
             struct Portal: Decodable { let url: URL }
@@ -139,11 +169,13 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
 
     private func request(
         _ method: String, path: String, status: Int, body: Data? = nil,
-        conflict: SubscriptionServiceError = .invalidResponse, requiresSession: Bool = true
+        conflict: SubscriptionServiceError = .invalidResponse, requiresSession: Bool = true, query: [URLQueryItem] = []
     ) async throws -> Data {
         let stored = (try? sessions.load()).flatMap { $0.isEmpty ? nil : $0 }
         if requiresSession, stored == nil { throw SubscriptionServiceError.signedOut }
-        var request = URLRequest(url: origin.appending(path: path), timeoutInterval: HTTPTransport.requestTimeout)
+        var url = origin.appending(path: path)
+        if !query.isEmpty { url.append(queryItems: query) }
+        var request = URLRequest(url: url, timeoutInterval: HTTPTransport.requestTimeout)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let stored { request.setValue("Bearer \(stored)", forHTTPHeaderField: "Authorization") }

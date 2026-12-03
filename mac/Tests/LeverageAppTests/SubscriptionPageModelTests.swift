@@ -362,7 +362,9 @@ struct SubscriptionPageModelTests {
         #expect(rig.page.sheet == .subscribed(.pro))
     }
 
-    /// A clock whose time the test moves, so no test sleeps until an expiry.
+    // MARK: the end of a waiting sheet (FR-010)
+
+    /// A clock whose time the test moves: the sheet must not care what it says.
     @MainActor
     final class MovableClock {
         let time: Locked<Date>
@@ -375,129 +377,219 @@ struct SubscriptionPageModelTests {
         }
     }
 
-    /// A page waiting on a Checkout that expires 30 minutes after it opened.
-    func expiringRig() async -> (Rig, MovableClock, Date) {
-        let start = Fixture.day("2027-02-01")
-        let moving = MovableClock(start)
-        let rig = Rig(clock: moving.clock)
-        let expires = start.addingTimeInterval(1800)
-        rig.service.checkoutAnswer.value = { SubscriptionCheckout(url: Self.checkoutPage, plan: $0, expiresAt: expires) }
-        rig.page.choose(.plus)
-        await rig.page.continueToCheckout()
-        return (rig, moving, expires)
+    nonisolated static let opened = Fixture.day("2027-02-01")
+    nonisolated static let expires = opened.addingTimeInterval(1800)
+
+    /// The Checkout a page waits on: Plus, expiring 30 minutes after it opened.
+    nonisolated static func plusCheckout(expiring: Date = expires) -> SubscriptionCheckout {
+        SubscriptionCheckout(url: checkoutPage, plan: .plus, expiresAt: expiring)
     }
 
-    @Test("a waiting sheet ends when the expiry passes and the service settles the session with no payment")
-    func waitingEndsAtExpiry() async throws {
-        let (rig, moving, expires) = await expiringRig()
+    /// A page waiting on `plusCheckout()`, whose Mac clock reads `opened`.
+    func waitingRig() async -> (Rig, MovableClock) {
+        let moving = MovableClock(Self.opened)
+        let rig = Rig(clock: moving.clock)
+        rig.service.checkoutAnswer.value = { _ in Self.plusCheckout() }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        return (rig, moving)
+    }
+
+    /// Answers the status of `plusCheckout()` alone; any other Checkout is open.
+    func answerStatus(_ rig: Rig, _ status: SubscriptionCheckoutStatus?) {
+        rig.service.checkoutStatusAnswer.value = { $0 == Self.plusCheckout() ? status : .open }
+    }
+
+    @Test("the poll reads the Checkout it opened and closes the sheet once the service says it expired unpaid")
+    func waitingEndsWhenExpired() async throws {
+        let (rig, _) = await waitingRig()
+        answerStatus(rig, .open)
         let wait = Task { await rig.page.waitForPayment() }
-        try #require(await ShellFixtures.eventually { rig.service.reads.value >= 2 })
-        #expect(rig.page.sheet == .waiting(.plus), "before the expiry the sheet keeps waiting")
-        #expect(rig.service.cancels.value == 0)
-        moving.time.value = expires
+        try #require(await ShellFixtures.eventually { rig.service.checkoutStatusReads.value.count >= 2 })
+        #expect(rig.page.sheet == .waiting(.plus))
+        answerStatus(rig, .expired)
         try #require(await ShellFixtures.eventually { rig.page.sheet == nil })
         await wait.value
         #expect(rig.page.content == .choose)
-        #expect(rig.page.failure == nil)
-        #expect(rig.service.cancels.value == 1, "the open session is settled before the sheet closes")
+        #expect(rig.page.failure == nil && !rig.page.canRetry)
+        #expect(rig.service.checkoutStatusReads.value.allSatisfy { $0 == Self.plusCheckout() })
+        #expect(rig.service.cancels.value == 0, "the app never ends a Checkout on its own")
     }
 
-    @Test("a payment made just before the expiry that the first read after it does not show yet is still confirmed")
-    func paidJustBeforeExpiry() async {
-        let (rig, moving, expires) = await expiringRig()
-        moving.time.value = expires.addingTimeInterval(1)
-        // The service cannot be reached for the settling: the wait goes on, with nothing said.
-        rig.service.cancelFailure.value = SubscriptionServiceError.unreachable
-        await rig.page.settleExpiredCheckout()
-        #expect(rig.page.sheet == .waiting(.plus))
-        #expect(rig.page.failure == nil)
-        // Settled, but the subscription read fails: still waiting.
-        rig.service.cancelFailure.value = nil
+    @Test("a Checkout the service no longer knows ends the wait as an expired one does")
+    func unknownCheckoutEndsTheWait() async {
+        let (rig, _) = await waitingRig()
+        answerStatus(rig, nil)
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == nil)
+        #expect(rig.service.cancels.value == 0)
+    }
+
+    @Test("a payment made just before the expiry whose webhook is slow is waited for, then confirmed")
+    func paidJustBeforeExpiryWithSlowWebhook() async {
+        let (rig, moving) = await waitingRig()
+        moving.time.value = Self.expires.addingTimeInterval(60)
+        answerStatus(rig, .complete)
+        for _ in 0..<3 {
+            await rig.page.checkWaiting()
+            #expect(rig.page.sheet == .waiting(.plus), "paid, but the subscription is not there yet")
+        }
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .subscribed(.plus))
+        #expect(rig.service.cancels.value == 0)
+    }
+
+    @Test("an expired Checkout closes the sheet only after a subscription read that worked shows no plan")
+    func closesOnlyOnAReadThatWorked() async {
+        let (rig, _) = await waitingRig()
+        answerStatus(rig, .expired)
         rig.service.answer.value = .failure(SubscriptionServiceError.unreachable)
-        await rig.page.settleExpiredCheckout()
+        await rig.page.checkWaiting()
         #expect(rig.page.sheet == .waiting(.plus))
-        // The completion arrives afterwards and is confirmed.
-        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
-        await rig.page.settleExpiredCheckout()
-        #expect(rig.page.sheet == .subscribed(.plus))
+        #expect(rig.page.failure == nil, "an unknown outcome is waited out quietly")
+        rig.service.answer(.none)
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == nil)
     }
 
-    @Test("a payment the service settles at the expiry is shown as You're on Plus")
-    func settledPayment() async throws {
-        let (rig, moving, expires) = await expiringRig()
-        moving.time.value = expires
-        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
-        await rig.page.settleExpiredCheckout()
-        #expect(rig.page.sheet == .subscribed(.plus))
+    @Test("when the Checkout's status cannot be read, the sheet keeps waiting with nothing said")
+    func unreadableStatusKeepsWaiting() async {
+        let (rig, _) = await waitingRig()
+        rig.service.checkoutStatusAnswer.value = { _ in throw SubscriptionServiceError.stripeFailed }
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.failure == nil && !rig.page.canRetry)
+        #expect(rig.service.cancels.value == 0)
     }
 
-    @Test("a Cancel under way when the expiry passes is not interrupted, and its failure can still be tried again")
+    @Test("a Mac clock far past the expiry changes nothing while the service says the Checkout is open")
+    func macClockAhead() async {
+        let (rig, moving) = await waitingRig()
+        moving.time.value = Self.expires.addingTimeInterval(86_400)
+        answerStatus(rig, .open)
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.service.cancels.value == 0)
+        #expect(rig.service.checkoutStatusReads.value == [Self.plusCheckout()])
+    }
+
+    @Test("a Mac clock still before the expiry does not hold the sheet once the service says it expired")
+    func macClockBehind() async {
+        let (rig, moving) = await waitingRig()
+        moving.time.value = Self.opened.addingTimeInterval(-86_400)
+        answerStatus(rig, .expired)
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == nil)
+        #expect(rig.service.cancels.value == 0)
+    }
+
+    @Test("a newer Checkout opened elsewhere is never ended: this sheet closes on its own replaced one")
+    func newerCheckoutElsewhere() async {
+        let (rig, _) = await waitingRig()
+        // Another window opened Pro: the service expired the Plus Checkout and Pro is open.
+        answerStatus(rig, .expired)
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == nil)
+        #expect(rig.service.cancels.value == 0)
+        #expect(rig.service.checkoutStatusReads.value == [Self.plusCheckout()], "only its own Checkout is asked about")
+    }
+
+    @Test("a newer Checkout paid elsewhere shows its plan on the waiting sheet")
+    func newerCheckoutPaidElsewhere() async {
+        let (rig, _) = await waitingRig()
+        answerStatus(rig, .expired)
+        rig.service.answer(.active(plan: .pro, renewsOn: Self.renews))
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .subscribed(.pro))
+        #expect(rig.service.cancels.value == 0)
+    }
+
+    @Test("Open checkout again while a status read is under way: the answer about the earlier Checkout is set aside")
+    func reopenedDuringStatusRead() async throws {
+        let (rig, _) = await waitingRig()
+        let later = Self.plusCheckout(expiring: Self.expires.addingTimeInterval(3600))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.checkoutStatusGate.value = gate
+        answerStatus(rig, .expired)
+        let check = Task { await rig.page.checkWaiting() }
+        try #require(await ShellFixtures.eventually { rig.service.checkoutStatusReads.value.count == 1 })
+        rig.service.checkoutAnswer.value = { _ in later }
+        await rig.page.openCheckoutAgain()
+        release.finish()
+        await check.value
+        #expect(rig.page.sheet == .waiting(.plus))
+        rig.service.checkoutStatusGate.value = nil
+        await rig.page.checkWaiting()
+        #expect(rig.service.checkoutStatusReads.value.last == later, "the poll now asks about the Checkout reopened")
+        #expect(rig.page.sheet == .waiting(.plus))
+    }
+
+    @Test("a Cancel under way when the Checkout expires is not overtaken; its failure goes once the poll closes the sheet")
     func cancelAcrossExpiry() async throws {
-        let (rig, moving, expires) = await expiringRig()
+        let (rig, _) = await waitingRig()
         let (gate, release) = AsyncStream<Void>.makeStream()
         rig.service.cancelGate.value = gate
         rig.service.cancelFailure.value = SubscriptionServiceError.unreachable
+        answerStatus(rig, .expired)
         let cancel = Task { await rig.page.cancelCheckout() }
         try #require(await ShellFixtures.eventually { rig.service.cancels.value == 1 })
-        moving.time.value = expires
-        await rig.page.settleExpiredCheckout()
-        #expect(rig.service.cancels.value == 1, "the expiry does not start a second cancel")
-        #expect(rig.page.sheet == .waiting(.plus))
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .waiting(.plus), "the poll leaves the sheet to the Cancel under way")
+        #expect(rig.service.checkoutStatusReads.value.isEmpty)
         release.finish()
         await cancel.value
         #expect(rig.page.sheet == .waiting(.plus))
         #expect(rig.page.failure == .unreachable && rig.page.canRetry)
-        rig.service.cancelGate.value = nil
-        rig.service.cancelFailure.value = nil
-        await rig.page.retry()
-        #expect(rig.page.sheet == nil && rig.page.failure == nil)
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == nil)
+        #expect(rig.page.failure == nil && !rig.page.canRetry, "no Try again is left for a sheet that is gone")
+        #expect(rig.service.cancels.value == 1)
     }
 
-    @Test("a Checkout with no expiry keeps waiting however late it is")
-    func noExpiryKeepsWaiting() async {
-        let moving = MovableClock(Fixture.day("2027-02-01"))
-        let rig = Rig(clock: moving.clock)
-        rig.page.choose(.plus)
-        await rig.page.continueToCheckout()
-        moving.time.value = Fixture.day("2027-03-01")
-        await rig.page.settleExpiredCheckout()
+    @Test("a Cancel that failed is forgotten when the next poll finds the payment")
+    func cancelFailedThenPaid() async {
+        let (rig, _) = await waitingRig()
+        rig.service.cancelFailure.value = SubscriptionServiceError.unreachable
+        await rig.page.cancelCheckout()
+        #expect(rig.page.failure == .unreachable && rig.page.canRetry)
+        answerStatus(rig, .complete)
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .subscribed(.plus))
+        #expect(rig.page.failure == nil && !rig.page.canRetry)
+    }
+
+    @Test("signed out while waiting: every read is refused, the sheet waits with nothing said and nothing ended")
+    func signedOutWhileWaiting() async throws {
+        let (rig, _) = await waitingRig()
+        rig.service.answer.value = .failure(SubscriptionServiceError.signedOut)
+        rig.service.checkoutStatusAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+        let wait = Task { await rig.page.waitForPayment() }
+        try #require(await ShellFixtures.eventually { rig.service.checkoutStatusReads.value.count >= 3 })
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.failure == nil)
+        #expect(rig.service.cancels.value == 0)
+        wait.cancel()
+        await wait.value
         #expect(rig.page.sheet == .waiting(.plus))
         #expect(rig.service.cancels.value == 0)
     }
 
-    @Test("Open checkout again takes the expiry of the session the service answers with")
-    func reopenedSessionExpiry() async {
-        let start = Fixture.day("2027-02-01")
-        let moving = MovableClock(start)
-        let rig = Rig(clock: moving.clock)
-        let first = start.addingTimeInterval(600)
-        let second = start.addingTimeInterval(7200)
-        let answered = Locked(first)
-        rig.service.checkoutAnswer.value = { [answered] in
-            SubscriptionCheckout(url: Self.checkoutPage, plan: $0, expiresAt: answered.value)
-        }
+    @Test("a Checkout the service gave no expiry cannot be named, so the sheet waits for the payment or Cancel")
+    func noExpiryKeepsWaiting() async {
+        let rig = Rig()
         rig.page.choose(.plus)
         await rig.page.continueToCheckout()
-        answered.value = second
-        await rig.page.openCheckoutAgain()
-        moving.time.value = first.addingTimeInterval(60)
-        await rig.page.settleExpiredCheckout()
-        #expect(rig.page.sheet == .waiting(.plus), "the first session's expiry no longer applies")
-        moving.time.value = second
-        await rig.page.settleExpiredCheckout()
-        #expect(rig.page.sheet == nil)
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.service.checkoutStatusReads.value.isEmpty)
+        #expect(rig.service.cancels.value == 0)
     }
 
-    @Test("a new page after a restart does not wait for an expired session")
+    @Test("a new page after a restart does not wait for an earlier Checkout")
     func restartDoesNotResurrectTheWait() async {
-        let start = Fixture.day("2027-02-01")
-        let moving = MovableClock(start)
-        let rig = Rig(clock: moving.clock)
-        rig.service.checkoutAnswer.value = {
-            SubscriptionCheckout(url: Self.checkoutPage, plan: $0, expiresAt: start.addingTimeInterval(1800))
-        }
-        rig.page.choose(.plus)
-        await rig.page.continueToCheckout()
+        let (rig, moving) = await waitingRig()
         #expect(rig.page.sheet == .waiting(.plus))
         let relaunched = Rig(stored: rig.store.stored.value, clock: moving.clock)
         #expect(relaunched.page.sheet == nil, "the wait is kept in memory only")

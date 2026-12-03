@@ -18,6 +18,7 @@ Rails.application.routes.draw do
   post "/workspace_grants/redeem", to: "workspace_grants#redeem"
   get "/subscription", to: "subscriptions#show"
   get "/subscription/plans", to: "subscription_plans#index"
+  get "/subscription/checkout", to: "subscriptions#checkout"
   post "/subscription/checkout", to: "subscriptions#create_checkout"
   delete "/subscription/checkout", to: "subscriptions#destroy_checkout"
   post "/subscription/portal", to: "subscriptions#create_portal"

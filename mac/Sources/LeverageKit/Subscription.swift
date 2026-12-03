@@ -456,6 +456,12 @@ public struct SubscriptionCheckout: Equatable, Sendable {
     }
 }
 
+/// What the service knows of one Checkout the app opened (FR-010): still
+/// open, paid, or ended with nothing paid.
+public enum SubscriptionCheckoutStatus: String, Equatable, Sendable {
+    case open, complete, expired
+}
+
 /// A page of Stripe's customer portal the service can open straight at
 /// (FR-013 to FR-015). With no flow the portal opens at its front page,
 /// which lists the receipts.
@@ -504,6 +510,11 @@ public protocol SubscriptionServiceClient: Sendable {
     func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout
     /// Expires the owner's open Checkout Session, if there is one (FR-010).
     func cancelCheckout() async throws
+    /// Whether `checkout`, named by the plan and expiry the service gave
+    /// it, is still open (FR-010). Reads and changes nothing, so it never
+    /// ends another Checkout. Nil when the service has no such Checkout
+    /// for this owner.
+    func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus?
     /// Opens Stripe's customer portal, at `flow` when one is given.
     func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL
     /// The owner's paid receipts, newest first (FR-012).
@@ -537,6 +548,10 @@ public struct NoSubscriptionService: SubscriptionServiceClient {
     }
 
     public func cancelCheckout() async throws { throw SubscriptionServiceError.notSetUp }
+
+    public func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus? {
+        throw SubscriptionServiceError.notSetUp
+    }
 
     public func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL {
         throw SubscriptionServiceError.notSetUp

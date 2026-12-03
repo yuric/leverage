@@ -94,6 +94,15 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
     public let cancels = Locked(0)
     /// When set, `cancelCheckout` waits for this stream to finish before it answers.
     public let cancelGate = Locked<AsyncStream<Void>?>(nil)
+    /// What `checkoutStatus` answers, given the Checkout; open until a test
+    /// says otherwise.
+    public let checkoutStatusAnswer = Locked<@Sendable (SubscriptionCheckout) throws -> SubscriptionCheckoutStatus?>({ _ in
+        .open
+    })
+    /// The Checkouts whose status was asked, in order.
+    public let checkoutStatusReads = Locked<[SubscriptionCheckout]>([])
+    /// When set, `checkoutStatus` waits for this stream to finish before it answers.
+    public let checkoutStatusGate = Locked<AsyncStream<Void>?>(nil)
     /// What `openPortal` answers, given the flow.
     public let portalAnswer = Locked<@Sendable (SubscriptionPortalFlow?) throws -> URL>({ _ in
         throw SubscriptionServiceError.notSetUp
@@ -156,6 +165,12 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
         cancels.update { $0 += 1 }
         if let gate = cancelGate.value { for await _ in gate {} }
         if let error = cancelFailure.value { throw error }
+    }
+
+    public func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus? {
+        checkoutStatusReads.update { $0.append(checkout) }
+        if let gate = checkoutStatusGate.value { for await _ in gate {} }
+        return try checkoutStatusAnswer.value(checkout)
     }
 
     public func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL {

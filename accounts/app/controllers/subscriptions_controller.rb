@@ -47,6 +47,24 @@ class SubscriptionsController < ActionController::API
     render json: { checkout: { url: result.url, plan: result.plan, expires_at: result.expires_at&.utc&.iso8601 } }, status: :created
   end
 
+  # Whether one Checkout attempt the app opened is still open, named by the
+  # plan and expiry the service gave it (FR-010). It reads and changes
+  # nothing: a row still open past its expiry by this clock is read from
+  # Stripe, and the webhook or the next Checkout call records it. An
+  # attempt this account has no row for is answered as none.
+  def checkout
+    plan = params[:plan]
+    expires_at = begin
+      Time.iso8601(params[:expires_at].to_s)
+    rescue ArgumentError
+      nil
+    end
+    return problem("Name the Checkout by its plan and expiry.", :unprocessable_entity) unless plan.is_a?(String) && expires_at
+
+    attempt = CheckoutAttempt.current_environment.where(user: @user, plan: plan, expires_at: expires_at).order(:id).last
+    render json: { checkout: attempt && { plan: attempt.plan, expires_at: attempt.expires_at.utc.iso8601, status: checkout_status(attempt) } }
+  end
+
   def destroy_checkout
     Billing::Checkout.cancel(@user)
     head :no_content
@@ -74,6 +92,12 @@ class SubscriptionsController < ActionController::API
 
     next_payment = Billing::NextPayment.for(@user, row)
     next_payment ? shown.merge(next_payment: next_payment) : shown
+  end
+
+  def checkout_status(attempt)
+    return attempt.status unless attempt.status == "open" && attempt.stripe_session_id && attempt.expires_at <= Time.current
+
+    Billing.client.v1.checkout.sessions.retrieve(attempt.stripe_session_id).status
   end
 
   # Checkout and Change plan accept only a plan that is offered now.
