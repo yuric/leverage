@@ -581,6 +581,28 @@ Hard-to-reverse choices are recorded as ADRs in [adr/](adr/). Smaller choices
 an agent made without the owner are listed here until the owner has seen
 them.
 
+**Where a decision is published.** Each decision, the owner's or one made
+for him, is marked for one of three places:
+
+- **This repository**, the default. Every decision this file records is
+  marked so.
+- **The restricted operator record**, which the operator keeps outside
+  this repository, for a decision whose content is private: contact
+  details, account identifiers, credential locations or security
+  findings. This repository names the decision only, as "recorded in the
+  restricted operator record", with none of its content. So far: the
+  recipients of the Hosted apps spend alerts, the account service's alarm
+  address, and the identifiers of the apps account and its operator IAM
+  user. The decisions to use a new operator IAM user and to create the
+  AWS Organization as root are in this repository.
+- **Nowhere**, for a decision about how a session coordinates its own
+  work that changes nothing in the product or this repository, such as
+  the merge order of open pull requests or how often a session updates
+  its private tracker.
+
+A decision lands in this repository whenever it is marked so; its private
+details never do.
+
 - **Imaginarium gallery defaults (2026-11-24).** The build answered the
   gallery's open questions for itself. Gallery tasks sent to Ready build
   in `~/Leverage/Imaginarium/<task id>`, the owner's answer of question
@@ -654,6 +676,63 @@ them.
   - Gemini: keep it, and show no warning when a Gemini login is added. This
     closes question 20.
   - The admin page's source: "Keep it public". Said on 2026-12-01.
+- **Whose choice each part is.** Where an owner's answer and the
+  implementer's choices meet, this says which part is whose.
+  - Plan features (question 32). The owner's: Agents connected and Hosted
+    apps as what a plan limits, an on or off checkbox and a count for each
+    feature on each plan with defaults picked for him, and one free hosted
+    app for everybody (2026-12-01). "Projects / workspaces" and "Directing
+    features" were offered as plan limits and not selected. The
+    implementer's (Claude's): every other number in
+    [the defaults](subscription/plan-features.md#defaults), and the extra
+    locks, which make Chat and delegation, Analytics and Imaginarium
+    features a plan can turn off and turn Chat and delegation and
+    Analytics off for No subscription. These wait for the owner with the
+    rest of question 32.
+  - Tags (FR-142 to FR-145). On 2026-12-01 the owner first selected "Tags
+    stop claims" among the Directing agents working assumptions to change,
+    then replaced that selection with his own description of Blocked and
+    Warning tags the same day. FR-142 to FR-145 carry that description,
+    not the first selection.
+- **Approvals the owner gave for edits to accepted records.**
+  - On 2026-12-01 (UTC) the owner approved the edit to the accepted
+    [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md)
+    ("ADR 0009 edit is fine") and the note added to the accepted
+    [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md)
+    ("ADR 0017 note is fine too"). The ADR 0009 edit shipped in
+    [#80](https://github.com/yuric/leverage/pull/80) and the ADR 0017 note
+    in [#83](https://github.com/yuric/leverage/pull/83). #83 also added a
+    note to ADR 0009, which the record does not show the owner approving
+    on its own. Reading either ADR as a whole still waits (see
+    [Waiting for the owner](#waiting-for-the-owner)).
+  - Deleting an account with a subscription
+    ([#82](https://github.com/yuric/leverage/pull/82),
+    [ADR 0023](adr/0023-the-subscription-service.md#deleting-an-account-that-has-a-stripe-customer)).
+    The owner chose the refusal and deletion rule ("go with your plan").
+    Expiring an open Checkout Session at deletion was the
+    managing agent's addition, reported to the owner, who did not object;
+    it is not the owner's decision, and ADR 0023 marks it as the
+    orchestrator's.
+- **Merges that missed the review policy.** The policy above asks for an
+  adversarial review of every pull request or milestone; the owner gave it
+  on 2026-12-02 (UTC). These merges did not meet it. They are history, not
+  exceptions the policy allows, and GitHub records no review on any of
+  them:
+  - [#113](https://github.com/yuric/leverage/pull/113) and
+    [#115](https://github.com/yuric/leverage/pull/115) merged at 00:37
+    and 00:46 UTC, before the instruction.
+  - [#118](https://github.com/yuric/leverage/pull/118) merged at 01:02
+    UTC, minutes before the instruction by the session's record, and was
+    reviewed only after the merge.
+  - [#123](https://github.com/yuric/leverage/pull/123), the follow-ups
+    from that review, merged at 01:12 UTC with no second review.
+  - [#124](https://github.com/yuric/leverage/pull/124): its first
+    revision had an adversarial review. Its final revision, `b689ad27`,
+    which addressed the findings, was checked only by the session that
+    wrote it, and merged two minutes after that commit.
+  - Dependabot's [#119](https://github.com/yuric/leverage/pull/119) to
+    [#122](https://github.com/yuric/leverage/pull/122) merged from 01:28
+    to 01:49 UTC with no review.
 - **Approval eval budget (2026-11-24).** The owner added three main runs
   per model across Orchestrator and General mode so Codex and Antigravity
   can repeat both. [ADR
