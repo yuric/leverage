@@ -1,5 +1,5 @@
 ### Security
 
-- The account service image takes Debian's current security versions of
-  zstd and the shadow login files, which removes those findings from its
-  registry scan.
+- The account service image upgrades `libzstd1` and shadow's `login.defs`
+  and `passwd` to the versions Debian currently offers. The registry scan
+  of the next pushed image shows which findings remain.
