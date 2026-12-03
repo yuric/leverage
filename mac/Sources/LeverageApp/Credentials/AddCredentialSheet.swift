@@ -329,8 +329,8 @@ struct CredentialInstallActions: View {
                 }
                 if let manual = ask.manual {
                     Button(manual.copyLabel.text) {
-                        manual.copy()
-                        copied = true
+                        copied = manual.copy()
+                        guard copied else { return }
                         copyCount += 1
                         AccessibilityNotification.Announcement(CredentialsCopy.installCopied.text).post()
                     }

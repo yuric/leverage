@@ -144,6 +144,16 @@ struct ToolInstaller: Sendable {
         guard let provider = request.params.provider, let entry = ProviderCatalog.entry(for: provider.rawValue),
               let installer = entry.installer.value
         else { return failed(.notInstalled) }
+        func installed(_ tool: LocatedTool) -> HelperRequestResult {
+            HelperRequestResult(outcome: .finished, checks: [HelperCheckResult(check: .toolInstalled, passed: true)],
+                                toolVersion: tool.version)
+        }
+        // The owner may have installed manually after this request was queued.
+        let locator = ToolLocator(settings: settings, timings: timings)
+        if let existing = await locator.locate(entry) {
+            log.info("Existing executable for \(entry.id) passed its version check")
+            return installed(existing)
+        }
         do {
             try await install(entry, from: installer)
         } catch let failure as Failure {
@@ -158,7 +168,6 @@ struct ToolInstaller: Sendable {
             log.warning("Could not prepare or unpack installer files for \(entry.id)")
             return failed(nil)
         }
-        let locator = ToolLocator(settings: settings, timings: timings)
         log.info("Finding the executable for \(entry.id)")
         guard let path = locator.find(entry) else {
             log.warning("Installer finished but \(entry.id)'s executable was not found")
@@ -171,9 +180,7 @@ struct ToolInstaller: Sendable {
         }
         // The executable path and its version output can contain account data.
         log.info("Installed executable for \(entry.id) passed its version check")
-        return HelperRequestResult(
-            outcome: .finished, checks: [HelperCheckResult(check: .toolInstalled, passed: true)],
-            toolVersion: tool.version)
+        return installed(tool)
     }
 }
 

@@ -153,8 +153,8 @@ The operator command records a candidate, installs the exact disk image on
 the designated physical test Mac, and checks Gatekeeper and first launch.
 For the installer beta, first launch must reach the hosted sign-in screen.
 Public signup has separate [acceptance criteria](first-public-release.md).
-During the beta rehearsal, make a read-only GET of each installer catalog
-URL and record the final HTTPS destination and status. Compare the
+During the beta rehearsal, use macOS URLSession to make a read-only GET
+of each installer catalog URL and record the final HTTPS destination and status. Compare the
 destination against that harness's exact allow-list. Then rehearse the
 actual installer in a clean helper environment and record the executable
 location and version.
@@ -325,11 +325,12 @@ For a missing tool with a documented installer, Add credential and setup
 offer Install and a manual command to copy into Terminal. The helper log
 names download, execution, executable discovery and version checking.
 If the app stops waiting for an install, use Check install status to
-follow the same request. If the helper stopped after picking it up, Retry
-install can start a replacement 15 minutes after pickup. The manual command
-is available throughout. If you install manually while Add is still
-checking, it detects the executable and continues. If Add has timed out,
-choose Retry to check the installed tool.
+follow the same request. Restarting the helper ends unfinished install requests.
+If a pickup stalls without a restart, Retry install can replace it after
+15 minutes. The manual command is available throughout. If you install
+manually while Add is still checking, it detects the executable and
+continues. If Add has timed out, choose Retry next to Cancel to check the
+installed tool.
 
 When a check waits and no seat counts as present for the orchestrator,
 the health line and Needs you show the offline state. A General seat

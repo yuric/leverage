@@ -101,7 +101,8 @@ final class AddCredentialModel {
         }
 
         @MainActor
-        func copy(to board: NSPasteboard = .general) {
+        @discardableResult
+        func copy(to board: NSPasteboard = .general) -> Bool {
             Pasteboard.copy(text, to: board)
         }
     }
@@ -215,6 +216,11 @@ final class AddCredentialModel {
     func pick(_ choice: Provider) {
         guard step == .pickProvider,
               let selected = providers.first(where: { $0.provider == choice }), !selected.isAdded else { return }
+        if selection?.provider != selected.provider {
+            pendingInstall = nil
+            installKey = nil
+            offerInstallRetry = false
+        }
         selection = selected
         failure = nil
         planRefusal = nil

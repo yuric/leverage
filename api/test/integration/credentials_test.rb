@@ -64,6 +64,53 @@ class CredentialsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "install status reads without waiting and Retry recovers the same request or a stale pickup" do
+    @helper = complete("issue_helper_token", body: { "name" => "Made-up helper" }).fetch("helper_token")
+    route = { "provider" => "codex" }
+    id = complete("install_tool", ids: route, body: { "confirmed" => true }).fetch("helper_request_id")
+    assert_equal id, pickup("install_tool").fetch("id")
+    status = lambda do
+      call("get_helper_request", token: @owner, ids: id_path(id), query: { "wait" => 0 })
+      assert_response :ok
+      assert_response_matches_contract
+      response.parsed_body.fetch("request")
+    end
+    assert_equal "picked_up", status.call.fetch("state")
+    retry_body = { "confirmed" => true, "previous_request_id" => id }
+    assert_equal id, complete("install_tool", ids: route, body: retry_body).fetch("helper_request_id")
+    call("install_tool", token: @owner, ids: { "provider" => "claude" }, key: new_key, body: retry_body)
+    assert_response :not_found
+    assert_response_matches_contract
+
+    picked_up = 16.minutes.ago
+    HelperRequest.find(id).update!(requested_at: picked_up, picked_up_at: picked_up)
+    replacement = complete("install_tool", ids: route, body: retry_body).fetch("helper_request_id")
+    refute_equal id, replacement
+    assert_equal "failed", status.call.fetch("state")
+    assert_empty status.call.fetch("result").fetch("checks")
+    assert_equal id, complete("install_tool", ids: route, body: retry_body).fetch("helper_request_id")
+    assert_equal replacement, pickup("install_tool").fetch("id")
+  end
+
+  test "restarting the helper ends both queued and picked-up installs without waiting for recovery" do
+    @helper = complete("issue_helper_token", body: { "name" => "First helper" }).fetch("helper_token")
+    previous = %w[codex claude].to_h do |provider|
+      id = complete("install_tool", ids: { "provider" => provider }, body: { "confirmed" => true }).fetch("helper_request_id")
+      [ provider, id ]
+    end
+    assert_equal previous["codex"], pickup("install_tool").fetch("id")
+    @helper = complete("issue_helper_token", body: { "name" => "Restarted helper" }).fetch("helper_token")
+    previous.each do |provider, id|
+      call("get_helper_request", token: @owner, ids: id_path(id), query: { "wait" => 0 })
+      assert_response :ok
+      assert_response_matches_contract
+      assert_equal "failed", response.parsed_body.dig("request", "state")
+      replacement = complete("install_tool", ids: { "provider" => provider }, body: { "confirmed" => true }).fetch("helper_request_id")
+      refute_equal id, replacement
+      assert_equal replacement, pickup("install_tool").fetch("id")
+    end
+  end
+
   test "credential changes go through all three interfaces and the log replays and passes its audit" do
     @helper = complete("issue_helper_token", body: { "name" => "Made-up helper" }).fetch("helper_token")
     spare = add_account("Spare login", "claude")

@@ -635,6 +635,54 @@ struct AddCredentialModelTests {
         #expect(Fixtures.calls(api, .installTool).count == 1)
     }
 
+    @Test("switching providers after a refused Add does not recover the prior provider's installer",
+          arguments: [false, true])
+    func newProviderInstall(unanswered: Bool) async throws {
+        let api = owner(answers: [failing(.toolInstalled, .notInstalled, install: offer)])
+        let first = installRequestID, second = UUID(), check = requestID
+        let status = Locked(Fixtures.request(first, kind: .installTool, state: .pickedUp))
+        let model: AddCredentialModel
+        if unanswered {
+            api.script { $0.installTool = { _, _ in throw URLError(.networkConnectionLost) } }
+            model = makeModel(api)
+            await start(model)
+            await model.signIn()
+            await model.install()
+        } else {
+            model = await slowInstall(api: api, status: status, replacement: second)
+            await model.install() // The old request has been picked up and offers Retry.
+        }
+        let oldReads = Locked(0)
+        api.script { answers in
+            answers.addCredential = { request, key in
+                if request.provider == .claude {
+                    return .refused(.init(code: .duplicateName, ruleID: nil, reason: nil), key: key.value, command: .addCredential)
+                }
+                return .completed(.init(credentialID: request.credentialID, helperRequestID: check), key: key.value, command: .addCredential)
+            }
+            let prior = answers.helperRequest
+            answers.helperRequest = { id, wait, after in
+                if id == first { oldReads.update { $0 += 1 }; return status.value }
+                if id == second { return Fixtures.request(second, kind: .installTool, state: .finished, result: Fixtures.finished()) }
+                return try await prior(id, wait, after)
+            }
+            answers.installTool = { _, key in Fixtures.plain(.installTool, key: key, helperRequest: second) }
+        }
+        await model.retry()
+        try #require(model.step == .nameIt)
+        model.back()
+        model.pick(.codex)
+        await model.signIn()
+        #expect(model.installButton == .installButton)
+        await model.install()
+        let commands = Fixtures.calls(api, .installTool)
+        try #require(commands.count == 2)
+        #expect(oldReads.value == 0)
+        #expect(commands[0].key != commands[1].key)
+        #expect(commands[1].path["provider"] == "codex")
+        #expect(commands[1].body == .object(["confirmed": .bool(true)]))
+    }
+
     @Test("Copy uses the trusted catalog's exact command for each installable tool", arguments: [
         (Provider.claude, "curl -fsSL https://claude.ai/install.sh | bash"),
         (.codex, "curl -fsSL https://chatgpt.com/codex/install.sh | sh"),
@@ -652,7 +700,7 @@ struct AddCredentialModelTests {
         let manual = try #require(model.installAsk?.manual)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        manual.copy(to: board)
+        #expect(manual.copy(to: board))
         #expect(manual.text == expected)
         #expect(board.string(forType: .string) == expected)
         model.cancel()
@@ -681,7 +729,7 @@ struct AddCredentialModelTests {
         let manual = AddCredentialModel.ManualInstall(installer: installer, executable: "tool")
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        manual.copy(to: board)
+        #expect(manual.copy(to: board))
         let copied = try #require(board.string(forType: .string))
         #expect(copied == "curl -fsSL 'https://download.example.invalid/install?channel=it'\\''s-safe&cpu=arm64' | sh")
         // Replace both programs before evaluating the pasted text. curl prints its
@@ -692,7 +740,8 @@ struct AddCredentialModelTests {
             \(copied)
             """
         for shell in ["/bin/zsh", "/bin/sh"] {
-            let status = try await Subprocess.run(.init(executable: shell, arguments: ["-c", rehearsal],
+            let arguments = (shell == "/bin/zsh" ? ["-f"] : []) + ["-c", rehearsal]
+            let status = try await Subprocess.run(.init(executable: shell, arguments: arguments,
                 environment: [:], timeLimit: .seconds(5)))
             #expect(status.succeeded)
             #expect(String(decoding: status.standardOutput, as: UTF8.self) == url.absoluteString)
@@ -774,7 +823,7 @@ struct AddCredentialModelTests {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let manual = try #require(model.installAsk?.manual)
-        manual.copy(to: board)
+        #expect(manual.copy(to: board))
         #expect(board.string(forType: .string) == "curl -fsSL https://claude.ai/install.sh | bash")
         manualInstalled.value = true
         await task.value
@@ -790,7 +839,7 @@ struct AddCredentialModelTests {
         let manual = AddCredentialModel.ManualInstall(installer: archive, executable: "tool")
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        manual.copy(to: board)
+        #expect(manual.copy(to: board))
         #expect(manual == .archive(url, program: "tool", executable: "tool"))
         #expect(manual.copyLabel.text == "Copy link")
         #expect(manual.instructions.contains("Download and unpack the archive"))
@@ -809,6 +858,7 @@ struct AddCredentialModelTests {
         #expect(await ShellFixtures.eventually { model.installAsk != nil })
         #expect(model.installAsk?.text == "Leverage can't install Grok Build yet. Install it, and Leverage continues on its own.")
         #expect(model.installAsk?.canInstall == false)
+        #expect(model.installAsk?.manual == nil)
         await model.install()
         #expect(Fixtures.calls(owner, .installTool).isEmpty)
         model.cancel()

@@ -137,6 +137,12 @@ struct ToolInstallerTests {
             _ = try await missing.fetch(allowed.url, into: into)
         }
 
+        let unavailable = HTTPSDownload(installer: allowed, session: StubURLProtocol.session(
+            host: "dl.example.test", answer: .init(status: 503, body: Data())))
+        await #expect(throws: ToolInstaller.Failure.unreachable) {
+            _ = try await unavailable.fetch(allowed.url, into: into)
+        }
+
         #expect(!HTTPSDownload.accepts(
             finalURL: URL(string: "https://elsewhere.example.test/install.sh")!, for: allowed))
         #expect(HTTPSDownload.accepts(finalURL: allowed.url, for: allowed))
@@ -193,7 +199,7 @@ struct ToolInstallerTests {
         (ToolInstaller.Failure.refusedAddress, HelperCheckFailure.rejected), (.unreachable, .unreachable),
     ])
     func installDownloadFailures(failure: ToolInstaller.Failure, expected: HelperCheckFailure) async throws {
-        let rig = try HelperRig()
+        let rig = try HelperRig(emptyToolDir: true)
         let installer = ToolInstaller(settings: rig.settings, timings: fastTimings, fetch: { _, _ in throw failure })
         let result = await installer.handle(helperRequest(.installTool, params: .init(provider: .claude)))
         #expect(result.outcome == .failed)
@@ -214,9 +220,9 @@ struct ToolInstallerTests {
 
     @Test("an installer exceeding its execution limit reports timed out")
     func installExecutionLimit() async throws {
-        let rig = try HelperRig()
+        let rig = try HelperRig(emptyToolDir: true)
         let script = rig.folder.path("slow-installer.sh")
-        try Data("/bin/sleep 5\n".utf8).write(to: script)
+        try Data("exec /bin/sleep 120\n".utf8).write(to: script)
         var timings = fastTimings
         timings.installLimit = .milliseconds(25)
         let installer = ToolInstaller(settings: rig.settings, timings: timings, fetch: Downloads(file: script).fetch)
@@ -249,6 +255,17 @@ struct ToolInstallerTests {
         let installer = try #require(ProviderCatalog.entry(for: provider)?.installer.value)
         let finalURL = try #require(URL(string: destination))
         #expect(HTTPSDownload.accepts(finalURL: finalURL, for: installer) == permitted)
+    }
+
+    @Test("a queued installer finds a manual installation completed before pickup")
+    func manualInstallBeforePickup() async throws {
+        let rig = try HelperRig()
+        let downloads = Downloads(file: rig.tools.installer)
+        let installer = ToolInstaller(settings: rig.settings, timings: fastTimings, fetch: downloads.fetch)
+        let result = await installer.handle(helperRequest(.installTool, params: .init(provider: .claude)))
+        #expect(result.outcome == .finished)
+        #expect(result.toolVersion == "0.0.1 (Claude Code stand-in)")
+        #expect(downloads.addresses.isEmpty)
     }
 
     @Test("an install_tool request installs the tool and reports it installed with its version")

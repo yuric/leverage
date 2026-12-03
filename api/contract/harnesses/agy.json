@@ -97,7 +97,7 @@
       "evidence": "help"
     },
     "tool.installer": {
-      "source": "https://antigravity.google/docs/cli/tutorial",
+      "source": "https://antigravity.google/docs/getting-started?tab=cli",
       "evidence": "documented",
       "note": "Use `curl -fsSL https://antigravity.google/cli/install.sh | bash` on macOS."
     },
