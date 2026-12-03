@@ -269,6 +269,21 @@ After step 1, steps 2, 4 and 6 touch separate files and can run in
 parallel. Steps 3 and 5 both change the reference runner, so step 5 follows
 step 3.
 
+## Decided questions
+
+- **Isolation for app-run agents' chat replies and recommendations.**
+  Decided by the owner on 2026-12-03: "Allow best-effort". App-run agents
+  may reply in chat and give recommendations using each tool's own
+  read-only flags, even though no shipping harness can prove its file and
+  shell access fully off. Today FR-131 lets only a harness that can turn
+  those tools off declare `mention`, and FR-139 dispatches a recommendation
+  only to a seat that declared `propose_solutions`. A separate pull request
+  changes the runner, the harness descriptors, FR-131, FR-139 and the Risks
+  row "Agents the app runs share the owner's Mac and user account" to say
+  that best-effort isolation is accepted and that the briefing says so
+  ([IMPLEMENTATION.md](../IMPLEMENTATION.md#questions-for-the-owner),
+  question 31, Q10).
+
 ## Open questions
 
 1. Should a mention reply be allowed to add a comment or a tag on the task it
