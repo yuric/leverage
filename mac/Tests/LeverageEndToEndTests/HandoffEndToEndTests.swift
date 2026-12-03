@@ -22,6 +22,10 @@ private func wholeLog(_ world: HandoffWorld) async -> [EventRecord] {
     await world.follower.seen.sorted { $0.seq < $1.seq }
 }
 
+private func resolvedPath(_ path: String) -> String {
+    URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+}
+
 private func firstPassed(_ events: [EventRecord], task: UUID) throws -> EventRecord {
     try #require(events.first { $0.taskID == task && $0.type == .criterionPassed }, "criterion 1 passed")
 }
@@ -65,6 +69,16 @@ struct LimitHandoffEndToEndTests {
                 .type(.taskDone) { $0.taskID == task },
             ])
             #expect(log.filter { $0.type == .credentialLimitReached }.count == 1)
+            // The build prompts ran in One's settings folder up to the limit,
+            // and every one after it, the resumed build included, in Two's.
+            let folders = try world.tools.calls().filter { call in
+                call.tool == "claude" && call.argv.contains { $0.contains("LEVERAGE-") }
+            }.map { $0.env["CLAUDE_CONFIG_DIR"].map(resolvedPath) }
+            let oneFolder = resolvedPath(world.accountFolder(one).path)
+            let twoFolder = resolvedPath(world.accountFolder(two).path)
+            let resumed = try #require(folders.firstIndex(of: twoFolder), "a build prompt ran on Two: \(folders)")
+            #expect(resumed > 0 && folders[..<resumed].allSatisfy { $0 == oneFolder }, "before the limit, One: \(folders)")
+            #expect(folders[resumed...].allSatisfy { $0 == twoFolder }, "after the limit, Two only: \(folders)")
             try await checkHandoff(world, task: task, builder: builder, recoveries: [.handedOff])
             try await checkCeilingAndCapture(
                 world, task: task, stopped: one, continued: two, handedOff: true, ceiling: ceiling)
