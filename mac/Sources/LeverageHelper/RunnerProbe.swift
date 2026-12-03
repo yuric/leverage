@@ -35,6 +35,9 @@ enum RunnerEnvironment {
         ]
         if let accountFolder { values[EnvironmentKeys.settingsDir] = accountFolder.path }
         if let toolDir = settings.toolDir { values[EnvironmentKeys.toolDir] = toolDir }
+        // Only the override the helper's own executor accepted, never one
+        // read from elsewhere: a shipped helper has none (FR-074).
+        if let base = settings.providerAPIBase { values[EnvironmentKeys.providerAPIBase] = base.absoluteString }
         values.merge(extra) { _, set in set }
         return Subprocess.environment(allowing: passed, from: settings.environment, setting: values)
     }

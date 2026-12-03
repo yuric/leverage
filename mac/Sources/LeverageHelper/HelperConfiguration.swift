@@ -14,6 +14,12 @@ struct HelperSettings: Sendable {
     var toolDir: String?
     /// The helper's environment, without the helper's token.
     var environment: [String: String]
+    /// The loopback provider address the helper's own `ProviderHTTP`
+    /// accepted, which only a development helper outside an app bundle can
+    /// have; the runner is given it, and validates it again, so that its
+    /// token sign-in probe reaches the same stand-in (FR-074). Nil in every
+    /// shipped helper, which refuses the override at startup.
+    var providerAPIBase: URL?
 
     var home: String { environment[EnvironmentKeys.home] ?? NSHomeDirectory() }
     /// `<support folder>/logs`, where each run's output goes (CL-29).
@@ -76,7 +82,8 @@ struct HelperConfiguration: Sendable, CustomStringConvertible, CustomDebugString
             supportFolder: URL(fileURLWithPath: support, isDirectory: true),
             runnerPath: runner,
             toolDir: value(EnvironmentKeys.toolDir),
-            environment: own)
+            environment: own,
+            providerAPIBase: providerHTTP.loopbackOverride)
     }
 
     var description: String {
