@@ -22,6 +22,24 @@ enum Read<Value: Sendable>: Sendable {
     case failed
 }
 
+/// What one command of a mention attempt came to by the attempt's
+/// deadline (FR-128).
+enum Bounded<Result: Sendable>: Sendable {
+    case completed(Result?)
+    case refused(RefusalCode)
+    /// Taken, and waiting on a rule check: the caller decides what it needs
+    /// of it.
+    case pending
+    /// The server refused the request itself, such as `422 invalid`: it
+    /// took nothing.
+    case rejected
+    /// The server answered, but the answer cannot be read: it may have
+    /// taken the command. Its record under the same key says.
+    case unread
+    /// The deadline came first: not taken by then, or no answer by then.
+    case expired
+}
+
 /// The runner's own reasons to stop the whole loop.
 enum RunnerStop: Error, Equatable {
     /// `401`: the seat's token is no longer good (exit code 3).
@@ -110,10 +128,9 @@ struct FlowContext: Sendable {
     /// again with the same key, after a pause of at most 2 seconds, for as
     /// long as it takes: a lease that ends meanwhile shows as `lease_expired`
     /// when the server answers again. A pending outcome is asked for by its
-    /// key until it is decided. With `giveUpAt`, a command still unsent at
-    /// that time is not sent again and comes to `.failed`.
+    /// key until it is decided.
     func command<Result: Sendable>(
-        _ name: String, key: IdempotencyKey = IdempotencyKey(), giveUpAt: Date? = nil,
+        _ name: String, key: IdempotencyKey = IdempotencyKey(),
         _ send: @Sendable (IdempotencyKey) async throws -> CommandOutcome<Result>
     ) async throws -> Sent<Result> {
         var waitingForUnlock = false
@@ -135,10 +152,6 @@ struct FlowContext: Sendable {
                 case .cancelled: throw CancellationError()
                 case .unauthenticated: throw RunnerStop.unauthenticated
                 case .retry, .workspaceLocked:
-                    if let giveUpAt, timing.now() >= giveUpAt {
-                        log.warning("\(name) did not reach the server in time; not sending it again")
-                        return .failed
-                    }
                     if case .workspaceLocked = cause { waitingForUnlock = true }
                     if waitingForUnlock {
                         guard try await waitForWorkspace() else { return .refused(.leaseExpired) }
@@ -182,6 +195,114 @@ struct FlowContext: Sendable {
                     return .failed
                 }
             }
+        }
+    }
+
+    /// The time left until `deadline` on the runner's clock, or nil when
+    /// none is.
+    func timeLeft(until deadline: Date) -> Duration? {
+        let left = deadline.timeIntervalSince(timing.now())
+        return left > 0 ? .seconds(left) : nil
+    }
+
+    /// Sends one command with `key`, never at or after `deadline` and never
+    /// waiting past it (FR-128). The clock is read before each send, and
+    /// each send may take only the time left: a request still in flight at
+    /// the deadline is cancelled, with its transport's own timeout and
+    /// retries. A network error, a 5xx or the workspace lock sends it again
+    /// with the same key, after a pause that also ends by the deadline.
+    func command<Result: Sendable>(
+        _ name: String, key: IdempotencyKey, by deadline: Date,
+        _ send: @escaping @Sendable (IdempotencyKey) async throws -> CommandOutcome<Result>
+    ) async throws -> Bounded<Result> {
+        while true {
+            guard let left = timeLeft(until: deadline) else {
+                log.warning("\(name) was not taken by its deadline; not sending it again")
+                return .expired
+            }
+            do {
+                guard let outcome = try await within(left, { try await send(key) }) else { continue }
+                switch outcome.outcome {
+                case .completed: return .completed(outcome.result)
+                case .refused:
+                    let code = outcome.refusal?.code ?? .invalidState
+                    log.info("\(name) refused: \(code.rawValue)")
+                    return .refused(code)
+                case .pending: return .pending
+                }
+            } catch {
+                switch CallError(error) {
+                case .cancelled: throw CancellationError()
+                case .unauthenticated: throw RunnerStop.unauthenticated
+                case .retry, .workspaceLocked:
+                    log.warning("\(name) did not reach the server; sending it again before its deadline")
+                    guard let left = timeLeft(until: deadline) else { continue }
+                    try await Task.sleep(for: min(timing.errorPause, left))
+                case .fatal:
+                    log.error("\(name) failed: \(Self.describe(error))")
+                    // The server's own refusal of the request, such as `422
+                    // invalid`, took nothing. Any other answer that cannot be
+                    // read may have come after the command was taken.
+                    return error is TransportError ? .rejected : .unread
+                }
+            }
+        }
+    }
+
+    /// One read, sent again after a network failure, a 5xx or the
+    /// workspace lock until `deadline`, as `command(_:key:by:_:)` sends;
+    /// `.failed` once the deadline has passed.
+    func read<Value: Sendable>(
+        _ name: String, by deadline: Date, _ fetch: @escaping @Sendable () async throws -> Value
+    ) async throws -> Read<Value> {
+        while true {
+            guard let left = timeLeft(until: deadline) else {
+                log.warning("\(name) had no answer by its deadline")
+                return .failed
+            }
+            do {
+                guard let value = try await within(left, fetch) else { continue }
+                return .value(value)
+            } catch LeverageClientError.refused(let refusal) {
+                log.info("\(name) refused: \(refusal.code.rawValue)")
+                return .refused(refusal.code)
+            } catch {
+                switch CallError(error) {
+                case .cancelled: throw CancellationError()
+                case .unauthenticated: throw RunnerStop.unauthenticated
+                case .retry, .workspaceLocked:
+                    guard let left = timeLeft(until: deadline) else { continue }
+                    try await Task.sleep(for: min(timing.errorPause, left))
+                case .fatal:
+                    log.error("\(name) failed: \(Self.describe(error))")
+                    if let transport = error as? TransportError, transport.code == .notFound { return .gone }
+                    return .failed
+                }
+            }
+        }
+    }
+
+    /// The server's record of the command this seat sent with `key`
+    /// (`get_command`), read by `deadline`. `.gone` when the server has no
+    /// such command: it never took it.
+    func receipt(_ key: IdempotencyKey, by deadline: Date) async throws -> Read<PlainOutcome> {
+        let api = api
+        return try await read("get_command", by: deadline) { try await api.command(key: key) }
+    }
+
+    /// `body`'s answer, or nil when `limit` passes first; `body` is then
+    /// cancelled, with any request it has in flight.
+    private func within<Value: Sendable>(
+        _ limit: Duration, _ body: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value? {
+        try await withThrowingTaskGroup(of: Value?.self) { group in
+            group.addTask { try await body() }
+            group.addTask {
+                try await Task.sleep(for: limit)
+                return nil
+            }
+            defer { group.cancelAll() }
+            return try await group.next() ?? nil
         }
     }
 

@@ -47,8 +47,12 @@ struct RunnerTiming: Sendable {
     var jobPollInterval: Duration = .seconds(30)
     /// How the job poll waits; a test gives a clock of its own.
     var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
-    /// The time now, which a job's time limit is measured from (RD-34).
+    /// The time now, which a job's time limit and a mention attempt's
+    /// deadline are measured from (RD-34, FR-128).
     var now: @Sendable () -> Date = { Date() }
+    /// How long one try of a mention's cost report may take; a report not
+    /// taken by then is sent again apart from the loop (FR-129).
+    var lateReportWindow: Duration = .seconds(5)
 
     static let standard = RunnerTiming(
         nextWait: 30, errorPause: .seconds(1), idlePause: .seconds(1), heartbeatInterval: thirdOfWhatIsLeft)
@@ -169,6 +173,7 @@ final class RunnerLoop: @unchecked Sendable {
             context: context, canRunReview: role != .general || ProviderTables.generated.canReview(context.interruption.provider))
         let jobs = JobFlow(context: context, isolatedDriver: recommendationDriver)
         let mentions = isolatedDriver.map { MentionFlow(context: context, driver: $0) }
+        defer { mentions?.lateCosts.stop() }
         if let continuing {
             let settled = await settle {
                 switch continuing {

@@ -2636,15 +2636,18 @@ skeleton's pull request description, as rule AR-004 asks.
     it and is held unmerged until the owner answers. In it, when the run
     for an open attempt fails, returns nothing the runner can post, cannot
     be prepared from its material, or its reply or task request is refused
-    or cannot be sent, the seat calls the new `POST /v1/mentions/{id}/fail`
+    or not taken, the seat calls the new `POST /v1/mentions/{id}/fail`
     (`fail_mention`). The attempt ends `failed` at once in
     `mention.attempt_ended` version 2, and the mention waits for Ask again
-    as after a timeout, so nothing retries on its own. A send that landed
-    after all has closed the attempt, so its failure is refused. The runner
-    stops sending a failure the server has not taken by the attempt's
-    deadline, and the deadline ends it. A run stopped by a limit or a
-    sign-out is left to the helper's report. A refused task request still
-    posts its reply. Cost stays a separate call. Released builds: beta.3 to
+    as after a timeout, so nothing retries on its own. When the runner
+    cannot read the answer to its reply or task request, it reads the
+    server's record of that command by its key before it sends a failure.
+    The runner sends no call of an attempt after the attempt's deadline,
+    which ends whatever the server has not taken by then. A run stopped by
+    a limit or a sign-out is left to the helper's report. A refused task
+    request still posts its reply. Cost stays a separate call, sent after
+    the attempt's ending, and sent again later under its key if the server
+    has not taken it. Released builds: beta.3 to
     beta.6 read `ending` as replied, timed_out or interrupted only. If one
     of them were given a `failed` ending, its whole owner chat read, or the
     whole task page read holding that mention, would fail to decode, not

@@ -137,31 +137,32 @@ struct MentionFlowTests {
         #expect(reply.body?["new_task_id"] == nil)
     }
 
-    @Test("A pending create waits for its own receipt and retries under its original key")
-    func pendingCreateCompletes() async throws {
+    @Test("A pending create replies at once with the task its attempt's material names, without waiting on the check")
+    func pendingCreateRepliesWithItsTask() async throws {
         let harness = try Harness()
         let creates = Counter()
         let taskID = createdID
-        script(harness.api, request: .init(projectID: nil))
+        let request = NewTaskRequest(projectID: nil)
+        let asked = makeMaterial(request: request)
+        // The server has made the task while its contract is checked.
+        let made = makeMaterial(requestedTaskID: taskID)
+        script(harness.api, request: request)
         harness.api.script {
             $0.createTask = { _, key in
-                if creates.increment() == 1 { return .pending(key: key.value, command: .addTask) }
-                return .completed(.init(taskID: taskID, state: .ready), key: key.value, command: .addTask)
+                creates.increment()
+                return .pending(key: key.value, command: .addTask)
             }
-            $0.command = { key in
-                guard creates.value > 0 else { throw TransportError(code: .notFound, message: "no task receipt") }
-                return .completed(.object(["task_id": .string(taskID.contractString), "state": .string("ready")]),
-                                  key: key.value, command: .addTask)
-            }
+            $0.mention = { _, _ in creates.value == 0 ? asked : made }
         }
         let driver = StandIn(response: validProposal)
         let runner = runner(harness, driver: driver, isolation: .verified)
         harness.next([.init(kind: .mention, id: mentionID.contractString)], then: runner)
         #expect(await runToEnd(runner) == 0)
-        let calls = harness.calls(.createTask)
-        #expect(calls.count == 2 && calls.first == calls.last)
-        #expect(harness.calls(.getCommand).last?.path["key"] == calls.first?.key?.value)
+        #expect(harness.calls(.createTask).count == 1)
+        #expect(harness.calls(.getCommand).isEmpty)
+        #expect(harness.calls(.getMention).count == 2)
         #expect(harness.calls(.replyToMention).first?.body?["new_task_id"] == .string(taskID.contractString))
+        #expect(harness.calls(.failMention).isEmpty)
         #expect(driver.runs.value == 1)
     }
 
@@ -227,7 +228,7 @@ struct MentionFlowTests {
         #expect(failures.allSatisfy { $0.path["id"] == mentionID.contractString })
     }
 
-    @Test("A failed run or unusable material ends the attempt at once, after its cost")
+    @Test("A failed run or unusable material ends the attempt at once, before its cost is reported")
     func failedRunEndsTheAttempt() async throws {
         for failing in [true, false] {
             let harness = try Harness()
@@ -246,7 +247,7 @@ struct MentionFlowTests {
             #expect(harness.calls(.failMention).count == 1)
             #expect(failure.body?["attempt_id"] == .string(attemptID.contractString))
             let order = harness.api.calls.map(\.operation).filter { $0 == .reportMentionCost || $0 == .failMention }
-            #expect(order == [.reportMentionCost, .failMention])
+            #expect(order == [.failMention, .reportMentionCost], "the failure never waits on the cost report")
         }
     }
 

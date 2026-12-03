@@ -1,0 +1,571 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+import Foundation
+import LeverageKit
+import LeverageTestSupport
+import Testing
+@testable import LeverageRunner
+
+/// Every call of a mention attempt is bounded by the attempt's deadline
+/// (FR-128): against a stand-in server that answers 500, never answers, or
+/// answers something unreadable at each step, the attempt ends as the
+/// server's record says, nothing of it is sent after its deadline, and the
+/// next queued item starts by then.
+@Suite("Mention attempt deadline")
+struct MentionAttemptBoundsTests {
+    /// What the stand-in server does to every call of the step under test.
+    enum Fault: String, Sendable, CustomTestStringConvertible {
+        /// HTTP 500, every time: the runner sends it again.
+        case serverError
+        /// No answer at all: the request is still in flight at the deadline.
+        case hang
+        /// The server takes the command, and its answer cannot be read.
+        case unreadableTaken
+        /// The server does not take it, and its answer cannot be read.
+        case unreadableNotTaken
+        /// The server takes it, its answer cannot be read, and its record
+        /// cannot be read either.
+        case unreadableUnconfirmed
+        /// The command waits on a check that outlasts the attempt.
+        case pending
+
+        var testDescription: String { rawValue }
+    }
+
+    enum Step: String, Sendable, CustomTestStringConvertible {
+        case material, createTask, reply, fail
+        var testDescription: String { rawValue }
+    }
+
+    /// One case: where the fault is, and what the server must end with.
+    struct Case: Sendable, CustomTestStringConvertible {
+        let step: Step
+        let fault: Fault
+        /// The attempt's ending on the server once the runner is done:
+        /// nil when the deadline is left to end it.
+        let ending: StandInServer.Ending?
+        /// Whether the reply links the task the request created.
+        var linksTask = false
+        /// Whether the server holds a task for the request.
+        var taskCreated = false
+
+        var testDescription: String { "\(step) \(fault)" }
+    }
+
+    static let cases: [Case] = [
+        .init(step: .material, fault: .serverError, ending: nil),
+        .init(step: .material, fault: .hang, ending: nil),
+        .init(step: .material, fault: .unreadableNotTaken, ending: .failed),
+        .init(step: .createTask, fault: .serverError, ending: nil),
+        .init(step: .createTask, fault: .hang, ending: nil),
+        .init(step: .createTask, fault: .pending, ending: .replied, linksTask: true, taskCreated: true),
+        .init(step: .createTask, fault: .unreadableTaken, ending: .replied, linksTask: true, taskCreated: true),
+        .init(step: .createTask, fault: .unreadableNotTaken, ending: .failed),
+        .init(step: .createTask, fault: .unreadableUnconfirmed, ending: nil, taskCreated: true),
+        .init(step: .reply, fault: .serverError, ending: nil),
+        .init(step: .reply, fault: .hang, ending: nil),
+        .init(step: .reply, fault: .unreadableTaken, ending: .replied),
+        .init(step: .reply, fault: .unreadableNotTaken, ending: .failed),
+        .init(step: .reply, fault: .unreadableUnconfirmed, ending: .replied),
+        .init(step: .fail, fault: .serverError, ending: nil),
+        .init(step: .fail, fault: .hang, ending: nil),
+        .init(step: .fail, fault: .unreadableTaken, ending: .failed)
+    ]
+
+    /// How long is left of the attempt just before the faulty step: at
+    /// start for the material, after the tool run for the rest. Shorter
+    /// than the pause after an error, so that a pause that crossed the
+    /// deadline would show as a send after it.
+    static let leftAtFault: TimeInterval = 0.5
+    /// How late, past its deadline, a send of the attempt may still be
+    /// recorded: the time between the runner's check of the clock and the
+    /// stand-in's. Not multiplied: its shortness is what is tested.
+    static let lateness: TimeInterval = 0.1
+
+    @Test("A step that fails in any way ends the attempt as the server records it, by the deadline",
+          arguments: cases)
+    func eachStepIsBoundedByTheDeadline(_ given: Case) async throws {
+        let clock = ShiftedClock()
+        let server = StandInServer(clock: clock, faultyStep: given.step, fault: given.fault,
+                                   wantsTask: given.step == .createTask)
+        let harness = try Harness()
+        server.install(on: harness.api)
+        let response: String? = switch given.step {
+        case .createTask: Self.proposal
+        case .fail: nil
+        case .material, .reply: Self.reply
+        }
+        let driver = AnsweringDriver(response: response) { server.runEnded() }
+        let loop = runner(harness, driver: driver, clock: clock)
+        // After its second item, the loop waits with nothing to do until the
+        // server has the attempt's cost, then stops.
+        server.queue([server.mentionID, server.nextMentionID], then: loop)
+
+        #expect(await runToEnd(loop, deadline: .seconds(30)) == 0)
+
+        let attempt = server.attemptID
+        let endsAt = try #require(server.endsAt)
+        // The server's record.
+        #expect(server.ending == given.ending)
+        #expect(server.tasks.count == (given.taskCreated ? 1 : 0))
+        if given.ending == .replied {
+            #expect(server.replyTaskID == (given.linksTask ? server.tasks.first : nil))
+        }
+        #expect(server.costs == [attempt: server.costKey], "the attempt's cost is reported once, under its own key")
+        // Nothing of the attempt was sent after its deadline.
+        for call in server.attemptCalls {
+            #expect(call.at.timeIntervalSince(endsAt) < Self.lateness,
+                    "\(call.operation.rawValue) was sent \(call.at.timeIntervalSince(endsAt)) s after the deadline")
+        }
+        #expect(server.sent(.failMention) == (given.step == .fail || given.ending == .failed),
+                "a failure is sent only for what is known not to have posted")
+        // The next item started by the deadline.
+        let next = try #require(server.nextStartedAt, "the next item was never started")
+        #expect(next.timeIntervalSince(endsAt) < Patience.seconds(1),
+                "the next item started \(next.timeIntervalSince(endsAt)) s after the deadline")
+    }
+
+    @Test("A cost report that cannot be sent never holds up the attempt's ending, and is sent later under its key",
+          arguments: [Fault.serverError, .hang, .unreadableTaken], [true, false])
+    func costOutage(_ fault: Fault, runFails: Bool) async throws {
+        let clock = ShiftedClock()
+        let server = StandInServer(clock: clock, faultyStep: nil, fault: fault, wantsTask: false)
+        server.costFault = fault
+        let harness = try Harness()
+        server.install(on: harness.api)
+        let driver = AnsweringDriver(response: runFails ? nil : Self.reply) {}
+        let loop = runner(harness, driver: driver, clock: clock)
+        server.queue([server.mentionID, server.nextMentionID], then: loop)
+
+        #expect(await runToEnd(loop, deadline: .seconds(30)) == 0)
+
+        let attempt = server.attemptID
+        #expect(server.ending == (runFails ? .failed : .replied))
+        let ended = try #require(server.endedAt)
+        let firstCost = try #require(server.firstCostCallAt)
+        #expect(ended <= firstCost, "the attempt ended before any cost report was sent")
+        let next = try #require(server.nextStartedAt)
+        let endsAt = try #require(server.endsAt)
+        #expect(next < endsAt, "the next item started while the attempt still had time")
+        #expect(server.costs == [attempt: server.costKey], "the late report is taken once, under its own key")
+        #expect(server.costTokens == 12)
+    }
+
+    @Test("A request to a server that never answers is cancelled at the deadline, with the transport's own timeout and retries")
+    func realTransportStopsAtTheDeadline() async throws {
+        let server = try SilentServer()
+        let api = AgentClient(baseURL: server.url, seatToken: "lvs_made-up-seat-secret")
+        let harness = try Harness()
+        let context = FlowContext(api: api, driver: ScriptedDriver.agreeable(), timing: .fast(),
+            log: Log(component: "mention-bounds-test", write: { _ in }), state: RunnerState(),
+            workRoot: harness.workRoot, home: harness.folder.url.path, supportFolder: harness.folder.path("support").path,
+            interruption: Interruption(provider: .claude, hasCredential: false))
+        // The transport alone would wait 30 seconds, three times.
+        let left: Duration = .milliseconds(500)
+        let deadline = Date().addingTimeInterval(left.timeInterval)
+        let started = ContinuousClock.now
+        let sent = try await context.command("fail_mention", key: IdempotencyKey("mention-fail-silent")!, by: deadline) {
+            try await api.failMention(mentionID: UUID(), MentionFailRequest(attemptID: UUID()), key: $0)
+        }
+        let waited = ContinuousClock.now - started
+        guard case .expired = sent else {
+            Issue.record("a request with no answer came to \(sent), not expired")
+            return
+        }
+        #expect(waited >= left, "it waited for the server until the deadline")
+        #expect(waited < left + Patience.scaled(.seconds(2)), "it waited \(waited) for a deadline \(left) away")
+        #expect(server.connections() >= 1, "the request reached the server")
+    }
+
+    // MARK: - The runner
+
+    private static let reply = #"{"text":"Reply.","mentions":[{"alias":"owner"}]}"#
+    private static let proposal =
+        #"{"text":"Reply.","proposal":{"title":"Report","details":"Prepare the agenda.","criteria":[{"text":"Agenda is prepared","kind":"build"},{"text":"An independent reviewer agrees","kind":"review"}]}}"#
+
+    private func runner(_ harness: Harness, driver: any ToolDriver, clock: ShiftedClock) -> RunnerLoop {
+        let descriptor = HarnessDescriptor(harness: .claudeCode, displayName: "Stand-in", runtime: .cliTool,
+            acceptedLogins: [.claude], acceptedTokenWireFamilies: [], canReview: true, canAct: false,
+            canRunCommands: false, canDisableFileAndShellTools: true, tool: nil)
+        // A pause after an error longer than what is left at the fault.
+        var timing = RunnerTiming(nextWait: 0, errorPause: .seconds(1), idlePause: .milliseconds(5),
+                                  heartbeatInterval: { _, _ in .seconds(3600) })
+        timing.now = { clock.now() }
+        timing.lateReportWindow = .milliseconds(200)
+        return RunnerLoop(role: .builder, api: harness.api, driver: driver, workRoot: harness.workRoot,
+            home: harness.folder.url.path, supportFolder: harness.folder.path("support").path, timing: timing,
+            providerTables: ProviderTables(providers: [Provider.claude.descriptor], harnesses: [descriptor]),
+            isolatedRoot: harness.isolatedRoot, log: Log(component: "mention-bounds-test", write: { _ in }))
+    }
+
+    /// Answers with `response` framed as the prompt asks, or fails when it
+    /// is nil; calls `after` once the run is over.
+    private struct AnsweringDriver: IsolatedToolDriver {
+        let response: String?
+        let after: @Sendable () -> Void
+
+        func execute(_ request: ToolRunRequest) async throws -> ToolRun {
+            Issue.record("Mention invoked the ordinary tool")
+            return .failed(.reportedError, nil)
+        }
+
+        func executeIsolated(_ request: ToolRunRequest) async throws -> ToolRun {
+            defer { after() }
+            guard let response else { return .failed(.reportedError, nil) }
+            let match = try #require(request.prompt.firstMatch(of: /LEVERAGE-MENTION-([0-9a-f]{12})-BEGIN/))
+            let nonce = String(match.output.1)
+            let text = "LEVERAGE-MENTION-\(nonce)-BEGIN\n\(response)\nLEVERAGE-MENTION-\(nonce)-END"
+            return .answered(ToolAnswer(text: text, usage: .none, spend: 0.25))
+        }
+
+        func spent(by run: ToolRun) -> RunSpent { .init(tokens: 12, spend: 0.25) }
+    }
+}
+
+/// A loopback server that takes connections and never answers: the kernel
+/// completes each connection in its backlog, so a request is sent and waits
+/// for its answer.
+final class SilentServer: @unchecked Sendable {
+    let url: URL
+    private let descriptor: Int32
+
+    init() throws {
+        #if canImport(Darwin)
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        #else
+        let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        #endif
+        guard fd >= 0 else { throw POSIXError(.EMFILE) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { socketAddress in
+                bind(fd, socketAddress, length) == 0 && getsockname(fd, socketAddress, &length) == 0
+            }
+        }
+        guard bound, listen(fd, 16) == 0 else {
+            close(fd)
+            throw POSIXError(.EADDRNOTAVAIL)
+        }
+        descriptor = fd
+        url = URL(string: "http://127.0.0.1:\(UInt16(bigEndian: address.sin_port))")!
+    }
+
+    deinit { close(descriptor) }
+
+    /// Connections waiting in the backlog, taken now; none is answered.
+    func connections() -> Int {
+        var count = 0
+        let flags = fcntl(descriptor, F_GETFL)
+        _ = fcntl(descriptor, F_SETFL, flags | O_NONBLOCK)
+        while true {
+            let accepted = accept(descriptor, nil, nil)
+            guard accepted >= 0 else { return count }
+            close(accepted)
+            count += 1
+        }
+    }
+}
+
+/// A wall clock a test moves forward, so that a 10-minute attempt can reach
+/// its deadline within a second. The runner's sleeps stay real.
+final class ShiftedClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var offset: TimeInterval = 0
+
+    func now() -> Date { lock.withLock { Date().addingTimeInterval(offset) } }
+
+    /// Moves the clock so that `date` is `left` seconds away.
+    func set(_ date: Date, secondsAway left: TimeInterval) {
+        lock.withLock { offset = date.timeIntervalSince(Date()) - left }
+    }
+}
+
+/// The server's side of one mention attempt, as the API keeps it: commands
+/// recorded under their keys, an attempt that is open until it ends or its
+/// deadline passes, and one cost report per attempt.
+final class StandInServer: @unchecked Sendable {
+    enum Ending: Equatable, Sendable { case replied, failed }
+
+    struct Call: Sendable {
+        let operation: ContractOperation
+        let at: Date
+    }
+
+    let mentionID = UUID()
+    let nextMentionID = UUID()
+    let attemptID = UUID()
+    var costKey: String { "mention-cost-\(attemptID.contractString)" }
+
+    private let clock: ShiftedClock
+    private let faultyStep: MentionAttemptBoundsTests.Step?
+    private let fault: MentionAttemptBoundsTests.Fault
+    private let wantsTask: Bool
+    private let lock = NSLock()
+    private var state = State()
+    var costFault: MentionAttemptBoundsTests.Fault? {
+        get { lock.withLock { state.costFault } }
+        set { lock.withLock { state.costFault = newValue } }
+    }
+
+    private struct State {
+        var endsAt: Date?
+        var ending: Ending?
+        var endedAt: Date?
+        var replyTaskID: UUID?
+        var tasks: [UUID] = []
+        var receipts: [String: PlainOutcome] = [:]
+        var costs: [UUID: String] = [:]
+        var costTokens: Int?
+        var calls: [Call] = []
+        var nextStartedAt: Date?
+        var firstCostCallAt: Date?
+        var costFault: MentionAttemptBoundsTests.Fault?
+    }
+
+    init(clock: ShiftedClock, faultyStep: MentionAttemptBoundsTests.Step?, fault: MentionAttemptBoundsTests.Fault,
+         wantsTask: Bool) {
+        self.clock = clock
+        self.faultyStep = faultyStep
+        self.fault = fault
+        self.wantsTask = wantsTask
+    }
+
+    var endsAt: Date? { lock.withLock { state.endsAt } }
+    var ending: Ending? { lock.withLock { state.ending } }
+    var endedAt: Date? { lock.withLock { state.endedAt } }
+    var replyTaskID: UUID? { lock.withLock { state.replyTaskID } }
+    var tasks: [UUID] { lock.withLock { state.tasks } }
+    var costs: [UUID: String] { lock.withLock { state.costs } }
+    var costTokens: Int? { lock.withLock { state.costTokens } }
+    var nextStartedAt: Date? { lock.withLock { state.nextStartedAt } }
+    var firstCostCallAt: Date? { lock.withLock { state.firstCostCallAt } }
+    /// The calls of the attempt that its deadline bounds; a late cost report is not one.
+    var attemptCalls: [Call] { lock.withLock { state.calls.filter { $0.operation != .reportMentionCost } } }
+    func sent(_ operation: ContractOperation) -> Bool { lock.withLock { state.calls.contains { $0.operation == operation } } }
+
+    /// The tool run is over: a fault after it is reached with
+    /// `leftAtFault` of the attempt left.
+    func runEnded() {
+        guard faultyStep != .material, faultyStep != nil, let endsAt else { return }
+        clock.set(endsAt, secondsAway: MentionAttemptBoundsTests.leftAtFault)
+    }
+
+    /// The next items, then nothing until the server has the attempt's
+    /// cost, then a stop.
+    func queue(_ mentions: [UUID], then loop: RunnerLoop) {
+        let items = Queue(mentions.map { NextItem(kind: .mention, id: $0.contractString) }) { [self] in
+            if costs.isEmpty { return NextItem(kind: .none) }
+            loop.stop()
+            return NextItem(kind: .none)
+        }
+        lock.withLock { pendingQueue = items }
+    }
+
+    private var pendingQueue: Queue<NextItem>?
+
+    func install(on api: FakeAgentAPI) {
+        api.script { [self] in
+            $0.next = { _ in
+                try await Task.sleep(for: .milliseconds(1))
+                return try #require(self.lock.withLock { self.pendingQueue }).next()
+            }
+            $0.startMention = { mention, key in
+                let now = self.clock.now()
+                if mention == self.nextMentionID {
+                    self.lock.withLock { self.state.nextStartedAt = self.state.nextStartedAt ?? now }
+                    return .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value,
+                                    command: .startMention)
+                }
+                // Ten seconds for the runner's margin, and one for the tool.
+                let endsAt = now.addingTimeInterval(11.5)
+                self.lock.withLock { self.state.endsAt = endsAt }
+                if self.faultyStep == .material {
+                    self.clock.set(endsAt, secondsAway: MentionAttemptBoundsTests.leftAtFault)
+                }
+                return .completed(MentionStartResult(attemptID: self.attemptID, endsAt: endsAt), key: key.value,
+                                  command: .startMention)
+            }
+            $0.mention = { _, attempt in
+                try await self.answer(.material, .getMention) {
+                    // A request the server has used names its task instead.
+                    let task = self.lock.withLock { self.state.tasks.first }
+                    return MentionMaterial(kind: .chat, attemptID: attempt, aliases: [.owner],
+                        taskRequest: self.wantsTask && task == nil ? NewTaskRequest(projectID: nil) : nil,
+                        openingMessage: .init(id: UUID(), authorKind: .owner, authorName: "Owner", text: "Plan it."),
+                        previous: [], requestedTaskID: task)
+                }
+            }
+            $0.createTask = { _, key in
+                try await self.command(.createTask, .createTask, key: key, command: .addTask) { open in
+                    guard open else { return (.refused, nil) }
+                    let task = UUID()
+                    self.state.tasks.append(task)
+                    return (.completed, .object(["task_id": .string(task.contractString), "state": .string("ready")]))
+                } typed: { result in
+                    guard case .object(let fields)? = result, case .string(let id)? = fields["task_id"],
+                          let task = UUID(uuidString: id) else { return nil }
+                    return AgentTaskCreated(taskID: task, state: .ready)
+                }
+            }
+            $0.replyToMention = { _, request, key in
+                try await self.command(.reply, .replyToMention, key: key, command: .replyToMention) { open in
+                    guard open else { return (.refused, nil) }
+                    self.end(.replied)
+                    self.state.replyTaskID = request.newTaskID
+                    return (.completed, .object(["reply_id": .string(UUID().contractString), "outcomes": .array([])]))
+                } typed: { _ in MentionReplyResult(replyID: UUID(), outcomes: []) }
+            }
+            $0.failMention = { _, _, key in
+                try await self.command(.fail, .failMention, key: key, command: .failMention) { open in
+                    guard open else { return (.refused, nil) }
+                    self.end(.failed)
+                    return (.completed, nil)
+                } typed: { $0 }
+            }
+            $0.reportMentionCost = { _, request, key in
+                try await self.cost(request, key: key)
+            }
+            $0.command = { key in
+                let now = self.clock.now()
+                self.lock.withLock { self.state.calls.append(Call(operation: .getCommand, at: now)) }
+                if self.fault == .unreadableUnconfirmed, self.faultyStep != nil {
+                    throw LeverageClientError.unexpectedStatus(500)
+                }
+                guard let receipt = self.lock.withLock({ self.state.receipts[key.value] }) else {
+                    throw TransportError(code: .notFound, message: "No such command")
+                }
+                return receipt
+            }
+        }
+    }
+
+    // MARK: - Answers
+
+    private enum Kind { case completed, refused, pending }
+
+    /// Records the call with its time; whether its step is the faulty one.
+    private func arrive(_ step: MentionAttemptBoundsTests.Step, _ operation: ContractOperation) -> Bool {
+        let now = clock.now()
+        lock.withLock { state.calls.append(Call(operation: operation, at: now)) }
+        return step == faultyStep
+    }
+
+    private func answer<Value>(_ step: MentionAttemptBoundsTests.Step, _ operation: ContractOperation,
+                               _ value: () throws -> Value) async throws -> Value {
+        if arrive(step, operation) {
+            switch fault {
+            case .serverError: throw LeverageClientError.unexpectedStatus(500)
+            case .hang: try await hang()
+            case .unreadableTaken, .unreadableNotTaken, .unreadableUnconfirmed, .pending:
+                throw LeverageClientError.invalidBody
+            }
+        }
+        return try value()
+    }
+
+    private func open(at now: Date) -> Bool {
+        state.ending == nil && state.endsAt.map { now < $0 } == true
+    }
+
+    private func end(_ ending: Ending) {
+        state.ending = ending
+        state.endedAt = clock.now()
+    }
+
+    /// A command as the API runs it: a repeated key returns its first
+    /// outcome; otherwise `perform` decides, while the attempt is open.
+    private func command<Result: Sendable>(
+        _ step: MentionAttemptBoundsTests.Step, _ operation: ContractOperation, key: IdempotencyKey,
+        command name: CommandName, perform: @escaping (Bool) -> (Kind, JSONValue?),
+        typed: @escaping (JSONValue?) -> Result?
+    ) async throws -> CommandOutcome<Result> {
+        let faulty = arrive(step, operation)
+        if faulty {
+            switch fault {
+            case .serverError: throw LeverageClientError.unexpectedStatus(500)
+            case .hang: try await hang()
+            case .unreadableNotTaken: throw LeverageClientError.invalidBody
+            case .unreadableTaken, .unreadableUnconfirmed:
+                _ = record(key, name, perform)
+                throw LeverageClientError.invalidBody
+            case .pending:
+                lock.withLock {
+                    if state.receipts[key.value] == nil {
+                        _ = perform(open(at: clock.now()))
+                        state.receipts[key.value] = .pending(key: key.value, command: name)
+                    }
+                }
+                return .pending(key: key.value, command: name)
+            }
+        }
+        let receipt = record(key, name, perform)
+        switch receipt.outcome {
+        case .completed: return .completed(typed(receipt.result), key: key.value, command: name)
+        case .pending: return .pending(key: key.value, command: name)
+        case .refused:
+            return .refused(receipt.refusal ?? Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value,
+                            command: name)
+        }
+    }
+
+    private func record(_ key: IdempotencyKey, _ name: CommandName, _ perform: (Bool) -> (Kind, JSONValue?))
+        -> PlainOutcome {
+        lock.withLock {
+            if let first = state.receipts[key.value] { return first }
+            let (kind, result) = perform(open(at: clock.now()))
+            let outcome: PlainOutcome = switch kind {
+            case .completed: .completed(result, key: key.value, command: name)
+            case .pending: .pending(key: key.value, command: name)
+            case .refused: .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: name)
+            }
+            state.receipts[key.value] = outcome
+            return outcome
+        }
+    }
+
+    private func cost(_ request: MentionCostRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        let now = clock.now()
+        let fault = lock.withLock { () -> MentionAttemptBoundsTests.Fault? in
+            state.calls.append(Call(operation: .reportMentionCost, at: now))
+            state.firstCostCallAt = state.firstCostCallAt ?? now
+            // The cost service comes back once the next item has started.
+            return state.nextStartedAt == nil ? state.costFault : nil
+        }
+        let take = { () -> PlainOutcome in
+            self.lock.withLock {
+                if let first = self.state.receipts[key.value] { return first }
+                let outcome: PlainOutcome
+                if self.state.costs[request.attemptID] == nil {
+                    self.state.costs[request.attemptID] = key.value
+                    self.state.costTokens = request.tokens
+                    outcome = .completed(nil, key: key.value, command: .reportMentionCost)
+                } else {
+                    outcome = .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value,
+                                       command: .reportMentionCost)
+                }
+                self.state.receipts[key.value] = outcome
+                return outcome
+            }
+        }
+        switch fault {
+        case .serverError?: throw LeverageClientError.unexpectedStatus(500)
+        case .hang?: try await hang()
+        case .unreadableTaken?:
+            _ = take()
+            throw LeverageClientError.invalidBody
+        default: return take()
+        }
+    }
+
+    /// Never answers; a cancelled request ends.
+    private func hang() async throws -> Never {
+        try await Task.sleep(for: .seconds(3600))
+        throw CancellationError()
+    }
+}
