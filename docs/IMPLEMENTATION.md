@@ -584,7 +584,7 @@ them.
     join answer reads `create: false`
     ([UX-13d](../api/contract/decisions.md#app-round-2-ux)); the rest was
     already so, and the PRD's Permissions section now says it in full.
-    How a job result from a turned-off seat is read is question 33.
+    How a job result from a turned-off seat is read is question 34.
   - A General seat that drafted a task's contract: "No, allow it". It may
     approve that task's actions. This needs no code change: `own_draft_check?`
     in `api/lib/leverage/jobs.rb` (lines 250 to 296, read on 2026-12-03)
@@ -2444,7 +2444,7 @@ skeleton's pull request description, as rule AR-004 asks.
     Dockerfile, `NODE_EXTRA_CA_CERTS` and `sslmode=verify-full`, a Mac
     change the spike did not test. Keep it, or ask for the full check.
 
-33. **A job result from a turned-off seat.** The owner's answer of
+34. **A job result from a turned-off seat.** The owner's answer of
     2026-12-03 to "A seat with Work on tasks off, or turned off" says the
     seat "may finish a job or review it holds". For Work on tasks off that
     is what the server does. For a seat the owner has turned off, UX-13b

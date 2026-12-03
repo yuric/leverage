@@ -1565,7 +1565,7 @@ task. PRD places are named by their section.
   as UX-13c refuses its `create_task`; the stored permission, which the
   roster shows, is kept and applies again when the seat is turned on.
   UX-13b, the job result of a turned-off seat, is unchanged
-  (IMPLEMENTATION.md question 33).
+  (IMPLEMENTATION.md question 34).
 - **UX-14** `[reading]` One new refusal, `add_task_limit` (agent calls,
   precedence 14, after `duplicate_name`; its `reason` names the limit):
   20 tasks added per seat in any rolling hour; no task from a task a seat
