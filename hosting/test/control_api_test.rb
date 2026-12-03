@@ -88,6 +88,14 @@ class ControlApiTest < Minitest::Test
     assert_equal 201, @w.grant.first
   end
 
+  # FR-196: a limit of 0 (Hosted apps off) refuses even the first app.
+  def test_a_limit_of_zero_refuses_the_first_app_and_reserves_nothing
+    @w.accounts.limits[World::ACCOUNT] = 0
+    assert_equal ["app_limit_reached", 403], refusal(@w.grant)
+    assert_equal 0, @w.store.account(World::ACCOUNT)["places"]
+    refute @w.store.reserve_place(World::ACCOUNT, 0)
+  end
+
   def test_the_place_is_taken_atomically
     assert @w.store.reserve_place(World::ACCOUNT, 1)
     refute @w.store.reserve_place(World::ACCOUNT, 1)

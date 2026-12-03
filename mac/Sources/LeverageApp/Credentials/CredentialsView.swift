@@ -12,7 +12,10 @@ struct CredentialsView: View {
                 api: context.owner, noteRead: { [feed = context.feed] in feed.noteRead(asOfSeq: $0) },
                 helper: context.runtime.helper)
         }
-        CredentialsContent(model: model, add: { navigator.presentAddCredential() })
+        CredentialsContent(
+            model: model, add: { navigator.presentAddCredential() },
+            overTokenLimit: context.subscription.entitlements.overLimit(
+                .apiTokens, count: model.rows.filter { $0.kind == .apiToken }.count))
             .task {
                 model.attach(to: context.feed)
                 await model.keepCurrent()
@@ -32,6 +35,8 @@ struct CredentialsView: View {
 struct CredentialsContent: View {
     let model: CredentialsModel
     let add: () -> Void
+    /// The plan's count of API tokens while the list is over it (FR-194).
+    var overTokenLimit: Int?
     @State private var renaming: CredentialRow?
     @State private var changingCeiling: CredentialRow?
 
@@ -97,9 +102,14 @@ struct CredentialsContent: View {
 
     private func credentialSection(_ section: CredentialsModel.Section) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text((section.kind == .login ? AddTokenCopy.loginProviders : .tokenProviders).text)
-                .font(.system(size: Tokens.FontSize.body, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text((section.kind == .login ? AddTokenCopy.loginProviders : .tokenProviders).text)
+                    .font(.system(size: Tokens.FontSize.body, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                if section.kind == .apiToken, let overTokenLimit {
+                    OverPlanCountNote(limit: overTokenLimit)
+                }
+            }
             if section.groups.isEmpty {
                 note((section.kind == .login ? CredentialsCopy.empty : .noTokens).text)
             }
