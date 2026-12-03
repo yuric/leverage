@@ -1533,10 +1533,6 @@ skeleton's pull request description, as rule AR-004 asks.
 
 ## Questions for the owner
 
-[ADR 0032](adr/0032-evaluate-an-app-managed-linux-runtime.md) awaits owner
-review. Component measurements support prototyping a managed guest. Both
-candidates still need a signed workspace and hosted build rehearsal.
-
 1. **The Analytics page.** Answered 2026-12-01: the owner put milestone 7 in
    this build. Its requirements are FR-155 to FR-169 in the PRD, and its
    own PRD is [docs/analytics/PRD.md](analytics/PRD.md), with the
@@ -2502,6 +2498,16 @@ candidates still need a signed workspace and hosted build rehearsal.
     decides whether production should run with a list of test accounts
     until the live cutover, and whether `none` is the cutover's pause.
     See [Pausing purchases](../infra/accounts/README.md#pausing-purchases).
+
+36. **Docker-free runtime, 2026-12-03.** Fund a signed managed guest
+    prototype followed by a signed native comparison? Confirm whether
+    8 GB is the minimum to qualify and whether to ship guided Docker
+    download meanwhile. Neither candidate passed. One forced stop left
+    SSH unavailable for 70 s with recovery unknown. Restart lost a
+    staged layout and a rebuild changed its digest. The proposed
+    design separates the database disk and host-held approved artifact
+    from disposable guests. A lost artifact requires fresh approval.
+    [ADR 0032](adr/0032-evaluate-an-app-managed-linux-runtime.md)
 
 ## Waiting for the owner
 

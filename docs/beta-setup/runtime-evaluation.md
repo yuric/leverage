@@ -46,7 +46,7 @@ to require Docker Desktop.
   which omits child processes and does not represent peak or a full
   workspace runtime.
 - Loaded repository `api/db/structure.sql` and added 1,000 synthetic
-  rows. A manually granted disposable API role inherited event
+  rows. A manually granted disposable cluster-wide API role inherited event
   SELECT/INSERT and lacked event UPDATE/DELETE and database CREATE.
   A DELETE statement received PostgreSQL's permission denial. A
   custom dump (192 KiB) took 0.16 s and restore 0.37 s. Both databases
@@ -62,8 +62,11 @@ to require Docker Desktop.
   failed transactional ALTER TABLE rolled back in staging. Both
   staging and source hashes still matched afterward, and source event
   replay and audit passed again. An earlier comparison using raw JSON
-  failed and was replaced with the shared canonical representation.
-  No Rails migrations or Rails replay ran on staging. This probe did
+  failed. With PGTZ=UTC and ordered JSONB event rows the hashes
+  agreed. The raw difference was not retained, so its cause is unknown.
+  The staging restore used `--no-owner --no-privileges`. The denied DELETE
+  was a separate experiment, not a test of restored grants. No Rails
+  migrations or Rails replay ran on staging. This probe did
   not exercise app cutover, hosted binding or device session renewal.
 - This demonstrates the PostgreSQL primitives. Repository Ruby was
   never executed on the host. The lockfile lists arm64-darwin and
@@ -73,8 +76,9 @@ to require Docker Desktop.
   loading, signing, and operation on the actual minimum macOS.
 - Existing Compose entrypoint binds hosted mode and build identifier
   through /etc marker files, validates the release permit and
-  existing backup before migration, gives API and sweep the
-  restricted role, and separates the backup role. A native bundle
+  existing backup before migration. Backup and migrations use the owner
+  role. API and sweep switch to leverage_api only when
+  `LEVERAGE_API_DB_PASSWORD` is configured. A native bundle
   needs to preserve those boundaries, private data paths, a
   loopback-only API, startup order and supervised shutdown. Native
   Ruby/PostgreSQL would still need a Linux builder guest for
@@ -108,22 +112,25 @@ to require Docker Desktop.
   apart from loopback SSH in this minimal VM.
 - Lima's VZ driver supports macOS 13 onward. A bundled direct VZ
   implementation needs Apple's virtualization entitlement and a
-  signed supervisor. Apple's container CLI and Containerization
-  library require macOS 26, so those are not a candidate for the
-  full macOS 14 floor without changing compatibility. Sources:
+  signed supervisor. The CLI 1.7.1 and library 0.58.0 manifests declare macOS 15,
+  while their READMEs specify macOS 26 for supported use. Neither
+  covers macOS 14. Sign the process creating the VM with
+  `com.apple.security.virtualization` and verify its effective
+  entitlements in the notarized prototype. Sources:
   [Lima VZ](https://lima-vm.io/docs/config/vmtype/vz/),
   [Apple virtualization entitlement](https://developer.apple.com/documentation/virtualization/adding-the-virtualization-entitlement-to-your-project?changes=l_5),
-  [Apple container](https://github.com/apple/container),
-  [Apple Containerization](https://github.com/apple/Containerization).
+  [CLI manifest](https://github.com/apple/container/blob/1.7.1/Package.swift),
+  [CLI requirements](https://github.com/apple/container/blob/1.7.1/README.md),
+  [library manifest](https://github.com/apple/containerization/blob/0.58.0/Package.swift),
+  [Apple Containerization](https://github.com/apple/containerization/blob/0.58.0/README.md).
 - To reuse the pinned Linux API and PostgreSQL images while meeting
   Docker-free acceptance, install an OCI runner such as containerd
   with runc (or package equivalent supervision) in the managed VM,
   rather than putting Docker Engine in it. Replace Compose startup
-  and network wiring without changing image contracts. A single
-  guest can contain the runner, workspace processes and an
-  on-demand BuildKit worker. Separate credentials, mounts and state
-  for the builder so work submitted by task authors is isolated
-  from the workspace database, helper tokens and release permit.
+  and network wiring without changing image contracts. Keep the workspace runner in its own guest and run BuildKit
+  in a second on-demand guest. Give the builder independent resource
+  quotas, no workspace network route or shared workspace mounts, and
+  no helper tokens or release permit.
   Budget image imports, guest and kernel updates, resize and
   recovery, build cache and backups outside the VM disk.
 - The plain VM only proves startup. No release image was imported
@@ -196,7 +203,7 @@ Record installer and installed size, downloaded bytes, fresh and warm
 time to interactive Task board, peak and steady idle memory and CPU, and
 allocated disk growth under DB writes, builds and guest updates. The
 component measurements above are instrument baselines only. For the
-next prototype, start with the single managed VZ guest because it can
+next prototype, start with a managed VZ workspace guest and separate builder because it can
 reuse the existing workspace images and support the builder observed
 here. Measure the native bundle comparison before choosing a runtime.
 No option has met the full acceptance bar.
@@ -217,3 +224,30 @@ Prove a static and Node image, pre-approval push refusal, matching
 registry digest, different-digest refusal and working live app. A
 workspace-only SQLite rewrite or remote upload of work would be a
 separate architecture decision and is outside this evaluation.
+
+## Remaining rehearsal cases
+
+- With Docker stopped, prompt for restart and retry a verified export.
+  If the engine cannot be recovered, offer a verified dated external
+  backup from `LEVERAGE_BACKUP_DIR`, show its age and obtain confirmation
+  of the resulting recovery point. If neither source is available, keep
+  the volume intact and defer cutover until its runtime can be restored.
+- Exercise failure after an earlier migration has committed. Run target
+  replay, compare time zone, locale and collation, reproduce restore
+  repairs and verify the API and sweep connect with restricted grants
+  (including an actual denied event DELETE). Fail closed if the
+  restricted password is absent. Reserve owner privileges for migration
+  and backup. Reopen writes only after validating the staged endpoint.
+- Verify startup health ordering, restart unless stopped, bounded
+  per-service logs (three 10 MB files), secrets and loopback bindings.
+  Exercise disk pressure and sleep/wake with permit, offline-lease and
+  TLS clock checks. Recover the database after forced stop and boot
+  replacement and verify a restored external backup.
+- Run filtered static and Node arm64 builds in a separate, quota-limited
+  on-demand guest. Verify build steps cannot reach workspace storage,
+  grants or release permits. Terminate the worker and validate the
+  host-held layout and approved digest. Give only the trusted pusher a
+  scoped grant, private temporary authentication directory (0700) and
+  stdin credentials. Check logout, cleanup and logs after success and
+  failure. Prove explicit pre-approval and wrong-digest refusals, then
+  independently read the pushed manifest and exercise the live target.
