@@ -640,5 +640,337 @@ class BudgetStopTest(unittest.TestCase):
             line for line in roles.splitlines() if line.strip().startswith("Roles:")))
 
 
+GUARD_SCRIPT = HERE / "attach-placement-guard.sh"
+APPS_ACCOUNT = "111111111111"
+OTHER_SUBNET = "subnet-0fedcba9876543210"
+NETWORK_OUTPUTS = {"VpcId": VPC, "SubnetAId": SUBNET_A, "SubnetBId": SUBNET_B, "AppsSecurityGroupId": GROUP,
+                   "RouteTableId": "rtb-0123456789abcdef0"}
+
+# A stand-in `aws` for attach-placement-guard.sh: two profiles, each in its
+# own account, and a stack only its own account's profile can read. It
+# answers the calls the script makes from the JSON file STAND_IN_AWS_STATE
+# names, applies an update-stack to it, and records every call.
+GUARD_STAND_IN = r'''#!/usr/bin/env python3
+import json, os, re, sys
+args, named, words, parameters = sys.argv[1:], {}, [], []
+i = 0
+while i < len(args):
+    if args[i] == "--parameters":
+        i += 1
+        while i < len(args) and not args[i].startswith("--"):
+            parameters.append(args[i])
+            i += 1
+    elif args[i].startswith("--"):
+        value = args[i + 1] if i + 1 < len(args) and not args[i + 1].startswith("--") else ""
+        named[args[i]] = value
+        i += 2 if value else 1
+    else:
+        words.append(args[i])
+        i += 1
+path = os.environ["STAND_IN_AWS_STATE"]
+state = json.load(open(path))
+profile, call = named.get("--profile"), " ".join(words)
+state["calls"].append([profile, call, named.get("--stack-name", "")])
+
+def done(text=None, status=0):
+    json.dump(state, open(path, "w"))
+    if text is not None:
+        (sys.stdout if status == 0 else sys.stderr).write(text + "\n")
+    sys.exit(status)
+
+if named.get("--output") != "text" or profile not in state["accounts"]:
+    done("stand-in aws: unexpected options", 252)
+if call == "sts get-caller-identity":
+    done(state["accounts"][profile])
+stack = state["stacks"].get(named.get("--stack-name", ""))
+if stack is None or stack["profile"] != profile or named.get("--region") != stack["region"]:
+    done("stand-in aws: Stack with id " + named.get("--stack-name", "") + " does not exist", 254)
+query = named.get("--query", "")
+if call == "cloudformation describe-stacks":
+    match = re.fullmatch(r"Stacks\[0\]\.(Outputs|Parameters)\[\?(?:Output|Parameter)Key=='(\w+)'\]\.(?:Output|Parameter)Value \| \[0\]", query)
+    if match:
+        done(stack[match.group(1)].get(match.group(2), "None"))
+    if query == "Stacks[0].Parameters[].ParameterKey":
+        done("\t".join(stack["Parameters"]))
+    done("stand-in aws: unexpected query " + query, 252)
+if call == "cloudformation update-stack":
+    if "--use-previous-template" not in named:
+        done("stand-in aws: the template must be kept", 252)
+    given = {}
+    for parameter in parameters:
+        fields = dict(field.split("=", 1) for field in parameter.split(","))
+        given[fields["ParameterKey"]] = fields
+    if set(given) != set(stack["Parameters"]):
+        done("stand-in aws: Parameters must name every parameter of the stack", 254)
+    for key, fields in given.items():
+        if fields.get("UsePreviousValue") != "true":
+            stack["Parameters"][key] = fields["ParameterValue"]
+    stack["Outputs"]["PlacementGuard"] = "p-placement" if stack["Parameters"]["AppsVpcId"] else "not yet"
+    done("arn:aws:cloudformation:stack")
+if call == "cloudformation wait stack-update-complete":
+    done()
+done("stand-in aws: no answer for " + call, 252)
+'''
+
+
+def shell_array(text, name):
+    """The words of a one-line Bash array assignment in a script."""
+    return re.search(rf"^{name}=\(([^)]*)\)$", text, re.MULTILINE).group(1).split()
+
+
+def outputs_and_exports(text):
+    """A template's outputs written in flow style: {output: export or None}."""
+    found = {}
+    for line in section(text, "Outputs"):
+        match = re.match(r"^  (\w+): \{Value: [^,}]+(?:, Export: \{Name: (\w+)\})?\}", line)
+        if match:
+            found[match.group(1)] = match.group(2)
+    return found
+
+
+class PlacementGuardInputsTest(unittest.TestCase):
+    """HA-25: the placement guard must pin the very VPC, subnets and group
+    the deploy worker names, which are the network stack's. The
+    organization stack, in another account, cannot read them and accepts
+    any well-formed ID, so attach-placement-guard.sh passes them from the
+    network stack's outputs, and its --check compares them."""
+
+    def setUp(self):
+        import tempfile
+        self.script = GUARD_SCRIPT.read_text()
+        self.pairs = dict(zip(shell_array(self.script, "parameters"), shell_array(self.script, "outputs")))
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = pathlib.Path(self.folder.name)
+        (self.root / "bin").mkdir()
+        (self.root / "bin" / "aws").write_text(GUARD_STAND_IN)
+        (self.root / "bin" / "aws").chmod(0o755)
+        self.state_file = self.root / "state.json"
+
+    def state(self, organization=None, network=None):
+        """The made-up accounts: the network stack's outputs and the
+        organization stack's parameters, the four network ones as given."""
+        parameters = {"RootId": ROOT, "AppsAccountEmail": "apps@example.test", "BreakGlassRoleName": "break-glass",
+                      "InfraRoleName": "infra", "AttachRegionGuard": "true",
+                      "AppsVpcId": "", "AppsSubnetAId": "", "AppsSubnetBId": "", "AppsSecurityGroupId": ""}
+        parameters.update(organization or {})
+        return {
+            "accounts": {"apps": APPS_ACCOUNT, "management": "999999999999"},
+            "stacks": {
+                "leverage-hosting-network": {"profile": "apps", "region": "us-east-1", "Parameters": {},
+                                             "Outputs": dict(NETWORK_OUTPUTS if network is None else network)},
+                "leverage-hosting-organization": {"profile": "management", "region": "us-east-1", "Parameters": parameters,
+                                                  "Outputs": {"AppsAccountId": APPS_ACCOUNT, "PlacementGuard": "not yet"}},
+            },
+            "calls": [],
+        }
+
+    def run_script(self, state, *arguments, environment=None):
+        import json
+        import os
+        import subprocess
+        self.state_file.write_text(json.dumps(state))
+        env = {"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "STAND_IN_AWS_STATE": str(self.state_file),
+               "APPS_PROFILE": "apps", "MANAGEMENT_PROFILE": "management", "APPS_ACCOUNT_ID": APPS_ACCOUNT}
+        env.update(environment or {})
+        run = subprocess.run(["bash", str(GUARD_SCRIPT), *arguments], env=env, capture_output=True, text=True, check=False)
+        after = json.loads(self.state_file.read_text())
+        updates = [call for call in after["calls"] if call[1] == "cloudformation update-stack"]
+        return run, after["stacks"]["leverage-hosting-organization"]["Parameters"], updates
+
+    def test_the_script_copies_each_network_parameter_from_the_output_the_deploy_worker_uses(self):
+        self.assertEqual({"AppsVpcId": "VpcId", "AppsSubnetAId": "SubnetAId", "AppsSubnetBId": "SubnetBId",
+                          "AppsSecurityGroupId": "AppsSecurityGroupId"}, self.pairs)
+        # The script's parameters are the organization stack's network parameters, all of them.
+        organization = OrganizationStack((HERE / "organization.yaml").read_text())
+        self.assertEqual(sorted(NETWORK), sorted(self.pairs))
+        self.assertEqual(sorted(NETWORK), sorted(name for name in organization.parameters if name.startswith("Apps")
+                                                 and name != "AppsAccountEmail"))
+        # Its outputs are the network stack's, and the deploy worker's
+        # subnets and group are the exports of the same outputs.
+        exports = outputs_and_exports((HERE / "network.yaml").read_text())
+        for output in self.pairs.values():
+            self.assertIn(output, exports)
+        service = (HERE / "service.yaml").read_text()
+        self.assertIn(f"          APP_SUBNET_IDS: !Join [',', [!ImportValue {exports[self.pairs['AppsSubnetAId']]}, "
+                      f"!ImportValue {exports[self.pairs['AppsSubnetBId']]}]]\n", service)
+        self.assertIn(f"          APP_SECURITY_GROUP_ID: !ImportValue {exports[self.pairs['AppsSecurityGroupId']]}\n", service)
+        # And the guard pins those parameters, the subnets as the pair.
+        guard = "\n".join(resource_block((HERE / "organization.yaml").read_text(), "AppsPlacementGuard"))
+        self.assertIn("StringNotEquals: {'lambda:VpcIds': !Ref AppsVpcId}", guard)
+        self.assertIn("'ForAnyValue:StringNotEquals': {'lambda:SubnetIds': [!Ref AppsSubnetAId, !Ref AppsSubnetBId]}", guard)
+        self.assertIn("'ForAnyValue:StringNotEquals': {'lambda:SecurityGroupIds': !Ref AppsSecurityGroupId}", guard)
+
+    def test_attaching_gives_the_organization_stack_the_network_stacks_ids(self):
+        starts = {
+            "nothing set": {},
+            # The reviewer's case: a second subnet that is well formed, distinct, and not the network's.
+            "a subnet that is not the network's": {**NETWORK, "AppsSubnetBId": OTHER_SUBNET},
+            "the subnets the other way round": {**NETWORK, "AppsSubnetAId": SUBNET_B, "AppsSubnetBId": SUBNET_A},
+        }
+        template = OrganizationStack((HERE / "organization.yaml").read_text())
+        for label, organization in starts.items():
+            with self.subTest(start=label):
+                before = self.state(organization)["stacks"]["leverage-hosting-organization"]["Parameters"]
+                # The template alone accepts each start: it cannot know the network's IDs.
+                self.assertIsNotNone(template.deploy({name: value for name, value in before.items()}))
+                run, parameters, updates = self.run_script(self.state(organization))
+                self.assertEqual((0, ""), (run.returncode, run.stderr), run.stdout)
+                self.assertEqual({**before, **NETWORK}, parameters, "the four are the network's; the rest are as they were")
+                self.assertEqual([["management", "cloudformation update-stack", "leverage-hosting-organization"]], updates)
+                self.assertEqual("PlacementGuard: p-placement", run.stdout.splitlines()[-1])
+                made = template.deploy(parameters)
+                self.assertEqual([SUBNET_A, SUBNET_B], made["AppsPlacementGuard"]["subnets"],
+                                 "the guard pins the pair the deploy worker names")
+                # A second run changes nothing, and neither does a check.
+                for arguments in ((), ("--check",)):
+                    again, same, updates = self.run_script(self.state(parameters), *arguments)
+                    self.assertEqual((0, "", [], parameters), (again.returncode, again.stderr, updates, same))
+
+    def test_the_check_refuses_any_id_that_is_not_the_network_stacks(self):
+        wrong = {"AppsVpcId": "vpc-0fedcba9876543210", "AppsSubnetAId": OTHER_SUBNET, "AppsSubnetBId": OTHER_SUBNET,
+                 "AppsSecurityGroupId": "sg-0fedcba9876543210"}
+        for name, value in list(wrong.items()) + [("AppsSubnetBId", "")]:
+            with self.subTest(parameter=name, value=value):
+                organization = {**NETWORK, name: value}
+                run, parameters, updates = self.run_script(self.state(organization), "--check")
+                self.assertEqual(1, run.returncode)
+                self.assertEqual([f"FAIL  {name} is {value or 'empty'}, and the network stack's {self.pairs[name]} "
+                                  f"is {NETWORK[name]}"], run.stderr.splitlines())
+                self.assertEqual(3, len(run.stdout.splitlines()), "the other three are reported as the network's")
+                self.assertEqual([], updates, "the check changes nothing")
+                self.assertEqual(organization, {key: parameters[key] for key in NETWORK})
+
+    def test_nothing_is_attached_from_the_wrong_account_or_an_incomplete_network(self):
+        cases = {
+            "the apps profile is another account": (
+                {"APPS_ACCOUNT_ID": "222222222222"}, None, None,
+                "FAIL  APPS_PROFILE is not the apps account 222222222222"),
+            "the profiles are swapped": (
+                {"APPS_PROFILE": "management", "MANAGEMENT_PROFILE": "apps"}, None, None,
+                f"FAIL  APPS_PROFILE is not the apps account {APPS_ACCOUNT}"),
+            "the organization stack guards another account": (
+                {}, None, "222222222222",
+                f"FAIL  the organization stack of MANAGEMENT_PROFILE guards account 222222222222, not {APPS_ACCOUNT}"),
+            "the network stack lacks an output": (
+                {}, {key: value for key, value in NETWORK_OUTPUTS.items() if key != "SubnetBId"}, None,
+                "FAIL  the network stack has no SubnetBId output (got: None)"),
+            "an output is not a subnet": (
+                {}, {**NETWORK_OUTPUTS, "SubnetAId": VPC}, None,
+                f"FAIL  the network stack has no SubnetAId output (got: {VPC})"),
+        }
+        for label, (environment, network, guarded, message) in cases.items():
+            for arguments in ((), ("--check",)):
+                with self.subTest(case=label, arguments=arguments):
+                    state = self.state(network=network)
+                    if guarded:
+                        state["stacks"]["leverage-hosting-organization"]["Outputs"]["AppsAccountId"] = guarded
+                    before = dict(state["stacks"]["leverage-hosting-organization"]["Parameters"])
+                    run, parameters, updates = self.run_script(state, *arguments, environment=environment)
+                    self.assertEqual((1, message), (run.returncode, run.stderr.splitlines()[-1]), run.stderr)
+                    self.assertEqual(([], before), (updates, parameters))
+        # An organization stack made from an older template has no such parameters to set.
+        state = self.state()
+        del state["stacks"]["leverage-hosting-organization"]["Parameters"]["AppsSubnetBId"]
+        run, _, updates = self.run_script(state)
+        self.assertEqual((1, [], "FAIL  the organization stack lacks some of: AppsVpcId AppsSubnetAId AppsSubnetBId "
+                                 "AppsSecurityGroupId. Update it with the current organization.yaml first"),
+                         (run.returncode, updates, run.stderr.splitlines()[-1]))
+        run, _, _ = self.run_script(self.state(), "--attach")
+        self.assertEqual((2, "usage: attach-placement-guard.sh [--check]"), (run.returncode, run.stderr.strip()))
+
+
+def provisioning_steps(text=None):
+    """The numbered steps of the README's Provisioning order: {number: text}."""
+    lines = (text if text is not None else (HERE / "README.md").read_text()).splitlines()
+    start = lines.index("## Provisioning order")
+    steps, current = {}, None
+    for line in lines[start + 1:]:
+        if line.startswith("## "):
+            break
+        match = re.match(r"^(\d+)\. (.*)$", line)
+        if match:
+            current = int(match.group(1))
+            steps[current] = match.group(2)
+        elif current is not None:
+            steps[current] += "\n" + line
+    return steps
+
+
+def step_with(steps, *phrases):
+    """The number of the one step that holds every phrase, whitespace aside."""
+    [number] = [number for number, text in steps.items()
+                if all(phrase in " ".join(text.split()) for phrase in phrases)]
+    return number
+
+
+class ProvisioningOrderTest(unittest.TestCase):
+    """The README's steps can be done in the order they are written."""
+
+    def setUp(self):
+        self.steps = provisioning_steps()
+
+    def test_the_steps_are_numbered_in_order(self):
+        self.assertEqual(list(range(1, len(self.steps) + 1)), list(self.steps))
+        self.assertGreaterEqual(len(self.steps), 17)
+
+    # The verification deployment is torn down through the admin API,
+    # which answers only the account service's roles, at the URL the
+    # service stack puts out.
+    def test_the_admin_api_is_wired_before_the_deployment_torn_down_through_it(self):
+        service = step_with(self.steps, "Deploy the service stack")
+        url = step_with(self.steps, "account service", "`AdminUrl` output")
+        permission = step_with(self.steps, "`lambda:InvokeFunctionUrl`", "`AdminFunctionArn` output")
+        verification = step_with(self.steps, "verification deployment", "torn down through the admin API")
+        self.assertLessEqual(service, url)
+        self.assertEqual(url, permission)
+        self.assertLess(url, verification)
+
+    def test_the_guards_ids_are_passed_by_the_script_and_checked_before_the_first_app(self):
+        attach = step_with(self.steps, "infra/hosted-apps/attach-placement-guard.sh", "network stack's `VpcId`")
+        check = step_with(self.steps, "`infra/hosted-apps/attach-placement-guard.sh --check`")
+        verification = step_with(self.steps, "verification deployment", "torn down through the admin API")
+        self.assertEqual("Update the network stack", " ".join(self.steps[attach].split())[:24])
+        self.assertLess(attach, check)
+        self.assertEqual(verification, check)
+
+    def test_the_check_reads_the_order_it_is_given(self):
+        text = ("## Provisioning order\n\n1. Deploy the service stack.\n2. Make the verification deployment,\n"
+                "   torn down through the admin API.\n3. Give the account service the `AdminUrl` output.\n"
+                "## Next\n\n4. Not a step.\n")
+        steps = provisioning_steps(text)
+        self.assertEqual([1, 2, 3], list(steps))
+        self.assertGreater(step_with(steps, "account service", "`AdminUrl` output"),
+                           step_with(steps, "verification deployment", "torn down through the admin API"))
+        with self.assertRaises(ValueError):
+            step_with(steps, "no such phrase")
+
+
+class UnpackerTimeoutTest(unittest.TestCase):
+    """A removal waits for a site unpacker by the time the function can
+    run (hosting/lib/hosting/deployer.rb and remover.rb), so the figures
+    there must be the service stack's."""
+
+    def constant(self, file, name):
+        text = (HERE.parent.parent / "hosting" / "lib" / "hosting" / file).read_text()
+        return int(re.search(rf"^\s+{name} = (\d+)$", text, re.MULTILINE).group(1))
+
+    def timeout(self, function):
+        block = resource_block((HERE / "service.yaml").read_text(), function)
+        [line] = [line for line in block if line.startswith("      Timeout: ")]
+        return int(line.split(":")[1])
+
+    def test_the_code_waits_by_the_functions_own_timeouts(self):
+        unpacker = self.constant("deployer.rb", "UNPACKER_TIMEOUT")
+        margin = self.constant("deployer.rb", "UNPACK_MARGIN")
+        patience = self.constant("remover.rb", "UNPACK_PATIENCE")
+        self.assertEqual(self.timeout("SiteUnpack"), unpacker)
+        self.assertEqual((600, 30, 660), (unpacker, margin, patience))
+        # One run waits out an unpacker whose answer never came, inside the worker's own time.
+        self.assertGreaterEqual(patience, unpacker + margin)
+        self.assertLess(patience, self.timeout("Teardown"))
+        self.assertLess(patience, self.timeout("Deploy"))
+
+
 if __name__ == "__main__":
     unittest.main()

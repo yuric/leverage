@@ -102,12 +102,17 @@ fixed, so the roles stack can name them before they exist.
    and database stacks.
 8. Update the network stack with `ClusterNames` set to the database
    stack's `ClusterEndpoint` and `WriterEndpoint` outputs. See
-   [The DNS Firewall's names](#the-dns-firewalls-names). Then, in the
-   management account, update the organization stack with `AppsVpcId`,
-   `AppsSubnetAId`, `AppsSubnetBId` and `AppsSecurityGroupId` from the
-   network stack's `VpcId`, `SubnetAId`, `SubnetBId` and
-   `AppsSecurityGroupId` outputs, all four: the stack refuses one without the others, and
-   the same subnet twice. This
+   [The DNS Firewall's names](#the-dns-firewalls-names). Then run
+   `infra/hosted-apps/attach-placement-guard.sh`
+   ([Operator checks](#operator-checks)), which updates the organization
+   stack with `AppsVpcId`, `AppsSubnetAId`, `AppsSubnetBId` and
+   `AppsSecurityGroupId` read from the network stack's `VpcId`,
+   `SubnetAId`, `SubnetBId` and `AppsSecurityGroupId` outputs. Do not type
+   the four IDs: the organization stack cannot read the network stack, in
+   another account, so its rules refuse one ID without the others and the
+   same subnet twice, but not a well-formed ID that is not the network's,
+   and a guard made with one refuses every app function the deploy worker
+   creates. This
    attaches the placement guard before any app function can exist; its
    `PlacementGuard` output then names the policy instead of "not yet".
 9. Deploy `leverage-hosting-receipt-key-1` with `KeyNumber=1`,
@@ -126,7 +131,13 @@ fixed, so the roles stack can name them before they exist.
     and the origin header from a parameters file only you can read; remove
     the file afterwards. Test an app host through the distribution's
     `cloudfront.net` name with a `Host` header, then update with
-    `Publish=true` and `HostedZoneId`.
+    `Publish=true` and `HostedZoneId`. Then give the account service the
+    admin URL (the service stack's `AdminUrl` output) in its environment,
+    and its web and worker roles `lambda:InvokeFunctionUrl` on the
+    `AdminFunctionArn` output in their own account, as
+    [ADR 0031](../../docs/adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)
+    amends ADR 0028's role scopes. The next step's teardown goes through
+    the admin API, which answers only those roles.
 12. Before the first customer app, make the verification deployment and
     run on it every isolation and placement check of
     [the spike](#the-spike-as-an-operator-checklist) that has no recorded
@@ -138,11 +149,13 @@ fixed, so the roles stack can name them before they exist.
     [Done when](../../docs/hosted-apps/PRD.md#done-when) describes, and
     torn down through the admin API once the results are recorded here.
     Item 7 runs against
-    the placement guard attached at step 8. The PRD's bar is every wall
-    and guard holding; if any check fails, no customer app is deployed.
-    If the network stack is ever replaced, update the organization stack
-    with its new IDs first: the guard pins the old ones and refuses every
-    app function in the new network.
+    the placement guard attached at step 8; first run
+    `infra/hosted-apps/attach-placement-guard.sh --check`, which fails
+    unless the guard's four IDs are the network stack's. The PRD's bar is
+    every wall and guard holding; if any check fails, no customer app is
+    deployed. If the network stack is ever replaced, run
+    `attach-placement-guard.sh` again first: the guard pins the old IDs
+    and refuses every app function in the new network.
 13. Deploy the alarms stack with `--capabilities CAPABILITY_AUTO_EXPAND`
     (its `Fn::ForEach` makes one subscription per `AlertEmails` address),
     with `AlertEmails` and, when the owner's SMS forwarder runs,
@@ -162,14 +175,9 @@ fixed, so the roles stack can name them before they exist.
     contract, as step 2 of the PRD's [build order](../../docs/hosted-apps/PRD.md#build-order)
     and [Public keys](../../docs/hosted-apps/hosting-api.md#public-keys)
     say. The Mac never fetches them.
-17. Give the account service the admin URL (the service stack's
-    `AdminUrl` output) in its environment, and point the Mac's
-    configuration at the `ControlUrl` output; there is no control host
-    alias yet. The account service's web and worker roles also need
-    `lambda:InvokeFunctionUrl` on the `AdminFunctionArn` output in their
-    own account, as
-    [ADR 0031](../../docs/adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)
-    amends ADR 0028's role scopes.
+17. Point the Mac's configuration at the service stack's `ControlUrl`
+    output; there is no control host alias yet. The account service has
+    the admin URL since step 11.
 
 ## Router key
 
@@ -212,18 +220,34 @@ than a duration it must allow. The only one that was, a Data API
 statement on a paused cluster, which had no wait at all, now waits up to
 60 seconds. The wait is per statement, not per step, measured on a
 monotonic clock from the statement's first request, with each request's
-own time counted, and every Data API caller has it (the deploy worker's
+own time counted: the clock is read again after each pause, and a
+repeated request is given only the whole seconds left, so none answers
+after the wait has ended. Every Data API caller has it (the deploy worker's
 database step, a removal or account teardown, the hourly figures) except
 the minute's database guard, which waits for none. A removal or teardown
 that begins while a deploy is inside a step leaves nothing behind: the
 database step asks before each `CREATE` and once more at its end, and
 drops what it made if the app is being removed; and every run of the
-deploy worker ends by finishing a removal that has begun, deleting the
-function, database and login, repository and site files and completing
-the removal's or the account teardown's own steps. A removal that failed
-because the deploy was making something at that moment is finished this
-way; if finishing fails, Lambda's two retries of the deploy worker run it
-again, as its own two retries do for the teardown worker.
+deploy worker whose deploy matches its grant and app ends by finishing a
+removal of that app that has begun. It runs the removal's own steps, the
+route first and then the function, database and login, repository and
+site files, or, for an app already removed, deletes only what it still
+holds; a deploy that does not match deletes nothing. A removal that
+failed because the deploy was making something at that moment is
+finished this way; if finishing fails, Lambda's two retries of the deploy
+worker run it again, as its own two retries do for the teardown worker.
+The receipt is stored only while the app is still live on that deploy
+and its account may deploy, so a take-down that comes first, even while
+the receipt is signed, leaves the deploy failed. The site unpacker is a
+function of its own and can go on writing after the deploy worker
+stopped waiting for it, so the deploy worker records, before it asks,
+until when an unpacker of the app may be writing, only while the app is
+not being removed; a removal deletes the site's files, waits until every
+recorded unpacker has ended (the record gone, or its time passed, at
+most the unpacker's 600 seconds and a margin after the answer was given
+up), deletes the files again and only then ends. One run waits at most
+`Remover::UNPACK_PATIENCE`, 660 seconds; past that it fails with the app
+still `removing`, and the next run goes on.
 
 | Wait | Where | Value | Governed by | Measured |
 | --- | --- | --- | --- | --- |
@@ -238,6 +262,8 @@ again, as its own two retries do for the teardown worker.
 | Each step of a function update | The same | 300 s | None | 5.8 s and 8.0 s (item 8) |
 | The migrate event | `Deployer::TIMEOUT` | 60 s | HA-13: 60 s | 3.1 to 6.7 s (item 8) |
 | The health check | `Deployer::HEALTH_CHECK_SECONDS` | 120 s in all; each probe waits at most what is left, and an answer after that does not count | The Live app card: 2 minutes | 0.1 s (item 8) |
+| The site unpacker | `SiteUnpack` in `service.yaml`, `Deployer::UNPACKER_TIMEOUT` | 600 s; the deploy worker waits 610 s for its answer | None | — |
+| A removal waiting for a site unpacker | `Remover::UNPACK_PATIENCE` | 660 s in one run, asking every 5 s | Above the unpacker's 600 s and the 30 s margin, under the teardown worker's 900 s | — |
 | The deploy worker | `Deploy` in `service.yaml` | 900 s | Lambda's limit | Push to health check 243 s for the first app in the network, then 15.9 s, and 23.9 s for an update (item 8) |
 | The helper following a deploy | `HostedTimings.followAtMost` | 900 s | None | As above |
 | A deploy request's silence | `hosted_request_timeout` | 120 s, the helper reporting every 30 s | FR-180 | Reports go on while the deploy runs, so its length does not count |
@@ -264,7 +290,13 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   VPC cannot leave the guard out without a word, and refuse one subnet or
   the same subnet twice, which would refuse every app function the deploy
   worker places in the other. The subnets are two parameters, not a list,
-  because a rule cannot count a list's members. `test_templates.py`
+  because a rule cannot count a list's members. The rules cannot tell the
+  network's IDs from other well-formed ones: the stack is in the
+  management account and reads nothing of the apps account, and a
+  resource that did (a function with a role into the apps account) would
+  put a Hosted apps workload in the management account, which runs none.
+  So `attach-placement-guard.sh` passes the four IDs from the network
+  stack's outputs, and its `--check` compares them. `test_templates.py`
   evaluates the template for each bootstrap step and every combination of
   the network parameters: which values it refuses, and which guards exist
   and what each binds. It also fails on any service control policy whose
@@ -372,8 +404,8 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
 
 ## Operator checks
 
-Both checks are read only, need `AWS_PROFILE` and `APPS_ACCOUNT_ID`, and
-stop unless the profile is in that account.
+The first two checks are read only, need `AWS_PROFILE` and
+`APPS_ACCOUNT_ID`, and stop unless the profile is in that account.
 
 - `check-guardrails.sh` checks the apps VPC for internet gateways, NAT
   gateways, endpoints and any route but the local one, the security
@@ -396,10 +428,22 @@ stop unless the profile is in that account.
 Both find the receipt keys through the receipt key stacks' exports,
 `LeverageHostingReceiptKeyNArn`, not through the aliases.
 
+- `attach-placement-guard.sh` needs `APPS_PROFILE`, `MANAGEMENT_PROFILE`
+  (and `MANAGEMENT_REGION` if the organization stack is not in us-east-1)
+  and `APPS_ACCOUNT_ID`, and stops unless the first profile is in that
+  account and the organization stack guards it. It reads the network
+  stack's `VpcId`, `SubnetAId`, `SubnetBId` and `AppsSecurityGroupId`
+  outputs with the apps profile. With `--check` it is read only: it fails
+  unless the organization stack's `AppsVpcId`, `AppsSubnetAId`,
+  `AppsSubnetBId` and `AppsSecurityGroupId` are exactly those. Without
+  it, it updates the organization stack with those four, every other
+  parameter keeping its value, waits for the update and then checks.
+
 `test_check_guardrails.py` runs `check-guardrails.sh` against a stand-in
 `aws`, and `test_templates.py` checks the templates for what CloudFormation
 refuses at deploy and cfn-lint misses: a function a `Rules` section does
-not accept, and a `FirewallConfig` that sets the default. CI runs both in
+not accept, and a `FirewallConfig` that sets the default. It also runs
+`attach-placement-guard.sh` against a stand-in `aws`. CI runs both in
 the hosting job.
 
 ## Budget stop
