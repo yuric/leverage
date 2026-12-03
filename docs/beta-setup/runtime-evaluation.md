@@ -85,6 +85,15 @@ to require Docker Desktop.
   Hosted apps. Two runtime paths means two independent update and
   support surfaces.
 
+On December 3, `xcrun vtool -show-build` reported an `LC_BUILD_VERSION`
+minimum macOS of 26.0 for both locally installed executables, PostgreSQL
+17.10 and Ruby 4.0.9. The public app targets macOS 14. `otool -L`
+reported absolute Homebrew paths for PostgreSQL and dependencies including
+gettext, zstd, lz4, OpenSSL, krb5 and ICU. Ruby also linked its Homebrew
+library by absolute path. These installed binaries cannot be copied into
+the supported app. A native candidate needs a relocatable build targeting
+the supported minimum, with its gems and library closure.
+
 ## App-managed Linux VM component
 
 - Lima 2.3.0, using Apple Virtualization.framework, booted an
