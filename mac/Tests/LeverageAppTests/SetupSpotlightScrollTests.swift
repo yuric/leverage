@@ -26,11 +26,16 @@ struct SetupSpotlightScrollTests {
 
     /// The board's layout and the window's width.
     enum Setting: String, CaseIterable, Sendable {
-        case board, list
+        case board, boardWithLegacyScrollers, list
         /// Wide enough that a note to the left of the row's title is pushed onto it.
         case listAt860
 
-        var layout: ViewLayout { self == .board ? .board : .list }
+        var layout: ViewLayout {
+            switch self {
+            case .board, .boardWithLegacyScrollers: .board
+            case .list, .listAt860: .list
+            }
+        }
         var width: CGFloat { self == .listAt860 ? 860 : MountedShell.narrow }
     }
 
@@ -38,7 +43,8 @@ struct SetupSpotlightScrollTests {
           arguments: Setting.allCases, Order.allCases)
     func doneTaskIsScrolledIntoViewAndLit(setting: Setting, order: Order) async throws {
         let layout = setting.layout
-        let shell = try await MountedShell(layout: layout, width: setting.width)
+        let shell = try await MountedShell(layout: layout, width: setting.width,
+                                           legacyScrollers: setting == .boardWithLegacyScrollers)
         defer { shell.close() }
 
         // The task reaches Done, and the two reads learn it in the given order.
@@ -78,9 +84,10 @@ struct SetupSpotlightScrollTests {
         try await shell.expectLit("tall row")
     }
 
-    @Test("OB-34 while a board sheet is open the spotlight neither scrolls nor draws, and does once it closes")
-    func aBoardSheetHoldsTheSpotlight() async throws {
-        let shell = try await MountedShell(layout: .board)
+    @Test("OB-34 while a board sheet is open the spotlight neither scrolls nor draws, and does once it closes",
+          arguments: [false, true])
+    func aBoardSheetHoldsTheSpotlight(legacyScrollers: Bool) async throws {
+        let shell = try await MountedShell(layout: .board, legacyScrollers: legacyScrollers)
         defer { shell.close() }
 
         // Manage labels is open while the task finishes.
@@ -102,6 +109,28 @@ struct SetupSpotlightScrollTests {
         shell.context.navigator.isManagingLabels = false
         #expect(await shell.settle { !shell.context.setup.isSheetOpen })
         try await shell.expectLit("after the sheet")
+    }
+
+    @Test("OB-31 a card partly behind a persistent scroll bar is not lit")
+    func aPartlyClippedCardIsNotLit() async throws {
+        let shell = try await MountedShell(layout: .board, legacyScrollers: true)
+        defer { shell.close() }
+        shell.finishTask()
+        await shell.context.board.load()
+        await shell.context.setup.load()
+        try await shell.expectLit("before scrolling")
+        let shown = try #require(shell.shown())
+        let clip = shell.lanes.contentView
+        let original = clip.bounds.origin
+        let gutter = shell.lanes.bounds.width - clip.bounds.width
+        let shift = shell.screenFrame(clip).maxX - shown.frame.maxX + gutter / 2
+        clip.scroll(to: CGPoint(x: clip.bounds.minX - shift, y: clip.bounds.minY))
+        shell.lanes.reflectScrolledClipView(clip)
+        #expect(await shell.settle { shell.shown().map { !shell.isWhollyVisible($0.frame) } == true })
+        #expect(await shell.settle { shell.drawnNote() == nil }, "no note while part of the card is under the scroller")
+        clip.scroll(to: original)
+        shell.lanes.reflectScrolledClipView(clip)
+        try await shell.expectLit("after scrolling back")
     }
 
     @Test("a note above sits over the control, its right edge on the control's, the arrow between them")
@@ -212,7 +241,8 @@ private final class MountedShell {
             priority: priority))
     }
 
-    init(layout: ViewLayout, others count: Int = 4, width: CGFloat = narrow, projectName: String? = nil) async throws {
+    init(layout: ViewLayout, others count: Int = 4, width: CGFloat = narrow, projectName: String? = nil,
+         legacyScrollers: Bool = false) async throws {
         let size = CGSize(width: width, height: width == Self.narrow ? 560 : 800)
         self.size = size
         let taskID = SetupPoints.taskID
@@ -263,6 +293,12 @@ private final class MountedShell {
         let lanes = try #require(Self.scrollViews(in: host).max {
             $0.documentView?.frame.width ?? 0 < $1.documentView?.frame.width ?? 0
         })
+        if legacyScrollers {
+            lanes.scrollerStyle = .legacy
+            lanes.tile()
+            host.layoutSubtreeIfNeeded()
+            #expect(lanes.contentView.bounds.width < lanes.bounds.width, "the vertical scroller occupies part of the board")
+        }
         if width == Self.narrow {
             let document = try #require(lanes.documentView)
             #expect(lanes.contentView.bounds.maxX < document.frame.width - 208, "the lanes are wider than can be seen")
