@@ -4,7 +4,9 @@ module Billing
   # retried or out-of-order delivery ends at Stripe's current state.
   #
   # Locks are taken in one order: the owner's account row, then a Checkout
-  # attempt, as Checkout takes them.
+  # attempt, as Checkout takes them. The states and their writers are in
+  # the service guide (accounts/README.md, "Checkout and subscription
+  # state").
   module Sync
     EXPAND = %w[default_payment_method customer.invoice_settings.default_payment_method].freeze
     SETTLED_INVOICE = %w[paid void uncollectible].freeze
@@ -120,14 +122,16 @@ module Billing
       # Marks the owner's snapshot, whichever subscription it holds, nil
       # without one, read past the query cache. sync_version counts this
       # code's writes, one that changes nothing included, since Stripe can
-      # go from one state to another and back. updated_at also catches a
-      # write by a task of the previous release, which does not count.
+      # go from one state to another and back. updated_at adds the writes
+      # that do not count, such as an invoice's. It is no guard against a
+      # task of the release before sync_version: that code saves a read it
+      # made earlier without looking, so a deploy from it turns billing off
+      # first (infra/accounts/README.md).
       def written(binding)
         Subscription.uncached do
           Subscription.where(user_id: binding.user_id, livemode: binding.livemode).pick(:sync_version, :updated_at)
         end
       end
-
 
       def binding_for(customer)
         StripeCustomer.includes(:user).find_by(customer_id: id_of(customer), livemode: Billing.livemode?)

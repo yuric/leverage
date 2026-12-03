@@ -51,14 +51,19 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
       assert_match(/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\z/, body.fetch("expires_at"))
 
       attempt = CheckoutAttempt.sole
+      assert_equal 0, CheckoutRequest.count
       assert_requested customers, times: 1
       assert_requested(:post, "#{StripeStub::API}/customers",
         headers: { "Idempotency-Key" => "customer-#{@user.id}-test" }) do |request|
         stripe_form(request) == { "email" => @user.email_address, "metadata" => { "leverage_account_id" => @user.id } }
       end
-      assert_requested(:post, "#{StripeStub::API}/checkout/sessions", headers: { "Idempotency-Key" => "checkout-attempt-#{attempt.id}-create" }) do |request|
+      assert_requested(:post, "#{StripeStub::API}/checkout/sessions") do |request|
         form = stripe_form(request)
-        form["mode"] == "subscription" && form["customer"] == "cus_test_1" &&
+        # The key is the Checkout request's, which the session also names.
+        request.headers["Idempotency-Key"] == "checkout-request-#{form.dig('metadata', 'leverage_checkout_request')}" &&
+          form["metadata"].except("leverage_checkout_request") == { "leverage_account_id" => @user.id, "plan" => plan } &&
+          form["subscription_data"] == { "metadata" => { "leverage_account_id" => @user.id, "plan" => plan } } &&
+          form["mode"] == "subscription" && form["customer"] == "cus_test_1" &&
           form["line_items"] == { "0" => { "price" => StripeStub::PRICES[plan], "quantity" => "1" } } &&
           form["automatic_tax"] == { "enabled" => "true" } && form["customer_update"] == { "address" => "auto" } && form["client_reference_id"] == @user.id &&
           form["success_url"] == "https://accounts.example.test/subscription/return" &&
@@ -256,16 +261,34 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_response :service_unavailable
     json_post "/subscription/portal"
     assert_response :service_unavailable
+    json_post "/subscription/plan", { plan: "pro" }
+    assert_response :service_unavailable
+    json_post "/subscription/cancel"
+    assert_response :service_unavailable
+    delete "/subscription/checkout", headers: auth
+    assert_response :service_unavailable
+    assert_not_requested :any, /stripe\.com/
     get "/subscription", headers: auth
     assert_response :success
   end
 
-  test "a Stripe failure answers 502 and leaves no open attempt" do
+  test "a Checkout Stripe refuses answers 502 and leaves nothing open, once Stripe lists no session of it" do
     stub_stripe(:post, "/customers", customer_object)
     stub_stripe(:post, "/checkout/sessions", { error: { type: "invalid_request_error", message: "No such price" } }, status: 400)
+    listed = stub_stripe(:get, "/checkout/sessions", { object: "list", data: [], has_more: false, url: "/v1/checkout/sessions" })
     json_post "/subscription/checkout", { plan: "plus" }
     assert_response :bad_gateway
-    assert_equal 0, CheckoutAttempt.count
+    assert_requested listed, times: 1
+    assert_equal [0, 0], [CheckoutAttempt.count, CheckoutRequest.count]
+  end
+
+  test "a Checkout Stripe refuses stays asked for while Stripe cannot say whether it holds a session of it" do
+    stub_stripe(:post, "/customers", customer_object)
+    stub_stripe(:post, "/checkout/sessions", { error: { type: "invalid_request_error", message: "No such price" } }, status: 400)
+    stub_stripe(:get, "/checkout/sessions", { error: { type: "api_error", message: "made-up outage" } }, status: 500)
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :bad_gateway
+    assert_equal [0, 1], [CheckoutAttempt.count, CheckoutRequest.count]
   end
 
   test "a Checkout whose reply Stripe lost is created again with the same key, so Stripe answers the one session" do
@@ -276,67 +299,128 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     json_post "/subscription/checkout", { plan: "plus" }
     assert_response :created
     assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", response.parsed_body.dig("checkout", "url")
-    attempt = CheckoutAttempt.sole
     assert_requested create, times: 2
-    assert_requested :post, "#{StripeStub::API}/checkout/sessions", times: 2,
-      headers: { "Idempotency-Key" => "checkout-attempt-#{attempt.id}-create" }
+    keys = []
+    assert_requested(:post, "#{StripeStub::API}/checkout/sessions", times: 2) { |request| keys << request.headers["Idempotency-Key"] }
+    assert_equal 1, keys.uniq.size
+    assert_match(/\Acheckout-request-\h{8}(-\h{4}){3}-\h{12}\z/, keys.first)
   end
 
-  test "a Checkout whose every reply was lost is asked for again with its key, and Stripe's one session is opened" do
+  # Every reply to the first app request is lost after Stripe created the
+  # session, so the request answers 502 with its Checkout request kept.
+  def lose_a_checkout(plan = "plus")
     stub_stripe(:post, "/customers", customer_object)
-    stub_request(:post, "#{StripeStub::API}/checkout/sessions").to_timeout
-    json_post "/subscription/checkout", { plan: "plus" }
+    stripe_sessions.before_answer = -> { raise Net::ReadTimeout }
+    json_post "/subscription/checkout", { plan: plan }
     assert_response :bad_gateway
-    attempt = CheckoutAttempt.sole
-    assert_equal ["open", "plus", nil], [attempt.status, attempt.plan, attempt.stripe_session_id]
+    stripe_sessions.before_answer = nil
+    assert_equal ["cs_test_1"], stripe_sessions.created.keys
+    assert_equal 0, CheckoutAttempt.count
+    CheckoutRequest.sole
+  end
 
-    # Stripe created the session the first request lost: asked again with
-    # the same key, it answers that session.
-    stub_stripe(:post, "/checkout/sessions", checkout_object("cs_test_1"))
-    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))
+  def assert_one_request_sent(times:)
+    assert_equal times, stripe_sessions.sent.size
+    assert_equal 1, stripe_sessions.sent.uniq.size, "a Checkout request was sent again with another key or other parameters"
+  end
+
+  test "a Checkout whose every reply was lost is asked for again by the next request, with its key and parameters" do
+    request = lose_a_checkout
+    assert_equal [@user.id, "plus", false], [request.user_id, request.plan, request.livemode]
+
     json_post "/subscription/checkout", { plan: "plus" }
     assert_response :created
     assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", response.parsed_body.dig("checkout", "url")
-    assert_equal [[attempt.id, "cs_test_1"]], CheckoutAttempt.pluck(:id, :stripe_session_id)
-    assert_requested(:post, "#{StripeStub::API}/checkout/sessions", times: Stripe.max_network_retries + 2) do |request|
-      request.headers["Idempotency-Key"] == "checkout-attempt-#{attempt.id}-create"
-    end
+    assert_one_request_sent times: Stripe.max_network_retries + 2
+    assert_equal [request.idempotency_key, StripeStub::PRICES["plus"]],
+      [stripe_sessions.sent.first.first, stripe_sessions.sent.first.last.dig("line_items", "0", "price")]
+    assert_equal ["cs_test_1"], stripe_sessions.created.keys
+    assert_equal [%w[open plus cs_test_1]], CheckoutAttempt.pluck(:status, :plan, :stripe_session_id)
+    assert_equal 0, CheckoutRequest.count
   end
 
-  test "an unanswered Checkout for another plan is asked for again, then expired before the new one" do
+  test "a lost Checkout is asked for again at the Price it was made with after an admin changed the plan's Price" do
+    lose_a_checkout
+    Plan.find_by!(key: "plus").update!(stripe_price_id: "price_test_plus_2")
+
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", response.parsed_body.dig("checkout", "url")
+    assert_one_request_sent times: Stripe.max_network_retries + 2
+    assert_equal [StripeStub::PRICES["plus"]], stripe_sessions.prices
+    assert_equal [%w[open cs_test_1]], CheckoutAttempt.pluck(:status, :stripe_session_id)
+    assert_equal 0, CheckoutRequest.count
+  end
+
+  test "a Checkout that never reached Stripe and is refused at its old Price is removed once Stripe lists no session, and made again" do
     stub_stripe(:post, "/customers", customer_object)
-    stub_request(:post, "#{StripeStub::API}/checkout/sessions").to_timeout
+    stripe_sessions.before_arrival = -> { raise Net::OpenTimeout }
     json_post "/subscription/checkout", { plan: "plus" }
     assert_response :bad_gateway
-    first = CheckoutAttempt.sole
+    stripe_sessions.before_arrival = nil
+    first = CheckoutRequest.sole
+    assert_empty stripe_sessions.created
 
-    stub_stripe(:post, "/checkout/sessions") do |request|
-      plan = stripe_form(request).dig("metadata", "plan")
-      checkout_object(plan == "plus" ? "cs_test_1" : "cs_test_2", plan: plan)
-    end
-    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))
-    expire = stub_stripe(:post, "/checkout/sessions/cs_test_1/expire", checkout_object("cs_test_1", status: "expired"))
+    # The admin moved the plan to a new Price and archived the old one.
+    Plan.find_by!(key: "plus").update!(stripe_price_id: "price_test_plus_2")
+    stripe_sessions.archived << StripeStub::PRICES["plus"]
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", response.parsed_body.dig("checkout", "url")
+    assert_requested :get, %r{/checkout/sessions\?.*customer=cus_test_1}, times: 1
+    assert_equal [first.idempotency_key, StripeStub::PRICES["plus"]],
+      [stripe_sessions.sent.first.first, stripe_sessions.sent.first.last.dig("line_items", "0", "price")]
+    assert_not_equal first.idempotency_key, stripe_sessions.sent.last.first
+    assert_equal ["price_test_plus_2"], stripe_sessions.prices
+    assert_equal [%w[open cs_test_1]], CheckoutAttempt.pluck(:status, :stripe_session_id)
+    assert_equal 0, CheckoutRequest.count
+  end
+
+  test "a lost Checkout that Stripe refuses when asked again is kept as the session Stripe lists for it" do
+    lose_a_checkout
+    stripe_sessions.refuse_replays = true
+
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", response.parsed_body.dig("checkout", "url")
+    assert_equal ["cs_test_1"], stripe_sessions.created.keys
+    assert_equal [%w[open cs_test_1]], CheckoutAttempt.pluck(:status, :stripe_session_id)
+    assert_equal 0, CheckoutRequest.count
+  end
+
+  test "a lost Checkout for another plan is asked for again, then expired before the new one" do
+    lose_a_checkout
     json_post "/subscription/checkout", { plan: "pro" }
     assert_response :created
     assert_equal "https://checkout.stripe.com/c/pay/cs_test_2", response.parsed_body.dig("checkout", "url")
-    assert_requested expire, times: 1
-    assert_equal [["cs_test_1", "expired"]], CheckoutAttempt.where(id: first.id).pluck(:stripe_session_id, :status)
-    assert_equal %w[pro open cs_test_2], CheckoutAttempt.where.not(id: first.id).sole.then { |a| [a.plan, a.status, a.stripe_session_id] }
+    assert_equal %w[expired open], stripe_sessions.created.values.pluck(:status)
+    assert_equal [%w[plus expired cs_test_1], %w[pro open cs_test_2]],
+      CheckoutAttempt.order(:id).pluck(:plan, :status, :stripe_session_id)
+    assert_equal 0, CheckoutRequest.count
   end
 
-  test "cancelling an unanswered Checkout asks for it again with its key and expires it" do
-    stub_stripe(:post, "/customers", customer_object)
-    stub_request(:post, "#{StripeStub::API}/checkout/sessions").to_timeout
-    json_post "/subscription/checkout", { plan: "plus" }
-    attempt = CheckoutAttempt.sole
-
-    stub_stripe(:post, "/checkout/sessions", checkout_object("cs_test_1"))
-    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))
-    expire = stub_stripe(:post, "/checkout/sessions/cs_test_1/expire", checkout_object("cs_test_1", status: "expired"))
+  test "cancelling a lost Checkout asks for it again with its key and expires it" do
+    request = lose_a_checkout
     delete "/subscription/checkout", headers: auth
     assert_response :no_content
-    assert_requested expire, times: 1
-    assert_equal ["cs_test_1", "expired"], attempt.reload.then { |a| [a.stripe_session_id, a.status] }
+    assert_one_request_sent times: Stripe.max_network_retries + 2
+    assert_equal request.idempotency_key, stripe_sessions.sent.last.first
+    assert_equal "expired", stripe_sessions.created.fetch("cs_test_1").fetch(:status)
+    assert_equal [%w[expired cs_test_1]], CheckoutAttempt.pluck(:status, :stripe_session_id)
+    assert_equal 0, CheckoutRequest.count
+  end
+
+  test "cancelling a Checkout that never reached Stripe and is refused now leaves nothing, with no session made" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions.before_arrival = -> { raise Net::OpenTimeout }
+    json_post "/subscription/checkout", { plan: "plus" }
+    stripe_sessions.before_arrival = nil
+    stripe_sessions.archived << StripeStub::PRICES["plus"]
+
+    delete "/subscription/checkout", headers: auth
+    assert_response :no_content
+    assert_empty stripe_sessions.created
+    assert_equal [0, 0], [CheckoutAttempt.count, CheckoutRequest.count]
   end
 
   test "reopening a Checkout that was paid without its webhook records the subscription and refuses another" do

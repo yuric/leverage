@@ -121,6 +121,39 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     assert_empty CheckoutAttempt.all
   end
 
+  # A Checkout request whose every answer from Stripe was lost.
+  def lose_a_checkout
+    stripe_sessions
+    customer = StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    CheckoutRequest.place!(@user, "pro", customer)
+  end
+
+  test "a Checkout request Stripe never answered is asked for again and its session expired before the account goes" do
+    request = lose_a_checkout
+    delete_natively
+    assert_response :no_content
+    assert_equal [request.idempotency_key], stripe_sessions.sent.map(&:first)
+    assert_equal ["expired"], stripe_sessions.created.values.pluck(:status)
+    assert_empty User.all
+    assert_equal [0, 0], [CheckoutAttempt.count, CheckoutRequest.count]
+  end
+
+  test "a Checkout request Stripe cannot answer refuses the deletion as retryable and is kept" do
+    request = lose_a_checkout
+    stripe_sessions.before_arrival = -> { raise Net::OpenTimeout }
+    delete_natively
+    assert_response :service_unavailable
+    assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+    assert User.exists?(@user.id)
+    assert_equal request.id, CheckoutRequest.sole.id
+
+    ENV.delete("STRIPE_SECRET_KEY")
+    delete_natively
+    assert_response :service_unavailable
+    assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+    assert_equal request.id, CheckoutRequest.sole.id
+  end
+
   test "a Stripe failure while expiring the Checkout refuses the deletion with a retryable error and changes nothing" do
     open_checkout
     stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))

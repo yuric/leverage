@@ -131,8 +131,11 @@ details are answered below.
    creation, update and deletion, invoice payment and failure, and
    changes to the Customer's default payment method.
 4. Every write to Stripe carries an `Idempotency-Key` derived from the
-   service's own row (the Checkout attempt, the plan change or the
-   cancellation), so a retried request never repeats a write.
+   service's own row (the Checkout request or attempt, the plan change or
+   the cancellation), so a retried request never repeats a write. A
+   Checkout request is committed, with its parameters, before Stripe is
+   asked for its session
+   ([service guide](../../accounts/README.md#checkout-and-subscription-state)).
 
 ### What is stored
 
@@ -141,7 +144,8 @@ environment; the subscription id, plan key, status, current period end,
 `cancel_at_period_end`, and, while a payment is due, the failed invoice's
 id, amount, the date of its first failure and the date it ends; the
 payment method summary of FR-016 (its kind, and for a card its brand,
-last four digits and expiry date); the open Checkout attempt; and the
+last four digits and expiry date); the open Checkout attempt, and before
+it the parameters of the Checkout Session being asked for; and the
 handled event ids. Receipts are read from Stripe when the app asks and
 are not stored. No card number or security code reaches the service,
 since Stripe's pages collect them. The service stores no task, project,

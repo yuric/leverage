@@ -176,6 +176,52 @@ class BillingTest(unittest.TestCase):
                 self.assertIn(f"{{Name: STRIPE_PRICE_{plan.upper()}, Value: !Ref StripePrice{plan}}}", web)
 
 
+class BillingReleaseTest(unittest.TestCase):
+    """What "Releases that change billing writes" in the README relies on:
+    EnableBilling=false leaves the web task without either Stripe secret,
+    so its billing code writes nothing, and the check it names looks at
+    the web service the template makes."""
+
+    def setUp(self):
+        self.text = SERVICE.read_text()
+        self.resources = blocks(self.text, "Resources")
+        self.readme = (HERE / "README.md").read_text()
+
+    def test_the_stripe_secrets_reach_the_web_task_only_with_billing_on(self):
+        self.assertIn("Billing: !Equals [!Ref EnableBilling, 'true']", joined(section(self.text, "Conditions")))
+        web = self.resources["WebTask"]
+        for name, parameter in (("STRIPE_SECRET_KEY", "StripeApiKeySecretArn"),
+                                ("STRIPE_WEBHOOK_SECRET", "StripeWebhookSecretArn")):
+            with self.subTest(secret=name):
+                lines = [line.strip() for line in web]
+                at = lines.index(f"- {{Name: {name}, ValueFrom: !Ref {parameter}}}")
+                self.assertEqual(["- !If", "- Billing"], lines[at - 2:at])
+                self.assertEqual("- !Ref AWS::NoValue", lines[at + 1])
+                self.assertEqual(1, self.text.count(name))
+
+    def test_the_code_calls_billing_off_without_either_secret(self):
+        billing = (HERE.parent.parent / "accounts/app/models/billing.rb").read_text()
+        self.assertIn('def secret_key = ENV["STRIPE_SECRET_KEY"].presence', billing)
+        self.assertIn('def webhook_secret = ENV["STRIPE_WEBHOOK_SECRET"].presence', billing)
+        self.assertIn("secret_key.present? && webhook_secret.present?", billing)
+        webhook = (HERE.parent.parent / "accounts/app/controllers/stripe_webhooks_controller.rb").read_text()
+        self.assertIn("return head :service_unavailable unless Billing.configured?", webhook)
+
+    def test_the_steps_name_the_web_service_and_its_overlapping_deploy(self):
+        web = joined(self.resources["WebService"])
+        self.assertIn("ServiceName: leverage-accounts-web", web)
+        self.assertIn("MinimumHealthyPercent: 100", web)
+        self.assertIn("Properties: {ClusterName: leverage-accounts-production}", joined(self.resources["Cluster"]))
+        self.assertNotIn("StopTimeout", self.text)
+        steps = self.readme.split("### Releases that change billing writes")[1].split("\nDeleting a hosted account")[0]
+        self.assertIn("--cluster leverage-accounts-production --services leverage-accounts-web", steps)
+        self.assertIn("default of 30 seconds", steps)
+        self.assertEqual(2, steps.count("`EnableBilling=false`"))
+        self.assertEqual(2, steps.count("`EnableBilling=true`"))
+        self.assertLess(steps.index("`EnableBilling=false`"), steps.index("run-job.sh migrate"))
+        self.assertLess(steps.index("run-job.sh migrate"), steps.index("`EnableBilling=true`"))
+
+
 class ParserTest(unittest.TestCase):
     def test_the_parser_reads_resources(self):
         text = "Resources:\n  A:\n    Type: X\n  # note\n  B:\n    Type: Y\nOutputs:\n  C: {}\n"

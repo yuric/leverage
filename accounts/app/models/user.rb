@@ -14,6 +14,7 @@ class User < ApplicationRecord
   has_many :stripe_customers, dependent: :delete_all
   has_many :subscriptions, dependent: :delete_all
   has_many :checkout_attempts, dependent: :delete_all
+  has_many :checkout_requests, dependent: :delete_all
 
   SUBSCRIPTION_RUNNING = "Your Leverage subscription is still running, so your account was not deleted. " \
     "Cancel the subscription first: in Leverage for Mac, open Subscription and choose Cancel subscription, " \
@@ -129,8 +130,9 @@ class User < ApplicationRecord
         next :subscription_running if user.billed_subscription?
         # Checkout creation also takes the row lock, so no session opens
         # between this check and the delete: none can start a subscription
-        # that no account here knows of.
-        next :checkout_open if CheckoutAttempt.open_for(user)
+        # that no account here knows of. A request Stripe may have answered
+        # with a session counts as one.
+        next :checkout_open if Billing::Checkout.unsettled?(user)
 
         AccountDeletionNotice.create!(email_address: user.email_address, available_at: Time.current, by_admin: by_admin)
         # The account's apps go too: the worker sends this teardown request

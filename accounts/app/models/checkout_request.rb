@@ -1,0 +1,39 @@
+# A Checkout Session the service is about to ask Stripe for, or has asked
+# for without learning the answer (FR-011, ADR 0023). It is committed
+# before the request leaves and holds the exact parameters, so asking again
+# sends the same request with the same idempotency key, whatever the plan's
+# Price has become since. One per owner and Stripe environment. No Stripe
+# page of a request's session has reached the owner: the URL is answered
+# only once the session is recorded as a CheckoutAttempt.
+class CheckoutRequest < ApplicationRecord
+  belongs_to :user
+
+  scope :current_environment, -> { where(livemode: Billing.livemode?) }
+
+  def self.pending_for(user)
+    current_environment.find_by(user: user)
+  end
+
+  # Commits to asking Stripe for a session of the plan at its Price now.
+  # The caller holds the account's row lock.
+  def self.place!(user, plan, customer)
+    id = SecureRandom.uuid
+    create!(id: id, user: user, livemode: Billing.livemode?, plan: plan, params: {
+      mode: "subscription",
+      customer: customer.customer_id,
+      customer_update: { address: "auto" },
+      client_reference_id: user.id,
+      line_items: [{ price: Billing.price_for(plan), quantity: 1 }],
+      automatic_tax: { enabled: true },
+      # leverage_checkout_request finds the session in Stripe's list.
+      metadata: { leverage_account_id: user.id, plan: plan, leverage_checkout_request: id },
+      subscription_data: { metadata: { leverage_account_id: user.id, plan: plan } },
+      success_url: Billing.return_url,
+      cancel_url: Billing.return_url
+    })
+  end
+
+  def idempotency_key
+    "checkout-request-#{id}"
+  end
+end

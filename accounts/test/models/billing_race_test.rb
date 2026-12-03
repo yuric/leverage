@@ -1,4 +1,5 @@
 require "test_helper"
+require_relative "../support/previous_release"
 
 # Billing calls that meet at the same moment, each on its own connection to
 # PostgreSQL, with Stripe stubbed at the HTTP layer (ADR 0023, FR-011).
@@ -19,6 +20,11 @@ class BillingRaceTest < ActiveSupport::TestCase
     User.where(id: @user.id).destroy_all
     StripeEvent.delete_all
   end
+
+  # What a worker that exits raises through the code: not a StandardError,
+  # so nothing rescues it and its open transaction is rolled back, as the
+  # database does for a connection that goes away.
+  class WorkerExit < Exception; end # rubocop:disable Lint/InheritException
 
   # Runs the block on a connection of its own, with an account object of
   # its own.
@@ -173,7 +179,12 @@ class BillingRaceTest < ActiveSupport::TestCase
     assert_equal({ status: "active", plan: "plus", renews_on: "2027-01-15T00:00:00Z" }, row.state.except(:payment_method))
   end
 
-  test "a cancellation written by a task of the previous release during a deploy is not overwritten" do
+  # A deploy turns billing off for the previous release's tasks before the
+  # new ones start (infra/accounts/README.md, "Releases that change billing
+  # writes"), because of the next two tests: this release sees a write of
+  # the previous one in one order only, and nothing in the database can
+  # stop the previous release from saving a read it made too early.
+  test "a write by the previous release's code during this release's slow read is seen, and Stripe is read again" do
     StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
     started = Queue.new
     release = Queue.new
@@ -184,16 +195,64 @@ class BillingRaceTest < ActiveSupport::TestCase
 
     slow = concurrently { Billing::Webhook.handle(stripe_event("customer.subscription.updated")) }
     begin
-      take(started, "the slow read")
-      # The previous release writes the cancellation it read, without
+      take(started, "this release's slow read")
+      # The previous release reads the cancellation and writes it, without
       # counting the write in sync_version.
-      fresh { Subscription.find_by!(user: @user) }.update!(cancel_at_period_end: true)
+      PreviousRelease::Billing::Sync.subscription!("sub_test_1")
+      assert_equal [true, 1], fresh { Subscription.where(user: @user).pick(:cancel_at_period_end, :sync_version) }
     ensure
       release << true
     end
     assert_equal :handled, finish(slow)
 
     assert fresh { Subscription.find_by!(user: @user).cancel_at_period_end }, "the cancellation was overwritten"
+  end
+
+  test "the previous release's code, running beside this release with billing on, saves its earlier read over a cancellation" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    started = Queue.new
+    release = Queue.new
+    # The previous release read the subscription before it was cancelled.
+    stub_slow_read("/subscriptions/sub_test_1", slow: subscription_object, current: subscription_object(cancel_at_period_end: true),
+      started: started, release: release)
+
+    previous = concurrently { PreviousRelease::Billing::Sync.subscription!("sub_test_1") }
+    begin
+      take(started, "the previous release's slow read")
+      assert_equal :handled, Billing::Webhook.handle(stripe_event("customer.subscription.updated"))
+      assert fresh { Subscription.find_by!(user: @user).cancel_at_period_end }
+    ensure
+      release << true
+    end
+    finish(previous)
+
+    # The hazard itself, which only a deploy without the overlap prevents.
+    assert_not fresh { Subscription.find_by!(user: @user).cancel_at_period_end },
+      "the previous release no longer overwrites: the deploy steps may be out of date"
+  end
+
+  test "with billing off, as a deploy leaves the previous release's tasks, its code reads and writes nothing" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    attempt = CheckoutAttempt.create!(user: @user, livemode: false, plan: "plus", stripe_session_id: "cs_test_1",
+      expires_at: 1.day.from_now)
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(status: "canceled"))
+    Billing::Webhook.handle(stripe_event("customer.subscription.updated"))
+    before = fresh { [Subscription.find_by!(user: @user).attributes, attempt.reload.attributes] }
+    WebMock.reset!
+
+    # EnableBilling=false gives the web task neither Stripe secret.
+    StripeStub.environment.each_key { |name| ENV.delete(name) }
+    [
+      -> { PreviousRelease::Billing::Sync.subscription!("sub_test_1") },
+      -> { PreviousRelease::Billing::Sync.checkout_session!("cs_test_1") },
+      -> { PreviousRelease::Billing::Sync.invoice!("in_test_1") },
+      -> { PreviousRelease::Billing::Checkout.open(User.find(@user.id), "plus") },
+      -> { PreviousRelease::Billing::Checkout.cancel(User.find(@user.id)) },
+      -> { PreviousRelease::Billing::Checkout.close(User.find(@user.id)) }
+    ].each { |call| assert_raises(Billing::NotConfigured, &call) }
+
+    assert_not_requested :any, /stripe\.com/
+    assert_equal before, fresh { [Subscription.find_by!(user: @user).attributes, attempt.reload.attributes] }
   end
 
   test "a slow read of one subscription never restores it after another subscription replaced the snapshot" do
@@ -238,19 +297,105 @@ class BillingRaceTest < ActiveSupport::TestCase
       Billing::Webhook.handle(stripe_event("checkout.session.completed", { id: "cs_test_1", object: "checkout.session" }))
     end
     begin
+      # The webhook's transaction is open and waits on Stripe for the
+      # subscription. It has taken no lock yet, so the reopen, which takes
+      # the account's row lock and then writes the attempt, finishes while
+      # the webhook still waits. A webhook that wrote the attempt before
+      # this read would hold the attempt's row lock here: the reopen would
+      # wait for it, and the webhook, released, for the account's row.
       take(started, "the completion webhook to read the subscription")
       reopen = concurrently { |user| Billing::Checkout.open(user, "plus") }
-      # Before the fix, the reopen waits here for the attempt row the
-      # webhook locked, and the webhook then waits for the account row.
-      reopen.join(2)
+      assert_equal :subscribed, finish(reopen), "the reopen did not finish while the webhook waited on Stripe"
+      assert_equal %w[complete active], fresh { [attempt.reload.status, Subscription.find_by!(user: @user).status] }
+      assert webhook.alive?, "the webhook finished before the reopen ran beside it"
     ensure
       release << true
     end
 
-    assert_equal :subscribed, finish(reopen)
     assert_equal :handled, finish(webhook)
     assert_equal "complete", fresh { attempt.reload.status }
     assert_equal "active", fresh { Subscription.find_by!(user: @user).status }
+  end
+
+  test "a worker that exits after Stripe created the session leaves its request, and the next call opens that one session" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions.before_answer = -> { raise WorkerExit }
+
+    worker = Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection { Billing::Checkout.open(User.find(@user.id), "plus") }
+    rescue WorkerExit
+      :exited
+    end
+    assert_equal :exited, finish(worker)
+    # Stripe has the session; the service has the request, committed
+    # before Stripe was asked, and no attempt.
+    assert_equal ["cs_test_1"], stripe_sessions.created.keys
+    request = fresh { CheckoutRequest.find_by!(user: @user) }
+    assert_equal 0, fresh { CheckoutAttempt.where(user: @user).count }
+    assert_equal [[request.idempotency_key, StripeStub::PRICES["plus"]]],
+      stripe_sessions.sent.map { |key, form| [key, form.dig("line_items", "0", "price")] }
+
+    stripe_sessions.before_answer = nil
+    opened = Billing::Checkout.open(User.find(@user.id), "plus")
+
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", opened.url
+    assert_equal ["cs_test_1"], stripe_sessions.created.keys, "a second session was created for the one purchase"
+    assert_equal 1, stripe_sessions.sent.uniq.size, "the request was sent again with another key or other parameters"
+    assert_equal [%w[open cs_test_1]], fresh { CheckoutAttempt.where(user: @user).pluck(:status, :stripe_session_id) }
+    assert_equal 0, fresh { CheckoutRequest.where(user: @user).count }
+  end
+
+  test "a worker that exits before Stripe was asked leaves a request the next call sends for the first time" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions.before_arrival = -> { raise WorkerExit }
+
+    worker = Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection { Billing::Checkout.open(User.find(@user.id), "plus") }
+    rescue WorkerExit
+      :exited
+    end
+    assert_equal :exited, finish(worker)
+    request = fresh { CheckoutRequest.find_by!(user: @user) }
+    assert_empty stripe_sessions.created
+
+    stripe_sessions.before_arrival = nil
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", Billing::Checkout.open(User.find(@user.id), "plus").url
+    assert_equal [request.idempotency_key], stripe_sessions.sent.map(&:first)
+    assert_equal 0, fresh { CheckoutRequest.where(user: @user).count }
+  end
+
+  test "deletion's close and a Checkout call that send one request at once record its one session once" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    request = CheckoutRequest.place!(@user, "plus", StripeCustomer.for(@user))
+    arrived = Queue.new
+    release = Queue.new
+    first = true
+    stripe_sessions.before_answer = lambda do
+      next unless first
+
+      first = false
+      arrived << true
+      take(release, "the test to release the close's answer")
+    end
+
+    # The close holds no lock while Stripe answers it.
+    close = concurrently { |user| Billing::Checkout.close(user) }
+    begin
+      take(arrived, "the close's request to reach Stripe")
+      opened = Billing::Checkout.open(User.find(@user.id), "plus")
+      assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", opened.url
+      assert_equal [%w[open cs_test_1]], fresh { CheckoutAttempt.where(user: @user).pluck(:status, :stripe_session_id) }
+      assert close.alive?, "the close finished before the Checkout call ran beside it"
+    ensure
+      release << true
+    end
+    finish(close)
+
+    assert_equal ["cs_test_1"], stripe_sessions.created.keys
+    assert_equal [request.idempotency_key], stripe_sessions.sent.map(&:first).uniq
+    assert_equal "expired", stripe_sessions.created.fetch("cs_test_1").fetch(:status)
+    assert_equal [%w[expired cs_test_1]], fresh { CheckoutAttempt.where(user: @user).pluck(:status, :stripe_session_id) }
+    assert_not fresh { Billing::Checkout.unsettled?(User.find(@user.id)) }
   end
 
   test "deletion's Checkout close holds no lock while Stripe answers, and a subscription written under every read keeps it open" do

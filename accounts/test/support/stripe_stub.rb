@@ -60,6 +60,101 @@ module StripeStub
     end
   end
 
+  # Stands in for Stripe's Checkout Sessions with their idempotency layer,
+  # as Stripe documents it: a key used before answers what it answered then
+  # when the parameters are the same, and is refused when they differ. It
+  # creates cs_test_1, cs_test_2 and so on, lists a Customer's sessions,
+  # and reads and expires one.
+  class Sessions
+    REPLAY_REFUSED = { type: "idempotency_error",
+      message: "Keys for idempotent requests can only be used with the same parameters they were first used with." }.freeze
+
+    # Every create request that reached Stripe, as [key, form], and the
+    # sessions it created, by id.
+    attr_reader :sent, :created
+    # A callable run on each create request before it reaches Stripe, and
+    # one run after Stripe handled it and before its answer leaves: either
+    # may raise, as a network that fails before or after the request.
+    attr_accessor :before_arrival, :before_answer
+    # Prices Stripe refuses, and whether it refuses a key it has answered
+    # instead of answering it again.
+    attr_reader :archived
+    attr_accessor :refuse_replays
+
+    def initialize(test)
+      @test = test
+      @sent = []
+      @created = {}
+      @answers = {}
+      @archived = []
+      @mutex = Mutex.new
+      sessions = %r{\A#{Regexp.escape(API)}/checkout/sessions}
+      test.stub_request(:post, /#{sessions.source}\z/).to_return { |request| json(*create(request)) }
+      test.stub_request(:get, /#{sessions.source}\?/).to_return { |request| json(200, list(request)) }
+      test.stub_request(:get, %r{#{sessions.source}/(cs_test_\d+)\z}).to_return { |request| json(200, @created.fetch(id_in(request))) }
+      test.stub_request(:post, %r{#{sessions.source}/(cs_test_\d+)/expire\z}).to_return { |request| json(*expire(id_in(request))) }
+    end
+
+    def complete(id, subscription:)
+      @created.fetch(id).merge!(status: "complete", subscription: subscription)
+    end
+
+    def prices
+      @created.values.map { |session| session.fetch(:price) }
+    end
+
+    private
+
+    def create(request)
+      before_arrival&.call
+      answer = @mutex.synchronize { handle(request.headers["Idempotency-Key"], Rack::Utils.parse_nested_query(request.body)) }
+      before_answer&.call
+      answer
+    end
+
+    def handle(key, form)
+      @sent << [key, form]
+      saved = @answers[key]
+      return [400, { error: REPLAY_REFUSED }] if saved && saved.first != form
+      return [400, { error: { type: "invalid_request_error", message: "made-up refusal of a key already answered" } }] if saved && refuse_replays
+      return saved.last if saved
+
+      price = form.dig("line_items", "0", "price")
+      # A request Stripe refuses before it runs is not remembered.
+      return [400, { error: { type: "invalid_request_error", message: "The price specified is inactive." } }] if archived.include?(price)
+
+      id = "cs_test_#{@created.size + 1}"
+      @created[id] = @test.checkout_object(id).merge(customer: form.fetch("customer"), metadata: form.fetch("metadata"), price: price)
+      @answers[key] = [form, [200, @created[id].dup]]
+      @answers[key].last
+    end
+
+    def list(request)
+      query = Rack::Utils.parse_nested_query(request.uri.query)
+      data = @created.values.select { |session| session[:customer] == query["customer"] && session[:created] >= query.dig("created", "gte").to_i }
+      { object: "list", data: data, has_more: false, url: "/v1/checkout/sessions" }
+    end
+
+    def expire(id)
+      session = @created.fetch(id)
+      return [400, { error: { type: "invalid_request_error", message: "Only open sessions can be expired." } }] unless session[:status] == "open"
+
+      [200, session.merge!(status: "expired")]
+    end
+
+    def id_in(request)
+      request.uri.path[/cs_test_\d+/]
+    end
+
+    def json(status, body)
+      @test.stripe_json(body, status: status)
+    end
+  end
+
+  def stripe_sessions
+    @stripe_sessions ||= Sessions.new(self)
+  end
+
   def stripe_json(body, status: 200)
     { status: status, body: JSON.generate(body), headers: { "Content-Type" => "application/json", "Request-Id" => "req_test" } }
   end
@@ -79,7 +174,8 @@ module StripeStub
 
   def checkout_object(id, status: "open", subscription: nil, plan: "plus")
     { id: id, object: "checkout.session", status: status, url: "https://checkout.stripe.com/c/pay/#{id}",
-      expires_at: 1.day.from_now.to_i, customer: "cus_test_1", subscription: subscription, metadata: { plan: plan } }
+      created: Time.current.to_i, expires_at: 1.day.from_now.to_i, customer: "cus_test_1", subscription: subscription,
+      metadata: { plan: plan } }
   end
 
   def card_method(wallet: nil)

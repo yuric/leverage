@@ -212,4 +212,27 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     deliver event_payload("customer.subscription.created", { id: "sub_test_1", object: "subscription" })
     assert_response :service_unavailable
   end
+
+  # What a deploy that changes billing writes relies on: with
+  # EnableBilling=false the web task has neither secret, and Stripe keeps
+  # the event to deliver again.
+  test "with neither Stripe secret the webhook answers 503 before reading the event, and records and changes nothing" do
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(cancel_at_period_end: true))
+    payload = event_payload("customer.subscription.updated", { id: "sub_test_1", object: "subscription", customer: "cus_test_1" })
+    signature = signature_for(payload)
+    StripeStub.environment.each_key { |name| ENV.delete(name) }
+
+    deliver payload, signature: signature
+    assert_response :service_unavailable
+    post "/stripe/webhook", params: "{}", headers: { "Content-Type" => "application/json" }
+    assert_response :service_unavailable
+    assert_equal [0, 0], [StripeEvent.count, Subscription.count]
+    assert_not_requested :any, /stripe\.com/
+
+    # Stripe delivers the same event again once billing is back on.
+    ENV.update(StripeStub.environment)
+    deliver payload, signature: signature
+    assert_response :ok
+    assert Subscription.sole.cancel_at_period_end
+  end
 end

@@ -84,7 +84,10 @@ installation, inspect replacements before updating any stateful resource.
    Update the service stack after migration and promote the first admin as
    described below. Roll back the services to their previous digest if health
    fails. A database change incompatible with the previous version needs its
-   own migration and rollback plan.
+   own migration and rollback plan. A release that changes how billing rows
+   are written, and a rollback across one, follows
+   [Releases that change billing writes](#releases-that-change-billing-writes)
+   instead.
 
 ## Alarms
 
@@ -248,6 +251,86 @@ customer portal: if the portal configuration allows switching Prices, an
 existing subscriber can still change plans there, so point
 `StripePortalConfiguration` at a configuration without plan switching for
 as long as the pause must cover plan changes too.
+
+### Releases that change billing writes
+
+Step 9 of the provisioning order runs the previous release's web task
+beside the new one until the new one is healthy (`MinimumHealthyPercent`
+100). The release that adds `subscriptions.sync_version` and
+`checkout_requests` must not be deployed that way, and neither must a
+rollback from it: the release before it saves whatever it read from Stripe
+without looking at what was written since, so its task, beside a new one,
+can put back a subscription state the new one has just replaced, such as
+active over a cancellation. Nothing in the database can stop that code,
+so these steps leave it nothing to write: its tasks run with billing off
+while the new ones start. Use them for that release, for a rollback to a
+release before it, and for any later release whose notes say it changes
+how `subscriptions`, `checkout_attempts` or `checkout_requests` are
+written. Two releases that both have `sync_version` and
+`checkout_requests` deploy as in step 9.
+
+While billing is off the account service keeps serving. The app's billing
+calls answer 503, which the Mac shows as subscriptions not being
+available, and the webhook answers 503, so Stripe keeps each event and
+delivers it again. A payment made in that time is recorded when its event
+is delivered again. An account with an open Checkout cannot be deleted
+until billing is back on. Keep the time short.
+
+The check named in the steps is:
+
+```sh
+aws --profile "$AWS_PROFILE" --region us-east-1 ecs describe-services \
+  --cluster leverage-accounts-production --services leverage-accounts-web \
+  --query 'services[0].[length(deployments), runningCount]' --output text
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://accounts.ageoflever.com/stripe/webhook
+```
+
+The first line it prints must be `1 1`: one deployment and one running
+task, so no task of the earlier configuration serves. The second is `503`
+with billing off, and `400` with billing on, where the request fails only
+for its missing signature. After a `1 1`, wait one minute before the next
+step: a task that is stopping may still finish a request until its stop
+timeout, which the template leaves at the default of 30 seconds.
+
+To deploy:
+
+1. Update the service stack with the serving digest and
+   `EnableBilling=false`, every other parameter as it is. Wait for the
+   update to complete. Run the check: `1 1` and `503`.
+2. Run `infra/accounts/run-job.sh migrate "$candidate_digest"` and then
+   `infra/accounts/run-job.sh check "$candidate_digest"`. The migrations
+   only add a column and a table, which the previous release ignores.
+3. Update the service stack with the candidate digest and
+   `EnableBilling=true`. Wait for the update to complete. Run the check:
+   `1 1` and `400`. If the new task fails its health check, the stack
+   returns to step 1's tasks, the previous release with billing off:
+   repair the candidate and repeat this step, or go to step 2 of the
+   rollback.
+4. In the Stripe dashboard, open the webhook endpoint's deliveries. Each
+   event that got a 503 in steps 1 to 3 is one Stripe delivers again by
+   itself; resend it now instead of waiting. Check that none is left
+   failed.
+
+To roll back to a release from before `sync_version`:
+
+1. Update the service stack with the serving digest and
+   `EnableBilling=false`. Wait, and run the check: `1 1` and `503`.
+2. Update the service stack with the previous digest and
+   `EnableBilling=true`. Wait, and run the check: `1 1` and `400`. Run no
+   migration and no `db:rollback`: the column and the table stay, and the
+   previous release ignores both.
+3. Resend the failed events as in step 4 above.
+
+A rollback leaves purchases in flight like this. A Checkout whose page
+the owner has is an open attempt, which the previous release reopens,
+records and expires as it always did. A Checkout request, one Stripe was
+asked for and never answered, is in `checkout_requests`, which the
+previous release never reads: the owner's next Checkout there opens a new
+session, and the earlier one, if Stripe created it, has a URL no one
+received and expires unpaid. The previous release deletes an account
+together with its request. After the next deploy of this release, a
+request still there is sent again and its session expired or reopened
+([Checkout and subscription state](../../accounts/README.md#checkout-and-subscription-state)).
 
 Deleting a hosted account is refused while Stripe would still bill the
 account's subscription. Otherwise it expires any open Checkout Session in

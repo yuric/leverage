@@ -6,9 +6,10 @@
   payment.
 - Reopening a paid Checkout while Stripe's completion event is being
   handled no longer fails on a database deadlock.
-- A Checkout request whose answer from Stripe was lost is asked for again
-  with the same key on the next try, so Stripe answers the session it
-  already created instead of creating a second one.
+- A Checkout whose answer from Stripe was lost, or whose handling stopped
+  before the answer was recorded, is asked for again exactly as it was
+  first sent, so Stripe answers the session it already created instead of
+  creating a second one, also after an admin changed the plan's Price.
 - The account service now sends the currency of a declined payment with
   its amount. Showing amounts in a currency without minor units correctly
   on the Mac is a separate change.

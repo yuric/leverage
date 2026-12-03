@@ -333,29 +333,101 @@ after Stripe's reply.
 Checkout is refused with 409 while a subscription has not ended. Choosing the
 same plan again returns the open session, and another plan expires it first.
 Every write to Stripe carries an idempotency key: the Customer's is derived
-from the account, Checkout's from the attempt row, a plan change's and a
+from the account, a Checkout Session's from its Checkout request, its
+expiry's from the attempt row, a plan change's and a
 cancellation's from the subscription row and the moment it last changed,
 and each portal session has its own. The webhook verifies the signature with a 300-second tolerance,
 refuses the other Stripe environment, records the event id before handling
 it, and settles to the Customer, subscription and invoice it fetches from
-Stripe. A subscription read is written only if the owner's snapshot was not
-written while Stripe answered, by its `sync_version` and `updated_at`, else
-it is read again. Locks during those reads depend on the caller. A webhook
-delivery holds none on its first read; its write takes the account's row
-lock, which its transaction keeps, so a read again settles. Checkout's
-open and cancel hold the account's row lock on every read. Account
-deletion's Checkout close holds none; after three such reads it leaves the
-Checkout open and the deletion answers `billing_unavailable`. An invoice
-event reads the invoice again under the account's row lock and acts on
-that read, so a failure read before a payment another event recorded never
-marks the payment due. Every path takes the account's row lock before a
-Checkout attempt's. A Checkout whose create request got no answer keeps
-its attempt and key, and the next Checkout call asks Stripe again with
-that key. It handles `checkout.session.completed` and `.expired`,
+Stripe. What it writes, and under which lock, is in
+[Checkout and subscription state](#checkout-and-subscription-state).
+It handles `checkout.session.completed` and `.expired`,
 `customer.subscription.created`, `.updated` and `.deleted`, `invoice.paid`,
 `invoice.payment_failed` and `customer.updated`. The mail worker prunes
 event ids after 30 days. A Stripe failure answers 502 to the app and 503 to
 Stripe, which delivers the event again.
+
+### Checkout and subscription state
+
+Stripe holds the truth; the service's rows are what it last learned. Every
+write of a billing row is made in a transaction that holds the owner's
+account row lock (`SELECT … FOR UPDATE` on `users`), taken before any
+billing row's lock. The tests are `test/models/billing_race_test.rb`,
+`test/models/billing_rollback_test.rb` and
+`test/integration/subscriptions_test.rb`.
+
+A Checkout is a row of `checkout_requests`, and then a row of
+`checkout_attempts`:
+
+| State | Rows | In Stripe | Written when |
+| --- | --- | --- | --- |
+| Requested | A request: the exact parameters of the session, its Price included. Its id is in the idempotency key `checkout-request-<id>` and in the session's `metadata.leverage_checkout_request`. | No session, or one whose URL nobody has. | A Checkout call finds no subscription that has not ended, no open attempt and no request. The step commits before Stripe is asked. |
+| Open | An attempt with the session's id, `open`. The request is removed in the same transaction. | An open session. | A call sends the request and learns its session: Stripe's answer, its answer to the same key again, or its list of the Customer's sessions. |
+| Complete | The attempt, `complete`. | A paid session. | A read of the session says so: a Checkout call, deletion's close, or `checkout.session.completed`. The subscription is written first. |
+| Expired | The attempt, `expired`. | An expired session. | The service's expire call succeeded, with the key `checkout-attempt-<id>-expire`, or a read says so. |
+| Removed | None. | No session. | Stripe refused the request (a 400 or 404) and its list of the Customer's sessions has none of this request. |
+
+- A Checkout call (`POST` and `DELETE /subscription/checkout`, and the
+  close before an account deletion) runs as steps. Each step reads the
+  rows, acts once and commits, and the next step starts from what is
+  committed. `POST` and `DELETE` hold the account's row lock through a
+  step, its calls to Stripe included. The deletion's close holds no lock
+  while Stripe answers and takes it for each write.
+- The request is the only thing that must be durable before a call to
+  Stripe, and it is: it is committed in a step of its own. When Stripe's
+  answer is lost, when Stripe answers anything but the session or a
+  refusal, or when the worker exits before the answer is recorded, the
+  request stays, and the next Checkout call sends it again, the same
+  parameters with the same key. Stripe then answers the session it
+  created, or, having created none, creates the first. The Customer is
+  created in the step that makes the request, under a key derived from
+  the account.
+- A request is removed only after Stripe has said twice that it holds no
+  session of it: by refusing the request, and by listing none.
+- The session's URL is answered only once the attempt is committed, so no
+  one can pay a session that is still only requested.
+- An admin who changes a plan's Price changes no request: it is sent
+  again at the Price it was made with. If Stripe refuses that Price, the
+  request is removed as above and the same call makes a new one at the
+  plan's Price now.
+- Complete and expired are final in Stripe and exclude each other, so an
+  attempt's writes need no counter: each follows a read or a write of
+  Stripe that cannot be undone.
+- An open attempt is handled before a request. The two exist together
+  only after a rollback to the release before requests and a return from
+  it; the previous release reads no request.
+- A call whose every step met a state another Checkout call of the same
+  owner had just changed, six in a row, fails with an error. What it wrote
+  is committed and true, and the app's next call goes on from it.
+
+The subscription snapshot is one row of `subscriptions` per owner and
+Stripe environment:
+
+- Every writer holds the account's row lock: `Sync.apply!` for a webhook
+  event, a completed Checkout, and a plan change or cancellation from the
+  app or the admin page, and `Sync.invoice!` for a payment that is due.
+- A webhook delivery and the deletion's close read Stripe with no lock.
+  Before the read they note the row's `sync_version` and `updated_at`.
+  Under the lock they write only if both are unchanged, and add one to
+  `sync_version` even when the write changes nothing. Otherwise they read
+  Stripe again. After three reads that were each overtaken, the webhook
+  fails and Stripe delivers the event again, and the deletion answers
+  `billing_unavailable`.
+- A Checkout call, a plan change and a cancellation hold the lock from
+  before their read of Stripe to their write, so nothing is written in
+  between.
+- An invoice event reads the invoice again under the lock and acts on
+  that read, so a failure read before a payment another event recorded
+  never marks the payment due.
+- Nothing has to be durable before a write to Stripe here. A plan change
+  or cancellation that Stripe applied and the service did not record,
+  because the worker exited, is recorded by the `customer.subscription.updated`
+  event Stripe sends for it, and the app's retry repeats the same key.
+  A webhook records its event id in the transaction that handles it, so
+  a worker that exits leaves the event for Stripe's next delivery.
+- The release before `sync_version` writes whatever it read, without
+  looking. Its tasks must not write beside this release's: see
+  [Releases that change billing writes](../infra/accounts/README.md#releases-that-change-billing-writes).
 
 ### Purchase gate
 
