@@ -4,9 +4,10 @@ import LeverageKit
 /// Answers one independently billed attempt. It has no access to the seat's held work.
 ///
 /// Every call of an attempt is bounded by the attempt's deadline, the
-/// `ends_at` that `start_mention` returns (FR-128): none is sent at or after
-/// it, none waits past it, and so the seat is back to polling by then
-/// whatever the server answers. `start_mention` comes before there is an
+/// `ends_at` that `start_mention` returns (FR-128), read once onto the
+/// runner's monotonic clock: none is sent at or after it, none waits past
+/// it, and so the seat is back to polling by then whatever the server
+/// answers or the Mac's clock does. `start_mention` comes before there is an
 /// attempt and is sent again as any claim is. An outcome the runner cannot
 /// read is settled by the server's record under the same key, never
 /// assumed. The attempt's cost is reported after its outcome, never before
@@ -33,8 +34,11 @@ import LeverageKit
 /// | cost           | `report_mention_cost`, by the deadline and `lateReportWindow` | taken, pending, refused or rejected | done |
 /// |                |                               | anything else                              | kept: `LateMentionCosts` |
 ///
-/// Rejected is the server's own refusal of the request, such as `422`.
-/// Unread is an answer that cannot be read. A pending task request has made
+/// Rejected is an answer about this request that the API gives before it
+/// takes anything, such as `422 invalid`. Unread is an answer that cannot be
+/// read. An answer that is not about this request, such as the release
+/// permit's `503` or a `5xx`, is sent again under the same key until the
+/// deadline (`FlowContext.Settles`). A pending task request has made
 /// its task, whose contract is still being checked: the reply names it at
 /// once rather than wait on a check that can outlast the attempt. At every
 /// step, a deadline that passes first (5xx or network errors until then, a
@@ -52,7 +56,9 @@ struct MentionFlow: Sendable {
         guard case .completed(let attempt?) = try await context.command("start_mention", {
             try await api.startMention(mentionID: mentionID, key: $0)
         }) else { return false }
-        let ids = Attempt(mentionID: mentionID, attemptID: attempt.attemptID, deadline: attempt.endsAt)
+        // The deadline is read once, onto the monotonic clock.
+        let ids = Attempt(mentionID: mentionID, attemptID: attempt.attemptID,
+                          deadline: context.deadline(at: attempt.endsAt))
 
         let prepared: Prepared?
         do {
@@ -104,7 +110,7 @@ struct MentionFlow: Sendable {
     private struct Attempt: Sendable {
         let mentionID: UUID
         let attemptID: UUID
-        let deadline: Date
+        let deadline: ContinuousClock.Instant
     }
 
     private struct Prepared {
@@ -114,18 +120,18 @@ struct MentionFlow: Sendable {
         var wantsTask: Bool { material.taskRequest != nil }
     }
 
-    /// Settles the attempt's outcome, then reports its cost: a stop meanwhile
-    /// still sends the cost under its key.
+    /// Settles the attempt's outcome, then reports its cost: a stop meanwhile,
+    /// also while the cost is being sent, still sends the cost under its key.
     private func end(_ ids: Attempt, paid: RunSpent, ceiling: Bool = false,
                      _ outcome: () async throws -> Void) async throws {
         do {
             try await outcome()
             try Task.checkCancellation()
+            try await reportCost(paid, ids, ceiling: ceiling)
         } catch is CancellationError {
             await reportCostOnStop(paid, ids, ceiling: ceiling)
             throw CancellationError()
         }
-        try await reportCost(paid, ids, ceiling: ceiling)
     }
 
     private func prepare(_ ids: Attempt) async throws -> Prepared? {
@@ -151,7 +157,8 @@ struct MentionFlow: Sendable {
         let nonce = JobPrompts.makeNonce()
         let prompt = try MentionPrompt.render(material, wantsTask: material.taskRequest != nil, nonce: nonce)
         guard ProcessToolDriver.tooLong(prompt) == nil,
-              let seconds = CheckJob.timeLimit(runDueAt: ids.deadline, now: context.timing.now()),
+              let left = context.timeLeft(until: ids.deadline),
+              let seconds = CheckJob.timeLimit(left: left.timeInterval),
               let folder = WorkFolder.makeIsolatedFolder("mention", root: context.isolatedRoot) else { return nil }
         let request = ToolRunRequest(prompt: prompt, folder: folder, purpose: .check,
                                      timeLimitSeconds: seconds, seatModel: true)
@@ -268,7 +275,7 @@ struct MentionFlow: Sendable {
             mentionID: ids.mentionID, key: key("cost", id: ids.attemptID),
             request: MentionCostRequest(attemptID: ids.attemptID, tokens: paid.tokens, spend: paid.spend,
                                         runCeilingReached: ceiling))
-        let window = context.timing.now().addingTimeInterval(context.timing.lateReportWindow.timeInterval)
+        let window = context.timing.instant() + context.timing.lateReportWindow
         let taken = try await LateMentionCosts.send(report, by: min(ids.deadline, window), context: context)
         if !taken {
             lateCosts.keep(report, context: context)
@@ -284,7 +291,7 @@ struct MentionFlow: Sendable {
                                         runCeilingReached: ceiling))
         let context = context
         await Task.detached {
-            let grace = context.timing.now().addingTimeInterval(2)
+            let grace = context.timing.instant() + .seconds(2)
             _ = try? await LateMentionCosts.send(report, by: grace, context: context)
         }.value
     }
@@ -333,7 +340,7 @@ final class LateMentionCosts: @unchecked Sendable {
     /// Whether the server answered `report` for good by `deadline`: taken,
     /// pending, refused or rejected. An answer that cannot be read is sent again
     /// under its key, which returns the server's first outcome.
-    static func send(_ report: Report, by deadline: Date, context: FlowContext) async throws -> Bool {
+    static func send(_ report: Report, by deadline: ContinuousClock.Instant, context: FlowContext) async throws -> Bool {
         let api = context.api
         switch try await context.command("report_mention_cost", key: report.key, by: deadline, {
             try await api.reportMentionCost(mentionID: report.mentionID, report.request, key: $0)
@@ -353,7 +360,7 @@ final class LateMentionCosts: @unchecked Sendable {
                 return first
             }
             guard let report = next else { return }
-            let window = context.timing.now().addingTimeInterval(context.timing.lateReportWindow.timeInterval)
+            let window = context.timing.instant() + context.timing.lateReportWindow
             if (try? await Self.send(report, by: window, context: context)) == true {
                 lock.withLock { reports.removeAll { $0.key == report.key } }
             } else {

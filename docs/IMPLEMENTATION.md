@@ -2643,11 +2643,22 @@ skeleton's pull request description, as rule AR-004 asks.
     cannot read the answer to its reply or task request, it reads the
     server's record of that command by its key before it sends a failure.
     The runner sends no call of an attempt after the attempt's deadline,
-    which ends whatever the server has not taken by then. A run stopped by
-    a limit or a sign-out is left to the helper's report. A refused task
-    request still posts its reply. Cost stays a separate call, sent after
-    the attempt's ending, and sent again later under its key if the server
-    has not taken it. Released builds: beta.3 to
+    which ends whatever the server has not taken by then. It measures that
+    deadline on its monotonic clock from the attempt's start, so setting
+    the Mac's clock does not move it. An answer that is not about the call
+    itself, such as the API's `503` while its release permit has lapsed,
+    sends the call again under the same key until the deadline. A run
+    stopped by a limit or a sign-out is left to the helper's report. A
+    refused task request still posts its reply. Cost stays a separate
+    call, sent after the attempt's ending, and sent again later under its
+    key while the runner runs if the server has not taken it; a report
+    still unsent when the runner exits is lost, as before. One window
+    stays open without a contract change, because a task request names the
+    mention and not the attempt: a request the runner gave up on at the
+    deadline that the API still runs later, after Ask again and a new
+    attempt have started, is checked against the new attempt, so it can
+    make the task from the earlier proposal and use up the owner's
+    request. Released builds: beta.3 to
     beta.6 read `ending` as replied, timed_out or interrupted only. If one
     of them were given a `failed` ending, its whole owner chat read, or the
     whole task page read holding that mention, would fail to decode, not

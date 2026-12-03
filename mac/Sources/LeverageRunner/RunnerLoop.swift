@@ -48,8 +48,12 @@ struct RunnerTiming: Sendable {
     /// How the job poll waits; a test gives a clock of its own.
     var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// The time now, which a job's time limit and a mention attempt's
-    /// deadline are measured from (RD-34, FR-128).
+    /// deadline are measured from (RD-34, FR-128); the attempt's only once.
     var now: @Sendable () -> Date = { Date() }
+    /// The runner's monotonic clock. A mention attempt's deadline is
+    /// converted to it once, when the attempt starts, so that moving the
+    /// Mac's clock never lengthens or shortens what is left (FR-128).
+    var instant: @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
     /// How long one try of a mention's cost report may take; a report not
     /// taken by then is sent again apart from the loop (FR-129).
     var lateReportWindow: Duration = .seconds(5)

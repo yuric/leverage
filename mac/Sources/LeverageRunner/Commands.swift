@@ -198,21 +198,76 @@ struct FlowContext: Sendable {
         }
     }
 
-    /// The time left until `deadline` on the runner's clock, or nil when
-    /// none is.
-    func timeLeft(until deadline: Date) -> Duration? {
-        let left = deadline.timeIntervalSince(timing.now())
-        return left > 0 ? .seconds(left) : nil
+    /// The deadline `endsAt` names, on the runner's monotonic clock. Read
+    /// once, when an attempt starts: from then on moving the Mac's clock
+    /// changes nothing (FR-128).
+    func deadline(at endsAt: Date) -> ContinuousClock.Instant {
+        timing.instant() + .seconds(endsAt.timeIntervalSince(timing.now()))
+    }
+
+    /// The time left until `deadline`, or nil when none is.
+    func timeLeft(until deadline: ContinuousClock.Instant) -> Duration? {
+        let left = deadline - timing.instant()
+        return left > .zero ? left : nil
+    }
+
+    /// What an error from a deadline-bounded call says about the command.
+    ///
+    /// The API writes a command's record in the transaction that runs it,
+    /// and an error rolls that transaction back: no error answer means the
+    /// command was taken. Only an answer about this request settles that it
+    /// never will be. Any other answer says nothing about this request, and
+    /// may answer a later send while an earlier one, whose answer was lost,
+    /// was taken; that send is repeated under the same key, which returns
+    /// the first outcome.
+    ///
+    /// | Answer                                       | Where the API gives it                         | Then         |
+    /// |----------------------------------------------|------------------------------------------------|--------------|
+    /// | 400 `malformed`, 422 `invalid`               | this request's body, the same on every send    | not taken    |
+    /// | 404 `not_found`                              | this request's path or target, the same on every send; a send the API took answers its record instead | not taken |
+    /// | 422 `key_reused`                             | the record under the key, of another body      | read record  |
+    /// | 401 `unauthenticated`                        | the seat's token                               | runner stops |
+    /// | 401 `device_session_expired`, 403, 422 `local_password_required`, 423, 429 | the workspace's access, before the key | send again |
+    /// | 503 `service_unavailable`                    | the release permit, before the key             | send again   |
+    /// | another 5xx, no answer, a network error      | anywhere                                       | send again   |
+    /// | another status, a body that cannot be read   | anywhere                                       | read record  |
+    enum Settles: Equatable {
+        case cancelled, unauthenticated
+        case notTaken
+        case sendAgain
+        case readRecord
+
+        init(_ error: any Error) {
+            if case .cancelled = CallError(error) {
+                self = .cancelled
+            } else if let transport = error as? TransportError {
+                switch transport.code {
+                case .unauthenticated: self = .unauthenticated
+                case .malformed, .invalid, .notFound: self = .notTaken
+                case .keyReused: self = .readRecord
+                case .deviceSessionExpired, .accountMismatch, .workspaceLocked, .localPasswordRateLimited,
+                     .serviceUnavailable, .localPasswordRequired:
+                    self = .sendAgain
+                }
+            } else if error is URLError {
+                self = .sendAgain
+            } else if case LeverageClientError.unexpectedStatus(let status) = error, status >= 500 {
+                self = .sendAgain
+            } else {
+                self = .readRecord
+            }
+        }
     }
 
     /// Sends one command with `key`, never at or after `deadline` and never
     /// waiting past it (FR-128). The clock is read before each send, and
     /// each send may take only the time left: a request still in flight at
     /// the deadline is cancelled, with its transport's own timeout and
-    /// retries. A network error, a 5xx or the workspace lock sends it again
-    /// with the same key, after a pause that also ends by the deadline.
+    /// retries. An answer that does not settle the command (`Settles`) sends
+    /// it again with the same key, after a pause that also ends by the
+    /// deadline.
     func command<Result: Sendable>(
-        _ name: String, key: IdempotencyKey, by deadline: Date,
+        _ name: String, key: IdempotencyKey, by deadline: ContinuousClock.Instant,
         _ send: @escaping @Sendable (IdempotencyKey) async throws -> CommandOutcome<Result>
     ) async throws -> Bounded<Result> {
         while true {
@@ -231,29 +286,28 @@ struct FlowContext: Sendable {
                 case .pending: return .pending
                 }
             } catch {
-                switch CallError(error) {
+                switch Settles(error) {
                 case .cancelled: throw CancellationError()
                 case .unauthenticated: throw RunnerStop.unauthenticated
-                case .retry, .workspaceLocked:
-                    log.warning("\(name) did not reach the server; sending it again before its deadline")
-                    guard let left = timeLeft(until: deadline) else { continue }
-                    try await Task.sleep(for: min(timing.errorPause, left))
-                case .fatal:
+                case .sendAgain:
+                    log.warning("\(name) was not answered for itself (\(Self.describe(error))); sending it again before its deadline")
+                    try await pause(until: deadline)
+                case .notTaken:
                     log.error("\(name) failed: \(Self.describe(error))")
-                    // The server's own refusal of the request, such as `422
-                    // invalid`, took nothing. Any other answer that cannot be
-                    // read may have come after the command was taken.
-                    return error is TransportError ? .rejected : .unread
+                    return .rejected
+                case .readRecord:
+                    log.error("\(name) failed: \(Self.describe(error))")
+                    return .unread
                 }
             }
         }
     }
 
-    /// One read, sent again after a network failure, a 5xx or the
-    /// workspace lock until `deadline`, as `command(_:key:by:_:)` sends;
-    /// `.failed` once the deadline has passed.
+    /// One read, sent again until `deadline` on any answer that is not
+    /// about what it reads (`Settles`), as `command(_:key:by:_:)` sends;
+    /// `.gone` on `404`, `.failed` once the deadline has passed.
     func read<Value: Sendable>(
-        _ name: String, by deadline: Date, _ fetch: @escaping @Sendable () async throws -> Value
+        _ name: String, by deadline: ContinuousClock.Instant, _ fetch: @escaping @Sendable () async throws -> Value
     ) async throws -> Read<Value> {
         while true {
             guard let left = timeLeft(until: deadline) else {
@@ -267,13 +321,11 @@ struct FlowContext: Sendable {
                 log.info("\(name) refused: \(refusal.code.rawValue)")
                 return .refused(refusal.code)
             } catch {
-                switch CallError(error) {
+                switch Settles(error) {
                 case .cancelled: throw CancellationError()
                 case .unauthenticated: throw RunnerStop.unauthenticated
-                case .retry, .workspaceLocked:
-                    guard let left = timeLeft(until: deadline) else { continue }
-                    try await Task.sleep(for: min(timing.errorPause, left))
-                case .fatal:
+                case .sendAgain: try await pause(until: deadline)
+                case .notTaken, .readRecord:
                     log.error("\(name) failed: \(Self.describe(error))")
                     if let transport = error as? TransportError, transport.code == .notFound { return .gone }
                     return .failed
@@ -282,10 +334,16 @@ struct FlowContext: Sendable {
         }
     }
 
+    /// The pause after an answer that is sent again, ended by `deadline`.
+    private func pause(until deadline: ContinuousClock.Instant) async throws {
+        guard let left = timeLeft(until: deadline) else { return }
+        try await Task.sleep(for: min(timing.errorPause, left))
+    }
+
     /// The server's record of the command this seat sent with `key`
     /// (`get_command`), read by `deadline`. `.gone` when the server has no
     /// such command: it never took it.
-    func receipt(_ key: IdempotencyKey, by deadline: Date) async throws -> Read<PlainOutcome> {
+    func receipt(_ key: IdempotencyKey, by deadline: ContinuousClock.Instant) async throws -> Read<PlainOutcome> {
         let api = api
         return try await read("get_command", by: deadline) { try await api.command(key: key) }
     }

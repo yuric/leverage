@@ -31,6 +31,14 @@ struct MentionAttemptBoundsTests {
         case unreadableUnconfirmed
         /// The command waits on a check that outlasts the attempt.
         case pending
+        /// The API's own `503 service_unavailable`, as it answers while its
+        /// release permit has lapsed, before it looks at the command: every
+        /// time, or the first time only.
+        case permitLapsed
+        case permitLapsedOnce
+        /// HTTP 500 every time, and the Mac's clock set an hour back after
+        /// the first.
+        case serverErrorClockBack
 
         var testDescription: String { rawValue }
     }
@@ -72,13 +80,25 @@ struct MentionAttemptBoundsTests {
         .init(step: .reply, fault: .unreadableUnconfirmed, ending: .replied),
         .init(step: .fail, fault: .serverError, ending: nil),
         .init(step: .fail, fault: .hang, ending: nil),
-        .init(step: .fail, fault: .unreadableTaken, ending: .failed)
+        .init(step: .fail, fault: .unreadableTaken, ending: .failed),
+        .init(step: .material, fault: .permitLapsed, ending: nil),
+        .init(step: .createTask, fault: .permitLapsed, ending: nil),
+        .init(step: .reply, fault: .permitLapsed, ending: nil),
+        .init(step: .fail, fault: .permitLapsed, ending: nil),
+        .init(step: .material, fault: .permitLapsedOnce, ending: .replied),
+        .init(step: .createTask, fault: .permitLapsedOnce, ending: .replied, linksTask: true, taskCreated: true),
+        .init(step: .reply, fault: .permitLapsedOnce, ending: .replied),
+        .init(step: .fail, fault: .permitLapsedOnce, ending: .failed),
+        .init(step: .material, fault: .serverErrorClockBack, ending: nil),
+        .init(step: .reply, fault: .serverErrorClockBack, ending: nil),
+        .init(step: .fail, fault: .serverErrorClockBack, ending: nil)
     ]
 
     /// How long is left of the attempt just before the faulty step: at
     /// start for the material, after the tool run for the rest. Shorter
     /// than the pause after an error, so that a pause that crossed the
-    /// deadline would show as a send after it.
+    /// deadline would show as a send after it. A fault of the first call
+    /// only keeps the whole attempt, so that the call sent again can land.
     static let leftAtFault: TimeInterval = 0.5
     /// How late, past its deadline, a send of the attempt may still be
     /// recorded: the time between the runner's check of the clock and the
@@ -107,7 +127,7 @@ struct MentionAttemptBoundsTests {
         #expect(await runToEnd(loop, deadline: .seconds(30)) == 0)
 
         let attempt = server.attemptID
-        let endsAt = try #require(server.endsAt)
+        let endsAt = try #require(server.endsAtInstant)
         // The server's record.
         #expect(server.ending == given.ending)
         #expect(server.tasks.count == (given.taskCreated ? 1 : 0))
@@ -117,19 +137,18 @@ struct MentionAttemptBoundsTests {
         #expect(server.costs == [attempt: server.costKey], "the attempt's cost is reported once, under its own key")
         // Nothing of the attempt was sent after its deadline.
         for call in server.attemptCalls {
-            #expect(call.at.timeIntervalSince(endsAt) < Self.lateness,
-                    "\(call.operation.rawValue) was sent \(call.at.timeIntervalSince(endsAt)) s after the deadline")
+            #expect(call.at - endsAt < .seconds(Self.lateness),
+                    "\(call.operation.rawValue) was sent \(call.at - endsAt) after the deadline")
         }
         #expect(server.sent(.failMention) == (given.step == .fail || given.ending == .failed),
                 "a failure is sent only for what is known not to have posted")
         // The next item started by the deadline.
         let next = try #require(server.nextStartedAt, "the next item was never started")
-        #expect(next.timeIntervalSince(endsAt) < Patience.seconds(1),
-                "the next item started \(next.timeIntervalSince(endsAt)) s after the deadline")
+        #expect(next - endsAt < Patience.scaled(.seconds(1)), "the next item started \(next - endsAt) after the deadline")
     }
 
     @Test("A cost report that cannot be sent never holds up the attempt's ending, and is sent later under its key",
-          arguments: [Fault.serverError, .hang, .unreadableTaken], [true, false])
+          arguments: [Fault.serverError, .hang, .unreadableTaken, .permitLapsed], [true, false])
     func costOutage(_ fault: Fault, runFails: Bool) async throws {
         let clock = ShiftedClock()
         let server = StandInServer(clock: clock, faultyStep: nil, fault: fault, wantsTask: false)
@@ -148,9 +167,28 @@ struct MentionAttemptBoundsTests {
         let firstCost = try #require(server.firstCostCallAt)
         #expect(ended <= firstCost, "the attempt ended before any cost report was sent")
         let next = try #require(server.nextStartedAt)
-        let endsAt = try #require(server.endsAt)
+        let endsAt = try #require(server.endsAtInstant)
         #expect(next < endsAt, "the next item started while the attempt still had time")
         #expect(server.costs == [attempt: server.costKey], "the late report is taken once, under its own key")
+        #expect(server.costTokens == 12)
+    }
+
+    @Test("A stop while the cost is being sent still sends it, under its key, within the stop's grace")
+    func stopDuringCostSend() async throws {
+        let clock = ShiftedClock()
+        let server = StandInServer(clock: clock, faultyStep: nil, fault: .hang, wantsTask: false)
+        let harness = try Harness()
+        server.install(on: harness.api)
+        let loop = runner(harness, driver: AnsweringDriver(response: Self.reply) {}, clock: clock)
+        // The first cost report gets no answer, and the runner is stopped
+        // while it waits for one.
+        server.stopAtFirstCost(loop)
+        server.queue([server.mentionID], then: loop)
+
+        #expect(await runToEnd(loop, deadline: .seconds(30)) == 0)
+
+        #expect(server.ending == .replied)
+        #expect(server.costs == [server.attemptID: server.costKey], "the cost is taken once, under its own key")
         #expect(server.costTokens == 12)
     }
 
@@ -165,8 +203,8 @@ struct MentionAttemptBoundsTests {
             interruption: Interruption(provider: .claude, hasCredential: false))
         // The transport alone would wait 30 seconds, three times.
         let left: Duration = .milliseconds(500)
-        let deadline = Date().addingTimeInterval(left.timeInterval)
         let started = ContinuousClock.now
+        let deadline = started + left
         let sent = try await context.command("fail_mention", key: IdempotencyKey("mention-fail-silent")!, by: deadline) {
             try await api.failMention(mentionID: UUID(), MentionFailRequest(attemptID: UUID()), key: $0)
         }
@@ -194,6 +232,7 @@ struct MentionAttemptBoundsTests {
         var timing = RunnerTiming(nextWait: 0, errorPause: .seconds(1), idlePause: .milliseconds(5),
                                   heartbeatInterval: { _, _ in .seconds(3600) })
         timing.now = { clock.now() }
+        timing.instant = { clock.instant() }
         timing.lateReportWindow = .milliseconds(200)
         return RunnerLoop(role: .builder, api: harness.api, driver: driver, workRoot: harness.workRoot,
             home: harness.folder.url.path, supportFolder: harness.folder.path("support").path, timing: timing,
@@ -272,17 +311,28 @@ final class SilentServer: @unchecked Sendable {
     }
 }
 
-/// A wall clock a test moves forward, so that a 10-minute attempt can reach
-/// its deadline within a second. The runner's sleeps stay real.
+/// The runner's wall and monotonic clocks, which a test moves forward
+/// together, as if that time had passed, so that an attempt can reach its
+/// deadline within a second; and the wall clock alone, as when the Mac's
+/// clock is set. The runner's sleeps stay real.
 final class ShiftedClock: @unchecked Sendable {
     private let lock = NSLock()
-    private var offset: TimeInterval = 0
+    /// Time that has passed, on both clocks.
+    private var passed: TimeInterval = 0
+    /// How far the wall clock alone was set.
+    private var wallSet: TimeInterval = 0
 
-    func now() -> Date { lock.withLock { Date().addingTimeInterval(offset) } }
+    func now() -> Date { lock.withLock { Date().addingTimeInterval(passed + wallSet) } }
+    func instant() -> ContinuousClock.Instant { lock.withLock { ContinuousClock.now + .seconds(passed) } }
 
-    /// Moves the clock so that `date` is `left` seconds away.
+    /// Lets time pass until `date` is `left` seconds away.
     func set(_ date: Date, secondsAway left: TimeInterval) {
-        lock.withLock { offset = date.timeIntervalSince(Date()) - left }
+        lock.withLock { passed = date.timeIntervalSince(Date()) - wallSet - left }
+    }
+
+    /// Sets the wall clock alone `seconds` forward, or back.
+    func setWall(by seconds: TimeInterval) {
+        lock.withLock { wallSet += seconds }
     }
 }
 
@@ -294,7 +344,8 @@ final class StandInServer: @unchecked Sendable {
 
     struct Call: Sendable {
         let operation: ContractOperation
-        let at: Date
+        /// On the monotonic clock, which setting the wall clock leaves alone.
+        let at: ContinuousClock.Instant
     }
 
     let mentionID = UUID()
@@ -315,17 +366,23 @@ final class StandInServer: @unchecked Sendable {
 
     private struct State {
         var endsAt: Date?
+        /// The deadline as the server keeps it, on the monotonic clock.
+        var endsAtInstant: ContinuousClock.Instant?
+        /// Calls of the faulty step so far.
+        var faultyCalls = 0
         var ending: Ending?
-        var endedAt: Date?
+        var endedAt: ContinuousClock.Instant?
         var replyTaskID: UUID?
         var tasks: [UUID] = []
         var receipts: [String: PlainOutcome] = [:]
         var costs: [UUID: String] = [:]
         var costTokens: Int?
         var calls: [Call] = []
-        var nextStartedAt: Date?
-        var firstCostCallAt: Date?
+        var nextStartedAt: ContinuousClock.Instant?
+        var firstCostCallAt: ContinuousClock.Instant?
         var costFault: MentionAttemptBoundsTests.Fault?
+        /// Stopped, with no answer, at the first cost report.
+        var stopAtCost: RunnerLoop?
     }
 
     init(clock: ShiftedClock, faultyStep: MentionAttemptBoundsTests.Step?, fault: MentionAttemptBoundsTests.Fault,
@@ -337,14 +394,15 @@ final class StandInServer: @unchecked Sendable {
     }
 
     var endsAt: Date? { lock.withLock { state.endsAt } }
+    var endsAtInstant: ContinuousClock.Instant? { lock.withLock { state.endsAtInstant } }
     var ending: Ending? { lock.withLock { state.ending } }
-    var endedAt: Date? { lock.withLock { state.endedAt } }
+    var endedAt: ContinuousClock.Instant? { lock.withLock { state.endedAt } }
     var replyTaskID: UUID? { lock.withLock { state.replyTaskID } }
     var tasks: [UUID] { lock.withLock { state.tasks } }
     var costs: [UUID: String] { lock.withLock { state.costs } }
     var costTokens: Int? { lock.withLock { state.costTokens } }
-    var nextStartedAt: Date? { lock.withLock { state.nextStartedAt } }
-    var firstCostCallAt: Date? { lock.withLock { state.firstCostCallAt } }
+    var nextStartedAt: ContinuousClock.Instant? { lock.withLock { state.nextStartedAt } }
+    var firstCostCallAt: ContinuousClock.Instant? { lock.withLock { state.firstCostCallAt } }
     /// The calls of the attempt that its deadline bounds; a late cost report is not one.
     var attemptCalls: [Call] { lock.withLock { state.calls.filter { $0.operation != .reportMentionCost } } }
     func sent(_ operation: ContractOperation) -> Bool { lock.withLock { state.calls.contains { $0.operation == operation } } }
@@ -352,8 +410,13 @@ final class StandInServer: @unchecked Sendable {
     /// The tool run is over: a fault after it is reached with
     /// `leftAtFault` of the attempt left.
     func runEnded() {
-        guard faultyStep != .material, faultyStep != nil, let endsAt else { return }
+        guard faultyStep != .material, faultyStep != nil, fault != .permitLapsedOnce, let endsAt else { return }
         clock.set(endsAt, secondsAway: MentionAttemptBoundsTests.leftAtFault)
+    }
+
+    /// Stops `loop` at the first cost report, which then gets no answer.
+    func stopAtFirstCost(_ loop: RunnerLoop) {
+        lock.withLock { state.stopAtCost = loop }
     }
 
     /// The next items, then nothing until the server has the attempt's
@@ -377,15 +440,20 @@ final class StandInServer: @unchecked Sendable {
             }
             $0.startMention = { mention, key in
                 let now = self.clock.now()
+                let instant = self.clock.instant()
                 if mention == self.nextMentionID {
-                    self.lock.withLock { self.state.nextStartedAt = self.state.nextStartedAt ?? now }
+                    self.lock.withLock { self.state.nextStartedAt = self.state.nextStartedAt ?? instant }
                     return .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value,
                                     command: .startMention)
                 }
-                // Ten seconds for the runner's margin, and one for the tool.
-                let endsAt = now.addingTimeInterval(11.5)
-                self.lock.withLock { self.state.endsAt = endsAt }
-                if self.faultyStep == .material {
+                // Ten seconds for the runner's margin, one for the tool, and
+                // the pause before a call sent again.
+                let endsAt = now.addingTimeInterval(13)
+                self.lock.withLock {
+                    self.state.endsAt = endsAt
+                    self.state.endsAtInstant = instant + .seconds(13)
+                }
+                if self.faultyStep == .material, self.fault != .permitLapsedOnce {
                     self.clock.set(endsAt, secondsAway: MentionAttemptBoundsTests.leftAtFault)
                 }
                 return .completed(MentionStartResult(attemptID: self.attemptID, endsAt: endsAt), key: key.value,
@@ -432,7 +500,7 @@ final class StandInServer: @unchecked Sendable {
                 try await self.cost(request, key: key)
             }
             $0.command = { key in
-                let now = self.clock.now()
+                let now = self.clock.instant()
                 self.lock.withLock { self.state.calls.append(Call(operation: .getCommand, at: now)) }
                 if self.fault == .unreadableUnconfirmed, self.faultyStep != nil {
                     throw LeverageClientError.unexpectedStatus(500)
@@ -449,18 +517,34 @@ final class StandInServer: @unchecked Sendable {
 
     private enum Kind { case completed, refused, pending }
 
-    /// Records the call with its time; whether its step is the faulty one.
+    /// Records the call with its time; whether the fault applies to it:
+    /// its step is the faulty one and, for a fault of the first call only,
+    /// it is that call. The clock fault sets the wall clock an hour back
+    /// after the first call.
     private func arrive(_ step: MentionAttemptBoundsTests.Step, _ operation: ContractOperation) -> Bool {
-        let now = clock.now()
-        lock.withLock { state.calls.append(Call(operation: operation, at: now)) }
-        return step == faultyStep
+        let now = clock.instant()
+        let calls = lock.withLock { () -> Int in
+            state.calls.append(Call(operation: operation, at: now))
+            guard step == faultyStep else { return 0 }
+            state.faultyCalls += 1
+            return state.faultyCalls
+        }
+        guard calls > 0 else { return false }
+        if fault == .serverErrorClockBack, calls == 1 { clock.setWall(by: -3600) }
+        return fault != .permitLapsedOnce || calls == 1
     }
+
+    /// The API's answer while its release permit has lapsed, as
+    /// `AgentClient` reads its body
+    /// (`{"error":{"code":"service_unavailable","message":"Service Unavailable"}}`).
+    static let permitLapsed = TransportError(code: .serviceUnavailable, message: "Service Unavailable")
 
     private func answer<Value>(_ step: MentionAttemptBoundsTests.Step, _ operation: ContractOperation,
                                _ value: () throws -> Value) async throws -> Value {
         if arrive(step, operation) {
             switch fault {
-            case .serverError: throw LeverageClientError.unexpectedStatus(500)
+            case .serverError, .serverErrorClockBack: throw LeverageClientError.unexpectedStatus(500)
+            case .permitLapsed, .permitLapsedOnce: throw Self.permitLapsed
             case .hang: try await hang()
             case .unreadableTaken, .unreadableNotTaken, .unreadableUnconfirmed, .pending:
                 throw LeverageClientError.invalidBody
@@ -469,13 +553,13 @@ final class StandInServer: @unchecked Sendable {
         return try value()
     }
 
-    private func open(at now: Date) -> Bool {
-        state.ending == nil && state.endsAt.map { now < $0 } == true
+    private func open(at now: ContinuousClock.Instant) -> Bool {
+        state.ending == nil && state.endsAtInstant.map { now < $0 } == true
     }
 
     private func end(_ ending: Ending) {
         state.ending = ending
-        state.endedAt = clock.now()
+        state.endedAt = clock.instant()
     }
 
     /// A command as the API runs it: a repeated key returns its first
@@ -488,7 +572,8 @@ final class StandInServer: @unchecked Sendable {
         let faulty = arrive(step, operation)
         if faulty {
             switch fault {
-            case .serverError: throw LeverageClientError.unexpectedStatus(500)
+            case .serverError, .serverErrorClockBack: throw LeverageClientError.unexpectedStatus(500)
+            case .permitLapsed, .permitLapsedOnce: throw Self.permitLapsed
             case .hang: try await hang()
             case .unreadableNotTaken: throw LeverageClientError.invalidBody
             case .unreadableTaken, .unreadableUnconfirmed:
@@ -497,7 +582,7 @@ final class StandInServer: @unchecked Sendable {
             case .pending:
                 lock.withLock {
                     if state.receipts[key.value] == nil {
-                        _ = perform(open(at: clock.now()))
+                        _ = perform(open(at: clock.instant()))
                         state.receipts[key.value] = .pending(key: key.value, command: name)
                     }
                 }
@@ -518,7 +603,7 @@ final class StandInServer: @unchecked Sendable {
         -> PlainOutcome {
         lock.withLock {
             if let first = state.receipts[key.value] { return first }
-            let (kind, result) = perform(open(at: clock.now()))
+            let (kind, result) = perform(open(at: clock.instant()))
             let outcome: PlainOutcome = switch kind {
             case .completed: .completed(result, key: key.value, command: name)
             case .pending: .pending(key: key.value, command: name)
@@ -530,7 +615,16 @@ final class StandInServer: @unchecked Sendable {
     }
 
     private func cost(_ request: MentionCostRequest, key: IdempotencyKey) async throws -> PlainOutcome {
-        let now = clock.now()
+        let now = clock.instant()
+        let stopping = lock.withLock { () -> RunnerLoop? in
+            defer { state.stopAtCost = nil }
+            return state.stopAtCost
+        }
+        if let stopping {
+            lock.withLock { state.calls.append(Call(operation: .reportMentionCost, at: now)) }
+            stopping.stop()
+            try await hang()
+        }
         let fault = lock.withLock { () -> MentionAttemptBoundsTests.Fault? in
             state.calls.append(Call(operation: .reportMentionCost, at: now))
             state.firstCostCallAt = state.firstCostCallAt ?? now
@@ -555,6 +649,7 @@ final class StandInServer: @unchecked Sendable {
         }
         switch fault {
         case .serverError?: throw LeverageClientError.unexpectedStatus(500)
+        case .permitLapsed?: throw Self.permitLapsed
         case .hang?: try await hang()
         case .unreadableTaken?:
             _ = take()
