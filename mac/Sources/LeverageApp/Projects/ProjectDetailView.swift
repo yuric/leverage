@@ -39,7 +39,7 @@ struct ProjectDetailView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .sheet(item: $editor) { shown in
+                .spotlightSheet(item: $editor) { shown in
                     switch shown {
                     case .brief:
                         ProjectBriefSheet(
@@ -48,7 +48,9 @@ struct ProjectDetailView: View {
                         ProjectBudgetSheet(detail: model, dismiss: { editor = nil })
                     }
                 }
-                .confirmationDialog(ProjectsCopy.confirmDelete.text, isPresented: $confirmingDeletion, titleVisibility: .visible) {
+                .spotlightConfirmationDialog(
+                    ProjectsCopy.confirmDelete.text, isPresented: $confirmingDeletion, titleVisibility: .visible
+                ) {
                     Button(ProjectsCopy.deleteContent.text, role: .destructive) {
                         Task { _ = await model.deleteContent() }
                     }

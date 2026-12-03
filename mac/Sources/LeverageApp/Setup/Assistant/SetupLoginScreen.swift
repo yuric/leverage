@@ -114,11 +114,17 @@ private struct ProviderTileButton: View {
                     .accessibilityHidden(true)
                 Text(verbatim: tile.name)
                     .font(.system(size: Tokens.FontSize.body, weight: .semibold))
-                Text(tile.isAdded ? SetupAssistantCopy.alreadyAdded.text
-                    : SetupAssistantCopy.runsIn.filled(["tool": tile.tool]))
+                // OB-12: every tile names its tool and keeps Gemini's note,
+                // also once its provider is added (OB-13).
+                Text(SetupAssistantCopy.runsIn.filled(["tool": tile.tool]))
                     .font(.system(size: Tokens.FontSize.badge))
                     .foregroundStyle(Tokens.Palette.text2)
-                if let note = tile.note, !tile.isAdded {
+                if tile.isAdded {
+                    Text(SetupAssistantCopy.alreadyAdded.text)
+                        .font(.system(size: Tokens.FontSize.badge, weight: .semibold))
+                        .foregroundStyle(Tokens.Palette.text2)
+                }
+                if let note = tile.note {
                     Text(note)
                         .font(.system(size: Tokens.FontSize.badge, weight: .semibold))
                         .foregroundStyle(Tokens.Tone.wait.foreground)

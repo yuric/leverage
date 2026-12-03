@@ -49,7 +49,7 @@ struct AnalyticsContent: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .sheet(isPresented: Binding(get: { model.list != nil }, set: { if !$0 { model.closeList() } })) {
+        .spotlightSheet(isPresented: Binding(get: { model.list != nil }, set: { if !$0 { model.closeList() } })) {
             if let list = model.list {
                 AnalyticsTaskListSheet(list: list, open: { model.open(task: $0) }, close: { model.closeList() })
             }
