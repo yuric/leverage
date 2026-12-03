@@ -3,9 +3,13 @@
 
 The arithmetic cases set every input to 0 but the few a line uses, and
 compare the line with a figure worked out by hand in the case's comment.
-The other cases check the provenance rules, --check against the committed
-inputs and against copies that break a bar, and that the tables in
-docs/hosted-apps/cost-model.md are the ones the script prints today.
+The other cases check the provenance rules, the inputs' domains, that the
+bar and the scenario are the script's and not the file's, that activating
+an app never lowers the cost (over sampled inputs), --check against the
+committed inputs and against copies that break a bar, and that every table
+and quoted figure in docs/hosted-apps/cost-model.md is what the script
+prints today. The classes named Finding1 to Finding7 answer the second
+review of pull request 212, one each.
 
 Usage: python3 -I scripts/test_hosted_apps_cost_model.py [-v]
 Standard library only; exits 0 when every case passes.
@@ -13,6 +17,8 @@ Standard library only; exits 0 when every case passes.
 
 import copy
 import json
+import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -33,7 +39,7 @@ DAYS = 730 / 24
 
 def zero(**set_values):
     """Every input 0 except those named."""
-    found = {name: 0 for name in DATA["inputs"]}
+    found = {name: None if name in model.NULLABLE else 0 for name in DATA["inputs"]}
     for name, value in set_values.items():
         assert name in found, name
         found[name] = value
@@ -176,17 +182,17 @@ class Arithmetic(unittest.TestCase):
     def test_storage_lines_scale_with_apps(self):
         # Aurora: (0.1 + 1,000 x 0.01) GB x $0.10 = $1.01
         # DynamoDB: 1,000 apps x 730 h x 2 units x $0.000000125 = $0.1825 reads;
-        # writes to the records table and, finding 7, its by-account index
-        # (every attribute projected): 1,000 x 730 x 2 units x (1 + 1 copy)
-        # x $0.000000625 = $1.825; and 1,000 x 0.0001 GB x $0.45 = $0.045
-        # (the index holds a second copy: x 2 = $0.09); sum $2.0975
+        # writes to the records table and its by-account index (every
+        # attribute projected): 1,000 x 730 x 2 units x (1 + 1 copy)
+        # x $0.000000625 = $1.825; and 1,000 x 0.0001 GB of indexed items
+        # x (1 + 1 copy) x $0.45 = $0.09; sum $2.0975
         v = zero(cluster_base_storage_gb=0.1, app_database_gb=0.01, aurora_storage_gb_month_usd=0.10,
                  figures_reads_per_app_hour=2, figures_writes_per_app_hour=2, dynamodb_read_unit_usd=0.000000125,
-                 dynamodb_write_unit_usd=0.000000625, dynamodb_gb_per_app=0.0001, dynamodb_storage_gb_month_usd=0.45,
-                 records_index_copies=1)
+                 dynamodb_write_unit_usd=0.000000625, indexed_gb_per_app=0.0001, dynamodb_storage_gb_month_usd=0.45,
+                 index_copies=1)
         self.assertAlmostEqual(line(v, "Storage: cluster and one database per app", apps=1000), 1.01, places=9)
         self.assertAlmostEqual(line(v, "Figures, name reads and storage", apps=1000), 2.0975, places=9)
-        v.records_index_copies = 0
+        v.index_copies = 0
         self.assertAlmostEqual(line(v, "Figures, name reads and storage", apps=1000), 1.14, places=9)
 
     def test_one_in_use_is_the_difference_from_idle(self):
@@ -244,10 +250,13 @@ class Check(unittest.TestCase):
         self.assertIn("over ADR 0030's former $50", result.stdout)
 
     def test_the_bar_is_strictly_under_800(self):
-        self.assertEqual(model.verdict(799.99, 799.99, 800), [])
-        self.assertEqual(len(model.verdict(800.0, 10.0, 800)), 1)
-        self.assertEqual(len(model.verdict(10.0, 800.0, 800)), 1)
-        self.assertEqual(model.verdict(115.67, 155.0, 800), [])
+        self.assertEqual(model.verdict(799.99, 799.99), [])
+        self.assertEqual(model.verdict(800.0, 10.0),
+                         ["1,000 idle apps cost 800.00 a month, over the bar of 800 (HA-21, Done when 7)"])
+        self.assertEqual(model.verdict(10.0, 800.0),
+                         ["10 of 1,000 apps in use 12 hours a day cost 800.00 a month, over the bar of 800 "
+                          "(HA-21, Done when 7)"])
+        self.assertEqual(model.verdict(115.67, 155.0), [])
 
     def test_check_prices_the_prd_scenario_not_the_files(self):
         # Finding 1: a file whose scenario is not 1,000 apps, 10 in use, 12 h is refused.
@@ -309,18 +318,312 @@ class Check(unittest.TestCase):
         self.assertEqual(run("--sensitivity").stdout, run("--sensitivity").stdout)
 
 
-class Document(unittest.TestCase):
-    def block(self, text, name):
-        start, end = f"<!-- cost-model:{name} -->\n", f"<!-- /cost-model:{name} -->"
-        self.assertIn(start, text)
-        return text.split(start, 1)[1].split(end, 1)[0].strip("\n") + "\n"
+def stderr_lines(result):
+    return result.stderr.splitlines()
 
-    def test_tables_in_the_document_are_current(self):
+
+def expensive():
+    """The committed inputs with an ACU-hour at $12: a month far over the bar."""
+    data = copy.deepcopy(DATA)
+    data["inputs"]["aurora_acu_hour_usd"]["value"] = 12.0
+    return data
+
+
+def write(folder, data, name="inputs.json"):
+    path = Path(folder) / name
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+class Finding1TheBarIsTheScripts(unittest.TestCase):
+    """The file being checked cannot raise, remove or corrupt HA-21's bar."""
+
+    def test_a_file_that_restates_the_bar_differently_is_refused(self):
+        for value, shown in ((4000, "4000"), (float("nan"), "nan"), (800.5, "800.5"), ("800", "800")):
+            data = expensive()
+            data["bars"]["month_usd"]["value"] = value
+            with tempfile.TemporaryDirectory() as folder:
+                result = run("--check", inputs=write(folder, data))
+            self.assertEqual(result.returncode, 1, value)
+            self.assertEqual(stderr_lines(result),
+                             [f"cost model: the file's bar month_usd of {shown} is not the script's 800; "
+                              "the bars are set in the script (HA-21)"], value)
+            self.assertEqual(result.stdout, "", value)
+
+    def test_the_former_bar_cannot_be_restated_either(self):
+        data = copy.deepcopy(DATA)
+        data["bars"]["former_idle_1000_usd"]["value"] = 5000
+        with tempfile.TemporaryDirectory() as folder:
+            result = run("--check", inputs=write(folder, data))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(stderr_lines(result),
+                         ["cost model: the file's bar former_idle_1000_usd of 5000 is not the script's 50; "
+                          "the bars are set in the script (HA-21)"])
+
+    def test_a_file_without_bars_is_still_held_to_800(self):
+        data = expensive()
+        del data["bars"]
+        _, _, _, month = model.cases(model.values(data), 1000, 10, 12)
+        self.assertGreater(month, 800)
+        with tempfile.TemporaryDirectory() as folder:
+            result = run("--check", inputs=write(folder, data))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(stderr_lines(result),
+                         [f"cost model: 10 of 1,000 apps in use 12 hours a day cost {month:.2f} a month, "
+                          "over the bar of 800 (HA-21, Done when 7)"])
+
+    def test_the_bar_and_scenario_are_constants_of_the_script(self):
+        self.assertEqual(model.BAR_USD, 800)
+        self.assertEqual(model.PRD_SCENARIO, {"apps": 1000, "apps_in_use": 10, "hours_in_use_per_day": 12})
+        self.assertNotIn('data["bars"]', SCRIPT.read_text(encoding="utf-8"))
+
+
+class Finding2Domains(unittest.TestCase):
+    """Impossible inputs are refused, and activating an app never lowers the cost."""
+
+    def test_a_cluster_window_outside_the_apps_use_is_refused(self):
+        outside = ("cost model: cluster_window_hours: {} is outside 12 to 24, the hours a day 10 apps used "
+                   "12 hours a day can cover")
+        for window, expected in (
+                (0, [outside.format(0)]),
+                (11.9, [outside.format(11.9)]),
+                (25, ["cost model: cluster_window_hours: 25 is more than a day's 24 hours", outside.format(25)])):
+            data = expensive()
+            data["inputs"]["cluster_window_hours"]["value"] = window
+            with tempfile.TemporaryDirectory() as folder:
+                result = run("--check", inputs=write(folder, data))
+            self.assertEqual(result.returncode, 1, window)
+            self.assertEqual(stderr_lines(result), expected, window)
+
+    def test_the_window_bounds_follow_the_scenario_asked_for(self):
+        # Two apps used 3 hours a day cover 3 to 6 hours of a day.
+        result = run("--in-use", "2", "--hours", "3")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(stderr_lines(result),
+                         ["cost model: cluster_window_hours: 12 is outside 3 to 6, the hours a day 2 apps used "
+                          "3 hours a day can cover"])
+        self.assertEqual(run("--in-use", "2", "--hours", "3", "--set", "cluster_window_hours=5").returncode, 0)
+
+    def test_idle_awake_hours_beyond_the_month_are_refused(self):
+        for args in (("--check",), ()):
+            result = run(*args, "--set", "idle_awake_hours=1460")
+            self.assertEqual(result.returncode, 1, args)
+            self.assertEqual(stderr_lines(result),
+                             ["cost model: idle_awake_hours: 1460 is more than the month's 730 hours"], args)
+
+    def test_awake_guard_runs_never_exceed_the_runs(self):
+        v = model.values(DATA)
+        v.idle_awake_hours = 1460
+        with self.assertRaises(ValueError):
+            model.lines(v, 1000, 1, 12)
+
+    def test_cross_field_invariants(self):
+        self.assertEqual(model.invalid(model.values(DATA), 10, 12), [])
+        v = model.values(DATA)
+        v.guard_asleep_seconds = 50
+        self.assertEqual(model.invalid(v, 10, 12),
+                         ["guard_asleep_seconds: 50 is more than guard_awake_seconds 42; an awake run makes the "
+                          "asleep run's read and more"])
+        v = model.values(DATA)
+        v.cold_starts_per_hour = 61
+        self.assertEqual(model.invalid(v, 10, 12),
+                         ["cold_starts_per_hour: 61 is more than requests_per_hour 60; each cold start serves a "
+                          "request"])
+
+    @staticmethod
+    def sample(rng):
+        found = {}
+        for name, entry in DATA["inputs"].items():
+            value = entry["value"]
+            if name in model.NULLABLE:
+                found[name] = None if rng.random() < 0.5 else rng.uniform(0, 26)
+            elif name == "cluster_window_hours":
+                found[name] = rng.uniform(0, 26)
+            elif name in ("guard_asleep_seconds", "guard_awake_seconds"):
+                found[name] = rng.uniform(0, 60)
+            elif name == "idle_awake_hours":
+                found[name] = rng.uniform(0, 1500)
+            elif value == 0:
+                found[name] = rng.uniform(0, 1)
+            else:
+                found[name] = value * 2 ** rng.uniform(-3, 3)
+        return model.Inputs(found)
+
+    def test_activating_an_app_never_lowers_the_cost(self):
+        rng = random.Random(212)
+        compared = refused_but_harmful = 0
+        for _ in range(4000):
+            v = self.sample(rng)
+            hours = rng.uniform(0.5, 24)
+            priced = [None if model.invalid(v, k, hours) else model.lines(v, 1000, k, hours) for k in range(13)]
+            for before, after in zip(priced, priced[1:]):
+                if before is None or after is None:
+                    continue
+                compared += 1
+                for (_, label, a), (_, _, b) in zip(before, after):
+                    self.assertGreaterEqual(b, a - 1e-9, label)
+            # The domain is what keeps it so: some refused samples would break it.
+            if model.invalid(v, 12, hours):
+                try:
+                    totals = [model.total(model.lines(v, 1000, k, hours)) for k in range(13)]
+                    refused_but_harmful += any(b < a - 1e-9 for a, b in zip(totals, totals[1:]))
+                except ValueError:
+                    refused_but_harmful += 1
+        self.assertGreater(compared, 1000)
+        self.assertGreater(refused_but_harmful, 0)
+
+
+class Finding3MeasuredAwakeHours(unittest.TestCase):
+    """A measured awake time is used as measured; the pause delay is added to an estimate only."""
+
+    def cluster(self, **set_values):
+        v = zero(acu_awake=0.5, aurora_acu_hour_usd=0.12, pause_delay_minutes=6.9, wakes_per_day=1, **set_values)
+        return line(v, "Shared cluster compute (paused: none)", apps=1000, in_use=10)
+
+    def test_measured_hours_are_not_given_the_pause_delay_again(self):
+        # 12.115 h a day measured, pauses included: 12.115 x 30.41666 days x 0.5 ACU x $0.12 = $22.109875
+        self.assertAlmostEqual(self.cluster(cluster_window_hours=12, measured_awake_hours_per_day=12.115),
+                               22.109875, places=9)
+        # The same 12.115 as an estimated window gets the 6.9 minutes: 12.23 x 1.825 = $22.31975
+        self.assertAlmostEqual(self.cluster(cluster_window_hours=12.115), 22.31975, places=9)
+
+    def test_the_measurement_is_an_input_of_its_own(self):
+        entry = DATA["inputs"]["measured_awake_hours_per_day"]
+        self.assertIsNone(entry["value"])
+        self.assertTrue(entry["provenance"].startswith("not measured yet, "))
+        result = run("--check", "--set", "measured_awake_hours_per_day=13")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_measurement_below_one_apps_use_is_refused(self):
+        result = run("--check", "--set", "measured_awake_hours_per_day=12.05")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(stderr_lines(result),
+                         ["cost model: measured_awake_hours_per_day: 12.05 is less than one app's 12.115 (its hours "
+                          "and the pause delay); measure pause_delay_minutes in the same sample"])
+
+
+class Finding4OneAppWindow(unittest.TestCase):
+    """The one-app column prices one app's own window, whatever the shared window is."""
+
+    def test_the_shared_window_leaves_the_one_app_column_alone(self):
+        v = model.values(DATA)
+        rows12, idle12, one12, month12 = model.cases(v, 1000, 10, 12)
+        v.cluster_window_hours = 24
+        rows24, idle24, one24, month24 = model.cases(v, 1000, 10, 12)
+        self.assertEqual([row[3] for row in rows12], [row[3] for row in rows24])
+        self.assertEqual((idle12, one12), (idle24, one24))
+        self.assertGreater(month24, month12)
+        # One app 12 h a day and the 6.9-minute pause: 12.115 h x 30.41666 days x 0.75 ACU x $0.12
+        cluster = {row[1]: row[3] for row in rows24}["Shared cluster compute (paused: none)"]
+        self.assertAlmostEqual(cluster, 12.115 * DAYS * 0.75 * 0.12, places=9)
+
+    def test_the_one_app_column_ignores_the_ten_app_measurement(self):
+        v = model.values(DATA)
+        _, _, one_before, month_before = model.cases(v, 1000, 10, 12)
+        v.measured_awake_hours_per_day = 20
+        _, _, one_after, month_after = model.cases(v, 1000, 10, 12)
+        self.assertEqual(one_before, one_after)
+        self.assertGreater(month_after, month_before)
+
+
+class Finding5ScheduledCalls(unittest.TestCase):
+    """Idle cost includes what the hourly figures job calls on DynamoDB and CloudFront."""
+
+    def test_the_hourly_list_keys_is_priced_with_no_traffic(self):
+        # 730 hourly reconciles x 1 ListKeys x $0.001 = $0.73
+        v = zero(edge_list_calls_per_run=1, cloudfront_kvs_api_usd=0.001)
+        self.assertAlmostEqual(line(v, "Key value store: the hourly reconcile's ListKeys", apps=1000), 0.73, places=9)
+        self.assertAlmostEqual(model.total(model.lines(v, 1000, 0, 12)), 0.73, places=9)
+
+    def test_the_hourly_name_table_scan_is_priced_with_no_traffic(self):
+        # 1,000 entries x 300 B = 300,000 B: 73.2 reads of 4 KB, so 74, at half a unit
+        # each (eventually consistent) = 37 units an hour; 730 x 37 x $0.000000125 = $0.00337625
+        v = zero(name_entry_bytes=300, dynamodb_read_unit_usd=0.000000125)
+        self.assertAlmostEqual(line(v, "Hourly scan of the name table for the edge reconcile", apps=1000),
+                               0.00337625, places=12)
+        # An empty table still costs half a unit a scan: 730 x 0.5 x $0.000000125
+        self.assertAlmostEqual(line(v, "Hourly scan of the name table for the edge reconcile", apps=0),
+                               0.000045625, places=12)
+
+    def test_the_hourly_day_rows_of_apps_in_use_are_priced(self):
+        # 10 apps x 730 h x 2 rows x $0.000000625 = $0.009125; none while idle
+        v = zero(figures_day_rows_per_app_in_use=2, dynamodb_write_unit_usd=0.000000625)
+        self.assertAlmostEqual(line(v, "Figures, name reads and storage", apps=1000, in_use=10), 0.009125, places=12)
+        self.assertEqual(line(v, "Figures, name reads and storage", apps=1000), 0)
+
+    def test_the_committed_table_carries_the_reconcile(self):
+        rows = run("--markdown").stdout.splitlines()
+        self.assertIn("| CloudFront | Key value store: the hourly reconcile's ListKeys | 0.73 | 0.00 | 0.73 |", rows)
+        self.assertIn("| DynamoDB | Hourly scan of the name table for the edge reconcile | 0.00 | 0.00 | 0.00 |", rows)
+
+
+class Finding6IndexedBytes(unittest.TestCase):
+    """The index copies app items and name entries, not daily figures."""
+
+    def test_daily_figures_are_stored_once(self):
+        # 1,000 x (0.000003 x 2 + 0.00007) GB x $0.45 = $0.0342
+        v = zero(indexed_gb_per_app=0.000003, figures_gb_per_app=0.00007, index_copies=1,
+                 dynamodb_storage_gb_month_usd=0.45)
+        before = line(v, "Figures, name reads and storage", apps=1000)
+        self.assertAlmostEqual(before, 0.0342, places=12)
+        # A further 0.0001 GB of figures per app: + 1,000 x 0.0001 x $0.45 = $0.045, once
+        v.figures_gb_per_app += 0.0001
+        self.assertAlmostEqual(line(v, "Figures, name reads and storage", apps=1000) - before, 0.045, places=12)
+        # The same bytes in indexed items are stored twice: + $0.09
+        v.figures_gb_per_app -= 0.0001
+        v.indexed_gb_per_app += 0.0001
+        self.assertAlmostEqual(line(v, "Figures, name reads and storage", apps=1000) - before, 0.09, places=12)
+
+
+class Finding7Document(unittest.TestCase):
+    """Every table and quoted figure in cost-model.md is what the script prints."""
+
+    def marked(self, text, name):
+        found = re.findall(r"\$?([\d,]+(?:\.\d+)?)<!-- fig:" + re.escape(name) + " -->", text)
+        self.assertTrue(found, name)
+        return found
+
+    def test_the_document_is_current(self):
+        result = run("--check-doc")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+    def test_the_staggered_2_acu_month_combines_both_overrides(self):
         text = DOC.read_text(encoding="utf-8")
-        self.assertEqual(self.block(text, "table"), run("--markdown").stdout.lstrip("\n"),
-                         "rerun: python3 -I scripts/hosted_apps_cost_model.py --markdown")
-        self.assertEqual(self.block(text, "sensitivity"), run("--markdown", "--sensitivity").stdout,
-                         "rerun: python3 -I scripts/hosted_apps_cost_model.py --markdown --sensitivity")
+        v = model.values(DATA)
+        v.cluster_window_hours = 24
+        v.acu_awake = 2
+        combined = f"{model.total(model.lines(v, 1000, 10, 12)):.2f}"
+        self.assertEqual(self.marked(text, "staggered_2acu_month"), [combined])
+        self.assertIn("--set cluster_window_hours=24 --set acu_awake=2", text)
+        v.cluster_window_hours = 12
+        self.assertNotEqual(f"{model.total(model.lines(v, 1000, 10, 12)):.2f}", combined)
+
+    def test_the_tables_are_current(self):
+        text = DOC.read_text(encoding="utf-8")
+        table = text.split("<!-- cost-model:table -->\n", 1)[1].split("<!-- /cost-model:table -->", 1)[0]
+        self.assertEqual(table, run("--markdown").stdout)
+        block = text.split("<!-- cost-model:sensitivity -->\n", 1)[1].split("<!-- /cost-model:sensitivity -->", 1)[0]
+        self.assertEqual(block, run("--markdown", "--sensitivity").stdout)
+
+    def test_a_stale_or_unmarked_figure_fails_and_write_doc_mends_it(self):
+        text = DOC.read_text(encoding="utf-8")
+        idle = self.marked(text, "idle")[0]
+        stale = text.replace(f"${idle}<!-- fig:idle -->", "$1.00<!-- fig:idle -->", 1)
+        unmarked = text + "\nIt costs $5 more.\n"
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "cost-model.md"
+            for changed, expected in (
+                    (stale, [f"the figure idle is $1.00 in the document, ${idle} by the script"]),
+                    (unmarked, ["the dollar figure $5 is not marked <!-- fig:NAME --> or <!-- quoted -->"])):
+                path.write_text(changed, encoding="utf-8")
+                result = run("--check-doc", "--doc", str(path))
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(stderr_lines(result), [f"cost model: {path}: {reason}" for reason in expected])
+            path.write_text(stale, encoding="utf-8")
+            self.assertEqual(run("--write-doc", "--doc", str(path)).returncode, 0)
+            self.assertEqual(path.read_text(encoding="utf-8"), text)
+
+
 
 
 if __name__ == "__main__":

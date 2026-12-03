@@ -5,11 +5,11 @@
   "bars": {
     "former_idle_1000_usd": {
       "value": 50,
-      "source": "ADR 0030, Context: the first cost bar, 1,000 idle apps under $50 a month, since replaced by HA-21; reported, not enforced"
+      "source": "ADR 0030, Context: the first cost bar, 1,000 idle apps under $50 a month, since replaced by HA-21; reported, not enforced; restated here, set in the script (FORMER_IDLE_BAR_USD), and --check refuses a file that restates it differently"
     },
     "month_usd": {
       "value": 800,
-      "source": "HA-21 and Done when 7: the apps account's cost bar of $800 a month, for 1,000 idle apps and for a month with 10 of them in use"
+      "source": "HA-21 and Done when 7: the apps account's cost bar of $800 a month, for 1,000 idle apps and for a month with 10 of them in use; restated here, set in the script (BAR_USD), and --check refuses a file that restates it differently"
     }
   },
   "scenario": {
@@ -29,6 +29,7 @@
     "cloudfront_request_usd": {"value": 0.000001, "unit": "USD per HTTPS request", "provenance": "published price, AWS Price List (AmazonCloudFront, US-Requests-Tier2-HTTPS, $0.01 per 10,000), read 2026-12-03"},
     "cloudfront_gb_out_usd": {"value": 0.085, "unit": "USD per GB", "provenance": "published price, AWS Price List (AmazonCloudFront, US-DataTransfer-Out-Bytes, first 10 TB), read 2026-12-03"},
     "cloudfront_function_usd": {"value": 0.0000001, "unit": "USD per execution", "provenance": "published price, AWS Price List (AmazonCloudFront, Executions-CloudFrontFunctions, $0.10 per million past the first 2 million), read 2026-12-03"},
+    "cloudfront_kvs_api_usd": {"value": 0.001, "unit": "USD per API operation", "provenance": "published price, AWS Price List (AmazonCloudFront, KeyValueStore-APIOperations, $1 per 1,000 CloudFront KeyValueStore API operations), read 2026-12-03"},
     "cloudfront_kvs_read_usd": {"value": 0.00000003, "unit": "USD per read", "provenance": "published price, AWS Price List (AmazonCloudFront, KeyValueStore-EdgeReads, $0.03 per million past the first 2 million), read 2026-12-03"},
     "waf_web_acl_month_usd": {"value": 5.0, "unit": "USD per web ACL-month", "provenance": "published price, AWS Price List (awswaf, USE1-WebACLV2), us-east-1, read 2026-12-03"},
     "waf_rule_month_usd": {"value": 1.0, "unit": "USD per rule-month", "provenance": "published price, AWS Price List (awswaf, USE1-RuleV2), us-east-1, read 2026-12-03"},
@@ -67,7 +68,9 @@
     "secrets": {"value": 2, "unit": "secrets", "provenance": "set in the templates, database.yaml AdminSecret and data.yaml RouterKey"},
     "waf_rules": {"value": 1, "unit": "rules", "provenance": "set in the templates, service.yaml, WebAcl rate-per-address"},
     "dns_firewall_domains": {"value": 3, "unit": "listed domains", "provenance": "set in the templates, network.yaml: the cluster's two endpoint names and the '*' of EveryName"},
-    "records_index_copies": {"value": 1, "unit": "index copies of an app item", "provenance": "set in the templates, data.yaml: the records table's by-account index projects every attribute (ProjectionType ALL), and app items carry its key (hosting Store#create_app), so each write of an app item, and its storage, is repeated once"},
+    "index_copies": {"value": 1, "unit": "index copies of an indexed item", "provenance": "set in the templates, data.yaml: the records and names tables' by-account indexes project every attribute (ProjectionType ALL), and app items and name entries carry their keys (hosting Store#create_app and the name entries), so each write of an app item, and the storage of both, is repeated once; the figures table has no index"},
+    "edge_list_calls_per_run": {"value": 1, "unit": "ListKeys calls per hourly run", "provenance": "set in the hosting code, Edge#list: one ListKeys page of up to 50 keys per hourly reconcile (Jobs#figures, Store#reconcile_edge); the store holds shared static sites only and every app here is priced as a web app, so one page; puts, deletes and DescribeKeyValueStore happen only when the edge has drifted"},
+    "figures_day_rows_per_app_in_use": {"value": 2, "unit": "write request units per app in use per hour", "provenance": "set in the hosting code, Jobs#figures: every hour, a put of each app's row for each day of the last FIGURE_DAYS (2) with views; a row of three counts is under 1 KB, one write unit, and the figures table has no index"},
     "budgets": {"value": 5, "unit": "budgets", "provenance": "set in the templates, alarms.yaml, MonthlyCost and Alerts1 to Alerts4"},
 
     "image_bytes": {"value": 81784006, "unit": "bytes", "provenance": "measured in the spike, item 10: the to-do app's compressed image in ECR, built from the HA-2 generated Dockerfile"},
@@ -82,7 +85,8 @@
     "app_database_gb": {"value": 0.01, "unit": "GB", "provenance": "assumed, an empty PostgreSQL database is a copy of template1, about 8 MB, and a small app adds little; the spike read only the whole cluster"},
     "idle_awake_hours": {"value": 0, "unit": "hours a month", "provenance": "assumed, the spike saw warm invokes (item 12) and Data API statements (item 3) leave the cluster paused; whether anything else wakes it, such as maintenance, was not measured"},
     "acu_awake": {"value": 0.75, "unit": "ACU", "provenance": "assumed, the average while awake from answer 10: at least 0.5 ACU and more just after a resume; the spike measured no average"},
-    "cluster_window_hours": {"value": 12, "unit": "hours a day", "provenance": "assumed, the apps in use share one window of use a day, so the shared cluster is awake for 12 hours plus the pause delay; the 7-day sample of Done when 7 replaces it with measured awake hours"},
+    "cluster_window_hours": {"value": 12, "unit": "hours a day", "provenance": "assumed, the apps in use share one window of use a day, so the shared cluster is awake for 12 hours plus the pause delay after each wake; an estimate, at least one app's hours and at most a day, which measured_awake_hours_per_day replaces"},
+    "measured_awake_hours_per_day": {"value": null, "unit": "hours a day", "provenance": "not measured yet, the 7-day sample of 10 apps in use (Done when 7) gives the cluster's awake hours a day, pauses included; once set, the month with apps in use uses it as measured, in place of cluster_window_hours and the pause delay"},
     "wakes_per_day": {"value": 1, "unit": "wakes a day", "provenance": "assumed, the apps in use share one 12-hour window, so the cluster wakes once a day and pauses after it"},
     "requests_per_hour": {"value": 60, "unit": "requests per app per hour in use", "provenance": "assumed, one person using a small app: about one page or API call a minute"},
     "response_kb": {"value": 30, "unit": "KB per answer", "provenance": "assumed, a small HTML page or JSON answer"},
@@ -99,7 +103,9 @@
     "figures_seconds_per_app": {"value": 0.06, "unit": "seconds per app per run", "provenance": "assumed, three calls of about 20 ms each: the app's days, its image and its update"},
     "figures_reads_per_app_hour": {"value": 2, "unit": "read request units", "provenance": "assumed, the app's share of the scan of all apps and the query of its days"},
     "figures_writes_per_app_hour": {"value": 2, "unit": "write request units", "provenance": "assumed, one update of an item between 1 and 2 KB"},
-    "dynamodb_gb_per_app": {"value": 0.0001, "unit": "GB", "provenance": "assumed, the app's records, name entry and a year of daily figures"},
+    "indexed_gb_per_app": {"value": 0.000003, "unit": "GB", "provenance": "assumed, the app item of 1 to 2 KB and its name entry of about 300 bytes, with DynamoDB's 100 bytes an item; both are copied into an index"},
+    "figures_gb_per_app": {"value": 0.00007, "unit": "GB", "provenance": "assumed, a year of daily figures: 365 rows of about 100 bytes, with DynamoDB's 100 bytes an item; the figures table has no index"},
+    "name_entry_bytes": {"value": 300, "unit": "bytes", "provenance": "assumed, a name entry's name, account, app, kind, state, target and sharing, with DynamoDB's 100 bytes an item; the hourly reconcile scans every entry"},
     "warm_seconds_per_app": {"value": 0.02, "unit": "seconds", "provenance": "assumed, one asynchronous invoke call"},
     "hosting_package_gb": {"value": 0.02, "unit": "GB", "provenance": "assumed, the hosting service's zip package in the artifact bucket"},
     "hosted_zones": {"value": 1, "unit": "zones", "provenance": "assumed, counted although the ageoflever.com zone already exists and where it lives is not decided (infra README, provisioning step 5)"}
