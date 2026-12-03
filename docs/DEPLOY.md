@@ -173,13 +173,24 @@ resolving a failed prerequisite.
 disk image, `<artifact>.cdx.json`, from `scripts/make_sbom.py`, and prints
 its SHA-256 after the disk image's. It is made from `git archive` of the
 commit recorded in the signed app, so the working directory cannot change
-it, and replaces the earlier disk image and SBOM together. It lists only
-what the installer ships or builds from: the gems in `api/Gemfile.lock`
-with their checksums, the images `api/Dockerfile` and `compose.yaml` name
-by digest, and the pinned Sparkle revision. The hosted accounts and
-hosting services are not in it. The SBOM is not yet a release asset, and it
-omits what a build pulls in without a pin. Build provenance attestation is
-not done.
+it. The build checks that the SBOM can be made before it signs anything,
+so a failure there stops the build with `dist` untouched. The SBOM records
+that commit and the disk image's file name and SHA-256. The disk image is
+moved into `dist` first and the SBOM second. A stopped build or two builds
+of one version at once can leave a disk image beside another build's SBOM.
+Such a pair fails this check:
+`python3 -I scripts/make_sbom.py --from-commit <commit> --version <version>
+--distribution dist/<artifact>.dmg --check dist/<artifact>.cdx.json`.
+
+The SBOM lists only what the installer ships or builds from. Of each gem
+in `api/Gemfile.lock` it lists the variant Bundler installs in the
+linux/arm64 API image, with its checksum. It also lists the images that
+`api/Dockerfile`'s `FROM` lines and `compose.yaml`'s services name by
+digest, and the pinned Sparkle revision. The lock file does not record
+Gemfile groups or `platforms:` options, so a gem that Bundler skips for
+one of those is still listed. The hosted accounts and hosting services are
+not in it. The SBOM is not yet a release asset, and it omits what a build
+pulls in without a pin. Build provenance attestation is not done.
 
 ### Release status and rollback
 

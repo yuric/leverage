@@ -2,30 +2,37 @@
 """Write a CycloneDX 1.5 software bill of materials for the Mac installer.
 
 The SBOM lists what the disk image ships or is built from, as pinned in the
-repository: the gems in api/Gemfile.lock (the API image the app bundles),
-the container images api/Dockerfile and compose.yaml name by digest (the
-base image, and the PostgreSQL image the bundled compose file starts), and
-the Sparkle revision pinned in mac/Package.swift. The hosted accounts and
-hosting services and the test compose files are not part of the installer
-and are left out. It reads files only: no network, no package manager, no
-build. It does not see what a build pulls in without a pin (system packages
-the image installs, the Swift toolchain, SwiftPM packages other than
-Sparkle), and it says nothing about how the release was built (see
-docs/DEPLOY.md).
+repository: the gems of api/Gemfile.lock that Bundler installs in the API
+image the app bundles, which scripts/build_app.sh builds for linux/arm64 on
+the Debian (glibc) Ruby image, so of each gem the aarch64-linux-gnu
+variant, else the aarch64-linux one, else the source gem; the container
+images that api/Dockerfile's FROM lines and compose.yaml's services name by
+digest (the base image, and the PostgreSQL image the bundled compose file
+starts); and the Sparkle revision pinned in mac/Package.swift. The hosted
+accounts and hosting services and the test compose files are not part of
+the installer and are left out. Gemfile groups and `platforms:` options
+are not applied, because the lock file does not record them. It reads
+files only: no network, no package manager, no build. It does not see what
+a build pulls in without a pin (system packages the image installs, the
+Swift toolchain, SwiftPM packages other than Sparkle), and it says nothing
+about how the release was built (see docs/DEPLOY.md).
 
-With --from-commit it reads those files from `git archive` of that commit,
-so the working directory and ignored files cannot change the result. The
-output is sorted and carries no timestamp unless --timestamp is given, so
-two runs on the same files match byte for byte.
+With --from-commit it reads those files from `git archive` of that commit
+and records the full commit it resolved, so the working directory and
+ignored files cannot change the result. With --distribution it records the
+file name and SHA-256 of the disk image it describes, so an SBOM left
+beside another disk image does not pass --check. The output is sorted and
+carries no timestamp unless --timestamp is given, so two runs on the same
+files match byte for byte.
 
-Usage: python3 -I scripts/make_sbom.py [--root DIR] [--from-commit SHA]
-           [--output FILE] [--version V] [--commit SHA] [--timestamp ISO8601]
+Usage: python3 -I scripts/make_sbom.py [--root DIR] [--from-commit REV]
+           [--distribution DMG] [--output FILE] [--version V] [--timestamp ISO8601]
        python3 -I scripts/make_sbom.py --check FILE   (same options)
 Standard library and git (for --from-commit) only. Without --output the SBOM
 goes to standard output; with it, the file is written whole or not at all
 and its SHA-256 is printed. --check compares bytes and exits 1 on any
-difference. Exits 2 on a missing pinned file or a Sparkle pin that is not
-exactly one.
+difference. Exits 2 on a missing pinned file or disk image, a lock file the
+image cannot install from, or a Sparkle pin that is not exactly one.
 """
 
 import argparse
@@ -45,13 +52,21 @@ LOCKS = ("api/Gemfile.lock",)
 IMAGE_FILES = ("api/Dockerfile", "compose.yaml")
 PACKAGE_SWIFT = "mac/Package.swift"
 SPARKLE_PATH = "sparkle-project/sparkle"
-SCOPE = ("What the Mac installer ships or builds from. The hosted accounts and hosting services "
-         "and the test compose files are not included.")
+# The API image: scripts/build_app.sh builds it with --platform linux/arm64 from the
+# Debian (glibc) Ruby image that api/Dockerfile names. Of each locked gem Bundler
+# installs the most specific variant that matches: these, best first, then the source gem.
+IMAGE_PLATFORMS = ("aarch64-linux-gnu", "aarch64-linux")
+SCOPE = ("What the Mac installer ships or builds from. Gems: of each gem in api/Gemfile.lock, the "
+         "variant Bundler installs in the linux/arm64 Debian API image (aarch64-linux-gnu, else "
+         "aarch64-linux, else the source gem); Gemfile groups and platforms options are not applied. "
+         "The hosted accounts and hosting services and the test compose files are not included.")
 CHECKSUM = re.compile(r"^  (\S+) \(([^)]+)\) sha256=([0-9a-f]{64})$")
 SPEC = re.compile(r"^    (\S+) \(([^)]+)\)$")
 FROM = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+\S+)?\s*(?:#.*)?$", re.IGNORECASE)
-IMAGE_KEY = re.compile(r"^\s*image:\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s#]+))\s*(?:#.*)?$")
-PACKAGE = re.compile(r'\.package\(url:\s*"([^"]+)",\s*revision:\s*"([0-9a-f]{40})"\)\s*//\s*(\S+)')
+YAML_KEY = re.compile(r"^( *)([A-Za-z0-9_.-]+):(?:[ \t]+(.*))?$")
+YAML_VALUE = re.compile(r"""^(?:"([^"]+)"|'([^']+)'|([^\s#'"][^\s#]*))(?:\s+#.*)?\s*$""")
+PACKAGE = re.compile(r'\.package\(\s*url:\s*"([^"]+)"\s*,\s*revision:\s*"([0-9a-f]{40})"\s*\)')
+VERSION_COMMENT = re.compile(r"[ \t]*//[ \t]*(\S+)")
 
 
 class SbomError(Exception):
@@ -66,8 +81,10 @@ def read(root, relative):
 
 
 def gems(root, lock):
-    """One component per locked gem and platform, from CHECKSUMS when present."""
-    entries = {}
+    """One component per locked gem: the variant Bundler installs in the API image."""
+    variants = {}
+    checksums = {}
+    platforms = set()
     section = None
     for line in read(root, lock).splitlines():
         if line and not line.startswith(" "):
@@ -76,25 +93,34 @@ def gems(root, lock):
         if section == "CHECKSUMS":
             match = CHECKSUM.match(line)
             if match:
-                entries[(match[1], match[2])] = match[3]
+                checksums[(match[1], match[2])] = match[3]
         elif section == "GEM":
             match = SPEC.match(line)
             if match:
-                entries.setdefault((match[1], match[2]), None)
-    if not entries:
+                version, _, platform = match[2].partition("-")
+                variants.setdefault((match[1], version), set()).add(platform)
+        elif section == "PLATFORMS" and line.strip():
+            platforms.add(line.strip())
+    if not variants:
         raise SbomError(f"{lock} lists no gems")
+    if not platforms & set(IMAGE_PLATFORMS):
+        raise SbomError(f"{lock} PLATFORMS has neither {' nor '.join(IMAGE_PLATFORMS)}: "
+                        "the linux/arm64 API image cannot install from it")
     components = []
-    for (name, text), digest in sorted(entries.items()):
-        version, _, platform = text.partition("-")
-        purl = f"pkg:gem/{name}@{version}" + (f"?platform={platform}" if platform else "")
+    for (name, version), found in sorted(variants.items()):
+        platform = next((p for p in (*IMAGE_PLATFORMS, "") if p in found), None)
+        if platform is None:
+            raise SbomError(f"{lock} has no variant of {name} {version} for the linux/arm64 API image")
+        text = f"{version}-{platform}" if platform else version
         component = {
             "bom-ref": f"{lock}:{name}@{text}",
             "type": "library",
             "name": name,
             "version": version,
-            "purl": purl,
+            "purl": f"pkg:gem/{name}@{version}" + (f"?platform={platform}" if platform else ""),
             "properties": [{"name": "leverage:lockfile", "value": lock}],
         }
+        digest = checksums.get((name, text))
         if digest:
             component["hashes"] = [{"alg": "SHA-256", "content": digest}]
         else:
@@ -103,12 +129,45 @@ def gems(root, lock):
     return components
 
 
-def image_operand(file, line):
-    if file.endswith("Dockerfile"):
-        match = FROM.match(line)
-        return match[1] if match else None
-    match = IMAGE_KEY.match(line)
-    return (match[1] or match[2] or match[3]) if match else None
+def dockerfile_images(text):
+    """The operand of every FROM instruction."""
+    return [match[1] for match in map(FROM.match, text.splitlines()) if match]
+
+
+def compose_images(text):
+    """The value of each services.<name>.image key, found by indentation.
+
+    It reads block mappings as compose.yaml writes them. A key whose value is a
+    block scalar (| or >) hides the lines indented under it, and an image key
+    anywhere else (an anchor, an environment entry, a list item, a top-level
+    key) is not a service's image. An image merged in from an anchor is not seen.
+    """
+    found = []
+    path = []  # (indent, key) of each mapping key that encloses the line
+    scalar = None  # indent of the key whose block scalar is being skipped
+    for line in text.splitlines():
+        stripped = line.lstrip(" ")
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(stripped)
+        if scalar is not None:
+            if indent > scalar:
+                continue
+            scalar = None
+        while path and path[-1][0] >= indent:
+            path.pop()
+        match = YAML_KEY.match(line)
+        if not match:
+            continue
+        key, value = match[2], (match[3] or "").strip()
+        if value[:1] in ("|", ">"):
+            scalar = indent
+        if key == "image" and len(path) == 2 and path[0] == (0, "services"):
+            operand = YAML_VALUE.match(value)
+            if operand:
+                found.append(operand[1] or operand[2] or operand[3])
+        path.append((indent, key))
+    return found
 
 
 def split_image(operand):
@@ -126,9 +185,10 @@ def images(root):
     """Container images named with a digest, one component per repository and digest."""
     found = {}
     for file in IMAGE_FILES:
-        for line in read(root, file).splitlines():
-            operand = image_operand(file, line)
-            parts = split_image(operand) if operand else None
+        text = read(root, file)
+        operands = dockerfile_images(text) if file.endswith("Dockerfile") else compose_images(text)
+        for operand in operands:
+            parts = split_image(operand)
             if parts:
                 repository, tag, digest = parts
                 entry = found.setdefault((repository, digest), {"tags": set(), "files": set()})
@@ -159,14 +219,60 @@ def images(root):
     return components
 
 
+def code_only(source):
+    """Swift source with every comment, nested block comments too, blanked to spaces.
+
+    String literals are kept, so "//" inside a URL is not a comment. Line breaks
+    and positions are kept, so a match in the result indexes the source.
+    """
+    out = list(source)
+    i, depth, string = 0, 0, None
+    while i < len(source):
+        if string:
+            if source[i] == "\\":
+                i += 2
+            elif source.startswith(string, i):
+                i += len(string)
+                string = None
+            else:
+                i += 1
+        elif depth:
+            step = 2 if source.startswith(("/*", "*/"), i) else 1
+            depth += {"/*": 1, "*/": -1}.get(source[i:i + 2], 0)
+            for j in range(i, i + step):
+                if source[j] != "\n":
+                    out[j] = " "
+            i += step
+        elif source.startswith("/*", i):
+            depth = 1
+            out[i] = out[i + 1] = " "
+            i += 2
+        elif source.startswith("//", i):
+            while i < len(source) and source[i] != "\n":
+                out[i] = " "
+                i += 1
+        elif source[i] == '"':
+            string = '"""' if source.startswith('"""', i) else '"'
+            i += len(string)
+        else:
+            i += 1
+    return "".join(out)
+
+
 def sparkle(root):
-    active = "\n".join(line for line in read(root, PACKAGE_SWIFT).splitlines()
-                       if not line.lstrip().startswith("//"))
+    """The one active .package(url:revision:) declaration of Sparkle.
+
+    Its version is the `// x.y.z` comment that follows the declaration on its
+    line, or the revision when there is none.
+    """
+    source = read(root, PACKAGE_SWIFT)
     pins = []
-    for url, revision, version in PACKAGE.findall(active):
+    for match in PACKAGE.finditer(code_only(source)):
+        url, revision = match[1], match[2]
         path = re.sub(r"^https://github\.com/", "", url).removesuffix(".git")
         if path.lower() == SPARKLE_PATH:
-            pins.append((url, path, revision, version))
+            comment = VERSION_COMMENT.match(source, match.end())
+            pins.append((url, path, revision, comment[1] if comment else revision))
     if len(pins) != 1:
         raise SbomError(f"{PACKAGE_SWIFT} must pin Sparkle by revision exactly once, found {len(pins)}")
     url, path, revision, version = pins[0]
@@ -182,6 +288,15 @@ def sparkle(root):
             {"name": "leverage:pinned-in", "value": PACKAGE_SWIFT},
         ],
     }
+
+
+def resolve(repo, revision):
+    """The full commit a revision names in the repository."""
+    result = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", "--end-of-options",
+                             f"{revision}^{{commit}}"], capture_output=True, text=True)
+    if result.returncode:
+        raise SbomError(f"{revision} is not a commit in {repo}")
+    return result.stdout.strip()
 
 
 def archived(repo, commit):
@@ -204,7 +319,17 @@ def archived(repo, commit):
     return folder
 
 
-def build(root, version=None, commit=None, timestamp=None):
+def distribution(path):
+    """The external reference that names the disk image by file name and SHA-256."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError as error:
+        raise SbomError(f"cannot read {path}: {error.strerror}") from error
+    return {"type": "distribution", "url": Path(path).name,
+            "hashes": [{"alg": "SHA-256", "content": hashlib.sha256(data).hexdigest()}]}
+
+
+def build(root, version=None, commit=None, timestamp=None, image=None):
     components = []
     for lock in LOCKS:
         components += gems(root, lock)
@@ -219,6 +344,8 @@ def build(root, version=None, commit=None, timestamp=None):
         subject["version"] = version
     if commit:
         subject["properties"] = [{"name": "leverage:source-commit", "value": commit}]
+    if image:
+        subject["externalReferences"] = [image]
     metadata = {"component": subject, "properties": [{"name": "leverage:scope", "value": SCOPE}]}
     if timestamp:
         metadata["timestamp"] = timestamp
@@ -250,20 +377,21 @@ def write_whole(path, data):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
-    parser.add_argument("--from-commit", metavar="SHA")
+    parser.add_argument("--from-commit", metavar="REV")
+    parser.add_argument("--distribution", metavar="DMG")
     parser.add_argument("--output")
     parser.add_argument("--check", metavar="FILE")
     parser.add_argument("--version")
-    parser.add_argument("--commit")
     parser.add_argument("--timestamp")
     args = parser.parse_args(argv)
     try:
+        image = distribution(args.distribution) if args.distribution else None
         if args.from_commit:
-            folder = archived(args.root, args.from_commit)
-            with folder:
-                text = build(Path(folder.name), args.version, args.commit or args.from_commit, args.timestamp)
+            commit = resolve(args.root, args.from_commit)
+            with archived(args.root, commit) as folder:
+                text = build(Path(folder), args.version, commit, args.timestamp, image)
         else:
-            text = build(Path(args.root), args.version, args.commit, args.timestamp)
+            text = build(Path(args.root), args.version, None, args.timestamp, image)
     except SbomError as error:
         print(f"make_sbom: {error}", file=sys.stderr)
         return 2

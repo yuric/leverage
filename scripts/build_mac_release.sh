@@ -5,8 +5,8 @@
 # Set LEVERAGE_NOTARY_PROFILE for notarization and stapling.
 # Use --local-candidate to produce a signed, explicitly unnotarized disk image.
 # Beside the disk image it writes <artifact>.cdx.json, a CycloneDX SBOM of what
-# the installer ships, made from the source commit recorded in the app
-# (scripts/make_sbom.py), and prints its SHA-256.
+# the installer ships, made from the source commit recorded in the app and
+# naming the disk image's SHA-256 (scripts/make_sbom.py), and prints its SHA-256.
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
@@ -32,8 +32,9 @@ if [ "$(uname -m)" != arm64 ]; then
   echo 'build_mac_release: use an Apple Silicon Mac' >&2
   exit 1
 fi
-mkdir -p "$root/dist"
-work=$(mktemp -d "$root/dist/.mac-release.XXXXXX")
+dist="$root/dist"
+mkdir -p "$dist"
+work=$(mktemp -d "$dist/.mac-release.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 staging="$work/staging"
 "$root/scripts/build_app.sh" --bundle-image --output-dir "$staging" \
@@ -52,6 +53,16 @@ artifact="Leverage-$version-macOS-arm64"
 if [ "$local_candidate" = 1 ]; then
   artifact="$artifact-unnotarized"
 fi
+source_commit=$(plutil -extract LeverageSourceCommit raw -o - "$app/Contents/Info.plist")
+# Everything the SBOM reads is checked before anything is signed or sent to
+# Apple: a commit, lock file or pin it cannot describe stops the build here,
+# with dist untouched. scripts/test_make_sbom.py runs these lines.
+# sbom-stage: before-signing
+python3 -I "$root/scripts/make_sbom.py" --root "$root" --from-commit "$source_commit" --version "$version" \
+  --output "$work/preflight.cdx.json" >/dev/null
+python3 -I "$root/scripts/make_sbom.py" --root "$root" --from-commit "$source_commit" --version "$version" \
+  --check "$work/preflight.cdx.json"
+# end sbom-stage: before-signing
 ln -s /Applications "$staging/Applications"
 dmg="$work/$artifact.dmg"
 hdiutil create -quiet -volname Leverage -format UDZO -srcfolder "$staging" "$dmg"
@@ -78,15 +89,14 @@ else
   echo 'build_mac_release: retaining a local candidate without notarization' >&2
 fi
 
-# Make and check the SBOM from the archived commit the app was built from,
-# then replace the previous disk image and SBOM together.
-source_commit=$(plutil -extract LeverageSourceCommit raw -o - "$app/Contents/Info.plist")
+# The same SBOM, now naming the final disk image's SHA-256, then the disk
+# image and the SBOM into dist. Its inputs passed before signing.
+# sbom-stage: after-signing
 sbom="$work/$artifact.cdx.json"
 python3 -I "$root/scripts/make_sbom.py" --root "$root" --from-commit "$source_commit" --version "$version" \
-  --output "$sbom" >/dev/null
-python3 -I "$root/scripts/make_sbom.py" --root "$root" --from-commit "$source_commit" --version "$version" \
-  --check "$sbom"
-"$root/scripts/install_release_pair.sh" "$dmg" "$sbom" "$root/dist"
+  --distribution "$dmg" --output "$sbom" >/dev/null
+bash "$root/scripts/install_release_pair.sh" "$dmg" "$sbom" "$dist"
+# end sbom-stage: after-signing
 echo "LeverageBuildID $(plutil -extract LeverageBuildID raw -o - "$app/Contents/Info.plist")"
-shasum -a 256 "$root/dist/$artifact.dmg"
-shasum -a 256 "$root/dist/$artifact.cdx.json"
+shasum -a 256 "$dist/$artifact.dmg"
+shasum -a 256 "$dist/$artifact.cdx.json"
