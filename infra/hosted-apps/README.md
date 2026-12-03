@@ -392,7 +392,8 @@ the database stack) until the spike measures real use, which bounds a
 month awake at about 2 × $0.12 × 730 = $175; the alarm
 `leverage-hosting-cluster-awake-3h` fires after 3 hours awake. The budget
 `leverage-hosting-monthly` emails `AlarmEmail` at 50, 80 and 100 percent of
-$50 spent and when the month is forecast to pass it, and at 100 percent
+$800 spent (`MonthlyBudget`, the owner's bar of 2026-12-02) and when the
+month is forecast to pass it, and at 100 percent
 runs the [budget stop](#budget-stop).
 
 Traffic out is not bounded by these. With the WAF rule at 1,000 requests
