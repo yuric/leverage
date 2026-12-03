@@ -583,7 +583,20 @@ struct ClientPathsTests {
     // The hosted client first requests a grant, then exchanges it on loopback with a fresh key.
     private static let hostedExchange = ContractOperation.exchangeHostedSession
 
-    @Test("the hosted client sends its workspace operation with the single-use grant")
+    // StubURLProtocol tells the two hosts' sessions apart by a scope header the
+    // session's `httpAdditionalHeaders` adds. Apple's URLSession merges those
+    // into the request a URLProtocol sees; swift-corelibs-foundation on Linux
+    // adds them only when it sends the request, so the stub never sees the
+    // scope and answers the loopback request with "cannot connect" (-1004).
+    // The client itself does not differ between platforms.
+    #if canImport(Darwin)
+    private static let sessionHeadersReachStubs = true
+    #else
+    private static let sessionHeadersReachStubs = false
+    #endif
+
+    @Test("the hosted client sends its workspace operation with the single-use grant",
+          .enabled(if: sessionHeadersReachStubs, "macOS only: Linux's URLSession keeps session headers from a URLProtocol"))
     func exchangesHostedSession() async throws {
         let scope = UUID()
         let grant = "lwg_" + String(repeating: "g", count: 43)

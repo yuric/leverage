@@ -357,7 +357,21 @@ struct DriverTests {
         #expect(try setup.tools.calls().isEmpty, "the stand-in was never started")
     }
 
-    @Test("a prompt of exactly the byte limit starts the tool")
+    // The 512 KiB limit is the Mac's: a Mac accepts one argument that long.
+    // Linux caps a single argument at MAX_ARG_STRLEN (128 KiB, 131,072 bytes
+    // with its terminator), so the process driver, which passes the prompt as
+    // an argument for Claude Code, Codex, Antigravity and Grok, cannot start
+    // them with one longer. Only opencode, which reads its prompt on standard
+    // input, can. The runner runs on Linux only in the end-to-end job, whose
+    // prompts are short.
+    #if canImport(Darwin)
+    private static let argumentHoldsTheLimit = true
+    #else
+    private static let argumentHoldsTheLimit = false
+    #endif
+
+    @Test("a prompt of exactly the byte limit starts the tool",
+          .enabled(if: argumentHoldsTheLimit, "macOS only: Linux caps one argument at 128 KiB"))
     func promptAtTheLimit() async throws {
         let setup = try Setup()
         let test = Self.cases[0]
@@ -366,6 +380,24 @@ struct DriverTests {
         _ = try await setup.driver(test).execute(prompt: prompt, in: setup.work, purpose: .check)
 
         #expect(try setup.tools.calls().count == 1)
+    }
+
+    @Test("on Linux a prompt over one argument's 128 KiB cannot start an argument-passing tool, and says E2BIG",
+          .enabled(if: !argumentHoldsTheLimit, "Linux only: the macOS counterpart is the test above"))
+    func promptOverLinuxArgumentLimit() async throws {
+        let setup = try Setup()
+        let test = Self.cases[0]
+        try setup.signIn(test)
+        let prompt = String(repeating: "d", count: JobToolRun.promptByteLimit)
+        let ran = try await setup.driver(test).execute(prompt: prompt, in: setup.work, purpose: .check)
+
+        guard case .failed(.couldNotStart(let reason), nil) = ran else {
+            Issue.record("expected the run not to start, got \(ran)")
+            return
+        }
+        // 7 is E2BIG on Linux.
+        #expect(reason.hasSuffix("failed with 7"), "\(reason)")
+        #expect(try setup.tools.calls().isEmpty)
     }
 
     @Test("each login's run is given the translation of the harness that runs it")
