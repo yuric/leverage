@@ -40,6 +40,17 @@ module Hosting
       body
     end
 
+    # POST /admin/v1/app-counts: each account's number of live apps, for a
+    # page of the users list in one call (AD-4). Only whole numbers are
+    # kept; an account the answer leaves out has no count.
+    def app_counts(account_ids)
+      body = JSON.generate({ "account_ids" => account_ids.map { |account_id| account_id!(account_id) } })
+      status, answer = request("POST", "/admin/v1/app-counts", body)
+      expect!(status, 200)
+      counts = answer["live_apps"]
+      counts.is_a?(Hash) ? counts.select { |_, count| count.is_a?(Integer) && count >= 0 } : {}
+    end
+
     # GET /admin/v1/apps/{app_id}, or nil for an unknown app or a removed
     # one that no longer holds its account.
     def app(app_id)

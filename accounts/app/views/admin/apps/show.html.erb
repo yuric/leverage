@@ -1,6 +1,6 @@
 <% content_for :title, "#{@app["name"]} · Leverage Admin" %>
 <% figures = @app["figures"].is_a?(Hash) ? @app["figures"] : {} %>
-<% address = admin_app_address(@app) %>
+<% open_path = admin_app_open_path(@app) %>
 <% entry = @app["catalog_entry"] %>
 <nav class="breadcrumbs" aria-label="Breadcrumb">
   <%= link_to "Apps", admin_apps_path %>
@@ -17,8 +17,8 @@
     </div>
   </div>
   <div class="account-actions">
-    <% if address %>
-      <%= link_to "Open", address, class: "button", rel: "noopener noreferrer", target: "_blank" %>
+    <% if open_path %>
+      <%= link_to "Open", open_path, class: "button", rel: "noopener noreferrer", target: "_blank" %>
     <% end %>
     <% if @app["state"] == "live" %>
       <%= button_to "Make private", make_private_admin_app_path(@app["app_id"]), method: :post, class: "button" %>
