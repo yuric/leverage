@@ -2633,12 +2633,19 @@ skeleton's pull request description, as rule AR-004 asks.
 
 42. **The old live apps per account value.** Plan features replaced the
     one setting with the Plan features grid, and nothing reads the old
-    `settings` row. *Chosen:* its value is not carried into the grid: a
-    migration would widen, for every account, free ones included, what is
-    allowed ahead of your answer, with no admin change recorded, against
-    one free hosted app (FR-189). What you may want: check the old value in
-    production (not verified here); if it is above 1 and you want it, set
-    the Hosted apps count in the grid, where each change is logged.
+    `settings` row. *Chosen:* its value is not carried into the grid. The
+    [defaults table](subscription/plan-features.md#defaults) gives Hosted
+    apps 1 for No subscription, Starter and Plus, and 10 for Pro. A
+    migration raising counts still at those defaults to a legacy value of,
+    say, 3 would have given No subscription (every account without a
+    subscription, free ones included), Starter and Plus three live apps
+    each, and left Pro at 10; with a legacy value of 1 nothing changes. It
+    would have done so ahead of your answer and with no admin change
+    recorded, where the contract says every account gets one free hosted
+    app (HA-18). FR-189 lets the counts be set. What you may want: check
+    the old value in production (not verified here); if it is above 1 and
+    you want it, set the Hosted apps count in the grid, where each change
+    is logged.
 
 ## Waiting for the owner
 

@@ -61,18 +61,24 @@ enum ShellFixtures {
     /// slow, so the clock alone could end the wait before the code under
     /// test had a turn; each extra look gives it one. (This is a diagnosis
     /// from local parallel runs; CI runs the lane serially.)
+    ///
+    /// `now` and `sleep` are a test-only seam for the helper's own test; the
+    /// defaults are the real clock and `Task.sleep`.
     @MainActor
     static func eventually(
-        timeout: Duration = .seconds(20), _ condition: @MainActor () -> Bool
+        timeout: Duration = .seconds(20),
+        now clock: @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now },
+        sleep: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        _ condition: @MainActor () -> Bool
     ) async -> Bool {
         let patient = Patience.scaled(timeout)
-        let start = ContinuousClock.now
+        let start = clock()
         let deadline = start + patient
         let hardStop = start + max(patient * 2, .seconds(1))
         var extra = extraLooks
         while true {
             if condition() { return true }
-            let now = ContinuousClock.now
+            let now = clock()
             if now >= hardStop { break }
             if now >= deadline {
                 if extra == 0 { break }
@@ -80,7 +86,7 @@ enum ShellFixtures {
             }
             // Every app test runs on the main actor: a looser look leaves
             // it to the code under test.
-            try? await Task.sleep(for: .milliseconds(10))
+            await sleep(.milliseconds(10))
         }
         return condition()
     }
