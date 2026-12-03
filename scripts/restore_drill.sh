@@ -152,11 +152,13 @@ fi
 
 # 2. One backup.
 step "2. bin/backup --once"
-C run --rm --no-deps backup bin/backup --once
+once_out=$(C run --rm --no-deps backup bin/backup --once) || fail "bin/backup --once exited non-zero"
 runs_after=$(query "$DATABASE" "SELECT count(*) FROM backup_runs")
 [ "$runs_after" -eq $((runs_before + 1)) ] || fail "backup_runs went from $runs_before to $runs_after rows"
-dump=$(query "$DATABASE" "SELECT file_name FROM backup_runs ORDER BY ran_at DESC, id DESC LIMIT 1")
-[[ "$dump" =~ ^leverage-[0-9]{8}T[0-9]{9}Z\.dump$ ]] || fail "the newest row names an unexpected file: $dump"
+dump=$(printf '%s\n' "$once_out" | sed -n 's|^Backed up to /backups/\([^ ]*\.dump\) .*|\1|p' | tail -n 1)
+[[ "$dump" =~ ^leverage-[0-9]{8}T[0-9]{9}Z-once\.dump$ ]] || fail "bin/backup --once named an unexpected file: $once_out"
+[ "$(query "$DATABASE" "SELECT file_name FROM backup_runs ORDER BY ran_at DESC, id DESC LIMIT 1")" = "$dump" ] ||
+  fail "the newest row does not name $dump"
 # shellcheck disable=SC2016 # expanded by the container's shell
 mode=$(C run --rm --no-deps --entrypoint "" backup sh -c \
   'test -f "/backups/$1" && test ! -e "/backups/$1.partial" && stat -c %a "/backups/$1"' sh "$dump") ||
@@ -209,7 +211,7 @@ done
 files_after=$(listing)
 [ "$files_after" = "$files_before" ] ||
   fail "the backup wrote into the folder on the empty database: before [$files_before], after [$files_after]"
-newest=$(printf '%s\n' "$files_after" | grep -E '^leverage-[0-9]{8}T[0-9]{9}Z\.dump$' | sort | tail -n 1)
+newest=$(printf '%s\n' "$files_after" | grep -E '^leverage-[0-9]{8}T[0-9]{9}Z(-once)?\.dump$' | sort | tail -n 1)
 [ "$newest" = "$dump" ] || fail "the newest dump is $newest, not $dump, the one made before the loss"
 step "the backup made no dump of the empty database; the newest dump is still $dump"
 C stop api sweep backup

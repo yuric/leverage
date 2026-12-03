@@ -86,7 +86,7 @@ freeze_source() {
   local dump
   dump=$(source_compose run --rm --no-deps --pull never backup bin/backup --once |
     sed -n 's|^Backed up to /backups/\([^ ]*\.dump\) .*|\1|p')
-  [[ "$dump" =~ ^leverage-[0-9]{8}T[0-9]{9}Z\.dump$ ]] || return 1
+  [[ "$dump" =~ ^leverage-[0-9]{8}T[0-9]{9}Z-once\.dump$ ]] || return 1
   test "$(stat -f %Lp "$source_backups/$dump")" = 600
   cp "$source_backups/$dump" "$run_dir/$name.dump"
 }

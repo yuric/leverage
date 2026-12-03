@@ -12,7 +12,7 @@ require "tmpdir"
 # row in its worker's database.
 class BackupTest < CommittingTestCase
   B = Leverage::Backup
-  NAME = /\Aleverage-\d{8}T\d{9}Z\.dump\z/
+  NAME = /\Aleverage-\d{8}T\d{9}Z(-once)?\.dump\z/
 
   setup do
     BackupRun.delete_all
@@ -181,27 +181,83 @@ class BackupTest < CommittingTestCase
     assert_equal [ rows[0].file_name, rows[1].file_name, run.file_name ].sort, Dir.children(@folder).sort
   end
 
-  test "a one-off backup with the keep reached leaves every dump and adds one" do
+  test "a one-off backup with the keep reached leaves every dump and adds one file with its own -once row" do
     now = database_now
     rows = (1..3).map { |days| make_row("leverage-2026010#{days}T000000000Z.dump", now - days.days) }
 
-    run = B.run!(folder: @folder, keep: 3, spawner: @spawner, prune: false)
+    run = B.run!(folder: @folder, keep: 3, spawner: @spawner, once: true)
 
+    assert_match(/\Aleverage-\d{8}T\d{9}Z-once\.dump\z/, run.file_name)
     assert_equal (rows.map(&:id) + [ run.id ]).sort, BackupRun.pluck(:id).sort
     assert_equal (rows.map(&:file_name) + [ run.file_name ]).sort, Dir.children(@folder).sort
+    assert_equal 0o600, File.stat(File.join(@folder, run.file_name)).mode & 0o777
   end
 
-  test "bin/backup --once never deletes a dump, even with BACKUP_KEEP reached" do
+  test "one-off dumps every 12 hours for days neither postpone the daily backup nor weaken BACKUP_KEEP" do
     now = database_now
     rows = (1..3).map { |days| make_row("leverage-2026010#{days}T000000000Z.dump", now - days.days) }
-    env = { "BACKUP_DIR" => @folder, "BACKUP_KEEP" => "3", "RAILS_ENV" => Rails.env.to_s }
 
-    out, status = Open3.capture2e(env, Rails.root.join("bin/backup").to_s, "--once")
+    onces = 8.times.map { B.run!(folder: @folder, keep: 3, spawner: @spawner, once: true) }
+
+    assert B.due?, "one-off dumps must not postpone the daily backup"
+    daily = B.run!(folder: @folder, keep: 3, spawner: @spawner)
+
+    daily_ids = [ rows[0].id, rows[1].id, daily.id ]
+    assert_equal (daily_ids + onces.map(&:id)).sort, BackupRun.pluck(:id).sort
+    refute File.exist?(File.join(@folder, rows[2].file_name))
+    onces.each { |once| assert File.exist?(File.join(@folder, once.file_name)), once.file_name }
+    refute B.due?, "the daily dump just made postpones the next"
+  end
+
+  test "pruning counts only daily rows and never removes a one-off dump, however old" do
+    now = database_now
+    old_once = make_row("leverage-20260101T000000000Z-once.dump", now - 30.days)
+    rows = (1..4).map { |days| make_row("leverage-2026010#{days + 1}T000000000Z.dump", now - days.days) }
+
+    B.prune(@folder, keep: 3)
+
+    assert File.exist?(File.join(@folder, old_once.file_name))
+    assert BackupRun.exists?(old_once.id)
+    refute File.exist?(File.join(@folder, rows.last.file_name))
+    assert_equal 3, BackupRun.where.not(id: old_once.id).count
+  end
+
+  test "a dump never overwrites a file of the same name: its bytes and its row survive" do
+    at = database_now
+    [ true, false ].each do |once|
+      BackupRun.delete_all
+      FileUtils.rm_rf(Dir.children(@folder).map { |child| File.join(@folder, child) })
+      name = "leverage-#{at.utc.strftime("%Y%m%dT%H%M%S%LZ")}#{"-once" if once}.dump"
+      File.write(File.join(@folder, name), "the dump to restore")
+      original = BackupRun.create!(file_name: name, ran_at: at, bytes: 19)
+
+      B.singleton_class.alias_method(:real_database_now, :database_now)
+      B.singleton_class.define_method(:database_now) { at }
+      begin
+        assert_raises(B::Failed) { B.run!(folder: @folder, keep: 14, spawner: @spawner, once: once) }
+      ensure
+        B.singleton_class.alias_method(:database_now, :real_database_now)
+        B.singleton_class.remove_method(:real_database_now)
+      end
+      assert_equal "the dump to restore", File.read(File.join(@folder, name))
+      assert_equal [ original.id ], BackupRun.pluck(:id)
+      assert_equal [ name ], Dir.children(@folder)
+    end
+  end
+
+  test "bin/backup --once, run against the worker's database, deletes nothing and adds one -once row" do
+    now = database_now
+    rows = (1..3).map { |days| make_row("leverage-2026010#{days}T000000000Z.dump", now - days.days) }
+    url = "postgres://#{config[:username]}:#{config[:password]}@#{config[:host]}:#{config[:port]}/#{config[:database]}"
+    env = { "DATABASE_URL" => url, "BACKUP_DIR" => @folder, "BACKUP_KEEP" => "3", "RAILS_ENV" => "test" }
+
+    out, status = Open3.capture2e(env, "bin/backup", "--once", chdir: Rails.root.to_s)
 
     assert status.success?, out
     assert_equal 4, BackupRun.count
     assert_equal 4, Dir.children(@folder).size
     rows.each { |row| assert File.exist?(File.join(@folder, row.file_name)), row.file_name }
+    assert_match(%r{\ABacked up to #{Regexp.escape(@folder)}/leverage-\d{8}T\d{9}Z-once\.dump }, out)
   end
 
   test "pruning never removes a before-upgrade dump, which no row names" do
