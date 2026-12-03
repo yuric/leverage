@@ -66,7 +66,7 @@ enum WorkspaceExportFlow {
 
     /// Runs a modal window, reported to setup as an open presenter until it returns.
     @discardableResult
-    private static func whileShown<T>(_ setup: SetupModel?, _ modal: () -> T) -> T {
+    static func whileShown<T>(_ setup: SetupModel?, _ modal: () -> T) -> T {
         let presenter = UUID()
         setup?.presenter(presenter, isOpen: true)
         defer { setup?.presenter(presenter, isOpen: false) }

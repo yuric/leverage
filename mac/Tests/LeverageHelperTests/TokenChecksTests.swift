@@ -47,7 +47,7 @@ struct TokenChecksTests {
         defer { stub.invalidateAndCancel() }
         let transport = try ProviderHTTP(
             executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
-            protocolClasses: [StubURLProtocol.self])
+            standIn: StubURLProtocol.providerStandIn)
         let request = helperRequest(.runAddChecks, credential: credential, params: .init(provider: provider, credentialKind: .apiToken))
         await pending.insert(ProviderToken(provider: provider, value: token), credentialID: credential)
         var check = CheckRun(request: request, api: rig.api, log: quietLog)
@@ -244,7 +244,7 @@ struct TokenChecksTests {
 
     private func stubTransport() throws -> ProviderHTTP {
         try ProviderHTTP(executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
-                         protocolClasses: [StubURLProtocol.self])
+                         standIn: StubURLProtocol.providerStandIn)
     }
 
     private func paste(into runtime: HelperRuntime, id: UUID, provider: Provider) async throws {
@@ -267,7 +267,7 @@ struct TokenChecksTests {
         defer { stub.invalidateAndCancel() }
         let transport = try ProviderHTTP(
             executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
-            protocolClasses: [StubURLProtocol.self])
+            standIn: StubURLProtocol.providerStandIn)
         let tokens = TokenChecks(pending: pending, vault: vault, http: transport, timeout: .seconds(2))
         let credential = UUID()
         for (adding, failure) in [(true, HelperCheckFailure.timedOut), (false, .notSignedIn)] {
