@@ -441,3 +441,11 @@ expanded base. From process launch, the media and offline-install stages
 started at 160 s, database startup at 174 s, the denied case at 175 s,
 the allowed case at 176 s, and the role and virtio checks at 182 s.
 The entire process, including shutdown, took 196.51 s.
+
+An independent run of that image passed in 223.00 s. A later private
+app run exposed a startup race shared by the diagnostic. The Unix socket
+answered during PostgreSQL's temporary initialization server, which then
+shut down and refused the next query. The diagnostic now waits for the
+final server's loopback TCP listener before issuing SQL. The rebuilt
+private disk image from `c185a2e9` was 577,213,146 bytes, SHA-256
+`0ef6acc8323b93e1d0b2a5903cfc181f8b6fad340d44966d97cf8623824a972a`.
