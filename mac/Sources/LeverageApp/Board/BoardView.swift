@@ -65,7 +65,6 @@ struct BoardContent: View {
     let projects: [Project]
     let open: (UUID) -> Void
     @Environment(ScreenContext.self) private var context: ScreenContext?
-    @State private var isManagingLabels = false
     @State private var labelTask: TaskPageModel?
     @State private var viewDraft: ViewEditorDraft?
 
@@ -123,9 +122,10 @@ struct BoardContent: View {
             viewContents
         }
         .sheet(item: $viewDraft, content: viewEditor)
-        .sheet(isPresented: $isManagingLabels, content: labelsManager)
+        .sheet(isPresented: $navigator.isManagingLabels, content: labelsManager)
         .sheet(isPresented: Binding(get: { labelTask != nil }, set: { if !$0 { labelTask = nil } }),
                content: labelsEditor)
+        .setupSheetOpen(viewDraft != nil || navigator.isManagingLabels || labelTask != nil)
         .onChange(of: listGroups.flatMap(\.rows).map(\.id), initial: true) { _, ids in
             guard navigator.boardLayout == .list else { return }
             if let selected = navigator.selectedListRowID, ids.contains(selected),
@@ -181,7 +181,7 @@ struct BoardContent: View {
                     viewDraft = draft(.new(position: position))
                 }
             }
-            Button(WorkspaceLabelCopy.manage.text) { isManagingLabels = true }
+            Button(WorkspaceLabelCopy.manage.text) { navigator.isManagingLabels = true }
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -223,8 +223,9 @@ struct BoardContent: View {
                 .task(id: litPlace) {
                     switch litPlace {
                     case .card(let id, _, _): reader.scrollTo(id, anchor: .center)
-                    // A row is wider than the lanes can show: its start, with the title, is brought in.
-                    case .row(let id, _): reader.scrollTo(id, anchor: .leading)
+                    // A row can be wider and taller than the lanes show: its
+                    // top-left corner, where the title is, is brought in.
+                    case .row(let id, _): reader.scrollTo(id, anchor: .topLeading)
                     case nil: break
                     }
                 }
@@ -251,7 +252,7 @@ struct BoardContent: View {
 
     @ViewBuilder private func labelsManager() -> some View {
         if let context {
-            LabelManagerSheet(model: context.workspaceLabels, dismiss: { isManagingLabels = false })
+            LabelManagerSheet(model: context.workspaceLabels, dismiss: { navigator.isManagingLabels = false })
         }
     }
 
