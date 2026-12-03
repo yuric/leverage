@@ -34,6 +34,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
     case reviewPrice, renewsAgain, estimatedAdjustment
     case bannerHeading
     // Failures
+    case portalUnavailableDuringGrant
     case notSetUp, stripeFailed, unreachable, signedOut, alreadySubscribed, nothingToManage, invalidResponse, reviewUnavailable
     case browserFailed, tryAgain, opening
     // Plan features (FR-189 to FR-197)
@@ -123,6 +124,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .unreachable: "The subscription service could not be reached. Check your connection and try again."
         case .signedOut: "Sign in to Leverage again to manage your subscription."
         case .alreadySubscribed: "You already have a subscription. Change the plan instead."
+        case .portalUnavailableDuringGrant: "The billing portal is unavailable during your complimentary upgrade. Contact support for help."
         case .nothingToManage: "There is no subscription to manage yet."
         case .reviewUnavailable: "This subscription has changed or the review expired. Review its current status before trying again."
         case .invalidResponse: "The subscription service gave an answer Leverage doesn't understand. Try again later."
@@ -391,6 +393,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .signedOut: .signedOut
         case .alreadySubscribed: .alreadySubscribed
         case .checkoutSettling: .checkoutSettling
+        case .portalUnavailableDuringGrant: .portalUnavailableDuringGrant
         case .nothingToManage: .nothingToManage
         case .reviewUnavailable: .reviewUnavailable
         case .unreachable: .unreachable

@@ -391,6 +391,13 @@ struct HostedSubscriptionClientTests {
         await #expect(throws: expected) { _ = try await client.openCheckout(for: .starter) }
     }
 
+    @Test("a grant that prevents opening the portal keeps its support message")
+    func portalGrantConflict() async throws {
+        let host = "portal-grant.subscription.test"
+        let client = client(host, answers: [Self.json(409, #"{"error":"Contact support.","code":"portal_unavailable_during_grant"}"#)])
+        await #expect(throws: SubscriptionServiceError.portalUnavailableDuringGrant) { _ = try await client.openPortal(.paymentMethodUpdate) }
+    }
+
     @Test("a 409 from the portal means there is nothing to manage")
     func portalConflict() async throws {
         let host = "portal-conflict.subscription.test"

@@ -197,6 +197,8 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         case 401: throw SubscriptionServiceError.signedOut
         case 409 where conflict == .alreadySubscribed && problem?.code == "subscription_settling":
             throw SubscriptionServiceError.checkoutSettling
+        case 409 where path == "subscription/portal" && problem?.code == "portal_unavailable_during_grant":
+            throw SubscriptionServiceError.portalUnavailableDuringGrant
         case 409 where fromService: throw conflict
         case 502 where fromService: throw SubscriptionServiceError.stripeFailed
         case 503 where fromService: throw SubscriptionServiceError.notSetUp

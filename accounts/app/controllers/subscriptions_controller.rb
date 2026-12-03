@@ -97,6 +97,9 @@ class SubscriptionsController < ActionController::API
     return problem("Unknown portal flow.", :unprocessable_entity) if flow && !Billing::Portal::FLOWS.include?(flow)
 
     case result = Billing::Portal.open(@user, flow)
+    when :grant_portal_unavailable
+      render json: { error: "The billing portal is unavailable during your complimentary upgrade. Contact support for help.",
+        code: "portal_unavailable_during_grant" }, status: :conflict
     when :no_customer then problem("There is no subscription to manage.", :conflict)
     when :no_subscription then problem("There is no subscription to change or cancel.", :conflict)
     else render json: { portal: { url: result } }, status: :created
