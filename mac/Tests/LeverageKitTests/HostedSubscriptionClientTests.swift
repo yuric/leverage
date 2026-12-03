@@ -94,7 +94,7 @@ struct HostedSubscriptionClientTests {
     func plans() async throws {
         let host = "plans.subscription.test"
         let client = client(host, answers: [Self.json(200, SubscriptionTests.planListJSON)])
-        let plans = try await client.plans()
+        let plans = try await client.plans().plans
         #expect(plans.map(\.key) == ["pro", "legacy"])
         #expect(plans.map(\.offered) == [true, false])
         #expect(plans[0].amountCents == 10000)
@@ -103,11 +103,21 @@ struct HostedSubscriptionClientTests {
         #expect(sent[0].method == "GET" && sent[0].url?.path() == "/subscription/plans")
     }
 
+    @Test("the plan list carries the features, No subscription's settings and each plan's (FR-191)")
+    func planFeatures() async throws {
+        let client = client("plan-features.subscription.test", answers: [Self.json(200, PlanFeaturesTests.listJSON)])
+        let list = try await client.plans()
+        #expect(list == (try PlanFeaturesTests.list()))
+        #expect(list.noSubscription?.features[.agents].limit == 3)
+        #expect(list.plans.first?.featureLines.count == 6)
+        #expect(client.isAvailable)
+    }
+
     @Test("the plan list needs no session, and its failures are the service's")
     func plansUnsignedAndFailing() async throws {
         let host = "plans-open.subscription.test"
         let open = client(host, answers: [Self.json(200, #"{"plans":[]}"#)], token: nil)
-        #expect(try await open.plans().isEmpty)
+        #expect(try await open.plans() == .empty)
         #expect(StubURLProtocol.requests(host: host)[0].header("Authorization") == nil)
 
         let failing = client("plans-bad.subscription.test", answers: [

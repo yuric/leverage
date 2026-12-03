@@ -1,3 +1,4 @@
+import LeverageKit
 import SwiftUI
 
 /// The window's whole content: the start-up screens, the sign-in screen, or
@@ -102,21 +103,33 @@ struct AppShell: View {
                 BoardView()
             }
         case .needsYou: NeedsYouView()
-        case .chat: ChatView()
+        case .chat: unlessLocked(.chat) { ChatView() }
         case .decided: DecidedView()
         case .activity: ActivityView()
         case .agents: RosterView()
         case .credentials: CredentialsView()
         case .handoff: HandoffView()
-        case .imaginarium: ImaginariumView()
+        case .imaginarium: unlessLocked(.imaginarium) { ImaginariumView() }
         case .rules:
             TabView {
                 RulesView().tabItem { Text(RulesCopy.title.text) }
                 WorkspaceSettingsView().tabItem { Text(WorkspaceSettingsCopy.title.text) }
-                AnalyticsView().tabItem { Text(AnalyticsCopy.title.text) }
+                unlessLocked(.analytics) { AnalyticsView() }.tabItem { Text(AnalyticsCopy.title.text) }
             }
         case .projects: ProjectsView()
         case .subscription: SubscriptionView()
+        }
+    }
+
+    /// The feature's screen, or the locked panel while the owner's plan does
+    /// not include it (FR-195). The tab stays where it is, and the command
+    /// menu, which opens tabs through the navigator, gets the same panel.
+    @ViewBuilder
+    private func unlessLocked(_ feature: PlanFeature, @ViewBuilder content: () -> some View) -> some View {
+        if context.subscription.entitlements.isEnabled(feature) {
+            content()
+        } else {
+            LockedFeatureView(feature: feature)
         }
     }
 }

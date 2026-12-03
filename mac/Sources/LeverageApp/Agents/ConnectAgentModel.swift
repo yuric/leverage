@@ -106,6 +106,9 @@ final class ConnectAgentModel {
     private(set) var loginRead: LoginRead = .loading
     private(set) var nameLine: String?
     private var connectFailure: String?
+    /// Why Connect refused one more agent: the plan's count is reached
+    /// (FR-193). The sheet shows it with See plans.
+    private(set) var planRefusal: String?
     private(set) var prompt: LandingPromptModel?
     private var allCredentials: [CredentialChoice] = []
 
@@ -114,6 +117,9 @@ final class ConnectAgentModel {
     @ObservationIgnored private let onConnected: @MainActor () -> Void
     @ObservationIgnored private let testedProviders: [Provider]
     @ObservationIgnored private let tables: ProviderTables
+    /// Reads the plans and the subscription again and answers what the plan
+    /// allows; nothing is limited where no check is given.
+    @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements
     @ObservationIgnored private var sent: (request: ConnectSeatRequest, key: IdempotencyKey)?
     @ObservationIgnored private let generalTestedProviders: [Provider]
     @ObservationIgnored private var finished = false
@@ -129,10 +135,12 @@ final class ConnectAgentModel {
         testedProviders: [Provider] = ContractLists.orchestratorTestedProviders,
         generalTestedProviders: [Provider] = ContractLists.generalTestedProviders,
         preferredLoginID: UUID? = nil, preferredName: String? = nil, tables: ProviderTables = .generated,
-        binding: SolutionBinding? = nil
+        binding: SolutionBinding? = nil,
+        planCheck: @escaping @MainActor () async -> PlanEntitlements = { .unlimited }
     ) {
         self.api = api
         self.tables = tables
+        self.planCheck = planCheck
         provider = tables.defaultProvider
         self.binding = binding
         let agent = binding?.shownValues["agent"]
@@ -240,6 +248,7 @@ final class ConnectAgentModel {
 
     private func clearFormLines() {
         connectFailure = nil
+        planRefusal = nil
     }
 
     private func keepACredentialPicked() {
@@ -306,7 +315,17 @@ final class ConnectAgentModel {
         request.binding = binding
         phase = .connecting
         connectFailure = nil
+        planRefusal = nil
         nameLine = nil
+        // A Connect sent again under its key may already have its agent on
+        // the roster, so only a new one is counted against the plan.
+        if sent?.request != request, let refusal = await refusalByPlan() {
+            guard !finished else { return }
+            planRefusal = refusal
+            phase = .editing
+            return
+        }
+        guard !finished else { return }
         let selectedConnection = request.credentialID == nil ? connection : nil
         let key = (sent?.request == request ? sent?.key : nil) ?? IdempotencyKey()
         sent = (request, key)
@@ -336,6 +355,18 @@ final class ConnectAgentModel {
                 connectFailure = ShellCopy.sentence(for: error).text
             }
         }
+    }
+
+    /// The plan's refusal when the agents on the roster that are not removed,
+    /// app-run and connected alike, already reach its count (FR-193). A
+    /// roster that cannot be read refuses nothing: Connect says what failed.
+    private func refusalByPlan() async -> String? {
+        let plan = await planCheck()
+        guard let limit = plan.limit(.agents) else { return nil }
+        guard let seats = try? await api.seats() else { return nil }
+        let current = seats.seats.filter { $0.removedAt == nil }.count
+        guard !plan.allowsAdding(.agents, current: current) else { return nil }
+        return SubscriptionCopy.countRefusal(.agents, limit: limit, planName: plan.planName)
     }
 
     /// Done waits for the one-time landing prompt: closing while it loads
