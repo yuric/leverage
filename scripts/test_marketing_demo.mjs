@@ -116,30 +116,22 @@ test('index.html and terms.html publish the abuse address', () => {
 })
 
 // No page under marketing-page/ may show a bracketed owner placeholder, that
-// is "[... to be filled by the owner]". The only two allowed are the
-// effective date on terms.html and privacy.html, which the owner sets before
-// merge. The allowance is by exact text and exact file, so any other
-// placeholder, or that one on another page, still fails.
+// is "[... to be filled by the owner]". The owner approved the Terms and
+// Privacy text and set the effective date, so none is allowed anywhere.
 const publishedPages = readdirSync(new URL('../marketing-page/', import.meta.url)).filter((name) => name.endsWith('.html'))
-const allowedPlaceholders = new Map([
-  ['terms.html', ['[Effective date — to be filled by the owner]']],
-  ['privacy.html', ['[Effective date — to be filled by the owner]']],
-])
 
 for (const filename of publishedPages) {
-  test(`${filename} shows no owner placeholder except the allowed effective date`, () => {
+  test(`${filename} shows no owner placeholder`, () => {
     const visible = marketingPage(filename).replace(/<!--[\s\S]*?-->/g, '')
-    const found = visible.match(/\[[^\]]*to be filled by the owner[^\]]*\]/gi) ?? []
-    const allowed = allowedPlaceholders.get(filename) ?? []
-    assert.deepEqual(found.filter((text) => !allowed.includes(text)), [])
+    assert.deepEqual(visible.match(/\[[^\]]*to be filled by the owner[^\]]*\]/gi) ?? [], [])
   })
 }
 
 for (const filename of ['terms.html', 'privacy.html']) {
-  test(`${filename} keeps the effective date placeholder and the approval banner`, () => {
+  test(`${filename} shows the effective date and no approval banner`, () => {
     const visible = marketingPage(filename).replace(/<!--[\s\S]*?-->/g, '')
-    assert.match(visible, /\[Effective date — to be filled by the owner\]/)
-    assert.match(visible, /Beta draft awaiting legal approval\./)
+    assert.match(visible, /Effective date: 2 December 2026/)
+    assert.doesNotMatch(visible, /awaiting legal approval/i)
   })
 }
 
