@@ -25,8 +25,10 @@ module Fakes
     end
 
     # All or nothing, as the adapter's write_all: every condition is
-    # checked before anything is written.
-    def write_all(writes)
+    # checked before anything is written. The fake answers at once, within
+    # any timeout.
+    def write_all(writes, timeout: nil)
+      raise ArgumentError, "timeout" if timeout && !timeout.positive?
       failed = writes.each_index.reject do |i|
         write = writes[i]
         table = write[:put] || write[:update] || write[:check]
@@ -250,6 +252,10 @@ module Fakes
       @async << [name, payload, qualifier]
     end
 
+    def versions_described(name, description)
+      (@functions.dig(name, :versions) || {}).select { |_, config| config[:description] == description }.keys
+    end
+
     def delete_version(name, version)
       @journal << [:delete_version, name, version]
       @functions.dig(name, :versions)&.delete(version)
@@ -385,25 +391,67 @@ module Fakes
   # The CloudFront key value store the viewer function reads: name =>
   # the site's prefix, for a shared static app alone (lib/hosting/edge_sites.rb).
   class Edge
-    attr_reader :entries
-    attr_accessor :down
+    ATTEMPTS = 5
+
+    attr_reader :entries, :etag
+    # down: every call fails. before_write: called once, after a write
+    # read the store's ETag and passed its fence and before the write
+    # lands, as a write delayed in flight.
+    attr_accessor :down, :before_write
 
     def initialize(journal)
       @journal = journal
       @entries = {}
       @down = false
+      @etag = 0
+      @before_write = nil
     end
 
-    def put(name, prefix)
+    # As the adapter: each attempt reads the ETag, asks the fence, and
+    # writes only if the ETag has not changed since; a changed one is a
+    # conflict, tried again. :written, or :fenced when the fence refused.
+    def put(name, prefix, fence: nil)
       raise "made-up key value store failure" if down
+      ATTEMPTS.times do
+        seen = @etag
+        return :fenced if fence && !fence.call
+        if (delayed = before_write)
+          self.before_write = nil
+          delayed.call
+        end
+        next unless seen == @etag
+        @journal << [:edge_put, name, prefix]
+        @entries[name] = prefix
+        @etag += 1
+        return :written
+      end
+      raise "made-up key value store conflict"
+    end
+
+    # A write in flight that read the ETag `seen` and passed its fence
+    # lands now, as the store answers it: only while the ETag is unchanged.
+    # Returns whether it landed.
+    def land(name, prefix, seen)
+      return false unless seen == @etag
       @journal << [:edge_put, name, prefix]
       @entries[name] = prefix
+      @etag += 1
+      true
     end
 
+    # A name that is not there changes nothing, as the store answers.
     def delete(name)
       raise "made-up key value store failure" if down
       @journal << [:edge_delete, name]
+      @etag += 1 if @entries.key?(name)
       @entries.delete(name)
+    end
+
+    # A write that changes the ETag and no app's name.
+    def invalidate
+      raise "made-up key value store failure" if down
+      @journal << [:edge_invalidate]
+      @etag += 1
     end
 
     def list

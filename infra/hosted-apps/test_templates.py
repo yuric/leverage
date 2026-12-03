@@ -682,6 +682,10 @@ class FailureAlarmsTest(unittest.TestCase):
         # A deploy that does not match its grant fails as internal without
         # a deploy_error line (deployer.rb, bound!).
         "deploy_binding_mismatch": "/aws/lambda/leverage-hosting-deploy",
+        # A static deploy failed as function_failed because the site
+        # unpacker was throttled or never answered (deployer.rb,
+        # unpack_failed); neither shows in the unpacker's own Errors.
+        "site_unpack_failed": "/aws/lambda/leverage-hosting-deploy",
     }
 
     # Every other event the hosting service logs, and why no alarm counts
@@ -700,6 +704,12 @@ class FailureAlarmsTest(unittest.TestCase):
                                  "hands the cleanup to a teardown worker again (jobs.rb, sweep)",
         "deploy_cleanup_pending": "not a failure: a shared site's previous files are kept while the edge may name them, "
                                   "and the hourly sweep finishes the cleanup after the hourly mend",
+        "deploy_duplicate_worker": "not a failure: a second delivery of the deploy worker met the first one's "
+                                   "publication and stopped; the first goes on with the deploy "
+                                   "(deployer.rb, record_version)",
+        "deploy_switch_found": "not a failure: a switch whose answer was lost had committed after its read back, "
+                               "and the deploy goes on to its receipt (deployer.rb, settle_failure); a switch that "
+                               "raised has logged deploy_error first, which is counted",
         "deploy_restored": "not a failure: a Waive put back the version that was live before a failed update (HA-11)",
         "removal_restarted": "not a failure: the next Remove app, Waive or Take down, or the hourly sweep, starts a "
                              "removal whose worker failed every attempt again",
@@ -746,9 +756,10 @@ class FailureAlarmsTest(unittest.TestCase):
     def test_every_logged_event_is_counted_or_excused(self):
         self.assertEqual(logged_events(), set(self.RESCUED) | set(self.NOT_ALARMED))
 
-    # A throttled invoke of the site unpacker becomes InvokeTimeout and then
-    # function_failed (aws/functions.rb, deployer.rb unpack_site) with no
-    # log line, and the unpacker never runs, so its Errors stays quiet.
+    # A throttled invoke of the site unpacker becomes InvokeThrottled and
+    # then function_failed (aws/functions.rb, deployer.rb unpack_site), and
+    # the unpacker never runs, so its Errors stays quiet: Lambda's own
+    # Throttles count it, beside the deploy worker's site_unpack_failed.
     def test_a_throttled_site_unpacker_alarms(self):
         self.assertTrue(any("MetricName: Throttles" in a and "Value: leverage-hosting-site-unpack}" in a
                             for a in self.alarm_blocks))

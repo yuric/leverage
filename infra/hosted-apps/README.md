@@ -533,12 +533,27 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   router answer must never be kept. Every function that writes a name
   entry updates the store (the control, jobs and deploy roles hold
   `leverage-hosting-edge-writes`), and the hourly figures reconcile
-  it. `infra/hosted-apps/test_viewer_function.mjs` runs the viewer
+  it. Every write names the store's ETag and is checked against the name
+  entry after reading it; a withdrawal (before it deletes the name), and
+  the deletion of a site's previous files, write the key `_fence` to
+  change the ETag, so a write
+  still in flight fails and is checked again
+  ([hosting-api.md](../../docs/hosted-apps/hosting-api.md)). No app's
+  name holds `_`, so the viewer function never looks `_fence` up.
+  `infra/hosted-apps/test_viewer_function.mjs` runs the viewer
   function's code with Node; CI runs it in the accounts job.
 - The edge store can keep a site that is no longer shared until the
   hourly reconcile in two cases: when both the store's delete and the
   name entry's withdrawal-pending mark fail, or when the read of the
-  entry after a successful publish fails.
+  entry after a successful publish fails. The hourly job fails, and its
+  alarm fires, when any name's mend fails.
+- A deploy's switch is not sent after minute 15 of the deploy. Its
+  connection, TLS and read waits are each bounded by the time left, not
+  their sum, and DynamoDB may still commit a transaction whose answer did
+  not come. The worker reads the deploy back and fails it only while it
+  is unswitched; when the switch committed, it mends the edge and goes on
+  to the receipt. So minute 15 is the submission deadline, not a cutoff
+  for going live.
 - The router's reserved concurrency (`RouterConcurrency`, 50) caps every
   app's visits together, not each app's: one busy app slows the others.
 - A WAFv2 web ACL, `leverage-hosting-apps`, is on the distribution, with a
@@ -610,6 +625,7 @@ metric filters into the `Leverage/Hosting` namespace and alarms on them:
 | `leverage-hosting-database-close-failures` | `"event": "database_close_failed"`, with the app | the figures' and the database guard's |
 | `leverage-hosting-edge-reconcile-failures` | `"event": "edge_reconcile_failed"`: the hourly repair of the edge failed, so a site no longer shared may still be served from the edge | `/aws/lambda/leverage-hosting-figures` |
 | `leverage-hosting-deploy-binding-mismatches` | `"event": "deploy_binding_mismatch"`: a deploy that did not match its grant, failed as `internal` | `/aws/lambda/leverage-hosting-deploy` |
+| `leverage-hosting-site-unpack-failures` | `"event": "site_unpack_failed"`, with the deploy and a `reason` of `throttled` or `no_answer`: a static deploy failed as `function_failed` because the site unpacker was throttled or its answer never came | `/aws/lambda/leverage-hosting-deploy` |
 
 The other lines the hosting service logs raise no alarm, each for a
 reason. `test_templates.py` fails when a new event name is logged that
@@ -629,18 +645,22 @@ neither list holds.
 - `database_close_step_failed`: a best-effort step of closing a full
   database, which HA-12 does not count on.
 - `budget_stop` and `edge_reconciled`: not failures.
+- `deploy_duplicate_worker`: not a failure; a second delivery of the
+  deploy worker found the first one holding the deploy and stopped.
+- `deploy_switch_found`: not a failure; a switch whose answer was lost
+  had committed, and the deploy went on to its receipt.
 
-One failure logs nothing at all: an invoke of the site unpacker that
-fails in transport, before Lambda receives it, becomes `function_failed`
-with no line and no Lambda metric, so no alarm can see it. Seeing it
-needs the deploy worker to log it, a change to the hosting service.
+An invoke of the site unpacker that fails in transport, before Lambda
+receives it, has no Lambda metric; the deploy worker's
+`site_unpack_failed` line with `reason` `no_answer` is what shows it.
 
 `leverage-hosting-control-5xx` counts the control URL's 5xx answers,
 503 `unavailable` among them, which no line names.
 `leverage-hosting-site-unpack-throttles` counts throttled invokes of the
-site unpacker: the deploy worker then fails the deploy as
-`function_failed` with no line, and the unpacker never runs, so its
-`Errors` stays quiet. Every hosting function
+site unpacker from Lambda's side: the unpacker never runs, so its
+`Errors` stays quiet, and the deploy worker fails the deploy as
+`function_failed` and logs `site_unpack_failed` with `reason`
+`throttled`. Every hosting function
 has an `Errors` alarm, `leverage-hosting-<function>-errors` for the
 admin, site unpacker, warm, figures, database guard and salt functions.
 `leverage-hosting-database-guard-silent` fires when the guard, which runs
@@ -1159,6 +1179,11 @@ deploy, the verification deployment included.
 - How long a put or delete in the edge store takes to reach every edge
   location (checklist item 15); AWS documents seconds. Deferred to the
   first deploy.
+- That a write to the edge store naming a stale ETag always fails, which
+  the edge's fence rests on. Deferred to the first deploy.
+- How long after its answer was lost a DynamoDB transaction can still
+  commit, which bounds how late after minute 15 a switch can land.
+  Deferred to the first deploy.
 - That `aws-sdk-cloudfrontkeyvaluestore` signs with SigV4a from Lambda's
   Ruby runtime without `aws-crt`, as it does in the test image. Deferred
   to the first deploy.

@@ -227,12 +227,21 @@ module Hosting
     # back what the owner waived. Every step is safe to repeat; a site's
     # files the edge may still serve raise, and the removal stays running
     # for a later try.
+    #
+    # The deploy's worker may still be making its version or its files
+    # when the Waive failed the deploy: it records them afterwards. So the
+    # removal first waits until no such work may still land
+    # (wait_for_deploy_work), then reads the deploy again; a static
+    # deploy's files are deleted under the deploy's own prefix, recorded or
+    # not, since an unpacker that never answered may have written them.
     def run_deploy_removal(grant_id)
       grant = @store.grant(grant_id)
       app = grant && @store.app(grant["app_id"])
       return unless app && grant["removal"] == "running"
       deploy = grant["deploy_id"] && @store.deploy(grant["deploy_id"])
       if deploy
+        wait_for_deploy_work(app["app_id"], deploy["deploy_id"])
+        deploy = @store.deploy(deploy["deploy_id"])
         if deploy["deploy_id"] == app["live_deploy_id"] && deploy["previous_deploy_id"]
           app = restore_previous!(app, deploy)
         end
@@ -243,11 +252,12 @@ module Hosting
           if live && live["previous_deploy_id"] == deploy["deploy_id"]
             @store.update_deploy(live["deploy_id"], set: { "previous_retired" => true })
           end
-          version = deploy["version"]
-          if version && version != app["live_version"]
-            @deps.functions.delete_version(Deployer.function_name(app["app_id"]), version)
-          end
-          prefix = deploy["site_prefix"]
+          delete_versions!(app, deploy)
+          # A publication whose answer was lost keeps its mark; once it has
+          # passed, Lambda is asked again for the deploy's versions.
+          wait_for_publication(deploy["deploy_id"])
+          delete_versions!(app, @store.deploy(deploy["deploy_id"]))
+          prefix = deploy["site_prefix"] || (grant.dig("manifest", "stack") == "static_site" && Deployer.site_prefix(deploy))
           if prefix && prefix != app["live_site_prefix"] && !EdgeSites.delete_retired(@deps, app["name"], prefix)
             raise RemovalUnfinished, "the edge may still serve #{prefix}"
           end
@@ -257,6 +267,37 @@ module Hosting
         delete_image!(app, grant)
       end
       @store.update_grant(grant_id, set: { "removal" => "done" })
+    end
+
+    # Waits until no site unpacker of the deploy may be writing
+    # (Store#unpacks). None can begin once the deploy has failed and its
+    # grant is revoked, which the Waive did first. Past UNPACK_PATIENCE it
+    # raises, and the removal stays running for a later try (the next
+    # Waive or the hourly sweep).
+    def wait_for_deploy_work(app_id, deploy_id)
+      in_flight = -> { @store.unpacks(app_id).select { |unpack| unpack["deploy_id"] == deploy_id } }
+      wait_until_ended(in_flight, "the worker of #{deploy_id} may still be making its files")
+    end
+
+    # Waits until no version of the deploy may still be published: its
+    # publication's mark (Deployer::PUBLISHING) has gone or passed. A
+    # publication that answered nothing keeps its mark until then. Past
+    # UNPACK_PATIENCE it raises, as above.
+    def wait_for_publication(deploy_id)
+      in_flight = lambda do
+        publishing = @store.deploy(deploy_id).to_h[Deployer::PUBLISHING]
+        publishing ? [{ "until" => publishing }] : []
+      end
+      wait_until_ended(in_flight, "the worker of #{deploy_id} may still be publishing its version")
+    end
+
+    # The deploy's version as recorded, and any version described with the
+    # deploy's ID whose publication answered nothing (Deployer#record_version),
+    # unless it is the live one.
+    def delete_versions!(app, deploy)
+      name = Deployer.function_name(app["app_id"])
+      versions = ([deploy["version"]] + @deps.functions.versions_described(name, deploy["deploy_id"])).compact.uniq
+      (versions - [app["live_version"]]).each { |version| @deps.functions.delete_version(name, version) }
     end
 
     # Another deletion of the image holds its mark: it is not known to have
