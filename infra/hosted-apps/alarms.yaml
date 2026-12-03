@@ -38,10 +38,12 @@ Parameters:
   # Each web app reserves 2 concurrent executions for as long as it exists,
   # and Lambda keeps 100 unreserved, so the quota caps the number of web
   # apps (README, Web app places). No default: a default that is not the
-  # granted quota is an alarm that cannot fire.
+  # granted quota is an alarm that cannot fire. No minimum beyond 1: a
+  # quota too small for the service stack's reservations leaves no web app
+  # place, which the places alarms report.
   ConcurrencyQuota:
     Type: Number
-    MinValue: 162
+    MinValue: 1
     Description: >-
       The apps account's granted Lambda concurrent executions quota in
       us-east-1, as Service Quotas shows it. Update the stack when it changes.
@@ -320,6 +322,56 @@ Resources:
       FilterPattern: '{ $.event = "database_close_failed" }'
       MetricTransformations:
         - {MetricNamespace: Leverage/Hosting, MetricName: DatabaseCloseFailures, MetricValue: '1', Unit: Count}
+  # The hourly repair of the edge failed: a site made private, or of a
+  # locked account, can stay at the edge until a repair succeeds.
+  EdgeReconcileFailuresMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-figures
+      FilterName: leverage-hosting-edge-reconcile-failures
+      FilterPattern: '{ $.event = "edge_reconcile_failed" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: EdgeReconcileFailures, MetricValue: '1', Unit: Count}
+  # A deploy whose record does not match its grant: it fails as internal,
+  # and no deploy_error line is written.
+  DeployBindingMismatchesMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-deploy
+      FilterName: leverage-hosting-deploy-binding-mismatches
+      FilterPattern: '{ $.event = "deploy_binding_mismatch" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: DeployBindingMismatches, MetricValue: '1', Unit: Count}
+  EdgeReconcileFailures:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: EdgeReconcileFailuresMetric
+    Properties:
+      AlarmName: leverage-hosting-edge-reconcile-failures
+      AlarmDescription: The hourly repair of the edge failed (edge_reconcile_failed); a site that is no longer shared may still be served from the edge.
+      Namespace: Leverage/Hosting
+      MetricName: EdgeReconcileFailures
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  DeployBindingMismatches:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: DeployBindingMismatchesMetric
+    Properties:
+      AlarmName: leverage-hosting-deploy-binding-mismatches
+      AlarmDescription: A deploy did not match its grant and failed as internal (deploy_binding_mismatch).
+      Namespace: Leverage/Hosting
+      MetricName: DeployBindingMismatches
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
   RouterFailures:
     Type: AWS::CloudWatch::Alarm
     DependsOn: RouterFailuresMetric
@@ -679,20 +731,37 @@ Resources:
   # function's reserved concurrency, an app's 2 included whether it runs or
   # not. ConcurrentExecutions counts only what runs, so it never showed the
   # reservations that use the quota up.
+  # The deploy worker waits on the site unpacker; a throttled invoke fails
+  # the deploy as function_failed with no log line, and the unpacker never
+  # runs, so its Errors alarm stays quiet.
+  SiteUnpackThrottles:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-site-unpack-throttles
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-site-unpack}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
   AccountConcurrency:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: leverage-hosting-concurrency-near-quota
       AlarmDescription: Claimed concurrency, reservations included, is at 90 percent of the quota or more.
       Metrics:
-        - Id: share
-          Expression: !Sub 'claimed / ${ConcurrencyQuota}'
-          Label: Share of the quota claimed
+        - Id: over
+          Expression: !Sub 'claimed - 0.9 * ${ConcurrencyQuota}'
+          Label: Claimed beyond 90 percent of the quota
           ReturnData: true
         - {Id: claimed, ReturnData: false, MetricStat: {Stat: Maximum, Period: 60, Metric: {Namespace: AWS/Lambda, MetricName: ClaimedAccountConcurrency}}}
       EvaluationPeriods: 5
       DatapointsToAlarm: 3
-      Threshold: 0.9
+      Threshold: 0
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
@@ -700,27 +769,30 @@ Resources:
   # all is claimed less running unreserved; a new web app's reservation
   # needs 2 above Lambda's 100 unreserved. Averages over 5 minutes: the
   # reservations stay the same between samples and the running count
-  # does not.
+  # does not. The expressions compare differences, never a share, so a
+  # quota that leaves no place at all still alarms instead of dividing by
+  # zero.
   AppPlacesNearCap:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: leverage-hosting-app-places-near-cap
       AlarmDescription: 80 percent or more of the web app places the quota allows are taken (README, Web app places).
       Metrics:
-        - Id: taken
-          Expression: !Sub '(claimed - unreserved - ${ServiceReservedConcurrency}) / (${ConcurrencyQuota} - 100 - ${ServiceReservedConcurrency})'
-          Label: Share of web app places taken
+        - Id: over
+          Expression: !Sub '(claimed - unreserved - ${ServiceReservedConcurrency}) - 0.8 * (${ConcurrencyQuota} - 100 - ${ServiceReservedConcurrency})'
+          Label: Reserved by web apps beyond 80 percent of their places
           ReturnData: true
         - {Id: claimed, ReturnData: false, MetricStat: {Stat: Average, Period: 300, Metric: {Namespace: AWS/Lambda, MetricName: ClaimedAccountConcurrency}}}
         - {Id: unreserved, ReturnData: false, MetricStat: {Stat: Average, Period: 300, Metric: {Namespace: AWS/Lambda, MetricName: UnreservedConcurrentExecutions}}}
       EvaluationPeriods: 1
-      Threshold: 0.8
+      Threshold: 0
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
       OKActions: [!Ref Topic]
   # Fewer than 2 reservable executions left: the next new web app's deploy
-  # fails at its function step, function_failed on the Mac.
+  # fails at its function step with function_failed (README, Web app
+  # places).
   AppPlacesFull:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -728,7 +800,7 @@ Resources:
       AlarmDescription: No web app place is left; each new web app fails with function_failed until places are freed or the quota is raised (README, Web app places).
       Metrics:
         - Id: left
-          Expression: !Sub '(${ConcurrencyQuota} - 100 - (claimed - unreserved)) / 2'
+          Expression: !Sub '(${ConcurrencyQuota} - 100 - (claimed - unreserved)) * 0.5'
           Label: Web app places left
           ReturnData: true
         - {Id: claimed, ReturnData: false, MetricStat: {Stat: Average, Period: 300, Metric: {Namespace: AWS/Lambda, MetricName: ClaimedAccountConcurrency}}}

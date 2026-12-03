@@ -202,6 +202,19 @@ def block_text(text, resource_type):
     return ["\n".join(block) for block in resources_of_type(text, resource_type)]
 
 
+def parameter_block(text, name):
+    """A parameter's lines, from its name to the next parameter or the
+    end of the Parameters section, comments included."""
+    lines = section(text, "Parameters")
+    start = lines.index(f"  {name}:")
+    body = [lines[start]]
+    for line in lines[start + 1:]:
+        if re.match(r"^  \S", line):
+            break
+        body.append(line)
+    return "\n".join(body)
+
+
 def logged_events():
     """The "event" names the hosting service writes to its logs."""
     found = set()
@@ -220,6 +233,26 @@ class FailureAlarmsTest(unittest.TestCase):
         "control_error": "/aws/lambda/leverage-hosting-control",
         "admin_error": "/aws/lambda/leverage-hosting-admin",
         "deploy_error": "/aws/lambda/leverage-hosting-deploy",
+        # A failed hourly repair of the edge: a site made private can stay
+        # at the edge (jobs.rb, reconcile_edge).
+        "edge_reconcile_failed": "/aws/lambda/leverage-hosting-figures",
+        # A deploy that does not match its grant fails as internal without
+        # a deploy_error line (deployer.rb, bound!).
+        "deploy_binding_mismatch": "/aws/lambda/leverage-hosting-deploy",
+    }
+
+    # Every other event the hosting service logs, and why no alarm counts
+    # it. A new event fails test_every_logged_event_is_counted_or_excused
+    # until it is added to one of the two lists.
+    NOT_ALARMED = {
+        "database_close_failed": "counted by test_a_failed_database_close_is_counted_from_both_jobs",
+        "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
+        "edge_reconciled": "not a failure: the hourly repair's changes",
+        "edge_publish_failed": "a site left off the edge is served through the router; the hourly reconcile, "
+                               "whose failure is alarmed, publishes it",
+        "edge_publish_unsettled": "as edge_publish_failed: the hourly reconcile settles it",
+        "database_close_step_failed": "the best-effort steps of closing a full database, not counted on (HA-12); "
+                                      "the required steps raise into database_close_failed",
     }
 
     def setUp(self):
@@ -243,6 +276,16 @@ class FailureAlarmsTest(unittest.TestCase):
                           if f"MetricName: {metric}" in a and "Namespace: Leverage/Hosting" in a]
                 self.assertEqual(1, len(alarms), metric)
                 self.assertIn("TreatMissingData: notBreaching", alarms[0])
+
+    def test_every_logged_event_is_counted_or_excused(self):
+        self.assertEqual(logged_events(), set(self.RESCUED) | set(self.NOT_ALARMED))
+
+    # A throttled invoke of the site unpacker becomes InvokeTimeout and then
+    # function_failed (aws/functions.rb, deployer.rb unpack_site) with no
+    # log line, and the unpacker never runs, so its Errors stays quiet.
+    def test_a_throttled_site_unpacker_alarms(self):
+        self.assertTrue(any("MetricName: Throttles" in a and "Value: leverage-hosting-site-unpack}" in a
+                            for a in self.alarm_blocks))
 
     def test_a_failed_database_close_is_counted_from_both_jobs(self):
         self.assertIn("database_close_failed", logged_events())
@@ -284,9 +327,23 @@ class ConcurrencyAlarmsTest(unittest.TestCase):
 
     def test_the_quota_is_given_at_deploy_with_no_default(self):
         self.assertNotIn("ConcurrencyThreshold", self.alarms)
-        start = self.parameters.index("  ConcurrencyQuota:")
-        block = self.parameters[start:].split("\n  ", 2)
-        self.assertNotIn("Default:", "\n  ".join(block[:2]))
+        self.assertNotIn("Default:", parameter_block(self.alarms, "ConcurrencyQuota"))
+
+    def test_the_no_default_check_sees_a_default_anywhere_in_the_block(self):
+        altered = self.alarms.replace("  ConcurrencyQuota:\n    Type: Number\n",
+                                      "  ConcurrencyQuota:\n    Type: Number\n    Default: 1000\n", 1)
+        self.assertNotEqual(altered, self.alarms)
+        self.assertIn("Default: 1000", parameter_block(altered, "ConcurrencyQuota"))
+        late = self.alarms.replace("  ServiceReservedConcurrency:\n",
+                                   "    Default: 1000\n  ServiceReservedConcurrency:\n", 1)
+        self.assertIn("Default: 1000", parameter_block(late, "ConcurrencyQuota"))
+
+    # Any quota the service stack's reservations fit in is accepted; the
+    # alarms decide what too small means, not a fixed minimum.
+    def test_the_quota_has_no_fixed_minimum_above_the_unreserved_100(self):
+        block = parameter_block(self.alarms, "ConcurrencyQuota")
+        minimum = re.search(r"MinValue: (\d+)", block)
+        self.assertTrue(minimum is None or int(minimum.group(1)) <= 101, block)
 
     def alarm(self, name):
         [found] = [a for a in self.alarm_blocks if f"AlarmName: {name}\n" in a + "\n"]
@@ -305,6 +362,16 @@ class ConcurrencyAlarmsTest(unittest.TestCase):
                 self.assertIn("MetricName: UnreservedConcurrentExecutions", alarm)
                 self.assertIn("${ConcurrencyQuota}", alarm)
 
+    # With no web app place at all the share of places would divide by
+    # zero, and an expression with no value never alarms; the expressions
+    # compare differences instead.
+    def test_no_alarm_divides_by_the_places_the_quota_allows(self):
+        for name in ("leverage-hosting-app-places-near-cap", "leverage-hosting-app-places-full",
+                     "leverage-hosting-concurrency-near-quota"):
+            with self.subTest(alarm=name):
+                expression = re.search(r"Expression: (.*)", self.alarm(name)).group(1)
+                self.assertNotRegex(expression, r"/\s*\(?\s*\$\{")
+
 
 class DatabaseConnectionsTest(unittest.TestCase):
     def test_the_shared_clusters_connections_are_alarmed(self):
@@ -315,15 +382,39 @@ class DatabaseConnectionsTest(unittest.TestCase):
 
 
 class RouterKeyTest(unittest.TestCase):
-    # The router reads its key once per execution environment, so changing
-    # the key must also change the router's configuration, which starts
-    # every environment afresh (README, Router key).
-    def test_a_key_version_restarts_the_router(self):
-        service = (HERE / "service.yaml").read_text()
-        [router] = [b for b in block_text(service, "AWS::Lambda::Function")
+    # The router reads its key once per execution environment. A change of
+    # key writes the new key to the slot not in use and switches the slot
+    # and CloudFront's header in one service stack update, so a failed
+    # update rolls both back to a pair that still matches, and the new
+    # secret ARN starts every router environment afresh (README, Changing
+    # the key).
+    def setUp(self):
+        self.service = (HERE / "service.yaml").read_text()
+        self.data = (HERE / "data.yaml").read_text()
+        self.roles = (HERE / "roles.yaml").read_text()
+
+    def test_the_data_stack_holds_two_key_slots(self):
+        names = re.findall(r"Name: (leverage-hosting/router\S*)", self.data)
+        self.assertEqual(["leverage-hosting/router", "leverage-hosting/router-b"], names)
+        self.assertIn("Export: {Name: LeverageHostingRouterSecret}", self.data)
+        self.assertIn("Export: {Name: LeverageHostingRouterSecretB}", self.data)
+
+    def test_the_service_stack_chooses_the_slot_with_the_header(self):
+        self.assertNotIn("RouterKeyVersion", self.service)
+        block = parameter_block(self.service, "RouterKeySlot")
+        self.assertIn("AllowedValues: [a, b]", block)
+        self.assertIn("Default: a", block)
+        [router] = [b for b in block_text(self.service, "AWS::Lambda::Function")
                     if "FunctionName: leverage-hosting-router\n" in b]
-        self.assertIn("ROUTER_KEY_VERSION: !Ref RouterKeyVersion", router)
-        self.assertIn("  RouterKeyVersion:", "\n".join(section(service, "Parameters")))
+        self.assertIn("ROUTER_SECRET_ARN: !If [RouterKeyInB, !ImportValue LeverageHostingRouterSecretB, "
+                      "!ImportValue LeverageHostingRouterSecret]", router)
+        self.assertIn("RouterKeyInB: !Equals [!Ref RouterKeySlot, b]", self.service)
+
+    def test_the_router_may_read_both_slots_and_no_other_secret(self):
+        [router] = [b for b in block_text(self.roles, "AWS::IAM::Role")
+                    if "RoleName: leverage-hosting-router\n" in b]
+        secrets = re.findall(r"secret:(leverage-hosting/[^']*)'", router)
+        self.assertEqual(["leverage-hosting/router-??????", "leverage-hosting/router-b-??????"], secrets)
 
 
 if __name__ == "__main__":
