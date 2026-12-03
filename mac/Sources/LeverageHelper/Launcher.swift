@@ -246,6 +246,7 @@ final class Launcher: Sendable {
         var values = [
             EnvironmentKeys.apiURL: settings.apiBaseURL.absoluteString,
             EnvironmentKeys.seatToken: seatToken,
+            EnvironmentKeys.seatID: seatID.contractString,
         ]
         if let credentialID { values[EnvironmentKeys.credentialID] = credentialID.contractString }
         if params.credentialKind == .apiToken {

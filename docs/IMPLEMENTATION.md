@@ -2932,14 +2932,22 @@ skeleton's pull request description, as rule AR-004 asks.
     sent again under its key if the server never took it. The start of
     an attempt is sent again under its key for at most ten minutes from
     its first send, so a start whose answers are lost never holds the
-    seat. A run stopped by a limit or a sign-out is left to the helper's
+    seat; the runner keeps that key and reads its record while it goes
+    on polling, so an attempt the last send opened is answered at once.
+    The attempt's deadline is read against the clocks taken before the
+    first send, and is never more than ten minutes from the answer. A run stopped by a limit or a sign-out is left to the helper's
     report. A refused task request, such as `add_task_limit`, still posts
     its reply, and the join instructions say so. Cost stays a separate
     call, sent after the attempt's ending, and sent again later under its
-    key if the server has not taken it. A report not taken is also kept
-    in a file of its own under the support folder (ids, key and usage, no
-    secret), so that the seat's next run sends it when the runner exits
-    first, for instance when the account stops during a cost outage.
+    key if the server has not taken it, each in turn so that one the
+    server keeps failing holds back no other. The report is written to a
+    file of its own as soon as the run's usage is known, before the reply
+    or failure is sent, in the seat's folder under the support folder
+    (ids, key and usage, no secret), and removed once the server has
+    answered it: the seat's next run sends what a runner that exited
+    left, for instance when the account stopped during a cost outage or
+    the seat's token was replaced. No run of another seat or workspace
+    reads it.
     Decided in the pull request: a task request names its attempt
     (`attempt_id` in `CreateTaskRequest`, DB-59), and the API takes it
     only while that attempt is open, under the workspace lock, so a

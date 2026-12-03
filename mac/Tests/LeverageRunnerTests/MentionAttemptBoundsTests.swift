@@ -39,6 +39,9 @@ struct MentionAttemptBoundsTests {
         /// The server does not take it, and its answer cannot be read, the
         /// first time only.
         case unreadableNotTakenOnce
+        /// `start_mention` only: every send gets a 500, and the server opens
+        /// the attempt at the second, the last its window allows.
+        case openedLate
         /// HTTP 500 every time, and the Mac's clock set an hour back after
         /// the first.
         case serverErrorClockBack
@@ -228,39 +231,136 @@ struct MentionAttemptBoundsTests {
         #expect(await runToEnd(second, deadline: .seconds(30)) == 0)
         #expect(server.costs == [server.attemptID: server.costKey], "the kept report is taken once, under its own key")
         #expect(server.costTokens == 12)
-        let support = harness.folder.path("support").path
-        #expect(await eventually(within: .seconds(5)) { LateMentionCosts.kept(supportFolder: support).isEmpty },
+        #expect(await eventually(within: .seconds(5)) { LateMentionCosts.kept(in: Self.costs(harness)).isEmpty },
                 "nothing is kept once the server took it")
     }
 
-    @Test("A kept cost report of another seat is left for that seat's run")
-    func keptCostOfAnotherSeat() async throws {
+    @Test("A paid run's cost is kept before its reply, so a seat token that ends before delivery loses no charge")
+    func costKeptWhenTheTokenEnds() async throws {
+        let clock = ShiftedClock()
+        let server = StandInServer(clock: clock, faultyStep: nil, fault: .serverError, wantsTask: false)
+        server.replyUnauthenticated = true
         let harness = try Harness()
-        let support = harness.folder.path("support").path
-        let report = LateMentionCosts.Report(
-            mentionID: UUID(), key: IdempotencyKey("mention-cost-\(UUID().contractString)")!,
-            request: MentionCostRequest(attemptID: UUID(), tokens: 3, spend: 0.5))
-        try LateMentionCosts.store(report, supportFolder: support)
-        let sends = Counter()
+        server.install(on: harness.api)
+        let driver = AnsweringDriver(response: Self.reply) {}
+        let first = runner(harness, driver: driver, clock: clock)
+        server.queue([server.mentionID], then: first)
+
+        #expect(await runToEnd(first, deadline: .seconds(30)) == RunnerExit.unauthenticated.rawValue)
+        #expect(server.costs.isEmpty, "the run ended before its cost was sent")
+
+        // The helper starts the seat again with its new token.
+        server.replyUnauthenticated = false
+        let second = runner(harness, driver: driver, clock: clock)
+        server.queue([], then: second)
+
+        #expect(await runToEnd(second, deadline: .seconds(30)) == 0)
+        #expect(server.costs == [server.attemptID: server.costKey], "the kept report is taken once, under its own key")
+        #expect(server.costTokens == 12)
+        #expect(await eventually(within: .seconds(5)) { LateMentionCosts.kept(in: Self.costs(harness)).isEmpty })
+    }
+
+    @Test("A kept cost report the server keeps failing holds back no other")
+    func oneFailingReportHoldsBackNoOther() async throws {
+        let harness = try Harness()
+        let folder = Self.costs(harness)
+        let stuck = Self.report(UUID(uuidString: "00000000-0000-4000-8000-000000000001")!)
+        let next = Self.report(UUID(uuidString: "ffffffff-ffff-4fff-bfff-ffffffffffff")!)
+        try LateMentionCosts.store(stuck, in: folder)
+        try LateMentionCosts.store(next, in: folder)
+        #expect(LateMentionCosts.kept(in: folder).map(\.key) == [stuck.key, next.key], "the failing one is tried first")
+        let taken = Counter()
         harness.api.script {
             $0.reportMentionCost = { _, _, key in
-                sends.increment()
-                return .refused(Refusal(code: .forbidden, ruleID: nil, reason: nil), key: key.value,
-                                command: .reportMentionCost)
+                if key == stuck.key { throw LeverageClientError.unexpectedStatus(500) }
+                taken.increment()
+                return .completed(nil, key: key.value, command: .reportMentionCost)
             }
         }
-        let context = FlowContext(api: harness.api, driver: ScriptedDriver.agreeable(), timing: .fast(),
-            log: Log(component: "mention-bounds-test", write: { _ in }), state: RunnerState(),
-            workRoot: harness.workRoot, home: harness.folder.url.path, supportFolder: support,
-            interruption: Interruption(provider: .claude, hasCredential: false))
-        let costs = LateMentionCosts(supportFolder: support)
-        costs.resume(context: context)
-        #expect(await eventually(within: .seconds(5)) { sends.value == 1 })
-        try await Task.sleep(for: .milliseconds(100))
+        let costs = LateMentionCosts(folder: folder)
+        costs.resume(context: Self.context(harness))
+        #expect(await eventually(within: .seconds(10)) { taken.value == 1 }, "the second charge lands")
+        #expect(await eventually(within: .seconds(5)) { LateMentionCosts.kept(in: folder).map(\.key) == [stuck.key] },
+                "the first stays kept, still pending")
         costs.stop()
-        #expect(sends.value == 1, "a report the server says is another seat's is not sent again by this run")
-        #expect(LateMentionCosts.kept(supportFolder: support).map(\.key) == [report.key],
-                "it stays for the seat whose report it is")
+    }
+
+    @Test("A kept cost report belongs to its seat: a run of another seat or workspace never sends or removes it")
+    func keptCostOfAnotherWorkspace() async throws {
+        let harness = try Harness()
+        let support = harness.folder.path("support").path
+        let mine = LateMentionCosts.folder(supportFolder: support, seatID: UUID())
+        let report = Self.report(UUID())
+        try LateMentionCosts.store(report, in: mine)
+        let sent = Counter()
+        harness.api.script {
+            $0.reportMentionCost = { _, _, _ in
+                sent.increment()
+                throw TransportError(code: .notFound, message: "No such mention")
+            }
+        }
+        // A seat of another workspace in the same support folder.
+        let other = LateMentionCosts(folder: LateMentionCosts.folder(supportFolder: support, seatID: UUID()))
+        other.resume(context: Self.context(harness))
+        try await Task.sleep(for: .milliseconds(200))
+        other.stop()
+        #expect(sent.value == 0, "another seat's run does not send it")
+        #expect(LateMentionCosts.kept(in: mine).map(\.key) == [report.key], "and does not remove it")
+
+        // The seat's own run, later, sends it.
+        harness.api.script {
+            $0.reportMentionCost = { _, _, key in .completed(nil, key: key.value, command: .reportMentionCost) }
+        }
+        let own = LateMentionCosts(folder: mine)
+        own.resume(context: Self.context(harness))
+        #expect(await eventually(within: .seconds(5)) { LateMentionCosts.kept(in: mine).isEmpty })
+        own.stop()
+    }
+
+    @Test("An attempt the server opened at the last start of its window, whose answer was lost, is picked up at once")
+    func startOpenedOnItsLastRetry() async throws {
+        let clock = ShiftedClock()
+        let server = StandInServer(clock: clock, faultyStep: .start, fault: .openedLate, wantsTask: false)
+        let harness = try Harness()
+        server.install(on: harness.api)
+        let window: Duration = .milliseconds(1500)
+        let loop = runner(harness, driver: AnsweringDriver(response: Self.reply) {}, clock: clock, startWindow: window)
+        server.queue([server.mentionID], then: loop)
+
+        #expect(await runToEnd(loop, deadline: .seconds(30)) == 0)
+
+        #expect(server.startKeys.count == 1, "every start was sent under one key")
+        let first = try #require(server.startCalls.first)
+        // The window here is also the most the runner gives an attempt, too short for a run:
+        // it learns the attempt and ends it at once, as failed.
+        #expect(server.ending == .failed, "the seat took up the attempt it had opened and ended it")
+        let ended = try #require(server.endedAt)
+        #expect(ended - first < window + Patience.scaled(.seconds(2)),
+                "it ended \(ended - first) after the first start, not at its ten-minute deadline")
+        #expect(server.costs == [server.attemptID: server.costKey])
+    }
+
+    @Test("A clock set back after the server opened the attempt, before its answer arrived, does not lengthen the attempt")
+    func clockSetBackBeforeTheStartAnswer() async throws {
+        let clock = ShiftedClock()
+        let server = StandInServer(clock: clock, faultyStep: .reply, fault: .serverError, wantsTask: false)
+        server.clockBackAtStart = true
+        let harness = try Harness()
+        server.install(on: harness.api)
+        let driver = AnsweringDriver(response: Self.reply) { server.runEnded() }
+        let loop = runner(harness, driver: driver, clock: clock)
+        server.queue([server.mentionID, server.nextMentionID], then: loop)
+
+        #expect(await runToEnd(loop, deadline: .seconds(30)) == 0)
+
+        let endsAt = try #require(server.endsAtInstant)
+        #expect(server.ending == nil, "the deadline ends it")
+        for call in server.attemptCalls {
+            #expect(call.at - endsAt < .seconds(Self.lateness),
+                    "\(call.operation.rawValue) was sent \(call.at - endsAt) after the deadline")
+        }
+        let next = try #require(server.nextStartedAt, "the next item was never started")
+        #expect(next - endsAt < Patience.scaled(.seconds(1)), "the next item started \(next - endsAt) after the deadline")
     }
 
     @Test("A start whose answer is lost after the server opened the attempt is sent again under its key only for its window, and the seat goes on")
@@ -283,6 +383,25 @@ struct MentionAttemptBoundsTests {
         let next = try #require(server.nextStartedAt, "the seat never reached its next item")
         #expect(next - first < window + Patience.scaled(.seconds(1)), "the next item started \(next - first) after the first send")
     }
+
+    private static func costs(_ harness: Harness) -> URL {
+        LateMentionCosts.folder(supportFolder: harness.folder.path("support").path, seatID: seatID)
+    }
+
+    private static func report(_ attempt: UUID) -> LateMentionCosts.Report {
+        LateMentionCosts.Report(mentionID: UUID(), key: IdempotencyKey("mention-cost-\(attempt.contractString)")!,
+                                request: MentionCostRequest(attemptID: attempt, tokens: 3, spend: 0.5))
+    }
+
+    private static func context(_ harness: Harness) -> FlowContext {
+        FlowContext(api: harness.api, driver: ScriptedDriver.agreeable(), timing: .fast(),
+            log: Log(component: "mention-bounds-test", write: { _ in }), state: RunnerState(),
+            workRoot: harness.workRoot, home: harness.folder.url.path, supportFolder: harness.folder.path("support").path,
+            interruption: Interruption(provider: .claude, hasCredential: false))
+    }
+
+    /// The seat every runner of these tests runs for.
+    private static let seatID = UUID()
 
     @Test("A request to a server that never answers is cancelled at the deadline, with the transport's own timeout and retries")
     func realTransportStopsAtTheDeadline() async throws {
@@ -327,10 +446,10 @@ struct MentionAttemptBoundsTests {
         timing.now = { clock.now() }
         timing.instant = { clock.instant() }
         timing.lateReportWindow = .milliseconds(200)
-        if let startWindow { timing.mentionStartWindow = startWindow }
+        if let startWindow { timing.mentionAttemptLength = startWindow }
         return RunnerLoop(role: .builder, api: harness.api, driver: driver, workRoot: harness.workRoot,
             home: harness.folder.url.path, supportFolder: harness.folder.path("support").path, timing: timing,
-            interruption: interruption, providerTables: ProviderTables(providers: [Provider.claude.descriptor], harnesses: [descriptor]),
+            interruption: interruption, seatID: Self.seatID, providerTables: ProviderTables(providers: [Provider.claude.descriptor], harnesses: [descriptor]),
             isolatedRoot: harness.isolatedRoot, log: Log(component: "mention-bounds-test", write: { _ in }))
     }
 
@@ -430,6 +549,11 @@ final class ShiftedClock: @unchecked Sendable {
         lock.withLock { passed = date.timeIntervalSince(Date()) - wallSet - left }
     }
 
+    /// Lets time pass, on both clocks, until `instant` is `left` seconds away.
+    func pass(until instant: ContinuousClock.Instant, secondsAway left: TimeInterval) {
+        lock.withLock { passed += (instant - (ContinuousClock.now + .seconds(passed))).timeInterval - left }
+    }
+
     /// Sets the wall clock alone `seconds` forward, or back.
     func setWall(by seconds: TimeInterval) {
         lock.withLock { wallSet += seconds }
@@ -463,6 +587,14 @@ final class StandInServer: @unchecked Sendable {
         get { lock.withLock { state.costFault } }
         set { lock.withLock { state.costFault = newValue } }
     }
+    var replyUnauthenticated: Bool {
+        get { lock.withLock { state.replyUnauthenticated } }
+        set { lock.withLock { state.replyUnauthenticated = newValue } }
+    }
+    var clockBackAtStart: Bool {
+        get { lock.withLock { state.clockBackAtStart } }
+        set { lock.withLock { state.clockBackAtStart = newValue } }
+    }
 
     private struct State {
         var endsAt: Date?
@@ -485,6 +617,11 @@ final class StandInServer: @unchecked Sendable {
         var stopAtCost: RunnerLoop?
         /// The keys `start_mention` was sent under, for the first mention.
         var startKeys: Set<String> = []
+        /// `reply_to_mention` answers 401: the seat's token was replaced.
+        var replyUnauthenticated = false
+        /// The Mac's clock is set an hour back once the attempt is open,
+        /// before the start's answer reaches the runner.
+        var clockBackAtStart = false
     }
 
     init(clock: ShiftedClock, faultyStep: MentionAttemptBoundsTests.Step?, fault: MentionAttemptBoundsTests.Fault,
@@ -517,8 +654,9 @@ final class StandInServer: @unchecked Sendable {
     /// The tool run is over: a fault after it is reached with
     /// `leftAtFault` of the attempt left.
     func runEnded() {
-        guard faultyStep != .material, faultyStep != .start, faultyStep != nil, !fault.once, let endsAt else { return }
-        clock.set(endsAt, secondsAway: MentionAttemptBoundsTests.leftAtFault)
+        guard faultyStep != .material, faultyStep != .start, faultyStep != nil, !fault.once,
+              let endsAt = endsAtInstant else { return }
+        clock.pass(until: endsAt, secondsAway: MentionAttemptBoundsTests.leftAtFault)
     }
 
     /// Stops `loop` at the first cost report, which then gets no answer.
@@ -559,7 +697,19 @@ final class StandInServer: @unchecked Sendable {
                     self.lock.withLock {
                         self.state.calls.append(Call(operation: .startMention, at: instant))
                         self.state.startKeys.insert(key.value)
-                        if self.state.endsAt == nil {
+                        let sends = self.state.calls.filter { $0.operation == .startMention }.count
+                        guard self.state.endsAt == nil else { return }
+                        if self.fault == .openedLate {
+                            // The last send its window allows; ten seconds for the margin.
+                            guard sends == 2 else { return }
+                            let endsAt = now.addingTimeInterval(13)
+                            self.state.endsAt = endsAt
+                            self.state.endsAtInstant = instant + .seconds(13)
+                            self.state.receipts[key.value] = .completed(.object([
+                                "attempt_id": .string(self.attemptID.contractString),
+                                "ends_at": .string(LeverageJSON.string(from: endsAt))
+                            ]), key: key.value, command: .startMention)
+                        } else {
                             self.state.endsAt = now.addingTimeInterval(600)
                             self.state.endsAtInstant = instant + .seconds(600)
                         }
@@ -573,6 +723,7 @@ final class StandInServer: @unchecked Sendable {
                     self.state.endsAt = endsAt
                     self.state.endsAtInstant = instant + .seconds(13)
                 }
+                if self.clockBackAtStart { self.clock.setWall(by: -3600) }
                 if self.faultyStep == .material, !self.fault.once {
                     self.clock.set(endsAt, secondsAway: MentionAttemptBoundsTests.leftAtFault)
                 }
@@ -602,7 +753,8 @@ final class StandInServer: @unchecked Sendable {
                 }
             }
             $0.replyToMention = { _, request, key in
-                try await self.command(.reply, .replyToMention, key: key, command: .replyToMention) { open in
+                if self.replyUnauthenticated { throw TransportError(code: .unauthenticated, message: "Unauthorized") }
+                return try await self.command(.reply, .replyToMention, key: key, command: .replyToMention) { open in
                     guard open else { return (.refused, nil) }
                     self.end(.replied)
                     self.state.replyTaskID = request.newTaskID
@@ -663,7 +815,7 @@ final class StandInServer: @unchecked Sendable {
                                _ value: () throws -> Value) async throws -> Value {
         if arrive(step, operation) {
             switch fault {
-            case .serverError, .serverErrorClockBack: throw LeverageClientError.unexpectedStatus(500)
+            case .serverError, .serverErrorClockBack, .openedLate: throw LeverageClientError.unexpectedStatus(500)
             case .permitLapsed, .permitLapsedOnce: throw Self.permitLapsed
             case .hang: try await hang()
             case .unreadableTaken, .unreadableNotTaken, .unreadableNotTakenOnce, .unreadableUnconfirmed, .pending:
@@ -692,7 +844,7 @@ final class StandInServer: @unchecked Sendable {
         let faulty = arrive(step, operation)
         if faulty {
             switch fault {
-            case .serverError, .serverErrorClockBack: throw LeverageClientError.unexpectedStatus(500)
+            case .serverError, .serverErrorClockBack, .openedLate: throw LeverageClientError.unexpectedStatus(500)
             case .permitLapsed, .permitLapsedOnce: throw Self.permitLapsed
             case .hang: try await hang()
             case .unreadableNotTaken, .unreadableNotTakenOnce: throw LeverageClientError.invalidBody

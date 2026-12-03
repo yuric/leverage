@@ -224,6 +224,16 @@ struct RunnerConfigurationTests {
         #expect(try RunnerConfiguration(environment: values).credentialID == nil)
     }
 
+    @Test("the seat's id, which scopes its kept mention costs, is read; absent, the run has none")
+    func seat() throws {
+        let id = UUID()
+        var values = environment()
+        values["LEVERAGE_SEAT_ID"] = id.contractString
+        #expect(try RunnerConfiguration(environment: values).seatID == id)
+        #expect(try RunnerConfiguration(environment: environment()).seatID == nil)
+        #expect(refusal { $0["LEVERAGE_SEAT_ID"] = "seat-1" } == .notAnIdentifier("LEVERAGE_SEAT_ID"))
+    }
+
     @Test("a credential that is not an id is refused")
     func credentialNotAnID() {
         #expect(refusal { $0["LEVERAGE_CREDENTIAL_ID"] = "cred-1" } == .notAnIdentifier("LEVERAGE_CREDENTIAL_ID"))
