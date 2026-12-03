@@ -22,7 +22,7 @@ out=$(cd "$2" && pwd)
   /usr/sbin/sysctl -n hw.model
 } > "$out/provenance.txt"
 codesign --display --entitlements - --xml "$1" 2>/dev/null |
-  plutil -extract com.apple.security.virtualization raw - | grep -qx true
+  python3 -Ic 'import plistlib, sys; sys.exit(plistlib.load(sys.stdin.buffer) != {"com.apple.security.virtualization": True})'
 app="$out/Leverage Private Workspace.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 build=(swift build --package-path "$root/mac" --scratch-path "$out/swift" -c debug
