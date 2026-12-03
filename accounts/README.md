@@ -283,7 +283,7 @@ require a native session bearer of a verified, enabled account.
 | `GET /subscription` | Native session bearer | 200 with `subscription` |
 | `POST /subscription/checkout` | `plan`: an offered catalog key | 201 with `checkout` (`url`, `plan`, `expires_at`) |
 | `DELETE /subscription/checkout` | Native session bearer | 204; the open Checkout Session is expired |
-| `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`) |
+| `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`), or 409 `portal_unavailable_during_grant` when the active classic grant requires safer portal settings |
 | `GET /subscription/receipts` | Native session bearer | 200 with `receipts` |
 | `POST /subscription/review` | Native bearer, operation and optional offered plan | 200 with the quoted price, effective date, proration and review token |
 | `POST /subscription/confirm` | Native bearer and review token | 200 with the refreshed subscription, or 409 if the reviewed terms changed |

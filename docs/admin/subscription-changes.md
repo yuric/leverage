@@ -33,7 +33,9 @@ currency, billing interval and tax treatment. The plan catalog stays
 unchanged. Classic grants require a Stripe portal configuration that
 cannot prorate price or quantity changes or immediate cancellations,
 including through a portal session already open. Keep that setting while
-the grant is active. Stripe flexible billing already bases its credits on
+the grant is active. If the portal configuration changes, new portal
+sessions return `portal_unavailable_during_grant` and the customer sees
+a message to contact support. Stripe flexible billing bases its credits on
 the invoiced price.
 
 ## Immediate revocation

@@ -182,7 +182,8 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
   end
 
   test "each new portal session rechecks the active classic grant against the effective configuration" do
-    row = subscribe(grant_funded_plan: "starter", grant_ends_at: 1.week.from_now)
+    term_end = 1.week.from_now
+    row = subscribe(grant_funded_plan: "starter", grant_ends_at: term_end, current_period_end: term_end)
     request = stub_stripe(:post, "/billing_portal/sessions", { id: "bps_test_1", url: "https://billing.stripe.com/p/test" })
     json_post "/subscription/portal"
     assert_response :created
