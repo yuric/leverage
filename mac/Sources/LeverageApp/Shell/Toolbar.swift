@@ -16,7 +16,7 @@ struct Toolbar: View {
                 .buttonStyle(.link)
                 .font(.system(size: Tokens.FontSize.body, weight: .semibold))
             }
-            Text(verbatim: context.navigator.place == .board ? (context.activeSavedView?.view.name ?? title.text) : title.text)
+            Text(verbatim: Self.titleText(place: context.navigator.place, savedViewName: context.activeSavedView?.view.name))
                 .font(.system(size: Tokens.FontSize.head, weight: .semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(ShellCopy.addTask.text) {
@@ -31,8 +31,14 @@ struct Toolbar: View {
         .padding(.bottom, 4)
     }
 
-    private var title: ShellCopy {
-        switch context.navigator.place {
+    /// The title shown above the content: the active saved view's name on the
+    /// board, otherwise the tab's name.
+    static func titleText(place: Navigator.Place, savedViewName: String?) -> String {
+        place == .board ? (savedViewName ?? title(for: place).text) : title(for: place).text
+    }
+
+    private static func title(for place: Navigator.Place) -> ShellCopy {
+        switch place {
         case .board: ShellCopy.tabBoard
         case .needsYou: ShellCopy.tabNeedsYou
         case .chat: ShellCopy.tabChat
