@@ -11,8 +11,8 @@ import LeverageKit
 /// Guards, each of which keeps everything it does not pass:
 /// - The server's `list_helper_credentials` answered within `limit`. A
 ///   failed or late read deletes nothing and leaves the workspace unknown.
-/// - The server lists at least one credential. An empty list deletes
-///   nothing, so that a reset or empty database never wipes good ones.
+/// - Absence alone needs at least one listed credential. When the last
+///   login was discarded, its explicit id authorizes cleaning that folder.
 /// - The token or folder is marked with the workspace the server answered
 ///   for. One with no mark, as saved before marks, or with another
 ///   workspace's mark, as a second installation on this Mac shares the
@@ -46,13 +46,14 @@ struct StartupCredentialSweep: Sendable {
             return .keptAll(.readFailed)
         }
         cleanup.workspace.set(list.workspaceID)
-        guard !list.credentialIDs.isEmpty else {
+        let listed = Set(list.credentialIDs)
+        let discarded = Set(list.discardedLoginIDs ?? []).subtracting(listed)
+        guard !listed.isEmpty || !discarded.isEmpty else {
             log.info("kept every local credential: the server lists none")
             return .keptAll(.serverListsNone)
         }
-        let listed = Set(list.credentialIDs)
-        let tokens = sweepTokens(listed: listed, workspaceID: list.workspaceID)
-        let folders = sweepFolders(listed: listed, workspaceID: list.workspaceID)
+        let tokens = listed.isEmpty ? [] : sweepTokens(listed: listed, workspaceID: list.workspaceID)
+        let folders = sweepFolders(listed: listed, discarded: discarded, workspaceID: list.workspaceID)
         if !tokens.isEmpty || !folders.isEmpty {
             log.info("deleted \(tokens.count) saved token(s) and \(folders.count) settings folder(s) the server does not list")
         }
@@ -104,7 +105,7 @@ struct StartupCredentialSweep: Sendable {
         return deleted.sorted { $0.uuidString < $1.uuidString }
     }
 
-    private func sweepFolders(listed: Set<UUID>, workspaceID: UUID) -> [UUID] {
+    private func sweepFolders(listed: Set<UUID>, discarded: Set<UUID>, workspaceID: UUID) -> [UUID] {
         let folders = cleanup.folders
         var deleted: [UUID] = []
         for id in folders.credentialIDs() {
@@ -116,7 +117,7 @@ struct StartupCredentialSweep: Sendable {
                 } catch {
                     log.warning("could not mark the settings folder of credential \(id.contractString) with its workspace")
                 }
-            } else if mark == workspaceID {
+            } else if mark == workspaceID && (!listed.isEmpty || discarded.contains(id)) {
                 do {
                     try AccountFolderRemoval.remove(id, from: folders, confirmed: false)
                     deleted.append(id)

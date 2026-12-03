@@ -242,11 +242,14 @@ public struct AddCredentialRequest: Encodable, Equatable, Sendable {
     /// string; nil for a login, and then not sent (FR-077, ADR 0024 item 17).
     public let runSpendCeiling: String?
 
+    public let retryLoginID: UUID?
+
     public init(
         credentialID: UUID, kind: CredentialKind = .login, provider: Provider, name: String,
         maskedLabel: String? = nil, model: String? = nil, effort: String? = nil, strengthRank: Int? = nil,
-        runSpendCeiling: String? = nil
+        runSpendCeiling: String? = nil, retryLoginID: UUID? = nil
     ) {
+        self.retryLoginID = retryLoginID
         self.credentialID = credentialID
         self.kind = kind
         self.provider = provider
@@ -260,6 +263,7 @@ public struct AddCredentialRequest: Encodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case kind, provider, name, model, effort
+        case retryLoginID = "retry_login_id"
         case credentialID = "credential_id"
         case maskedLabel = "masked_label"
         case strengthRank = "strength_rank"
@@ -268,6 +272,7 @@ public struct AddCredentialRequest: Encodable, Equatable, Sendable {
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(retryLoginID?.contractString, forKey: .retryLoginID)
         try container.encodeID(credentialID, forKey: .credentialID)
         try container.encode(kind, forKey: .kind)
         try container.encode(provider, forKey: .provider)

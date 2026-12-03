@@ -137,6 +137,84 @@ struct CredentialCleanupTests {
         #expect(rig.folders.existing(for: credential) == nil)
     }
 
+    @Test("Forget before pickup or during sign-in preserves a verified sibling and the replacement",
+          arguments: [false, true])
+    func forgetDuringLoginWait(beforePickup: Bool) async throws {
+        let rig = try HelperRig()
+        let tool = rig.tools.tool("claude")
+        let standIn = try String(contentsOf: tool, encoding: .utf8)
+        // Hold the stand-in sign-in window open until the owner signs in or the helper cancels it.
+        let held = """
+            #!/bin/sh
+            if [ "$1" = auth ] && [ "$2" = login ]; then
+                echo "$$" > "$CLAUDE_CONFIG_DIR/window-pid"
+                exec /bin/sleep 120
+            fi
+            \(standIn)
+            """
+        try held.write(to: tool, atomically: false, encoding: .utf8)
+        let runtime = HelperRuntime(api: rig.api, settings: rig.settings, timings: fastTimings, log: quietLog,
+                                    prober: StandInPrompt())
+        let sibling = UUID(), retired = UUID(), replacement = UUID()
+        let siblingFolder = try runtime.cleanup.createFolder(for: sibling)
+        try rig.tools.signIn("claude", accountFolder: siblingFolder)
+        let verify = helperRequest(.verify, credential: sibling, params: .init(provider: .claude, credentialKind: .login))
+        #expect(await runtime.handle(verify)?.outcome == .finished)
+        let old = add(retired), fresh = add(replacement)
+        let queue = RequestLoopTests.Queue((beforePickup ? [fresh] : [old, fresh]).map { .success($0) })
+        let outcomes = Locked([UUID: HelperRequestOutcome]())
+        rig.api.script {
+            $0.next = { _ in try await queue.next() }
+            $0.reportRequestResult = { id, result, key in
+                outcomes.update { $0[id] = result.outcome }
+                return .completed(.object([:]), key: key.value, command: .reportRequestResult)
+            }
+        }
+        let loop = Task { await runtime.run() }
+        defer { loop.cancel() }
+        func windowPID(_ id: UUID) -> Int32? {
+            guard let folder = rig.folders.existing(for: id),
+                  let text = try? String(contentsOf: folder.appendingPathComponent("window-pid"), encoding: .utf8)
+            else { return nil }
+            return Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        #expect(await eventually { windowPID(replacement) != nil && (beforePickup || windowPID(retired) != nil) })
+        let freshPID = try #require(windowPID(replacement))
+        let oldPID = windowPID(retired)
+        let freshFolder = try #require(rig.folders.existing(for: replacement))
+
+        // The app journals before sending a line. EOF here waits for the actual local-channel handler.
+        let removals = PendingCredentialRemovals(supportFolder: rig.support)
+        try removals.insert(retired)
+        let pipe = Pipe()
+        var line = try LocalHelperMessage.forget(credentialID: retired).encodeLine()
+        line.append(0x0A)
+        try pipe.fileHandleForWriting.write(contentsOf: line)
+        try pipe.fileHandleForWriting.close()
+        await LocalChannel(cleanup: runtime.cleanup, log: quietLog).run(input: pipe.fileHandleForReading)
+        #expect(try !removals.contains(retired))
+        #expect(rig.folders.existing(for: retired) == nil)
+        #expect(isAlive(freshPID))
+        if let oldPID { #expect(!isAlive(oldPID)) }
+
+        if beforePickup {
+            let late = RequestLoopTests.Queue([.success(old)])
+            rig.api.script { $0.next = { _ in try await late.next() } }
+            #expect(await eventually { outcomes.value[old.id] == .failed })
+            #expect(!rig.progress(of: old.id).contains { $0.check == .toolInstalled })
+        } else {
+            #expect(rig.progress(of: old.id).contains { $0.state == .waitingForSignIn })
+            #expect(outcomes.value[old.id] == nil)
+        }
+        try rig.tools.signIn("claude", accountFolder: freshFolder)
+        #expect(await eventually { outcomes.value[fresh.id] == .finished })
+        #expect(await runtime.handle(verify)?.outcome == .finished)
+        #expect(rig.tools.isSignedIn("claude", accountFolder: freshFolder))
+        #expect(rig.folders.existing(for: retired) == nil)
+        await runtime.shutdown()
+        #expect(await loop.value == HelperExitCode.stopped)
+    }
+
     @Test("confirmed removal cleans the earlier private account folder and acknowledges completion")
     func removesLegacyFolder() async throws {
         let rig = try HelperRig()

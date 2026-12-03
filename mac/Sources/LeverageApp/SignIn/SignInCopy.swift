@@ -6,9 +6,12 @@ enum SignInCopy: OwnerFacingCopy {
     case createTitle, createBody, signInTitle, signInBody
     case emailLabel, emailPlaceholder, passwordLabel, passwordHintCreate
     case createButton, signInButton, busy
-    case hostedTitle, hostedBody, signup, recover, hostedRejected, wrongOwner, rateLimited, accountsUnavailable
+    case hostedTitle, hostedBody, signup, recover, hostedRejected, hostedCredentialsRejected
+    case wrongOwner, rateLimited, accountsUnavailable
     case localPasswordTitle, localPasswordBody, localPasswordLabel, localPasswordTryAgain, useAnotherAccount, unlock
     case localPasswordRateLimited, accountDeleted
+    case registrationBody, registrationPasswordHint, invalidRegistration, checkEmail, checkEmailBody
+    case resend, verificationResent, privacy, terms
 
     // Why it did not work.
     case wrongDetails, cannotReach, alreadyCreated, invalidDetails, somethingWentWrong
@@ -35,7 +38,24 @@ enum SignInCopy: OwnerFacingCopy {
         case .unlock: "Open workspace"
         case .signup: "Create an account"
         case .recover: "Forgot password?"
-        case .hostedRejected: "Sign in with the email and password for your verified Leverage account."
+        case .hostedRejected: "Sign in again to open this Mac’s workspace."
+        case .hostedCredentialsRejected:
+            "Check your email and password. If you lost your verification email, "
+                + "use “Forgot password?” to verify your address and set a new password."
+        case .registrationBody:
+            "You can delete your account from your account page on the web or from Settings in Leverage for Mac."
+        case .registrationPasswordHint: "Use at least 12 characters and at most 72 bytes."
+        case .invalidRegistration: "Enter a valid email address and a password that meets the requirements."
+        case .checkEmail: "Check your email"
+        case .checkEmailBody:
+            "Open the verification link in your browser and enter the password you used to register. "
+                + "Then sign in here. If you already have an account, sign in or reset your password."
+        case .resend: "Resend"
+        case .verificationResent:
+            "Check your inbox and spam folder for the latest verification email. "
+                + "If it hasn’t arrived, wait 15 minutes before trying Resend again."
+        case .privacy: "Privacy"
+        case .terms: "Terms"
         case .accountDeleted:
             "Your Leverage account is deleted. This Mac’s workspace stays here, locked to the deleted account."
         case .wrongOwner: "This workspace belongs to another Leverage account. Sign in with that account."

@@ -28,7 +28,9 @@ module Leverage
       # are invalid. The row carries that single_login, and the database's
       # partial unique index refuses a second such login with the same
       # message if this check is ever passed over (FR-064). Duplicate names
-      # are checked within the provider and kind, including adds still running.
+      # are checked within the provider and kind. Reopening a matching login
+      # follows its active request. Retry replaces the unverified row and
+      # reserves a fresh credential id for the new helper settings folder.
       #
       # Params: "credential_id", "kind", "provider", "name", "masked_label",
       # "model", "effort", "strength_rank", "run_spend_ceiling".
@@ -47,22 +49,36 @@ module Leverage
           raise Invalid, "The masked label does not match the credential kind" unless params["masked_label"] == expected_label
           @name = Credential.trim_name(@name)
           raise Invalid, "A credential needs a name" if @name.blank?
-          if Providers.login?(@provider) && Providers.single_login?(@provider) && existing_login?(ctx)
-            raise Invalid, one_login_message
+          pending = Credential.pending_logins.where(workspace_id: ctx.workspace.id, provider: @provider)
+          @pending = pending.detect { |row| Credential.trim_name(row.name) == @name } if @kind == "login"
+          retry_id = params["retry_login_id"]
+          raise NotFound, "No such unfinished login" if retry_id && retry_id != @pending&.id
+          if @pending
+            @resume = current_check(ctx) unless retry_id
+            @id = SecureRandom.uuid if @id == @pending.id && !@resume
+          elsif Providers.single_login?(@provider) && existing_login?(ctx)
+            message = pending.exists? ? "#{one_login_message}. Open the unfinished login in Credentials." : one_login_message
+            raise Invalid, message
           end
-          raise Invalid, "That credential id is taken" if credential_id_taken?(ctx)
+          raise Invalid, "That credential id is taken" if !@resume && credential_id_taken?(ctx)
         end
 
         def refusals(ctx)
           causes = [ state_refusal(nil) ]
-          if Credential.name_taken?(workspace_id: ctx.workspace.id, kind: @kind, provider: @provider, name: @name)
+          if Credential.name_taken?(workspace_id: ctx.workspace.id, kind: @kind, provider: @provider, name: @name, except: @pending&.id)
             causes << Refusal.new(code: "duplicate_name")
           end
           causes.compact
         end
 
         def perform(ctx)
+          if @resume
+            @result = { "credential_id" => @resume.credential_id, "helper_request_id" => @resume.id }
+            return
+          end
+
           params = ctx.request.params
+          CredentialUse.discard_pending_login(ctx, @pending) if @pending
           credential = insert_row(ctx, params)
           request = SeatRuns.queue(ctx, "run_add_checks", credential_id: credential.id,
             params: { "provider" => @provider, "credential_kind" => @kind })
@@ -70,6 +86,11 @@ module Leverage
         end
 
         private
+
+        def current_check(ctx)
+          HelperRequest.where(workspace_id: ctx.workspace.id, credential_id: @pending.id, kind: "run_add_checks",
+            state: SeatRuns::UNFINISHED).order(:requested_at, :id).last
+        end
 
         def insert_row(ctx, params)
           Credential.create!(id: @id, workspace_id: ctx.workspace.id, kind: @kind, provider: @provider,
@@ -122,6 +143,7 @@ module Leverage
 
         def credential_id_taken?(ctx)
           @id.nil? || Credential.exists?(id: @id) ||
+            HelperRequest.exists?(credential_id: @id, kind: "run_add_checks", state: "failed", result: nil) ||
             Event.exists?(workspace_id: ctx.workspace.id, task_id: nil, type: "credential.removed", subject_id: @id)
         end
 
