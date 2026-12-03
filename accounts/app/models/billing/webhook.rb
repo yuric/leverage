@@ -30,8 +30,9 @@ module Billing
       object_id = event.data.object.id
       case event.type
       when /\Acheckout\.session\./ then Sync.checkout_session!(object_id, event: event)
-      when "customer.subscription.deleted" then Sync.subscription!(object_id, event: event, client: Billing.settlement_client)
-      when /\Acustomer\.subscription\./ then Sync.subscription!(object_id, event: event)
+      when /\Acustomer\.subscription\./
+        client = event.type == "customer.subscription.deleted" ? Billing.settlement_client : Billing.client
+        Sync.subscription!(object_id, event: event, customer: event.data.object[:customer], client: client)
       when "invoice.payment_failed" then Sync.invoice!(object_id, failed_at: Time.zone.at(event.created), event: event)
       when "invoice.paid", "invoice.voided" then Sync.invoice!(object_id, event: event)
       when "customer.updated" then Sync.customer!(object_id, event: event)

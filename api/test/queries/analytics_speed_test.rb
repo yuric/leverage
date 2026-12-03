@@ -1,4 +1,5 @@
 require "test_helper"
+require_relative "../support/http_calls"
 
 # FR-168's speed bar (docs/analytics/PRD.md, "Speed seed" and Decisions 6):
 # over All time and All projects, the read answers within 2 seconds at the
@@ -19,11 +20,15 @@ require "test_helper"
 #   docker compose run --rm -e LEVERAGE_ANALYTICS_SPEED=1 api bin/rails test test/queries/analytics_speed_test.rb
 #
 # Without it, the same seed with 200 tasks checks that the seed and the read
-# fit together, and times nothing.
+# fit together, and times nothing. Each read, timed or not, is the owner's
+# authenticated GET /v1/owner/analytics through the Rails stack, JSON
+# included, as the Mac makes it.
 class AnalyticsSpeedTest < CommittingTestCase
+  include ActionDispatch::IntegrationTest::Behavior
+  include HttpCalls
   include OpenapiAssertions
 
-  A = Leverage::Reads::Analytics
+  QUERY = { period: "all_time", time_zone: "America/Los_Angeles" }.freeze
   FULL = ENV["LEVERAGE_ANALYTICS_SPEED"] == "1"
   TASKS = FULL ? 10_000 : 200
   WARM = 5
@@ -47,27 +52,37 @@ class AnalyticsSpeedTest < CommittingTestCase
     %w[review working 31 33], %w[wait_owner waiting 33 34], %w[review working 34 36], %w[finish working 36 38]
   ].freeze
 
-  test "the read over All time meets the speed bar on the seed" do
+  test "the owner's HTTP read over All time meets the speed bar on the seed" do
     as_of = seed(scenario)
     assert_equal TASKS * EVENTS.size, Event.where(workspace_id: scenario.workspace_id).where.not(task_id: nil).count
 
-    read = -> { A.call(scenario.workspace_id, period: "all_time", time_zone: "America/Los_Angeles") }
+    token = scenario.owner_token
+    read = lambda do
+      call("get_analytics", token: token, query: QUERY)
+      assert_response :ok
+      response.parsed_body
+    end
     answer = read.call
     assert_matches_component("Analytics", answer)
-    assert_equal TASKS, answer.dig(:throughput, :done)
-    assert_equal TASKS * 3, answer.dig(:spend, :by_work).sum { |row| row.fetch(:tokens) } / 100
-    assert_equal 4, answer.dig(:rule_checks, :rules).size
+    assert_equal TASKS, answer.dig("throughput", "done")
+    assert_equal TASKS * 3, answer.dig("spend", "by_work").sum { |row| row.fetch("tokens") } / 100
+    assert_equal 4, answer.dig("rule_checks", "rules").size
     assert as_of
     return unless FULL
 
     (WARM - 1).times { read.call }
+    # As in the directing reads benchmark, the clock stops when the response
+    # returns; checking and parsing it are not part of the read.
     times = Array.new(TIMED) do
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      read.call
-      Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      call("get_analytics", token: token, query: QUERY)
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      assert_response :ok
+      assert_equal TASKS, response.parsed_body.dig("throughput", "done")
+      elapsed
     end.sort
     p95 = times.fetch((0.95 * TIMED).ceil - 1)
-    puts format("\nanalytics speed: %d tasks, %d events; p50 %.3f s, p95 %.3f s, max %.3f s",
+    puts format("\nanalytics speed over HTTP: %d tasks, %d events; p50 %.3f s, p95 %.3f s, max %.3f s",
       TASKS, Event.where(workspace_id: scenario.workspace_id).count, times.fetch(TIMED / 2 - 1), p95, times.last)
     assert_operator p95, :<, BAR
   end

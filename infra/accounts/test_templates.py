@@ -154,6 +154,104 @@ class AlarmsTest(unittest.TestCase):
         model = (HERE.parent.parent / "accounts/app/models/account_mail_request.rb").read_text()
         self.assertIn('"Account mail delivery failed (', model)
 
+class BillingTest(unittest.TestCase):
+    """The web task gets the portal configuration the code reads, and
+    billing cannot be turned on without both secrets and all three Prices."""
+
+    def setUp(self):
+        self.text = SERVICE.read_text()
+
+    def test_the_portal_configuration_is_a_parameter_the_web_task_reads(self):
+        parameter = joined(blocks(self.text, "Parameters")["StripePortalConfiguration"])
+        self.assertIn("Default: ''", parameter)
+        self.assertIn("AllowedPattern: '(bpc_[A-Za-z0-9]+)?'", parameter)
+        web = joined(blocks(self.text, "Resources")["WebTask"])
+        self.assertIn("{Name: STRIPE_PORTAL_CONFIGURATION, Value: !Ref StripePortalConfiguration}", web)
+        billing = (HERE.parent.parent / "accounts/app/models/billing.rb").read_text()
+        self.assertIn('ENV["STRIPE_PORTAL_CONFIGURATION"]', billing)
+
+    def test_billing_on_requires_both_secrets_and_every_price(self):
+        rule = joined(blocks(self.text, "Rules")["BillingNeedsPrices"])
+        self.assertIn("RuleCondition: !Equals [!Ref EnableBilling, 'true']", rule)
+        for parameter in ("StripeApiKeySecretArn", "StripeWebhookSecretArn",
+                          "StripePriceStarter", "StripePricePlus", "StripePricePro"):
+            with self.subTest(parameter=parameter):
+                self.assertIn(f"- Assert: !Not [!Equals [!Ref {parameter}, '']]", rule)
+
+    def test_each_price_parameter_reaches_the_web_task(self):
+        web = joined(blocks(self.text, "Resources")["WebTask"])
+        for plan in ("Starter", "Plus", "Pro"):
+            with self.subTest(plan=plan):
+                self.assertIn(f"{{Name: STRIPE_PRICE_{plan.upper()}, Value: !Ref StripePrice{plan}}}", web)
+
+
+class BillingReleaseTest(unittest.TestCase):
+    """What "Releases that change billing writes" in the README relies on:
+    DesiredCount=0 stops both services, the migration task still runs,
+    and the check it names looks at the services the template makes."""
+
+    def setUp(self):
+        self.text = SERVICE.read_text()
+        self.resources = blocks(self.text, "Resources")
+        readme = (HERE / "README.md").read_text()
+        self.steps = readme.split("### Releases that change billing writes")[1].split("\nDeleting a hosted account")[0]
+
+    def test_desired_count_zero_stops_the_web_and_worker_services(self):
+        parameter = joined(blocks(self.text, "Parameters")["DesiredCount"])
+        self.assertIn("AllowedValues: [0, 1]", parameter)
+        services = of_type(self.resources, "AWS::ECS::Service")
+        self.assertEqual({"WebService", "WorkerService"}, set(services))
+        for name, block in services.items():
+            with self.subTest(service=name):
+                self.assertIn("DesiredCount: !Ref DesiredCount", joined(block))
+
+    def test_the_migration_task_needs_no_running_service(self):
+        outputs = joined(section(self.text, "Outputs"))
+        self.assertRegex(outputs, r"WebTask:")
+        job = (HERE / "run-job.sh").read_text()
+        self.assertIn("ecs run-task --cluster leverage-accounts-production", job)
+        self.assertNotIn("describe-services", job)
+
+    def test_the_steps_name_the_services_and_never_overlap_the_releases(self):
+        self.assertIn("ServiceName: leverage-accounts-web", joined(self.resources["WebService"]))
+        self.assertIn("ServiceName: leverage-accounts-worker", joined(self.resources["WorkerService"]))
+        self.assertIn("Properties: {ClusterName: leverage-accounts-production}", joined(self.resources["Cluster"]))
+        self.assertNotIn("StopTimeout", self.text)
+        self.assertIn("--cluster leverage-accounts-production", self.steps)
+        self.assertIn("--services leverage-accounts-web leverage-accounts-worker", self.steps)
+        self.assertIn("default of 30 seconds", self.steps)
+        deploy, rollback = self.steps.split("To deploy:")[1].split("To roll back")
+        for name, steps in (("deploy", deploy), ("rollback", rollback)):
+            with self.subTest(steps=name):
+                self.assertLess(steps.index("`DesiredCount=0`"), steps.index("`DesiredCount=1`"))
+        self.assertLess(deploy.index("`DesiredCount=0`"), deploy.index("run-job.sh migrate"))
+        self.assertLess(deploy.index("run-job.sh migrate"), deploy.index("candidate digest and"))
+        # The digest changes at zero, in an update of its own, and the
+        # scale-up changes nothing else: a failed start has no earlier
+        # revision to return to.
+        for name, steps, digest in (("deploy", deploy, "candidate digest and the count\n   still zero"),
+                                    ("rollback", rollback, "previous digest and the count still\n   zero")):
+            with self.subTest(steps=name):
+                self.assertLess(steps.index(digest), steps.index("`DesiredCount=1` and nothing else"))
+                self.assertEqual(1, steps.count("`DesiredCount=1`"))
+        self.assertIn("DeploymentCircuitBreaker: {Enable: true, Rollback: true}", self.text)
+        # Turning billing off is no step: the previous release then reads as the sandbox.
+        self.assertNotIn("EnableBilling=false`.", deploy + rollback)
+
+    def test_a_rollback_closes_every_checkout_request_before_the_previous_release_starts(self):
+        rollback = self.steps.split("To roll back")[1]
+        close = rollback.index("run-job.sh close-checkout-requests")
+        self.assertLess(rollback.index("`DesiredCount=0`"), close)
+        self.assertLess(close, rollback.index("previous digest"))
+        job = (HERE / "run-job.sh").read_text()
+        self.assertIn('close-checkout-requests)\n    task=WebTask', job)
+        self.assertIn('"command":["bin/rails","accounts:close_checkout_requests"]', job)
+        tasks = (HERE.parent.parent / "accounts" / "lib" / "tasks" / "admin.rake").read_text()
+        self.assertIn("task close_checkout_requests: :environment", tasks)
+        self.assertRegex(tasks, r"abort .* if left\.positive\?")
+
+
+class ParserTest(unittest.TestCase):
     def test_the_parser_reads_resources(self):
         text = "Resources:\n  A:\n    Type: X\n  # note\n  B:\n    Type: Y\nOutputs:\n  C: {}\n"
         self.assertEqual({"A": ["  A:", "    Type: X"], "B": ["  B:", "    Type: Y"]},

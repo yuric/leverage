@@ -4,7 +4,7 @@ set -euo pipefail
 : "${AWS_PROFILE:?Set the authorized AWS CLI profile}"
 aws_cmd=(aws --profile "$AWS_PROFILE" --region us-east-1)
 if (( $# > 2 )) || { (( $# == 2 )) && [[ ( "$1" != migrate && "$1" != check ) || ! "$2" =~ ^sha256:[0-9a-f]{64}$ ]]; }; then
-  echo 'Expected bootstrap, make-admin, sync-stripe-emails, backfill-billing-history, or migrate/check with an optional sha256 image digest.' >&2
+  echo 'Expected bootstrap, make-admin, sync-stripe-emails, close-checkout-requests, backfill-billing-history, or migrate/check with an optional sha256 image digest.' >&2
   exit 2
 fi
 case "${1:-}" in
@@ -19,6 +19,10 @@ case "${1:-}" in
     task=WebTask
     overrides='{"containerOverrides":[{"name":"web","command":["bin/rails","accounts:sync_stripe_emails"]}]}'
     ;;
+  close-checkout-requests)
+    task=WebTask
+    overrides='{"containerOverrides":[{"name":"web","command":["bin/rails","accounts:close_checkout_requests"]}]}'
+    ;;
   make-admin)
     : "${EMAIL:?Set EMAIL to the first admin email address}"
     task=WebTask
@@ -28,7 +32,7 @@ case "${1:-}" in
     jq -nce '{containerOverrides:[{name:"web",command:["bin/rails","accounts:make_admin"],environment:[{name:"EMAIL",value:$ENV.EMAIL}]}]}' > "$override_file"
     overrides="file://$override_file"
     ;;
-  *) echo 'Choose bootstrap, migrate, check, make-admin, sync-stripe-emails or backfill-billing-history.' >&2; exit 2 ;;
+  *) echo 'Choose bootstrap, migrate, check, make-admin, sync-stripe-emails, close-checkout-requests or backfill-billing-history.' >&2; exit 2 ;;
 esac
 [[ "$("${aws_cmd[@]}" sts get-caller-identity --query Account --output text)" == 138035228493 ]]
 

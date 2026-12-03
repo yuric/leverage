@@ -12,7 +12,7 @@ require "tmpdir"
 # row in its worker's database.
 class BackupTest < CommittingTestCase
   B = Leverage::Backup
-  NAME = /\Aleverage-\d{8}T\d{9}Z\.dump\z/
+  NAME = /\Aleverage-\d{8}T\d{9}Z(-once)?\.dump\z/
 
   setup do
     BackupRun.delete_all
@@ -179,6 +179,155 @@ class BackupTest < CommittingTestCase
     assert_equal [ run.id, rows[0].id, rows[1].id ].sort, BackupRun.pluck(:id).sort
     refute File.exist?(File.join(@folder, rows[2].file_name))
     assert_equal [ rows[0].file_name, rows[1].file_name, run.file_name ].sort, Dir.children(@folder).sort
+  end
+
+  test "a one-off backup with the keep reached leaves every dump and adds one -once file and row" do
+    now = database_now
+    rows = (1..3).map { |days| make_row("leverage-2026010#{days}T000000000Z.dump", now - days.days) }
+
+    run = B.run!(folder: @folder, keep: 3, spawner: @spawner, once: true)
+
+    assert_match(/\Aleverage-\d{8}T\d{9}Z-once\.dump\z/, run.file_name)
+    assert_equal (rows.map(&:id) + [ run.id ]).sort, BackupRun.pluck(:id).sort
+    assert_equal (rows.map(&:file_name) + [ run.file_name ]).sort, Dir.children(@folder).sort
+    assert_equal 0o600, File.stat(File.join(@folder, run.file_name)).mode & 0o777
+  end
+
+  test "one-off dumps do not postpone the daily backup, and the daily prune bounds all recorded dumps by BACKUP_KEEP" do
+    now = database_now
+    rows = (1..3).map { |days| make_row("leverage-2026010#{days}T000000000Z.dump", now - days.days) }
+
+    onces = 8.times.map { B.run!(folder: @folder, keep: 3, spawner: @spawner, once: true) }
+
+    assert B.due?, "one-off dumps must not postpone the daily backup"
+    assert_equal 11, BackupRun.count, "a one-off run never prunes"
+    daily = B.run!(folder: @folder, keep: 3, spawner: @spawner)
+
+    newest = (onces + [ daily ]).sort_by { |run| [ run.ran_at, run.id ] }.last(3)
+    assert_equal newest.map(&:id).sort, BackupRun.pluck(:id).sort
+    assert_equal newest.map(&:file_name).sort, Dir.children(@folder).sort
+    rows.each { |row| refute File.exist?(File.join(@folder, row.file_name)), row.file_name }
+    refute B.due?, "the daily dump just made postpones the next"
+  end
+
+  test "over many days of daily and one-off dumps the folder never holds more than BACKUP_KEEP recorded dumps" do
+    now = database_now
+    stamp = ->(time) { time.utc.strftime("%Y%m%dT%H%M%S%LZ") }
+    40.downto(1) do |day|
+      make_row("leverage-#{stamp.(now - day.days)}.dump", now - day.days)
+      2.times do |n|
+        at = now - day.days + (n + 1).hours
+        make_row("leverage-#{stamp.(at)}-once.dump", at)
+      end
+      B.prune(@folder, keep: 14)
+      assert_operator Dir.children(@folder).size, :<=, 14
+    end
+    assert_equal 14, BackupRun.count
+    assert_equal BackupRun.pluck(:file_name).sort, Dir.children(@folder).sort
+  end
+
+  test "a dump published meanwhile is not overwritten, and the losing writer removes only its own temporary file" do
+    fixed = database_now
+    started = Queue.new
+    release = Queue.new
+    slow = lambda do |env, argv, **redirects|
+      pid = Process.spawn(env, *argv, **redirects)
+      started << true
+      release.pop
+      pid
+    end
+    first = nil
+    B.singleton_class.alias_method(:real_database_now, :database_now)
+    B.singleton_class.define_method(:database_now) { fixed }
+    begin
+      first = Thread.new do
+        B.run!(folder: @folder, keep: 14, spawner: slow)
+      rescue B::Failed => error
+        error
+      end
+      started.pop
+      held = Dir.children(@folder)
+      assert_equal 1, held.size
+      assert_match(/\.partial\z/, held.first)
+      refute(held.any? { |child| NAME.match?(child) }, "no unfinished file under the final name")
+
+      second = B.run!(folder: @folder, keep: 14, spawner: @spawner)
+      assert_includes Dir.children(@folder), held.first, "the second writer leaves the first one's temporary file"
+      release << true
+      result = first.value
+
+      assert_kind_of B::Failed, result
+      assert_equal [ second.file_name ], Dir.children(@folder), "no temporary file is left"
+      assert_equal [ second.id ], BackupRun.pluck(:id)
+      assert_equal second.bytes, File.size(File.join(@folder, second.file_name))
+    ensure
+      release << true if first&.alive?
+      first&.join
+      B.singleton_class.alias_method(:database_now, :real_database_now)
+      B.singleton_class.remove_method(:real_database_now)
+    end
+  end
+
+  test "a killed dump leaves no file under a dump's name" do
+    failing = lambda do |env, argv, **redirects|
+      Process.spawn(env, "sh", "-c", "echo partial; kill -9 $$", **redirects)
+    end
+
+    assert_raises(B::Failed) { B.run!(folder: @folder, keep: 14, spawner: failing) }
+
+    assert_empty Dir.children(@folder)
+    assert_equal 0, BackupRun.count
+  end
+
+  test "a dump never overwrites a file of the same name: its bytes and its row survive" do
+    at = database_now
+    [ true, false ].each do |once|
+      BackupRun.delete_all
+      FileUtils.rm_rf(Dir.children(@folder).map { |child| File.join(@folder, child) })
+      name = "leverage-#{at.utc.strftime("%Y%m%dT%H%M%S%LZ")}#{"-once" if once}.dump"
+      File.write(File.join(@folder, name), "the dump to restore")
+      original = BackupRun.create!(file_name: name, ran_at: at, bytes: 19)
+
+      B.singleton_class.alias_method(:real_database_now, :database_now)
+      B.singleton_class.define_method(:database_now) { at }
+      begin
+        assert_raises(B::Failed) { B.run!(folder: @folder, keep: 14, spawner: @spawner, once: once) }
+      ensure
+        B.singleton_class.alias_method(:database_now, :real_database_now)
+        B.singleton_class.remove_method(:real_database_now)
+      end
+      assert_equal "the dump to restore", File.read(File.join(@folder, name))
+      assert_equal [ original.id ], BackupRun.pluck(:id)
+      assert_equal [ name ], Dir.children(@folder)
+    end
+  end
+
+  test "bin/backup --once, run against the worker's database, deletes nothing and adds one -once row" do
+    now = database_now
+    rows = (1..3).map { |days| make_row("leverage-2026010#{days}T000000000Z.dump", now - days.days) }
+    url = URI::Generic.build(scheme: "postgres", userinfo: [ config[:username], config[:password] ].join(":"),
+      host: config[:host].to_s, port: config[:port].to_i, path: "/#{config[:database]}").to_s
+    env = { "DATABASE_URL" => url, "BACKUP_DIR" => @folder, "BACKUP_KEEP" => "3", "RAILS_ENV" => "test" }
+
+    out, status = Open3.capture2e(env, "bin/backup", "--once", chdir: Rails.root.to_s)
+
+    assert status.success?, out
+    assert_equal 4, BackupRun.count
+    assert_equal 4, Dir.children(@folder).size
+    rows.each { |row| assert File.exist?(File.join(@folder, row.file_name)), row.file_name }
+    assert_match(%r{\ABacked up to #{Regexp.escape(@folder)}/leverage-\d{8}T\d{9}Z-once\.dump }, out)
+  end
+
+  test "pruning never removes a before-upgrade dump, which no row names" do
+    now = database_now
+    rows = (1..3).map { |days| make_row("leverage-2026010#{days}T000000000Z.dump", now - days.days) }
+    upgrade = "before-upgrade-build-0123456789ab.dump"
+    File.write(File.join(@folder, upgrade), "private pre-upgrade dump")
+
+    B.prune(@folder, keep: 2)
+
+    refute File.exist?(File.join(@folder, rows.last.file_name))
+    assert File.exist?(File.join(@folder, upgrade))
   end
 
   test "a backup is due with no row, not within the hours of the newest row, and due again after them" do

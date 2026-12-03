@@ -15,7 +15,21 @@ class SubscriptionsController < ActionController::API
     render json: { error: "Stripe could not be reached. Try again." }, status: :bad_gateway
   end
 
+  # Another Checkout call of the same owner got in first. The app shows
+  # the 503 as it does a paused purchase, and its next call goes on.
+  rescue_from Billing::Checkout::Busy do
+    response.set_header("Retry-After", "1")
+    render json: { error: "Subscriptions are not available right now." }, status: :service_unavailable
+  end
+
+  # Without its Stripe key the service reads as the sandbox and would
+  # answer none for an owner whose subscription is live, which the app
+  # would keep as the truth. It answers 503 instead, which the app takes
+  # as a read that failed. The key alone says the environment: the read
+  # answers the stored subscription without the webhook secret.
   def show
+    return require_billing if Billing.secret_key.blank? && StripeCustomer.exists?(user: @user, livemode: true)
+
     render json: { subscription: state }
   end
 

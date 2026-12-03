@@ -79,8 +79,8 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
 
   test "a payment due carries the end of the paid period" do
     subscribe(status: "past_due", failed_invoice_id: "in_test_1", failed_amount_cents: 2000,
-      first_failed_at: Time.utc(2026, 12, 15, 8, 0, 0), payment_due_by: Time.utc(2026, 12, 29, 8, 0, 0))
-    assert_equal({ "plan" => "plus", "amount_cents" => 2000, "declined_on" => "2026-12-15T08:00:00Z",
+      failed_currency: "usd", first_failed_at: Time.utc(2026, 12, 15, 8, 0, 0), payment_due_by: Time.utc(2026, 12, 29, 8, 0, 0))
+    assert_equal({ "plan" => "plus", "amount_cents" => 2000, "currency" => "usd", "declined_on" => "2026-12-15T08:00:00Z",
       "pay_by" => "2026-12-29T08:00:00Z", "period_ends_on" => "2027-01-15T00:00:00Z" }, state.fetch("payment_due"))
   end
 
@@ -118,6 +118,16 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
     get "/subscription/receipts", headers: auth
     assert_response :success
     assert_equal %w[plus plus], response.parsed_body.fetch("receipts").map { |receipt| receipt["plan"] }
+  end
+
+  test "a receipt in a zero-decimal currency keeps Stripe's amount and names the currency" do
+    bind_customer
+    stub_stripe(:get, "/invoices", { object: "list", has_more: false, url: "/v1/invoices", data: [
+      paid_invoice("in_test_1", amount_paid: 1500).merge(currency: "jpy")
+    ] })
+    get "/subscription/receipts", headers: auth
+    assert_response :success
+    assert_equal [[1500, "jpy"]], response.parsed_body.fetch("receipts").map { |receipt| receipt.values_at("amount_cents", "currency") }
   end
 
   test "receipts are empty before a Stripe Customer exists, and another owner's are never listed" do

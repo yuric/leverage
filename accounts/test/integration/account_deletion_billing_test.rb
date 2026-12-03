@@ -121,6 +121,113 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     assert_empty CheckoutAttempt.all
   end
 
+  # A Checkout request no worker sent to Stripe.
+  def lose_a_checkout
+    stripe_sessions
+    customer = StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    CheckoutRequest.place!(@user, "pro", customer)
+  end
+
+  # A Checkout request Stripe created cs_test_1 for, whose answer was lost.
+  def lose_an_answered_checkout
+    lose_a_checkout.tap do |request|
+      Billing.client.v1.checkout.sessions.create(request.params, { idempotency_key: request.idempotency_key })
+    end
+  end
+
+  # What a worker that exits raises through the code: nothing rescues it.
+  class WorkerExit < Exception; end
+
+  test "a Checkout request whose session Stripe holds has that session expired before the account goes, and no other is asked for" do
+    request = lose_an_answered_checkout
+    delete_natively
+    assert_response :no_content
+    assert_equal [request.idempotency_key], stripe_sessions.sent.map(&:first), "the deletion asked Stripe for a session"
+    assert_equal ["expired"], stripe_sessions.created.values.pluck(:status)
+    assert_empty User.all
+    assert_equal [0, 0], [CheckoutAttempt.count, CheckoutRequest.count]
+  end
+
+  test "the deletion asks Stripe for no session of a request no worker sent, and waits until none can be on its way" do
+    request = lose_a_checkout
+    delete_natively
+    assert_response :service_unavailable
+    assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+    assert_equal request.id, CheckoutRequest.sole.id
+    assert User.exists?(@user.id)
+
+    # Stripe lists no session of it, and no create of it can still run.
+    request.update_columns(updated_at: (Billing::Checkout::IN_FLIGHT + 1.second).ago)
+    delete_natively
+    assert_response :no_content
+    assert_empty stripe_sessions.sent
+    assert_empty stripe_sessions.created
+    assert_empty User.all
+    assert_equal [0, 0], [CheckoutAttempt.count, CheckoutRequest.count]
+  end
+
+  test "a session the deletion finds for a request is recorded before it is expired, so a worker exit or a failed expiry leaves it for the next deletion" do
+    lose_an_answered_checkout
+    expiry = %r{/checkout/sessions/cs_test_1/expire\z}
+    exits = stub_request(:post, expiry).to_raise(WorkerExit)
+    assert_raises(WorkerExit) { delete_natively }
+    assert_equal [%w[open cs_test_1]], CheckoutAttempt.pluck(:status, :stripe_session_id)
+    assert_equal 0, CheckoutRequest.count
+    assert User.exists?(@user.id)
+    remove_request_stub(exits)
+
+    fails = stub_request(:post, expiry).to_return(stripe_json({ error: { type: "api_error", message: "made-up failure" } }, status: 500))
+    delete_natively
+    assert_response :service_unavailable
+    assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+    assert_equal [%w[open cs_test_1]], CheckoutAttempt.pluck(:status, :stripe_session_id)
+    assert_equal "open", stripe_sessions.created.fetch("cs_test_1").fetch(:status)
+    assert User.exists?(@user.id)
+    remove_request_stub(fails)
+
+    delete_natively
+    assert_response :no_content
+    assert_equal "expired", stripe_sessions.created.fetch("cs_test_1").fetch(:status)
+    assert_empty User.all
+  end
+
+  test "a Checkout request Stripe cannot answer refuses the deletion as retryable and is kept" do
+    request = lose_a_checkout
+    request.update_columns(updated_at: 1.hour.ago)
+    stripe_sessions.list_failure = Net::ReadTimeout
+    delete_natively
+    assert_response :service_unavailable
+    assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+    assert User.exists?(@user.id)
+    assert_equal request.id, CheckoutRequest.sole.id
+
+    ENV.delete("STRIPE_SECRET_KEY")
+    delete_natively
+    assert_response :service_unavailable
+    assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+    assert_equal request.id, CheckoutRequest.sole.id
+  end
+
+  # Without its Stripe key the service reads as the sandbox. A live
+  # Checkout the owner could still pay must stop the deletion all the same.
+  test "with neither Stripe secret, a live open Checkout or Checkout request refuses the deletion as retryable" do
+    customer = StripeCustomer.create!(user: @user, livemode: true, customer_id: "cus_live_1")
+    StripeStub.environment.each_key { |name| ENV.delete(name) }
+    [
+      -> { CheckoutAttempt.create!(user: @user, livemode: true, plan: "pro", stripe_session_id: "cs_live_1", expires_at: 1.day.from_now) },
+      -> { CheckoutRequest.create!(id: SecureRandom.uuid, user: @user, livemode: true, plan: "pro", params: { customer: customer.customer_id }) }
+    ].each do |open_live_checkout|
+      row = open_live_checkout.call
+      delete_natively
+      assert_response :service_unavailable
+      assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+      assert User.exists?(@user.id)
+      assert_equal 1, StripeCustomer.count
+      assert_not_requested :any, /stripe\.com/
+      row.destroy!
+    end
+  end
+
   test "a Stripe failure while expiring the Checkout refuses the deletion with a retryable error and changes nothing" do
     open_checkout
     stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))
