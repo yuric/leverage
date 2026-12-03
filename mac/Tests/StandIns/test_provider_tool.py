@@ -80,24 +80,30 @@ def archive_problems(archive_bytes, source):
     return problems
 
 
-# The command line of a stand-in runner's recorded child and of the
-# sleeping grandchild: /bin/sleep 600 or sleep 600.
+# The command line of a sleeping child or grandchild the test recorded:
+# /bin/sleep 600, sleep 600, or the runner's <copy>/sleep 600.
 RECORDED_CHILD = re.compile(r"(^|/)sleep 600$")
 # What ps shows for a process whose arguments it cannot read, as while the
 # process is in its exec: its name in brackets (Linux) or parentheses (macOS).
 UNKNOWN_COMMAND = re.compile(r"^(\[[^\]]*\]|\([^)]*\))$")
 # What tearDown finds: the processes the test left running, which it ends,
-# and recorded ids ps showed no program for, which it never signals.
+# and recorded ids it cannot tell are its own, which it never signals.
 Found = collections.namedtuple("Found", ["ours", "unidentified"])
 
 
-def elapsed_seconds(etime):
-    """Seconds in ps's elapsed time, `[[dd-]hh:]mm:ss`."""
-    days, _, clock = etime.rpartition("-")
-    seconds = 0
-    for part in clock.split(":"):
-        seconds = seconds * 60 + int(part)
-    return seconds + int(days or 0) * 86400
+def read_process_table(run=subprocess.run):
+    """Each running process's id and command line, from ps. A ps that fails
+    fails the caller: no table is read from a failed listing. `run` stands
+    in for subprocess.run in the tests of this function."""
+    result = run(["ps", "-axo", "pid=,stat=,command="], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise AssertionError(f"ps could not list the processes (exit {result.returncode}): {result.stderr}")
+    found = {}
+    for line in result.stdout.splitlines():
+        pid, stat, command = line.split(None, 2)
+        if not stat.startswith("Z"):
+            found[int(pid)] = command
+    return found
 
 
 class StandInTestCase(unittest.TestCase):
@@ -119,9 +125,10 @@ class StandInTestCase(unittest.TestCase):
 
     def end_leftovers(self, read_table=None, kill=os.kill, seconds=3):
         """Ends the processes this test left running and fails if there are
-        any. A recorded id whose program ps cannot show is never signalled:
-        the test fails and names it. `read_table` and `kill` stand in for ps
-        and os.kill in the tests of this method."""
+        any. Only `ours` is signalled; an `unidentified` id fails the test
+        by name and is sent nothing, and so is every id when ps fails.
+        `read_table` and `kill` stand in for ps and os.kill in the tests of
+        this method."""
         found = self.leftovers(read_table, seconds)
         for pid in found.ours:
             try:
@@ -129,56 +136,41 @@ class StandInTestCase(unittest.TestCase):
             except ProcessLookupError:
                 pass
         self.assertEqual(found, Found([], []), "the test left processes running: `ours` were ended, "
-                         "`unidentified` (recorded ids ps showed no program for) were not signalled")
+                         "`unidentified` (recorded ids not shown to be the test's) were not signalled")
 
     def leftovers(self, read_table=None, seconds=3):
-        """The processes this test started that still run (`ours`): those
-        whose command line names its temporary folder, and the processes it
-        recorded (the sleeping child each stand-in runner recorded, a
-        sleeping grandchild's id file) that run `sleep 600`, the one program
-        those children run, and started before their record was written. An
-        id the system reused started after it, or runs another program, and
-        is not this test's.
+        """The processes this test left running.
 
-        A recorded id whose command ps cannot show yet (a process in its
-        exec) is looked at again until it can, for `seconds`; one still not
-        shown then is `unidentified`. `read_table` stands in for ps: it
-        returns each process's id, seconds since it started, and command."""
-        def running():
-            table = subprocess.run(["ps", "-axo", "pid=,stat=,etime=,command="], capture_output=True,
-                                   text=True, env={**os.environ, "LC_ALL": "C"}).stdout
-            found = {}
-            for line in table.splitlines():
-                pid, stat, elapsed, command = line.split(None, 3)
-                if not stat.startswith("Z"):
-                    found[int(pid)] = (elapsed_seconds(elapsed), command)
-            return found
+        `ours`: those whose command line names the test's temporary folder,
+        the one identity a process this test started carries itself (the
+        stand-in runner runs its child under a name in its copy's folder).
+        No id is counted as the test's by any other sign, since the system
+        may have given a recorded id to another process.
 
-        # The time each recorded id was written down, the latest if twice.
-        recorded = {}
-        def note(pid, path):
-            recorded[pid] = max(recorded.get(pid, 0), os.stat(path).st_mtime)
+        `unidentified`: a recorded id (a stand-in runner's child, a sleeping
+        grandchild's id file) without that name whose command is `sleep 600`
+        or not shown yet (a process in its exec): it may be the test's, or
+        another process that took the id. One not shown yet is looked at
+        again, for `seconds`. A recorded id running any other program is
+        not the test's. `read_table` stands in for read_process_table."""
+        recorded = set()
         for record in glob.glob(os.path.join(self.root, "state", "runner", "*.json")):
             with open(record) as handle:
-                note(json.load(handle)["child_pid"], record)
+                recorded.add(json.load(handle)["child_pid"])
         for pid_file in glob.glob(os.path.join(self.tmp, "*.pid")):
             with open(pid_file) as handle:
-                note(int(handle.read()), pid_file)
-        read_table = read_table or running
+                recorded.add(int(handle.read()))
+        read_table = read_table or read_process_table
+        token = self.tmp + "/"
         # A process just ended may be listed for a moment, and one just
         # started may not show its command yet.
         deadline = time.monotonic() + seconds
         while True:
-            now = time.time()
             table = read_table()
-            # ps counts whole seconds, so one second is allowed for.
-            def started_before_record(pid):
-                return pid in recorded and table[pid][0] + 1 >= now - recorded[pid]
-            ours = sorted(pid for pid, (_, command) in table.items()
-                          if (self.tmp in command or (RECORDED_CHILD.search(command) and started_before_record(pid)))
-                          and pid != os.getpid())
-            unidentified = sorted(pid for pid, (_, command) in table.items()
-                                  if UNKNOWN_COMMAND.match(command) and started_before_record(pid))
+            ours = sorted(pid for pid, command in table.items() if token in command and pid != os.getpid())
+            unidentified = sorted(pid for pid, command in table.items()
+                                  if pid in recorded and token not in command
+                                  and (UNKNOWN_COMMAND.match(command) or RECORDED_CHILD.search(command)))
             if (not ours and not unidentified) or time.monotonic() > deadline:
                 return Found(ours, unidentified)
             time.sleep(0.1)
@@ -1240,7 +1232,10 @@ class RunnerInstallerAndScripts(StandInTestCase):
             deadline = time.monotonic() + 10
             while not os.path.exists(path) and time.monotonic() < deadline:
                 time.sleep(0.05)
-            self.assertNotEqual(self.leftovers().ours, [], "a running runner must be found")
+            with open(path) as handle:
+                child = json.load(handle)["child_pid"]
+            self.assertEqual(self.leftovers(), Found(sorted([stray.pid, child]), []),
+                             "the running runner and its child must be found as the test's own")
         finally:
             kill_group(stray)
         self.assertEqual(self.leftovers(), Found([], []), "and nothing once its group is ended")
@@ -1342,27 +1337,32 @@ class Leftovers(StandInTestCase):
         finally:
             kill_group(decoy)
 
-    def test_a_recorded_child_still_sleeping_is_a_leftover(self):
+    def test_a_recorded_child_running_under_the_test_folder_is_ours(self):
+        """The stand-in runner's child carries the copy's folder in its
+        command line; Popen returns before ps can show it, mid-exec."""
+        child = subprocess.Popen([os.path.join(self.root, "sleep"), "600"], executable="/bin/sleep",
+                                 stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            self.record_child(child.pid)
+            self.assertEqual(self.leftovers(), Found([child.pid], []))
+        finally:
+            kill_group(child)
+
+    def test_a_recorded_child_without_the_test_folder_is_unidentified(self):
         child = subprocess.Popen(["/bin/sleep", "600"], stdin=subprocess.DEVNULL, start_new_session=True)
         try:
-            # Popen returns once the exec has begun, before ps can show a sleep.
-            os.makedirs(self.state("runner"), exist_ok=True)
-            with open(self.state("runner", "4242.json"), "w") as handle:
-                json.dump({"pid": 4242, "child_pid": child.pid}, handle)
-            self.assertEqual(self.leftovers(), Found([child.pid], []))
+            self.record_child(child.pid)
+            self.assertEqual(self.leftovers(), Found([], [child.pid]))
         finally:
             kill_group(child)
 
     PID = 2 ** 22 + 7  # above Linux's and macOS's highest process id
 
-    def record_child(self, seconds_ago=0):
-        """Records PID as a stand-in runner's child, `seconds_ago`."""
+    def record_child(self, pid=PID):
+        """Records `pid` as a stand-in runner's child."""
         os.makedirs(self.state("runner"), exist_ok=True)
-        path = self.state("runner", "4242.json")
-        with open(path, "w") as handle:
-            json.dump({"pid": 4242, "child_pid": self.PID}, handle)
-        written = time.time() - seconds_ago
-        os.utime(path, (written, written))
+        with open(self.state("runner", "4242.json"), "w") as handle:
+            json.dump({"pid": 4242, "child_pid": pid}, handle)
 
     @staticmethod
     def readings(*tables):
@@ -1370,11 +1370,11 @@ class Leftovers(StandInTestCase):
         tables = list(tables)
         return lambda: tables.pop(0) if len(tables) > 1 else tables[0]
 
-    def end(self, *tables):
-        """What tearDown's check reports and signals, with ps giving `tables`."""
+    def end(self, read_table):
+        """What tearDown's check reports and signals, with `read_table` as ps."""
         signalled = []
         try:
-            self.end_leftovers(read_table=self.readings(*tables), seconds=0.5,
+            self.end_leftovers(read_table=read_table, seconds=0.5,
                                kill=lambda pid, sig: signalled.append((pid, sig)))
         except AssertionError as failure:
             return str(failure), signalled
@@ -1383,46 +1383,57 @@ class Leftovers(StandInTestCase):
     def test_a_recorded_child_in_its_exec_is_looked_at_until_ps_shows_it(self):
         """ps shows a process in its exec by its name alone ("[python3]" on
         Linux, "(python3)" on macOS); the first reading must not end the look."""
-        self.record_child(seconds_ago=100)
+        self.record_child()
+        ours = f"{self.root}/sleep 600"
         for shown in ("[python3]", "(python3)"):
-            readings = self.readings({self.PID: (200, shown)}, {self.PID: (200, shown)},
-                                     {self.PID: (200, "/bin/sleep 600")})
-            self.assertEqual(self.leftovers(read_table=readings, seconds=2), Found([self.PID], []), shown)
+            for last, expected in ((ours, Found([self.PID], [])), ("/bin/sleep 600", Found([], [self.PID]))):
+                readings = self.readings({self.PID: shown}, {self.PID: shown}, {self.PID: last})
+                self.assertEqual(self.leftovers(read_table=readings, seconds=2), expected, (shown, last))
 
     def test_a_recorded_id_in_an_exec_of_another_program_is_not_a_leftover(self):
-        self.record_child(seconds_ago=100)
-        readings = self.readings({self.PID: (200, "[python3]")}, {self.PID: (200, "/bin/cat")})
+        self.record_child()
+        readings = self.readings({self.PID: "[python3]"}, {self.PID: "/bin/cat"})
         self.assertEqual(self.leftovers(read_table=readings, seconds=2), Found([], []))
 
     def test_a_recorded_id_still_in_its_exec_at_the_deadline_is_failed_and_never_signalled(self):
         """Its program is unknown, so it may be another process that took
         the id: tearDown fails naming it and sends it nothing."""
-        self.record_child(seconds_ago=100)
-        failure, signalled = self.end({self.PID: (200, "[python3]")})
+        self.record_child()
+        for shown in ("[python3]", "(python3)"):
+            failure, signalled = self.end(self.readings({self.PID: shown}))
+            self.assertIn(f"Found(ours=[], unidentified=[{self.PID}])", failure)
+            self.assertEqual(signalled, [], shown)
+
+    def test_a_recorded_id_another_process_took_at_once_is_failed_and_never_signalled(self):
+        """The recorded child ended and, within the same second, the system
+        gave its id to another process sleeping 600: nothing but the test's
+        folder in its command line makes a process the test's."""
+        self.record_child()
+        for command in ("/bin/sleep 600", "/bin/sh -c exec /bin/sleep 600", "sleep 600"):
+            failure, signalled = self.end(self.readings({self.PID: command}))
+            self.assertIn(f"Found(ours=[], unidentified=[{self.PID}])", failure)
+            self.assertEqual(signalled, [], command)
+
+    def test_a_process_naming_the_test_folder_is_failed_and_ended(self):
+        for command in (f"/bin/sh {self.root}/stand_in_runner.sh", f"{self.root}/sleep 600"):
+            failure, signalled = self.end(self.readings({self.PID: command}))
+            self.assertIn(f"Found(ours=[{self.PID}], unidentified=[])", failure)
+            self.assertEqual(signalled, [(self.PID, signal.SIGKILL)], command)
+
+    def test_a_process_naming_another_folder_that_starts_alike_is_not_ours(self):
+        self.record_child()
+        failure, signalled = self.end(self.readings({self.PID: f"{self.tmp}-other/StandIns/sleep 600"}))
         self.assertIn(f"Found(ours=[], unidentified=[{self.PID}])", failure)
         self.assertEqual(signalled, [])
 
-    def test_a_recorded_child_still_sleeping_is_failed_and_ended(self):
-        self.record_child(seconds_ago=100)
-        failure, signalled = self.end({self.PID: (200, "/bin/sleep 600")})
-        self.assertIn(f"Found(ours=[{self.PID}], unidentified=[])", failure)
-        self.assertEqual(signalled, [(self.PID, signal.SIGKILL)])
+    def test_a_failed_ps_fails_the_check_and_signals_nothing(self):
+        self.record_child()
 
-    def test_a_recorded_id_reused_by_a_process_started_after_the_record_is_left_alone(self):
-        """The recorded child ended and the system gave its id to a process
-        started since, even one sleeping 600 or still in its exec."""
-        self.record_child(seconds_ago=100)
-        for command in ("/bin/sleep 600", "[python3]", "(python3)"):
-            self.assertEqual(self.end({self.PID: (5, command)}), (None, []), command)
-
-    def test_a_process_naming_the_test_folder_is_failed_and_ended(self):
-        failure, signalled = self.end({self.PID: (1, f"/bin/sh {self.root}/stand_in_runner.sh")})
-        self.assertIn(f"Found(ours=[{self.PID}], unidentified=[])", failure)
-        self.assertEqual(signalled, [(self.PID, signal.SIGKILL)])
-
-    def test_ps_elapsed_times_are_read_in_seconds(self):
-        self.assertEqual([elapsed_seconds(e) for e in ("00:07", "01:02", "1:00:05", "2-03:04:05")],
-                         [7, 62, 3605, 2 * 86400 + 3 * 3600 + 4 * 60 + 5])
+        def failing_ps(argv, **options):
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="ps: no access\n")
+        failure, signalled = self.end(lambda: read_process_table(run=failing_ps))
+        self.assertEqual(failure, "ps could not list the processes (exit 1): ps: no access\n")
+        self.assertEqual(signalled, [])
 
 
 def shows_command(pid, pattern, seconds=10):
