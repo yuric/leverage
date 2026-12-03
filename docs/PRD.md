@@ -1719,9 +1719,11 @@ Version 1 is done when every line below is shown to hold.
   "Team, Gemini, Claude: the run goes on with Gemini" and "Team, Claude,
   Gemini: the run goes on with Claude", which add the same four logins in the
   same order, let the owner's reorder command set two different handoff
-  orders, and assert one `credential.switched`, to the first login in the
-  owner's order, with the passed-over login's tool never running a build
-  prompt. Run by `scripts/e2e_handoff.sh`. Not proven: a run on real
+  orders, and assert one `credential.switched`, to the first eligible
+  login below Team in the owner's order, with the passed-over login's tool
+  never running a build prompt. Run by `scripts/e2e_handoff.sh`, which runs
+  each test through `scripts/swift_test_complete.py`, so a run that exits 0
+  before every test ran fails. Not proven: a run on real
   providers' tools.)
 - [ ] A login found signed out during a run hands off to the next available credential. With none available, the task is held with `credential_signed_out`, a Needs you item asks the owner to sign in again, and the work continues once a login is verified.
   (Proven: `mac/Tests/LeverageEndToEndTests/HandoffEndToEndTests.swift` "a
@@ -1765,8 +1767,12 @@ Version 1 is done when every line below is shown to hold.
   asserts that the task page has one recovery time, closed, and no longer
   than the ceiling, and `checkHandoff` that it starts at the interruption's
   event and ends at the switch or the continuing seat's first event;
-  `scripts/e2e_handoff.sh` also fails these runs if `leverage:recovery_times`
-  checks them against the default bar instead of the ceiling.
+  `scripts/e2e_handoff.sh` also runs `leverage:recovery_times` over each run
+  and rejects output that carries the literal "(default)" marker, which
+  `api/test/engine/recovery_time_test.rb` "DEFAULT_CEILING_SECONDS is the bar
+  only while the workspace has no ceiling" shows appears only while the
+  workspace has no ceiling; the script does not compare the reported ceiling
+  with 600 seconds.
   `mac/Tests/LeverageAppTests/HandoffCaptureRenderTests.swift` "the task's
   Activity tells the interruption and the return in plain language, from the
   run's log" renders each run's captured task page with the app's
