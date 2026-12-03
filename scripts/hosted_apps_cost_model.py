@@ -76,7 +76,8 @@ DYNAMODB_READ_BYTES = 4096  # a read unit reads 4 KB, an eventually consistent r
 DYNAMODB_EVENTUAL_UNITS = 0.5
 DYNAMODB_WRITE_BYTES = 1024  # a write unit writes 1 KB
 DYNAMODB_ITEM_OVERHEAD_BYTES = 100  # DynamoDB counts 100 bytes of each item's storage
-FIGURE_DAYS = 2            # hosting Jobs::FIGURE_DAYS: the days of rows each hourly run puts
+FIGURE_DAYS = 2            # hosting Jobs::FIGURE_DAYS: each hourly run reads 48 hours of router lines
+FIGURE_DATES = FIGURE_DAYS + 1  # grouped by UTC date, 48 hours touch at most three dates
 # Inputs that are Lambda invocation durations and memory sizes.
 INVOCATION_SECONDS = ("request_seconds", "app_cold_start_seconds", "wake_app_seconds", "wake_seconds",
                       "guard_asleep_seconds", "guard_awake_seconds", "deploy_seconds")
@@ -128,7 +129,8 @@ def problems(data):
             found.append(f"{name}: no numeric value")
         elif not math.isfinite(value) or value < 0:
             found.append(f"{name}: needs a finite value of 0 or more, not {value}")
-        if not str(entry.get("unit", "")).strip():
+        unit = entry.get("unit")
+        if not isinstance(unit, str) or not unit.strip():
             found.append(f"{name}: no unit")
         provenance = str(entry.get("provenance", ""))
         kind = next((k for k in PROVENANCE_KINDS if provenance.startswith(k)), None)
@@ -161,18 +163,24 @@ def one_app_awake_per_day(v, hours):
     return min(24.0, hours + v.wakes_per_day * v.pause_delay_minutes / 60)
 
 
+def measured_applies(v, in_use, hours):
+    """Whether the 7-day sample prices this case: it measured Done when 7's apps in use and hours, no other."""
+    return (v.measured_awake_hours_per_day is not None and in_use == PRD_SCENARIO["apps_in_use"]
+            and hours == PRD_SCENARIO["hours_in_use_per_day"])
+
+
 def awake_per_day(v, in_use, hours):
     """Hours a day the shared cluster is awake while `in_use` apps are used `hours` a day.
 
-    One app: its own hours and the pause delay. Several: the measured awake
-    hours a day of the 7-day sample when there are some, used as measured,
-    pauses included; else the estimated shared window and the pause delay.
+    One app: its own hours and the pause delay. Done when 7's scenario with
+    a 7-day sample: the measured awake hours, pauses included, as measured.
+    Else: the estimated shared window and the pause delay.
     """
     if in_use == 0:
         return 0.0
     if in_use == 1:
         return one_app_awake_per_day(v, hours)
-    if v.measured_awake_hours_per_day is not None:
+    if measured_applies(v, in_use, hours):
         return float(v.measured_awake_hours_per_day)
     return min(24.0, v.cluster_window_hours + v.wakes_per_day * v.pause_delay_minutes / 60)
 
@@ -202,9 +210,9 @@ def invalid(v, in_use, hours):
              f"{name}: {getattr(v, name):g} is less than Lambda's smallest {LAMBDA_MIN_MEMORY_GB:g} GB")
     need(v.edge_list_calls_per_run >= 1,
          f"edge_list_calls_per_run: {v.edge_list_calls_per_run:g} is less than the one ListKeys each reconcile makes")
-    need(1 <= v.figures_day_rows_per_app_in_use <= FIGURE_DAYS,
-         f"figures_day_rows_per_app_in_use: {v.figures_day_rows_per_app_in_use:g} is outside 1 to {FIGURE_DAYS}, "
-         "the days of rows the hourly figures put")
+    need(1 <= v.figures_day_rows_per_app_in_use <= FIGURE_DATES,
+         f"figures_day_rows_per_app_in_use: {v.figures_day_rows_per_app_in_use:g} is outside 1 to {FIGURE_DATES}, "
+         "the UTC dates the hourly figures' 48 hours can touch")
     for name in ("app_item_bytes", "name_entry_bytes", "figure_row_bytes"):
         need(getattr(v, name) >= DYNAMODB_ITEM_OVERHEAD_BYTES,
              f"{name}: {getattr(v, name):g} is less than DynamoDB's {DYNAMODB_ITEM_OVERHEAD_BYTES} bytes an item")
@@ -222,6 +230,15 @@ def invalid(v, in_use, hours):
     need(v.cold_starts_per_hour <= v.requests_per_hour,
          f"cold_starts_per_hour: {v.cold_starts_per_hour:g} is more than requests_per_hour "
          f"{v.requests_per_hour:g}; each cold start serves a request")
+    if in_use >= 1:
+        # An app in use is visited each day it is used (Done when 7: scripted
+        # visits 12 hours a day), and the day's first visit starts an environment.
+        need(v.requests_per_hour * hours >= 1,
+             f"requests_per_hour: {v.requests_per_hour:g} is less than one visit in the {hours:g} hours a day an app "
+             "is in use (Done when 7: scripted visits)")
+        need(v.cold_starts_per_hour * hours >= 1,
+             f"cold_starts_per_hour: {v.cold_starts_per_hour:g} is less than one cold start in the {hours:g} hours "
+             "a day an app is in use: the day's first visit starts an environment")
     measured = v.measured_awake_hours_per_day
     if measured is not None:
         need(measured <= 24, f"measured_awake_hours_per_day: {measured:g} is more than a day's 24 hours")
@@ -232,11 +249,15 @@ def invalid(v, in_use, hours):
         need(low <= v.cluster_window_hours <= high,
              f"cluster_window_hours: {v.cluster_window_hours:g} is outside {low:g} to {high:g}, the hours a day "
              f"{in_use} apps used {hours:g} hours a day can cover")
-        if measured is not None:
+        if measured_applies(v, in_use, hours):
             floor = one_app_awake_per_day(v, hours)
             need(floor <= measured,
                  f"measured_awake_hours_per_day: {measured:g} is less than one app's {floor:g} "
                  "(its hours and the pause delay); measure pause_delay_minutes in the same sample")
+            need(DAYS * measured >= v.idle_awake_hours,
+                 f"measured_awake_hours_per_day: {measured:g} hours a day is {DAYS * measured:.2f} hours a month, "
+                 f"less than idle_awake_hours {v.idle_awake_hours:g}; the idle cluster cannot be awake longer than "
+                 "the measured busy one, so the two disagree")
     return found
 
 
@@ -247,7 +268,14 @@ def eventual_read_units(total_bytes):
 
 def lines(v, apps, in_use, hours):
     """[(service, line, monthly USD)] for `apps` apps, `in_use` of them used `hours` a day."""
-    awake_hours = v.idle_awake_hours if in_use == 0 else max(v.idle_awake_hours, DAYS * awake_per_day(v, in_use, hours))
+    # A measurement prices its own case as measured; an estimate is never
+    # less than the idle cluster's awake hours.
+    if in_use == 0:
+        awake_hours = v.idle_awake_hours
+    elif measured_applies(v, in_use, hours):
+        awake_hours = DAYS * awake_per_day(v, in_use, hours)
+    else:
+        awake_hours = max(v.idle_awake_hours, DAYS * awake_per_day(v, in_use, hours))
     guard_runs = v.guard_runs_per_hour * HOURS
     guard_awake_runs = awake_hours * v.guard_runs_per_hour
     if guard_awake_runs > guard_runs:
@@ -270,9 +298,10 @@ def lines(v, apps, in_use, hours):
     # The hourly figures (Jobs#figures) scan the records table (Store#all_apps),
     # query each app's every daily row (Store#days) before keeping seven, update
     # each app item, which its by-account index copies, and put each app in
-    # use's rows of the last FIGURE_DAYS days; the figures table has no index.
-    figures_read_units = (eventual_read_units(apps * (v.app_item_bytes + v.other_record_bytes_per_app))
-                          + apps * eventual_read_units(v.figure_rows_per_app * v.figure_row_bytes))
+    # use's rows of the UTC dates in the last 48 hours; the figures table has no index.
+    records_scan_units = eventual_read_units(apps * (v.app_item_bytes + v.other_record_bytes_per_app))
+    weekly_warm_runs = WEEKS
+    figures_read_units = records_scan_units + apps * eventual_read_units(v.figure_rows_per_app * v.figure_row_bytes)
     figures_write_units = (apps * math.ceil(v.app_item_bytes / DYNAMODB_WRITE_BYTES) * (1 + v.index_copies)
                            + in_use * v.figures_day_rows_per_app_in_use
                            * math.ceil(v.figure_row_bytes / DYNAMODB_WRITE_BYTES))
@@ -331,7 +360,11 @@ def lines(v, apps, in_use, hours):
          + (cold_starts + app_wakes) * v.dns_queries_per_cold_start * v.dns_firewall_query_usd),
         ("DynamoDB", "Hourly figures: records scan, each app's days, its writes",
          HOURS * (figures_read_units * v.dynamodb_read_unit_usd + figures_write_units * v.dynamodb_write_unit_usd)),
-        ("DynamoDB", "Router: name reads", requests * v.name_reads_per_request * v.dynamodb_read_unit_usd),
+        ("DynamoDB", "Router: name and visitor salt reads",
+         requests * (v.name_reads_per_request + v.salt_reads_per_request) * v.dynamodb_read_unit_usd),
+        # The weekly warm (Jobs#warm) scans the records table too (Store#all_apps).
+        ("DynamoDB", "Weekly warm: records scan",
+         weekly_warm_runs * records_scan_units * v.dynamodb_read_unit_usd),
         ("DynamoDB", "Storage: items, their index copies and daily figures",
          apps * stored_bytes_per_app / GIB * v.dynamodb_storage_gb_month_usd),
         ("DynamoDB", "Hourly scan of the name table for the edge reconcile",
@@ -503,7 +536,7 @@ def doc_figures(data):
         return i, m
 
     kinds = {kind: sum(1 for entry in data["inputs"].values() if entry["provenance"].startswith(kind))
-             for kind in ("published price, ", "measured in the spike, ", "assumed, ")}
+             for kind in ("published price, ", "measured in the spike, ")}
     edge_reconcile = (by_line["Key value store: the hourly reconcile's ListKeys"][0]
                       + by_line["Hourly scan of the name table for the edge reconcile"][0])
     others = [move for swings, move, *_ in sensitivity_rows(data, apps, in_use, hours) if not swings]
@@ -536,7 +569,6 @@ def doc_figures(data):
         "others_max": f"{max(others, default=0):.2f}",
         "count.published": str(kinds["published price, "]),
         "count.measured": str(kinds["measured in the spike, "]),
-        "count.assumed": str(kinds["assumed, "]),
     }
     for name, entry in data["inputs"].items():
         if entry["value"] is not None:
@@ -553,10 +585,56 @@ def doc_figures(data):
     return figures, words
 
 
+USAGE = ("requests_per_hour", "response_kb", "cold_starts_per_hour", "io_per_request", "deploys_per_app_in_use")
+
+
+def sampled(data):
+    """[(name, entry)] of the inputs the 7-day sample of 10 apps has given."""
+    return [(name, entry) for name, entry in data["inputs"].items()
+            if entry["value"] is not None
+            and (name in NULLABLE or entry["provenance"].startswith("measured in the 7-day sample, "))]
+
+
+def evidence(data):
+    """The document's list of what the 7-day sample gave and what is assumed, from the inputs."""
+    found = sampled(data)
+    if found:
+        given = ", ".join(f"`{name}` ({number(entry['value'])} {entry['unit']})" for name, entry in found)
+        sample = (f"- **From the 7-day sample of 10 apps**: {given}. They price the month with "
+                  f"{PRD_SCENARIO['apps_in_use']} apps in use {PRD_SCENARIO['hours_in_use_per_day']} hours a day, "
+                  "as measured.\n")
+    else:
+        sample = ("- **From the 7-day sample of 10 apps**: nothing yet. The cluster's awake hours and average ACU "
+                  "in use are estimates until its figures are entered.\n")
+    assumed = [name for name, entry in data["inputs"].items() if entry["provenance"].startswith("assumed, ")]
+    return (sample + f"- **Assumed** ({len(assumed)} inputs), each with its reason in the file: "
+            + ", ".join(f"`{name}`" for name in assumed) + ".\n")
+
+
+def samples(data):
+    """The document's account of Done when 7's two samples, from the inputs."""
+    found = sampled(data)
+    if found:
+        ten = (f"- The 7-day sample of 10 apps is recorded in {len(found)} "
+               f"input{'s' if len(found) > 1 else ''}: " + ", ".join(f"`{name}`" for name, _ in found) + ".\n")
+    else:
+        ten = ("- The 7-day sample of 10 apps given scripted visits 12 hours a day is not recorded: no input "
+               "comes from it, so the cluster's awake hours (`measured_awake_hours_per_day` is empty) and "
+               "average ACU are estimates.\n")
+    idle = ("- The 7-day sample of 20 idle apps, their costs read from Cost Explorer and scaled to 1,000, is "
+            "compared with the idle column outside this model; no input records it.\n")
+    usage = [name for name in USAGE if data["inputs"][name]["provenance"].startswith("assumed, ")]
+    if usage:
+        idle += ("- The usage of an app in use is assumed, not observed (" + ", ".join(f"`{n}`" for n in usage)
+                 + "): real apps may draw more requests, larger answers and more database work.\n")
+    return ten + idle
+
+
 def doc_blocks(data):
     apps, in_use, hours = PRD_SCENARIO["apps"], PRD_SCENARIO["apps_in_use"], PRD_SCENARIO["hours_in_use_per_day"]
     return {"table": render(values(data), apps, in_use, hours, markdown=True),
-            "sensitivity": sensitivity(data, apps, in_use, hours, markdown=True)}
+            "sensitivity": sensitivity(data, apps, in_use, hours, markdown=True),
+            "evidence": evidence(data), "samples": samples(data)}
 
 
 def check_doc(data, text):
@@ -647,6 +725,11 @@ def main(argv=None):
             print(f"cost model: no input named {name}", file=sys.stderr)
             return 2
         data["inputs"][name]["value"] = value
+    if "cluster_window_hours" in parse_set(args.set) and data["inputs"]["measured_awake_hours_per_day"]["value"] is not None:
+        # An explicit window asks for the estimate: the sample measured another.
+        data["inputs"]["measured_awake_hours_per_day"]["value"] = None
+        print("cost model: --set cluster_window_hours prices the estimated window; the 7-day measurement is "
+              "not used", file=sys.stderr)
     scenario_args = args.apps is not None or args.in_use is not None or args.hours is not None
     if args.check or args.check_doc or args.write_doc:
         if scenario_args:
