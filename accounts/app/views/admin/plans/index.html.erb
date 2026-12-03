@@ -4,7 +4,10 @@
     <h1>Plans</h1>
     <p class="account-count">The Mac shows the offered plans in this order.</p>
   </div>
-  <%= link_to "New plan", new_admin_plan_path, class: "button-primary" %>
+  <div class="form-actions">
+    <%= link_to "Edit plan features", admin_settings_path(anchor: "plan-features-title"), class: "button" %>
+    <%= link_to "New plan", new_admin_plan_path, class: "button-primary" %>
+  </div>
 </div>
 
 <%= render "preview", plans: @plans.select(&:offered?), feature_lines: @feature_lines %>
@@ -40,7 +43,7 @@
           <div class="account-actions">
             <%= link_to "Edit", edit_admin_plan_path(plan), class: "button", aria: { label: "Edit #{plan.name}" } %>
             <% { "up" => (index.positive? ? @plans[index - 1] : nil), "down" => @plans[index + 1] }.each do |direction, neighbor| %>
-              <% label = "Move #{plan.name} #{direction}" %>
+              <% label = "Move #{direction} for #{plan.name} (#{plan.key})" %>
               <% if neighbor %>
                 <%= button_to "Move #{direction}", move_admin_plan_path(plan), params: { direction: direction, neighbor_key: neighbor.key },
                   class: "button", aria: { label: label } %>

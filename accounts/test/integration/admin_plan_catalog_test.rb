@@ -15,14 +15,19 @@ class AdminPlanCatalogTest < ActionDispatch::IntegrationTest
     assert_redirected_to "/admin/plans"
     admin_patch "/admin/plans/team", plan: { name: "Team & Co", includes: "<b>Shared</b>\nPriority onboarding" }
     assert_redirected_to "/admin/plans"
-    admin_post "/admin/plans/team/move", direction: "up", neighbor_key: "plus"
+    follow_redirect!
+    move_form = css_select("form[action='/admin/plans/team/move']").find do |form|
+      form.at_css("input[name='direction']")["value"] == "up"
+    end
+    assert move_form
+    post move_form["action"], params: move_form.css("input[type='hidden']").to_h { |input| [input["name"], input["value"]] }
     assert_redirected_to "/admin/plans"
     follow_redirect!
     assert_select "details summary", "Preview in app"
-    assert_select "a[href='/admin/settings#plan-features-title']", "Edit plan features"
+    assert_select ".users-heading a[href='/admin/settings#plan-features-title']", "Edit plan features"
     assert_select ".plan-preview article button, .plan-preview article a, .plan-preview article b", count: 0
     cards = css_select(".plan-preview article")
-    names = cards.map { |card| card.at_css("h3").text }
+    names = cards.map { |card| card.at_css("h2").text }
     assert_equal ["Pro", "Starter", "Team & Co", "Plus"], names
     team = cards[2]
     assert_includes team.text, "$49.50 a month"
@@ -36,7 +41,7 @@ class AdminPlanCatalogTest < ActionDispatch::IntegrationTest
     admin_patch "/admin/plans/team", plan: { offered: "0", stripe_price_id: "" }
     assert_redirected_to "/admin/plans"
     follow_redirect!
-    assert_select ".plan-preview h3", { text: "Team & Co", count: 0 }
+    assert_select ".plan-preview h2", { text: "Team & Co", count: 0 }
     assert_select "tbody a[href='/admin/plans/team/edit']", "Edit"
     assert_equal "team", Billing.plan_for_price("price_team")
     get "/subscription/plans"

@@ -882,6 +882,10 @@
   margin-block: 1rem;
 }
 
+.plan-preview h2 {
+  font-size: 1.1rem;
+}
+
 .plan-preview article {
   border: 1px solid var(--line);
   border-radius: .6rem;
@@ -889,7 +893,7 @@
   padding: .8rem;
 }
 
-.plan-preview h3,
+.plan-preview h2,
 .plan-preview article p {
   margin-block: 0 .4rem;
 }
@@ -945,6 +949,11 @@
 }
 
 @media (max-width: 47.999rem) {
+  .admin-toolbar,
+  .admin-nav {
+    flex-wrap: wrap;
+  }
+
   .admin-nav a {
     min-height: 2.75rem;
   }

@@ -106,6 +106,10 @@ module Admin
       notice = created ? "Added the #{@plan.name} plan." : "Saved the #{@plan.name} plan."
       redirect_to admin_plans_path, notice: notice, status: :see_other
     rescue ActiveRecord::RecordInvalid
+      if @unchanged_position
+        @plan.position = @unchanged_position
+        @original_position = @unchanged_position.to_s
+      end
       @errors = @plan.errors.each_with_object({}) { |error, all| all[error.attribute] ||= error.full_message }
       render view, status: :unprocessable_entity
     rescue Stripe::StripeError, Billing::NotConfigured
@@ -115,9 +119,11 @@ module Admin
 
     def check_position!(requested)
       original = position_number(@original_position)
+      current = Plan.where(id: @plan.id).pick(:position)
       if position_number(requested) == original
         @plan.restore_position!
-      elsif Plan.where(id: @plan.id).pick(:position) != original
+        @unchanged_position = current
+      elsif current != original
         @plan.errors.add(:position, "changed since you opened this plan. Reopen the editor to change its position.")
         raise ActiveRecord::RecordInvalid.new(@plan)
       else
