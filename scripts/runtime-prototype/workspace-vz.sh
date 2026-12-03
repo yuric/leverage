@@ -52,14 +52,16 @@ if [[ "$mode" == core-loop ]]; then
   mkdir "$run_dir/bin" "$run_dir/swift-home" "$run_dir/tmp"
   ln -s "$lima_executable" "$run_dir/bin/limactl"
   export PATH="$run_dir/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-  command -v swift >/dev/null
+  swift --version
   for command in docker docker-compose dockerd; do
     if command -v "$command"; then exit 1; fi
   done
   printf 'Host runtime PATH excludes Docker tools.\n'
-  for socket in /var/run/docker.sock "$HOME/.docker/run/docker.sock"; do
-    if [[ -S "$socket" ]]; then printf 'A host Docker socket is present.\n'; break; fi
-  done
+  if [[ -S /var/run/docker.sock || -S "$HOME/.docker/run/docker.sock" ]]; then
+    printf 'A host Docker socket is present.\n'
+  else
+    printf 'Neither of the two checked host Docker sockets is present.\n'
+  fi
 fi
 printf 'Private rehearsal directory: %s\n' "$run_dir"
 guest() { limactl shell "$instance" -- "$@"; }
@@ -352,7 +354,7 @@ role=$(psql -c "
 ")
 test "$role" = 't|f|f'
 printf 'API and sweep sessions use leverage_api; event INSERT allowed, UPDATE and DELETE denied.\n'
-if [[ "$phase" != graceful || "$3" == core-loop ]]; then
+if [[ "$phase" != graceful || "${3:-}" == core-loop ]]; then
   ctr -n workspace run --rm --net-host --env-file "$state/backup.env" \
     "$api" verify-log bin/rails leverage:verify_log </dev/null
 fi
@@ -423,6 +425,10 @@ restart_and_verify() {
     exit 1
   fi
   start_services "$1"
+  if [[ "$mode" == core-loop && "$1" == forced ]]; then
+    guest sudo journalctl --boot --unit leverage-probe-db --no-pager |
+      grep -F 'automatic recovery in progress' > "$run_dir/forced-postgres-recovery.log"
+  fi
   check_board "$1"
   verify_services "$1"
 }
