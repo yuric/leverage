@@ -12,6 +12,9 @@ enum ShellCopy: OwnerFacingCopy {
     case addTask, backToBoard, signOut
     case account, accountMenu, subscription, settings
     case updateApp, updateAppVersion, updateOpenFailed, updateNoLongerAvailable, updateBundleChanged, updateBusy
+    case updateFeedUnreachable, updateFeedUnreadable, updateDownloadFailed, updateExtractionFailed, updateVerificationFailed, updateInstallFailed
+    case updateMacOSTooOld, updateFailedUnknown, updateOpenDownload, updateCancel
+    case updateWhySourceBuild, updateWhyNotInApplications, updateWhyChangedSinceLaunch, updateWhyNeedsDownload
 
     // The health line at the foot of the pane (MA-23).
     case healthChecking, healthRunning, healthLate, healthAgentsStopped, healthUnreachable
@@ -73,6 +76,30 @@ enum ShellCopy: OwnerFacingCopy {
         case .updateNoLongerAvailable: "This update is no longer available."
         case .updateBundleChanged: "This copy of Leverage changed on disk. Quit and reopen Leverage before updating."
         case .updateBusy: "An update is already open. Finish or cancel it before trying again."
+        case .updateFeedUnreachable:
+            "Leverage could not reach the release feed, so it could not look for the update. Check your connection and try again."
+        case .updateFeedUnreadable:
+            "The release feed could not be read or did not pass verification. Nothing was installed. Try again later, or open the verified download."
+        case .updateDownloadFailed:
+            "The update download failed or was interrupted. Nothing was installed. Try again."
+        case .updateExtractionFailed:
+            "The update downloaded but could not be unpacked. Nothing was installed. Try again, or open the verified download."
+        case .updateVerificationFailed:
+            "The downloaded update did not pass verification. Nothing was installed. Try again, or open the verified download."
+        case .updateInstallFailed:
+            "The update could not be installed. Try again, or open the verified download."
+        case .updateMacOSTooOld: "This update needs a newer version of macOS than this Mac has. Nothing was installed."
+        case .updateFailedUnknown: "The update could not be finished. {detail}"
+        case .updateOpenDownload: "Open Download"
+        case .updateCancel: "Cancel"
+        case .updateWhySourceBuild:
+            "This copy of Leverage is a source build, so it cannot update itself. The verified download opened in your browser."
+        case .updateWhyNotInApplications:
+            "Leverage updates itself only when it is /Applications/Leverage.app or Applications/Leverage.app in your home folder. The verified download opened in your browser."
+        case .updateWhyChangedSinceLaunch:
+            "The copy of Leverage on disk changed since it opened, so it cannot update itself. The verified download opened in your browser."
+        case .updateWhyNeedsDownload:
+            "This release is installed from its download, not from inside the app. The verified download opened in your browser."
         case .account: "Account"
         case .accountMenu: "Subscription, settings and sign out"
         case .subscription: "Subscription"

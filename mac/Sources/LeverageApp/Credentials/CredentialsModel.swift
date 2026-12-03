@@ -51,6 +51,8 @@ final class CredentialsModel {
     private var failures: [UUID: String] = [:]
     private var refreshFailures: [UUID: (at: Date, line: String)] = [:]
     private(set) var pendingRemoval: CredentialRow?
+    /// The unfinished login the owner asked to remove and has not yet confirmed.
+    private(set) var pendingLoginRemoval: PendingLogin?
     private(set) var actionFailure: String?
     private var batch: Batch?
     private var batchRows: [UUID: UUID] = [:]
@@ -246,9 +248,16 @@ final class CredentialsModel {
 
     func cancelRemoval() { pendingRemoval = nil }
 
+    func askToRemovePendingLogin(_ id: UUID) {
+        pendingLoginRemoval = pendingLogins.first { $0.id == id }
+    }
+
+    func cancelPendingLoginRemoval() { pendingLoginRemoval = nil }
+
     /// The destructive action of the confirmation dialog.
     func remove(_ id: UUID, pending: Bool = false) async {
         pendingRemoval = nil
+        pendingLoginRemoval = nil
         let name = pending ? pendingLogins.first { $0.id == id }?.name : rows.first { $0.id == id }?.name
         guard let name, !renaming.contains(id),
               removing.insert(id).inserted else { return }

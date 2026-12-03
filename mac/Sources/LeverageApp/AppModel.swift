@@ -57,8 +57,8 @@ final class AppModel {
     @ObservationIgnored private var releasePause: Task<Void, Never>?
     @ObservationIgnored private var helperStop: Task<Void, Never>?
     private(set) var availableUpdate: ReleaseUpdate?
-    @ObservationIgnored private let installer = AppUpdateInstaller()
-    @ObservationIgnored private let sourceUpdate: @MainActor () async -> ReleaseUpdate?
+    @ObservationIgnored private let installer: AppUpdateInstaller
+    @ObservationIgnored private let sourceUpdate: @MainActor () async throws -> ReleaseUpdate?
     @ObservationIgnored private var sourceCheckGeneration = 0
     @ObservationIgnored private var nextSourceCheck: ContinuousClock.Instant?
     private static let sourceCheckInterval: Duration = .seconds(6 * 3600)
@@ -81,7 +81,8 @@ final class AppModel {
         runtime: any AppRuntime, makeOwnerAPI: @escaping @Sendable (URL, String?) -> any OwnerAPI,
         pollInterval: Duration = .milliseconds(500), hostedCheckInterval: Duration = .seconds(15 * 60),
         networkChanges: @escaping @Sendable () -> AsyncStream<Bool> = HostedNetworkMonitor.changes,
-        sourceUpdate: @escaping @MainActor () async -> ReleaseUpdate? = AppModel.bundledSourceUpdate
+        sourceUpdate: @escaping @MainActor () async throws -> ReleaseUpdate? = AppModel.bundledSourceUpdate,
+        installer: AppUpdateInstaller? = nil
     ) {
         self.runtime = runtime
         self.makeOwnerAPI = makeOwnerAPI
@@ -89,6 +90,7 @@ final class AppModel {
         self.hostedCheckInterval = hostedCheckInterval
         self.networkChanges = networkChanges
         self.sourceUpdate = sourceUpdate
+        self.installer = installer ?? AppUpdateInstaller()
     }
 
     // MARK: launch
@@ -159,30 +161,51 @@ final class AppModel {
         return false
     }
 
-    private static func bundledSourceUpdate() async -> ReleaseUpdate? {
+    private static func bundledSourceUpdate() async throws -> ReleaseUpdate? {
         guard ProcessInfo.processInfo.environment["LEVERAGE_UPDATE_CHECK"] != "off",
               Bundle.main.bundleIdentifier == "local.leverage.app",
               let info = Bundle.main.infoDictionary,
               let version = info["CFBundleShortVersionString"] as? String else { return nil }
-        return await ReleaseGate.sourceUpdate(version: version, revision: info["LeverageSourceRevision"] as? Int)
+        return try await ReleaseGate.sourceUpdate(version: version, revision: info["LeverageSourceRevision"] as? Int)
     }
 
     @discardableResult
     func refreshUpdate(forceSourceCheck: Bool = true) async -> ReleaseUpdate? {
-        guard isSignedIn, !isQuitting, let generation = activeSessionGeneration else { return nil }
-        if runtime.releaseGate != nil {
-            guard await releaseAllowsWork() else { return nil }
+        guard case .offered(let update) = await refreshOffer(forceSourceCheck: forceSourceCheck) else { return nil }
+        return update
+    }
+
+    /// The offer as a fresh check sees it. A check that could not read the release record
+    /// is unknown, not a withdrawn offer.
+    func currentOffer() async -> AppUpdateInstaller.OfferStatus {
+        await refreshOffer(forceSourceCheck: true)
+    }
+
+    private func refreshOffer(forceSourceCheck: Bool) async -> AppUpdateInstaller.OfferStatus {
+        guard isSignedIn, !isQuitting, let generation = activeSessionGeneration else { return .unknown }
+        var checked = true
+        if let gate = runtime.releaseGate {
+            let allowed = await releaseAllowsWork()
+            checked = gate.updateChecked
+            guard allowed else { return checked ? .notOffered : .unknown }
         } else {
-            if !forceSourceCheck, let nextSourceCheck, nextSourceCheck > .now { return availableUpdate }
+            if !forceSourceCheck, let nextSourceCheck, nextSourceCheck > .now {
+                return availableUpdate.map(AppUpdateInstaller.OfferStatus.offered) ?? .notOffered
+            }
             sourceCheckGeneration += 1
             let attempt = sourceCheckGeneration
-            let update = await sourceUpdate()
+            let update: ReleaseUpdate?
+            do { update = try await sourceUpdate() } catch { update = nil; checked = false }
             guard !Task.isCancelled, attempt == sourceCheckGeneration,
-                  generation == activeSessionGeneration, !isQuitting else { return nil }
+                  generation == activeSessionGeneration, !isQuitting else { return .unknown }
             nextSourceCheck = .now.advanced(by: Self.sourceCheckInterval)
-            availableUpdate = update
+            // A failed check keeps the offer it could not confirm, so Update App stays
+            // visible: choosing it again forces a fresh check.
+            if checked { availableUpdate = update }
         }
-        return generation == activeSessionGeneration && !isQuitting ? availableUpdate : nil
+        // A kept offer that this check could not confirm is unknown, not offered.
+        guard generation == activeSessionGeneration, !isQuitting, checked else { return .unknown }
+        return availableUpdate.map(AppUpdateInstaller.OfferStatus.offered) ?? .notOffered
     }
 
     /// Public releases already refresh while signed in. Source builds check
@@ -199,7 +222,7 @@ final class AppModel {
     }
 
     func activateUpdate(_ update: ReleaseUpdate) async -> AppUpdateInstaller.Outcome {
-        await installer.activate(update) { [weak self] in await self?.refreshUpdate() }
+        await installer.activate(update) { [weak self] in await self?.currentOffer() ?? .unknown }
     }
 
     /// The start-up screens' Check again and Try again.

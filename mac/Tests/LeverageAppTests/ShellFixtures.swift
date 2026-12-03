@@ -45,18 +45,48 @@ enum ShellFixtures {
         EventRecord(id: UUID(), workspaceID: UUID(), seq: seq, at: Date(), type: .taskCreated, actorKind: .owner)
     }
 
-    /// Waits, at most `timeout` times the run's patience, until `condition`
-    /// holds; returns whether it did.
+    /// Looks `eventually` still takes after its time is up: enough that the
+    /// code under test has had a turn on the main actor, few enough that a
+    /// wait that never holds ends near its timeout.
+    static let extraLooks = 50
+
+    /// Waits until `condition` holds; returns whether it did. It stops when
+    /// `timeout` times the run's patience has passed and `extraLooks` more
+    /// looks have been taken, or at twice that time (at least a second, so the
+    /// extra looks fit), whichever is first.
+    ///
+    /// Every app test runs on the main actor, and with the tests in
+    /// parallel a sibling's drawing or fixture work can keep the main actor
+    /// for seconds. Time spent that way is not the code under test being
+    /// slow, so the clock alone could end the wait before the code under
+    /// test had a turn; each extra look gives it one. (This is a diagnosis
+    /// from local parallel runs; CI runs the lane serially.)
+    ///
+    /// `now` and `sleep` are a test-only seam for the helper's own test; the
+    /// defaults are the real clock and `Task.sleep`.
     @MainActor
     static func eventually(
-        timeout: Duration = .seconds(20), _ condition: @MainActor () -> Bool
+        timeout: Duration = .seconds(20),
+        now clock: @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now },
+        sleep: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        _ condition: @MainActor () -> Bool
     ) async -> Bool {
-        let deadline = ContinuousClock.now + Patience.scaled(timeout)
-        while ContinuousClock.now < deadline {
+        let patient = Patience.scaled(timeout)
+        let start = clock()
+        let deadline = start + patient
+        let hardStop = start + max(patient * 2, .seconds(1))
+        var extra = extraLooks
+        while true {
             if condition() { return true }
+            let now = clock()
+            if now >= hardStop { break }
+            if now >= deadline {
+                if extra == 0 { break }
+                extra -= 1
+            }
             // Every app test runs on the main actor: a looser look leaves
             // it to the code under test.
-            try? await Task.sleep(for: .milliseconds(10))
+            await sleep(.milliseconds(10))
         }
         return condition()
     }

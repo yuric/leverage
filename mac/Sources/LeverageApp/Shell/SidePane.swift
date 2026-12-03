@@ -44,13 +44,7 @@ struct SidePane: View {
                             openingUpdate = true
                             Task {
                                 defer { openingUpdate = false }
-                                switch await app.activateUpdate(update) {
-                                case .failed: updateNotice = .updateOpenFailed
-                                case .bundleChangedOnDisk: updateNotice = .updateBundleChanged
-                                case .unavailable: updateNotice = .updateNoLongerAvailable
-                                case .busy: updateNotice = .updateBusy
-                                case .started, .downloadedInBrowser: break
-                                }
+                                updateNotice = await app.activateUpdate(update).notice
                             }
                         }
                         .id(update.buildID)

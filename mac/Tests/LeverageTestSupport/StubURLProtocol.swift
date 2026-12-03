@@ -124,10 +124,17 @@ public final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     /// Records `request` and finds its host's answer, if the host has a script.
     private static func answer(to request: URLRequest) -> Answer? {
         let scope = request.value(forHTTPHeaderField: scopeHeader).flatMap(UUID.init(uuidString:))
-        let route = Route(host: request.url?.host() ?? "", scope: scope)
+        let host = request.url?.host() ?? ""
         let body = request.httpBody ?? read(request.httpBodyStream)
         let recorded = Recorded(request: request, body: body)
         let (script, index) = lock.withLock { () -> (Script?, Int) in
+            // A script registered for "host:port" answers that port; any other
+            // request goes to the script of its host alone.
+            var route = Route(host: host, scope: scope)
+            if let port = request.url?.port {
+                let withPort = Route(host: "\(host):\(port)", scope: scope)
+                if scripts[withPort] != nil { route = withPort }
+            }
             seen[route, default: []].append(recorded)
             return (scripts[route], seen[route, default: []].count - 1)
         }
