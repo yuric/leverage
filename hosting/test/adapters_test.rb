@@ -104,10 +104,15 @@ class AdaptersTest < Minitest::Test
 
   # A paused cluster answers the Data API DatabaseResumingException while it
   # resumes, which the spike measured at about 15 seconds (checklist item 1).
-  # A deploy's database step and a teardown wait for it, up to RESUME_WAIT
-  # seconds, instead of failing at once (HA-12); the statement was
+  # Every statement waits for it, up to RESUME_WAIT seconds, instead of
+  # failing at once (ADR 0030, Waking and warm invokes); the statement was
   # cancelled, and every statement is safe to repeat.
   def test_the_data_api_waits_for_a_resuming_cluster
+    # Stubbed clients make an error class for any code they are given, so
+    # the class the adapter rescues must be one the gem itself defines.
+    gem_errors = Aws::RDSDataService::ClientApi::API.operation(:execute_statement).errors.map { |ref| ref.shape.name }
+    assert_includes gem_errors, Hosting::AwsAdapters::DataApi::RESUMING.name.split("::").last
+    assert_equal Aws::RDSDataService::Errors::ServiceError, Hosting::AwsAdapters::DataApi::RESUMING.superclass
     client = Aws::RDSDataService::Client.new(stub_responses: true, region: "us-east-1")
     answers = Array.new(3) { "DatabaseResumingException" } + [{ records: [[{ long_value: 1 }]] }]
     client.stub_responses(:execute_statement, *answers)

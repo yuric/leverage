@@ -108,24 +108,65 @@ def block_type(text, name):
     return None
 
 
+# The only service control policies that may exist before they bind
+# anything, each with the reason on its TargetIds line after
+# `# attached later:`. The region guard waits until every default VPC is
+# deleted (README, Provisioning order, steps 2 and 3).
+MAY_WAIT = {"AppsRegionGuard"}
+
+
+def parameters_that_may_be_empty(text):
+    """Parameters whose default is empty and which no unconditional Rule
+    requires to be set."""
+    names, current = set(), None
+    for line in section(text, "Parameters"):
+        match = re.match(r"^  (\w+):\s*$", line)
+        if match:
+            current = match.group(1)
+        elif current and re.match(r"^    Default: (''|\"\")\s*$", line):
+            names.add(current)
+    required, conditional = set(), False
+    for line in section(text, "Rules"):
+        if re.match(r"^  \w+:\s*$", line):
+            conditional = False
+        if line.strip().startswith("RuleCondition:"):
+            conditional = True
+        match = re.search(r"Not.*(?:Equals|EachMemberEquals).*!Ref (\w+), ''", line)
+        if match and not conditional:
+            required.add(match.group(1))
+    return names - required
+
+
+def targets_may_be_empty(code, empty_parameters):
+    """Whether a TargetIds value can resolve to no target: AWS::NoValue, an
+    empty list (an If branch included), a Ref to a parameter that may be
+    empty, or no GetAtt or Ref at all."""
+    if "AWS::NoValue" in code or re.search(r"\[\s*\]", code):
+        return True
+    if any(name in empty_parameters for name in re.findall(r"!Ref '?(\w+)", code)):
+        return True
+    return not re.search(r"!(GetAtt|Ref) ", code)
+
+
 def unattached_guards(text):
-    """The names of the service control policies whose targets are missing
-    or can be left out, so the policy can exist without binding anything.
-    A policy left unattached on purpose says so with the comment
-    `# attached later:` and its reason on its TargetIds line."""
+    """The names of the service control policies that can exist without
+    binding anything, except those in MAY_WAIT that say why."""
+    empty = parameters_that_may_be_empty(text)
     found = []
     for block in resources_of_type(text, "AWS::Organizations::Policy"):
         if not any(line.strip() == "Type: SERVICE_CONTROL_POLICY" for line in block):
             continue
+        name = block[0].strip().rstrip(":")
         targets = [line for line in block if line.strip().startswith("TargetIds:")]
         if len(targets) != 1:
-            found.append(block[0].strip().rstrip(":"))
+            found.append(name)
             continue
         code, _, comment = targets[0].partition("#")
-        if "AWS::NoValue" in code and not comment.strip().startswith("attached later:"):
-            found.append(block[0].strip().rstrip(":"))
-        elif not re.search(r"(GetAtt|Ref) ", code):
-            found.append(block[0].strip().rstrip(":"))
+        if not targets_may_be_empty(code.split(":", 1)[1], empty):
+            continue
+        if name in MAY_WAIT and comment.strip().startswith("attached later:"):
+            continue
+        found.append(name)
     return found
 
 
@@ -166,14 +207,39 @@ class PlacementGuardTest(unittest.TestCase):
         self.assertIn("- Assert: {'Fn::EachMemberEquals': [!Ref AppsSubnetIds, '']}", rules)
 
     def test_the_check_finds_an_unattached_guard(self):
-        text = ("Resources:\n  A:\n    Type: AWS::Organizations::Policy\n    Properties:\n"
-                "      Type: SERVICE_CONTROL_POLICY\n      Content: {}\n"
-                "  B:\n    Type: AWS::Organizations::Policy\n    Properties:\n"
-                "      Type: SERVICE_CONTROL_POLICY\n      TargetIds: !If [C, [!Ref X], !Ref 'AWS::NoValue']\n"
-                "  D:\n    Type: AWS::Organizations::Policy\n    Properties:\n"
-                "      Type: SERVICE_CONTROL_POLICY\n      TargetIds: [!GetAtt Account.AccountId]\n")
-        self.assertEqual(["A:", "B:"], [name + ":" for name in unattached_guards(text)])
+        def policy(name, targets):
+            line = f"      TargetIds: {targets}\n" if targets is not None else ""
+            return (f"  {name}:\n    Type: AWS::Organizations::Policy\n    Properties:\n"
+                    f"      Type: SERVICE_CONTROL_POLICY\n{line}      Content: {{}}\n")
 
+        parameters = ("Parameters:\n  Empty:\n    Type: String\n    Default: ''\n"
+                      "  Required:\n    Type: String\n    Default: ''\n"
+                      "  Root:\n    Type: String\n"
+                      "Rules:\n  MustSet:\n    Assertions:\n"
+                      "      - Assert: !Not [!Equals [!Ref Required, '']]\n"
+                      "  OnlyWhen:\n    RuleCondition: !Equals [!Ref Root, 'x']\n    Assertions:\n"
+                      "      - Assert: !Not [!Equals [!Ref Empty, '']]\n")
+        cases = {
+            "None": (None, True),
+            "NoValue": ("!If [C, [!Ref Root], !Ref 'AWS::NoValue']", True),
+            "EmptyBranch": ("!If [C, [!Ref Root], []]", True),
+            "EmptyList": ("[]", True),
+            "EmptyDefault": ("!Ref Empty", True),
+            "EmptyDefaultInList": ("[!Ref Empty]", True),
+            "NoTarget": ("[x]", True),
+            "Attached": ("[!GetAtt Account.AccountId]", False),
+            "RootRef": ("[!Ref Root]", False),
+            "RequiredByARule": ("!Ref Required", False),
+            # The marker exempts only a policy MAY_WAIT names.
+            "MarkedOnly": ("!If [C, [!Ref Root], !Ref 'AWS::NoValue']  # attached later: no reason", True),
+            "AppsRegionGuard": ("!If [C, [!Ref Root], !Ref 'AWS::NoValue']  # attached later: default VPCs", False),
+        }
+        text = parameters + "Resources:\n" + "".join(policy(name, targets) for name, (targets, _) in cases.items())
+        expected = sorted(name for name, (_, bad) in cases.items() if bad)
+        self.assertEqual(expected, sorted(unattached_guards(text)))
+        # Allow-listed but without its reason, it is still reported.
+        bare = "Resources:\n" + policy("AppsRegionGuard", "!If [C, [!Ref R], !Ref 'AWS::NoValue']")
+        self.assertEqual(["AppsRegionGuard"], unattached_guards(bare))
 
 def readme_item_4():
     """The statements of the spike checklist's item 4 in the README: the

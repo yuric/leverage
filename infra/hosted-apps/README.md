@@ -195,9 +195,12 @@ refuses a `FirewallConfig` that sets the default and the stack rolls back
 
 Each wait of a deploy or a wake, the figure that governs it and what the
 spike of 2026-12-02 measured, with its checklist item. No wait is shorter
-than a duration it must allow. The only one that was, the deploy's and a
-teardown's database statements on a paused cluster, which had no wait at
-all, now waits up to 60 seconds.
+than a duration it must allow. The only one that was, a Data API
+statement on a paused cluster, which had no wait at all, now waits up to
+60 seconds. The wait is per statement, not per step, and every Data API
+caller has it (the deploy worker's database step, a removal or account
+teardown, the hourly figures) except the minute's database guard, which
+waits for none.
 
 | Wait | Where | Value | Governed by | Measured |
 | --- | --- | --- | --- | --- |
@@ -207,7 +210,7 @@ all, now waits up to 60 seconds.
 | CloudFront's wait for the router | `OriginReadTimeout` | 45 s | HA-13: 45 s | — |
 | "Waking up" reloads, `Retry-After` | `Router#page`, `RETRY_AFTER` | 5 s | The hosting API: 5 s | — |
 | An app's function | `Deployer::TIMEOUT` | 60 s | HA-13: 60 s | An invocation the router left ran 15.7 s (item 11) |
-| A database statement while the cluster resumes | `DataApi::RESUME_WAIT` | 60 s, none for the minute's guard | HA-12; ADR 0030: about 15 s | The resume took 14.2 to 15.2 s (item 1) |
+| Each Data API statement while the cluster resumes: deploy worker, removal and teardown, figures | `DataApi::RESUME_WAIT` | 60 s per statement; none for the minute's guard | No requirement states a figure; ADR 0030, Waking and warm invokes, cites AWS's resume of about 15 s, and 30 s or more after a day asleep | The resume took 14.2 to 15.2 s (item 1) |
 | A new app function leaving Pending | `Functions::WAIT_ATTEMPTS` × `WAIT_SECONDS` | 300 s | None | 220.9 s for the first function in the network, 7.8 s for the next (item 8) |
 | Each step of a function update | The same | 300 s | None | 5.8 s and 8.0 s (item 8) |
 | The migrate event | `Deployer::TIMEOUT` | 60 s | HA-13: 60 s | 3.1 to 6.7 s (item 8) |
@@ -217,7 +220,7 @@ all, now waits up to 60 seconds.
 | A deploy request's silence | `hosted_request_timeout` | 120 s, the helper reporting every 30 s | FR-180 | Reports go on while the deploy runs, so its length does not count |
 
 Two figures disagree with what was measured. Both are
-[question 40](../../docs/IMPLEMENTATION.md#questions-for-the-owner) for the
+[question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner) for the
 owner, and until the owner answers the settings stay as they are:
 "Waking up" within 5 seconds holds for the router's own wait, but the
 visitor sees it about 1.4 seconds later, after the router's cold start,
@@ -236,8 +239,11 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   exists it is attached to the apps account. Two rules keep the three
   network parameters together, so that a subnet or group set without the
   VPC cannot leave the guard out without a word. `test_templates.py` fails
-  on any service control policy that can exist unattached, except the
-  region guard, whose `TargetIds` line says why it waits.
+  on any service control policy whose targets can resolve to none: no
+  `TargetIds`, `AWS::NoValue`, an empty list or `If` branch, or a parameter
+  with an empty default that no unconditional rule requires. Its one
+  exception, by name, is the region guard, whose `TargetIds` line says why
+  it waits.
 - The guard on disabling, deleting or changing the policy of a key covers
   every KMS key whose `leverage:key-id` tag matches `hosting-p256-*`, the
   tag each receipt key stack sets, so a new receipt key is covered without

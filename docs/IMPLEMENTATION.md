@@ -2625,7 +2625,7 @@ skeleton's pull request description, as rule AR-004 asks.
     stay deferred, not ruled out. Recorded in the hosted apps PRD's
     answer 4 and in ADR 0030's fourth amendment. The owner can correct the
     wording of this record.
-40. **Hosted apps figures the spike did not meet.** Two of the PRD's
+41. **Hosted apps figures the spike did not meet.** Two of the PRD's
     figures disagree with the spike's measurements of 2026-12-02
     ([Timeouts](../infra/hosted-apps/README.md#timeouts)). HA-17 says a
     page visit the app has not answered within 5 seconds gets "Waking
