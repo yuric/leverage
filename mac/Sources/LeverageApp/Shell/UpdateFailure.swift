@@ -1,54 +1,80 @@
 import Foundation
 
+/// Where in the update the failure happened, as far as the driver has seen:
+/// looking for the update in the release feed, or downloading it.
+enum UpdatePhase: Equatable {
+    case feed, download
+}
+
 /// The phase in which an update failed, read from the error Sparkle reports.
-/// The codes are those of Sparkle 2.9.5's `SUErrors.h`; anything not listed
-/// there keeps Sparkle's own description.
+/// Which codes reach the owner, and in what shape, comes from Sparkle 2.9.5
+/// (revision 79bc9e87); each mapping names its source line. Sparkle shows an
+/// error only through `showUpdaterError` and `showUpdateNotFoundWithError`
+/// (SPUUIBasedUpdateDriver.m, `_abortUpdateWithError`), and not for
+/// SUInstallationCanceledError (4007) or SUInstallationAuthorizeLaterError
+/// (4008), which are dismissed silently.
 enum UpdateFailure: Equatable {
-    case feedUnreachable, downloadFailed, verificationFailed, installFailed, macOSTooOld, noLongerAvailable
+    case feedUnreachable, feedUnreadable, downloadFailed, verificationFailed, installFailed, macOSTooOld
+    case noLongerAvailable
     case unknown(String)
 
     static let sparkleDomain = "SUSparkleErrorDomain"
     static let leverageDomain = "Leverage.AppUpdate"
-    /// Sparkle's `SPUNoUpdateFoundReasonKey`.
-    static let noUpdateReasonKey = "SPUNoUpdateFoundReasonKey"
+    /// The value of Sparkle's `SPUNoUpdateFoundReasonKey` (SUConstants.m:54), which is not
+    /// its symbol's name.
+    static let noUpdateReasonKey = "SUNoUpdateFoundReason"
+
+    private static let noUpdate = 1001
     private static let systemIsTooOld = 3
 
     /// The one place that turns an error's domain and code into a phase.
-    static func classify(domain: String, code: Int, noUpdateReason: Int?, description: String) -> UpdateFailure {
-        switch domain {
-        case leverageDomain:
-            return code == 1 ? .noLongerAvailable : .unknown(description)
-        case NSURLErrorDomain:
-            return .feedUnreachable
-        case sparkleDomain:
-            switch code {
-            case 1000, 1002, 1004: return .feedUnreachable
-            case 2000, 2001: return .downloadFailed
-            case 3000...3002, 4009: return .verificationFailed
-            case 4000...4008, 4010, 4012: return .installFailed
-            case 1001 where noUpdateReason == systemIsTooOld: return .macOSTooOld
-            default: return .unknown(description)
-            }
-        default:
-            return .unknown(description)
+    /// `underlying` holds the codes of the Sparkle errors nested below the top one,
+    /// outermost first.
+    static func classify(domain: String, code: Int, underlying: [Int] = [], phase: UpdatePhase,
+                         noUpdateReason: Int?, description: String) -> UpdateFailure {
+        if domain == leverageDomain, code == 1 { return .noLongerAvailable }
+        guard domain == sparkleDomain else { return .unknown(description) }
+        // SUAppcastDriver.m:161 (the feed's own signature failed, with 3002 below it) and :194
+        // (the feed did not parse). It is the feed that failed, not an archive.
+        if code == 1000 { return .feedUnreadable }
+        // A bad archive signature is SUInstallationError (4005) with SUValidationError
+        // (3002) below it: SUUpdateValidator.m:112 under SPUInstallerDriver.m:109-115.
+        if code == 3002 || underlying.contains(3002) { return .verificationFailed }
+        switch code {
+        // The feed's download failed (SUAppcastDriver.m:293) or the update's did
+        // (SPUDownloadDriver.m:100 and :264); only the phase tells them apart.
+        case 2001: return phase == .feed ? .feedUnreachable : .downloadFailed
+        // The download's temporary folder (SPUDownloader.m:262 and :271).
+        case 2000: return .downloadFailed
+        // The downloaded archive would not unarchive (SPUInstallerDriver.m:327).
+        case 3000: return .verificationFailed
+        // The installer failed (SPUInstallerDriver.m:205, :268, :286, :432, :478) or could
+        // not write to the app (SPUInstallerDriver.m:140).
+        case 4005, 4012: return .installFailed
+        // SPUBasicUpdateDriver.m:260 with the reason SPUNoUpdateFoundReasonSystemIsTooOld.
+        case noUpdate where noUpdateReason == systemIsTooOld: return .macOSTooOld
+        default: return .unknown(description)
         }
     }
 
-    init(error: Error) {
+    init(error: Error, phase: UpdatePhase) {
         let ns = error as NSError
-        let reason = (ns.userInfo[Self.noUpdateReasonKey] as? NSNumber)?.intValue
-        let direct = Self.classify(domain: ns.domain, code: ns.code, noUpdateReason: reason, description: ns.localizedDescription)
-        // A wrapper from outside Sparkle may carry Sparkle's error underneath.
-        if case .unknown = direct, let inner = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
-            self = Self(error: inner)
-        } else {
-            self = direct
+        var codes: [Int] = []
+        var next = ns.userInfo[NSUnderlyingErrorKey] as? NSError
+        while let inner = next, codes.count < 8, inner.domain == Self.sparkleDomain {
+            codes.append(inner.code)
+            next = inner.userInfo[NSUnderlyingErrorKey] as? NSError
         }
+        let reason = (ns.userInfo[Self.noUpdateReasonKey] as? NSNumber)?.intValue
+        // An unknown error keeps the words of the error Sparkle reports, not the innermost ones.
+        self = Self.classify(domain: ns.domain, code: ns.code, underlying: codes, phase: phase,
+                             noUpdateReason: reason, description: ns.localizedDescription)
     }
 
     var copy: ShellCopy {
         switch self {
         case .feedUnreachable: .updateFeedUnreachable
+        case .feedUnreadable: .updateFeedUnreadable
         case .downloadFailed: .updateDownloadFailed
         case .verificationFailed: .updateVerificationFailed
         case .installFailed: .updateInstallFailed

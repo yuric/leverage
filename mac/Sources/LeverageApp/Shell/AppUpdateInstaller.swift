@@ -8,7 +8,7 @@ import Sparkle
 @MainActor
 final class AppUpdateInstaller {
     enum Outcome: Equatable {
-        case started, browserFallback(BrowserReason), unavailable, failed, busy, bundleChangedOnDisk
+        case started, openedInBrowser(BrowserReason), unavailable, failed, busy, bundleChangedOnDisk
     }
 
     /// Why Update App cannot install in place and offers the verified download instead.
@@ -95,12 +95,12 @@ final class AppUpdateInstaller {
         guard await currentOffer() == update, !quitting, !Task.isCancelled else { return .unavailable }
         let original: Installation
         switch self.original {
-        case .failure(let reason): return .browserFallback(reason)
+        case .failure(let reason): return openInBrowser(reason)
         case .success(let installed): original = installed
         }
         guard installation() == self.original else { return .bundleChangedOnDisk }
         guard let revision = update.sourceRevision, revision > original.sourceRevision, let target = Target(update) else {
-            return .browserFallback(.releaseNeedsDownload)
+            return openInBrowser(.releaseNeedsDownload)
         }
         let authorize: Authorization = { [weak self] in
             guard let self, !self.quitting, self.installation() == .success(original), await currentOffer() == update, !Task.isCancelled else {
@@ -124,8 +124,11 @@ final class AppUpdateInstaller {
         #endif
     }
 
-    /// Opens the verified Mac download, once the owner has read why.
-    func openVerifiedDownload() -> Bool { openDownload(ReleaseGate.downloadURL) }
+    /// FR-001: a copy that cannot install in place opens the verified Mac download at once;
+    /// the outcome carries the reason, which the side pane then tells.
+    private func openInBrowser(_ reason: BrowserReason) -> Outcome {
+        openDownload(ReleaseGate.downloadURL) ? .openedInBrowser(reason) : .failed
+    }
 
     func prepareToQuit() async {
         quitting = true
@@ -187,6 +190,20 @@ final class AppUpdateInstaller {
     #endif
 }
 
+extension AppUpdateInstaller.Outcome {
+    /// The notice the side pane shows for this outcome, if any.
+    var notice: ShellCopy? {
+        switch self {
+        case .started: nil
+        case .openedInBrowser(let reason): reason.notice
+        case .failed: .updateOpenFailed
+        case .bundleChangedOnDisk: .updateBundleChanged
+        case .unavailable: .updateNoLongerAvailable
+        case .busy: .updateBusy
+        }
+    }
+}
+
 #if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
 @MainActor
 private final class SparkleSession: NSObject, SPUUpdaterDelegate {
@@ -244,6 +261,8 @@ class FreshUpdateDriver: SPUStandardUserDriver {
     private var quitWaiters: [CheckedContinuation<Void, Never>] = []
     private var mayHaveStagedUpdate = false
     private(set) var authorizedToInstall = false
+    /// Where the update is: looking in the feed until an update is found, then downloading it.
+    private(set) var phase: UpdatePhase = .feed
     /// Opens the verified download from a failure alert that offers it.
     var openDownload: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
@@ -260,7 +279,10 @@ class FreshUpdateDriver: SPUStandardUserDriver {
         mayHaveStagedUpdate = true
         matchedItem = false
         authorizedToInstall = false
+        phase = .feed
     }
+
+    func enterDownloadPhase() { phase = .download }
 
     func matches(_ item: SUAppcastItem) -> Bool {
         item.installationType == "application" && !item.isInformationOnlyUpdate && target?.matches(version: item.versionString,
@@ -288,6 +310,7 @@ class FreshUpdateDriver: SPUStandardUserDriver {
 
     func offer(_ item: SUAppcastItem, stage: SPUUserUpdateStage, reply: @escaping Reply,
                present: (@escaping Reply) -> Void) {
+        enterDownloadPhase()
         matchedItem = matches(item)
         mayHaveStagedUpdate = stage == .installing
         guard matchedItem, stage != .installing, !quitting else {
@@ -300,6 +323,7 @@ class FreshUpdateDriver: SPUStandardUserDriver {
 
     override func showDownloadInitiated(cancellation: @escaping () -> Void) {
         if quitting { cancellation(); return }
+        enterDownloadPhase()
         cancelDownload = cancellation
         super.showDownloadInitiated(cancellation: { [weak self] in
             self?.cancelDownload = nil
@@ -402,13 +426,22 @@ class FreshUpdateDriver: SPUStandardUserDriver {
     override func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
         mayHaveStagedUpdate = false
         if quitting { acknowledgement(); return }
-        presentFailure(UpdateFailure(error: error), acknowledgement: acknowledgement)
+        closeSparkleWindows()
+        presentFailure(UpdateFailure(error: error, phase: phase), acknowledgement: acknowledgement)
     }
 
     override func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
         mayHaveStagedUpdate = false
         if quitting { acknowledgement(); return }
-        presentFailure(UpdateFailure(error: error), acknowledgement: acknowledgement)
+        closeSparkleWindows()
+        presentFailure(UpdateFailure(error: error, phase: phase), acknowledgement: acknowledgement)
+    }
+
+    /// Sparkle's own showUpdaterError closes its checking and status windows before it
+    /// alerts (SPUStandardUserDriver.m:587-590, both private). Its public dismissal closes
+    /// the same windows, and Sparkle calls it again after the acknowledgement.
+    private func closeSparkleWindows() {
+        super.dismissUpdateInstallation()
     }
 
     override func dismissUpdateInstallation() {

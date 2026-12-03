@@ -202,9 +202,6 @@ final class AppModel {
         await installer.activate(update) { [weak self] in await self?.refreshUpdate() }
     }
 
-    /// Opens the verified Mac download after the owner has read why Update App could not install.
-    func openVerifiedDownload() -> Bool { installer.openVerifiedDownload() }
-
     /// The start-up screens' Check again and Try again.
     func checkAgain() async { await start() }
 

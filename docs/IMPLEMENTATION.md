@@ -2625,6 +2625,13 @@ skeleton's pull request description, as rule AR-004 asks.
     stay deferred, not ruled out. Recorded in the hosted apps PRD's
     answer 4 and in ADR 0030's fourth amendment. The owner can correct the
     wording of this record.
+43. **Update App failure and fallback wording.** The PRD fixes none of it.
+    The failure phases named (feed, download, verification, install, macOS
+    too old), their wording, and the three fallback reasons beyond a source
+    build (not in an Applications folder, changed on disk since launch, a
+    release installed from its download) are the implementer's. The
+    download still opens at once on a source build (FR-001); the notice
+    only says why. The owner can correct the wording.
 
 ## Waiting for the owner
 
@@ -2780,10 +2787,3 @@ changes they need are separate pull requests.
    helper's result with the new Needs you item Live app change failed,
    Stop in place of Waive while a deploy waits for approval, and the
    teardowns that leave no app stranded.
-9. **Update App failure and fallback wording.** Chosen, no PRD change: a
-   failed update names its phase (feed, download, verification, install, macOS
-   too old), and a copy that cannot install in place shows why before anything
-   opens, with Open Download and Cancel buttons, so the download opens on a
-   second choice. A release with no source revision is a fourth reason. The
-   PRD does not fix any failure text. If you want the download to open
-   straight after the notice, say so.

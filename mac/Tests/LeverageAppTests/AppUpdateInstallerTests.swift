@@ -19,23 +19,37 @@ struct AppUpdateInstallerTests {
         var opened: [URL] = []
         let driver = AppUpdateInstaller(installation: { .failure(.sourceBuild) }, openDownload: { opened.append($0); return true })
         #expect(await driver.activate(update, currentOffer: { nil }) == .unavailable)
-        // The reason comes first: nothing opens until the owner chooses the download.
-        #expect(await driver.activate(update, currentOffer: { update }) == .browserFallback(.sourceBuild))
         #expect(opened.isEmpty)
-        #expect(driver.openVerifiedDownload())
+        // FR-001: the verified download opens at once, and the outcome carries the reason.
+        #expect(await driver.activate(update, currentOffer: { update }) == .openedInBrowser(.sourceBuild))
         #expect(opened == [ReleaseGate.downloadURL])
     }
 
-    @Test func eachIneligibleInstallationReportsItsOwnReason() async {
+    @Test func eachIneligibleInstallationOpensTheDownloadWithItsOwnReason() async {
         for reason in [AppUpdateInstaller.BrowserReason.sourceBuild, .notInApplications, .changedSinceLaunch] {
-            let driver = AppUpdateInstaller(installation: { .failure(reason) }, openDownload: { _ in true })
-            #expect(await driver.activate(update, currentOffer: { update }) == .browserFallback(reason))
+            var opened: [URL] = []
+            let driver = AppUpdateInstaller(installation: { .failure(reason) }, openDownload: { opened.append($0); return true })
+            #expect(await driver.activate(update, currentOffer: { update }) == .openedInBrowser(reason))
+            #expect(opened == [ReleaseGate.downloadURL])
         }
     }
 
-    @Test func anUnopenedDownloadIsReported() {
+    @Test func sourceBuildReportsAnUnopenedDownload() async {
         let driver = AppUpdateInstaller(installation: { .failure(.sourceBuild) }, openDownload: { _ in false })
-        #expect(!driver.openVerifiedDownload())
+        #expect(await driver.activate(update, currentOffer: { update }) == .failed)
+    }
+
+    @Test func theSidePaneShowsTheReasonAfterTheDownloadOpenedAndTheFailureWhenItDidNot() {
+        typealias Outcome = AppUpdateInstaller.Outcome
+        #expect(Outcome.openedInBrowser(.sourceBuild).notice == .updateWhySourceBuild)
+        #expect(Outcome.openedInBrowser(.notInApplications).notice == .updateWhyNotInApplications)
+        #expect(Outcome.openedInBrowser(.changedSinceLaunch).notice == .updateWhyChangedSinceLaunch)
+        #expect(Outcome.openedInBrowser(.releaseNeedsDownload).notice == .updateWhyNeedsDownload)
+        #expect(Outcome.failed.notice == .updateOpenFailed)
+        #expect(Outcome.bundleChangedOnDisk.notice == .updateBundleChanged)
+        #expect(Outcome.unavailable.notice == .updateNoLongerAvailable)
+        #expect(Outcome.busy.notice == .updateBusy)
+        #expect(Outcome.started.notice == nil)
     }
 
     @Test func staleSignedBundleCannotStartOrContinueAnInstall() async {
@@ -82,7 +96,7 @@ struct AppUpdateInstallerTests {
         )
         let driver = AppUpdateInstaller(installation: { .success(installed) }, openDownload: { $0 == ReleaseGate.downloadURL },
             startInPlace: { _, _ in .failed })
-        #expect(await driver.activate(legacy, currentOffer: { legacy }) == .browserFallback(.releaseNeedsDownload))
+        #expect(await driver.activate(legacy, currentOffer: { legacy }) == .openedInBrowser(.releaseNeedsDownload))
     }
 }
 
@@ -199,13 +213,23 @@ private final class FailureDriver: FreshUpdateDriver {
 extension AppUpdateInstallerTests {
     @Test func sparkleErrorsAreToldByPhaseAndAcknowledged() {
         let driver = FailureDriver(hostBundle: .main, delegate: nil)
+        let sparkle = UpdateFailure.sparkleDomain
         var acknowledged = 0
-        driver.showUpdaterError(NSError(domain: "SUSparkleErrorDomain", code: 3001), acknowledgement: { acknowledged += 1 })
-        driver.showUpdateNotFoundWithError(NSError(domain: "SUSparkleErrorDomain", code: 1001, userInfo: [
-            "SPUNoUpdateFoundReasonKey": NSNumber(value: 3)]), acknowledgement: { acknowledged += 1 })
+        // A bad archive signature, as Sparkle nests it (SUUpdateValidator.m:112).
+        let signature = NSError(domain: sparkle, code: 4005, userInfo: [
+            NSUnderlyingErrorKey: NSError(domain: sparkle, code: 3002)])
+        driver.showUpdaterError(signature, acknowledgement: { acknowledged += 1 })
+        driver.showUpdateNotFoundWithError(NSError(domain: sparkle, code: 1001, userInfo: [
+            SPUNoUpdateFoundReasonKey: NSNumber(value: 3)]), acknowledgement: { acknowledged += 1 })
         driver.showUpdaterError(FreshUpdateDriver.invalidRelease, acknowledgement: { acknowledged += 1 })
-        #expect(driver.failures == [.verificationFailed, .macOSTooOld, .noLongerAvailable])
-        #expect(acknowledged == 3)
+        // The same code, in the feed's phase and then the download's.
+        let transfer = NSError(domain: sparkle, code: 2001)
+        driver.showUpdaterError(transfer, acknowledgement: { acknowledged += 1 })
+        driver.enterDownloadPhase()
+        driver.showUpdaterError(transfer, acknowledgement: { acknowledged += 1 })
+        #expect(driver.failures == [.verificationFailed, .macOSTooOld, .noLongerAvailable, .feedUnreachable, .downloadFailed])
+        #expect(SPUNoUpdateFoundReasonKey == UpdateFailure.noUpdateReasonKey)
+        #expect(acknowledged == 5)
     }
 
     @Test func frameworkParsesSignedFeedAndQuitCancelsUnansweredOrSuspendedReadyReply() async throws {
@@ -281,7 +305,9 @@ extension AppUpdateInstallerTests {
         var authorizations = 0
         driver.configure(target: target) { authorizations += 1; return true }
         var replies: [SPUUserUpdateChoice] = []
+        #expect(driver.phase == .feed)
         driver.offer(item, stage: .notDownloaded, reply: { replies.append($0) }, present: driver.presentFound)
+        #expect(driver.phase == .download)
         try #require(await ShellFixtures.eventually { replies.count == 1 })
         #expect(!driver.authorizedToInstall)
         driver.showReady(toInstallAndRelaunch: { replies.append($0) })

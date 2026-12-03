@@ -3,66 +3,109 @@ import Testing
 @testable import LeverageApp
 
 /// How a failed update is told to the owner: the phase that failed, in plain words.
+/// The errors below are shaped the way Sparkle 2.9.5 (revision 79bc9e87) builds them; each
+/// names its source line, so the table does not just repeat the mapping.
 struct AppUpdateFailureTests {
     private static let sparkle = UpdateFailure.sparkleDomain
 
-    private static let table: [(String, Int, UpdateFailure)] = [
-        (sparkle, 1000, .feedUnreachable), (sparkle, 1002, .feedUnreachable), (sparkle, 1004, .feedUnreachable),
-        (NSURLErrorDomain, NSURLErrorNotConnectedToInternet, .feedUnreachable),
-        (sparkle, 2000, .downloadFailed), (sparkle, 2001, .downloadFailed),
-        (sparkle, 3000, .verificationFailed), (sparkle, 3001, .verificationFailed),
-        (sparkle, 3002, .verificationFailed), (sparkle, 4009, .verificationFailed),
-        (sparkle, 4000, .installFailed), (sparkle, 4001, .installFailed), (sparkle, 4002, .installFailed),
-        (sparkle, 4003, .installFailed), (sparkle, 4004, .installFailed), (sparkle, 4005, .installFailed),
-        (sparkle, 4006, .installFailed), (sparkle, 4007, .installFailed), (sparkle, 4008, .installFailed),
-        (sparkle, 4010, .installFailed), (sparkle, 4012, .installFailed),
-        (UpdateFailure.leverageDomain, 1, .noLongerAvailable),
+    private static func error(_ code: Int, domain: String = sparkle, _ info: [String: Any] = [:],
+                              under: NSError? = nil) -> NSError {
+        var info = info
+        if let under { info[NSUnderlyingErrorKey] = under }
+        return NSError(domain: domain, code: code, userInfo: info)
+    }
+
+    struct Shape: CustomStringConvertible, Sendable {
+        let source: String
+        let build: @Sendable () -> NSError
+        let phase: UpdatePhase
+        let expected: UpdateFailure
+        var description: String { source }
+    }
+
+    private static let shapes: [Shape] = [
+        // The feed's signature check fails: parse error 1000 with the verification error below.
+        Shape(source: "SUAppcastDriver.m:161", build: { error(1000, under: error(3002)) }, phase: .feed,
+              expected: .feedUnreadable),
+        Shape(source: "SUAppcastDriver.m:194", build: { error(1000) }, phase: .feed, expected: .feedUnreadable),
+        // The feed cannot be downloaded: 2001 over a URL error.
+        Shape(source: "SUAppcastDriver.m:293",
+              build: { error(2001, under: error(NSURLErrorNotConnectedToInternet, domain: NSURLErrorDomain)) },
+              phase: .feed, expected: .feedUnreachable),
+        // The update itself cannot be downloaded: the same code 2001, later.
+        Shape(source: "SPUDownloadDriver.m:100", build: { error(2001, under: error(-1005, domain: NSURLErrorDomain)) },
+              phase: .download, expected: .downloadFailed),
+        Shape(source: "SPUDownloader.m:262", build: { error(2000) }, phase: .download, expected: .downloadFailed),
+        // A bad archive signature: 4005 over the installer's 4005 over 3002.
+        Shape(source: "SPUInstallerDriver.m:109-115 over SUUpdateValidator.m:112",
+              build: { error(4005, under: error(4005, under: error(3002))) }, phase: .download,
+              expected: .verificationFailed),
+        Shape(source: "SPUInstallerDriver.m:109-115 with the validator's error directly below",
+              build: { error(4005, under: error(3002)) }, phase: .download, expected: .verificationFailed),
+        Shape(source: "SPUInstallerDriver.m:327", build: { error(3000, under: error(3000)) }, phase: .download,
+              expected: .verificationFailed),
+        // The installer cannot run or fails.
+        Shape(source: "SPUInstallerDriver.m:205", build: { error(4005, under: error(4005)) }, phase: .download,
+              expected: .installFailed),
+        Shape(source: "SPUInstallerDriver.m:432", build: { error(4005) }, phase: .download, expected: .installFailed),
+        Shape(source: "SPUInstallerDriver.m:140",
+              build: { error(4012, under: error(4005, under: NSError(domain: NSCocoaErrorDomain, code: 513))) },
+              phase: .download, expected: .installFailed),
+        // The system is too old: no update, with the reason's value 3 under the key's string value.
+        Shape(source: "SPUBasicUpdateDriver.m:260 and SUConstants.m:54",
+              build: { error(1001, ["SUNoUpdateFoundReason": NSNumber(value: 3)]) }, phase: .feed, expected: .macOSTooOld),
+        // Leverage's own refusal of a feed item that is not the approved release (FreshUpdateDriver.invalidRelease).
+        Shape(source: "Leverage.AppUpdate code 1",
+              build: { error(1, domain: UpdateFailure.leverageDomain) }, phase: .feed, expected: .noLongerAvailable),
     ]
 
-    @Test("each Sparkle code and Leverage's own error maps to the phase that failed", arguments: table)
-    func mapsCodesToPhases(row: (String, Int, UpdateFailure)) {
-        #expect(UpdateFailure.classify(domain: row.0, code: row.1, noUpdateReason: nil, description: "x") == row.2)
+    @Test("each error shaped as Sparkle builds it maps to the phase that failed", arguments: shapes)
+    func mapsSparkleShapesToPhases(shape: Shape) {
+        #expect(UpdateFailure(error: shape.build(), phase: shape.phase) == shape.expected, "\(shape.source)")
     }
 
-    @Test func aTooOldSystemIsTold() {
-        #expect(UpdateFailure.classify(domain: Self.sparkle, code: 1001, noUpdateReason: 3, description: "x") == .macOSTooOld)
+    @Test func aFailedFeedSignatureNeverSaysToCheckTheConnection() {
+        let failure = UpdateFailure(error: Self.error(1000, under: Self.error(3002)), phase: .feed)
+        #expect(!failure.message.lowercased().contains("connection"))
+        #expect(UpdateFailure.feedUnreachable.message.lowercased().contains("connection"))
     }
 
-    @Test("unknown codes and other no-update reasons keep Sparkle's own words", arguments: [
+    @Test func thePhaseTellsAFeedFromADownloadFailure() {
+        let download = Self.error(2001)
+        #expect(UpdateFailure(error: download, phase: .feed) == .feedUnreachable)
+        #expect(UpdateFailure(error: download, phase: .download) == .downloadFailed)
+    }
+
+    @Test("the macOS-too-old key is the string Sparkle stores, not its symbol's name")
+    func theNoUpdateKeyIsSparkles() {
+        // SUConstants.m:54: SPUNoUpdateFoundReasonKey = @"SUNoUpdateFoundReason".
+        #expect(UpdateFailure.noUpdateReasonKey == "SUNoUpdateFoundReason")
+        let named = Self.error(1001, ["SPUNoUpdateFoundReasonKey": NSNumber(value: 3)])
+        #expect(UpdateFailure(error: named, phase: .feed) != .macOSTooOld)
+    }
+
+    @Test("codes Sparkle does not surface to the owner, and other reasons, keep the top error's own words", arguments: [
         (UpdateFailure.sparkleDomain, 9999, Optional<Int>.none), (UpdateFailure.sparkleDomain, 5000, nil),
         (UpdateFailure.sparkleDomain, 1001, 1), (UpdateFailure.sparkleDomain, 1001, 5), (UpdateFailure.sparkleDomain, 1001, nil),
         ("Other.Domain", 2001, nil), (UpdateFailure.leverageDomain, 2, nil),
     ])
-    func unknownCodesCarryTheDescription(row: (String, Int, Int?)) {
-        let failure = UpdateFailure.classify(domain: row.0, code: row.1, noUpdateReason: row.2, description: "Sparkle said so")
+    func unknownCodesCarryTheTopDescription(row: (String, Int, Int?)) {
+        var info: [String: Any] = [NSLocalizedDescriptionKey: "Sparkle said so"]
+        info[NSUnderlyingErrorKey] = NSError(domain: NSPOSIXErrorDomain, code: 2, userInfo: [NSLocalizedDescriptionKey: "No such file"])
+        if let reason = row.2 { info[UpdateFailure.noUpdateReasonKey] = NSNumber(value: reason) }
+        let failure = UpdateFailure(error: NSError(domain: row.0, code: row.1, userInfo: info), phase: .download)
         #expect(failure == .unknown("Sparkle said so"))
         #expect(failure.message.contains("Sparkle said so"))
+        #expect(!failure.message.contains("No such file"))
     }
 
     @Test func verificationSaysNothingWasInstalledAndOnlyHelpfulCasesOfferTheDownload() {
         #expect(UpdateFailure.verificationFailed.message.lowercased().contains("nothing was installed"))
         #expect(UpdateFailure.noLongerAvailable.message == "This update is no longer available.")
-        let offers = [UpdateFailure.feedUnreachable, .downloadFailed, .verificationFailed, .installFailed, .unknown("x")]
+        let offers = [UpdateFailure.feedUnreachable, .feedUnreadable, .downloadFailed, .verificationFailed, .installFailed, .unknown("x")]
         for failure in offers { #expect(failure.offersDownload, "\(failure)") }
         for failure in [UpdateFailure.macOSTooOld, .noLongerAvailable] { #expect(!failure.offersDownload, "\(failure)") }
-        let phases: [UpdateFailure] = [.feedUnreachable, .downloadFailed, .verificationFailed, .installFailed, .macOSTooOld]
+        let phases: [UpdateFailure] = [.feedUnreachable, .feedUnreadable, .downloadFailed, .verificationFailed, .installFailed, .macOSTooOld]
         #expect(Set(phases.map(\.message)).count == phases.count)
-    }
-
-    @Test func theErrorOverloadReadsDomainCodeReasonAndDescription() {
-        let tooOld = NSError(domain: Self.sparkle, code: 1001, userInfo: [
-            NSLocalizedDescriptionKey: "d", UpdateFailure.noUpdateReasonKey: NSNumber(value: 3)])
-        #expect(UpdateFailure(error: tooOld) == .macOSTooOld)
-        let download = NSError(domain: Self.sparkle, code: 2001, userInfo: nil)
-        #expect(UpdateFailure(error: download) == .downloadFailed)
-        let wrapped = NSError(domain: "Other", code: 7, userInfo: [NSUnderlyingErrorKey: download])
-        #expect(UpdateFailure(error: wrapped) == .downloadFailed)
-    }
-
-    @Test func ineligibleInstallationsNameTheirReason() {
-        let reasons: [AppUpdateInstaller.BrowserReason] = [.sourceBuild, .notInApplications, .changedSinceLaunch, .releaseNeedsDownload]
-        #expect(Set(reasons.map(\.notice.text)).count == reasons.count)
-        #expect(AppUpdateInstaller.BrowserReason.sourceBuild.notice.text.lowercased().contains("source build"))
-        #expect(AppUpdateInstaller.BrowserReason.notInApplications.notice.text.contains("Applications"))
     }
 }
