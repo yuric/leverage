@@ -78,6 +78,42 @@ struct SubscriptionRenderTests {
         #expect(pro.lowerBound < starter.lowerBound && starter.lowerBound < plus.lowerBound)
     }
 
+    @Test("the chooser wraps the ordered catalog at narrow widths")
+    func narrowCatalog() throws {
+        let names = ["Orbit", "Nova", "Comet", "Lunar"]
+        let plans = names.map {
+            SubscriptionPlanDetails(key: $0.lowercased(), name: $0, amountCents: 700,
+                                    includes: ["Includes extended reporting and collaborative planning"])
+        }
+        let one = Rig(plans: Array(plans.prefix(1)))
+        let single = try text(of: SubscriptionContent(model: one.page, email: nil), width: 360, height: 350)
+        #expect(shows(single, ["Choose Orbit", "collaborative planning", "Apple Pay, Link or a card"]))
+
+        let many = Rig(plans: plans)
+        let wrapped = try text(of: SubscriptionContent(model: many.page, email: nil), width: 360, height: 900)
+        #expect(shows(wrapped, names.map { "Choose \($0)" } + ["Apple Pay, Link or a card"]))
+        let buttons = try names.map { name in try #require(wrapped.range(of: "Choose \(name)")).lowerBound }
+        #expect(buttons == buttons.sorted())
+    }
+
+    @Test("Change plan leaves its dismissal button visible with more plans than fit")
+    func changePlanWithManyCards() throws {
+        let names = ["Orbit", "Nova", "Comet", "Lunar", "Aurora", "Solar", "Meteor"]
+        let plans = names.map {
+            SubscriptionPlanDetails(key: $0.lowercased(), name: $0, amountCents: 700,
+                                    includes: ["Includes extended reporting and collaborative planning"])
+        }
+        let rig = Rig(stored: SubscriptionSnapshot(
+            .active(plan: SubscriptionPlan(key: "orbit"), renewsOn: SubscriptionPageModelTests.renews)),
+            plans: plans)
+        rig.page.showChangePlan()
+        let sheet = SubscriptionSheet(model: rig.page, email: nil)
+        let visible = try text(of: sheet, width: 660, height: 290)
+        #expect(shows(visible, ["Change plan", "Orbit", "Nova", "Comet", "Cancel"]))
+        let narrow = try text(of: sheet, width: 360, height: 290)
+        #expect(shows(narrow, ["Change plan", "Orbit", "Your plan", "Cancel"]))
+    }
+
     @Test("an active subscription shows the plan, next payment, payment method, receipts and Cancel (FR-012)")
     func active() throws {
         let rig = Rig(stored: SubscriptionSnapshot(

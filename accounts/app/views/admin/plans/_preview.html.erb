@@ -1,0 +1,18 @@
+<details class="admin-panel plan-preview">
+  <summary>Preview in app</summary>
+  <div class="plan-preview-cards">
+    <% plans.each do |plan| %>
+      <article>
+        <h3><%= plan.name %></h3>
+        <p><%= plan.price_text %></p>
+        <ul class="plan-lines">
+          <% (feature_lines[plan.key] + plan.includes).each do |line| %>
+            <li><%= line %></li>
+          <% end %>
+          <li><%= plan.support %></li>
+        </ul>
+      </article>
+    <% end %>
+  </div>
+  <%= link_to "Edit plan features", admin_settings_path(anchor: "plan-features-title") %>
+</details>

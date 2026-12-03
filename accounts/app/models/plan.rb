@@ -43,6 +43,32 @@ class Plan < ApplicationRecord
   # A new plan starts with the features of No subscription (FR-189).
   after_create { PlanFeature.copy_defaults_to(key) }
 
+  # The caller holds the admin write lock and has checked both neighbors.
+  def self.swap_positions!(plans, index, neighbor_index)
+    ordered = plans.dup
+    ordered[index], ordered[neighbor_index] = ordered[neighbor_index], ordered[index]
+    slots = plans.map(&:position)
+    assignments = ordered.zip(slots)
+
+    # If exchanging slots would let the database's key tie-break undo the
+    # desired order, assign consecutive positions to make the order explicit.
+    tied_pairs = assignments.each_cons(2).select { |left, right| left.last == right.last }
+    if tied_pairs.any?
+      key_ranks = order(:key).pluck(:key).each_with_index.to_h
+      if tied_pairs.any? { |left, right| key_ranks.fetch(left.first.key) > key_ranks.fetch(right.first.key) }
+        assignments = ordered.zip(1..ordered.length)
+      end
+    end
+
+    now = Time.current
+    assignments.each do |plan, position|
+      next if plan.position == position
+
+      raise ActiveRecord::RecordNotFound unless plan.update_columns(position: position, updated_at: now)
+      yield
+    end
+  end
+
   def self.human_attribute_name(attribute, options = {})
     NAMES[attribute.to_s] || super
   end
@@ -63,10 +89,14 @@ class Plan < ApplicationRecord
     offered.pick(Arel.sql("COUNT(*) > 0 AND COUNT(*) = COUNT(stripe_price_id)")) == true
   end
 
+  def self.minor_units_per_major(currency)
+    ZERO_DECIMAL.include?(currency.to_s.downcase) ? 1 : 100
+  end
+
   # "$20", "$7.50", "€9", or "12.50 CHF" for a currency without a symbol.
   def self.amount_text(cents, currency)
     currency = currency.to_s.downcase
-    major = ZERO_DECIMAL.include?(currency) ? BigDecimal(cents) : BigDecimal(cents) / 100
+    major = BigDecimal(cents) / minor_units_per_major(currency)
     number = (major % 1).zero? ? major.to_i.to_s : format("%.2f", major)
     symbol = SYMBOLS[currency]
     symbol ? "#{symbol}#{number}" : "#{number} #{currency.upcase}"
@@ -77,7 +107,7 @@ class Plan < ApplicationRecord
   end
 
   def public_attributes
-    attributes.slice(*PUBLIC)
+    attributes.slice(*PUBLIC).merge("minor_units_per_major" => self.class.minor_units_per_major(currency))
   end
 
   # One line per entry; blank lines are dropped.

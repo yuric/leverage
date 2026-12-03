@@ -857,6 +857,43 @@
   padding: 0;
 }
 
+.plan-preview {
+  margin-block: 1rem;
+}
+
+.admin .plans-table .account-actions {
+  flex-wrap: wrap;
+}
+
+.plan-preview .plan-lines {
+  list-style: disc;
+  padding-inline-start: 1.2rem;
+}
+
+.plan-preview summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.plan-preview-cards {
+  display: grid;
+  gap: .8rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  margin-block: 1rem;
+}
+
+.plan-preview article {
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  overflow-wrap: anywhere;
+  padding: .8rem;
+}
+
+.plan-preview h3,
+.plan-preview article p {
+  margin-block: 0 .4rem;
+}
+
 .admin .plan-features-lines {
   margin-block: 1rem;
   max-width: 36rem;

@@ -115,7 +115,8 @@ struct SubscriptionPlanCards: View {
     let choose: (SubscriptionPlan) -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        let size: GridItem.Size = plans.count == 1 ? .flexible() : .adaptive(minimum: 180)
+        LazyVGrid(columns: [GridItem(size, spacing: 12, alignment: .topLeading)], spacing: 12) {
             ForEach(plans) { details in
                 card(details)
             }
@@ -127,6 +128,7 @@ struct SubscriptionPlanCards: View {
         return VStack(alignment: .leading, spacing: 10) {
             Text(verbatim: details.name)
                 .font(.system(size: Tokens.FontSize.head, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(verbatim: SubscriptionCopy.price(details, clock: clock))
                     .font(.system(size: 26, weight: .bold))
@@ -147,7 +149,9 @@ struct SubscriptionPlanCards: View {
                 .disabled(true)
             } else {
                 Button { choose(plan) } label: {
-                    Text(SubscriptionCopy.choose(plan, plans: plans)).frame(maxWidth: .infinity)
+                    Text(SubscriptionCopy.choose(plan, plans: plans))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(isWorking)
@@ -395,7 +399,7 @@ struct SubscriptionSheet: View {
         }
         .font(.system(size: Tokens.FontSize.body))
         .padding(Tokens.Spacing.sheet)
-        .frame(width: sheetWidth)
+        .frame(idealWidth: sheetWidth, maxWidth: sheetWidth)
         .interactiveDismissDisabled(isWaiting || model.isWorking)
     }
 
@@ -484,13 +488,18 @@ struct SubscriptionSheet: View {
     private var changePlan: some View {
         VStack(alignment: .leading, spacing: 12) {
             title(SubscriptionCopy.changePlanTitle.text)
-            SubscriptionPlanCards(
-                plans: model.offeredPlans, current: model.subscription.currentPlan, isWorking: model.isWorking,
-                clock: model.subscription.clock
-            ) { plan in
-                Task { await model.changePlan(to: plan) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    SubscriptionPlanCards(
+                        plans: model.offeredPlans, current: model.subscription.currentPlan, isWorking: model.isWorking,
+                        clock: model.subscription.clock
+                    ) { plan in
+                        Task { await model.changePlan(to: plan) }
+                    }
+                    note(SubscriptionCopy.changePlanNote.text)
+                }
             }
-            note(SubscriptionCopy.changePlanNote.text)
+            .frame(idealHeight: 380, maxHeight: 380)
         }
     }
 
