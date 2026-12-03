@@ -191,7 +191,11 @@ on all three boots at 60 events. The imported API manifest was
 built from the API tree of `e99eff47`, identical at `aca03795`. The
 launcher detected a host Docker socket. It excluded the Docker tools
 from its command path. On a clean checkout of `3bcf6c00`, the isolated
-Swift core loop passed in 16.402 s. On the forced boot PostgreSQL
+Apple Swift 6.3.3 core loop passed in 16.402 s. The host Docker socket
+was present. The script imported the same API manifest
+`sha256:7b8851cb0c0c5cca9634228320b147f33d235b2592b7cce514adec15487489c7`
+built from `e99eff47`. Its API tree matches `3bcf6c00`. On the forced
+boot PostgreSQL
 reported automatic recovery. All three boots matched the 60-event audit
 and task receipt SHA-256
 `196654bbbedab255b9c923dce0f27e2951afa237854d864f3b47033ca134ae27`.
