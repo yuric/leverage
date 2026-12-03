@@ -156,10 +156,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
     /// The plan's price of a month, from the list: "$20", "$7.50". A whole
     /// amount has no ".00".
     static func price(_ details: SubscriptionPlanDetails, clock: SubscriptionClock) -> String {
-        let digits = details.amountCents % details.minorUnitsPerMajor == 0 ? 0 : 2
-        let style = Decimal.FormatStyle.Currency(code: details.currency.uppercased(), locale: clock.locale)
-            .precision(.fractionLength(digits))
-        return details.majorAmount.formatted(style)
+        formatted(details.majorAmount, currency: details.currency, wholeDigits: 0, clock: clock)
     }
 
     /// The listed plan's price, if the list has the plan.
@@ -210,28 +207,49 @@ enum SubscriptionCopy: OwnerFacingCopy {
         return parts.joined(separator: " ")
     }
 
-    /// An amount of US cents, as "$20.00".
-    static func money(cents: Int, clock: SubscriptionClock) -> String {
-        money(cents: cents, currency: "usd", clock: clock)
+    /// The minor units in one major unit of a currency: the plan list's,
+    /// as the account service reports them, for a currency the list has;
+    /// otherwise Stripe's, from the same list as the service's. Every amount
+    /// in one currency is scaled alike, so a payment preview and the plan's
+    /// price never read 100 times apart.
+    static func minorUnitsPerMajor(_ currency: String, plans: [SubscriptionPlanDetails]) -> Int {
+        let code = currency.lowercased()
+        return plans.first { $0.currency.lowercased() == code }?.minorUnitsPerMajor
+            ?? StripeAmountUnits.minorUnitsPerMajor(code)
     }
 
-    /// Currencies whose Stripe API amounts have no minor unit (docs.stripe.com/currencies,
-    /// "Zero-decimal currencies"). ISK and UGX are not here: the API takes them
-    /// as two-decimal values (5 ISK is 500), and every other currency is
-    /// two-decimal. `Plan::ZERO_DECIMAL` in the account service also lists UGX.
-    static let zeroDecimalCurrencies: Set<String> = [
-        "bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "vnd", "vuv", "xaf", "xof", "xpf",
-    ]
-
     /// An amount in the minor unit of a lowercase ISO currency, as Stripe's
-    /// API carries it: 1500 is "¥1,500" in yen and "$15.00" in dollars. The
-    /// scale is Stripe's, not the locale's display digits (Foundation shows
-    /// krona without decimals, yet Stripe bills 5 ISK as 500).
-    static func money(cents: Int, currency: String, clock: SubscriptionClock) -> String {
-        let code = currency.lowercased()
-        let exponent = zeroDecimalCurrencies.contains(code) ? 0 : -2
+    /// API carries it: 1500 is "¥1,500" in yen and "$15.00" in dollars.
+    /// The scale is the billing unit, not the locale's display digits
+    /// (Foundation shows krona without decimals, yet Stripe bills 5 ISK as 500).
+    static func money(
+        cents: Int, currency: String, plans: [SubscriptionPlanDetails], clock: SubscriptionClock
+    ) -> String {
+        let exponent = minorUnitsPerMajor(currency, plans: plans) == 1 ? 0 : -2
         let major = Decimal(sign: cents < 0 ? .minus : .plus, exponent: exponent, significand: Decimal(cents.magnitude))
-        return major.formatted(.currency(code: code.uppercased()).locale(clock.locale))
+        return formatted(major, currency: currency, wholeDigits: nil, clock: clock)
+    }
+
+    /// A major amount in the locale's style for the currency. A whole amount
+    /// has `wholeDigits` decimals (the locale's when nil); a fraction is
+    /// shown to the cent, never rounded away: "HUF 1,234.56", though the
+    /// locale shows forints whole.
+    private static func formatted(
+        _ major: Decimal, currency: String, wholeDigits: Int?, clock: SubscriptionClock
+    ) -> String {
+        let code = currency.uppercased()
+        let style = Decimal.FormatStyle.Currency(code: code, locale: clock.locale)
+        var rounded = Decimal()
+        var value = major
+        NSDecimalRound(&rounded, &value, 0, .plain)
+        if rounded == major {
+            return wholeDigits.map { major.formatted(style.precision(.fractionLength($0))) } ?? major.formatted(style)
+        }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .currency
+        formatter.currencyCode = code
+        formatter.locale = clock.locale
+        return major.formatted(style.precision(.fractionLength(max(formatter.maximumFractionDigits, 2))))
     }
 
     static func date(_ date: Date, clock: SubscriptionClock) -> String {
@@ -250,12 +268,9 @@ enum SubscriptionCopy: OwnerFacingCopy {
     ) -> String {
         let amount: String?
         if let payment {
-            amount = money(cents: payment.amountCents, currency: payment.currency, clock: clock)
+            amount = money(cents: payment.amountCents, currency: payment.currency, plans: plans, clock: clock)
         } else if let details = plans.details(for: plan) {
-            let digits = details.minorUnitsPerMajor == 1 ? 0 : 2
-            let style = Decimal.FormatStyle.Currency(code: details.currency.uppercased(), locale: clock.locale)
-                .precision(.fractionLength(digits))
-            amount = details.majorAmount.formatted(style)
+            amount = money(cents: details.amountCents, currency: details.currency, plans: plans, clock: clock)
         } else {
             amount = nil
         }
@@ -267,18 +282,23 @@ enum SubscriptionCopy: OwnerFacingCopy {
     static func receiptAmount(
         _ receipt: SubscriptionReceipt, plans: [SubscriptionPlanDetails], clock: SubscriptionClock
     ) -> String {
-        let amount = money(cents: receipt.amountCents, currency: receipt.currency, clock: clock)
+        let amount = money(cents: receipt.amountCents, currency: receipt.currency, plans: plans, clock: clock)
         return receipt.plan.map { "\(amount), \(plans.name(for: $0))" } ?? amount
     }
 
     /// "$20.00, declined on December 15, 2026"
-    static func paymentDueLine(_ due: SubscriptionPaymentDue, clock: SubscriptionClock) -> String {
-        "\(money(due, clock: clock)), declined on \(date(due.declinedOn, clock: clock))"
+    static func paymentDueLine(
+        _ due: SubscriptionPaymentDue, plans: [SubscriptionPlanDetails], clock: SubscriptionClock
+    ) -> String {
+        "\(money(due, plans: plans, clock: clock)), declined on \(date(due.declinedOn, clock: clock))"
     }
 
-    /// The declined amount in its currency; dollars when the service names none.
-    private static func money(_ due: SubscriptionPaymentDue, clock: SubscriptionClock) -> String {
-        money(cents: due.amountCents, currency: due.currency ?? "usd", clock: clock)
+    /// The declined amount in its currency; in dollars from a service that
+    /// names none, as before the service sent it.
+    private static func money(
+        _ due: SubscriptionPaymentDue, plans: [SubscriptionPlanDetails], clock: SubscriptionClock
+    ) -> String {
+        money(cents: due.amountCents, currency: due.currency ?? "usd", plans: plans, clock: clock)
     }
 
     static func declinedOn(_ day: Date, clock: SubscriptionClock) -> String {
@@ -390,7 +410,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
     static func paymentFailedBody(
         _ due: SubscriptionPaymentDue, plans: [SubscriptionPlanDetails], clock: SubscriptionClock
     ) -> String {
-        "\(money(due, clock: clock)) for \(plans.name(for: due.plan)) was declined on "
+        "\(money(due, plans: plans, clock: clock)) for \(plans.name(for: due.plan)) was declined on "
             + "\(date(due.declinedOn, clock: clock)). "
             + "Update your payment method by \(date(due.payBy, clock: clock)). \(SubscriptionCopy.keepsWorking.text)"
     }

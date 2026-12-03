@@ -97,13 +97,25 @@ public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendabl
 
     private static func resolvedMinorUnitsPerMajor(_ units: Int?, currency: String) -> Int {
         if let units, units == 1 || units == 100 { return units }
-        return legacyZeroDecimalCurrencies.contains(currency.lowercased()) ? 1 : 100
+        return StripeAmountUnits.minorUnitsPerMajor(currency)
     }
+}
 
-    // Stripe units used by catalogs issued before minor_units_per_major.
-    private static let legacyZeroDecimalCurrencies: Set<String> = [
-        "bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf",
+/// The units of Stripe's API amounts (docs.stripe.com/currencies): a
+/// zero-decimal currency's amount is in major units, every other
+/// currency's in hundredths. ISK and UGX are two-decimal in the API, so
+/// 5 UGX is 500. The list is the account service's `Plan::ZERO_DECIMAL`,
+/// which a test compares. The plan list reports the service's units; this
+/// answers for a currency the list does not have.
+public enum StripeAmountUnits {
+    public static let zeroDecimalCurrencies: Set<String> = [
+        "bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "vnd", "vuv", "xaf", "xof", "xpf",
     ]
+
+    /// 1 for a zero-decimal currency, otherwise 100.
+    public static func minorUnitsPerMajor(_ currency: String) -> Int {
+        zeroDecimalCurrencies.contains(currency.lowercased()) ? 1 : 100
+    }
 }
 
 extension Array where Element == SubscriptionPlanDetails {

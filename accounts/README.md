@@ -290,7 +290,9 @@ require a native session bearer of a verified, enabled account.
 Each catalog entry carries its stable key, name, monthly amount and currency,
 feature lines, included lines, support and offered state. Divide
 `amount_cents` by `minor_units_per_major` to obtain the monthly amount in
-major currency units. The list includes retired plans so a subscriber can
+major currency units: 1 for Stripe's zero-decimal currencies, otherwise 100,
+including ISK and UGX, which Stripe's API carries as two-decimal amounts.
+The Mac scales receipts and payments in a currency by the same number. The list includes retired plans so a subscriber can
 still see their plan. Administrators manage the catalog under
 [Plans](../docs/admin/plan-catalog.md).
 
@@ -305,7 +307,9 @@ dates in ISO 8601 UTC whole seconds:
 - `{"status": "cancelled", "plan": "plus", "ends_on": "…"}`, when the
   subscription is set to end;
 - `{"status": "payment_due", "payment_due": {"plan", "amount_cents",
-  "declined_on", "pay_by", "period_ends_on"}}`, where `declined_on` is the
+  "currency", "declined_on", "pay_by", "period_ends_on"}}`, where
+  `currency` is the failed invoice's (left out for a payment recorded
+  without one), `declined_on` is the
   first failed attempt, `pay_by` is 14 days later, and `period_ends_on` is
   the end of the paid period, the day a cancellation would take effect.
 

@@ -119,7 +119,7 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     first_failure = Time.utc(2027, 1, 15, 9, 0, 0)
     subscription_event(status: "past_due")
     invoice_event("invoice.payment_failed", created: first_failure)
-    expected = { "status" => "payment_due", "payment_due" => { "plan" => "plus", "amount_cents" => 2000,
+    expected = { "status" => "payment_due", "payment_due" => { "plan" => "plus", "amount_cents" => 2000, "currency" => "usd",
       "declined_on" => "2027-01-15T09:00:00Z", "pay_by" => "2027-01-29T09:00:00Z",
       "period_ends_on" => "2027-01-15T00:00:00Z" } }
     assert_equal expected, state.except("payment_method")

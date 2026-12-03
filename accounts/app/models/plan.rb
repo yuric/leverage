@@ -14,8 +14,11 @@ class Plan < ApplicationRecord
   # The fields an admin save records in AdminChange, as plan_<field>.
   FIELDS = %w[key name amount_cents currency interval includes support position offered stripe_price_id].freeze
   SYMBOLS = { "usd" => "$", "eur" => "€", "gbp" => "£", "cad" => "CA$", "aud" => "A$", "jpy" => "¥" }.freeze
-  # Currencies whose minor unit is the major unit (Stripe's zero-decimal list).
-  ZERO_DECIMAL = %w[bif clp djf gnf jpy kmf krw mga pyg rwf ugx vnd vuv xaf xof xpf].freeze
+  # Currencies whose Stripe API amounts are in major units (Stripe's
+  # zero-decimal list). ISK and UGX are not here: Stripe's API carries them
+  # as two-decimal amounts, so 5 UGX is 500 (docs.stripe.com/currencies,
+  # "Special cases"). The Mac scales receipts and payments by the same list.
+  ZERO_DECIMAL = %w[bif clp djf gnf jpy kmf krw mga pyg rwf vnd vuv xaf xof xpf].freeze
 
   NAMES = { "amount_cents" => "Amount", "stripe_price_id" => "Stripe Price", "includes" => "Includes" }.freeze
 
