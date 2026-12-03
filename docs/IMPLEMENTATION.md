@@ -2615,7 +2615,17 @@ skeleton's pull request description, as rule AR-004 asks.
       line under the mention field says that an app-run reply is
       best-effort and that one on a tool with no read-only mode replies
       with its tools on.
-39. **Hosted apps figures the spike did not meet.** Two of the PRD's
+39. **The apps domain's cookie and safe-browsing risks.** Decided by the
+    owner on 2026-12-03, who chose "Accept for launch" when the
+    coordinating session asked whether apps may be served on the main
+    domain without a Public Suffix List entry: apps live at `<name>.ageoflever.com` at launch, with no Public
+    Suffix List entry, and the four risks of
+    [ADR 0030's Domain](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#domain)
+    are accepted for launch. Buying a separate domain and the list entry
+    stay deferred, not ruled out. Recorded in the hosted apps PRD's
+    answer 4 and in ADR 0030's fourth amendment. The owner can correct the
+    wording of this record.
+40. **Hosted apps figures the spike did not meet.** Two of the PRD's
     figures disagree with the spike's measurements of 2026-12-02
     ([Timeouts](../infra/hosted-apps/README.md#timeouts)). HA-17 says a
     page visit the app has not answered within 5 seconds gets "Waking
@@ -2712,8 +2722,8 @@ changes they need are separate pull requests.
   `<appname>.ageoflever.com`", for now, with renaming deferred ("Forget
   about renaming for now"; renaming by the user and in the admin page is
   wanted backlog) and the service's own hosts still reserved. The cookie
-  and safe-browsing risks of sharing the domain are open and wait for the
-  owner. Recorded in
+  and safe-browsing risks of sharing the domain are accepted for launch
+  (question 39). Recorded in
   [ADR 0030's amendment of 2026-12-03](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-03-apps-live-under-ageoflevercom-owners-decision).
 - **The spike.** "run the Hosted apps spike in the apps member account".
   The operator signs in as a "New operator IAM user (Recommended)" of that
@@ -2765,9 +2775,9 @@ changes they need are separate pull requests.
 5. **The apps domain.** Decided on 2026-12-03, for now: `ageoflever.com`,
    apps at `<name>.ageoflever.com`; nothing is bought and nothing is
    submitted to the Public Suffix List, which is deferred, not ruled out.
-   What waits is the owner's answer on the cookie and safe-browsing risks,
-   and the DNS and certificate for `*.ageoflever.com` beside the records
-   already there, at deploy.
+   The cookie and safe-browsing risks are accepted for launch
+   (question 39). What waits is the DNS and certificate for
+   `*.ageoflever.com` beside the records already there, at deploy.
 6. **Where the spike runs.** Decided on 2026-12-03: in the apps member
    account, with a new operator IAM user (the Hosted apps list above).
    What waits is creating that account and user; the maintainer then runs

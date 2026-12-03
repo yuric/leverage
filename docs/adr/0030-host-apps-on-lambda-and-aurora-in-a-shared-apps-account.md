@@ -11,9 +11,11 @@ created in the shared account, which becomes its management account. See
 
 Amended on 2026-12-03 by the owner's decision: for now, apps live under
 `ageoflever.com`, with no separate apps domain and no Public Suffix List
-entry; the domain risk is open. See [the second amendment][amendment-domain].
-At the cost bar, only new apps and deploys stop. See
-[the third amendment][amendment-budget].
+entry. See [the second amendment][amendment-domain]. At the cost bar,
+only new apps and deploys stop. See [the third amendment][amendment-budget].
+
+Amended again on 2026-12-03 by the owner's decision: the domain's risks
+are accepted for launch. See [the fourth amendment][amendment-risk].
 
 ## Context
 
@@ -529,6 +531,17 @@ operator guide is a maximum. The infra README's Budget stop describes the
 stop and the alerts as built, and what to do by hand when spend passes
 $800.
 
+## Amendment, 2026-12-03: the domain's risks are accepted for launch (owner's decision)
+
+The owner decided on 2026-12-03 to accept, for launch, the four risks
+that the second amendment left open as "waiting for the owner" (question 39
+in `docs/IMPLEMENTATION.md`). Apps stay at `<name>.ageoflever.com` with no
+Public Suffix List entry. The "Open risk" paragraph above is closed as
+accepted, not removed: the risks still apply and the reasoning in
+[Domain](#domain) stays. A separate domain with a list entry is deferred,
+not ruled out, and would replace this choice.
+
+[amendment-risk]: #amendment-2026-12-03-the-domains-risks-are-accepted-for-launch-owners-decision
 [amendment-budget]: #amendment-2026-12-03-at-the-cost-bar-only-new-apps-and-deploys-stop-owners-decision
 [amendment-domain]: #amendment-2026-12-03-apps-live-under-ageoflevercom-owners-decision
 [amendment]: #amendment-2026-12-02-the-shared-account-is-the-management-account-owners-decision

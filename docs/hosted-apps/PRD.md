@@ -365,9 +365,12 @@ full.
    `<name>.ageoflever.com`, with no separate domain and no Public Suffix
    List entry. This sets aside Claude's ruling of 2026-12-01, which chose a
    domain bought for apps alone; buying one is deferred, not ruled out. The
-   cookie and safe-browsing risks stay open and wait for the owner: see
-   [ADR 0030's amendment of 2026-12-03][adr-domain-amend] and the four
-   reasons in [ADR 0030, Domain][adr-domain]. HA-13, HA-14 and the decision "Where it runs" name it.
+   cookie and safe-browsing risks are accepted for launch, with no Public
+   Suffix List entry (the owner, 2026-12-03; question 39 of
+   [the implementation record](../IMPLEMENTATION.md#questions-for-the-owner)):
+   see [ADR 0030's amendments of 2026-12-03][adr-domain-amend] and the four
+   reasons in [ADR 0030, Domain][adr-domain]. HA-13, HA-14 and the decision
+   "Where it runs" name it.
 
 5. **Abuse.** Is an abuse report channel needed at launch?
 

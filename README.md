@@ -36,6 +36,8 @@ from them.
 | `docs/adr/` | Architecture decision records, listed in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#architecture-decision-records). |
 | `api/` | The server: a Rails application in API mode, run with PostgreSQL in Docker containers (`compose.yaml`, `.env.example`). |
 | `mac/` | A Swift package with the Mac app, helper, reference runner, MCP server and shared library. |
+| `hosting/` | The hosting service of [Hosted apps](docs/hosted-apps/PRD.md), Ruby for AWS Lambda, tested on stand-ins and not yet run on AWS. |
+| `infra/` | The CloudFormation templates and operator guides for the [account service](infra/accounts/README.md) and [Hosted apps](infra/hosted-apps/README.md). |
 | `scripts/` | The repository's checks, the end-to-end runs with stand-in tools, the restore drill and the app build. |
 | `evals/` | The eval suites of two shipped rules: [specific details](evals/specific-details/README.md) and [outward action approval](evals/approves-actions/README.md). |
 | [docs/onboarding/PRD.md](docs/onboarding/PRD.md) | Onboarding: the setup assistant and the setup checklist. |
@@ -46,7 +48,7 @@ from them.
 | [AGENTS.md](AGENTS.md) | Instructions for AI coding agents working in this repository. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to propose changes, including the rules for AI-assisted contributions. |
 | [MAINTENANCE.md](MAINTENANCE.md) | What to expect from the maintainer, and what is in and out of scope. |
-| [SECURITY.md](SECURITY.md) | How to report a vulnerability. |
+| [SECURITY.md](SECURITY.md) | Supported versions, what is in scope, and how to report a vulnerability. |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Expected behavior in project spaces. |
 | [CHANGELOG.md](CHANGELOG.md) | Notable changes, release by release. |
 | [docs/research/](docs/research/open-source-practices/README.md) | Research behind the project's repository practices: advice versus what young popular repositories do. |
