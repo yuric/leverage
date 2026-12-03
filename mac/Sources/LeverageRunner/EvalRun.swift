@@ -60,6 +60,10 @@ enum EvalRun {
     static func run(
         arguments: [String], environment: [String: String], write: @escaping @Sendable (String) -> Void = standardOutput
     ) async -> Int32 {
+        // `eval frame` renders a suite's prompt frame: no tool, no inputs.
+        if arguments.first == "frame" {
+            return EvalFrame.run(arguments: Array(arguments.dropFirst()), write: write)
+        }
         let options: Options
         let path: ToolSource
         let limits: Limits

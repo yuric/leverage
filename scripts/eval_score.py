@@ -111,6 +111,22 @@ def job_rules_sha256(roles=ROLES):
     return hashlib.sha256("\n".join(general[0]["job_rules"]).encode("utf-8")).hexdigest()
 
 
+FRAME_FILE = "prompt-frame.txt"
+
+
+def prompt_frame_sha256(suite):
+    """The SHA-256 of the suite's committed prompt frame: the check or
+    approval prompt the product sends, with every case's own text and the
+    shipped wording left out (`LeverageRunner eval frame`). A result made
+    with this frame records it, and CI refuses a result whose frame is not
+    the committed one."""
+    path = Path(suite) / FRAME_FILE
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as error:
+        raise Refused(f"{path} cannot be read ({error}); render it with `LeverageRunner eval frame --suite <suite>`")
+
+
 def wording_hashes(record):
     """The wording a record was made with: the instruction, the role file
     (Orchestrator mode) and the job rules (General mode)."""
@@ -447,6 +463,7 @@ def result_of(suite, shipped, provider, lines, canary, date, held_out=False, rol
         "suite": bar["suite"], "provider": provider, "status": "run", "tool": TOOLS[provider],
         "tool_version": str(first.get("tool_version") or "unknown"), "model": str(first.get("model") or DEFAULT_MODEL),
         "date": date, **provenance(suite, bar, shipped, role_file, held_out, mode),
+        "prompt_frame_sha256": prompt_frame_sha256(suite),
         "canary_word": canary, "met_bar": scores["met_bar"],
         "scores": {key: scores[key] for key in SCORE_KEYS[kind]}, "misses": scores["misses"],
         "tool_runs": sum(int(line.get("tool_runs", 0)) for line in lines),

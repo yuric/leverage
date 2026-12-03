@@ -10,6 +10,7 @@ supported model before its milestone is done (PRD, Shipped rules).
 | --- | --- |
 | `cases/NN-<slug>.json` | One case each: `{id, label, category, why, contract}` |
 | `bar.json` | The bar, supported models, categories, frozen case hashes and run limits |
+| `prompt-frame.txt` | The check prompt's frame, which every recorded run is bound to |
 | `results/<provider>.json`, `results/general/<provider>.json` | The recorded results for Orchestrator and General mode, respectively |
 | `history/<case-hash>/<mode>/<provider>.json` | Results from earlier cases |
 | `runs.json`, `runs-general.json` | The real-run ledger for each mode, with dates, tool calls and hashes, and in `changes` the reason for a change made after a miss (CI does not read `changes`) |
@@ -114,6 +115,45 @@ case goes in the appropriate ledger's `changes` with the reason. Run every
 model again after the change. When the ceiling is reached, the last
 results stand for the inputs they evaluated.
 
+## The prompt frame
+
+`prompt-frame.txt` is the check prompt the product sends, with the nonce, the
+role file or job rules, the rule's instruction and every piece of task text
+replaced by a placeholder such as `{{TITLE}}`. It is rendered by the
+runner's own `JobPrompts` code, with no model call and no server:
+
+```bash
+LeverageRunner eval frame --suite specific-details > evals/specific-details/prompt-frame.txt
+```
+
+Each result of a run on a model records the SHA-256 of that file as
+`prompt_frame_sha256`, and `scripts/eval_rule.sh` refuses to start (exit 2)
+when the committed file is not what the runner renders now. Two checks hold
+the rest:
+
+- the Swift test `EvalFrameTests` fails when the committed file is not what
+  `JobPrompts` renders (CI's Swift job runs it);
+- `scripts/check_evals.py` fails when a run's `prompt_frame_sha256` is
+  missing or is not the hash of the committed file. Such a result is stale:
+  it counts as not meeting the bar until the suite is run again, as a model
+  that was not run does. A `not_run` result needs none.
+
+The instruction, the role file and the job rules are bound by their own
+hashes, so the frame holds the fixed wording around them: the marker lines,
+the quote blocks, the framing sentences and the answer form. Where a case's
+own value is an enum (a criterion's kind and state) the frame shows
+one example value. The verdict parser and a tool's check-mode flags are not
+in the frame; the maintainer runs the suite again by hand after a change to
+either.
+
+The results of 2026-11-24 were made before the frame was recorded. They were
+stamped with the hash of the committed file after rendering the frame with the
+runner's code at commits `06a32587`, `e40df357`, `08de97ab` and `e5c46091`, the
+span in which they were made, and finding it identical to the committed file.
+The functions that render the prompt are unchanged in `JobPrompts.swift`
+between `06a32587` and the frame's commit; the one later edit there added
+markers of other jobs.
+
 ## In CI
 
 CI never calls a provider. `scripts/check_evals.py` checks the cases'
@@ -129,7 +169,8 @@ When an instruction or case changes, the recorded results need a rerun.
 A role file change also requires rerunning Orchestrator results, and a
 change to the General role's `job_rules` in `api/contract/roles.json`
 requires rerunning General results: each General result and ledger entry
-records them as `job_rules_sha256`. The check does not see a change to the
-check prompt's frame in `JobPrompts.swift`, to the verdict parser or to a
-tool's check-mode flags; after one, the maintainer runs the suite again by
-hand. The check prints any recorded miss.
+records them as `job_rules_sha256`. A recorded run whose
+`prompt_frame_sha256` is not the hash of the committed `prompt-frame.txt`
+fails the check as stale. The check does not see a change to the verdict
+parser or to a tool's check-mode flags; after one, the maintainer runs the
+suite again by hand. The check prints any recorded miss.
