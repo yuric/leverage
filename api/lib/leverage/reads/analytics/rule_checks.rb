@@ -30,7 +30,8 @@ module Leverage
 
         # tchecks: every check of the workspace with its anchor (first
         # queued, else created) and whether it counts (counted); timed: the
-        # attempts RuleTiming times, with ended_at.
+        # attempts RuleTiming times, with ended_at (the job's end read only
+        # for an attempt with no end of its own).
         def checks_cte(query)
           <<~SQL
             first_attempts AS (
@@ -55,10 +56,10 @@ module Leverage
             ),
             timed AS MATERIALIZED (
               SELECT a.rule_check_id, a.attempt_number, a.queued_at, a.started_at,
-                COALESCE(a.finished_at, j.finished_at) AS ended_at, a.created_at AS tiebreak, a.id AS tie_id
+                COALESCE(a.finished_at, (SELECT j.finished_at FROM jobs j WHERE j.id = a.job_id)) AS ended_at,
+                a.created_at AS tiebreak, a.id AS tie_id
               FROM rule_check_attempts a
               JOIN tchecks c ON c.id = a.rule_check_id AND NOT c.routed
-              LEFT JOIN jobs j ON j.id = a.job_id
               UNION ALL
               SELECT c.id, j.attempt_number, j.queued_at, j.claimed_at, j.finished_at, j.queued_at, j.id
               FROM tchecks c

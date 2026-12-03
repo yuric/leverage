@@ -294,27 +294,40 @@ part, and a median with nothing to measure shows a dash.
   arm64. Those runs timed the query object. The test now times the owner's
   authenticated `GET /v1/owner/analytics` through the controller and JSON;
   read alternately with the query object on that seed in Docker, the HTTP
-  read took p50 1.37 s against 1.33 s. CI runs the test with that switch
-  after the other API tests and fails at 2 s. Without the switch the test
-  seeds 200 tasks, makes the HTTP read and times nothing.
-- **Where the time goes.** Measured on that later run with statement
-  timings and `EXPLAIN (ANALYZE, BUFFERS)`: a read runs 44 statements,
-  none of them per task or per row, so there is no N+1.
-  PostgreSQL spends 98% of the read's time (about 920 of 945 ms) and
-  Ruby about 15 ms. Twelve statements that each begin with the same filtered-task
-  and step CTE (`WITH ftasks`) take about 490 ms, the spend statement
-  (`work_events`, which reads and sorts 90,000 events with a window
-  function) about 270 ms, the rule check statement (`first_attempts`)
-  about 150 ms, and the other 30 about 10 ms together. The plans read
-  `events` by its `(workspace_id, type, ...)` index. They scan the small
-  tables (`tasks`, `jobs`, `rule_checks`, `rule_check_attempts`)
-  sequentially because All time over All projects needs every row. No
-  missing index or N+1 accounts for a large share, so nothing was
-  changed. A faster read would need that CTE computed once for
-  all sections and a narrower spend read, which is a rewrite of
-  the statements, not an index. One run on an emulated x86 PostgreSQL
-  (on ARM) was much slower. Its cause is unconfirmed: these figures were
-  not measured under emulation and do not explain it.
+  read took p50 1.37 s against 1.33 s. The query object alone, timed by
+  hand on that seed in Docker on an Apple Silicon Mac, native arm64, on
+  2026-12-03 with other work loading the machine, before and after the
+  changes under Where the time goes, in turn: before, p50 1.03 s and p95
+  1.07 s; after, p50 0.74 s and p95 0.78 s. Two further pairs of 30 reads
+  each in the same session gave before p50 0.96 to 0.99 s and p95 1.01 to
+  1.07 s, after p50 0.69 to 0.72 s and p95 0.73 to 0.75 s. Those times
+  leave out the owner's authentication, the controller's checks and
+  rendering the JSON. CI runs the test with that switch after the other
+  API tests and fails at 2 s. Without the switch the test seeds 200
+  tasks, makes the HTTP read and times nothing.
+- **Where the time goes.** Measured on the same seed with statement
+  timings and `EXPLAIN (ANALYZE, BUFFERS)`: a read runs 42 statements,
+  none of them per task or per row, so there is no N+1. The read shares
+  work its sections repeated:
+  By agent takes the tasks each agent built and the reviews it ended
+  from Reviews' statements instead of its own, Throughput reads its task
+  events once instead of three times, statements that need no Time in
+  Ideas join `tasks` instead of the filtered-task CTE (`ftasks`), which
+  each statement that needs it computes once, a passed review skips the
+  builder lookup only a failed one counts, and the spend statement leaves
+  reports outside the period out of its sort and sorts narrower rows.
+  Each statement's median, after: the spend statement (`work_events`,
+  which still reads and sorts 90,000 events with a window function)
+  about 255 ms, the rule check statement (`first_attempts`) about 140 ms,
+  the step statement of Where the time went (`psteps`) about 125 ms,
+  Throughput about 57 ms, Reviews' tasks Done about 40 ms, its verdicts
+  about 20 ms, and the others about 15 ms together. The plans read
+  `events` by its `(workspace_id, type, ...)` index and scan the small
+  tables sequentially because All time over All projects needs every
+  row; no missing index accounts for a large share. One run on an
+  emulated x86 PostgreSQL (on ARM) was much slower. Its cause is
+  unconfirmed: these figures were not measured under emulation and do
+  not explain it.
 
 ### Speed seed
 
