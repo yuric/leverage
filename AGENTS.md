@@ -102,7 +102,8 @@ Native Connect and Change use the shared catalog for model and supported
 effort choices.
 The Rules tab groups rules by checker and holds the workspace settings.
 The Settings window, opened from the Leverage menu (⌘ ,) or the account
-menu, sets the appearance: Same as this Mac, Light or Dark. An account
+menu, sets the appearance: Same as this Mac, Light or Dark, and shows the
+app's version. An account
 row at the foot of the side pane shows the signed-in owner's email and
 the subscription's plan, "No subscription" or "Card declined", and
 opens a menu headed by the plan and its price, with Subscription,
