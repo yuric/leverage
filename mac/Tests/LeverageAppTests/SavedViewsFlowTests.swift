@@ -1,6 +1,7 @@
 import Foundation
 import LeverageKit
 import LeverageTestSupport
+import Observation
 import Testing
 
 @testable import LeverageApp
@@ -50,6 +51,26 @@ struct SavedViewsFlowTests {
         #expect(owner.calls.map(\.operation) == [.listViews, .getViewTasks])
     }
 
+    /// Records the instant the model's change to `count` happens, so that a
+    /// test that resumes late does not count the delay against the model.
+    private static func recordWhenApplied(
+        _ model: SavedViewsModel, count: Int, into instant: Locked<ContinuousClock.Instant?>
+    ) {
+        let changedAt = Locked<ContinuousClock.Instant?>(nil)
+        withObservationTracking {
+            _ = model.selected?.view.count
+        } onChange: {
+            changedAt.value = ContinuousClock.now
+            Task { @MainActor in
+                if model.selected?.view.count == count, instant.value == nil {
+                    instant.value = changedAt.value
+                } else if instant.value == nil {
+                    recordWhenApplied(model, count: count, into: instant)
+                }
+            }
+        }
+    }
+
     @Test func viewsFollowCommittedEventsAndTimeThresholdsWithoutAnEvent() async throws {
         let owner = FakeOwnerAPI()
         let saved = view("No change for a day", filters: ViewFilters(minimumHoursInState: 24))
@@ -84,13 +105,19 @@ struct SavedViewsFlowTests {
                 && model.views.first?.count == 0
         })
         feed.noteRead(asOfSeq: 1)
+        let appliedAt = Locked<ContinuousClock.Instant?>(nil)
+        Self.recordWhenApplied(model, count: 1, into: appliedAt)
         let committed = ContinuousClock.now
         count.value = 1
         signal.value = true
-        while feed.revision == 0 || model.selected?.view.count != 1 {
-            guard ContinuousClock.now - committed < .seconds(5) else { break }
-            try await Task.sleep(for: .milliseconds(10))
+        // The patient wait is for the test's own setup; FR-153's five seconds
+        // is a limit whose shortness this test checks, so it is not scaled.
+        let followed = await ShellFixtures.eventually(timeout: .seconds(5)) {
+            feed.revision != 0 && model.selected?.view.count == 1 && appliedAt.value != nil
         }
+        #expect(followed)
+        let applied = try #require(appliedAt.value, "the refreshed state was applied")
+        #expect(applied - committed < .seconds(5), "tasks and count follow a committed event within 5 seconds (FR-153)")
         #expect(feed.revision == 1)
         #expect(model.views.first?.count == 1)
         #expect(model.selected?.tasks.count == 1)
@@ -103,12 +130,8 @@ struct SavedViewsFlowTests {
             model.selected.map { $0.asOf > afterEvent.asOf && $0.view.count == 1 } == true
                 && model.views.first?.count == 1
         })
-        let threshold = ContinuousClock.now
         count.value = 0
-        while model.selected?.view.count != 0 {
-            guard ContinuousClock.now - threshold < .seconds(3) else { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        _ = await ShellFixtures.eventually(timeout: .seconds(3)) { model.selected?.view.count == 0 }
         #expect(model.views.first?.count == 0)
         #expect(model.selected?.tasks.isEmpty == true)
         #expect(feed.revision == 1)

@@ -13,6 +13,21 @@ module Hosting
   module Handlers
     REGION = "us-east-1".freeze
 
+    # An adapter made by its block on its first call, then kept.
+    class Lazy < BasicObject
+      def initialize(&build)
+        @build = build
+      end
+
+      def method_missing(name, ...)
+        (@target ||= @build.call).__send__(name, ...)
+      end
+
+      def respond_to_missing?(name, include_private = false)
+        (@target ||= @build.call).respond_to?(name, include_private)
+      end
+    end
+
     module_function
 
     def router(event:, context:)
@@ -63,7 +78,7 @@ module Hosting
     end
 
     def database_guard(event:, context:)
-      { "ended" => Jobs.new(deps).database_guard }
+      { "ended" => Jobs.new(guard_deps).database_guard }
     end
 
     def rotate_salt(event:, context:)
@@ -81,6 +96,30 @@ module Hosting
     # waited-for invoke (the router's, the deploy worker's health check and
     # site unpacking) uses a client whose read timeout is its wait, never
     # retried, so an invoke is never sent twice.
+    # The guard runs only while the cluster is awake and again each minute,
+    # so its database adapter never waits for a resume past its 55-second
+    # timeout. It is its own memo, so the default dependencies, whichever
+    # was built first, never decide its wait.
+    def guard_deps
+      @guard_deps ||= deps.dup.tap { |guard| guard.database = data_api(resume_wait: 0) }
+    end
+
+    # A statement repeated for a resuming cluster is given only what is
+    # left of the wait: a client with those connect and read timeouts,
+    # never retried.
+    def data_api(resume_wait:)
+      return nil unless ENV["CLUSTER_ARN"]
+
+      clients = Hash.new do |hash, (connect, read)|
+        hash[[connect, read]] = ::Aws::RDSDataService::Client.new(region: REGION, http_open_timeout: connect,
+                                                                  http_read_timeout: read, retry_limit: 0)
+      end
+      AwsAdapters::DataApi.new(
+        client: ::Aws::RDSDataService::Client.new(region: REGION), cluster_arn: ENV["CLUSTER_ARN"], secret_arn: ENV["CLUSTER_SECRET_ARN"],
+        resume_wait: resume_wait, client_for_timeout: ->(connect, read) { clients[[connect, read]] }
+      )
+    end
+
     def deps(timeouts: false)
       @deps ||= begin
         config = Config.from_env
@@ -93,7 +132,7 @@ module Hosting
           config: config,
           store: Store.new(AwsAdapters::Dynamo.new(client: ::Aws::DynamoDB::Client.new(region: REGION), tables: {
                                                      names: ENV["NAMES_TABLE"], records: ENV["RECORDS_TABLE"], figures: ENV["FIGURES_TABLE"]
-                                                   }),
+                                                   }, timed_client: AwsAdapters::Dynamo.timed_clients(region: REGION)),
                            # Every function that writes a name entry keeps the edge in step (EdgeSites).
                            edge: ENV["EDGE_STORE_ARN"] && AwsAdapters::Edge.new(
                              client: ::Aws::CloudFrontKeyValueStore::Client.new(region: REGION), arn: ENV["EDGE_STORE_ARN"]
@@ -103,11 +142,12 @@ module Hosting
             base_url: ENV["ACCOUNTS_URL"],
             identity: AwsAdapters::StsIdentity.new(credentials_provider: ::Aws::CredentialProviderChain.new.resolve)
           ),
-          registry: (registry unless timeouts), # the router alone needs no registry
+          # The router needs no registry; elsewhere it is built on first use,
+          # so a function that never uses it (the admin API) never waits on
+          # STS for it.
+          registry: (Lazy.new { registry } unless timeouts),
           functions: AwsAdapters::Functions.new(client: lambda_client, client_for_timeout: for_timeout),
-          database: ENV["CLUSTER_ARN"] && AwsAdapters::DataApi.new(
-            client: ::Aws::RDSDataService::Client.new(region: REGION), cluster_arn: ENV["CLUSTER_ARN"], secret_arn: ENV["CLUSTER_SECRET_ARN"]
-          ),
+          database: data_api(resume_wait: AwsAdapters::DataApi::RESUME_WAIT),
           signer: AwsAdapters::Signer.new(client: ::Aws::KMS::Client.new(region: REGION)),
           sites: ENV["SITES_BUCKET"] && AwsAdapters::Sites.new(client: ::Aws::S3::Client.new(region: REGION), bucket: ENV["SITES_BUCKET"]),
           logs: ENV["ROUTER_LOG_GROUP"] && AwsAdapters::Logs.new(client: ::Aws::CloudWatchLogs::Client.new(region: REGION),

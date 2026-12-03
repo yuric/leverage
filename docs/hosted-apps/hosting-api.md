@@ -350,13 +350,13 @@ reports to the server at least every 30 seconds.
   | Step | What it does | Live app card step |
   | --- | --- | --- |
   | `image` | Checks the repository holds the grant's digest | Upload to Leverage |
-  | `database` | Makes or hardens the database and login (`web_app` with a database only) | Start the database |
+  | `database` | Makes or hardens the database and login (`web_app` with a database only); each statement waits up to 60 seconds for a paused cluster to resume, as every Data API statement of the hosting service does (the deploy worker, a removal or teardown, the hourly figures) except the minute's database guard | Start the database |
   | `function` | Makes or updates the function and publishes a new version beside the live one (`web_app`), or unpacks the site's files (`static_site`) | Start the database |
   | `migrate` | Sends the new version the migrate event (`web_app` with a database only) | Check it answers |
   | `health_check` | Calls the new version's health check path until it answers 2xx, for at most 120 seconds | Check it answers |
   | `switch` | Points the app's route at the new version | Check it answers |
   | `cleanup` | Deletes the previous version, then its image | Check it answers |
-  | `receipt` | Signs the receipt | Check it answers |
+  | `receipt` | Signs the receipt, and stores it with `succeeded` only while the app is still live on this deploy and its account is not locked or deleted; otherwise the deploy fails with the code of what came first | Check it answers |
 
 - `failure` is null, or `{"code": "<code>", "message": "<plain words>"}`
   once `state` is `failed`. The codes, and the cause the helper reports in
@@ -581,6 +581,7 @@ another allowed role is refused `403 forbidden`.
 | Call | Role |
 | --- | --- |
 | List an account's apps | web |
+| Count accounts' live apps | web |
 | Read an app | web |
 | Find an app by host | web |
 | Make an app private | web |
@@ -621,6 +622,50 @@ yet allowed, which still holds the account. An account the hosting
 service has never seen answers `200` with `account_state` `active` and no
 apps. `awake` is true when the app's last visit was in the 15 minutes
 before the last hourly fold of its figures.
+
+### Count accounts' live apps
+
+`POST /admin/v1/app-counts`
+
+For the admin users list (AD-4): each account's number of live apps, for
+a page of accounts in one call. The body names 1 to 100 hosted account
+IDs; a repeated ID is answered once.
+
+```json
+{ "account_ids": ["3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18", "9a1d4e7b-2c5f-4e8a-b3d6-0f7c1a2e5b94"] }
+```
+
+Response `200 OK`:
+
+```json
+{ "live_apps": { "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18": 2, "9a1d4e7b-2c5f-4e8a-b3d6-0f7c1a2e5b94": 0 } }
+```
+
+The count is the account's apps in state `live`. An app counts from its
+first deploy's switch to a live version until it is taken down, when it
+becomes `removing`; a redeploy does not count it again. An app that is
+`reserved`, whose first deploy has not switched, does not count, though it
+holds a place under the live apps limit (HA-18). An account the hosting
+service has never seen counts 0.
+
+No count is kept: deploys and take-downs write nothing for it. The call is
+one request to the admin API. The hosting service counts each account when
+asked, with a DynamoDB `Query` of the records table's `by-account` index
+that returns only the number of the account's apps in state `live`, ten
+accounts at a time, all within two seconds of the call. Each request's
+connect and read timeouts are the time left, rounded down to a hundredth
+of a second, and a failed request is not tried again; a count still
+running at the two seconds is stopped, and one that comes back later is
+not given. The index is read eventually consistent, page by page, and an
+account's count is the sum of its pages, each read separately: a count can
+lag a deploy or a take-down by a moment, and when apps go live or are
+taken down while an account is being counted, its count may describe no
+single moment, nor do the counts of different accounts. An account not
+counted within the two seconds, or whose count failed, is left out of
+`live_apps`; the account service shows no count for it.
+
+An empty list, more than 100 IDs or an ID of any other shape: `400
+invalid_request`.
 
 ### Read an app
 

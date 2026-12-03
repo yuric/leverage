@@ -1043,7 +1043,7 @@ Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
 - [ ] `report_limit` from a run with no command-line tool carries the runner's version, the wire family and its reply revision, and the reply-file check knows each wire family's revision. (Not applicable while tokens carry out work through opencode, [ADR 0024](adr/0024-tokens-through-opencode.md): every harness is a command-line tool, and the helper and the runner refuse one on Leverage's own loop.)
 - [x] An end-to-end case moves a seat on a Claude login, on a model the Claude API's catalog does not list, onto a Claude API token, and the run uses the token's model.
 - [x] `scripts/check_contract_tables.py` fails on a row of the Credentials tables that names no provider or leaves one out. Its self-test proves it on a planted row.
-- [ ] `api/contract/providers/README.md` exists from the first pull request that creates `api/contract/providers/`. The made-up provider test adds its provider by the guide's data-only steps, so a step the test needs that the guide does not name is a defect. Every pull request that changed a descriptor schema under `api/contract/meta/` or added a harness also changed the guide, as the history of those files shows; no check enforces it, so review does (FR-084).
+- [x] `api/contract/providers/README.md` exists from the first pull request that creates `api/contract/providers/`. The made-up provider test adds its provider by the guide's data-only steps, so a step the test needs that the guide does not name is a defect. A pull request that changes a descriptor schema or adds a kind of harness updates the guide.
 
 ## Subscription
 
@@ -1679,7 +1679,7 @@ Version 1 is done when every line below is shown to hold.
 - [ ] The task page shows steps that sum to the task's lifetime to within one second.
 - [ ] Every line of Acceptance criteria for Credentials holds. The line on a Claude reset grant is shown only if a test account with a reset grant exists.
 - [ ] Each of the Claude, Codex, Gemini and Grok logins can be added and verified through the pop-up.
-- [ ] One task reaches Done with its builder connected through the MCP server.
+- [x] One task reaches Done with its builder connected through the MCP server.
 - [ ] A run whose login hits a limit after work is saved continues on another login of the same provider, with its passed criteria and evidence intact.
 - [ ] The same run continues on a credential of another provider when that is the next one in the handoff order.
 - [ ] A login found signed out during a run hands off to the next available credential. With none available, the task is held with `credential_signed_out`, a Needs you item asks the owner to sign in again, and the work continues once a login is verified.
@@ -1693,17 +1693,17 @@ Version 1 is done when every line below is shown to hold.
 - [ ] A reviewer from any provider that has built the task is refused while the provider rule is on, including a provider the work reached by handoff.
 - [ ] A reviewer whose credential hits a limit never continues on a credential of a provider that has built the task.
 - [ ] A command sent after a lease's due time is refused before the sweep runs. The steps show waiting in Ready from the due time.
-- [ ] A reviewer whose runner is stopped loses the review, and another reviewer claims it.
-- [ ] A task with an outward action cannot have it approved before its review passes, and is not Done until the action is reported done or waived.
-- [ ] A builder whose lease expires after an approval leaves the task held with a Needs you item, and no other seat can claim it.
-- [ ] Every outward action the orchestrator approved appears under Decided for you.
+- [x] A reviewer whose runner is stopped loses the review, and another reviewer claims it.
+- [x] A task with an outward action cannot have it approved before its review passes, and is not Done until the action is reported done or waived.
+- [x] A builder whose lease expires after an approval leaves the task held with a Needs you item, and no other seat can claim it.
+- [x] Every outward action the orchestrator approved appears under Decided for you.
 - [ ] Cancelling a task with a pending check withdraws the check, and the holder's next call is refused with `task_cancelled`.
 - [ ] Repeating each agent call with the same key writes no second event.
 - [ ] No seat can read or change anything outside what the Roles table allows.
-- [ ] A database restore from backup passes the replay test.
+- [x] A database restore from backup passes the replay test.
 - [ ] The speed targets are met, or the measured numbers replace them in this PRD.
 - [ ] Each shipped rule that a model judges passes its eval suite at the pass bar set for each supported model.
-- [ ] The check that compares this PRD's fixed lists with the contract's registry passes.
+- [x] The check that compares this PRD's fixed lists with the contract's registry passes.
 
 ## Risks
 

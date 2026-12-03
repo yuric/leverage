@@ -252,9 +252,10 @@ As GitHub showed on 2026-12-02:
   main PRD holds them as FR-170 to FR-188. The
   contract, the server, the hosting service with its CloudFormation, the
   account service's part and the Mac side are in one pull request from
-  `feat/hosted-apps-integrate`. Nothing has run on AWS, and merging
-  deploys nothing: the spike and the deploy wait for the owner's AWS
-  sign-in and for the
+  `feat/hosted-apps-integrate`. Merging deploys nothing. The spike's
+  status is item 6 of
+  [the list of what waits](#hosted-apps-what-waits-for-the-owner). The
+  deploy waits for the
   [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy).
   On 2 December 2026 the owner decided to create the AWS Organization in
   the shared account, which becomes its management account,
@@ -400,6 +401,49 @@ or throws, which the hosting service counts as `migration_failed`
 Tests run the generated front under Node against a passing, a failing and a
 throwing migration.
 
+What the spike has shown, and what must pass before a customer's app runs.
+This section records the defects the spike found. The measurements it took
+are recorded with the cost model (PR #212), not here, and the boxes of the
+[operator checklist](../infra/hosted-apps/README.md#the-spike-as-an-operator-checklist)
+are not ticked from them: that checklist and the Unverified list are the
+record of what is still open. The Ruby hosting service in `hosting/` has
+never run on AWS; its tests use in-memory fakes and stubbed clients.
+
+The build order's bar is not met by a measurement of the stand-ins alone.
+Before any customer's app is deployed, the first step of the
+[build order](hosted-apps/PRD.md#build-order) requires a wake under 30
+seconds in 5 of 5 cold wakes and in the wake after more than 24 hours, with
+every wall and guard holding, and reconsiders the runtime otherwise. These
+are conditions, not assumptions; nothing below permits a deploy for a
+customer while one is open:
+
+- the wake after more than 24 hours (Done when 3, checklist item 2), and an
+  app with reserved concurrency of 2 waking as HA-17 says;
+- the cluster pausing within the checklist's bound with the database guard
+  running. The pause (checklist item 3) must be measured with the scheduled
+  guard enabled, since it makes up to four passes of Data API statements
+  per invocation while the cluster is awake (gate 4); a pause recorded
+  without it does not show this;
+- every wall and guard holding on the deployed service, which includes the
+  tenant isolation of checklist items 5 to 7;
+- the edge, the WAF rule and the budget stop (checklist items 15 to 17),
+  which gate 1 relies on.
+
+PR #212 records measurements of the pause, among them one that exceeded
+the checklist's 10-minute bound, so checklist item 3 is not met by them.
+
+A disposable deployment, with no customer's app, can collect that evidence.
+It also shows what the hosting service's tests only assume of AWS: the
+admin API's caller identity from a function URL
+(`hosting/lib/hosting/http.rb`), the account service accepting its identity
+header, DynamoDB accepting every condition and transaction, the `ruby3.4`
+arm64 zip loading its gems, the key value store client signing without
+`aws-crt`, lock within a minute, teardown after an outage (Done when 9), and
+the cost model against a measured sample (Done when 7).
+
+Where a gate below says Closed, it means the change is built and tested
+against stand-ins, not that AWS has been seen to behave as it expects.
+
 1. **Cost has no ceiling.** Closed as built, with the egress worst case
    stated, not bounded, and the exposure the owner accepted with "Stop new
    apps only" (2026-12-03): live apps keep serving and billing past the
@@ -440,6 +484,9 @@ throwing migration.
    for one-second answers, and the cached path has no ceiling of ours. The
    budget stop ends neither: live apps keep serving past the bar until
    someone acts by hand.
+   The stop budget, the stop topic, the WAF rule and the edge have not
+   been run on AWS (checklist items 15 to 17), so this gate rests on
+   tests and templates.
 2. **The public control API has the database administrator's role and no
    throttle.** Closed. Control runs alone as `leverage-hosting`, narrowed
    to records, push grants, starting deploys and teardowns, and the
@@ -495,6 +542,8 @@ throwing migration.
    read, and nothing caps one app's CPU below the cluster's
    `MaxCapacity`. What `rds_superuser` can do to a login-owned database
    waits for checklist item 14 of the spike.
+   Whether the guard's own Data API statements let the cluster pause is
+   not measured, which the idle-cost premise of HA-17 and HA-21 depends on.
 5. **Lock then Unlock can leave apps shared (FR-098).** Closed.
    `HostingRequest.set_state` never replaces an undelivered `disabled`
    with `active`. A confirmed Lock queues the Unlock that came while it
@@ -537,6 +586,23 @@ throwing migration.
    `hosted_request_timeout` covers `set_share` and `remove_app` with the
    same 120 seconds of silence, in Finishing, Done and Cancelled. A silent
    request ends as failed and opens Live app change failed.
+   A Share or Remove app request cannot report progress, because
+   `report_request_progress` accepts a step only for a snapshot, build or
+   deploy request (`api/lib/leverage/transitions/entries/report_request_progress.rb`),
+   so a change whose request has been silent for 120 seconds, a removal
+   waiting for a sleeping cluster for instance, becomes eligible for the
+   periodic sweep (`due_requests`, `api/lib/leverage/hosted_apps.rb:446-448`).
+   A helper that reports it done before the sweep next ends the request
+   completes it directly, and no Live app change failed item opens. Once
+   the sweep has ended it, the item opens. If the helper then reports it
+   done, and the owner has asked for no newer
+   Share or Remove app of the app since, the late result is accepted once:
+   `app.removed` or `app.share_set` is recorded and the item resolves; a
+   late failure changes nothing, and a newer request stops the older result
+   applying (`api/lib/leverage/hosted_apps.rb:401-413`, tested in
+   `api/test/engine/hosted_apps_test.rb:580-606`). The timeout alone
+   therefore does not show whether the change was made. How long a real
+   removal takes is unmeasured.
 10. **A failed teardown after Waive or Cancel opens an item that never
     closes.** Closed. The guard `teardown_failed` lets Remove app queue the
     same scoped teardown again. That teardown's Live app change failed
@@ -568,9 +634,9 @@ the PRD's milestone list. How the build is run locally is in
 | 4 | Rule checks | Merged | [#15](https://github.com/yuric/leverage/pull/15) | With the planner and Draft contract, "No reviewer is eligible", the health line's orchestrator half and a job's limit and sign-out reports, which earlier milestones left to it. Built on `feat/rule-checks`; the PRD changes S-1 to S-14 and ADRs 0011 to 0013; the choices made for the owner are question 12. The eval suite was met by all three supported models. Model checks on real tools ran only in the eval and the real checks; no real builder, reviewer or planner has run through it |
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
-| 7 | Analytics page | Merged | [#131](https://github.com/yuric/leverage/pull/131) | The owner put it in this build on 2026-12-01 (question 1). Requirements FR-155 to FR-169; reasons, data sources and build order in [docs/analytics/PRD.md](analytics/PRD.md). The read, its indexes and the Mac section merged together. The speed bar (2 s at p95, 10,000 tasks) was met by hand on native arm64 PostgreSQL at 1.20 s; CI does not time it |
+| 7 | Analytics page | Merged | [#131](https://github.com/yuric/leverage/pull/131) | The owner put it in this build on 2026-12-01 (question 1). Requirements FR-155 to FR-169; reasons, data sources and build order in [docs/analytics/PRD.md](analytics/PRD.md). The read, its indexes and the Mac section merged together. The speed bar (2 s at p95, 10,000 tasks) was met on native arm64 PostgreSQL at 1.20 s, and CI times the authenticated HTTP read on the seed |
 | 8 | Directing agents | Merged | [#107](https://github.com/yuric/leverage/pull/107) | Claude approved C1–C6 for FR-121 through FR-154. The [final milestone review](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096) records the requested revisions; the final revision answered every item, Claude re-verified it, and #107 merged. |
-| 9 | Hosted apps | In progress | | The owner put it in this build on 2026-12-01; Claude, as the owner's delegated judge, accepted [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) and ADR 0030 the same day, open to override. Requirements FR-170 to FR-188, with the hosting service's own as HA- IDs in the sub-PRD. The contract step on `feat/hosted-apps` adds the three hold reasons, `awaiting_build`, five helper request kinds, eleven commands and a timer, thirteen calls and golden trace 29. The server, `hosting/`, `infra/hosted-apps/`, the account service's part and the Mac side are in the same pull request; nothing has run on AWS |
+| 9 | Hosted apps | In progress | | The owner put it in this build on 2026-12-01; Claude, as the owner's delegated judge, accepted [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) and ADR 0030 the same day, open to override. Requirements FR-170 to FR-188, with the hosting service's own as HA- IDs in the sub-PRD. The contract step on `feat/hosted-apps` adds the three hold reasons, `awaiting_build`, five helper request kinds, eleven commands and a timer, thirteen calls and golden trace 29. The server, `hosting/`, `infra/hosted-apps/`, the account service's part and the Mac side are in the same pull request. The spike has run; its status is item 6 of [the list of what waits](#hosted-apps-what-waits-for-the-owner) |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
 `Not in this build`.
@@ -580,6 +646,33 @@ Status is one of `Not started`, `In progress`, `In review`, `Merged`,
 Hard-to-reverse choices are recorded as ADRs in [adr/](adr/). Smaller choices
 an agent made without the owner are listed here until the owner has seen
 them.
+
+**Where a decision is published.** Each decision, whether the owner made
+it or someone made it for him, goes in one of four places:
+
+- **This repository**, the default. Every decision in this file is
+  published here.
+- **Outside this repository, with the operator.** This is for a decision
+  whose content is private: contact details, account identifiers or the
+  places credentials are kept. This repository can say that such a
+  decision was made, but gives none of its content. Kept out so far: the
+  recipients of the Hosted apps spend alerts (see
+  [The alerts](#hosted-apps-what-waits-for-the-owner)), the account
+  service's `AlarmEmail`
+  ([never written in the repository](../infra/accounts/README.md)), and
+  the apps account's identifiers. The decisions to use a new operator IAM
+  user and to create the AWS Organization as root are recorded in this
+  repository.
+- **Only through [SECURITY.md](../SECURITY.md)**, for a security finding
+  that has not been disclosed. It goes through the private reporting
+  channel SECURITY.md describes. Until the disclosure date agreed with the
+  reporter under [SECURITY.md](../SECURITY.md#what-to-expect), this
+  repository has no entry for it at all: no title, no name and no
+  reference.
+- **Nowhere**, for a decision about how a session coordinates its own
+  work, when it changes nothing in the product or in this repository.
+  Examples are the order in which open pull requests are merged, or how
+  often a session updates its private tracker.
 
 - **Imaginarium gallery defaults (2026-11-24).** The build answered the
   gallery's open questions for itself. Gallery tasks sent to Ready build
@@ -654,6 +747,103 @@ them.
   - Gemini: keep it, and show no warning when a Gemini login is added. This
     closes question 20.
   - The admin page's source: "Keep it public". Said on 2026-12-01.
+- **Whose choice each part is.** Where an owner's answer meets choices
+  the implementer made, this says which part came from whom.
+  - Plan features (question 32). From the owner:
+    - Agents connected and Hosted apps are what a plan limits. He was
+      offered "Projects / workspaces" and "Directing features" as plan
+      limits too, and did not choose them.
+    - Each feature on each plan has an on or off checkbox and a count, with
+      defaults picked for him (2026-12-02, question 32).
+    - Everybody gets one free hosted app (2026-12-01,
+      [plan-features.md](subscription/plan-features.md)).
+
+    From the implementer (Claude):
+    - Every other number in
+      [the defaults](subscription/plan-features.md#defaults).
+    - The extra locks. These make Chat and delegation, Analytics and
+      Imaginarium features that a plan can turn off, and turn Chat and
+      delegation and Analytics off for No subscription.
+    - Making API tokens a counted feature at all, as well as their numbers.
+      The owner named agents and hosted apps, not tokens.
+
+    The implementer's choices wait for the owner with the rest of
+    question 32.
+  - Tags (FR-142 to FR-145). On 2026-12-01, among the Directing agents
+    working assumptions to change, the owner first selected "Tags stop
+    claims". The same day he replaced that selection with his own
+    description of Blocked and Warning tags. FR-142 to FR-145 carry his
+    description, not the first selection.
+  - Deleting an account with a subscription
+    ([#82](https://github.com/yuric/leverage/pull/82),
+    [ADR 0023](adr/0023-the-subscription-service.md#deleting-an-account-that-has-a-stripe-customer)).
+    The owner chose the rule that refuses deletion while Stripe would
+    still bill the account, and otherwise deletes it ("go with your
+    plan"). ADR 0023 records that rule as answered by the owner on
+    2026-11-30. Expiring an open Checkout Session at deletion is not the
+    owner's decision: ADR 0023 marks it as an orchestrator decision of
+    2026-11-30. ADR 0023 was still Proposed when #82 edited it
+    (`19e7708f`). It became Accepted in
+    [#116](https://github.com/yuric/leverage/pull/116) (`047ef802`), so
+    the edit needed no approval as an exception.
+- **Approvals the owner gave for edits to accepted records.** On
+  2026-12-01 (UTC) the owner approved two such edits. One was the edit to
+  [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md)
+  ("ADR 0009 edit is fine"), which shipped in
+  [#80](https://github.com/yuric/leverage/pull/80). The other was the
+  note added to
+  [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md)
+  ("ADR 0017 note is fine too"), which shipped in
+  [#83](https://github.com/yuric/leverage/pull/83). Both ADRs were
+  Accepted before those pull requests. #83 also added a note to ADR 0009,
+  and the record does not show the owner approving that note separately.
+  Reading either ADR as a whole is still waiting (see
+  [Waiting for the owner](#waiting-for-the-owner)).
+- **The review record of the merges of 2026-12-02 (UTC).** This entry
+  lists the evidence of review for these merges. It records a missed
+  obligation only where the evidence establishes one, and none of the
+  entries below does.
+
+  Two review policies are relevant:
+  - Since 2026-11-19 (`4e8c35a7`), every pull request in a delegated run
+    gets an adversarial review by a separate agent before it is merged
+    ([How the build is run](#how-the-build-is-run),
+    [ARCHITECTURE.md](ARCHITECTURE.md#engineering-practices)).
+  - The owner's answers listed above add a further instruction: every
+    pull request or milestone gets an adversarial review on the strongest
+    model, without waiting for CI. That list gives no date for the
+    instruction, so this file does not establish which of these merges it
+    covered.
+
+  The entries below check three sources:
+  - a GitHub review: a review submitted on the pull request;
+  - a review comment: a comment on the pull request or on its lines,
+    with its `issuecomment` or review comment link;
+  - a described review: a review that the pull request's description
+    or a later pull request reports.
+
+  As GitHub showed on 2026-12-03, none of these pull requests has a
+  submitted review or any comment. A review held in a session and
+  recorded in none of these sources does not show here.
+
+  - [#113](https://github.com/yuric/leverage/pull/113) and
+    [#115](https://github.com/yuric/leverage/pull/115) merged at 00:37 and
+    00:46 UTC. No GitHub review, review comment or described review.
+  - [#118](https://github.com/yuric/leverage/pull/118) merged at 01:02
+    UTC. No GitHub review or review comment. Described review: the
+    description of [#123](https://github.com/yuric/leverage/pull/123)
+    calls its changes "follow-ups from the adversarial review of #118". When that review ran
+    relative to the merge is not recorded.
+  - #123 merged at 01:12 UTC. No GitHub review, review comment or
+    described review of its own.
+  - [#124](https://github.com/yuric/leverage/pull/124) merged at 01:30
+    UTC. No GitHub review or review comment. Described review: an
+    adversarial review by an Opus 5.5 reviewer asked for changes, and the
+    description says that `b689ad27` addresses all of them. That commit is dated 01:28 UTC, and
+    no review of it is recorded.
+  - Dependabot's [#119](https://github.com/yuric/leverage/pull/119) to
+    [#122](https://github.com/yuric/leverage/pull/122) merged from 01:28
+    to 01:49 UTC. No GitHub review, review comment or described review.
 - **Approval eval budget (2026-11-24).** The owner added three main runs
   per model across Orchestrator and General mode so Codex and Antigravity
   can repeat both. [ADR
@@ -2630,6 +2820,94 @@ skeleton's pull request description, as rule AR-004 asks.
     stay deferred, not ruled out. Recorded in the hosted apps PRD's
     answer 4 and in ADR 0030's fourth amendment. The owner can correct the
     wording of this record.
+40. **Two Add token pop-ups and the plan's last API token (FR-193).** The
+    count read only added tokens, so a pop-up closed while its token was
+    being checked, and a second Add, could both take the last slot.
+    Chosen by the coordinating session, open to the owner's change: the
+    app counts the token Adds it started whose checks have not ended, and
+    counts and sends Add one token at a time, keeping answer 32 (the
+    checks run in the app, and the local server has no plan). Only a
+    refusal, or an `invalid` or `malformed` answer, frees a sent Add's
+    slot; any other answer may follow an earlier attempt the server took,
+    so the Add keeps its key and its slot. While the helper still keeps
+    the pasted token (60 seconds), the next count sends the same Add again
+    under that key: the server answers it from its record once any first
+    attempt still in its transaction has ended, and carries out one that
+    never arrived, as the owner's Add asked. After that the count reads
+    the key's record instead, and frees the slot when the server has none.
+    Left open: a token still being checked from before the app restarted
+    is not counted, since the credential list holds only added tokens; a
+    first attempt that reaches the server more than 60 seconds after it
+    was sent can take a slot the count has freed, though its check then
+    fails without the token; and a count whose reads fail limits nothing,
+    as answer 32 says. The alternative: the app sends the plan's
+    count with `add_credential` and the server refuses under the
+    workspace lock, which needs a contract field and a refusal code.
+41. **Hosted apps figures the spike did not meet.** Two of the PRD's
+    figures disagree with the spike's measurements of 2026-12-02
+    ([Timeouts](../infra/hosted-apps/README.md#timeouts)). HA-17 says a
+    page visit the app has not answered within 5 seconds gets "Waking
+    up"; the router waits 5 seconds, but the page reached the browser at
+    6.1 to 6.5 seconds, after the router's cold start, CloudFront and TLS.
+    And the cluster paused within 10 minutes of the last request in 4 of
+    5 cycles, but after 10.2 minutes in one. *Chosen meanwhile:* nothing
+    changes; the router keeps its 5-second wait and the PRD its figures.
+    Shortening the wait would show "Waking up" for apps that answer in
+    4 seconds, and no setting of ours sets when the cluster pauses.
+    Decide whether HA-17's 5 seconds is the router's wait or what the
+    visitor sees, and whether one pause past 10 minutes is acceptable.
+
+42. **The old live apps per account value.** Plan features replaced the
+    one setting with the Plan features grid, and nothing reads the old
+    `settings` row. *Chosen:* its value is not carried into the grid. The
+    [defaults table](subscription/plan-features.md#defaults) gives Hosted
+    apps 1 for No subscription, Starter and Plus, and 10 for Pro. A
+    migration raising counts still at those defaults to a legacy value of,
+    say, 3 would have given No subscription (every account without a
+    subscription, free ones included), Starter and Plus three live apps
+    each, and left Pro at 10; with a legacy value of 1 nothing changes. It
+    would have done so ahead of your answer and with no admin change
+    recorded, where the contract says every account gets one free hosted
+    app (HA-18). FR-189 lets the counts be set. What you may want: check
+    the old value in production (not verified here); if it is above 1 and
+    you want it, set the Hosted apps count in the grid, where each change
+    is logged.
+43. **Update App failure and fallback wording.** The PRD fixes none of it.
+    The failure phases named (feed, download, verification, install, macOS
+    too old), their wording, and the three fallback reasons beyond a source
+    build (not in an Applications folder, changed on disk since launch, a
+    release installed from its download) are the implementer's. The
+    download still opens at once on a source build (FR-001); the notice
+    only says why. FR-001 names only "the verified Mac download". After a
+    failed update, once the offer is confirmed again, Open Download opens
+    the confirmed release's own tag-pinned disk image, the GitHub asset
+    whose checksum the release channel checks, so a promotion that starts
+    after the recheck cannot change the build opened. After Sparkle
+    rejected that image's bytes, it opens `/download/mac` instead; that
+    copy can already serve the next build while a promotion is pending, a
+    window the app cannot close without a change to the release channel.
+    A recheck that cannot read the release manifest, or reads an approved
+    build whose update fields are unreadable, reuses the sentence for an
+    unreachable feed instead of saying the update is gone, and a source
+    build keeps Update App visible after a failed check. The owner can
+    correct the wording.
+44. **Does a working API token count toward "Add two logins"?**
+    [OB-1](onboarding/PRD.md#what-decides-which-part-shows) says "An API
+    token is not a login", but since #93 (FR-071) the first setup step
+    counts every credential that carries out work, so one login and a
+    working token of another provider complete it. Nothing was changed:
+    the app still counts the token. Two options:
+    - **Follow OB-1 as written** (recommended): only logins count toward
+      the step; a working token is still offered on the Agents screen
+      (OB-15). The onboarding PRD names the step "Two logins are added,
+      from two providers" and offers no token on either login screen
+      (OB-11, OB-13).
+    - **Change OB-1** so a working token counts. Then it must count by the
+      provider rule's sense of provider, where "A login and an API token
+      of one vendor count as the same provider" ([Shipped
+      rules](PRD.md#shipped-rules)): today a Claude login and a working
+      Claude API token complete the step, although no agent on either may
+      review the other's work.
 
 ## Waiting for the owner
 
@@ -2772,13 +3050,23 @@ changes they need are separate pull requests.
    `*.ageoflever.com` beside the records already there, at deploy.
 6. **Where the spike runs.** Decided on 2026-12-03: in the apps member
    account, with a new operator IAM user (the Hosted apps list above).
-   What waits is creating that account and user; the maintainer then runs
-   the spike.
-7. **The AWS sign-in.** The new operator IAM user of the apps account. The
-   spike and the deploy wait for it, and the
-   deploy also waits for the spike's measurements that the
+   This item is the one status entry for the spike. The spike has run in
+   the apps member account and found seven defects in `hosting/` and
+   `infra/hosted-apps/`. [#153](https://github.com/yuric/leverage/pull/153)
+   fixed them. For a migration, the hosting service now requires the body
+   `{"leverage":"migrate","status":200}`. At #153 (`839e8712`), the events
+   front that the Mac generates still answered a migration with no body,
+   so a successful migration would have counted as `migration_failed`.
+   [#162](https://github.com/yuric/leverage/pull/162) (`f21f6064`) made
+   the front answer with that body.
+   The measurements that the
    [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy)
-   leave unverified.
+   need are still listed as
+   [unverified](../infra/hosted-apps/README.md#unverified). The deploy
+   waits for them.
+7. **The AWS sign-in.** The owner chose a new operator IAM user of the
+   apps account (the Hosted apps list above). This repository does not
+   record how the spike's operator signed in.
 8. **The final review's contract decisions.** Read
    [The final review of Hosted apps](../api/contract/decisions.md#the-final-review-of-hosted-apps):
    no deploy without a receipt key, Share and Remove app recorded from the

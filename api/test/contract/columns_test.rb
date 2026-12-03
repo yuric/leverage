@@ -62,8 +62,9 @@ class ColumnsTest < Minitest::Test
     # True when the question's outcome is overturned.
     "Question" => %w[overturned],
     # A step's length, closed_at (or the read's as_of for the open one)
-    # less opened_at (milestone 4 plan section 2.3).
-    "TaskStep" => %w[seconds]
+    # less opened_at (milestone 4 plan section 2.3), and its part inside the
+    # task's Time in Ideas (rule 7).
+    "TaskStep" => %w[seconds ideas_seconds]
   }.freeze
 
   # A trace's rules rows carry the rule's columns, its current version's

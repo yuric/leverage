@@ -9,6 +9,8 @@ struct BoardListRows: View {
     let select: (BoardListGroup.Row.ID) -> Void
     let open: (UUID) -> Void
     var setLabels: ((UUID) -> Void)? = nil
+    /// The finished task's row, whose title cell setup's spotlight lights.
+    var litRow: BoardListGroup.Row.ID? = nil
 
     private enum Column: CGFloat {
         case priority = 62
@@ -80,6 +82,7 @@ struct BoardListRows: View {
                         }
                     }
                 }
+                .spotlightAnchor(litRow == row.id ? .doneTask : nil)
                 column(.project) {
                     Text(verbatim: project.map(ProjectsCopy.projectName) ?? BoardListCopy.noProject.text)
                 }

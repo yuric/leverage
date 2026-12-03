@@ -51,8 +51,11 @@ class MentionFlowTest < ActiveSupport::TestCase
     project = scenario.project
     task = scenario.task(project: project)
     id = post("Please check.", @seat, task_id: task.id).result.fetch("mention_ids").sole
+    assert_nil Leverage::Mentions.offer(@seat)
+    refute_equal "mention", Leverage::Reads::NextItem.call(@seat).fetch("kind")
     assert_refused "invalid_state", seat_command(@seat, "start_mention", { "id" => id })
     declare(@seat)
+    assert_equal id, Leverage::Mentions.offer(@seat)
     @seat.update!(paused: true)
     assert_refused "invalid_state", seat_command(@seat, "start_mention", { "id" => id })
     @seat.update!(paused: false)
@@ -219,6 +222,7 @@ class MentionFlowTest < ActiveSupport::TestCase
       assert_equal "replied", Mention.find(replied).state
       assert_equal "Already sent.", ChatMessage.find(reply.result.fetch("reply_id")).text
       assert_refused "invalid_state", seat_command(@seat, "reply_to_mention", { "id" => active, "attempt_id" => run, "text" => "Late." })
+      assert_instance_of Leverage::Transitions::Refusal, Leverage::Reads::MentionMaterial.call(@seat, active, run)
     end
   end
 

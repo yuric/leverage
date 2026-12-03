@@ -2,6 +2,8 @@
 <div class="account-actions">
   <% unless profile %>
     <%= link_to "Edit", edit_admin_user_path(user), class: "button", aria: { label: "Edit #{user.display_name}" } %>
+    <%= link_to "Apps", admin_user_path(user, anchor: "apps"), class: "button", aria: { label: "Apps of #{user.display_name}" },
+      data: { apps_url: apps_admin_user_path(user) } %>
   <% end %>
   <% if user.id == current_admin.id %>
     <%= button_tag "Lock", type: "button", disabled: true, class: "button", aria: { label: "Lock #{user.display_name}" } %>

@@ -2,29 +2,67 @@ module Billing
   # Settles the service's snapshot to Stripe's current objects (ADR 0023). An
   # event is only a signal: each method fetches the object it names, so a
   # retried or out-of-order delivery ends at Stripe's current state.
+  #
+  # Locks are taken in one order: the owner's account row, then a Checkout
+  # attempt, as Checkout takes them. The states and their writers are in
+  # the service guide (accounts/README.md, "Checkout and subscription
+  # state").
   module Sync
     EXPAND = %w[default_payment_method customer.invoice_settings.default_payment_method].freeze
     SETTLED_INVOICE = %w[paid void uncollectible].freeze
+    READS = 3
+    UNCHECKED = Object.new.freeze
+
+    # The owner's subscription snapshot was written under each of the READS
+    # reads. Only a caller outside a transaction can meet this: inside one,
+    # the first write's row lock stays held, so the second read settles.
+    class Stale < StandardError; end
 
     class << self
       def checkout_session!(session_id)
         session = Billing.client.v1.checkout.sessions.retrieve(session_id)
+        subscription!(id_of(session.subscription), customer: session.customer) if session.subscription
+        return if session.status == "open"
+
         attempt = CheckoutAttempt.find_by(stripe_session_id: session.id)
-        attempt&.update!(status: session.status == "complete" ? "complete" : "expired") unless session.status == "open"
-        subscription!(id_of(session.subscription)) if session.subscription
+        attempt&.user&.with_lock { attempt.update!(status: session.status == "complete" ? "complete" : "expired") }
       end
 
-      def subscription!(subscription_id)
-        apply!(Billing.client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND }))
+      # Two deliveries at once may read Stripe in one order and write in the
+      # other. A read is written only if the owner's snapshot was not
+      # written since just before it, else it is read again, so an earlier
+      # read never replaces a later one. `customer` names the owner before
+      # the read; without it a first read finds the owner. Raises Stale
+      # after READS such reads.
+      #
+      # Locks while Stripe answers: a webhook delivery holds none on its
+      # first read, and on a read again the account's row lock its write
+      # took, which its transaction keeps. Checkout's open and cancel hold
+      # the account's row lock on every read. Account deletion's Checkout
+      # close holds none.
+      def subscription!(subscription_id, customer: nil)
+        customer ||= retrieve(subscription_id).customer
+        binding = binding_for(customer)
+        return unless binding
+
+        READS.times do
+          seen = written(binding)
+          return if apply!(retrieve(subscription_id), unless_written_since: seen) != :stale
+        end
+        raise Stale, "subscription snapshot written under #{READS} reads"
       end
 
       # Replaces the snapshot with a subscription Stripe answered with,
       # expanded with EXPAND: one it was asked for, or the result of a change.
-      def apply!(remote)
+      # Returns :stale, writing nothing, when the owner's snapshot was
+      # written since `unless_written_since`.
+      def apply!(remote, unless_written_since: UNCHECKED)
         binding = binding_for(remote.customer)
         return unless binding
 
         binding.user.with_lock do
+          next :stale unless unless_written_since.equal?(UNCHECKED) || written(binding) == unless_written_since
+
           row = Subscription.find_or_initialize_by(user: binding.user, livemode: binding.livemode)
           next unless replaces?(row, remote)
 
@@ -32,20 +70,26 @@ module Billing
           row.assign_attributes(attributes_of(remote))
           row.clear_payment_due if row.ended?
           row.save!
+          # Counted even when nothing changed, and without touching
+          # updated_at, from which Changes derives its idempotency keys.
+          Subscription.where(id: row.id).update_all("sync_version = sync_version + 1")
         end
       end
 
       # A failed attempt sets the payment due, with its deadline at the first
       # failed attempt plus 14 days. A paid, void or uncollectible invoice
-      # clears it.
+      # clears it. The invoice is read again under the account's row lock
+      # and that read decides, so a failure read before a payment that
+      # another delivery already recorded never marks the payment due.
       def invoice!(invoice_id, failed_at: nil)
         invoice = Billing.client.v1.invoices.retrieve(invoice_id)
         subscription_id = invoice.parent&.subscription_details&.subscription
         return unless subscription_id && binding_for(invoice.customer)
 
-        subscription!(id_of(subscription_id))
+        subscription!(id_of(subscription_id), customer: invoice.customer)
         binding = binding_for(invoice.customer)
         binding.user.with_lock do
+          invoice = Billing.client.v1.invoices.retrieve(invoice_id)
           row = Subscription.find_by(user: binding.user, livemode: binding.livemode, stripe_subscription_id: id_of(subscription_id))
           next unless row && !row.ended?
 
@@ -66,10 +110,28 @@ module Billing
       def customer!(customer_id)
         binding = binding_for(customer_id)
         row = binding && Subscription.find_by(user: binding.user, livemode: binding.livemode)
-        subscription!(row.stripe_subscription_id) if row
+        subscription!(row.stripe_subscription_id, customer: customer_id) if row
       end
 
       private
+
+      def retrieve(subscription_id)
+        Billing.client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND })
+      end
+
+      # Marks the owner's snapshot, whichever subscription it holds, nil
+      # without one, read past the query cache. sync_version counts this
+      # code's writes, one that changes nothing included, since Stripe can
+      # go from one state to another and back. updated_at adds the writes
+      # that do not count, such as an invoice's. It is no guard against a
+      # task of the release before sync_version: that code saves a read it
+      # made earlier without looking, so a deploy from it turns billing off
+      # first (infra/accounts/README.md).
+      def written(binding)
+        Subscription.uncached do
+          Subscription.where(user_id: binding.user_id, livemode: binding.livemode).pick(:sync_version, :updated_at)
+        end
+      end
 
       def binding_for(customer)
         StripeCustomer.includes(:user).find_by(customer_id: id_of(customer), livemode: Billing.livemode?)

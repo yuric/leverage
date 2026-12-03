@@ -12,4 +12,11 @@ namespace :accounts do
     User.where(stripe_email_pending: true).find_each { |user| pending += 1 unless user.sync_stripe_email! }
     abort "#{pending} customer email updates are still pending." if pending.positive?
   end
+
+  desc "Close every Checkout request: expire its session if Stripe lists one, and remove it"
+  task close_checkout_requests: :environment do
+    left = CheckoutRequest.none? ? 0 : Billing::Checkout.close_requests
+    abort "#{left} Checkout requests are still pending. Run this again in five minutes." if left.positive?
+    puts "No Checkout request is pending"
+  end
 end

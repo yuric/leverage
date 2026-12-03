@@ -679,14 +679,14 @@ struct TaskPageModelTests {
         let (model, _, _) = await loaded(Fixtures.checkedPage(Fixtures.summary(.working, id: taskID), steps: steps))
         let timing = try #require(model.timing)
         #expect(timing.rows.map(\.name) == ["Writing the details", "Being checked", "Waiting for an agent", "Building"])
-        #expect(timing.rows.map(\.durationText) == ["1 minute", "45 seconds", "1 hour 1 minute", "2 minutes"])
+        #expect(timing.rows.map(\.durationText) == ["1 minute 30 seconds", "45 seconds", "1 hour 1 minute 40 seconds", "2 minutes"])
         #expect(timing.rows.map(\.isOpen) == [false, false, false, true])
         #expect(timing.beforeIdeas?.seconds == 600)
         #expect(timing.beforeIdeas?.durationText == "10 minutes")
         // The total runs from the move to Backlog (PRD rule 7, L282, L321):
         // the time in Ideas is shown apart, outside it (review finding 23).
         #expect(timing.totalSeconds == 3955)
-        #expect(timing.totalText == "1 hour 5 minutes")
+        #expect(timing.totalText == "1 hour 5 minutes 55 seconds")
         let listed = timing.rows.reduce(0) { $0 + $1.seconds }
         #expect(abs(listed - timing.totalSeconds) < 1, "the rows alone add up to the total")
     }
