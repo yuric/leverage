@@ -61,6 +61,17 @@ class PlanFeatureTest < ActiveSupport::TestCase
       "a plan that existed before the migration is not unlimited"
   end
 
+  test "the seeds give a database loaded from the schema No subscription's features and each plan's, once" do
+    PlanFeature.delete_all
+    load Rails.root.join("db/seeds.rb")
+    assert_equal 24, PlanFeature.count
+    assert_equal 1, PlanFeature.live_apps_limit(owner), "a fresh database is not unlimited"
+    PlanFeature.find_by!(plan_key: nil, feature: "agents").update!(max_count: 7)
+    load Rails.root.join("db/seeds.rb")
+    assert_equal 24, PlanFeature.count
+    assert_equal 7, PlanFeature.find_by!(plan_key: nil, feature: "agents").max_count, "existing rows are left as they are"
+  end
+
   test "rows are unique for a plan and for No subscription, and counts are positive whole numbers" do
     refused = ->(error, &block) { assert_raises(error) { PlanFeature.transaction(requires_new: true, &block) } }
     refused.call(ActiveRecord::RecordNotUnique) { PlanFeature.insert_all!([{ plan_key: nil, feature: "agents" }]) }

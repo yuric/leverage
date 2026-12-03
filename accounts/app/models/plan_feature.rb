@@ -101,6 +101,19 @@ class PlanFeature < ApplicationRecord
     hosted[:limit] || UNLIMITED_LIVE_APPS
   end
 
+  # Creates each default row that is missing, for No subscription and each
+  # plan; a plan with no defaults here gets No subscription's. What
+  # db/seeds.rb runs on a database loaded from the schema.
+  def self.seed_defaults!
+    now = Time.current
+    rows = ([nil] + Plan.pluck(:key)).flat_map do |plan_key|
+      DEFAULTS.fetch(plan_key) { DEFAULTS.fetch(nil) }.map do |feature, (enabled, count)|
+        { plan_key: plan_key, feature: feature, enabled: enabled, max_count: count, created_at: now, updated_at: now }
+      end
+    end
+    insert_all(rows)
+  end
+
   # A new plan starts with the features of No subscription (FR-189).
   def self.copy_defaults_to(plan_key)
     now = Time.current
