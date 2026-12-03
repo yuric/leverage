@@ -643,6 +643,10 @@ final class AppModel {
 
     /// Before the app quits: the events tail ends and the helper is asked to
     /// stop, which stops the runs (PK-8). The owner stays signed in.
+    #if LEVERAGE_GUEST_REHEARSAL
+    func stopPrivateGuest() async { await runtime.server.pauseForRelease() }
+    #endif
+
     func prepareToQuit() async {
         isQuitting = true
         await installer.prepareToQuit()

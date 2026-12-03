@@ -134,6 +134,10 @@ enum Live {
         }
         #endif
         let log = appLog(environment: environment, home: home)
+        #if LEVERAGE_GUEST_REHEARSAL
+        let resources = settings.bundleURL.appendingPathComponent("Contents/Helpers")
+        let server = RehearsalServer(support: support, executable: resources.appendingPathComponent("Leverage Workspace Probe.app/Contents/MacOS/WorkspaceProbe"))
+        #else
         let server = ServerSupervisor(configuration: .init(
             supportFolder: support,
             dockerFolders: DockerLocator.applicationFolders(home: home),
@@ -143,9 +147,20 @@ enum Live {
             composeProject: ServerSupervisor.Configuration.composeProject(environment: environment, home: home),
             mcpProgram: settings.mcpProgram,
             apiImageArchive: settings.apiImageArchive), log: log)
+        #endif
         var helperConfiguration = HelperSupervisor.Configuration(
             helperProgram: settings.helperProgram, supportFolder: support, environment: environment)
-        #if LEVERAGE_PUBLIC_RELEASE
+        #if LEVERAGE_GUEST_REHEARSAL
+        let releaseGate: ReleaseGate? = RehearsalServer.gate(support: support)
+        let hostedSessions = MemorySessionStore()
+        helperConfiguration.hostedSession = { try? hostedSessions.load() }
+        let hostedAccount: HostedAccountAccess? = HostedAccountAccess(sessions: hostedSessions, leases: MemorySessionStore())
+        let sessions: any SessionStoring = MemorySessionStore()
+        let subscriptionService: any SubscriptionServiceClient = NoSubscriptionService()
+        let subscriptionStore: any SubscriptionStoring = InMemorySubscriptionStore()
+        let subscriptionPlansStore: any SubscriptionPlansStoring = InMemorySubscriptionPlansStore()
+        let hosting: (any HostingAPI)? = nil
+        #elseif LEVERAGE_PUBLIC_RELEASE
         let releaseGate: ReleaseGate? = ReleaseGate(buildID: settings.buildID, folder: support.appendingPathComponent("server/release-status"))
         let accountKey = SupportFolder(environment: environment, home: home).isolationSuffix ?? "owner"
         // The hosted session's item: the app alone reads it, and gives the

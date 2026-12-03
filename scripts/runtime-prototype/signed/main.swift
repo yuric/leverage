@@ -7,6 +7,9 @@ import Virtualization
 final class Boot: NSObject, VZVirtualMachineDelegate {
     var success = false
     var hostReadHealth = false
+    #if LEVERAGE_GUEST_REHEARSAL
+    var bridge: RehearsalBridge?
+    #endif
 
     func guestDidStop(_ virtualMachine: VZVirtualMachine) {
         exit(success && hostReadHealth ? EXIT_SUCCESS : EXIT_FAILURE)
@@ -65,7 +68,16 @@ func diskKiB(_ disk: URL) throws -> Int64 {
 
 func run() throws {
     let started = ProcessInfo.processInfo.systemUptime
-    guard CommandLine.arguments.count == 3, let media = Bundle.main.resourceURL else {
+    #if LEVERAGE_GUEST_REHEARSAL
+    guard CommandLine.arguments.count == 5,
+          let first = UInt16(CommandLine.arguments[3]), let last = UInt16(CommandLine.arguments[4]),
+          first > 1024, last >= first, last - first < 10 else { throw CocoaError(.fileReadInvalidFileName) }
+    let timeout = 1000
+    #else
+    guard CommandLine.arguments.count == 3 else { throw CocoaError(.fileReadInvalidFileName) }
+    let timeout = 420
+    #endif
+    guard let media = Bundle.main.resourceURL else {
         throw CocoaError(.fileReadInvalidFileName)
     }
     // Only create new state. A repeated invocation cannot overwrite another disk.
@@ -127,6 +139,12 @@ func run() throws {
                 let elapsed = ProcessInfo.processInfo.systemUptime - started
                 print("LEVERAGE_PROBE_TIMING \(line.dropFirst("LEVERAGE_PROBE_STAGE ".count)) elapsed_seconds=\(Int(elapsed))")
             }
+            #if LEVERAGE_GUEST_REHEARSAL
+            if line == "LEVERAGE_REHEARSAL_BRIDGE_READY" {
+                do { try boot.bridge?.ready(); boot.hostReadHealth = true }
+                catch { exit(EXIT_FAILURE) }
+            }
+            #endif
             if line == "LEVERAGE_PROBE_OK" {
                 if let allocated = try? diskKiB(disk) { print("LEVERAGE_PROBE_DISK before_shutdown_kib=\(allocated)") }
                 boot.success = true
@@ -141,9 +159,15 @@ func run() throws {
             FileHandle.standardError.write(Data("Guest start failed: \(error)\n".utf8))
             exit(EXIT_FAILURE)
         }
+        #if LEVERAGE_GUEST_REHEARSAL
+        guard let device = vm.socketDevices.first as? VZVirtioSocketDevice else { exit(EXIT_FAILURE) }
+        do { boot.bridge = try RehearsalBridge(state: state, device: device, ports: first...last) }
+        catch { exit(EXIT_FAILURE) }
+        #else
         readHealth(vm, boot: boot)
+        #endif
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 420) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(timeout)) {
         FileHandle.standardError.write(Data("Guest timed out\n".utf8))
         exit(EXIT_FAILURE)
     }

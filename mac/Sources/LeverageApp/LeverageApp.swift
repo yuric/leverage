@@ -69,7 +69,12 @@ private struct WindowRoot: View {
 
     var body: some View {
         RootView(model: model, settingsAreOpen: settingsAreOpen)
-            .task { await model.launch() }
+            .task {
+                await model.launch()
+                #if LEVERAGE_GUEST_REHEARSAL
+                await RehearsalDriver.run(model)
+                #endif
+            }
             .onAppear {
                 delegate.openMainWindow = { openWindow(id: LeverageApp.windowID) }
                 delegate.terminationWork = { await model.prepareToQuit() }

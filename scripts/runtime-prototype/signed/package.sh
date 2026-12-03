@@ -2,8 +2,10 @@
 # Build an explicitly private hosted-workspace diagnostic app and disk image.
 set -euo pipefail
 umask 077
+hosted=false
+if [[ "${1:-}" == --hosted-app-rehearsal ]]; then hosted=true; shift; fi
 if [[ "$#" != 6 ]]; then
-  echo "Usage: $0 BASE_QCOW2 POSTGRES_TAR HOSTED_API_TAR API_REF DEB_DIR NEW_OUTPUT_DIR" >&2
+  echo "Usage: $0 [--hosted-app-rehearsal] BASE_QCOW2 POSTGRES_TAR HOSTED_API_TAR API_REF DEB_DIR NEW_OUTPUT_DIR" >&2
   exit 2
 fi
 : "${LEVERAGE_SIGNING_IDENTITY:?Select a Developer ID Application identity}"
@@ -48,6 +50,11 @@ while read -r digest filename; do
 done < "$source_dir/debian-packages.sha256"
 (cd "$media/packages" && shasum -a 256 --check "$source_dir/debian-packages.sha256")
 cp "$source_dir/guest.sh" "$source_dir/health-bridge.py" "$media/"
+swift_sources=("$source_dir/main.swift")
+if $hosted; then
+  cp "$source_dir/../hosted/guest-bridge.py" "$media/"
+  swift_sources+=(-DLEVERAGE_GUEST_REHEARSAL "$source_dir/../hosted/RehearsalBridge.swift")
+fi
 printf '%s\n' "$ref" > "$media/api-ref"
 printf '%s\n' docker.io/library/postgres@sha256:e6bb6bb75193a073127c65d9b002789653507ef3db1dff4242c5a9a17cf3ed40 > "$media/postgres-ref"
 cat > "$media/user-data" <<'CLOUD'
@@ -73,7 +80,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 xcrun swiftc -O -target arm64-apple-macos14.0 -framework Virtualization \
-  "$source_dir/main.swift" -o "$app/Contents/MacOS/WorkspaceProbe"
+  "${swift_sources[@]}" -o "$app/Contents/MacOS/WorkspaceProbe"
 # The staging folder is private. Installed app contents must be readable by
 # the Mac account that launches it after another account copied the bundle.
 find "$app" -type d -exec chmod 755 {} +

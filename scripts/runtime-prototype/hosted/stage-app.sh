@@ -1,0 +1,37 @@
+#!/bin/bash
+# Build the isolated Mac app that exercises the real hosted sign-in and board.
+set -euo pipefail
+umask 077
+if [[ "$#" != 2 || ! -d "$1" || -e "$2" ]]; then
+  echo "Usage: $0 SIGNED_REHEARSAL_GUEST_APP NEW_PRIVATE_OUTPUT" >&2
+  exit 2
+fi
+: "${LEVERAGE_SIGNING_IDENTITY:?Select a Developer ID Application identity}"
+: "${LEVERAGE_SIGNING_TEAM:?Select the matching Apple signing team ID}"
+[[ "$LEVERAGE_SIGNING_TEAM" =~ ^[A-Z0-9]{10}$ ]]
+requirement="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$LEVERAGE_SIGNING_TEAM\""
+codesign --verify --strict --deep -R="$requirement" "$1"
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+mkdir "$2"
+out=$(cd "$2" && pwd)
+app="$out/Leverage Private Workspace.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
+build=(swift build --package-path "$root/mac" --scratch-path "$out/swift" -c debug
+  -Xswiftc -DLEVERAGE_GUEST_REHEARSAL -Xswiftc -enable-testing)
+unset LEVERAGE_ONLY LEVERAGE_PUBLIC_RELEASE
+bin=$("${build[@]}" --show-bin-path)
+for product in LeverageApp LeverageHelper LeverageRunner LeverageMCP; do
+  "${build[@]}" --product "$product"
+  install -m 0755 "$bin/$product" "$app/Contents/MacOS/$product"
+  codesign --force --timestamp --options runtime --sign "$LEVERAGE_SIGNING_IDENTITY" "$app/Contents/MacOS/$product"
+done
+ditto "$1" "$app/Contents/Helpers/Leverage Workspace Probe.app"
+cp "$root/mac/Packaging/Info.plist" "$app/Contents/Info.plist"
+plutil -replace CFBundleIdentifier -string local.leverage.privateworkspace-rehearsal "$app/Contents/Info.plist"
+plutil -replace CFBundleName -string 'Leverage Private Workspace' "$app/Contents/Info.plist"
+plutil -replace CFBundleDisplayName -string 'Leverage Private Workspace' "$app/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string 1.0 "$app/Contents/Info.plist"
+plutil -replace CFBundleVersion -string 1 "$app/Contents/Info.plist"
+codesign --force --timestamp --options runtime --sign "$LEVERAGE_SIGNING_IDENTITY" "$app"
+codesign --verify --strict --deep -R="$requirement" "$app"
+printf 'Private signed rehearsal app: %s\n' "$app"
