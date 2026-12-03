@@ -5,14 +5,19 @@ module Hosting
   # this class answers each call only to the role named for it.
   class AdminApi
     WEB = :web
-    # The most accounts one count call names: one BatchGetItem.
-    MAX_COUNTED_ACCOUNTS = 100
     WORKER = :worker
     AWAKE_SECONDS = 15 * 60
+    # Count accounts' live apps: at most this many accounts in one call,
+    # counted this many at a time, all within this many seconds, well under
+    # the account service's 5 second read timeout.
+    MAX_COUNTED_ACCOUNTS = 100
+    COUNT_WORKERS = 10
+    COUNT_SECONDS = 2.0
 
-    def initialize(deps)
+    def initialize(deps, count_seconds: COUNT_SECONDS)
       @deps = deps
       @store = deps.store
+      @count_seconds = count_seconds
     end
 
     def call(request)
@@ -111,12 +116,49 @@ module Hosting
     end
 
     # The users list's count per account, for a page of accounts in one
-    # call (AD-4): each account's apps in the live state. An account the
-    # store could not read in time is left out.
+    # call (AD-4): each account's apps in the live state, counted side by
+    # side when asked. An account not counted by the deadline, or whose
+    # count failed, is left out.
     def count_apps(account_ids)
       Check.bad("account_ids") unless account_ids.is_a?(Array) && (1..MAX_COUNTED_ACCOUNTS).cover?(account_ids.length)
       ids = account_ids.map { |account_id| Check.pattern(account_id, Check::ACCOUNT_ID, "account_ids") }.uniq
-      Http.json(200, { "live_apps" => @store.live_counts(ids) })
+      Http.json(200, { "live_apps" => live_counts(ids) })
+    end
+
+    def live_counts(ids)
+      deadline = monotonic + @count_seconds
+      pending = Queue.new
+      ids.each { |account_id| pending << account_id }
+      pending.close
+      counts = {}
+      lock = Mutex.new
+      workers = Array.new([COUNT_WORKERS, ids.length].min) do
+        Thread.new do
+          Thread.current.report_on_exception = false
+          while (account_id = pending.pop)
+            left = deadline - monotonic
+            break unless left.positive?
+
+            count = count_one(account_id, left)
+            lock.synchronize { counts[account_id] = count } unless count.nil?
+          end
+        end
+      end
+      # A worker still waiting at the deadline is not waited for: its
+      # request's own timeouts end it, and its count is not given.
+      workers.each { |worker| worker.join([deadline - monotonic, 0].max) }
+      lock.synchronize { counts.dup }
+    end
+
+    def count_one(account_id, left)
+      @store.live_app_count(account_id, timeout: left)
+    rescue StandardError => e
+      @deps.log.call({ "event" => "live_count_failed", "account_id" => account_id, "error" => e.class.name })
+      nil
+    end
+
+    def monotonic
+      Process.clock_gettime(Process::CLOCK_MONOTONIC)
     end
 
     def awake?(figures)

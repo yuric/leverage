@@ -2,9 +2,10 @@ require_relative "test_helper"
 require_relative "../lib/hosting/aws/dynamo"
 
 # Count accounts' live apps (hosting-api.md; AD-4): the admin users list
-# asks for the counts of a page of accounts in one call, answered from one
-# batch read of the account records, which carry each account's count of
-# apps in the live state.
+# asks for the counts of a page of accounts in one call. Each count is
+# derived when it is asked for, from the account's apps on the records
+# table's by-account index; nothing on the deploy or take-down path keeps
+# a count, so a count can neither drift nor stop a deploy or a removal.
 class AdminAppCountsTest < Minitest::Test
   PATH = "/admin/v1/app-counts".freeze
 
@@ -12,8 +13,10 @@ class AdminAppCountsTest < Minitest::Test
     @w = World.new
   end
 
-  def counts(ids, role: World::WEB_ROLE)
-    @w.admin_call("POST", PATH, { "account_ids" => ids }, role: role)
+  def counts(ids, role: World::WEB_ROLE, api: @w.admin)
+    arn = role && role.sub("arn:aws:iam::", "arn:aws:sts::").sub(":role/", ":assumed-role/") + "/session-1"
+    response = api.call(@w.request("POST", PATH, { "account_ids" => ids }, token: nil, caller_arn: arn))
+    [response.status, JSON.parse(response.body)]
   end
 
   def live_count(account = World::ACCOUNT)
@@ -51,57 +54,107 @@ class AdminAppCountsTest < Minitest::Test
     assert_equal 0, live_count
   end
 
-  # Each step is safe to repeat: counting or uncounting an app twice moves
-  # the account's count once, and an app that is not live is never counted.
-  def test_counting_is_safe_to_repeat
-    app = @w.deploy!["app"]
-    2.times { @w.store.count_live(app["app_id"], World::ACCOUNT) }
+  # Apps that went live before this call existed carry no count of any
+  # kind: the account record as it was, and the app record as it was.
+  def test_an_app_live_before_counting_existed_counts
+    @w.store.mark_account(World::ACCOUNT, "active")
+    @w.store.create_app({ "app_id" => "k7q2m4x6a3bd", "account_id" => World::ACCOUNT, "workspace_id" => World::WORKSPACE,
+                          "task_id" => World::TASK, "name" => "pocket-to-do-7k2q", "state" => "live" })
+    assert_equal({ "pk" => "ACCOUNT##{World::ACCOUNT}", "sk" => "ACCOUNT", "account_id" => World::ACCOUNT, "state" => "active" },
+                 @w.kv.get(:records, { "pk" => "ACCOUNT##{World::ACCOUNT}", "sk" => "ACCOUNT" }))
     assert_equal 1, live_count
-    2.times { @w.store.uncount_live(app["app_id"], World::ACCOUNT) }
-    assert_equal 0, live_count
-    @w.store.update_app(app["app_id"], set: { "state" => "removing" })
-    @w.store.count_live(app["app_id"], World::ACCOUNT)
-    assert_equal 0, live_count
   end
 
-  # A teardown that removes the apps straight from the worker uncounts them.
-  def test_the_teardown_worker_uncounts_an_app_it_removes
-    app = @w.deploy!["app"]
-    Hosting::Remover.new(@w.deps).run(app["app_id"])
-    assert_equal 0, live_count
-  end
+  # Deploying and taking down write nothing for the count, so no failure
+  # of a count can leave an app half removed or a deploy half recorded.
+  def test_deploy_and_take_down_keep_no_count
+    writes = []
+    %i[put update update_checked transact].each do |name|
+      next unless @w.kv.respond_to?(name)
 
-  # One read of the store for the whole list, whatever its length: no read
-  # per account.
-  def test_the_whole_list_is_one_read_of_the_store
-    @w.deploy!
-    ids = [World::ACCOUNT] + (1..99).map { |n| format("00000000-0000-4000-8000-%012d", n) }
-    reads = []
-    %i[get query scan batch_get].each do |name|
       original = @w.kv.method(name)
       @w.kv.define_singleton_method(name) do |*args, **options|
-        reads << name
+        writes << [name, args, options]
         original.call(*args, **options)
+      end
+    end
+    app_id = @w.deploy!["app"]["app_id"]
+    @w.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {})
+    @w.run_teardown_worker
+
+    refute writes.empty?
+    assert_equal [], writes.select { |name, _, _| name == :transact }
+    counted = writes.select { |_, args, options| (args + [options]).inspect.match?(/live_apps|counted_live/) }
+    assert_equal [], counted
+    assert_equal "removed", @w.store.app(app_id)["state"]
+  end
+
+  # One count per account, each with the time left until the call's
+  # deadline; no other read of the store.
+  def test_each_account_is_one_count_of_its_apps_within_the_deadline
+    @w.deploy!
+    ids = [World::ACCOUNT] + (1..39).map { |n| format("00000000-0000-4000-8000-%012d", n) }
+    reads = Queue.new
+    # The fake counts with its own query, which is not a read of its own.
+    %i[get query scan count].each do |name|
+      original = @w.kv.method(name)
+      @w.kv.define_singleton_method(name) do |*args, **options|
+        reads << [name, args, options] unless Thread.current[:counting]
+        Thread.current[:counting] = true if name == :count
+        original.call(*args, **options)
+      ensure
+        Thread.current[:counting] = false if name == :count
       end
     end
     status, body = counts(ids)
     assert_equal 200, status
-    assert_equal 100, body["live_apps"].size
-    assert_equal 1, body["live_apps"][World::ACCOUNT]
-    assert_equal [:batch_get], reads
+    assert_equal ids.to_h { |id| [id, id == World::ACCOUNT ? 1 : 0] }, body["live_apps"]
+    calls = Array.new(reads.size) { reads.pop }
+    assert_equal ids.sort, calls.map { |_, args, options| options[:key]["gsi1pk"].delete_prefix("ACCOUNT#") }.sort
+    calls.each do |name, args, options|
+      assert_equal [:count, [:records]], [name, args]
+      assert_equal ["by-account", { "state" => "live" }], [options[:index], options[:equals]]
+      assert_operator options[:timeout], :>, 0
+      assert_operator options[:timeout], :<=, Hosting::AdminApi::COUNT_SECONDS
+    end
   end
 
-  # Accounts the store could not read in time are left out of the answer,
-  # so the users list shows no count for them rather than a wrong one.
-  def test_accounts_left_unread_are_left_out
+  # The accounts are counted side by side: an account whose count does not
+  # come back by the deadline is left out, and the rest are answered.
+  def test_an_account_not_counted_by_the_deadline_is_left_out
     @w.deploy!
-    original = @w.kv.method(:batch_get)
-    @w.kv.define_singleton_method(:batch_get) do |table, keys|
-      items, = original.call(table, keys)
-      [items.reject { |item| item["pk"] == "ACCOUNT##{World::ACCOUNT}" }, keys.select { |key| key["pk"] == "ACCOUNT##{World::ACCOUNT}" }]
+    release = Queue.new
+    started = Queue.new
+    original = @w.kv.method(:count)
+    @w.kv.define_singleton_method(:count) do |table, **options|
+      if options[:key]["gsi1pk"] == "ACCOUNT##{World::ACCOUNT}"
+        started << true
+        release.pop
+      end
+      original.call(table, **options)
+    end
+    api = Hosting::AdminApi.new(@w.deps, count_seconds: 0.5)
+    # The held account comes first: counted one after another, the other
+    # account would wait behind it and be left out too.
+    status, body = counts([World::ACCOUNT, World::OTHER_ACCOUNT], api: api)
+    assert_equal [200, { World::OTHER_ACCOUNT => 0 }], [status, body["live_apps"]]
+    assert_equal 1, started.size, "the held account's count was asked for, and is still held"
+  ensure
+    release&.push(true)
+  end
+
+  # An account whose count fails is left out; the others are answered.
+  def test_an_account_whose_count_fails_is_left_out
+    @w.deploy!
+    original = @w.kv.method(:count)
+    @w.kv.define_singleton_method(:count) do |table, **options|
+      raise IOError, "made-up failure" if options[:key]["gsi1pk"] == "ACCOUNT##{World::ACCOUNT}"
+
+      original.call(table, **options)
     end
     status, body = counts([World::ACCOUNT, World::OTHER_ACCOUNT])
     assert_equal [200, { World::OTHER_ACCOUNT => 0 }], [status, body["live_apps"]]
+    assert_includes @w.lines, { "event" => "live_count_failed", "account_id" => World::ACCOUNT, "error" => "IOError" }
   end
 
   def test_only_the_web_role_may_count
@@ -125,88 +178,63 @@ class AdminAppCountsTest < Minitest::Test
     assert_equal [200, { World::ACCOUNT => 0 }], [status, body["live_apps"]]
   end
 
-  def dynamo(**options)
+  # --- The DynamoDB adapter ------------------------------------------------
+
+  def dynamo(clock: -> { 0.0 })
     client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
-    [client, Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" }, **options)]
+    timeouts = []
+    kv = Hosting::AwsAdapters::Dynamo.new(client: Object.new, tables: { names: "n", records: "r", figures: "f" }, clock: clock,
+                                          timed_client: lambda { |seconds|
+                                            timeouts << seconds
+                                            client
+                                          })
+    [client, kv, timeouts]
   end
 
-  def batch_requests(client)
-    client.api_requests.select { |r| r[:operation_name] == :batch_get_item }.map { |r| r[:params][:request_items]["r"] }
+  def queries(client)
+    client.api_requests.select { |r| r[:operation_name] == :query }.map { |r| r[:params] }
   end
 
-  FIRST = { "pk" => "ACCOUNT#a", "sk" => "ACCOUNT" }.freeze
-  SECOND = { "pk" => "ACCOUNT#b", "sk" => "ACCOUNT" }.freeze
+  COUNT_ARGS = { index: "by-account", key: { "gsi1pk" => "ACCOUNT#a" }, equals: { "state" => "live" } }.freeze
 
-  # The DynamoDB adapter reads every key in one BatchGetItem, each item
-  # strongly consistent, and asks again, after a pause, only for the keys
-  # DynamoDB left unprocessed.
-  def test_the_dynamo_adapter_reads_the_keys_in_one_batch_and_retries_unprocessed_keys
-    pauses = []
-    client, kv = dynamo(sleeper: ->(seconds) { pauses << seconds }, random: Random.new(1))
-    client.stub_responses(:batch_get_item, [
-                            { responses: { "r" => [FIRST.merge("live_apps" => BigDecimal("2"))] },
-                              unprocessed_keys: { "r" => { keys: [SECOND], consistent_read: true } } },
-                            { responses: { "r" => [SECOND.merge("live_apps" => BigDecimal("1"))] }, unprocessed_keys: {} }
-                          ])
-    items, unread = kv.batch_get(:records, [FIRST, SECOND])
-    assert_equal [2, 1], items.sort_by { |item| item["pk"] }.map { |item| item["live_apps"] }
-    assert_equal [], unread
-    requests = batch_requests(client)
-    assert_equal 2, requests.length
-    assert_equal [true, 2], [requests.first[:consistent_read], requests.first[:keys].length]
-    assert_equal 1, requests.last[:keys].length
-    assert_equal 1, pauses.length
-    assert_operator pauses.first, :>, 0
-    assert_equal [[], []], kv.batch_get(:records, [])
-  end
-
-  # Under throttling the retries are bounded: a few attempts, pauses that
-  # grow, and a deadline well under the account service's 5 second read
-  # timeout. What is still unread comes back as unread.
-  def test_the_dynamo_adapter_gives_up_on_keys_left_unprocessed
+  # A count is a Query of the index that returns no items, only the number
+  # of those in the state, page by page, each request on a client whose
+  # timeouts are the time left and which does not retry.
+  def test_the_dynamo_adapter_counts_with_a_query_on_a_client_bounded_by_the_time_left
     now = 0.0
-    pauses = []
-    client, kv = dynamo(sleeper: ->(seconds) { pauses << seconds; now += seconds }, clock: -> { now }, random: Random.new(2))
-    partial = { responses: { "r" => [] }, unprocessed_keys: { "r" => { keys: [SECOND], consistent_read: true } } }
-    client.stub_responses(:batch_get_item, [{ responses: { "r" => [FIRST] }, unprocessed_keys: partial[:unprocessed_keys] }] +
-                                           ([partial] * 20))
-    items, unread = kv.batch_get(:records, [FIRST, SECOND])
-    assert_equal [FIRST], items
-    assert_equal [SECOND], unread
-    attempts = batch_requests(client).length
-    assert_equal Hosting::AwsAdapters::Dynamo::BATCH_ATTEMPTS, attempts
-    assert_operator now, :<=, Hosting::AwsAdapters::Dynamo::BATCH_DEADLINE
-    assert_operator Hosting::AwsAdapters::Dynamo::BATCH_DEADLINE, :<, 5
-
-    # A slow table: the deadline stops the retries before the attempts run out.
-    now = 0.0
-    client, kv = dynamo(sleeper: ->(seconds) { now += seconds }, clock: -> { now += 1.0 }, random: Random.new(3))
-    client.stub_responses(:batch_get_item, [partial] * 20)
-    _, unread = kv.batch_get(:records, [SECOND])
-    assert_equal [SECOND], unread
-    assert_operator batch_requests(client).length, :<, Hosting::AwsAdapters::Dynamo::BATCH_ATTEMPTS
+    client, kv, timeouts = dynamo(clock: -> { now += 0.25 })
+    client.stub_responses(:query, [{ count: 2, scanned_count: 3, last_evaluated_key: { "pk" => "APP#x", "sk" => "APP" } },
+                                   { count: 1, scanned_count: 1 }])
+    assert_equal 3, kv.count(:records, **COUNT_ARGS, timeout: 2.0)
+    first, second = queries(client)
+    assert_equal({ table_name: "r", index_name: "by-account", select: "COUNT",
+                   key_condition_expression: "#k = :k", filter_expression: "#f = :f",
+                   expression_attribute_names: { "#k" => "gsi1pk", "#f" => "state" },
+                   expression_attribute_values: { ":k" => { s: "ACCOUNT#a" }, ":f" => { s: "live" } } }, first)
+    assert_equal first.merge(exclusive_start_key: { "pk" => { s: "APP#x" }, "sk" => { s: "APP" } }), second
+    assert_equal [1.75, 1.5], timeouts
   end
 
-  # Counting an app and its account's count move together, in one
-  # transaction with the app's conditions.
-  def test_the_dynamo_adapter_writes_counted_updates_in_one_transaction
-    client, kv = dynamo
-    kv.transact([
-                  { table: :records, key: { "pk" => "APP#x", "sk" => "APP" }, set: { "counted_live" => true },
-                    condition: { equals: { "state" => "live" }, not_in: { "counted_live" => [true] } } },
-                  { table: :records, key: FIRST, add: { "live_apps" => 1 } }
-                ])
-    app, account = client.api_requests.last[:params][:transact_items].map { |item| item[:update] }
-    assert_equal ["r", "SET #s0 = :s0"], [app[:table_name], app[:update_expression]]
-    assert_includes app[:condition_expression], "NOT"
-    assert_equal "ADD #a0 :a0", account[:update_expression]
-    assert_nil account[:condition_expression]
+  # Out of time before a page: no request, and no count.
+  def test_the_dynamo_adapter_gives_no_count_once_the_time_is_spent
+    now = 0.0
+    client, kv, timeouts = dynamo(clock: -> { now += 1.5 })
+    client.stub_responses(:query, [{ count: 2, last_evaluated_key: { "pk" => "APP#x", "sk" => "APP" } }, { count: 1 }])
+    assert_nil kv.count(:records, **COUNT_ARGS, timeout: 2.0)
+    assert_equal 1, queries(client).length
+    assert_equal [0.5], timeouts
+  end
 
-    client.stub_responses(:transact_write_items, Aws::DynamoDB::Errors::TransactionCanceledException.new(
-      nil, "cancelled", cancellation_reasons: [Aws::DynamoDB::Types::CancellationReason.new(code: "ConditionalCheckFailed"),
-                                                Aws::DynamoDB::Types::CancellationReason.new(code: "None")]
-    ))
-    assert_raises(Hosting::ConditionFailed) { kv.transact([{ table: :records, key: FIRST, add: { "live_apps" => 1 } }]) }
+  # The clients a count uses have their timeouts set to the time left and
+  # make one attempt, never the SDK's defaults.
+  def test_the_timed_clients_are_bounded_and_do_not_retry
+    factory = Hosting::AwsAdapters::Dynamo.timed_clients(region: "us-east-1", stub_responses: true)
+    config = factory.call(0.734).config
+    assert_equal [0.7, 0.7, 0.7, 0, 1, "legacy"],
+                 [config.http_open_timeout, config.http_read_timeout, config.ssl_timeout, config.retry_limit, config.max_attempts,
+                  config.retry_mode]
+    assert_same factory.call(0.75), factory.call(0.71)
+    assert_equal 0.1, factory.call(0.01).config.http_read_timeout
   end
 
   private

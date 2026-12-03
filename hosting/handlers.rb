@@ -93,7 +93,7 @@ module Hosting
           config: config,
           store: Store.new(AwsAdapters::Dynamo.new(client: ::Aws::DynamoDB::Client.new(region: REGION), tables: {
                                                      names: ENV["NAMES_TABLE"], records: ENV["RECORDS_TABLE"], figures: ENV["FIGURES_TABLE"]
-                                                   }),
+                                                   }, timed_client: AwsAdapters::Dynamo.timed_clients(region: REGION)),
                            # Every function that writes a name entry keeps the edge in step (EdgeSites).
                            edge: ENV["EDGE_STORE_ARN"] && AwsAdapters::Edge.new(
                              client: ::Aws::CloudFrontKeyValueStore::Client.new(region: REGION), arn: ENV["EDGE_STORE_ARN"]

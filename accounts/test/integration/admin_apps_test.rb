@@ -48,7 +48,7 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     assert_select "#apps td", text: "Shared"
     assert_select "#apps td", text: "Asleep"
     assert_select "#apps a[href=?]", "/admin/apps/#{APP_ID}", text: "Details"
-    assert_select "#apps a[href=?]", "https://#{HOST}", text: "Open"
+    assert_select "#apps a[href=?]", "/hosting/gate?host=#{HOST}&return=%2F", text: "Open"
     assert_admin_called(:get, "/admin/v1/accounts/#{@owner.id}/apps")
   end
 

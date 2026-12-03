@@ -23,6 +23,16 @@ module Admin
       app["admin_private"] ? "Made private by an admin" : "Private"
     end
 
+    # Open on an account's apps: the account service's gate for the app's
+    # host, never the host itself, so the admin confirms and the open is
+    # recorded (FR-182, FR-103) even when the host would admit the visit on
+    # its own. nil when the address is not of the apps domain.
+    def admin_app_open_path(app)
+      address = admin_app_address(app)
+      # host is a routing option of its own, so the query is built here.
+      address && "#{hosting_gate_path}?#{{ host: URI(address).host, return: "/" }.to_query}"
+    end
+
     # Only an https address of the apps domain becomes a link.
     def admin_app_address(app)
       address = app["address"].to_s

@@ -13,7 +13,6 @@ module Hosting
       return app if app["state"] == "removed"
       unless app["state"] == "removing"
         app = @store.update_app(app["app_id"], set: { "state" => "removing" }, condition: { not_in: { "state" => %w[removed] } })
-        @store.uncount_live(app["app_id"], app["account_id"])
         @deps.functions.invoke_async(@deps.config.teardown_function_name, { "remove_app" => app["app_id"] })
       end
       app
@@ -26,7 +25,6 @@ module Hosting
       app = @store.app(app_id)
       return app if app.nil? || app["state"] == "removed"
       app = @store.update_app(app_id, set: { "state" => "removing" }) unless app["state"] == "removing"
-      @store.uncount_live(app_id, app["account_id"])
       @store.update_name(app["name"], set: { "state" => "removed", "shared" => false })
       @deps.functions.delete_function(Deployer.function_name(app_id))
       AppDatabase.new(@deps.database).drop!(app_id) if app["stack"] == "web_app"

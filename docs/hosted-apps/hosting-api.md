@@ -648,15 +648,17 @@ becomes `removing`; a redeploy does not count it again. An app that is
 holds a place under the live apps limit (HA-18). An account the hosting
 service has never seen counts 0.
 
-The call is one request to the admin API. The hosting service answers it
-with one DynamoDB `BatchGetItem` of the account records, each record read
-strongly consistent, and asks again for any records DynamoDB leaves
-unprocessed after a growing pause, at most four requests in all, none
-started more than two seconds after the first. Records
-read on different requests may be from different moments, so the counts
-are each correct for their own account, not one snapshot of all of them.
-An account whose record is still unread is left out of `live_apps`; the
-account service shows no count for it.
+No count is kept: deploys and take-downs write nothing for it. The call is
+one request to the admin API. The hosting service counts each account when
+asked, with a DynamoDB `Query` of the records table's `by-account` index
+that returns only the number of the account's apps in state `live`, ten
+accounts at a time, all within two seconds of the call. Each request's
+connect and read timeouts are the time left, and a failed request is not
+tried again. The index is read eventually consistent, so a count can lag a
+deploy or a take-down by a moment, and each count is from its own moment,
+not one snapshot of all of them. An account not counted within the two
+seconds, or whose count failed, is left out of `live_apps`; the account
+service shows no count for it.
 
 An empty list, more than 100 IDs or an ID of any other shape: `400
 invalid_request`.

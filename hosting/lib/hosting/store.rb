@@ -76,29 +76,6 @@ module Hosting
       account(account_id)["admin_hold"] == true
     end
 
-    # Each account's number of apps in the live state, from one batch read
-    # of the account records: 0 for an account with no record. Accounts the
-    # read left unread are left out.
-    def live_counts(account_ids)
-      items, unread = @kv.batch_get(:records, account_ids.map { |account_id| account_key(account_id) })
-      found = items.to_h { |item| [item["pk"].delete_prefix("ACCOUNT#"), item["live_apps"].to_i] }
-      skipped = unread.map { |key| key["pk"].delete_prefix("ACCOUNT#") }
-      (account_ids - skipped).to_h { |account_id| [account_id, [found[account_id].to_i, 0].max] }
-    end
-
-    # The app's first switch to a live version counts it on its account's
-    # live_apps; leaving live (removing) uncounts it. The app's own
-    # counted_live flag moves in the same transaction, so a repeated step
-    # moves the count once, and an app that is no longer live is never
-    # counted. Returns whether the count moved.
-    def count_live(app_id, account_id)
-      move_live_count(app_id, account_id, 1, true, { equals: { "state" => "live" }, not_in: { "counted_live" => [true] } })
-    end
-
-    def uncount_live(app_id, account_id)
-      move_live_count(app_id, account_id, -1, false, { equals: { "counted_live" => true } })
-    end
-
     def mark_account(account_id, state)
       @kv.update(:records, account_key(account_id), set: { "account_id" => account_id, "state" => state })
     end
@@ -117,6 +94,14 @@ module Hosting
     def apps_for_account(account_id)
       @kv.query(:records, index: "by-account", key: { "gsi1pk" => "ACCOUNT##{account_id}" })
          .select { |item| item["sk"] == "APP" }
+    end
+
+    # The account's number of apps in the live state, counted on the
+    # by-account index when asked (AD-4), within timeout seconds; nil when
+    # the count did not finish in time. Nothing keeps a running count.
+    def live_app_count(account_id, timeout:)
+      @kv.count(:records, index: "by-account", key: { "gsi1pk" => "ACCOUNT##{account_id}" }, equals: { "state" => "live" },
+                          timeout: timeout)
     end
 
     def all_apps
@@ -274,29 +259,6 @@ module Hosting
 
     def account_key(account_id)
       { "pk" => "ACCOUNT##{account_id}", "sk" => "ACCOUNT" }
-    end
-
-    LIVE_COUNT_ATTEMPTS = 3
-
-    # A transaction that meets another on the same items is tried again a
-    # few times; if it still cannot be written, the count is left as it is
-    # and the miss is logged.
-    def move_live_count(app_id, account_id, delta, counted, condition)
-      LIVE_COUNT_ATTEMPTS.times do
-        @kv.transact([
-                       { table: :records, key: { "pk" => "APP##{app_id}", "sk" => "APP" }, set: { "counted_live" => counted },
-                         condition: condition },
-                       { table: :records, key: account_key(account_id), set: { "account_id" => account_id },
-                         add: { "live_apps" => delta } }
-                     ])
-        return true
-      rescue ConditionFailed
-        return false
-      rescue Busy
-        next
-      end
-      @log.call({ "event" => "live_count_busy", "app_id" => app_id, "delta" => delta })
-      false
     end
 
     def task_key(account_id, workspace_id, task_id)

@@ -6,20 +6,32 @@ module Hosting
     # The key-value adapter of Hosting::Store on DynamoDB, with the store's
     # condition language turned into condition expressions.
     class Dynamo
-      # BatchGetItem's keys left unprocessed are asked for again at most
-      # this many times in all, within this many seconds, well under the
-      # account service's 5 second read timeout.
-      BATCH_ATTEMPTS = 4
-      BATCH_DEADLINE = 2.0
-      BATCH_PAUSE = 0.05
+      # A timed client's timeouts are whole tenths of a second, at least one,
+      # so that a few clients serve every call.
+      TIMEOUT_TENTHS = 10
 
-      def initialize(client:, tables:, sleeper: ->(seconds) { sleep(seconds) },
-                     clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }, random: Random.new)
+      # Clients for reads with a deadline: connect, TLS and read timeouts of
+      # the time left, rounded down to a tenth of a second, and one attempt,
+      # so a call never outlasts its caller. One client per timeout, kept.
+      def self.timed_clients(**options)
+        clients = Hash.new do |hash, seconds|
+          hash[seconds] = ::Aws::DynamoDB::Client.new(
+            **options, http_open_timeout: seconds, http_read_timeout: seconds, ssl_timeout: seconds,
+                       retry_mode: "legacy", retry_limit: 0, max_attempts: 1
+          )
+        end
+        ->(seconds) { clients[[(seconds * TIMEOUT_TENTHS).floor, 1].max / TIMEOUT_TENTHS.to_f] }
+      end
+
+      # timed_client: seconds -> a client whose timeouts are those seconds
+      # and which makes one attempt, for a read with a deadline (count).
+      # clock: monotonic seconds.
+      def initialize(client:, tables:, timed_client: ->(_seconds) { client },
+                     clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
         @client = client
         @tables = tables
-        @sleeper = sleeper
+        @timed_client = timed_client
         @clock = clock
-        @random = random
       end
 
       def get(table, key)
@@ -81,47 +93,29 @@ module Hosting
         @client.query(params).each_page.flat_map { |page| page.items.map { |item| normalize(item) } }
       end
 
-      # [items, unread keys] for at most 100 distinct keys: one BatchGetItem,
-      # each item read strongly consistent, items in no particular order.
-      # Keys DynamoDB leaves unprocessed are asked for again after a growing
-      # pause with jitter, within BATCH_ATTEMPTS and BATCH_DEADLINE; those
-      # still unprocessed come back unread.
-      def batch_get(table, keys)
-        name = @tables.fetch(table)
-        items = []
-        pending = keys
-        deadline = @clock.call + BATCH_DEADLINE
-        BATCH_ATTEMPTS.times do |attempt|
-          break if pending.empty?
-          if attempt.positive?
-            pause = @random.rand * BATCH_PAUSE * (2**attempt)
-            break if @clock.call + pause >= deadline
-            @sleeper.call(pause)
-          end
-          answer = @client.batch_get_item(request_items: { name => { keys: pending, consistent_read: true } })
-          items.concat(Array(answer.responses[name]).map { |item| normalize(item) })
-          pending = Array(answer.unprocessed_keys.to_h.dig(name, :keys)).map { |key| normalize(key.to_h) }
-        end
-        [items, pending]
-      end
+      # The number of items of the index's key whose attributes equal the
+      # given ones: a Query that returns only the count, page by page, each
+      # request on a timed client with the time left. nil when the time ran
+      # out before the last page.
+      def count(table, index:, key:, equals:, timeout:)
+        deadline = @clock.call + timeout
+        key_attr, key_value = key.first
+        attr, value = equals.first
+        params = { table_name: @tables.fetch(table), index_name: index, select: "COUNT",
+                   key_condition_expression: "#k = :k", filter_expression: "#f = :f",
+                   expression_attribute_names: { "#k" => key_attr, "#f" => attr },
+                   expression_attribute_values: { ":k" => key_value, ":f" => value } }
+        total = 0
+        loop do
+          left = deadline - @clock.call
+          return nil unless left.positive?
 
-      # Several updates, each with its own condition, in one transaction:
-      # all are written or none. Each is {table:, key:, set:, add:,
-      # condition:}.
-      def transact(updates)
-        items = updates.map do |update|
-          table = update.fetch(:table)
-          { update: { table_name: @tables.fetch(table), key: update.fetch(:key) }
-            .merge(self.class.update_expression(set: update[:set] || {}, add: update[:add] || {}, remove: [],
-                                                condition: update[:condition], key_attrs: Store::KEYS.fetch(table))) }
+          page = @timed_client.call(left).query(params)
+          total += page.count
+          return total unless page.last_evaluated_key
+
+          params = params.merge(exclusive_start_key: page.last_evaluated_key)
         end
-        @client.transact_write_items(transact_items: items)
-        nil
-      rescue ::Aws::DynamoDB::Errors::TransactionCanceledException => e
-        codes = Array(e.cancellation_reasons).map(&:code)
-        raise ConditionFailed if codes.include?("ConditionalCheckFailed")
-        raise Busy if codes.include?("TransactionConflict")
-        raise
       end
 
       def scan(table)

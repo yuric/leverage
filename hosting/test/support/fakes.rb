@@ -56,16 +56,12 @@ module Fakes
       @tables[table].values.map { |item| Fakes.copy(item) }
     end
 
-    # [items found, unread keys]: the fake reads every key.
-    def batch_get(table, keys)
-      [keys.filter_map { |key| @tables[table][key_of(table, key)] }.map { |item| Fakes.copy(item) }, []]
-    end
+    # The items of the index's key whose attributes equal the given ones;
+    # the fake always finishes in time.
+    def count(table, index:, key:, equals:, timeout:)
+      raise ArgumentError, "timeout" unless timeout.positive?
 
-    # All the updates or none.
-    def transact(updates)
-      updates.each { |update| check!(@tables[update[:table]][key_of(update[:table], update[:key])], update[:condition]) }
-      updates.each { |update| self.update(update[:table], update[:key], set: update[:set] || {}, add: update[:add] || {}) }
-      nil
+      query(table, index: index, key: key).count { |item| equals.all? { |attr, value| item[attr] == value } }
     end
 
     private

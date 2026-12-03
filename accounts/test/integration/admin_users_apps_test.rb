@@ -98,17 +98,19 @@ class AdminUsersAppsTest < ActionDispatch::IntegrationTest
     assert_select "td", text: "pocket-to-do-7k2q"
     assert_select "td", text: "Awake"
     assert_select "a[href=?]", "/admin/apps/#{APP_ID}", text: "Details"
-    assert_select "a[href=?]", "https://#{HOST}", text: "Open"
+    assert_select "a[href=?]", "/hosting/gate?host=#{HOST}&return=%2F", text: "Open"
     assert_admin_called(:get, "/admin/v1/accounts/#{@owner.id}/apps")
   end
 
-  # A row's Open is the profile's own Open, so an open from the row goes
-  # through the same gate and its record (FR-182, FR-103) as one from the
-  # profile.
+  # A row's Open is the profile's own Open: both go through the account
+  # service's gate, never straight to the app's host, so the admin confirms
+  # and the open is recorded (FR-182, FR-103) even where the app's host
+  # would admit the visit without asking: a shared app, or a gate cookie
+  # from an earlier open.
   test "a row's apps offer the same Details and Open as the profile's" do
     stub_admin(:get, "/admin/v1/accounts/#{@owner.id}/apps",
       { account_id: @owner.id, account_state: "active",
-        apps: [{ app_id: APP_ID, name: "pocket-to-do-7k2q", address: "https://#{HOST}", state: "live", shared: false,
+        apps: [{ app_id: APP_ID, name: "pocket-to-do-7k2q", address: "https://#{HOST}", state: "live", shared: true,
                  admin_private: false, awake: false, views_7d: 0, last_visit_at: nil, deployed_at: nil }] })
     links = lambda do |path, scope|
       get path
@@ -116,8 +118,30 @@ class AdminUsersAppsTest < ActionDispatch::IntegrationTest
       css_select("#{scope} a").map { |link| [link.text, link["href"], link["rel"], link["target"]] }
     end
     profile = links.call("/admin/users/#{@owner.id}", "#apps")
-    assert_includes profile, ["Open", "https://#{HOST}", "noopener noreferrer", "_blank"]
+    assert_equal [["Details", "/admin/apps/#{APP_ID}", nil, nil],
+                  ["Open", "/hosting/gate?host=#{HOST}&return=%2F", "noopener noreferrer", "_blank"]], profile
     assert_equal profile, links.call("/admin/users/#{@owner.id}/apps", "#apps-#{@owner.id}")
+  end
+
+  test "every Open from a row is confirmed and recorded with the admin and the owner" do
+    stub_admin(:get, "/admin/v1/accounts/#{@owner.id}/apps",
+      { account_id: @owner.id, account_state: "active",
+        apps: [{ app_id: APP_ID, name: "pocket-to-do-7k2q", address: "https://#{HOST}", state: "live", shared: true,
+                 admin_private: false, awake: false, views_7d: 0, last_visit_at: nil, deployed_at: nil }] })
+    stub_admin(:get, "/admin/v1/hosts/#{HOST}", { app_id: APP_ID, account_id: @owner.id, host: HOST, state: "live" })
+    2.times do |opened|
+      get "/admin/users/#{@owner.id}/apps"
+      open = css_select("#apps-#{@owner.id} a").find { |link| link.text == "Open" }
+      get open["href"]
+      assert_response :success
+      assert_equal opened, AdminChange.count, "a GET only asks"
+      form = css_select("form").find { |candidate| candidate["action"] == "/hosting/gate" }
+      post "/hosting/gate", params: form.css("input[name]").to_h { |input| [ input["name"], input["value"] ] }
+      assert_response :found
+      location = URI(response.location)
+      assert_equal [HOST, "/.leverage/gate", "/"], [location.host, location.path, Rack::Utils.parse_query(location.query)["return"]]
+    end
+    assert_equal [[@admin.id, @owner.id, "open_app"]] * 2, AdminChange.order(:id).pluck(:actor_id, :target_id, :field)
   end
 
   # Below 48rem the table's headings are hidden, so each value names itself

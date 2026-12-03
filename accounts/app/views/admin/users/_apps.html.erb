@@ -23,7 +23,7 @@
       </thead>
       <tbody>
         <% apps.each do |app| %>
-          <% address = admin_app_address(app) %>
+          <% open_path = admin_app_open_path(app) %>
           <tr>
             <td><%= app["name"] %></td>
             <td><%= app["address"] %></td>
@@ -37,8 +37,8 @@
                 <% if Hosting::APP_ID.match?(app["app_id"].to_s) %>
                   <%= link_to "Details", admin_app_path(app["app_id"]), class: "button" %>
                 <% end %>
-                <% if address %>
-                  <%= link_to "Open", address, class: "button", rel: "noopener noreferrer", target: "_blank" %>
+                <% if open_path %>
+                  <%= link_to "Open", open_path, class: "button", rel: "noopener noreferrer", target: "_blank" %>
                 <% end %>
               </div>
             </td>

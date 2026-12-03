@@ -4,3 +4,9 @@
   the whole page in one call to the hosting service, and Apps on a row opens
   the account's apps under it (AD-4, AD-6). When the hosting service is not
   set up or does not answer, the list still opens with a dash for the count.
+
+### Fixed
+
+- Open on an account's apps, on the profile and under a users list row, goes
+  through the account service's confirmation, so every admin open of an app
+  from there is recorded (FR-103), shared apps and repeat opens included.
