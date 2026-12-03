@@ -25,8 +25,19 @@ import LeverageKit
 /// being logged out is never taken for one. The sign-out wording was
 /// recorded from Claude Code 2.1.325 with no login; every limit and rate
 /// limit reply is invented, because none has been seen.
-struct ClaudeCodeTranslation: HarnessTranslation {
+///
+/// A mention reply or a recommendation (FR-131) runs the check's arguments,
+/// `--permission-mode dontAsk` and `--tools ""`, with `--model` and
+/// `--effort`: best-effort isolation, which the owner accepted on
+/// 2026-12-03. Hooks and plugins in the account folder's user settings, and
+/// managed settings, still load; that nothing else is reachable is not
+/// verified.
+struct ClaudeCodeTranslation: IsolatedHarnessTranslation {
     var usesOutputFile: Bool { false }
+
+    func isolatedArguments(_ input: TranslationInput) -> [String] {
+        arguments(input.with(purpose: .check))
+    }
 
     func arguments(_ input: TranslationInput) -> [String] {
         let mode = input.purpose == .build ? "acceptEdits" : "dontAsk"

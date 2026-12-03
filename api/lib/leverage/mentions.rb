@@ -38,8 +38,11 @@ module Leverage
       mention
     end
 
+    # The declared capability, and for a seat the app runs a harness with
+    # reply isolation (FR-131): the server does not rely on the runner alone.
     def capable?(seat)
-      seat.enabled && !seat.removed_at && SeatCapability.exists?(workspace_id: seat.workspace_id, seat_id: seat.id, capability: "mention")
+      seat.enabled && !seat.removed_at && SeatCapability.exists?(workspace_id: seat.workspace_id, seat_id: seat.id, capability: "mention") &&
+        Providers.may_reply?(seat)
     end
 
     def offer(seat)

@@ -83,6 +83,24 @@ enum WorkFolder {
         return URL(fileURLWithPath: folder.path, isDirectory: true)
     }
 
+    /// A new empty folder, mode 0700, for one mention reply's or one
+    /// recommendation's run: `<root>/leverage-<kind>-<id>`, where `root` is
+    /// the system's temporary folder, never the work root, so that a tool
+    /// that can write cannot reach a task's folder by a relative path. An
+    /// absolute path still reaches it (FR-131, FR-139, ADR 0033). The caller
+    /// removes it with `removeJobFolder` after the run. Nil when it cannot be
+    /// made.
+    static func makeIsolatedFolder(_ kind: String, root: URL) -> URL? {
+        let folder = root.appendingPathComponent("leverage-\(kind)-\(UUID().contractString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(
+                at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        } catch {
+            return nil
+        }
+        return URL(fileURLWithPath: folder.path, isDirectory: true)
+    }
+
     /// Removes a job's folder and whatever a tool left in it.
     static func removeJobFolder(_ folder: URL) {
         try? FileManager.default.removeItem(at: folder)

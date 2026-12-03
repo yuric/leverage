@@ -1030,12 +1030,22 @@ check does not edit the descriptor.
 
 The check exits 0 after a passing audit, 1 on failure, 2 for an invalid
 invocation or any CI environment, and 5 when isolation is unverifiable.
-The shipping harnesses have no auditable isolated invocation yet, so the
-check returns 5 before starting an installed tool. To verify a candidate,
-implement its isolated translation and add a harness-specific audit of
-its tool-issued record in the runner's test target. Keep the shipping
-descriptor disabled until the maintainer has recorded the passing
-evidence. CI runs the shell guard's self-test with a fake Swift command
+On 5 it also says that isolation is not verified and stays best-effort.
+On a failed outcome it says that a harness with no restricting flag, such
+as Antigravity, is expected to fail, and that the harness stays
+best-effort. Every shipping harness runs replies and recommendations under
+best-effort isolation, which the owner accepted on 2026-12-03
+([ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md)): the
+check runs that shipping invocation, so it starts the installed tool and
+may spend quota. No flag turns off Antigravity's file and shell tools, so
+its check may report failed (exit 1) rather than unverifiable, when the
+tool changes the folder or reaches a canary. Grok's plan mode answered a
+plain prompt in one maintainer run on 2026-12-03 (grok 1.0.100); whether it
+turns every tool off is not verified. No shipping harness has an audit of its
+tool-issued record, so a run whose canaries hold still returns 5. To verify a
+harness, add a harness-specific audit in the runner's test target. Keep
+`can_disable_file_and_shell_tools` false until the maintainer has
+recorded the passing evidence. CI runs the shell guard's self-test with a fake Swift command
 and the Swift runner's mention isolation suite with a stand-in tool. The
 maintainer's real diagnostic is skipped in CI.
 

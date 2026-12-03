@@ -1,9 +1,11 @@
 require "test_helper"
 require_relative "entries/gated_flow_support"
+require_relative "reply_isolation_off"
 
 class MentionTargetsTest < ActiveSupport::TestCase
   include GatedFlowSupport
   include OpenapiAssertions
+  include ReplyIsolationOff
 
   setup { use_scenario }
 
@@ -164,6 +166,43 @@ class MentionTargetsTest < ActiveSupport::TestCase
     assert_nil none.fetch("outcomes").first.fetch("mention_id")
   end
 
+  # FR-131: the alias skips an app-run orchestrator whose harness has no reply
+  # isolation, even one that declared mention (on a contract copy where
+  # Grok has none; it is best-effort in the shipping contract).
+  test "orchestrator routing skips an app-run seat that cannot reply" do
+    author = capable_seat
+    time = scenario.database_now
+    fallback = capable_seat(role: "orchestrator", last_polled_at: time - 10.seconds)
+    unisolated = app_run_seat("grok", role: "orchestrator", last_polled_at: time)
+    assert_equal unisolated.id, route_to_orchestrator(author).seat_id
+    without_reply_isolation("grok") { assert_equal fallback.id, route_to_orchestrator(author).seat_id }
+  end
+
+  # FR-131, FR-154: among the seats the alias may open for, one whose
+  # harness passes a flag meant to restrict its tools for a reply comes
+  # before one whose reply runs with full tools (Antigravity): the harness
+  # descriptor's reply_restricts_tools. The latest poll decides within each
+  # group, and role still comes first. A seat that connects on its own runs
+  # nothing Leverage starts, so it counts with the first group.
+  test "orchestrator routing prefers a harness that restricts a reply's tools, then the latest poll" do
+    author = capable_seat
+    time = scenario.database_now
+    full_tools = app_run_seat("gemini", role: "orchestrator", last_polled_at: time)
+    older = app_run_seat("claude", role: "orchestrator", last_polled_at: time - 20.seconds)
+    newer = app_run_seat("codex", role: "orchestrator", last_polled_at: time - 10.seconds)
+    refute Leverage::Providers.reply_restricts_tools?(full_tools)
+    assert Leverage::Providers.reply_restricts_tools?(newer)
+
+    assert_equal newer.id, route_to_orchestrator(author).seat_id
+    assert_completed owner_command("remove_seat", { "id" => newer.id })
+    assert_equal older.id, route_to_orchestrator(author).seat_id
+    own = capable_seat(role: "orchestrator", last_polled_at: time - 5.seconds)
+    assert_equal own.id, route_to_orchestrator(author).seat_id
+    assert_completed owner_command("remove_seat", { "id" => own.id })
+    assert_completed owner_command("remove_seat", { "id" => older.id })
+    assert_equal full_tools.id, route_to_orchestrator(author).seat_id, "with no other, the full-tools seat is still chosen"
+  end
+
   test "an orchestrator cannot name itself by ID or receive its own alias" do
     time = scenario.database_now
     author = capable_seat(role: "orchestrator", last_polled_at: time)
@@ -286,6 +325,12 @@ class MentionTargetsTest < ActiveSupport::TestCase
 
   def capable_seat(**columns)
     seat = own_seat(**columns)
+    assert_completed seat_command(seat, "declare_capabilities", { "capabilities" => [ "mention" ] })
+    seat
+  end
+
+  def app_run_seat(provider, **columns)
+    seat = scenario.seat(credential: scenario.credential(provider: provider), **columns)
     assert_completed seat_command(seat, "declare_capabilities", { "capabilities" => [ "mention" ] })
     seat
   end

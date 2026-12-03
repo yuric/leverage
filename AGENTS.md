@@ -21,8 +21,18 @@ receipt that finishes the named task also resolves its dependents.
 Chat shows the workspace conversation. The owner can mention agents there
 or in task comments, delegate a task, and ask an agent to create one.
 Mentions keep their own attempts and charges. Agents that connect through
-MCP can reply. All five shipping harnesses still lack verified isolation
-for an app-run reply. The delegating owner can choose Any agent again.
+MCP can reply. Agents the app runs on all five harnesses reply in chat and
+recommend solutions under best-effort isolation, which the owner accepted
+on 2026-12-03, in a new folder, with the seat token kept out of the
+tool's environment but still held by the runner
+([ADR 0033](docs/adr/0033-best-effort-isolation-for-app-run-replies.md)).
+Claude Code, Codex and opencode pass read-only flags, and Grok its plan
+mode, which answered a plain prompt in one maintainer run on 2026-12-03
+(grok 1.0.100); whether it turns every tool off is not verified. No flag
+turns off
+Antigravity's file and shell tools, so it replies with full tools under
+the owner's own Antigravity settings. No harness's isolation is verified.
+The delegating owner can choose Any agent again.
 Task board has Board and List layouts with grouped rows, priority marks,
 labels and saved views. A task's agent is its holder, builder or delegate,
 in that order. The Views heading shows distinct task counts. Saved views
@@ -598,7 +608,7 @@ The whole product, from the repository root (Docker and Swift, nothing
 else):
 
 ```bash
-scripts/e2e_core_loop.sh                             # 11 cases including mentions over HTTP and MCP and a delegated claim
+scripts/e2e_core_loop.sh                             # 15 cases including mentions over HTTP, MCP and four app-run seats, and a delegated claim
 scripts/e2e_workspace_export_erasure.sh              # Mac only: erase content and inspect both real export files
 scripts/e2e_workspace_export_erasure.sh --saved-view-refresh  # Mac only: time the saved list and count on the local API
 scripts/e2e_handoff.sh                               # six interrupted runs and a restart case, one compose project each

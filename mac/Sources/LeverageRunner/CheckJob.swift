@@ -137,7 +137,11 @@ enum JobToolRun {
         _ prompt: String, job: UUID, timeLimit: Int, context: FlowContext, isolatedDriver: (any IsolatedToolDriver)? = nil
     ) async throws -> Ran {
         if let reason = tooLong(prompt) { return Ran(result: .failed(.couldNotStart(reason)), failedSpent: .none) }
-        guard let folder = WorkFolder.makeJobFolder(workRoot: context.workRoot) else {
+        // A recommendation, the one job with an isolated driver, runs outside
+        // the work root; a check or a draft in `<work root>/jobs/` (RD-33).
+        let made = isolatedDriver == nil ? WorkFolder.makeJobFolder(workRoot: context.workRoot)
+            : WorkFolder.makeIsolatedFolder("recommendation", root: context.isolatedRoot)
+        guard let folder = made else {
             return Ran(result: .failed(.couldNotStart("no folder for the job's run")), failedSpent: .none)
         }
         defer { WorkFolder.removeJobFolder(folder) }

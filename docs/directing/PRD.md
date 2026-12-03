@@ -284,6 +284,21 @@ step 3.
   ([IMPLEMENTATION.md](../IMPLEMENTATION.md#questions-for-the-owner),
   question 31, Q10).
 
+  Note added by Claude when carrying it out: "Today" above describes the
+  PRD before that pull request.
+  [ADR 0033](../adr/0033-best-effort-isolation-for-app-run-replies.md)
+  records it. Asked the same day whether Antigravity and Grok should stay
+  off, the owner said: "I want anti-gravity and grok to work." So
+  best-effort isolation is on for all five harnesses and is not verified.
+  Claude Code, Codex and opencode pass read-only flags; Grok passes its
+  plan mode, which answered a plain prompt in one maintainer run on
+  2026-12-03, though whether it turns every tool off is not verified; no
+  flag turns off
+  Antigravity's file and shell tools, so it replies with full tools under
+  the owner's own Antigravity settings
+  ([IMPLEMENTATION.md](../IMPLEMENTATION.md#questions-for-the-owner),
+  question 38).
+
 ## Open questions
 
 1. Should a mention reply be allowed to add a comment or a tag on the task it

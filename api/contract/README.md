@@ -1247,7 +1247,9 @@ an attempt id, and the optional chat cursor pages back from a message.
 The agent tool generator carries query parameters into the MCP schema
 and transport. The roles table defines the material permitted for each
 source of a mention. [ADR 0029](../../docs/adr/0029-bind-a-mention-reply-to-one-attempt.md)
-records the attempt protocol and harness isolation field. The state
+records the attempt protocol and harness isolation field, and
+[ADR 0033](../../docs/adr/0033-best-effort-isolation-for-app-run-replies.md)
+the best-effort isolation the owner accepted for all five harnesses. The state
 table’s `mention_machine` records the state and rearm flag on each
 mention event, including an interrupted or expired attempt. The
 `mention.started` payload carries the run's `credential_id` or null for

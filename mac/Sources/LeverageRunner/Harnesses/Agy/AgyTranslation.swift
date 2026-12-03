@@ -23,8 +23,19 @@ import LeverageKit
 /// and only its `error` field. No reply of a signed-out, limited or
 /// rate-limited agy has been seen (L621): the sign-out reply follows the
 /// observed shape of a successful one, and the rest are invented.
-struct AgyTranslation: HarnessTranslation {
+///
+/// A mention reply or a recommendation (FR-131) runs the check's arguments,
+/// with no mode, since `--mode plan` answers with a plan to approve. The
+/// owner wants Antigravity to reply (2026-12-03), knowing that no flag turns
+/// off its file and shell tools, hooks or plugins: it runs with the owner's
+/// own Antigravity settings, so a reply runs with full tools in an empty
+/// temporary folder. Isolation is best-effort and not verified.
+struct AgyTranslation: IsolatedHarnessTranslation {
     var usesOutputFile: Bool { false }
+
+    func isolatedArguments(_ input: TranslationInput) -> [String] {
+        arguments(input.with(purpose: .check))
+    }
 
     func arguments(_ input: TranslationInput) -> [String] {
         var arguments = ["-p", input.prompt, "--output-format", "json", "--print-timeout", "\(input.timeoutSeconds)s"]

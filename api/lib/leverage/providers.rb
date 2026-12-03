@@ -117,9 +117,42 @@ module Leverage
         !harness.nil? && can_run_commands?(harness)
       end
 
-      def can_isolate_tools?(provider)
+      # How the reference runner isolates a mention reply or a
+      # recommendation on a harness (FR-131): "verified" when its file and
+      # shell tools can be turned off with recorded evidence, "best_effort"
+      # when the owner accepts what its tool offers instead (owner's
+      # decision of 2026-12-03, unverified), or nil when it runs neither.
+      # Raises KeyError for an unknown harness.
+      def reply_isolation_of(harness)
+        descriptor = table.harnesses.fetch(harness)
+        if descriptor.fetch("can_disable_file_and_shell_tools") == true then "verified"
+        elsif descriptor.fetch("best_effort_isolation") == true then "best_effort"
+        end
+      end
+
+      # The reply isolation of the provider's harness; nil for a provider
+      # no harness accepts.
+      def reply_isolation(provider)
         harness = harness_for(provider)
-        harness && table.harnesses.fetch(harness).fetch("can_disable_file_and_shell_tools")
+        harness && reply_isolation_of(harness)
+      end
+
+      # Whether a seat may run a mention reply or a recommendation (FR-131,
+      # FR-139): a seat that connects on its own answers through its own
+      # client; a seat the app runs only on a harness with reply isolation.
+      def may_reply?(seat)
+        seat.credential_id.nil? || !reply_isolation(seat_review_provider(seat)).nil?
+      end
+
+      # Whether a seat's reply runs with a flag meant to restrict its tools
+      # (FR-131): its harness's reply_restricts_tools. A seat that connects on
+      # its own answers in its own client and runs nothing Leverage starts,
+      # so it counts as restricted here; Antigravity's reply does not.
+      def reply_restricts_tools?(seat)
+        return true if seat.credential_id.nil?
+
+        harness = harness_for(seat_review_provider(seat))
+        !harness.nil? && table.harnesses.fetch(harness).fetch("reply_restricts_tools") == true
       end
 
       # Whether the provider has a tool to install: a command-line harness

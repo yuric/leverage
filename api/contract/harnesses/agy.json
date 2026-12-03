@@ -13,6 +13,8 @@
   "can_act": true,
   "can_run_commands": true,
   "can_disable_file_and_shell_tools": false,
+  "best_effort_isolation": true,
+  "reply_restricts_tools": false,
   "has_image_tool": true,
   "tool": {
     "name": "agy",
@@ -115,6 +117,16 @@
       "source": "https://antigravity.google/docs/hooks?tab=cli",
       "evidence": "unverified",
       "note": "Antigravity CLI 1.5.21: --settings accepts a session tool policy. Global and workspace hooks load separately, including hooks from plugins. Disabling every such hook for one invocation is unverified."
+    },
+    "best_effort_isolation": {
+      "source": "https://github.com/yuric/leverage/blob/5167fb39b55e9b3ac7385a3a8068e99a8adeeffe/docs/directing/PRD.md?plain=1#L274-L285",
+      "evidence": "PRD",
+      "note": "The owner allowed best-effort isolation on 2026-12-03 and then said, for this harness: \"I want anti-gravity and grok to work.\" No flag turns off Antigravity's file and shell tools, hooks or plugins, and it runs with the owner's own Antigravity settings: its read-only --mode plan answers with a plan to approve, so a reply or recommendation runs the check's invocation, -p with --output-format json and --print-timeout and no mode, with full tools in a new empty temporary folder. Isolation is best-effort and not verified."
+    },
+    "reply_restricts_tools": {
+      "source": "https://github.com/yuric/leverage/blob/f44b6e75f17c6db0ac1d55c4b2712954decf9cb7/mac/Sources/LeverageRunner/Harnesses/Agy/AgyTranslation.swift#L36-L48",
+      "evidence": "help",
+      "note": "No flag restricts Antigravity's file and shell tools: --mode plan answers with a plan to approve, so a reply or recommendation runs the check's arguments with no mode, with full tools under the owner's own Antigravity settings. Isolation is best-effort and not verified."
     },
     "has_image_tool": {
       "source": "https://github.com/yuric/leverage/blob/14bd5254ff27792259338b0a86a08645eda2cff1/docs/IMPLEMENTATION.md?plain=1#L2526-L2538",

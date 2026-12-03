@@ -862,6 +862,10 @@ public struct HarnessDescriptor: Equatable, Sendable {
     public let canRunCommands: Bool
     /// Whether the harness can start a mention with file and shell tools disabled (FR-131).
     public let canDisableFileAndShellTools: Bool
+    /// Whether the owner accepts best-effort isolation on it: what its tool
+    /// offers, not verified (FR-131, owner's decisions of 2026-12-03). True
+    /// for every shipping harness.
+    public let allowsBestEffortIsolation: Bool
     /// Whether an agent the app runs on it has an image tool, so the runner
     /// declares `image_tool` (FR-038).
     public let hasImageTool: Bool
@@ -874,7 +878,7 @@ public struct HarnessDescriptor: Equatable, Sendable {
     public init(
         harness: Harness, displayName: String, runtime: HarnessRuntime, acceptedLogins: [Provider],
         acceptedTokenWireFamilies: [WireFamily], canReview: Bool, canAct: Bool, canRunCommands: Bool,
-        canDisableFileAndShellTools: Bool = false, hasImageTool: Bool = false, tool: HarnessTool?,
+        canDisableFileAndShellTools: Bool = false, allowsBestEffortIsolation: Bool = false, hasImageTool: Bool = false, tool: HarnessTool?,
         keyHiddenFromCommands: Evidenced<Bool>? = nil
     ) {
         self.harness = harness
@@ -886,10 +890,31 @@ public struct HarnessDescriptor: Equatable, Sendable {
         self.canAct = canAct
         self.canRunCommands = canRunCommands
         self.canDisableFileAndShellTools = canDisableFileAndShellTools
+        self.allowsBestEffortIsolation = allowsBestEffortIsolation
         self.hasImageTool = hasImageTool
         self.tool = tool
         self.keyHiddenFromCommands = keyHiddenFromCommands
     }
+
+    /// How the reference runner isolates a mention reply or a recommendation
+    /// on it (FR-131): verified, best-effort, or not at all.
+    public var replyIsolation: ReplyIsolation {
+        if canDisableFileAndShellTools { return .verified }
+        return allowsBestEffortIsolation ? .bestEffort : .none
+    }
+}
+
+/// How a mention reply or a recommendation run is isolated (FR-131).
+public enum ReplyIsolation: Equatable, Sendable {
+    /// File, shell and MCP tools, hooks and plugins are off, with recorded evidence.
+    case verified
+    /// What the tool itself offers, which the owner accepted on 2026-12-03
+    /// for every shipping harness: read-only flags on Claude Code, Codex,
+    /// opencode and Grok (plan mode, which answered one maintainer run), none on
+    /// Antigravity, which runs with full tools. Not verified.
+    case bestEffort
+    /// The runner takes no mention or recommendation on it.
+    case none
 }"""
 
 
@@ -984,6 +1009,7 @@ def harness_swift(descriptor):
               ("canAct", swift_bool(descriptor["can_act"])),
               ("canRunCommands", swift_bool(descriptor["can_run_commands"])),
               ("canDisableFileAndShellTools", swift_bool(descriptor["can_disable_file_and_shell_tools"])),
+              ("allowsBestEffortIsolation", swift_bool(descriptor["best_effort_isolation"])),
               ("hasImageTool", swift_bool(descriptor["has_image_tool"]))]
     tool = descriptor.get("tool")
     if tool is None:

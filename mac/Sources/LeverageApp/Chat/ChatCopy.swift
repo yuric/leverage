@@ -4,7 +4,7 @@ enum ChatCopy: OwnerFacingCopy {
     case chooseProject, delegate, delegateTo, delegateName, owner, anyAgent, waitingFor, clearDelegate
     case mentioning, replying, rearm, waiting, cannotReply, askAgain, askAnother, withdraw
     case withdrawn, noOrchestrator, tooManyMentions, mentionUnavailable, chatSource, taskSource, writeReply
-    case textTooLong, taskAdded, replyInProgress
+    case textTooLong, taskAdded, replyInProgress, bestEffortReplies
 
     var text: String {
         switch self {
@@ -49,6 +49,9 @@ enum ChatCopy: OwnerFacingCopy {
         case .textTooLong: "Use 4,000 characters or fewer."
         case .taskAdded: "Task added"
         case .replyInProgress: "Replying in chat for {time}"
+        case .bestEffortReplies:
+            "An agent the app runs replies with best-effort isolation. "
+                + "One whose tool has no read-only mode, such as Antigravity, replies with its tools on."
         }
     }
 }

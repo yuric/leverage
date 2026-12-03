@@ -51,7 +51,8 @@ class SolutionJobsTest < ActiveSupport::TestCase
     local = scenario.seat(role: "orchestrator", credential: scenario.credential)
     scenario.run(local)
     declare("propose_solutions", seat: local)
-    assert_nil Leverage::Jobs.next_for(local)
+    # An app-run orchestrator takes it under best-effort isolation (FR-139, ADR 0033).
+    assert_equal @job, Leverage::Jobs.next_for(local)
     assert_empty Leverage::Replay.diff(scenario.workspace_id)
   end
 

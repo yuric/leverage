@@ -32,6 +32,10 @@ struct MentionComposer: View {
                     VStack(alignment: .leading) { agentTokens }
                 }
             }
+            if Self.showsBestEffortNote(for: draft) {
+                Text(ChatCopy.bestEffortReplies.text)
+                    .font(.callout).foregroundStyle(Tokens.Palette.text2)
+            }
             TextField(placeholder, text: $draft.text, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(2...8)
@@ -48,6 +52,11 @@ struct MentionComposer: View {
         }
         .task(id: query) { await load(query) }
     }
+
+    /// FR-131: while a message or comment mentions an agent, the composer
+    /// says that an app-run reply is best-effort and that one on a tool with
+    /// no read-only mode runs with its tools on (ADR 0033).
+    static func showsBestEffortNote(for draft: MentionDraft) -> Bool { !draft.agents.isEmpty }
 
     private var agentTokens: some View {
         ForEach(draft.agents) { agent in

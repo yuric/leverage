@@ -18,6 +18,13 @@ struct DriverTests {
         var testDescription: String { tool }
     }
 
+    /// The process driver of a run: inside its isolated driver on a harness
+    /// with reply isolation (Claude Code, Codex, opencode), or on its own on
+    /// one without (Antigravity, Grok).
+    static func process(of driver: any ToolDriver) -> ProcessToolDriver? {
+        (driver as? IsolatedProcessToolDriver)?.process ?? driver as? ProcessToolDriver
+    }
+
     static let cases = [
         Case(tool: "claude", provider: "claude", accountVariable: "CLAUDE_CONFIG_DIR", tokens: 150),
         Case(tool: "codex", provider: "codex", accountVariable: "CODEX_HOME", tokens: 240),
@@ -370,7 +377,7 @@ struct DriverTests {
         ]
         for test in Self.cases {
             let run = try RunConfiguration(environment: setup.environment(test))
-            let driver = try #require(try RunDrivers.driver(for: run) as? ProcessToolDriver)
+            let driver = try #require(Self.process(of: try RunDrivers.driver(for: run)))
             let type = try #require(expected[test.provider], "\(test.provider)")
             #expect(Swift.type(of: driver.translation) == type, "\(test.provider)")
         }

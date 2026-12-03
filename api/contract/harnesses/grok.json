@@ -13,6 +13,8 @@
   "can_act": true,
   "can_run_commands": true,
   "can_disable_file_and_shell_tools": false,
+  "best_effort_isolation": true,
+  "reply_restricts_tools": true,
   "has_image_tool": false,
   "tool": {
     "name": "grok",
@@ -64,7 +66,7 @@
     "can_review": {
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/Harnesses/Grok/GrokTranslation.swift#L38",
       "evidence": "unverified",
-      "note": "Its plan mode has never run: Grok was not signed in on the Mac that took the facts."
+      "note": "Grok was not signed in on the Mac that took the facts. Plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100; whether it reviews is not verified."
     },
     "can_act": {
       "source": "https://github.com/yuric/leverage/blob/19e7708ff1037ea3ef25835277078700a26fcfd4/mac/Sources/LeverageRunner/ToolDriver.swift#L4-L12",
@@ -117,6 +119,16 @@
       "source": "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/14-headless-mode.md#L43-L98",
       "evidence": "unverified",
       "note": "Grok 1.0.77 help offers a built-in tool allowlist. The headless guide retains MCP meta-tools. A complete tools-off invocation on this release is unverified."
+    },
+    "best_effort_isolation": {
+      "source": "https://github.com/yuric/leverage/blob/5167fb39b55e9b3ac7385a3a8068e99a8adeeffe/docs/directing/PRD.md?plain=1#L274-L285",
+      "evidence": "PRD",
+      "note": "The owner allowed best-effort isolation on 2026-12-03 and then said, for this harness: \"I want anti-gravity and grok to work.\" A reply or recommendation runs -p with --cwd on a new empty folder and passes --permission-mode plan. Plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100, and created no file; whether it turns every tool off is not verified, and the headless guide keeps MCP meta-tools. Isolation is best-effort and not verified."
+    },
+    "reply_restricts_tools": {
+      "source": "https://github.com/yuric/leverage/blob/f44b6e75f17c6db0ac1d55c4b2712954decf9cb7/mac/Sources/LeverageRunner/Harnesses/Grok/GrokTranslation.swift#L40-L52",
+      "evidence": "help",
+      "note": "A reply or recommendation passes --permission-mode plan. Plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100; whether it turns every tool off is not verified."
     },
     "has_image_tool": {
       "source": "https://github.com/yuric/leverage/blob/14bd5254ff27792259338b0a86a08645eda2cff1/docs/IMPLEMENTATION.md?plain=1#L2526-L2538",

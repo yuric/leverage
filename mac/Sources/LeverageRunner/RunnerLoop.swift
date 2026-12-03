@@ -86,7 +86,7 @@ final class RunnerLoop: @unchecked Sendable {
     init(
         role: SeatRole, api: any AgentAPI, driver: any ToolDriver, workRoot: URL, home: String,
         supportFolder: String, timing: RunnerTiming = .standard, interruption: Interruption? = nil, continuing: WorkToContinue? = nil,
-        providerTables: ProviderTables = .generated, log: Log
+        providerTables: ProviderTables = .generated, isolatedRoot: URL? = nil, log: Log
     ) {
         self.providerTables = providerTables
         self.role = role
@@ -94,7 +94,8 @@ final class RunnerLoop: @unchecked Sendable {
         context = FlowContext(
             api: api, driver: driver, timing: timing, log: log, state: RunnerState(), workRoot: workRoot, home: home,
             supportFolder: supportFolder,
-            interruption: interruption ?? Interruption(provider: .claude, hasCredential: false))
+            interruption: interruption ?? Interruption(provider: .claude, hasCredential: false),
+            isolatedRoot: isolatedRoot ?? FileManager.default.temporaryDirectory)
     }
 
     /// The report of the account that stopped, when `run()` returned 5.
@@ -141,9 +142,10 @@ final class RunnerLoop: @unchecked Sendable {
     private func loop() async -> RunnerExit {
         let api = context.api
         if Task.isCancelled || lock.withLock({ stopping }) { return .stopped }
+        // Verified or best-effort (FR-131, the owner's decision of 2026-12-03).
         let harness = providerTables.harness(for: context.interruption.provider)
-        let verified = harness?.canDisableFileAndShellTools == true
-        let isolatedDriver = verified ? context.driver as? any IsolatedToolDriver : nil
+        let isolation = harness?.replyIsolation ?? .none
+        let isolatedDriver = isolation != .none ? context.driver as? any IsolatedToolDriver : nil
         let recommendationDriver = role.actsAs(.orchestrator) ? isolatedDriver : nil
         var capabilities: [SeatCapability] = []
         if isolatedDriver != nil { capabilities.append(.mention) }

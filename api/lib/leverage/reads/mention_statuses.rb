@@ -5,8 +5,10 @@ module Leverage
     class MentionStatuses
       def initialize(workspace_id, mentions, at: nil)
         seat_ids = mentions.filter_map(&:seat_id).uniq
-        @names = Seat.where(workspace_id: workspace_id, id: seat_ids).pluck(:id, :name).to_h
-        @capable = SeatCapability.where(workspace_id: workspace_id, seat_id: seat_ids, capability: "mention").pluck(:seat_id).to_set
+        seats = Seat.where(workspace_id: workspace_id, id: seat_ids).to_a
+        @names = seats.to_h { |seat| [ seat.id, seat.name ] }
+        declared = SeatCapability.where(workspace_id: workspace_id, seat_id: seat_ids, capability: "mention").pluck(:seat_id).to_set
+        @capable = seats.select { |seat| declared.include?(seat.id) && Providers.may_reply?(seat) }.to_set(&:id)
         @latest = MentionAttempt.where(workspace_id: workspace_id, mention_id: mentions.map(&:id))
           .select("DISTINCT ON (mention_id) id, mention_id, ending").order(:mention_id, opened_at: :desc, id: :desc)
           .index_by(&:mention_id)

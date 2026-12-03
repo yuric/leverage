@@ -329,12 +329,17 @@ struct ProcessToolDriver: ToolDriver {
         let arguments = isolated?.isolatedArguments(input) ?? translation.arguments(input)
         let environment: [String: String]
         if let isolated {
-            var allowed = Set(tool.toolEnvironment.keys)
-            if tool.providerToken != nil, let key = run.harness.descriptor.tool?.keyVariable?.value {
-                allowed.insert(key)
+            // An isolated run holds no variable its harness's ordinary run
+            // would not: the allow-listed environment and what the
+            // translation itself sets, such as opencode's own state folders
+            // and switches. Of the runner's LEVERAGE_ variables only a
+            // token's key variable passes, and never the seat token.
+            let allowed = Set(tool.toolEnvironment.keys).union(translation.environment(input, tool: tool).keys)
+            let key = tool.providerToken == nil ? nil : run.harness.descriptor.tool?.keyVariable?.value
+            environment = isolated.isolatedEnvironment(input, tool: tool).filter {
+                allowed.contains($0.key) && $0.key != EnvironmentKeys.seatToken
+                    && (!$0.key.hasPrefix("LEVERAGE_") || $0.key == key)
             }
-            environment = isolated.isolatedEnvironment(input, tool: tool)
-                .filter { allowed.contains($0.key) && !$0.key.hasPrefix("LEVERAGE_") }
         } else {
             environment = translation.environment(input, tool: tool)
         }
@@ -352,13 +357,15 @@ struct ProcessToolDriver: ToolDriver {
     }
 }
 
-/// Keep ordinary work and isolated work on separate entry points.
+/// Keep ordinary work and isolated work on separate entry points. A harness
+/// gets one when its reply isolation is verified or best-effort (FR-131;
+/// the owner allowed best-effort on 2026-12-03).
 struct IsolatedProcessToolDriver: IsolatedToolDriver {
-    private let process: ProcessToolDriver
+    let process: ProcessToolDriver
     private let translation: any IsolatedHarnessTranslation
 
     init?(_ process: ProcessToolDriver, descriptor: HarnessDescriptor) {
-        guard descriptor.harness == process.run.harness, descriptor.canDisableFileAndShellTools,
+        guard descriptor.harness == process.run.harness, descriptor.replyIsolation != .none,
               let translation = process.translation as? any IsolatedHarnessTranslation else { return nil }
         self.process = process
         self.translation = translation
@@ -376,7 +383,8 @@ struct IsolatedProcessToolDriver: IsolatedToolDriver {
 }
 
 /// The driver of a run, chosen by its harness's runtime (ADR 0022): the
-/// process driver for a command-line tool. `main`, `Probe` and `EvalRun`
+/// process driver for a command-line tool, with its isolated entry point when
+/// the harness takes replies (FR-131). `main`, `Probe` and `EvalRun`
 /// each take their driver from here.
 enum RunDrivers {
     static func driver(for run: RunConfiguration) throws -> any ToolDriver {

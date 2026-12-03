@@ -51,7 +51,12 @@ module Leverage
         role: Roles.roles_acting_as("orchestrator"),
         id: SeatCapability.where(workspace_id: @seat.workspace_id, capability: "mention").select(:seat_id))
         .where.not(id: @seat.id)
-        .order(Arel.sql("CASE WHEN role = 'orchestrator' THEN 0 ELSE 1 END, last_polled_at DESC NULLS LAST, id")).first
+        .order(Arel.sql("CASE WHEN role = 'orchestrator' THEN 0 ELSE 1 END, last_polled_at DESC NULLS LAST, id"))
+        .select { |seat| Providers.may_reply?(seat) }
+        # Within a role, a seat whose reply runs with a flag meant to restrict
+        # its tools comes before one whose reply has full tools (FR-131,
+        # FR-154); the order above decides within each group.
+        .min_by.with_index { |seat, index| [ seat.role == "orchestrator" ? 0 : 1, Providers.reply_restricts_tools?(seat) ? 0 : 1, index ] }
     end
   end
 end

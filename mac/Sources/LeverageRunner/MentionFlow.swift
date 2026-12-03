@@ -89,18 +89,10 @@ struct MentionFlow: Sendable {
         let prompt = try MentionPrompt.render(material, wantsTask: material.taskRequest != nil, nonce: nonce)
         guard ProcessToolDriver.tooLong(prompt) == nil,
               let seconds = CheckJob.timeLimit(runDueAt: attempt.endsAt, now: context.timing.now()),
-              let folder = try? Self.makeFolder() else { return nil }
+              let folder = WorkFolder.makeIsolatedFolder("mention", root: context.isolatedRoot) else { return nil }
         let request = ToolRunRequest(prompt: prompt, folder: folder, purpose: .check,
                                      timeLimitSeconds: seconds, seatModel: true)
         return Prepared(request: request, material: material, nonce: nonce)
-    }
-
-    private static func makeFolder() throws -> URL {
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("leverage-mention-\(UUID().contractString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        return folder
     }
 
     private func deliver(_ text: String, for mentionID: UUID, prepared: Prepared) async throws {

@@ -49,7 +49,8 @@ class ProvidersTest < ActiveSupport::TestCase
     root.join("harnesses/madeup_cli.json").write(JSON.generate("schema_version" => 1, "harness" => "madeup_cli",
       "display_name" => "Made-up CLI", "runtime" => "cli_tool",
       "accepts" => { "logins" => [ "madeup" ], "api_token_wire_families" => [] },
-      "can_review" => can_review, "can_act" => true, "can_run_commands" => true, "sources" => {}))
+      "can_review" => can_review, "can_act" => true, "can_run_commands" => true,
+      "can_disable_file_and_shell_tools" => false, "best_effort_isolation" => false, "sources" => {}))
   end
 
   test "the real descriptors: every registry provider, in registry order, with its kind and group" do
@@ -153,6 +154,7 @@ class ProvidersTest < ActiveSupport::TestCase
       "display_name" => "Made-up token CLI", "runtime" => "cli_tool",
       "accepts" => { "logins" => [], "api_token_wire_families" => families },
       "can_review" => can_review, "can_act" => true, "can_run_commands" => true,
+      "can_disable_file_and_shell_tools" => false, "best_effort_isolation" => false,
       "key_hidden_from_commands" => false, "sources" => {}))
   end
 
@@ -253,6 +255,58 @@ class ProvidersTest < ActiveSupport::TestCase
     assert_not P.acts?("madeup_api")
     assert_not P.runs_commands?("madeup_api")
     assert P.acts?("madeup")
+  end
+
+  # FR-131, the owner's decisions of 2026-12-03 ("Allow best-effort"; "I
+  # want anti-gravity and grok to work"): no shipping harness has verified
+  # isolation, and every one runs a mention reply or a recommendation under
+  # best-effort isolation.
+  test "FR-131: every real harness's reply isolation is best-effort, and none is verified" do
+    %w[agy claude_code codex grok opencode].each do |harness|
+      assert_equal "best_effort", P.reply_isolation_of(harness), harness
+    end
+    P.runnable.each { |provider| assert_equal "best_effort", P.reply_isolation(provider), provider }
+    assert_nil P.reply_isolation("made-up-provider")
+  end
+
+  test "FR-131 made-up descriptors: verified wins, best-effort needs the owner's acceptance, else none" do
+    made_up_contract do |root|
+      add_made_up_providers(root, can_review: true)
+      edit_json(root.join("harnesses/codex.json")) { |harness| harness["can_disable_file_and_shell_tools"] = true }
+    end
+    assert_equal "verified", P.reply_isolation("codex")
+    assert_nil P.reply_isolation("madeup"), "a harness that states neither fact runs no reply"
+    assert_equal "best_effort", P.reply_isolation("claude")
+
+    made_up_contract do |root|
+      edit_json(root.join("harnesses/claude_code.json")) { |harness| harness["best_effort_isolation"] = false }
+    end
+    assert_nil P.reply_isolation("claude")
+  end
+
+  test "FR-139: an app-run orchestrator that declared propose_solutions may take a recommendation under best-effort isolation" do
+    scenario = Scenario.new
+    app_run = scenario.seat(role: "orchestrator", credential: scenario.credential(provider: "codex"))
+    own = scenario.seat(role: "orchestrator", provider: "codex")
+    undeclared = scenario.seat(role: "orchestrator", credential: scenario.credential(provider: "claude", name: "Second"))
+    [ app_run, own ].each do |seat|
+      SeatCapability.create!(workspace_id: seat.workspace_id, seat_id: seat.id, capability: "propose_solutions")
+    end
+
+    assert Leverage::SolutionJobs.permitted?(app_run)
+    assert Leverage::SolutionJobs.permitted?(own)
+    assert_not Leverage::SolutionJobs.permitted?(undeclared), "the declared capability is still required"
+    %w[gemini grok].each do |provider|
+      seat = scenario.seat(role: "orchestrator", credential: scenario.credential(provider: provider))
+      SeatCapability.create!(workspace_id: seat.workspace_id, seat_id: seat.id, capability: "propose_solutions")
+      assert Leverage::SolutionJobs.permitted?(seat), "#{provider}: Antigravity and Grok are best-effort too"
+    end
+
+    made_up_contract do |root|
+      edit_json(root.join("harnesses/codex.json")) { |harness| harness["best_effort_isolation"] = false }
+    end
+    assert_not Leverage::SolutionJobs.permitted?(app_run), "a harness with no reply isolation runs no recommendation"
+    assert Leverage::SolutionJobs.permitted?(own), "a seat that connects on its own answers through its own client"
   end
 
   test "runnable: the providers that carry out work and that one harness accepts" do

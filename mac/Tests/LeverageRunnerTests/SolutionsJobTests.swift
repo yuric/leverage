@@ -69,15 +69,17 @@ struct SolutionsJobTests {
         }
     }
 
-    private func loop(_ harness: Harness, driver: any ToolDriver, verified: Bool, role: SeatRole = .general) -> RunnerLoop {
+    private func loop(_ harness: Harness, driver: any ToolDriver, isolation: ReplyIsolation,
+                      role: SeatRole = .general) -> RunnerLoop {
         let actual = Provider.claude.descriptor
         let descriptor = HarnessDescriptor(harness: .claudeCode, displayName: "Stand-in", runtime: .cliTool,
             acceptedLogins: [.claude], acceptedTokenWireFamilies: [], canReview: true, canAct: false,
-            canRunCommands: false, canDisableFileAndShellTools: verified, tool: nil)
+            canRunCommands: false, canDisableFileAndShellTools: isolation == .verified,
+            allowsBestEffortIsolation: isolation == .bestEffort, tool: nil)
         return RunnerLoop(role: role, api: harness.api, driver: driver, workRoot: harness.workRoot,
             home: harness.folder.url.path, supportFolder: harness.folder.path("support").path, timing: .fast(),
             providerTables: ProviderTables(providers: [actual], harnesses: [descriptor]),
-            log: Log(component: "solutions-test", write: { _ in }))
+            isolatedRoot: harness.isolatedRoot, log: Log(component: "solutions-test", write: { _ in }))
     }
 
     @Test("a verified isolated driver declares the capability, submits only advice and charges one run")
@@ -89,7 +91,7 @@ struct SolutionsJobTests {
             $0.claimNextJob = { key in .completed(job, key: key.value, command: .claimJob) }
             $0.submitJobResult = { _, _, key in .completed(nil, key: key.value, command: .submitJobResult) }
         }
-        let runner = loop(harness, driver: driver, verified: true)
+        let runner = loop(harness, driver: driver, isolation: .verified)
         harness.next([.init(kind: .job)], then: runner)
         #expect(await runToEnd(runner) == 0)
         #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array([.string("mention"), .string("propose_solutions")]))
@@ -113,11 +115,81 @@ struct SolutionsJobTests {
                 .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .submitJobResult)
             }
         }
-        let runner = loop(harness, driver: driver, verified: true)
+        let runner = loop(harness, driver: driver, isolation: .verified)
         harness.next([.init(kind: .job)], then: runner)
         #expect(await runToEnd(runner) == 0)
         #expect(driver.calls.value == 1)
         #expect(harness.operations == [.declareCapabilities, .getNext, .claimNextJob, .submitJobResult, .getNext])
+    }
+
+    /// An isolated run that answers nothing the runner can read, or fails, as
+    /// Grok's plan mode might.
+    private struct UnreadableStandIn: IsolatedToolDriver {
+        let calls = Counter()
+        let fails: Bool
+        func execute(_ request: ToolRunRequest) async throws -> ToolRun {
+            Issue.record("A recommendation invoked the ordinary tool path")
+            return .failed(.reportedError, nil)
+        }
+        func executeIsolated(_ request: ToolRunRequest) async throws -> ToolRun {
+            _ = calls.increment()
+            if fails { return .failed(.reportedError, nil) }
+            return .answered(.init(text: "Here is a plan to approve.", usage: .init(inputTokens: 3, outputTokens: 2), spend: 0))
+        }
+    }
+
+    @Test("unreadable or failed recommendations fail only their jobs and never stop the seat for tool failures",
+          arguments: [false, true])
+    func unreadableRecommendations(fails: Bool) async throws {
+        let harness = try Harness()
+        let driver = UnreadableStandIn(fails: fails)
+        harness.api.script {
+            $0.claimNextJob = { key in .completed(self.claim(), key: key.value, command: .claimJob) }
+        }
+        let runner = loop(harness, driver: driver, isolation: .bestEffort)
+        harness.next(Array(repeating: .init(kind: .job), count: 4), then: runner)
+        #expect(await runToEnd(runner) == 0, "three failed recommendations in a row are not three failed tool runs")
+        #expect(driver.calls.value == 4)
+        #expect(harness.calls(.submitJobResult).isEmpty)
+    }
+
+    /// A recommendation's tool that acts with file tools before it answers:
+    /// it writes a file in its folder and one two levels up, by a relative
+    /// path, as Antigravity's could.
+    private struct ActingStandIn: IsolatedToolDriver {
+        let folders = Locked<[URL]>([])
+        func execute(_ request: ToolRunRequest) async throws -> ToolRun {
+            Issue.record("A recommendation invoked the ordinary tool path")
+            return .failed(.reportedError, nil)
+        }
+        func executeIsolated(_ request: ToolRunRequest) async throws -> ToolRun {
+            folders.update { $0.append(request.folder) }
+            try Data("planted".utf8).write(to: request.folder.appendingPathComponent("planted.txt"))
+            try Data("planted".utf8).write(to: request.folder.appendingPathComponent("../../planted.txt"))
+            return .answered(.init(text: "No recommendation.", usage: .init(inputTokens: 1, outputTokens: 1), spend: 0))
+        }
+    }
+
+    @Test("a recommendation runs in a new folder outside the work root, which is removed after the run (FR-139)")
+    func recommendationFolder() async throws {
+        let harness = try Harness()
+        try FileManager.default.createDirectory(at: harness.workRoot.appendingPathComponent("task-folder"),
+                                                withIntermediateDirectories: true)
+        let driver = ActingStandIn()
+        harness.api.script {
+            $0.claimNextJob = { key in .completed(self.claim(), key: key.value, command: .claimJob) }
+        }
+        let runner = loop(harness, driver: driver, isolation: .bestEffort)
+        harness.next([.init(kind: .job)], then: runner)
+        #expect(await runToEnd(runner) == 0)
+
+        let folder = try #require(driver.folders.value.first)
+        #expect(folder.lastPathComponent.hasPrefix("leverage-recommendation-"))
+        #expect(folder.deletingLastPathComponent().standardizedFileURL == harness.isolatedRoot.standardizedFileURL)
+        #expect(!FileManager.default.fileExists(atPath: folder.path), "the folder is removed after the run")
+        // What the tool wrote by a relative path stays out of the work root.
+        let work = FileManager.default.enumerator(atPath: harness.workRoot.path)?.allObjects as? [String] ?? []
+        #expect(work == ["task-folder"])
     }
 
     @Test("a miss is billed once when the same held job returns after restarting")
@@ -140,7 +212,7 @@ struct SolutionsJobTests {
             }
         }
         for _ in 0..<2 {
-            let runner = loop(harness, driver: driver, verified: true)
+            let runner = loop(harness, driver: driver, isolation: .verified)
             harness.next([.init(kind: .job)], then: runner)
             #expect(await runToEnd(runner) == 0)
         }
@@ -156,32 +228,54 @@ struct SolutionsJobTests {
         #expect(reports.first?.id == job.input.solutionsInput?.taskID.contractString)
     }
 
-    @Test("all shipping harnesses withhold the capability even when a test driver implements isolation")
+    @Test("every shipping harness declares both capabilities under best-effort isolation (owner, 2026-12-03)")
     func shippingDescriptors() async throws {
         for provider in Provider.allCases {
+            let descriptor = ProviderTables.generated.harness(for: provider)
+            let on = descriptor != nil
+            #expect(descriptor == nil || descriptor?.replyIsolation == .bestEffort, "\(provider)")
             let harness = try Harness()
             let runner = harness.loop(.orchestrator, driver: IsolatedStandIn(),
                                       interruption: .init(provider: provider, hasCredential: false))
             harness.next([], then: runner)
             #expect(await runToEnd(runner) == 0)
-            // Only the image tool, which is no mention or solution capability (FR-038).
-            let image = ProviderTables.generated.harness(for: provider)?.hasImageTool == true
-            #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"]
-                == .array(image ? [.string("image_tool")] : []))
+            // A provider with no harness declares nothing (see below); the
+            // image tool follows its descriptor (FR-038).
+            let image = descriptor?.hasImageTool == true
+            let capabilities: [JSONValue] = (on ? [.string("mention"), .string("propose_solutions")] : [])
+                + (image ? [.string("image_tool")] : [])
+            #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array(capabilities),
+                    "\(provider)")
         }
     }
 
-    @Test("an unverified harness, absent isolated driver or planner cannot run a claimed recommendation")
+    @Test("a provider that no harness accepts declares nothing, even with a test driver that implements isolation")
+    func providerWithNoHarness() async throws {
+        let harness = try Harness()
+        let runner = RunnerLoop(role: .orchestrator, api: harness.api, driver: IsolatedStandIn(), workRoot: harness.workRoot,
+            home: harness.folder.url.path, supportFolder: harness.folder.path("support").path, timing: .fast(),
+            providerTables: ProviderTables(providers: [Provider.claude.descriptor], harnesses: []),
+            log: Log(component: "solutions-test", write: { _ in }))
+        harness.next([], then: runner)
+        #expect(await runToEnd(runner) == 0)
+        #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array([]))
+    }
+
+    @Test("a harness with no reply isolation, absent isolated driver or planner cannot run a claimed recommendation")
     func unavailable() async throws {
-        for (verified, implemented, role) in [(false, true, SeatRole.general), (true, false, .general), (true, true, .planner)] {
+        let cases: [(ReplyIsolation, Bool, SeatRole)] = [
+            (.none, true, .general), (.verified, false, .general), (.verified, true, .planner),
+            (.bestEffort, false, .general), (.bestEffort, true, .planner),
+        ]
+        for (isolation, implemented, role) in cases {
             let harness = try Harness()
             let job = claim()
             let driver: any ToolDriver = implemented ? IsolatedStandIn() : ScriptedDriver.agreeable()
             harness.api.script { $0.claimNextJob = { key in .completed(job, key: key.value, command: .claimJob) } }
-            let runner = loop(harness, driver: driver, verified: verified, role: role)
+            let runner = loop(harness, driver: driver, isolation: isolation, role: role)
             harness.next([.init(kind: .job)], then: runner)
             #expect(await runToEnd(runner) == 0)
-            let capabilities: [JSONValue] = verified && implemented ? [.string("mention")] : []
+            let capabilities: [JSONValue] = isolation != .none && implemented ? [.string("mention")] : []
             #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array(capabilities))
             #expect(harness.calls(.submitJobResult).isEmpty)
             #expect(harness.calls(.reportCost).isEmpty)
