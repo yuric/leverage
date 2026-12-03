@@ -771,7 +771,8 @@ Resources:
   # reservations stay the same between samples and the running count
   # does not. The expressions compare differences, never a share, so a
   # quota that leaves no place at all still alarms instead of dividing by
-  # zero.
+  # zero. The places are whole: FLOOR of half what the quota leaves, taken
+  # over a series (0 * claimed) because metric math's FLOOR takes one.
   AppPlacesNearCap:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -779,8 +780,8 @@ Resources:
       AlarmDescription: 80 percent or more of the web app places the quota allows are taken (README, Web app places).
       Metrics:
         - Id: over
-          Expression: !Sub '(claimed - unreserved - ${ServiceReservedConcurrency}) - 0.8 * (${ConcurrencyQuota} - 100 - ${ServiceReservedConcurrency})'
-          Label: Reserved by web apps beyond 80 percent of their places
+          Expression: !Sub '(claimed - unreserved - ${ServiceReservedConcurrency}) * 0.5 - 0.8 * FLOOR(0 * claimed + (${ConcurrencyQuota} - 100 - ${ServiceReservedConcurrency}) * 0.5)'
+          Label: Web app places taken beyond 80 percent of the whole places
           ReturnData: true
         - {Id: claimed, ReturnData: false, MetricStat: {Stat: Average, Period: 300, Metric: {Namespace: AWS/Lambda, MetricName: ClaimedAccountConcurrency}}}
         - {Id: unreserved, ReturnData: false, MetricStat: {Stat: Average, Period: 300, Metric: {Namespace: AWS/Lambda, MetricName: UnreservedConcurrentExecutions}}}

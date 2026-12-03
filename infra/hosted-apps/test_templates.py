@@ -7,6 +7,7 @@ The templates are read as text, like test_viewer_function.mjs reads
 service.yaml, since the standard library has no YAML parser.
 """
 
+import math
 import pathlib
 import re
 import unittest
@@ -248,8 +249,9 @@ class FailureAlarmsTest(unittest.TestCase):
         "database_close_failed": "counted by test_a_failed_database_close_is_counted_from_both_jobs",
         "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
         "edge_reconciled": "not a failure: the hourly repair's changes",
-        "edge_publish_failed": "a site left off the edge is served through the router; the hourly reconcile, "
-                               "whose failure is alarmed, publishes it",
+        "edge_publish_failed": "the hourly reconcile, whose failure is alarmed, publishes the entry's target; until "
+                               "then a new site is served through the router, and a redeployed one may still be "
+                               "served from the previous version's prefix (README, Alarms)",
         "edge_publish_unsettled": "as edge_publish_failed: the hourly reconcile settles it",
         "database_close_step_failed": "the best-effort steps of closing a full database, not counted on (HA-12); "
                                       "the required steps raise into database_close_failed",
@@ -372,6 +374,37 @@ class ConcurrencyAlarmsTest(unittest.TestCase):
                 expression = re.search(r"Expression: (.*)", self.alarm(name)).group(1)
                 self.assertNotRegex(expression, r"/\s*\(?\s*\$\{")
 
+    def breaches(self, name, quota, web_apps, reserved=60):
+        """Whether the alarm's expression breaches its threshold, the
+        metrics standing for `web_apps` web apps and nothing running."""
+        alarm = self.alarm(name)
+        expression = re.search(r"Expression: !Sub '(.*)'", alarm).group(1)
+        expression = (expression.replace("${ConcurrencyQuota}", str(quota))
+                      .replace("${ServiceReservedConcurrency}", str(reserved)).replace("FLOOR", "math.floor"))
+        claimed = reserved + 2 * web_apps
+        value = eval(expression, {"math": math}, {"claimed": claimed, "unreserved": 0})  # noqa: S307, the template's own text
+        threshold = float(re.search(r"\n      Threshold: (\S+)", alarm).group(1))
+        if "LessThanThreshold" in alarm:
+            return value < threshold
+        return value >= threshold
+
+    # The places are whole: quota 163 with 60 reserved leaves 3 above the
+    # 100 unreserved, one web app's place, which one app fills.
+    def test_the_warning_counts_whole_places(self):
+        near = "leverage-hosting-app-places-near-cap"
+        self.assertFalse(self.breaches(near, 163, 0))
+        self.assertTrue(self.breaches(near, 163, 1))
+        self.assertTrue(self.breaches("leverage-hosting-app-places-full", 163, 1))
+        self.assertFalse(self.breaches("leverage-hosting-app-places-full", 163, 0))
+        # 1,000: 420 places; the warning at 336, 80 percent of them.
+        self.assertFalse(self.breaches(near, 1000, 335))
+        self.assertTrue(self.breaches(near, 1000, 336))
+        self.assertFalse(self.breaches("leverage-hosting-app-places-full", 1000, 419))
+        self.assertTrue(self.breaches("leverage-hosting-app-places-full", 1000, 420))
+        # No place at all: both fire with no web app.
+        self.assertTrue(self.breaches(near, 160, 0))
+        self.assertTrue(self.breaches("leverage-hosting-app-places-full", 160, 0))
+
 
 class DatabaseConnectionsTest(unittest.TestCase):
     def test_the_shared_clusters_connections_are_alarmed(self):
@@ -415,6 +448,25 @@ class RouterKeyTest(unittest.TestCase):
                     if "RoleName: leverage-hosting-router\n" in b]
         secrets = re.findall(r"secret:(leverage-hosting/[^']*)'", router)
         self.assertEqual(["leverage-hosting/router-??????", "leverage-hosting/router-b-??????"], secrets)
+
+    # The other half of the pair: CloudFront's header is the parameter
+    # changed with the slot, never a value of its own.
+    def test_cloudfront_sends_the_origin_secret_parameter(self):
+        self.assertEqual("!Ref OriginSecret", router_origin_header(self.service))
+
+    def test_the_header_check_sees_a_constant(self):
+        constant = self.service.replace("HeaderName: X-Leverage-Origin, HeaderValue: !Ref OriginSecret",
+                                        "HeaderName: X-Leverage-Origin, HeaderValue: " + "0" * 64, 1)
+        self.assertNotEqual(constant, self.service)
+        self.assertNotEqual("!Ref OriginSecret", router_origin_header(constant))
+
+
+def router_origin_header(service):
+    """The value CloudFront sends as X-Leverage-Origin to the router origin."""
+    [distribution] = block_text(service, "AWS::CloudFront::Distribution")
+    origin = distribution.split("- Id: router", 1)[1].split("- Id: ", 1)[0]
+    [value] = re.findall(r"\{HeaderName: X-Leverage-Origin, HeaderValue: ([^}]*)\}", origin)
+    return value.strip()
 
 
 if __name__ == "__main__":

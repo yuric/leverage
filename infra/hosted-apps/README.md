@@ -172,33 +172,48 @@ value of the `X-Leverage-Origin` header CloudFront adds with the label
 `origin`. The service stack's `OriginSecret` must always be the header of
 the key in `RouterKeySlot`'s slot.
 
-Work on the key and the header only in a new folder only you can read,
-whose files are created there and nowhere else, and remove it when you are
-done, also after a failure. In one shell session:
+A key or a header is only ever written inside one fail-fast subshell that
+sets `umask 077` first and makes a new folder for its files, so a failed
+step stops before anything is written elsewhere. For the first service
+stack deploy, this writes slot `a`'s header to a new folder and prints the
+folder's path, without putting the key on a command line:
 
 ```sh
-work=$(umask 077 && mktemp -d) && trap 'rm -rf "$work"' EXIT && cd "$work"
-```
-
-Compute the header of slot `a` for the first service stack deploy without
-putting the key on a command line:
-
-```sh
-aws --profile "$AWS_PROFILE" --region us-east-1 secretsmanager get-secret-value \
-  --secret-id leverage-hosting/router --query SecretString --output text |
-  python3 -I -c 'import sys, json, hmac, hashlib
+(
+  set -eu
+  umask 077
+  dir=$(mktemp -d)
+  cd "$dir"
+  aws --profile "$AWS_PROFILE" --region us-east-1 secretsmanager get-secret-value \
+    --secret-id leverage-hosting/router --query SecretString --output text |
+    python3 -I -c 'import sys, json, hmac, hashlib
 key = json.load(sys.stdin)["key"].encode()
 open("origin-secret.txt", "x").write(hmac.new(key, b"origin", hashlib.sha256).hexdigest() + "\n")'
+  echo "$dir"
+)
 ```
+
+The folder can be read only by you. Put the service stack's parameters
+file in it, and remove the folder once the stack is deployed.
 
 ### Changing the key
 
 The new key goes into the slot not in use, and one service stack update
 switches `RouterKeySlot` and `OriginSecret` together. The key in use is
-never written, so at every step a matching pair of key and header exists,
+never written, so a matching pair of key and header exists at every step,
 and a failed update rolls both back to it. The router reads its key once
 per execution environment; switching the slot changes its secret's ARN,
 so Lambda starts every router environment afresh with the new key.
+
+Changes of key are serial: one operator at a time, from reading the slot
+through the checks after the update or the rollback. The script below
+refuses to start while the service stack has an update in progress, and
+reads `RouterKeySlot` from the stack again immediately before it writes
+the key, refusing if it changed. Neither check stops two operators who
+start at the same moment: a second change that writes the slot the first
+has just switched to leaves the router reading a key CloudFront has no
+header for. Nothing in the templates can lock this; agree on who changes
+the key before starting.
 
 A few minutes of 403s remain. During the update the router's new
 configuration and CloudFront's new header take effect at different
@@ -208,49 +223,63 @@ no 403 at all needs the router to accept the previous header for a short
 window, which it does not do. Every gate cookie stops working, so every
 visitor of a private app opens it again.
 
-1. Choose a quiet hour. In the folder made above, read the slot in use:
+Choose a quiet hour, then run, in one go:
 
-   ```sh
-   aws cloudformation describe-stacks --stack-name leverage-hosting-service \
-     --query "Stacks[0].Parameters[?ParameterKey=='RouterKeySlot'].ParameterValue" --output text
-   ```
+```sh
+(
+  set -eu
+  umask 077
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' EXIT
+  cd "$dir"
+  stack=leverage-hosting-service
+  cfn() { aws --profile "$AWS_PROFILE" --region us-east-1 "$@"; }
+  slot() {
+    cfn cloudformation describe-stacks --stack-name "$stack" --output text \
+      --query "Stacks[0].Parameters[?ParameterKey=='RouterKeySlot'].ParameterValue"
+  }
+  status=$(cfn cloudformation describe-stacks --stack-name "$stack" \
+    --query 'Stacks[0].StackStatus' --output text)
+  case "$status" in
+    *_COMPLETE) ;;
+    *) echo "the service stack is $status; stop" >&2; exit 1 ;;
+  esac
+  current=$(slot)
+  if [ "$current" = a ]; then next=b; secret=leverage-hosting/router-b
+  else next=a; secret=leverage-hosting/router; fi
+  cfn cloudformation describe-stacks --stack-name "$stack" --output json |
+    NEXT="$next" python3 -I -c 'import json, os, sys, secrets, hmac, hashlib
+key = secrets.token_hex(32)
+open("router-key.json", "x").write(json.dumps({"key": key}))
+change = {"RouterKeySlot": os.environ["NEXT"],
+          "OriginSecret": hmac.new(key.encode(), b"origin", hashlib.sha256).hexdigest()}
+params = [{"ParameterKey": p["ParameterKey"], "ParameterValue": change[p["ParameterKey"]]}
+          if p["ParameterKey"] in change else {"ParameterKey": p["ParameterKey"], "UsePreviousValue": True}
+          for p in json.load(sys.stdin)["Stacks"][0]["Parameters"]]
+open("parameters.json", "x").write(json.dumps(params))'
+  [ "$(slot)" = "$current" ] || { echo "RouterKeySlot changed meanwhile; stop" >&2; exit 1; }
+  cfn secretsmanager put-secret-value --secret-id "$secret" --secret-string file://router-key.json
+  cfn cloudformation update-stack --stack-name "$stack" --use-previous-template \
+    --parameters file://parameters.json
+  cfn cloudformation wait stack-update-complete --stack-name "$stack"
+  distribution=$(cfn cloudformation describe-stacks --stack-name "$stack" --output text \
+    --query "Stacks[0].Outputs[?OutputKey=='DistributionId'].OutputValue")
+  cfn cloudfront wait distribution-deployed --id "$distribution"
+  echo "now on slot $next"
+)
+```
 
-   The new key goes into the other slot: `leverage-hosting/router-b` when
-   the answer is `a`, `leverage-hosting/router` when it is `b`.
-2. Make the new key and its header there, without putting the key on a
-   command line:
-
-   ```sh
-   python3 -I -c 'import json, secrets, hmac, hashlib
-   key = secrets.token_hex(32)
-   open("router-key.json", "x").write(json.dumps({"key": key}))
-   open("origin-secret.txt", "x").write(hmac.new(key.encode(), b"origin", hashlib.sha256).hexdigest() + "\n")'
-   ```
-
-3. Put the new key into the slot not in use (here `b`). Nothing reads it
-   yet:
-
-   ```sh
-   aws --profile "$AWS_PROFILE" --region us-east-1 secretsmanager put-secret-value \
-     --secret-id leverage-hosting/router-b --secret-string file://router-key.json
-   ```
-
-4. Update the service stack with `RouterKeySlot` the other slot,
-   `OriginSecret` from `origin-secret.txt`, and every other parameter at
-   its previous value, from a parameters file in the same folder. Wait for
-   the stack: `aws cloudformation wait stack-update-complete --stack-name
-   leverage-hosting-service`.
-5. Then wait for CloudFront: `aws cloudfront wait distribution-deployed
-   --id` with the service stack's `DistributionId`. Open a private app and
-   a web app through their addresses and check that neither answers 403.
-6. Close the shell session, or run `rm -rf "$work"`.
+Then open a private app and a web app through their addresses and check
+that neither answers 403. The folder is removed when the subshell ends,
+also after a failure.
 
 Rollback:
 
 - If the update fails, CloudFormation rolls `RouterKeySlot` and
   `OriginSecret` back together to the previous slot and its header, whose
-  key was not touched. Wait for `UPDATE_ROLLBACK_COMPLETE`, then for the
-  distribution as in step 5, and check the apps again.
+  key was not touched, and the script stops. Wait for
+  `UPDATE_ROLLBACK_COMPLETE`, then for the distribution
+  (`aws cloudfront wait distribution-deployed`), and check the apps again.
 - If the update completes but the apps answer 403 after the distribution
   is deployed, update the stack back to the previous slot with that slot's
   header, computed as for the first deploy from its secret, which is
@@ -395,12 +424,28 @@ metric filters into the `Leverage/Hosting` namespace and alarms on them:
 | `leverage-hosting-deploy-binding-mismatches` | `"event": "deploy_binding_mismatch"`: a deploy that did not match its grant, failed as `internal` | `/aws/lambda/leverage-hosting-deploy` |
 
 The other lines the hosting service logs raise no alarm, each for a
-reason: `edge_publish_failed` and `edge_publish_unsettled` leave a site
-served through the router until the hourly repair, whose failure is
-alarmed; `database_close_step_failed` is a best-effort step of closing a
-full database, which HA-12 does not count on; `budget_stop` and
-`edge_reconciled` are not failures. `test_templates.py` fails when a new
-event name is logged that neither list holds.
+reason. `test_templates.py` fails when a new event name is logged that
+neither list holds.
+
+- `edge_publish_failed` and `edge_publish_unsettled`: the hourly repair,
+  whose failure is alarmed, publishes the name's target. Until then a
+  newly shared static site is served through the router. A redeployed
+  shared static site is worse: the failed publish leaves the previous
+  version's prefix at the edge, so CloudFront can go on serving the
+  previous version's files. After a redeploy of a shared static site,
+  compare the edge store's value for the name
+  (`aws cloudfront-keyvaluestore get-key --kvs-arn <EdgeStoreArn> --key <name>`)
+  with the name's `target` in `leverage-hosting-names`, the live deploy's
+  prefix; when they differ, the hourly repair has not yet run or has
+  failed.
+- `database_close_step_failed`: a best-effort step of closing a full
+  database, which HA-12 does not count on.
+- `budget_stop` and `edge_reconciled`: not failures.
+
+One failure logs nothing at all: an invoke of the site unpacker that
+fails in transport, before Lambda receives it, becomes `function_failed`
+with no line and no Lambda metric, so no alarm can see it. Seeing it
+needs the deploy worker to log it, a change to the hosting service.
 
 `leverage-hosting-control-5xx` counts the control URL's 5xx answers,
 503 `unavailable` among them, which no line names.
@@ -413,8 +458,9 @@ admin, site unpacker, warm, figures, database guard and salt functions.
 `leverage-hosting-database-guard-silent` fires when the guard, which runs
 each minute with no retry, ran fewer than 3 times in 5 minutes twice
 running. No alarm sees a guard that runs but leaves the cluster alone
-because CloudWatch's capacity reading was more than 3 minutes old: the
-guard logs nothing on that path (checklist item 3).
+because CloudWatch's capacity reading was missing or more than 3 minutes
+old: the guard logs nothing on that path, nor on the path that runs its
+statements (checklist item 3).
 
 The router's 502 for an app's own failure is not a `router_error` and
 raises no alarm: an app's errors are the app's, shown on its admin page.
@@ -433,9 +479,10 @@ hosting service gives no answer of its own for the cap. The Live app card
 on the Mac says "Leverage's hosting couldn't be reached", the cause it
 gives every `function_failed` (`HostedDeploy.failureCause` in
 `mac/Sources/LeverageKit/HostingClient.swift`). The code itself is in the
-helper's log line "the deploy of task … failed: function_failed", in the
-deploy record's `failure` in `leverage-hosting-records`, and in the
-deploy worker's `deploy_error` line, whose `step` is `function`. The app
+helper's log line "the deploy of task … failed: function_failed" and in
+the deploy record's `failure` in `leverage-hosting-records`. The deploy
+worker's `deploy_error` line names the `step`, `function`, and the error's
+class, not the code. The app
 keeps its place and its function. Apps that are no longer used keep their
 places; nothing expires them.
 
@@ -626,12 +673,26 @@ past the bar is ended by hand:
    own included, after its name cache of at most 60 seconds. How long the
    edge store's withdrawal takes to reach every edge location is not
    measured (checklist item 15), and a browser may keep a site's file a
-   minute more. So there is no fixed bound: before calling the account
-   contained, check that each of its apps' addresses answers 403
-   (`curl -s -o /dev/null -w '%{http_code}' https://<name>.<apps domain>/`)
-   and that no name of its apps is left in the edge store
-   (`aws cloudfront-keyvaluestore get-key --kvs-arn <EdgeStoreArn>
-   --key <name>` answers that the key is not found).
+   minute more. So there is no fixed bound. An HTTP answer alone does not
+   prove the lock: the WAF also answers 403 to an address it blocks, while
+   the Lock may still be waiting for delivery. Before calling the account
+   contained, read the hosting service's own state:
+
+   - The account's record says `disabled`:
+     `aws dynamodb get-item --table-name leverage-hosting-records --key '{"pk": {"S": "ACCOUNT#<account id>"}, "sk": {"S": "ACCOUNT"}}' --query 'Item.state.S'`.
+   - Every name of the account carries `account_state` `disabled` and
+     `shared` false, and a taken-down app's name has `state` `removed`:
+     `aws dynamodb query --table-name leverage-hosting-names --index-name by-account --key-condition-expression 'account_id = :a' --expression-attribute-values '{":a": {"S": "<account id>"}}' --query 'Items[].[name.S, state.S, account_state.S, shared.BOOL]'`.
+   - No name of the account is left in the edge store:
+     `aws cloudfront-keyvaluestore get-key --kvs-arn <EdgeStoreArn> --key <name>`
+     answers that the key is not found.
+
+   Then, at least 60 seconds after the last of those, each address
+   answers as the router does (`hosting/lib/hosting/router.rb`): 403 "Not
+   available" for an app of the disabled account that is still live, and
+   404 "No app here" for an app taken down, whose name is `removed`. A 403
+   whose body is not the router's "Not available" page comes from the WAF
+   and says nothing about the lock.
 4. If one app is not the cause, or it does not stop, switch off every
    app's traffic through the router:
 
@@ -645,7 +706,8 @@ past the bar is ended by hand:
    `DistributionId`): `aws cloudfront get-distribution-config`, set
    `Enabled` to false in the `DistributionConfig` it prints, and
    `aws cloudfront update-distribution` with that file and its `ETag` as
-   `--if-match`. Every app is then offline.
+   `--if-match`. Wait for `aws cloudfront wait distribution-deployed
+   --id <DistributionId>` before counting every app offline.
 5. To restore, enable the distribution again the same way and set the
    router back to the service stack's `RouterConcurrency` (50 by default):
 
@@ -674,21 +736,17 @@ otherwise the runtime is reconsidered.
 - [ ] 3. The cluster pauses within 10 minutes of the last request while
   the functions are still warm, with the scheduled database guard
   enabled: the guard runs each minute and, while the cluster is awake,
-  makes four passes through the Data API in each invocation, 14 seconds
-  apart (`Jobs#database_guard`), which may itself keep the cluster awake.
-  The guard logs no line on either path: when CloudWatch's capacity
-  reading says asleep, or is missing or more than 3 minutes old, it
-  returns before any statement, in well under a second; when it runs its
-  passes, it waits 14 seconds after the first, so the invocation lasts at
-  least 14 seconds (about 42 when its statements are quick), and a failed
-  statement
-  raises into `Errors`. Record the minutes and, over the same period, the
-  guard's `Invocations`, `Errors` and `Duration` (Maximum per minute) and
-  the cluster's `ServerlessDatabaseCapacity`. The pause counts only if,
-  while the cluster was awake, the guard's invocations lasted 14 seconds
-  or more with no error, which shows its statements ran; invocations
-  under a second while the cluster was awake mean the reading was stale
-  and the guard did nothing, and the measurement is taken again.
+  makes up to four passes through the Data API in each invocation
+  (`Jobs#database_guard`), which may itself keep the cluster awake.
+  Record the minutes, and the cluster's `ServerlessDatabaseCapacity` over
+  the whole awake interval and whether it reached 0, paused; record the
+  guard's `Invocations` and `Errors` over the same interval. This shows
+  that the cluster paused with the guard scheduled, not that the guard's
+  statements ran: the guard logs nothing, and when CloudWatch's capacity
+  reading is missing or more than 3 minutes old it returns without any
+  statement, which no figure here tells apart from a pass that ran. Until
+  the guard logs which path it took, this item cannot prove the pause
+  under the guard's own traffic, and the record must say so.
 - [ ] 4. `CREATE ROLE` with a SCRAM verifier, `CREATE DATABASE`, `REVOKE`,
   `ALTER ROLE … SET` and `pg_database_size` run through the Data API.
   Record which settings the login can override.
