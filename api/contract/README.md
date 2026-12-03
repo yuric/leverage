@@ -1304,3 +1304,26 @@ the guards `deploy_not_approved` and `receipt_stale`, the events
 `action.started` version 1, `helper_request_id` in the helper's failure
 reports and its stop, `grant_id` and `scope` in `HelperRequestParams`,
 and `HostedRequestProgress` and `RequestProgress` for the progress call.
+
+## What the Imaginarium's image-tool wait added
+
+The owner's answer "Hold until one connects" for picture prompts (FR-038;
+IMPLEMENTATION.md questions 28 and 35).
+
+- `registry.json`: the hold reason `no_image_tool` (no lease, in Blocked,
+  `wait_owner`) with its Needs you item `no_image_tool`, and the seat
+  capability `image_tool`. `hold.opened`, `hold.closed`, `inbox.opened`
+  and `seat.capabilities_declared` are widened in place.
+- `needs_you.json`: "Needs an agent with an image tool", with Open Agents,
+  Cancel and Other.
+- `state_machine.json`: Complete contract from Backlog may open the hold
+  and its item; Declare capabilities closes every open `no_image_tool`
+  hold of the workspace when an enabled seat declares `image_tool`, and
+  withdraws a live solution job of the resolved item; Change an agent
+  closes them under the new guard `enables_seat_with_image_tool`, when it
+  turns on a seat whose declaration includes `image_tool`; Cancel closes
+  it.
+- `openapi.json`: the new values in the hold reason, Needs you item and
+  capability enums; `CapabilitiesRequest` takes up to three capabilities.
+- Migration `AllowImageToolCapability` widens the `seat_capabilities`
+  check.

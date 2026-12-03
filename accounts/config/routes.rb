@@ -60,7 +60,9 @@ Rails.application.routes.draw do
       end
     end
     resource :settings, only: %i[show update]
-    resources :plans, param: :key, only: %i[index new create edit update]
+    resources :plans, param: :key, only: %i[index new create edit update] do
+      post :move, on: :member
+    end
     match "(*path)", to: "base#not_found", via: :all
   end
   get "/up", to: "rails/health#show"

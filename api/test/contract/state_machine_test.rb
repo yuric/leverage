@@ -317,7 +317,9 @@ class StateMachineTest < Minitest::Test
   # UX-11a) turns its Deliver tasks off, takes its task away.
   # A change of the seat's credential may also close its credential hold
   # and resume the task (milestone 3 plan HE-10, HE-27): those side events,
-  # and the SM-42 re-evaluation, are the only others.
+  # and the SM-42 re-evaluation, are the only others, besides FR-038's: a
+  # change that turns on a seat that declared image_tool closes every open
+  # no_image_tool hold of the workspace.
   def test_a_seat_change_releases_and_withdraws_only_when_it_disables_the_seat_or_turns_deliver_off
     row = rows.find { |candidate| candidate["command"] == "change_seat" }
     assert_equal %w[seat.changed], row.fetch("events")
@@ -348,7 +350,8 @@ class StateMachineTest < Minitest::Test
         check.finished hold.closed hold.opened inbox.opened inbox.resolved inbox.resolved job.withdrawn
       ],
       "turns_deliver_off_holding_working_task" => %w[hold.closed],
-      "turns_deliver_off_with_pending_transition" => %w[check.finished hold.closed inbox.resolved job.withdrawn]
+      "turns_deliver_off_with_pending_transition" => %w[check.finished hold.closed inbox.resolved job.withdrawn],
+      "enables_seat_with_image_tool" => %w[hold.closed inbox.resolved]
     }, guarded.group_by { |entry| entry["when"] }.transform_values { |entries| entries.map { |entry| entry["event"] }.sort })
     assert guarded.any? { |entry| entry["event"] == "inbox.resolved" && entry["note"].include?("Agent stopped repeatedly") }
   end

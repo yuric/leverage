@@ -266,7 +266,10 @@ Response `201 Created`:
   digest (HA-7); another image pushed with the credentials runs nowhere.
 - `new_app` is true when this grant made the app and its place.
 
-Refusals, besides the session's: `403 app_limit_reached` when the task has
+Refusals, besides the session's: `403 budget_reached` while the budget's
+stop holds, for a new app and for a redeploy of an app already there
+alike, with no app made and no place taken (HA-13, HA-21); `403
+app_limit_reached` when the task has
 no app yet and the account's apps holding a place already reach its live
 apps limit (HA-18); `409 binding_mismatch`; `409 stack_changed`; `409
 app_removed` when the task's app was taken down, whose name is never
@@ -304,8 +307,11 @@ has one: [the deploy object](#the-deploy-object).
 
 Refusals, besides the session's: `404 not_found` for a grant of another
 account or none; `409 grant_expired` after the grant's `expires_at`; `409
-grant_superseded`; `409 digest_mismatch`; `409 image_not_found` when the
-app's repository has no image with the grant's digest; `409 app_removed`.
+grant_superseded`; `409 digest_mismatch`; `403 budget_reached` while the
+budget's stop holds, even for a grant issued before it; `409
+image_not_found` when the app's repository has no image with the grant's
+digest; `409 app_removed`. A grant that already has its deploy returns it
+as below, stop or not.
 
 Idempotency: one deploy per grant. A repeated call with the same grant
 returns that deploy, whatever its state, with `200`, and starts nothing.
@@ -981,6 +987,7 @@ app's answer, in its headers and in its `cookies` list.
 | A `GET` or `HEAD` page visit the app has not answered within 5 seconds | `503` with `Retry-After: 5`, the "Waking up" HTML page, which reloads itself (HA-17) |
 | Any other `GET` or `HEAD` not answered within 5 seconds | `503` with `Retry-After: 5`, no body |
 | Any other method not answered within 30 seconds | `503` with `Retry-After: 5`, no body |
+| An invoke Lambda throttles, as it does beyond the app's reserved concurrency while an instance wakes | The answer of the three rows above, at once: the app has not answered yet |
 | A request body over 4 MB, or an app's answer over 6 MB | `413` or `502` |
 | A static file over 4 MB, which the site unpacker never copies ([Static site caps](#static-site-caps)) | `502`, a plain page; no link to the bucket is ever given |
 | A static path with a segment that starts with `.` (`/.env`, `/.git/config`), or that is not a file of the site | `404`, a plain page |
@@ -1010,7 +1017,8 @@ app sees the request.
 
 The store holds an app's name only while its name entry is `live`, its
 kind static, `shared` true, its account `active` and no admin flag is on
-it, and while the budget's stop does not hold. Every write of a name entry
+it. The budget's stop leaves the store alone: live apps keep serving
+(HA-13). Every write of a name entry
 updates the store at once; a withdrawal that fails fails the call, which
 is then tried again, and a publish that fails leaves the site on the
 router. The hourly figures reconcile the whole store with the name table.
@@ -1066,6 +1074,7 @@ ending in `/`.
 | 403 | `account_locked` | The account is disabled (HA-23) |
 | 403 | `account_deleted` | The account is being torn down or was (HA-24) |
 | 403 | `app_limit_reached` | A new app over the account's live apps limit (HA-18) |
+| 403 | `budget_reached` | A push grant or a new deploy while the budget's stop holds, at the apps account's cost bar (HA-13, HA-21) |
 | 404 | `not_found` | No such grant, deploy, app or account for this caller |
 | 409 | `binding_mismatch` | The task's app is bound to another `action_id` |
 | 409 | `stack_changed` | The manifest's stack differs from the app's |

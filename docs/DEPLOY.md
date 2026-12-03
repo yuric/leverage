@@ -153,6 +153,9 @@ The operator command records a candidate, installs the exact disk image on
 the designated physical test Mac, and checks Gatekeeper and first launch.
 For the installer beta, first launch must reach the hosted sign-in screen.
 Public signup has separate [acceptance criteria](first-public-release.md).
+For the native signup rehearsal, use a disposable
+account. Create it in the app, confirm it from the email in a browser, then
+return to the Mac to sign in and open the Task board.
 Keep [CAIO available for the release rehearsal](mac-release-rehearsal.md). Run the same command after
 resolving a failed prerequisite.
 

@@ -11394,8 +11394,8 @@
         "properties": {
           "capabilities": {
             "type": "array",
-            "items": {"type": "string", "enum": ["mention", "propose_solutions"]},
-            "maxItems": 2,
+            "items": {"type": "string", "enum": ["mention", "propose_solutions", "image_tool"]},
+            "maxItems": 3,
             "uniqueItems": true
           }
         },
@@ -12233,7 +12233,8 @@
               "snapshot_failed",
               "build_unavailable",
               "deploy_failed",
-              "app_change_failed"
+              "app_change_failed",
+              "no_image_tool"
             ]
           },
           "detail": {"anyOf": [{"type": "string"}, {"type": "null"}]},
@@ -20490,7 +20491,8 @@
               "snapshot_failed",
               "build_unavailable",
               "deploy_failed",
-              "app_change_failed"
+              "app_change_failed",
+              "no_image_tool"
             ]
           },
           "about_kind": {
@@ -20797,7 +20799,8 @@
               "credential_signed_out",
               "snapshot_failed",
               "build_unavailable",
-              "deploy_failed"
+              "deploy_failed",
+              "no_image_tool"
             ]
           },
           "rule_id": {
@@ -20893,7 +20896,8 @@
                 "credential_signed_out",
                 "snapshot_failed",
                 "build_unavailable",
-                "deploy_failed"
+                "deploy_failed",
+                "no_image_tool"
               ]
             }
           },
@@ -27677,7 +27681,8 @@
               "credential_signed_out",
               "snapshot_failed",
               "build_unavailable",
-              "deploy_failed"
+              "deploy_failed",
+              "no_image_tool"
             ]
           },
           "seconds": {
@@ -28000,7 +28005,8 @@
               "snapshot_failed",
               "build_unavailable",
               "deploy_failed",
-              "app_change_failed"
+              "app_change_failed",
+              "no_image_tool"
             ]
           },
           "opened": {

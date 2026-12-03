@@ -335,7 +335,7 @@ Resources:
     Properties:
       ManagedPolicyName: leverage-hosting-edge-writes
       Description: Keep the edge key value store in step with the name table.
-      Roles: [!Ref HostingRole, !Ref JobsRole, !Ref DeployRole, !Ref BudgetStopRole]
+      Roles: [!Ref HostingRole, !Ref JobsRole, !Ref DeployRole]
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -346,14 +346,13 @@ Resources:
               - cloudfront-keyvaluestore:DeleteKey
               - cloudfront-keyvaluestore:ListKeys
             Resource: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:key-value-store/*'
-  # The budget's stop (gate 1): at all of the month's budget spent, records
-  # the stop, withdraws every site from the edge store (EdgeWrites) and sets
-  # the router's and the control API's reserved concurrency to 0.
+  # The budget's stop (gate 1, HA-13): at all of the month's budget spent,
+  # records the stop of new apps and new deploys, and can do nothing else.
   BudgetStopRole:
     Type: AWS::IAM::Role
     Properties:
       RoleName: leverage-hosting-budget-stop
-      Description: The budget's stop. Sets the router's and control's reserved concurrency.
+      Description: The budget's stop. Writes the stop record of new apps and new deploys.
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -363,23 +362,15 @@ Resources:
             Condition:
               StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
       Policies:
-        - PolicyName: stop-the-public-functions
+        - PolicyName: stop-new-apps
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Effect: Allow
-                Action: lambda:PutFunctionConcurrency
-                Resource:
-                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:leverage-hosting-router'
-                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:leverage-hosting-control'
               - Effect: Allow
                 Action: [dynamodb:GetItem, dynamodb:PutItem]
                 Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/leverage-hosting-records'
                 Condition:
                   'ForAllValues:StringEquals': {'dynamodb:LeadingKeys': [STOP]}
-              - Effect: Allow
-                Action: dynamodb:Scan
-                Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/leverage-hosting-names'
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource:

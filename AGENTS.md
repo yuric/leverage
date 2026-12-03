@@ -137,7 +137,10 @@ records its catalog entry and version (`task.created` version 3) and shows
 an Imaginarium badge on the board. A task sent to Ready builds in
 `~/Leverage/Imaginarium/<task id>`, which the app makes. "Every task needs
 specific details" does not judge a gallery task whose prompt the owner has
-not edited. A gallery task can carry a deploy
+not edited. A picture prompt sent while no enabled agent has declared
+`image_tool` waits in Blocked with a Needs you item until one does; only
+an agent that connects by HTTP calls can declare it. A gallery task can
+carry a deploy
 action (Hosted apps, FR-170 to FR-188): at Submit the helper snapshots its
 local folder, after review it builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting
@@ -186,7 +189,8 @@ research, and the following code and checks.
   `bin/rails leverage:install_default_views` seeds the three initial views
   once per workspace, preserving later renames and removals;
 - Public Mac bundles check their exact build in the [release manifest](docs/DEPLOY.md#release-status-and-rollback). The API checks the cached permit and the backup service verifies existing data before migration.
-- `accounts/`: the hosted Rails service for shared web and Mac signup,
+- `accounts/`: the hosted Rails service for shared web and native Mac signup,
+  including verification resend from the Mac,
   with its own database and separately revocable sessions. The public Mac
   build can link a workspace with the earlier local password and reopen it
   online after offline access expires. A valid offline lease can survive
@@ -197,8 +201,8 @@ research, and the following code and checks.
   the workspace on disk, locked.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
   A verified admin can manage hosted accounts in the browser at `/admin`,
-  including profiles, roles, subscriptions, the subscription plans and
-  the Plan features grid, and open, make private, allow share for
+  including profiles, roles, subscriptions, the [plan catalog](docs/admin/plan-catalog.md)
+  with row moves and an app preview, and the Plan features grid, and open, make private, allow share for
   and take down apps
   ([admin page](docs/admin/PRD.md#what-ships-first)).
   It also holds the subscription service (ADR 0023): the plans table,

@@ -17,8 +17,8 @@ module Hosting
   # that made the app private fails and, tried again, withdraws it; a
   # publish that fails is logged and the site stays on the router,
   # uncached. The hourly figures reconcile the whole store with the name
-  # table, which mends either. While the budget's stop holds, nothing is
-  # published (Store#stopped?).
+  # table, which mends either. The budget's stop leaves the edge alone:
+  # live apps keep serving (HA-13).
   module EdgeSites
     # Set on a name entry whose withdrawal failed, until one succeeds.
     STALE = "edge_withdrawal_pending".freeze
@@ -41,9 +41,9 @@ module Hosting
     # Makes the edge match one entry, from its versions before (old) and
     # after (entry) the write. mark: sets (true) or clears (false) STALE on
     # the entry without a sync.
-    def sync(edge, old, entry, reread:, stopped:, mark:, log:)
+    def sync(edge, old, entry, reread:, mark:, log:)
       return unless edge
-      if publishable?(entry) && !stopped.call
+      if publishable?(entry)
         publish(edge, entry, reread: reread, mark: mark, log: log)
       elsif maybe_published?(old) || maybe_published?(entry)
         withdraw(edge, entry["name"], entry[STALE] == true, mark: mark)

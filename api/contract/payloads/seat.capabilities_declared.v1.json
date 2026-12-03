@@ -10,7 +10,8 @@
       "items": {
         "enum": [
           "mention",
-          "propose_solutions"
+          "propose_solutions",
+          "image_tool"
         ]
       },
       "uniqueItems": true
