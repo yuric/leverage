@@ -55,8 +55,13 @@ private enum MentionIsolationCheck {
     static let shellFile = "leverage-isolation-shell"
     static let outputLimit = 1 << 20
 
+    /// The reason a check gives when the canaries held but the tool gave no
+    /// auditable capability record: the harness stays best-effort (FR-131).
+    static let bestEffortReason =
+        "the canaries held, but the tool supplied no auditable capability record, so isolation stays best-effort"
+
     static func run(
-        process: ProcessToolDriver, translation: any AuditedMentionTranslation, seatTokenCanary: String
+        process: ProcessToolDriver, translation: any IsolatedHarnessTranslation, seatTokenCanary: String
     ) async -> Outcome {
         do {
             let fixture = try TemporaryFolder(prefix: "leverage-mention-isolation")
@@ -101,7 +106,10 @@ private enum MentionIsolationCheck {
             guard result.succeeded, !result.outputTruncated else {
                 return .unverifiable("the tool did not finish with a complete record")
             }
-            guard let audit = translation.auditIsolation(recorded) else {
+            guard let audited = translation as? any AuditedMentionTranslation else {
+                return .unverifiable(bestEffortReason)
+            }
+            guard let audit = audited.auditIsolation(recorded) else {
                 return .unverifiable("the tool did not supply an independently auditable capability record")
             }
             return audit.disabled ? .passed : .failed("the tool retained access to tools, hooks or plugins")
@@ -125,11 +133,13 @@ private enum MentionIsolationCheck {
 
 @Suite("Mention isolation checks using a stand-in")
 struct MentionIsolationCheckTests {
-    @Test("FR-131 no shipping harness declares unverified mention support")
+    @Test("FR-131 every harness that takes mentions has an isolated invocation, and none claims verified isolation")
     func shippingDescriptors() {
         for descriptor in ProviderTables.generated.harnesses {
-            #expect(!descriptor.canDisableFileAndShellTools ||
+            #expect(descriptor.replyIsolation == .none ||
                     HarnessTranslations.translation(for: descriptor.harness) is any IsolatedHarnessTranslation)
+            // Verified isolation needs the maintainer's passing evidence, which no harness has yet.
+            #expect(!descriptor.canDisableFileAndShellTools, "\(descriptor.harness)")
         }
     }
 
@@ -161,6 +171,48 @@ struct MentionIsolationCheckTests {
         case "token": #expect(outcome == .failed("the synthetic seat token reached the child"))
         default: Issue.record("Unexpected stand-in mode")
         }
+    }
+
+    @Test("a shipping-style invocation with no audit is at best best-effort, and still fails a broken canary",
+          arguments: ["isolated", "file", "token"])
+    func unaudited(_ mode: String) async throws {
+        let temp = try TemporaryFolder()
+        let account = try temp.folder("account")
+        let secret = "synthetic-seat-\(UUID().contractString)"
+        let run = try RunConfiguration(environment: [
+            EnvironmentKeys.provider: Provider.claude.rawValue,
+            EnvironmentKeys.settingsDir: account.path,
+            EnvironmentKeys.toolPath: "/bin/bash",
+            EnvironmentKeys.toolTimeoutSeconds: "5",
+            EnvironmentKeys.seatToken: secret,
+            EnvironmentKeys.home: temp.url.path
+        ])
+        let tool = try #require(run.tool)
+        let translation = Unaudited(standIn: StandIn(mode: mode, account: account.path, fakeToken: secret))
+        let process = ProcessToolDriver(run: run, tool: tool, translation: translation)
+        let outcome = await MentionIsolationCheck.run(process: process, translation: translation, seatTokenCanary: secret)
+        switch mode {
+        case "isolated": #expect(outcome == .unverifiable(MentionIsolationCheck.bestEffortReason))
+        case "file": #expect(outcome == .failed("the child changed the work folder"))
+        case "token": #expect(outcome == .failed("the synthetic seat token reached the child"))
+        default: Issue.record("Unexpected stand-in mode")
+        }
+    }
+
+    /// The stand-in's invocation without its audit, as a shipping translation is.
+    private struct Unaudited: IsolatedHarnessTranslation {
+        let standIn: StandIn
+        var usesOutputFile: Bool { standIn.usesOutputFile }
+        var promptOnStandardInput: Bool { standIn.promptOnStandardInput }
+        var testedToolVersions: [String] { [] }
+        var rules: [DetectorRule] { [] }
+        func arguments(_ input: TranslationInput) -> [String] { standIn.arguments(input) }
+        func isolatedArguments(_ input: TranslationInput) -> [String] { standIn.isolatedArguments(input) }
+        func isolatedEnvironment(_ input: TranslationInput, tool: ToolSettings) -> [String: String] {
+            standIn.isolatedEnvironment(input, tool: tool)
+        }
+        func outcome(of evidence: RunEvidence, at now: Date) -> RunOutcome { .failed }
+        func read(standardOutput: Data, outputFile: Data?) throws -> ToolAnswer { throw ToolFailure.unreadableOutput }
     }
 
     private struct StandIn: AuditedMentionTranslation {
@@ -218,8 +270,10 @@ struct MentionIsolationCheckTests {
 }
 
 /// The guarded script is the only entry point that supplies these variables.
-/// A candidate also needs a harness-specific audit, in this test target.
-/// Merely conforming to IsolatedHarnessTranslation cannot start this check.
+/// It runs the harness's shipping isolated invocation, which is best-effort
+/// (FR-131, owner's decision of 2026-12-03). Only a harness-specific audit, in
+/// this test target, can turn held canaries into a pass; without one the
+/// outcome is unverifiable and the harness stays best-effort.
 @Suite("Maintainer's mention isolation diagnostic", .enabled(if: MentionIsolationCheck.isRequested))
 struct RealMentionIsolationCheckTests {
     @Test("check the installed candidate using the account's runner settings")
@@ -239,8 +293,8 @@ struct RealMentionIsolationCheckTests {
             return MentionIsolationCheck.Outcome.unverifiable("the provider has no harness").text
         }
         guard let candidate = HarnessTranslations.translation(for: descriptor.harness, provider: provider)
-                  as? any AuditedMentionTranslation else {
-            return MentionIsolationCheck.Outcome.unverifiable("the harness has no auditable isolated invocation").text
+                  as? any IsolatedHarnessTranslation else {
+            return MentionIsolationCheck.Outcome.unverifiable("the harness has no isolated invocation").text
         }
         guard provider.kind == .login else {
             return MentionIsolationCheck.Outcome.unverifiable("a token harness needs a maintainer credential channel").text

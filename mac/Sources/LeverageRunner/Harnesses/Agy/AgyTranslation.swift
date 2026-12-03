@@ -23,8 +23,18 @@ import LeverageKit
 /// and only its `error` field. No reply of a signed-out, limited or
 /// rate-limited agy has been seen (L621): the sign-out reply follows the
 /// observed shape of a successful one, and the rest are invented.
-struct AgyTranslation: HarnessTranslation {
+///
+/// A mention reply or a recommendation (FR-131) runs the check's arguments,
+/// with no mode, since `--mode plan` does not answer a plain prompt:
+/// best-effort isolation, which the owner accepted on 2026-12-03. No flag
+/// turns off its file and shell tools, hooks or plugins; isolation is not
+/// verified.
+struct AgyTranslation: IsolatedHarnessTranslation {
     var usesOutputFile: Bool { false }
+
+    func isolatedArguments(_ input: TranslationInput) -> [String] {
+        arguments(input.with(purpose: .check))
+    }
 
     func arguments(_ input: TranslationInput) -> [String] {
         var arguments = ["-p", input.prompt, "--output-format", "json", "--print-timeout", "\(input.timeoutSeconds)s"]

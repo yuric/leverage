@@ -80,6 +80,28 @@ class ProvidersContractTest < Minitest::Test
     end
   end
 
+  # The owner's decision of 2026-12-03 ("Allow best-effort", Directing
+  # PRD, Decided questions): each shipping harness runs a mention reply or a
+  # recommendation with its tool's own read-only flags. The fact cites that
+  # decision and says plainly that the isolation is not verified.
+  def test_best_effort_isolation_is_explicit_and_cites_the_owners_decision
+    field = "best_effort_isolation"
+    harnesses.each do |name, descriptor|
+      assert_includes [ true, false ], descriptor[field], name
+      refute_empty meta_errors("harnesses", descriptor.except(field)), name
+      next unless descriptor.fetch(field)
+
+      fact = descriptor.fetch("sources").fetch(field)
+      assert_equal "PRD", fact.fetch("evidence"), name
+      assert_match(%r{docs/directing/PRD\.md}, fact.fetch("source"), name)
+      assert_match(/best-effort/i, fact.fetch("note"), name)
+      assert_match(/not verified/i, fact.fetch("note"), name)
+    end
+    %w[agy claude_code codex grok opencode].each do |name|
+      assert harnesses.fetch(name).fetch(field), "#{name}: the owner allowed best-effort isolation"
+    end
+  end
+
   def test_a_file_is_named_after_what_it_describes
     providers.each { |name, descriptor| assert_equal name, descriptor["provider"] }
     harnesses.each { |name, descriptor| assert_equal name, descriptor["harness"] }

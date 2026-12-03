@@ -13,6 +13,7 @@
   "can_act": true,
   "can_run_commands": true,
   "can_disable_file_and_shell_tools": false,
+  "best_effort_isolation": true,
   "key_hidden_from_commands": false,
   "tool": {
     "name": "opencode",
@@ -142,6 +143,11 @@
       "source": "https://github.com/anomalyco/opencode/blob/4e517ca4987fd57daffef1b47dd16c31c165b114/packages/core/src/config/discovery.ts",
       "evidence": "unverified",
       "note": "OpenCode 2.4.3: --standalone, empty XDG roots and OPENCODE_DISABLE_PROJECT_CONFIG isolate the service, user config and project. System config and managed settings still load. Excluding every plugin and hook with an inline deny rule is unverified."
+    },
+    "best_effort_isolation": {
+      "source": "https://github.com/yuric/leverage/blob/5167fb39b55e9b3ac7385a3a8068e99a8adeeffe/docs/directing/PRD.md?plain=1#L274-L285",
+      "evidence": "PRD",
+      "note": "The owner allowed best-effort isolation on 2026-12-03. A reply or recommendation runs the leverage-readonly agent, which denies every action but read, glob, grep and list in a new empty folder, with the run's own state folders and project configuration off. System configuration, managed settings, plugins and hooks still load. Isolation is not verified."
     }
   }
 }

@@ -63,6 +63,9 @@ expect 2 env -u CI LEVERAGE_REAL_MENTION_ISOLATION=unknown "$script" unknown --t
 expect 5 env -u CI LEVERAGE_REAL_MENTION_ISOLATION=claude "$script" "${args[@]}" --timeout 37
 [[ -e "$LEVERAGE_ISOLATION_TEST_CALL" ]]
 [[ $(cat "$work/stdout") == 'outcome: unverifiable' ]]
+# The owner allowed best-effort isolation (2026-12-03): an unverifiable
+# outcome says plainly that the harness stays best-effort and unverified.
+grep -qx 'Isolation stays best-effort and not verified. Record no evidence in the harness descriptor.' "$work/stderr"
 expect 1 env -u CI LEVERAGE_REAL_MENTION_ISOLATION=claude "$script" "${args[@]}" --timeout 38
 expect 1 env -u CI LEVERAGE_REAL_MENTION_ISOLATION=claude "$script" "${args[@]}" --timeout 39
 printf '%s\n' 'Mention isolation command guard passed.'

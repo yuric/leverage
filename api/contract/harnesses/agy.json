@@ -13,6 +13,7 @@
   "can_act": true,
   "can_run_commands": true,
   "can_disable_file_and_shell_tools": false,
+  "best_effort_isolation": true,
   "tool": {
     "name": "agy",
     "version_arguments": [
@@ -113,6 +114,11 @@
       "source": "https://antigravity.google/docs/hooks?tab=cli",
       "evidence": "unverified",
       "note": "Antigravity CLI 1.5.21: --settings accepts a session tool policy. Global and workspace hooks load separately, including hooks from plugins. Disabling every such hook for one invocation is unverified."
+    },
+    "best_effort_isolation": {
+      "source": "https://github.com/yuric/leverage/blob/5167fb39b55e9b3ac7385a3a8068e99a8adeeffe/docs/directing/PRD.md?plain=1#L274-L285",
+      "evidence": "PRD",
+      "note": "The owner allowed best-effort isolation on 2026-12-03. Its read-only --mode plan does not answer a plain prompt, so a reply or recommendation runs the check's invocation, -p with --output-format json and --print-timeout and no mode, in a new empty folder. No flag turns off its file and shell tools, hooks or plugins. Isolation is not verified."
     }
   }
 }

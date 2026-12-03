@@ -57,7 +57,7 @@ on is its own pull request (FR-071).
 | --- | --- |
 | Provider name, kind, group | `api/contract/registry.json` |
 | Display name, carries out work, single login, a token's API (base address, token header, validity request, reader kind, allowed response headers, wire families, chat base address, HTTP outcome rules) | `api/contract/providers/<provider>.json` |
-| Runtime, accepted logins and wire families, can review, can act, can run commands, whether a mention can run with file and shell tools off, whether a token's key is hidden from its commands, the tool (program, version, account folder variable, key variable, status check, sign-in, installer, extra environment, extra search folders) | `api/contract/harnesses/<harness>.json` |
+| Runtime, accepted logins and wire families, can review, can act, can run commands, whether a mention can run with file and shell tools off or under best-effort isolation, whether a token's key is hidden from its commands, the tool (program, version, account folder variable, key variable, status check, sign-in, installer, extra environment, extra search folders) | `api/contract/harnesses/<harness>.json` |
 | A login's models, efforts, default model, whether the driver passes an effort; a token provider's priced snapshot (each model's vendor, tools, context window and price) | `api/contract/models.json` |
 | The reply file each HTTP outcome rule names | `mac/Tests/StandIns/replies/<harness>/<provider>/run-*.json` |
 | Usage figures and tested tool versions | `api/contract/readers.json` |
@@ -143,6 +143,14 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   plugins before the model responds. Cite the controls covering those
   paths in the credential mode the harness uses. Leave the value false
   while any path is unverified.
+- Also record `best_effort_isolation`
+  ([ADR 0032](../../../docs/adr/0032-best-effort-isolation-for-app-run-replies.md)):
+  true when the owner accepts the tool's own read-only flags for a mention
+  reply or a recommendation, sourced to the owner's decision. Its note names
+  those flags and what they leave on, and says the isolation is not
+  verified. The harness's translation then conforms to
+  `IsolatedHarnessTranslation`, whose `isolatedArguments` never uses a
+  build's flags.
 - It carries `"schema_version": 1`. The generator refuses any version it
   does not read, so a new version changes the schema, the generator and
   this guide together.
@@ -306,7 +314,8 @@ step 10), with nothing calling them for a run yet:
 ### A new command-line harness
 
 1. `api/contract/harnesses/<harness>.json`: `runtime` `cli_tool`, the
-   logins it `accepts`, `can_review`, `can_act`, `can_run_commands` and
+   logins it `accepts`, `can_review`, `can_act`, `can_run_commands`,
+   `can_disable_file_and_shell_tools`, `best_effort_isolation` and
    the `tool` block, each with its source. A harness today runs a login,
    so it comes with a login provider (next recipe) or replaces an
    existing provider's harness. `tool.extra_search_folders` lists the

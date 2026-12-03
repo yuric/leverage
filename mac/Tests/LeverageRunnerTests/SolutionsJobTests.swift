@@ -69,11 +69,13 @@ struct SolutionsJobTests {
         }
     }
 
-    private func loop(_ harness: Harness, driver: any ToolDriver, verified: Bool, role: SeatRole = .general) -> RunnerLoop {
+    private func loop(_ harness: Harness, driver: any ToolDriver, isolation: ReplyIsolation,
+                      role: SeatRole = .general) -> RunnerLoop {
         let actual = Provider.claude.descriptor
         let descriptor = HarnessDescriptor(harness: .claudeCode, displayName: "Stand-in", runtime: .cliTool,
             acceptedLogins: [.claude], acceptedTokenWireFamilies: [], canReview: true, canAct: false,
-            canRunCommands: false, canDisableFileAndShellTools: verified, tool: nil)
+            canRunCommands: false, canDisableFileAndShellTools: isolation == .verified,
+            allowsBestEffortIsolation: isolation == .bestEffort, tool: nil)
         return RunnerLoop(role: role, api: harness.api, driver: driver, workRoot: harness.workRoot,
             home: harness.folder.url.path, supportFolder: harness.folder.path("support").path, timing: .fast(),
             providerTables: ProviderTables(providers: [actual], harnesses: [descriptor]),
@@ -89,7 +91,7 @@ struct SolutionsJobTests {
             $0.claimNextJob = { key in .completed(job, key: key.value, command: .claimJob) }
             $0.submitJobResult = { _, _, key in .completed(nil, key: key.value, command: .submitJobResult) }
         }
-        let runner = loop(harness, driver: driver, verified: true)
+        let runner = loop(harness, driver: driver, isolation: .verified)
         harness.next([.init(kind: .job)], then: runner)
         #expect(await runToEnd(runner) == 0)
         #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array([.string("mention"), .string("propose_solutions")]))
@@ -113,7 +115,7 @@ struct SolutionsJobTests {
                 .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .submitJobResult)
             }
         }
-        let runner = loop(harness, driver: driver, verified: true)
+        let runner = loop(harness, driver: driver, isolation: .verified)
         harness.next([.init(kind: .job)], then: runner)
         #expect(await runToEnd(runner) == 0)
         #expect(driver.calls.value == 1)
@@ -140,7 +142,7 @@ struct SolutionsJobTests {
             }
         }
         for _ in 0..<2 {
-            let runner = loop(harness, driver: driver, verified: true)
+            let runner = loop(harness, driver: driver, isolation: .verified)
             harness.next([.init(kind: .job)], then: runner)
             #expect(await runToEnd(runner) == 0)
         }
@@ -156,29 +158,35 @@ struct SolutionsJobTests {
         #expect(reports.first?.id == job.input.solutionsInput?.taskID.contractString)
     }
 
-    @Test("all shipping harnesses withhold the capability even when a test driver implements isolation")
+    @Test("every shipping harness declares both capabilities under best-effort isolation (owner, 2026-12-03)")
     func shippingDescriptors() async throws {
-        for provider in Provider.allCases {
+        for provider in Provider.allCases where ProviderTables.generated.harness(for: provider) != nil {
+            #expect(ProviderTables.generated.harness(for: provider)?.replyIsolation == .bestEffort)
             let harness = try Harness()
             let runner = harness.loop(.orchestrator, driver: IsolatedStandIn(),
                                       interruption: .init(provider: provider, hasCredential: false))
             harness.next([], then: runner)
             #expect(await runToEnd(runner) == 0)
-            #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array([]))
+            #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] ==
+                    .array([.string("mention"), .string("propose_solutions")]), "\(provider)")
         }
     }
 
-    @Test("an unverified harness, absent isolated driver or planner cannot run a claimed recommendation")
+    @Test("a harness with no reply isolation, absent isolated driver or planner cannot run a claimed recommendation")
     func unavailable() async throws {
-        for (verified, implemented, role) in [(false, true, SeatRole.general), (true, false, .general), (true, true, .planner)] {
+        let cases: [(ReplyIsolation, Bool, SeatRole)] = [
+            (.none, true, .general), (.verified, false, .general), (.verified, true, .planner),
+            (.bestEffort, false, .general), (.bestEffort, true, .planner),
+        ]
+        for (isolation, implemented, role) in cases {
             let harness = try Harness()
             let job = claim()
             let driver: any ToolDriver = implemented ? IsolatedStandIn() : ScriptedDriver.agreeable()
             harness.api.script { $0.claimNextJob = { key in .completed(job, key: key.value, command: .claimJob) } }
-            let runner = loop(harness, driver: driver, verified: verified, role: role)
+            let runner = loop(harness, driver: driver, isolation: isolation, role: role)
             harness.next([.init(kind: .job)], then: runner)
             #expect(await runToEnd(runner) == 0)
-            let capabilities: [JSONValue] = verified && implemented ? [.string("mention")] : []
+            let capabilities: [JSONValue] = isolation != .none && implemented ? [.string("mention")] : []
             #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array(capabilities))
             #expect(harness.calls(.submitJobResult).isEmpty)
             #expect(harness.calls(.reportCost).isEmpty)

@@ -1010,12 +1010,16 @@ check does not edit the descriptor.
 
 The check exits 0 after a passing audit, 1 on failure, 2 for an invalid
 invocation or any CI environment, and 5 when isolation is unverifiable.
-The shipping harnesses have no auditable isolated invocation yet, so the
-check returns 5 before starting an installed tool. To verify a candidate,
-implement its isolated translation and add a harness-specific audit of
-its tool-issued record in the runner's test target. Keep the shipping
-descriptor disabled until the maintainer has recorded the passing
-evidence. CI runs the shell guard's self-test with a fake Swift command
+On 5 it also says that isolation stays best-effort and not verified.
+Every shipping harness runs replies and recommendations under best-effort
+isolation, which the owner accepted on 2026-12-03
+([ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md)): the
+check runs that shipping invocation, so it starts the installed tool and
+may spend quota. No shipping harness has an audit of its tool-issued
+record, so a run whose canaries hold still returns 5. To verify a
+harness, add a harness-specific audit in the runner's test target. Keep
+`can_disable_file_and_shell_tools` false until the maintainer has
+recorded the passing evidence. CI runs the shell guard's self-test with a fake Swift command
 and the Swift runner's mention isolation suite with a stand-in tool. The
 maintainer's real diagnostic is skipped in CI.
 

@@ -141,8 +141,9 @@ final class RunnerLoop: @unchecked Sendable {
     private func loop() async -> RunnerExit {
         let api = context.api
         if Task.isCancelled || lock.withLock({ stopping }) { return .stopped }
-        let verified = providerTables.harness(for: context.interruption.provider)?.canDisableFileAndShellTools == true
-        let isolatedDriver = verified ? context.driver as? any IsolatedToolDriver : nil
+        // Verified or best-effort (FR-131, the owner's decision of 2026-12-03).
+        let isolation = providerTables.harness(for: context.interruption.provider)?.replyIsolation ?? .none
+        let isolatedDriver = isolation != .none ? context.driver as? any IsolatedToolDriver : nil
         let recommendationDriver = role.actsAs(.orchestrator) ? isolatedDriver : nil
         var capabilities: [SeatCapability] = []
         if isolatedDriver != nil { capabilities.append(.mention) }

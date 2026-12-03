@@ -370,7 +370,7 @@ struct DriverTests {
         ]
         for test in Self.cases {
             let run = try RunConfiguration(environment: setup.environment(test))
-            let driver = try #require(try RunDrivers.driver(for: run) as? ProcessToolDriver)
+            let driver = try #require((try RunDrivers.driver(for: run) as? IsolatedProcessToolDriver)?.process)
             let type = try #require(expected[test.provider], "\(test.provider)")
             #expect(Swift.type(of: driver.translation) == type, "\(test.provider)")
         }

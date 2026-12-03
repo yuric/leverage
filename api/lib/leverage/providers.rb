@@ -117,9 +117,24 @@ module Leverage
         !harness.nil? && can_run_commands?(harness)
       end
 
-      def can_isolate_tools?(provider)
+      # How the reference runner isolates a mention reply or a
+      # recommendation on a harness (FR-131): "verified" when its file and
+      # shell tools can be turned off with recorded evidence, "best_effort"
+      # when the owner accepts its own read-only flags instead (owner's
+      # decision of 2026-12-03, unverified), or nil when it runs neither.
+      # Raises KeyError for an unknown harness.
+      def reply_isolation_of(harness)
+        descriptor = table.harnesses.fetch(harness)
+        if descriptor.fetch("can_disable_file_and_shell_tools") == true then "verified"
+        elsif descriptor.fetch("best_effort_isolation") == true then "best_effort"
+        end
+      end
+
+      # The reply isolation of the provider's harness; nil for a provider
+      # no harness accepts.
+      def reply_isolation(provider)
         harness = harness_for(provider)
-        harness && table.harnesses.fetch(harness).fetch("can_disable_file_and_shell_tools")
+        harness && reply_isolation_of(harness)
       end
 
       # Whether the provider has a tool to install: a command-line harness

@@ -2,6 +2,10 @@
 
 Status: Accepted
 
+Amended by [ADR 0032](0032-best-effort-isolation-for-app-run-replies.md)
+(the owner's decision of 2026-12-03 to accept best-effort isolation for
+app-run replies and recommendations). The rest of this decision stands.
+
 ## Context
 
 FR-128 and FR-129 give a seat ten minutes to answer a mention. It may

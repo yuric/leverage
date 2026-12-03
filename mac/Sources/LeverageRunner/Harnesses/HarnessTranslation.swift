@@ -66,8 +66,14 @@ protocol HarnessTranslation: Detector {
     func read(standardOutput: Data, outputFile: Data?) throws -> ToolAnswer
 }
 
-/// An invocation whose verified configuration disables file, shell and MCP tools,
-/// hooks and plugins. Ordinary build, review and read-only check flags cannot opt in.
+/// The invocation of a mention reply or a recommendation (FR-131): text only,
+/// in a new folder, never with a build's flags, whatever purpose it is given.
+/// Its harness descriptor says how far it is isolated: verified, when the
+/// maintainer's check recorded that file, shell and MCP tools, hooks and
+/// plugins are off; or best-effort, the tool's own read-only flags, which
+/// the owner accepted on 2026-12-03 and which no check has verified.
+/// `ProcessToolDriver` keeps its environment to variables the harness's
+/// ordinary run would hold, without the seat token.
 protocol IsolatedHarnessTranslation: HarnessTranslation {
     func isolatedArguments(_ input: TranslationInput) -> [String]
     func isolatedEnvironment(_ input: TranslationInput, tool: ToolSettings) -> [String: String]
@@ -76,6 +82,16 @@ protocol IsolatedHarnessTranslation: HarnessTranslation {
 extension IsolatedHarnessTranslation {
     func isolatedEnvironment(_ input: TranslationInput, tool: ToolSettings) -> [String: String] {
         tool.toolEnvironment
+    }
+}
+
+extension TranslationInput {
+    /// The same run with another purpose: an isolated invocation is built
+    /// from a read-only purpose's arguments, never from a build's.
+    func with(purpose: ToolPurpose) -> TranslationInput {
+        TranslationInput(
+            prompt: prompt, folder: folder, purpose: purpose, model: model, effort: effort, outputFile: outputFile,
+            timeoutSeconds: timeoutSeconds, provider: provider, runFolder: runFolder)
     }
 }
 

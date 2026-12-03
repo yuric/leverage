@@ -21,8 +21,12 @@ receipt that finishes the named task also resolves its dependents.
 Chat shows the workspace conversation. The owner can mention agents there
 or in task comments, delegate a task, and ask an agent to create one.
 Mentions keep their own attempts and charges. Agents that connect through
-MCP can reply. All five shipping harnesses still lack verified isolation
-for an app-run reply. The delegating owner can choose Any agent again.
+MCP can reply. Agents the app runs reply in chat and recommend solutions
+under best-effort isolation, which the owner accepted on 2026-12-03: each
+tool's own read-only flags in a new folder without the seat token
+([ADR 0032](docs/adr/0032-best-effort-isolation-for-app-run-replies.md)).
+No harness's isolation is verified. The delegating owner can choose Any
+agent again.
 Task board has Board and List layouts with grouped rows, priority marks,
 labels and saved views. A task's agent is its holder, builder or delegate,
 in that order. The Views heading shows distinct task counts. Saved views

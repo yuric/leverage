@@ -2214,14 +2214,13 @@ skeleton's pull request description, as rule AR-004 asks.
     - Q10. Decided by the owner on 2026-12-03: "Allow best-effort".
       App-run agents may reply in chat and give recommendations using each
       tool's own read-only flags, although no harness can prove its file
-      and shell access fully off. The text below is what the build does
-      today; a separate pull request changes the runner, the harness
-      descriptors and FR-131 to match
-      ([Directing PRD](directing/PRD.md#decided-questions)). All five
-      shipping harnesses lack verified isolation for
-      mentions. App-run agents take neither mention attempts nor recommendation
-      jobs until the maintainer verifies isolation. An app-run agent can reply
-      in chat once the maintainer
+      and shell access fully off
+      ([Directing PRD](directing/PRD.md#decided-questions)). The runner,
+      the server, the five harness descriptors (`best_effort_isolation`),
+      FR-131, FR-139 and the Risks row now carry this out
+      ([ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md)).
+      All five shipping harnesses are best-effort and none is verified.
+      A harness moves to verified once the maintainer
       runs the isolated invocation check and records passing evidence in
       its harness descriptor. Self-connected agents can reply through MCP.
       In C5, test the runner with a capable stand-in and check every
@@ -2414,6 +2413,20 @@ skeleton's pull request description, as rule AR-004 asks.
       delegate on the task page or from the command menu, and mentions in
       a task's Comments, stay available when it is off.
 
+33. **Best-effort isolation per harness (question 31, Q10;
+    [ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md)).**
+    Decided by Claude on 2026-12-03 while carrying out "Allow
+    best-effort", waiting for the owner's review:
+    - Antigravity's read-only `--mode plan` does not answer a plain
+      prompt, so its replies and recommendations run the rule check's
+      invocation with no mode. No flag turns its tools off. Claude kept it
+      best-effort rather than leave Gemini logins unable to reply.
+    - Grok Build's replies use its read-only `--permission-mode plan`, the
+      review's mode, which has never run on this Mac.
+    - The owner sees that isolation is best-effort and not verified in the
+      PRD, the ADR, the descriptors and the changelog. Claude added no
+      line to the app.
+
 ## Waiting for the owner
 
 Merged pull requests keep both AI-assistance boxes unticked until the owner
@@ -2431,6 +2444,7 @@ run is also listed here until the owner has read it.
 | Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). Name the operator, give a monitored private support address and approve the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) pages. Confirm or roll back the sixteen decisions Claude made while the owner was away, and Claude's change to the payment rehearsal ([Go-live decisions](#go-live-decisions-awaiting-the-owner)). |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
+| [ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note. No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |
 | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) | Records the owner's decisions; the owner has not read its text. Two points in it are the agent's: the directory names `api/` and `mac/`, and the helper written in Swift |

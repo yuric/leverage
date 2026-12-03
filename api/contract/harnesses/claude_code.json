@@ -13,6 +13,7 @@
   "can_act": true,
   "can_run_commands": true,
   "can_disable_file_and_shell_tools": false,
+  "best_effort_isolation": true,
   "tool": {
     "name": "claude",
     "version_arguments": [
@@ -122,6 +123,11 @@
       "source": "https://code.claude.com/docs/en/cli-reference",
       "evidence": "unverified",
       "note": "Claude Code 2.1.325: --bare disables settings and plugin hooks but skips OAuth and keychain for this login harness. --safe-mode retains managed settings and built-in plugins. Isolation of all hooks with login authentication is unverified."
+    },
+    "best_effort_isolation": {
+      "source": "https://github.com/yuric/leverage/blob/5167fb39b55e9b3ac7385a3a8068e99a8adeeffe/docs/directing/PRD.md?plain=1#L274-L285",
+      "evidence": "PRD",
+      "note": "The owner allowed best-effort isolation on 2026-12-03. A reply or recommendation runs the check's invocation: -p with --output-format json, --no-session-persistence, --permission-mode dontAsk, --strict-mcp-config with no MCP configuration, --setting-sources user and --tools \"\", in a new empty folder. Hooks and plugins in the account folder's user settings and managed settings still load. Isolation is not verified."
     }
   }
 }

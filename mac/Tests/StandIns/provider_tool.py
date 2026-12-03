@@ -404,6 +404,8 @@ FRAME_NONCES = {
     "LEVERAGE APPROVAL": re.compile(r"LEVERAGE-DECISION-([0-9a-f]{12}):"),
     "LEVERAGE QUESTION": re.compile(r"LEVERAGE-ANSWER-([0-9a-f]{12})-BEGIN"),
     "LEVERAGE ACTION": re.compile(r"LEVERAGE-DONE-([0-9a-f]{12}):"),
+    "LEVERAGE SOLUTIONS": re.compile(r"LEVERAGE-RECOMMEND-([0-9a-f]{12}):"),
+    "LEVERAGE MENTION": re.compile(r"LEVERAGE-MENTION-([0-9a-f]{12})-BEGIN"),
 }
 VERDICTS = ("PASSED", "FAILED", "NOT_APPLICABLE", "NONE")
 REASONS = {
@@ -558,12 +560,29 @@ def answer_action(plan, nonce, _prompt):
     return f"LEVERAGE-DONE-{nonce}: stand-in"
 
 
+def answer_solutions(_plan, nonce, prompt):
+    """Recommends the first offered choice: its quote block follows the
+    contract and the item (FR-139)."""
+    offered = [label for label, _ in quote_blocks(prompt, nonce) if label not in ("contract", "item")]
+    if not offered:
+        return "The stand-in found no choice."
+    return f"LEVERAGE-RECOMMEND-{nonce}: {offered[0]}\nLEVERAGE-REASON-{nonce}: The stand-in recommends it."
+
+
+def answer_mention(_plan, nonce, _prompt):
+    """One text reply in the mention frame (FR-131), with no proposal."""
+    return "\n".join([f"LEVERAGE-MENTION-{nonce}-BEGIN", json.dumps({"text": "The stand-in read the message."}),
+                      f"LEVERAGE-MENTION-{nonce}-END"])
+
+
 FRAME_ANSWERS = {
     "check": answer_check,
     "draft": answer_draft,
     "approval": answer_approval,
     "question": answer_question,
     "action": answer_action,
+    "solutions": answer_solutions,
+    "mention": answer_mention,
 }
 
 
