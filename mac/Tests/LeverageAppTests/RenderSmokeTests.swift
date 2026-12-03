@@ -79,6 +79,12 @@ struct RenderSmokeTests {
             #expect(drawsSomething(render(SignInView(model: model), height: 480)), "\(mode)")
             #expect(drawsSomething(render(SignInView(model: model).environment(\.colorScheme, .dark), height: 420)))
         }
+        for mode in [SignInModel.Mode.hostedRegistration, .checkEmail] {
+            let model = SignInModel(mode: mode, api: FakeOwnerAPI(), onSignedIn: { _ in })
+            model.email = ShellFixtures.madeUpEmail
+            #expect(drawsSomething(render(SignInView(model: model), width: 460, height: 420)), "\(mode)")
+            #expect(drawsSomething(render(SignInView(model: model).environment(\.colorScheme, .dark), height: 420)))
+        }
         let failing = SignInModel(mode: .signIn, api: FakeOwnerAPI(), onSignedIn: { _ in })
         failing.email = ShellFixtures.madeUpEmail
         failing.password = ShellFixtures.madeUpPassword

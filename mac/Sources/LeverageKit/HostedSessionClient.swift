@@ -5,6 +5,7 @@ import FoundationNetworking
 
 public enum HostedSessionError: Error, Equatable, Sendable {
     case rejected, grantRejected, onlineRequired, wrongOwner, rateLimited, unavailable, invalidResponse
+    case invalidRegistration
     case localPasswordRequired, deviceSessionExpired
     case localPasswordRateLimited(retryAfter: Int?)
     /// Account deletion refused the password entered for it.
@@ -53,6 +54,22 @@ public struct HostedSessionClient: Sendable {
     init(session: URLSession, accountEndpoint: URL = Self.origin.appending(path: "session")) {
         self.session = session
         self.accountEndpoint = accountEndpoint
+    }
+
+    /// Queues verification mail when appropriate. Registration never issues a session.
+    public func register(_ credentials: SignInRequest) async throws {
+        let body = try JSONEncoder().encode(["registration": credentials])
+        _ = try await request("POST", status: 202, url: registrationEndpoint, body: body)
+    }
+
+    public func resendVerification(emailAddress: String) async throws {
+        let body = try JSONEncoder().encode(["verification": ["email_address": emailAddress]])
+        let endpoint = accountEndpoint.deletingLastPathComponent().appending(path: "verification/resend")
+        _ = try await request("POST", status: 202, url: endpoint, body: body)
+    }
+
+    private var registrationEndpoint: URL {
+        accountEndpoint.deletingLastPathComponent().appending(path: "registration")
     }
 
     public func signIn(_ credentials: SignInRequest) async throws -> HostedLogin {
@@ -210,6 +227,11 @@ public struct HostedSessionClient: Sendable {
         case 503 where url == deletionEndpoint
             && Self.accountProblem(in: http, data: data)?.code == "billing_unavailable":
             throw HostedSessionError.billingUnavailable
+        case 400, 422:
+            guard url == registrationEndpoint, Self.problem(in: http, data: data) != nil else {
+                throw HostedSessionError.invalidResponse
+            }
+            throw HostedSessionError.invalidRegistration
         case 429: throw HostedSessionError.rateLimited
         case 500...599: throw HostedSessionError.unavailable
         default: throw HostedSessionError.invalidResponse

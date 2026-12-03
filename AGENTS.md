@@ -185,7 +185,8 @@ research, and the following code and checks.
   `bin/rails leverage:install_default_views` seeds the three initial views
   once per workspace, preserving later renames and removals;
 - Public Mac bundles check their exact build in the [release manifest](docs/DEPLOY.md#release-status-and-rollback). The API checks the cached permit and the backup service verifies existing data before migration.
-- `accounts/`: the hosted Rails service for shared web and Mac signup,
+- `accounts/`: the hosted Rails service for shared web and native Mac signup,
+  including verification resend from the Mac,
   with its own database and separately revocable sessions. The public Mac
   build can link a workspace with the earlier local password and reopen it
   online after offline access expires. A valid offline lease can survive

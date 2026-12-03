@@ -322,7 +322,7 @@ final class AppModel {
             }) else { throw HostedSessionError.rejected }
             self.apply(access)
             return access.lease.localToken
-        }, onSignedIn: { [weak self] local in
+        }, client: account.client, onSignedIn: { [weak self] local in
             self?.enterReady(url: url, token: local)
         })
         phase = .signIn

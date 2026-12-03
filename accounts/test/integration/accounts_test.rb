@@ -104,6 +104,36 @@ class AccountsTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
   end
 
+  test "native registration gives the same notice before and after verification and issues no session" do
+    register
+    acknowledgement = response.parsed_body
+    assert_equal %w[message], acknowledgement.keys
+    assert_empty UserSession.all
+    native_login
+    assert_response :unauthorized
+    assert_equal({ "error" => "Check your email and password, and verify your email before signing in." },
+      response.parsed_body)
+
+    other_password = "a different example passphrase"
+    [false, true].each do |verified|
+      verify_email if verified
+      assert_no_difference "User.count" do
+        post "/registration",
+          params: { registration: { email_address: EMAIL, password: other_password } }, as: :json
+        assert_response :accepted
+        assert_nil response.get_header("Set-Cookie")
+        assert_equal acknowledgement, response.parsed_body
+      end
+      assert_empty UserSession.all
+      native_login(other_password)
+      assert_response :unauthorized
+    end
+
+    native_login
+    assert_response :created
+    assert_equal true, response.parsed_body.dig("user", "email_verified")
+  end
+
   test "registration limits leave another client eligible without sending duplicate verification mail" do
     input = { registration: { email_address: EMAIL, password: PASSWORD } }
     5.times do

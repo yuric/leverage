@@ -100,6 +100,90 @@ final class HostedSignInTests {
 
     }
 
+    @Test("hosted registration and resend grant no access until verified sign-in binds the workspace")
+    func nativeRegistration() async throws {
+        let acknowledgement = #"{"message":"Check your email to verify your account."}"#
+        let (app, _) = model([
+            .init(status: 202, json: acknowledgement),
+            .init(status: 429, json: #"{"error":"Too many requests."}"#),
+            .init(status: 202, json: #"{"message":"If your account is awaiting verification, you will receive an email."}"#),
+            .init(status: 401, json: #"{"error":"Check your email and password, and verify your email before signing in."}"#),
+            .init(status: 201, json: #"{"token":"synthetic-account","user":\#(user)}"#),
+            grantReply,
+        ])
+        await app.launch()
+        let form = try #require(app.signIn)
+        let password = "made-up long passphrase"
+        form.email = "  owner@example.invalid  "
+        form.password = password
+        form.beginRegistration()
+        #expect(form.mode == .hostedRegistration)
+        #expect(form.email == "  owner@example.invalid  ")
+        await form.submit()
+        #expect(form.mode == .checkEmail)
+        #expect(form.email == "owner@example.invalid")
+        #expect(form.password.isEmpty)
+        #expect(app.phase == .signIn)
+        #expect(accountStore.token.value == nil)
+        #expect(localStore.token.value == nil)
+        #expect(workspaceRequests.isEmpty)
+
+        await form.resendVerification()
+        #expect(form.mode == .checkEmail)
+        #expect(form.failure == .rateLimited)
+        #expect(!form.verificationResent)
+        await form.resendVerification()
+        #expect(form.failure == nil)
+        #expect(form.verificationResent)
+        form.returnToSignIn()
+        #expect(form.mode == .hosted)
+        #expect(form.email == "owner@example.invalid")
+        #expect(form.password.isEmpty)
+        form.password = password
+        await form.submit()
+        #expect(form.failure == .hostedRejected)
+        #expect(accountStore.token.value == nil)
+        #expect(workspaceRequests.isEmpty)
+        await form.submit()
+        #expect(app.phase == .ready)
+        #expect(accountStore.token.value == "synthetic-account")
+        #expect(workspaceRequests.count == 1)
+        let requests = accountRequests
+        #expect(requests.compactMap { $0.url?.path } == [
+            "/registration", "/verification/resend", "/verification/resend", "/session", "/session", "/workspace_grants",
+        ])
+        #expect(requests.prefix(3).allSatisfy {
+            $0.method == "POST" && $0.header("Content-Type") == "application/json"
+                && $0.header("Cookie") == nil && $0.header("Authorization") == nil && $0.url?.query == nil
+        })
+        let registration = try JSONDecoder().decode([String: [String: String]].self,
+            from: #require(requests.first?.body))
+        #expect(registration == ["registration": ["email_address": "owner@example.invalid", "password": password]])
+        for request in requests.dropFirst().prefix(2) {
+            let resend = try JSONDecoder().decode([String: [String: String]].self, from: #require(request.body))
+            #expect(resend == ["verification": ["email_address": "owner@example.invalid"]])
+        }
+    }
+
+    @Test("registration errors preserve the form and show bounded copy", arguments: [
+        (400, SignInCopy.invalidRegistration), (422, .invalidRegistration), (429, .rateLimited),
+        (503, .accountsUnavailable),
+    ])
+    func nativeRegistrationRefusal(status: Int, failure: SignInCopy) async throws {
+        let (app, _) = model([.init(status: status, json: #"{"error":"Do not show server text."}"#)])
+        await app.launch()
+        let form = try #require(app.signIn)
+        form.beginRegistration()
+        form.email = "owner@example.invalid"
+        form.password = "made-up long passphrase"
+        await form.submit()
+        #expect(form.mode == .hostedRegistration)
+        #expect(form.email == "owner@example.invalid")
+        #expect(form.failure == failure)
+        #expect(accountStore.token.value == nil)
+        #expect(workspaceRequests.isEmpty)
+    }
+
     @Test("withdrawing the running build closes the board, stops the helper and pauses the server")
     func withdrawalStopsRunningWorkspace() async throws {
         // The release withdrawal drill's catalogs, published by scripts/test_mac_release_channel.py.

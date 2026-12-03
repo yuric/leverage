@@ -9,6 +9,8 @@ enum SignInCopy: OwnerFacingCopy {
     case hostedTitle, hostedBody, signup, recover, hostedRejected, wrongOwner, rateLimited, accountsUnavailable
     case localPasswordTitle, localPasswordBody, localPasswordLabel, localPasswordTryAgain, useAnotherAccount, unlock
     case localPasswordRateLimited, accountDeleted
+    case registrationBody, registrationPasswordHint, invalidRegistration, checkEmail, checkEmailBody
+    case resend, verificationResent, privacy, terms
 
     // Why it did not work.
     case wrongDetails, cannotReach, alreadyCreated, invalidDetails, somethingWentWrong
@@ -35,11 +37,23 @@ enum SignInCopy: OwnerFacingCopy {
         case .unlock: "Open workspace"
         case .signup: "Create an account"
         case .recover: "Forgot password?"
-        case .hostedRejected: "Sign in with the email and password for your verified Leverage account."
+        case .hostedRejected: "Check your email and password, and verify your email before signing in."
+        case .registrationBody:
+            "You can delete your account from your account page on the web or from Settings in Leverage for Mac."
+        case .registrationPasswordHint: "Use at least 12 characters and at most 72 bytes."
+        case .invalidRegistration: "Enter a valid email address and a password that meets the requirements."
+        case .checkEmail: "Check your email"
+        case .checkEmailBody:
+            "Open the verification link in your browser and enter the password you used to register. "
+                + "Then sign in here. If you already have an account, sign in or reset your password."
+        case .resend: "Resend"
+        case .verificationResent: "If your account is awaiting verification, you’ll receive an email."
+        case .privacy: "Privacy"
+        case .terms: "Terms"
         case .accountDeleted:
             "Your Leverage account is deleted. This Mac’s workspace stays here, locked to the deleted account."
         case .wrongOwner: "This workspace belongs to another Leverage account. Sign in with that account."
-        case .rateLimited: "Too many attempts. Wait a few minutes and try again."
+        case .rateLimited: "Too many attempts. Wait 15 minutes and try again."
         case .accountsUnavailable: "Leverage couldn’t check your account. Check your connection and try again."
         case .onlineRequired: "Connect to the internet to renew access to this workspace."
         case .offlineUntil: "Working offline. Connect to the internet before"
