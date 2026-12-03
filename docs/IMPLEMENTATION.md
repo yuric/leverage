@@ -538,15 +538,13 @@ Hard-to-reverse choices are recorded as ADRs in [adr/](adr/). Smaller choices
 an agent made without the owner are listed here until the owner has seen
 them.
 
-- **Imaginarium gallery defaults (2026-11-24).** Gallery tasks use the
-  app's ordinary per-task work folder. Every Send to Ready runs the usual
-  rule checks. Picture prompts ask the owner to use an agent with an
-  image tool. The gallery creates tasks in its recorded project, whose
-  content can no longer be deleted
+- **Imaginarium gallery defaults (2026-11-24).** The build answered the
+  gallery's open questions for itself. The gallery creates tasks in its
+  recorded project, whose content can no longer be deleted
   ([DB-55](../api/contract/decisions.md#data-db), question 22). See the
   [gallery's decided questions](imaginarium/PRD.md#decided-questions); the
-  owner answered them on 2026-12-03 (question 28), and the code changes
-  follow.
+  owner answered them on 2026-12-03, and question 28's table says which of
+  his answers are built.
 - **The owner's answers of 2026-12-03.** Each replaces a row that waited
   for the owner. Where an answer needs a code change, a separate pull
   request makes it.
@@ -2152,7 +2150,16 @@ skeleton's pull request description, as rule AR-004 asks.
     | Where agents build | `~/Leverage/Imaginarium/<task>`: a new folder per task, set as the work reference when sent. | Ordinary per-task work folder. |
     | Picture prompts, no image tool | "Hold until one connects": the task waits in Blocked with a Needs you item. | Send to Ready not refused; tile and sheet say it needs an agent with an image tool. |
     | Renaming or deleting the project | "Keep today's (Recommended)". | Server refuses to delete its content; gallery says unavailable if deleted; Done and Cancelled task content can be deleted. |
-    | Specific-details check | "Skip unedited (Recommended)": it does not run on prompts the owner has not edited. | Every Send to Ready runs the usual rule checks, at a model-check cost. |
+    | Specific-details check | "Skip unedited (Recommended)": it does not run on prompts the owner has not edited. | Built: the rule records not applicable while a gallery task's contract is its entry's, with any fill-ins (FR-038). |
+
+    Building "Skip unedited", Claude chose what counts as unedited: the
+    entry's title, its prompt with each Make it yours fill-in given text
+    that is not blank, and its Done when checks in order followed by the
+    review. Changing a fill-in is not an edit; Edit prompt, a changed title
+    or check, or a blank fill-in is. The server decides it from the task's
+    catalog entry and version, so a later Edit contract back to the
+    entry's own text skips the check again. Alternative: only the
+    defaults count as unedited, or the app says whether the owner edited.
 
 29. **OpenRouter in the tokens' switch-on.** Answered 2026-12-01: OpenRouter
     counts as its own provider and carries out work through opencode

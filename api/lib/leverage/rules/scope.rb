@@ -15,6 +15,8 @@ module Leverage
     #                    cannot carry it (RD-6) and is treated as covering
     #
     module Scope
+      # The shipped rule "Every task needs specific details".
+      SPECIFIC_DETAILS = "specific_details".freeze
       # The action states in which a task no longer ends in that action.
       GONE = %w[waived revoked].freeze
 
@@ -24,7 +26,7 @@ module Leverage
       #
       # Returns :covers, :checker_decides or :not_covered.
       def coverage(version, task, inputs = nil, project_id: task&.project_id, contract_actions: nil)
-        return :not_covered if deploy_approval?(version, inputs)
+        return :not_covered if deploy_approval?(version, inputs) || unedited_gallery_prompt?(version, task, inputs)
 
         values = Array(version.scope_values)
         case version.scope_kind
@@ -63,7 +65,18 @@ module Leverage
           inputs["action_kind"] == HostedApps::DEPLOY
       end
 
-      private_class_method :action_kinds, :deploy_approval?
+      # FR-038: "Every task needs specific details" does not judge a gallery
+      # task's contract while it is the catalog entry's own, unedited; the
+      # catalog's prompts are written to pass it (the owner's answer of
+      # 2026-12-03).
+      def unedited_gallery_prompt?(version, task, inputs)
+        version.key == SPECIFIC_DETAILS && version.hook == "task.before_ready" && inputs.is_a?(Hash) &&
+          task&.imaginarium_entry_id.present? &&
+          ImaginariumCatalog.unedited_prompt?(task.imaginarium_catalog_version, task.imaginarium_entry_id,
+            title: inputs["title"], details: inputs["details"], criteria: inputs["criteria"])
+      end
+
+      private_class_method :action_kinds, :deploy_approval?, :unedited_gallery_prompt?
     end
   end
 end
