@@ -163,6 +163,7 @@ final class CredentialsModel {
         guard !name.isEmpty else { return CredentialsCopy.nameRequired.text }
         let present = pending ? pendingLogins.contains { $0.id == id } : rows.contains { $0.id == id }
         guard present, !removing.contains(id) else {
+            if pending, !present { return await finishStaleRename(id) }
             return ShellCopy.transportNotFound.text
         }
         guard renaming.insert(id).inserted else { return CredentialsCopy.renaming.text }
@@ -184,8 +185,20 @@ final class CredentialsModel {
             return ShellCopy.somethingWentWrong.text
         } catch {
             if CommandKey.wasAnswered(error) { renameKeys[id] = nil }
+            if pending, let transport = error as? TransportError, transport.code == .notFound {
+                return await finishStaleRename(id)
+            }
             return ShellCopy.sentence(for: error).text
         }
+    }
+
+    private func finishStaleRename(_ id: UUID) async -> String? {
+        await load()
+        guard state == .loaded, !pendingLogins.contains(where: { $0.id == id }) else {
+            return ShellCopy.transportNotFound.text
+        }
+        actionFailure = rows.contains { $0.id == id } ? CredentialsCopy.connectedBeforeEdit.text : ShellCopy.transportNotFound.text
+        return nil
     }
 
     /// Change spend ceiling, on a token that carries out work: sends the

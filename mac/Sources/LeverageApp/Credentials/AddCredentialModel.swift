@@ -7,9 +7,8 @@ import Observation
 /// A failed check stays in the pop-up with one line and a Retry. A login
 /// with a missing tool also shows what Leverage can install (PV-5).
 ///
-/// After a failed check, Retry sends Add with the same credential id and a
-/// new key (IN-24). An unanswered Add keeps its key. An accepted token Add
-/// keeps following its existing check.
+/// Login Retry replaces the attempt with a fresh credential id. An
+/// unanswered Add keeps its key. Token Retry retains the credential id.
 ///
 /// A token whose provider has models in the catalog also carries the model
 /// it runs and its per-run spend ceiling (FR-077, FR-082, ADR 0024 items 7
@@ -93,6 +92,7 @@ final class AddCredentialModel {
     @ObservationIgnored private var added: Set<Provider> = []
     @ObservationIgnored private var addKey: IdempotencyKey?
     @ObservationIgnored private var addedRequest: AddCredentialRequest?
+    @ObservationIgnored private var cancelled = false
     @ObservationIgnored private var currentLoginID: UUID?
     @ObservationIgnored private var currentLoginCheck: UUID?
     @ObservationIgnored private var retryLoginID: UUID?
@@ -334,6 +334,7 @@ final class AddCredentialModel {
     }
 
     private func startChecks(_ request: AddCredentialRequest) async {
+        guard !cancelled, !Task.isCancelled else { return }
         isWorking = true
         failure = nil
         nameLine = nil
@@ -418,7 +419,10 @@ final class AddCredentialModel {
         } catch {
             guard !Task.isCancelled else { return }
             if CommandKey.wasAnswered(error) { addKey = nil }
-            if case LeverageClientError.refused(let refusal) = error, refusal.code == .duplicateName {
+            if let retired = request.retryLoginID, retryLoginID == retired,
+               let transport = error as? TransportError, transport.code == .notFound {
+                await recoverChangedLogin(request, retired: retired)
+            } else if case LeverageClientError.refused(let refusal) = error, refusal.code == .duplicateName {
                 step = .nameIt
                 nameLine = ShellCopy.refusalDuplicateName.text
             } else if !isToken, let transport = error as? TransportError, transport.code == .invalid,
@@ -432,7 +436,48 @@ final class AddCredentialModel {
         }
     }
 
+    /// Reconcile a Retry that lost the race with another sheet or the helper.
+    private func recoverChangedLogin(_ request: AddCredentialRequest, retired: UUID) async {
+        do {
+            let list = try await api.credentials()
+            guard !cancelled, !Task.isCancelled else { return }
+            currentLoginID = nil
+            currentLoginCheck = nil
+            retryLoginID = nil
+            replacementID = nil
+            if list.credentials.contains(where: { $0.credential.id == retired }) {
+                step = .done
+                onAdded()
+                return
+            }
+            let matching = list.pendingLogins.first { login in
+                login.id == retired || (login.provider == request.provider &&
+                    login.name.trimmingCharacters(in: .whitespacesAndNewlines) == request.name)
+            }
+            guard let matching else {
+                // A stale Retry cannot undo another sheet's explicit Remove.
+                // The next Sign in is a new owner action with its own id.
+                replacementID = UUID()
+                step = .nameIt
+                failure = nil
+                nameLine = CredentialsCopy.setupEnded.text
+                return
+            }
+            name = matching.name
+            currentLoginID = matching.id
+            currentLoginCheck = matching.state.ongoing ? matching.helperRequestID : nil
+            if currentLoginCheck != nil {
+                await runChecks(request)
+            } else {
+                failure = CredentialsCopy.retrySetup.text
+            }
+        } catch {
+            if !Task.isCancelled { failure = ShellCopy.sentence(for: error).text }
+        }
+    }
+
     func resume(_ login: PendingLogin, retryImmediately: Bool = false) async {
+        guard !cancelled, !Task.isCancelled else { return }
         pick(login.provider)
         guard selection?.provider == login.provider else { return }
         name = login.name
@@ -532,6 +577,7 @@ final class AddCredentialModel {
 
     /// Cancel: stops following. The helper's own wait runs out by itself (CL-19).
     func cancel() {
+        cancelled = true
         checkTask?.cancel()
         installTask?.cancel()
         discardTokenInput()

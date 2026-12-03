@@ -52,6 +52,10 @@ class HelperCredentialsReadTest < ActionDispatch::IntegrationTest
     HelperRequest.create!(workspace_id: @scenario.workspace_id, kind: "run_add_checks", state: "failed",
       requested_at: Time.current, finished_at: Time.current, credential_id: id,
       params: { "provider" => "codex", "credential_kind" => "login" })
+    other = Scenario.new
+    HelperRequest.create!(workspace_id: other.workspace_id, kind: "run_add_checks", state: "failed",
+      requested_at: Time.current, finished_at: Time.current, credential_id: SecureRandom.uuid,
+      params: { "provider" => "codex", "credential_kind" => "login" })
     get_as
     assert_response :ok
     assert_response_matches_contract

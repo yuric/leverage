@@ -95,6 +95,33 @@ struct CredentialsModelTests {
         else { Issue.record("Confirmed removal must forget the unfinished login") }
     }
 
+    @Test("a helper success racing a pending edit or remove refreshes the row and preserves its settings")
+    func pendingActionsRaceSuccess() async throws {
+        for provider in [Provider.claude, .gemini] {
+            for editing in [true, false] {
+                let id = UUID(), api = owner([]), runtime = FakeAppRuntime()
+                let pending = PendingLogin(id: id, provider: provider, name: "Existing", helperRequestID: UUID(), state: .checking)
+                api.script { $0.credentials = { CredentialsList(credentials: [], pendingLogins: [pending], asOfSeq: 4) } }
+                let model = makeModel(api, runtime: runtime)
+                await model.load()
+                api.script {
+                    $0.credentials = { CredentialsList(credentials: [Fixtures.credential(id, name: "Existing", provider: provider)], asOfSeq: 5) }
+                    $0.renameCredential = { _, _, _ in throw TransportError(code: .notFound, message: "No such unfinished login") }
+                    $0.removeCredential = { _, _ in throw TransportError(code: .notFound, message: "No such unfinished login") }
+                }
+                if editing {
+                    #expect(await model.rename(id, to: "Changed", pending: true) == nil)
+                    #expect(model.actionFailure == CredentialsCopy.connectedBeforeEdit.text)
+                } else {
+                    await model.remove(id, pending: true)
+                }
+                #expect(model.pendingLogins.isEmpty)
+                #expect(model.rows.first?.name == "Existing")
+                #expect(runtime.fakeHelper.messages.value.isEmpty)
+            }
+        }
+    }
+
     private var clock: ResetClock {
         let at = now
         return ResetClock(now: { at }, calendar: Fixtures.utc, locale: Fixtures.usEnglish)

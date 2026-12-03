@@ -120,6 +120,10 @@ class CredentialsTest < ActionDispatch::IntegrationTest
     finish(older_request, add_checks("login"))
     assert_empty list_credentials
     complete("remove_credential", ids: id_path(replacement), body: { "pending_login" => true })
+    call("list_helper_credentials", token: @helper)
+    assert_response :ok
+    assert_response_matches_contract
+    assert_equal [ old, replacement ].sort, response.parsed_body.fetch("discarded_login_ids")
     finish(request, add_checks("login"))
     assert_empty list_credentials
     assert_empty response.parsed_body.fetch("pending_logins")

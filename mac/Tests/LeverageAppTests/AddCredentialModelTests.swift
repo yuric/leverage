@@ -522,6 +522,113 @@ struct AddCredentialModelTests {
         #expect(Fixtures.calls(owner, .addCredential).count == 1)
     }
 
+    @Test("a retry racing confirmation recognizes the verified login without another Add")
+    func retryAfterConfirmation() async {
+        let owner = owner(answers: [passing()])
+        let id = credentialID
+        owner.script {
+            $0.addCredential = { _, _ in throw TransportError(code: .notFound, message: "No such unfinished login") }
+            $0.credentials = { CredentialsList(credentials: [Fixtures.credential(id, name: "Example")], asOfSeq: 7) }
+        }
+        let model = makeModel(owner)
+        await model.resume(PendingLogin(id: id, provider: .claude, name: "Example", helperRequestID: nil, state: .failed),
+                           retryImmediately: true)
+        #expect(model.step == .done)
+        #expect(Fixtures.calls(owner, .addCredential).count == 1)
+    }
+
+    @Test("a stale Retry preserves another sheet's Remove and a new Sign in can use the same name")
+    func retryAfterRemoval() async throws {
+        let owner = owner(answers: [passing()])
+        let oldID = UUID(), checkID = UUID()
+        owner.script {
+            $0.addCredential = { request, key in
+                if request.retryLoginID != nil { throw TransportError(code: .notFound, message: "No such unfinished login") }
+                return .completed(AddCredentialResult(credentialID: request.credentialID, helperRequestID: checkID),
+                                  key: key.value, command: .addCredential)
+            }
+        }
+        let model = makeModel(owner)
+        await model.resume(PendingLogin(id: oldID, provider: .claude, name: "Example", helperRequestID: nil, state: .failed),
+                           retryImmediately: true)
+        #expect(model.step == .nameIt)
+        #expect(Fixtures.calls(owner, .addCredential).count == 1)
+        await model.signIn()
+        #expect(model.step == .done)
+        let calls = Fixtures.calls(owner, .addCredential)
+        try #require(calls.count == 2)
+        #expect(calls[1].body?["retry_login_id"] == nil)
+        #expect(calls[1].body?["credential_id"] != calls[0].body?["credential_id"])
+        #expect(calls[1].key != calls[0].key)
+    }
+
+    @Test("a cancelled sheet cannot resume or supersede after its first read returns")
+    func cancelBeforeRecovery() async {
+        let owner = owner(answers: [passing()])
+        let model = makeModel(owner)
+        model.cancel()
+        await model.resume(PendingLogin(id: credentialID, provider: .claude, name: "Example",
+                                        helperRequestID: requestID, state: .checking), retryImmediately: true)
+        #expect(Fixtures.calls(owner, .addCredential).isEmpty)
+        #expect(Fixtures.calls(owner, .getHelperRequest).isEmpty)
+    }
+
+    @Test("same-name Add follows the server id and an unanswered Retry reuses its key before forgetting exactly once")
+    func typedNameAndLostRetry() async throws {
+        for provider in [Provider.claude, .gemini] {
+            let existing = UUID(), oldCheck = UUID(), nextCheck = UUID()
+            let owner = owner(answers: [passing()])
+            let runtime = FakeAppRuntime()
+            let tries = Locked(0)
+            let failed = failing(.signedIn, .notSignedIn)
+            let done = passing()
+            owner.script {
+                $0.addCredential = { request, key in
+                    if request.retryLoginID == nil {
+                        return .completed(AddCredentialResult(credentialID: existing, helperRequestID: oldCheck),
+                                          key: key.value, command: .addCredential)
+                    }
+                    if tries.update({ $0 += 1; return $0 }) == 1 { throw URLError(.networkConnectionLost) }
+                    return .completed(AddCredentialResult(credentialID: request.credentialID, helperRequestID: nextCheck),
+                                      key: key.value, command: .addCredential)
+                }
+                $0.helperRequest = { id, _, _ in id == oldCheck ? failed : done }
+            }
+            let model = makeModel(owner, runtime: runtime)
+            await start(model, provider, name: "Existing")
+            await model.signIn()
+            await model.retry()
+            #expect(runtime.fakeHelper.messages.value.isEmpty)
+            await model.retry()
+            let adds = Fixtures.calls(owner, .addCredential)
+            try #require(adds.count == 3)
+            #expect(adds[0].body?["credential_id"] != .string(existing.contractString))
+            #expect(adds[1].body?["retry_login_id"] == .string(existing.contractString))
+            #expect(adds[1].body == adds[2].body && adds[1].key == adds[2].key)
+            #expect(Fixtures.calls(owner, .getHelperRequest).map { $0.path["id"] } == [oldCheck.contractString, nextCheck.contractString])
+            let messages = runtime.fakeHelper.messages.value
+            try #require(messages.count == 1)
+            if case .forget(let id) = messages[0] { #expect(id == existing) }
+            else { Issue.record("Confirmed replacement must retire its previous id") }
+            #expect(model.step == .done)
+        }
+    }
+
+    @Test("another name occupying a single-login slot points to its unfinished row")
+    func pointsToSingleLogin() async {
+        let owner = owner(answers: [passing()])
+        let pending = PendingLogin(id: UUID(), provider: .gemini, name: "Earlier", helperRequestID: nil, state: .interrupted)
+        owner.script {
+            $0.credentials = { CredentialsList(credentials: [], pendingLogins: [pending], asOfSeq: 2) }
+            $0.addCredential = { _, _ in throw TransportError(code: .invalid, message: "One login") }
+        }
+        let model = makeModel(owner)
+        await start(model, .gemini, name: "Later")
+        await model.signIn()
+        #expect(model.step == .nameIt)
+        #expect(model.nameLine == CredentialsCopy.unfinishedSlot.filled(["name": "Earlier", "provider": "Gemini"]))
+    }
+
     @Test("pressing Sign in again after the network failed sends the same command under the same key")
     func sameKeyAfterNetworkFailure() async {
         let owner = owner(answers: [passing()])

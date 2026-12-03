@@ -128,6 +128,39 @@ class AddCredentialTest < ActiveSupport::TestCase
     assert_equal [ new_id ], Credential.where(workspace_id: scenario.workspace_id).pluck(:id)
   end
 
+  test "after helper restart an unfinished login remains outside every verified-only selection" do
+    verified = scenario.credential(provider: "codex")
+    pending = assert_completed(owner_command("add_credential", body)).result.fetch("credential_id")
+    assert_completed owner_command("issue_helper_token", { "name" => "Replacement helper" })
+
+    assert_raises(T::NotFound) { owner_command("connect_seat", { "credential_id" => pending, "role" => "builder", "name" => "Example" }) }
+    assert_raises(T::Invalid) { owner_command("reorder_credentials", { "order" => [ verified.id, pending ] }) }
+    assert_completed owner_command("reorder_credentials", { "order" => [ verified.id ] })
+    %w[refresh_usage verify_credential].each do |command|
+      result = assert_completed owner_command(command)
+      assert_equal [ verified.id ], HelperRequest.where(id: result.result.fetch("helper_request_ids")).pluck(:credential_id)
+    end
+    assert_equal [ verified.id ], Leverage::Candidates.for(scenario.seat(credential: verified)).map(&:id)
+    list = Leverage::Reads::Credentials.call(scenario.workspace_id)
+    assert_equal [ verified.id ], list.fetch(:credentials).map { |entry| entry.fetch(:credential).fetch(:id) }
+    assert_equal "interrupted", list.fetch(:pending_logins).sole.fetch(:state)
+  end
+
+  test "a stale retry cannot replace a verified login or adopt a token's row or request" do
+    token = add_token(body(kind: "api_token", provider: "openrouter", masked_label: "••••••••")).result
+    login = assert_completed(owner_command("add_credential", body)).result
+    assert_completed helper_command("report_request_result", { "id" => login.fetch("helper_request_id"), "result" => result_body })
+    before = HelperRequest.count
+    [ body(retry_login_id: login.fetch("credential_id")), body(retry_login_id: token.fetch("credential_id")),
+      body(kind: "api_token", provider: "openrouter", masked_label: "••••••••", retry_login_id: token.fetch("credential_id")) ].each do |params|
+      assert_raises(T::NotFound) { owner_command("add_credential", params) }
+    end
+    assert_equal before, HelperRequest.count
+    assert_not_nil Credential.find(login.fetch("credential_id")).last_verified_at
+    assert_nil Credential.find(token.fetch("credential_id")).last_verified_at
+    assert_equal "queued", HelperRequest.find(token.fetch("helper_request_id")).state
+  end
+
   test "Add trims names and rejects a blank name" do
     id = SecureRandom.uuid
     assert_completed owner_command("add_credential", body(id: id, name: "  Made-up account\t"))
@@ -233,7 +266,8 @@ class AddCredentialTest < ActiveSupport::TestCase
   test "a second Gemini login is invalid (CL-20), also while the first add still runs" do
     assert_completed(owner_command("add_credential", body(provider: "gemini", name: "Made-up Gemini")))
 
-    assert_raises(T::Invalid) { owner_command("add_credential", body(provider: "gemini", name: "Made-up other Gemini")) }
+    error = assert_raises(T::Invalid) { owner_command("add_credential", body(provider: "gemini", name: "Made-up other Gemini")) }
+    assert_includes error.message, "Open the unfinished login in Credentials."
   end
 
   test "an id that is already a credential is invalid" do

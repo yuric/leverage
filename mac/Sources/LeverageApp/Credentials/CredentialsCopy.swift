@@ -8,6 +8,7 @@ import LeverageKit
 enum CredentialsCopy: OwnerFacingCopy {
     // The list.
     case loading, empty, header, addCredential
+    case setupEnded, connectedBeforeEdit
     case setupWaitingForInstall, setupWaitingForSignIn
     case unfinishedLogins, setupChecking, setupFailure, setupInterrupted, resume, editName, retrySetup, unfinishedSlot
     case kindLogin, kindToken
@@ -43,6 +44,8 @@ enum CredentialsCopy: OwnerFacingCopy {
         case .unfinishedLogins: "Unfinished logins"
         case .setupWaitingForInstall: "Waiting for installation"
         case .setupWaitingForSignIn: "Waiting for sign-in"
+        case .setupEnded: "That setup ended. Choose Sign in to start again."
+        case .connectedBeforeEdit: "This login connected before the name changed. Use Rename on the connected login."
         case .setupChecking: "Checking"
         case .setupFailure: "Setup failed"
         case .setupInterrupted: "Setup interrupted"

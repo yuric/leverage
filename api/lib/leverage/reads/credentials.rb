@@ -26,7 +26,7 @@ module Leverage
           .order(:requested_at, :id).index_by(&:credential_id)
         rows.map do |row|
           request = requests[row.id]
-          state = if request.nil?
+          state = if request.nil? || (request.state == "failed" && request.result&.fetch("checks", nil) == [])
             "interrupted"
           elsif SeatRuns::UNFINISHED.include?(request.state)
             waiting = request.progress.pluck("state").find { |state| %w[waiting_for_install waiting_for_sign_in].include?(state) }

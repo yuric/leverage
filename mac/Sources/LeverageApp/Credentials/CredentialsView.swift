@@ -4,6 +4,12 @@ import SwiftUI
 /// The Credentials tab. The shell puts its ScreenContext in the environment.
 struct CredentialsView: View {
     @Environment(ScreenContext.self) private var context
+    private struct Recovery: Identifiable {
+        let login: PendingLogin
+        let retry: Bool
+        var id: UUID { login.id }
+    }
+    @State private var recovery: Recovery?
     @State private var box = ScreenModelBox<CredentialsModel>()
 
     var body: some View {
@@ -15,6 +21,7 @@ struct CredentialsView: View {
         }
         CredentialsContent(
             model: model, add: { navigator.presentAddCredential() },
+            recover: { login, retry in recovery = Recovery(login: login, retry: retry) },
             overTokenLimit: context.subscription.entitlements.overLimit(
                 .apiTokens, count: model.rows.filter { $0.kind == .apiToken }.count))
             .task {
@@ -22,7 +29,13 @@ struct CredentialsView: View {
                 await model.keepCurrent()
             }
             .onDisappear { model.detach() }
-            .setupSheetOpen(navigator.isAddCredentialPresented)
+            .setupSheetOpen(navigator.isAddCredentialPresented || recovery != nil)
+            .sheet(item: $recovery) { item in
+                AddCredentialSheet(pendingLogin: item.login, retryImmediately: item.retry) {
+                    recovery = nil
+                    Task { await model.load() }
+                }.environment(context)
+            }
             .sheet(isPresented: $navigator.isAddCredentialPresented) {
                 AddCredentialSheet(finish: {
                     navigator.isAddCredentialPresented = false
@@ -36,12 +49,11 @@ struct CredentialsView: View {
 struct CredentialsContent: View {
     let model: CredentialsModel
     let add: () -> Void
+    var recover: (PendingLogin, Bool) -> Void = { _, _ in }
     /// The plan's count of API tokens while the list is over it (FR-194).
     var overTokenLimit: Int?
     @State private var editingLogin: PendingLogin?
     @State private var removingLogin: PendingLogin?
-    @State private var retryImmediately = false
-    @State private var resumingLogin: PendingLogin?
     @State private var renaming: CredentialRow?
     @State private var changingCeiling: CredentialRow?
 
@@ -71,7 +83,7 @@ struct CredentialsContent: View {
             if let failure = model.actionFailure {
                 note(failure, tone: Tokens.Tone.stop.foreground)
             }
-            if model.state == .loaded || !model.rows.isEmpty {
+            if model.state == .loaded || !model.rows.isEmpty || !model.pendingLogins.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         if !model.pendingLogins.isEmpty {
@@ -85,13 +97,11 @@ struct CredentialsContent: View {
                                         Spacer()
                                         if login.state.ongoing {
                                             Button(CredentialsCopy.resume.text) {
-                                                retryImmediately = false
-                                                resumingLogin = login
+                                                recover(login, false)
                                             }
                                         }
                                         Button(CredentialsCopy.retry.text) {
-                                            retryImmediately = true
-                                            resumingLogin = login
+                                            recover(login, true)
                                         }
                                         Button(CredentialsCopy.editName.text) { editingLogin = login }
                                         Button(CredentialsCopy.remove.text, role: .destructive) { removingLogin = login }
@@ -111,12 +121,6 @@ struct CredentialsContent: View {
             }
         }
         .sheet(item: $editingLogin) { login in RenameCredentialSheet(model: model, login: login) }
-        .sheet(item: $resumingLogin) { login in
-            AddCredentialSheet(pendingLogin: login, retryImmediately: retryImmediately) {
-                resumingLogin = nil
-                Task { await model.load() }
-            }
-        }
         .confirmationDialog(
             removingLogin.map { CredentialsCopy.removeTitle.filled(["name": $0.name]) } ?? "",
             isPresented: Binding(get: { removingLogin != nil }, set: { if !$0 { removingLogin = nil } }),
@@ -129,7 +133,7 @@ struct CredentialsContent: View {
             RenameCredentialSheet(model: model, row: row)
         }
         .setupSheetOpen(renaming != nil || changingCeiling != nil || model.pendingRemoval != nil ||
-                        editingLogin != nil || removingLogin != nil || resumingLogin != nil)
+                        editingLogin != nil || removingLogin != nil)
         .confirmationDialog(
             model.pendingRemoval.map { CredentialsCopy.removeTitle.filled(["name": $0.name]) } ?? "",
             isPresented: removing, titleVisibility: .visible, presenting: model.pendingRemoval

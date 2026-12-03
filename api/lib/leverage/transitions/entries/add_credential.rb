@@ -60,7 +60,7 @@ module Leverage
             message = pending.exists? ? "#{one_login_message}. Open the unfinished login in Credentials." : one_login_message
             raise Invalid, message
           end
-          raise Invalid, "That credential id is taken" if !(@resume && @resume.credential_id == @id) && credential_id_taken?(ctx)
+          raise Invalid, "That credential id is taken" if !@resume && credential_id_taken?(ctx)
         end
 
         def refusals(ctx)

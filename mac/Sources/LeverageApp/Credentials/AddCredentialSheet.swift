@@ -33,6 +33,7 @@ struct AddCredentialSheet: View {
         )
         .task {
             await model.load()
+            guard !Task.isCancelled else { return }
             if let pendingLogin { await model.resume(pendingLogin, retryImmediately: retryImmediately) }
         }
         .onDisappear { model.cancel() }
