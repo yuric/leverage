@@ -79,6 +79,8 @@ TRANSPORT_ALLOWED = {
         "each such read has an empty MemoryTokenVault or a login reader, so no token and no request",
     "mac/Tests/LeverageHelperTests/LoginReaderTests.swift":
         "a login reader reads a tool's output; the transport is passed but never used",
+    "mac/Tests/LeverageHelperTests/UsageRefreshReadsOnlyTests.swift":
+        "the one such read is a Codex login reader with an empty MemoryTokenVault; its token read has a stub transport",
 }
 PRODUCTION_TRANSPORT = re.compile(r"\bProviderHTTP\(\)")
 BUILDS_TRANSPORT = re.compile(r"ProviderHTTP\(|URLSession|uncachedSession")
