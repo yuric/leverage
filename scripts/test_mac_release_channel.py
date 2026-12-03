@@ -296,6 +296,34 @@ class ReleaseTest(unittest.TestCase):
             channel.run(self.store, "abort", ONE)
         self.assertEqual(before, self.store.record)
 
+    def test_status_is_read_only_and_names_the_served_build_and_every_status(self):
+        # deploy_mac_beta.py calls a rerun complete only when the channel serves its build.
+        def read_status(store):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                channel.run(store, "status")
+            return json.loads(out.getvalue())
+
+        self.assertEqual(dict(active=None, pending=None, builds={}), read_status(ChannelFixture()))
+        self.change("candidate", ONE)
+        self.change("promote", ONE)
+        self.change("candidate", TWO)
+        before = copy.deepcopy(self.store.record)
+        served = dict(id=ONE, tag=ASSETS[ONE][0], sha256=digest(ASSETS[ONE][1]))
+        self.assertEqual(dict(active=served, pending=None, builds={ONE: "approved", TWO: "candidate"}),
+                         read_status(self.store))
+        self.assertEqual(before, self.store.record)
+        self.store.interrupt_on = channel.DOWNLOAD
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            self.change("promote", TWO)
+        self.assertEqual("promote", read_status(self.store)["pending"])
+        self.assertEqual(served, read_status(self.store)["active"])
+        self.store.interrupt_on = None
+        self.change("promote", TWO)
+        channel.run(self.store, "withdraw", TWO, replacement=ONE)
+        self.assertEqual(dict(active=served, pending=None, builds={ONE: "approved", TWO: "withdrawn"}),
+                         read_status(self.store))
+
     def test_wait_checks_both_domains_and_rejects_html_in_place_of_download(self):
         with tempfile.TemporaryDirectory() as folder:
             store = object.__new__(channel.Storage)

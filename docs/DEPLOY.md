@@ -167,7 +167,12 @@ status. Compare the destination against that harness's exact allow-list.
 Then rehearse the actual installer in a clean helper environment and
 record the executable location and version.
 Keep [CAIO available for the release rehearsal](mac-release-rehearsal.md). Run the same command after
-resolving a failed prerequisite.
+resolving a failed prerequisite. A rerun prints the last step it can
+verify and resumes. It reports the release complete and does nothing more
+only when the release still has the ID and asset digests that the
+finished run recorded, and `scripts/mac_release_channel.py status` shows
+that build served with no switch pending. A rerun of a withdrawn build
+stops and says so.
 
 ### Release status and rollback
 
