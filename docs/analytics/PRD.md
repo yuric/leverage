@@ -217,11 +217,11 @@ part, and a median with nothing to measure shows a dash.
     none.
 - **No side effects.** Opening the section and every read write no event,
   no command row and no step.
-- **Speed.** The read meets FR-168's bar on the seed below. Measured by
-  hand with `LEVERAGE_ANALYTICS_SPEED=1` on the 10,000-task seed: p95
-  1.20 s on a native arm64 PostgreSQL. CI does not time it: without that
-  switch the test seeds 200 tasks and times nothing, so a slower read
-  would pass CI unnoticed.
+- **Speed.** The read meets FR-168's bar on the seed below. Measured with
+  `LEVERAGE_ANALYTICS_SPEED=1` on the 10,000-task seed: p95 1.20 s on a
+  native arm64 PostgreSQL, and 1.46 s in Docker on a busy Mac. CI runs the
+  same test with that switch after the other API tests and fails at 2 s.
+  Without the switch the test seeds 200 tasks and times nothing.
 
 ### Speed seed
 

@@ -467,6 +467,8 @@ python3 -I scripts/test_make_env.py                  # the .env generator, and t
 python3 -I scripts/check_reply_fixtures.py           # reply files hold no account detail
 python3 -I scripts/test_capture_reader_reply.py      # capture guard and scrub self-test
 python3 -I scripts/test_check_reply_fixtures.py      # self-test of that check
+python3 -I scripts/check_migration_versions.py --base origin/main  # unique migration versions, newer than the base's
+python3 -I scripts/test_check_migration_versions.py  # self-test of that check
 python3 -I scripts/check_home_paths.py               # no tracked file names a home folder
 python3 -I scripts/test_check_home_paths.py          # self-test of that check
 python3 -I scripts/test_e2e_core_loop.py             # the end-to-end script's plumbing, CI's steps

@@ -1,6 +1,9 @@
 """Exercise the ordering of the public beta gates with isolated release fixtures."""
+import contextlib
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -38,7 +41,8 @@ class MacBetaReleaseTest(unittest.TestCase):
     def exercise(self, stop=None, wrong_bytes=False, unfinished_cleanup=False, *,
                  stamped=False, existing_feed=False, published=False, empty=False, starter=False,
                  anonymous=FEED, invalid_revision=False, changed_asset=False, bad_starter=False,
-                 missing_release=False, corrupt_remote=False, wrong_sidecar=False, lost_checkpoint=False):
+                 missing_release=False, corrupt_remote=False, wrong_sidecar=False, lost_checkpoint=False,
+                 receipt=None, say=None):
         events = []
         refs = f"{SHA}\trefs/tags/{TAG}"
         assets = [asset(name, data, index + 20) for index, (name, data) in enumerate(BASE_FILES.items())]
@@ -156,6 +160,8 @@ class MacBetaReleaseTest(unittest.TestCase):
                 run=run, output=output, require_main=Mock(), verify_entry_points=lambda _: events.append("buttons"), STATE=Path(tmp),
                 subprocess=Mock(check_output=check_output, run=Mock(return_value=subprocess.CompletedProcess(
                     [], 1 if missing_release else 0, json.dumps(initial), "release not found" if missing_release else ""))))):
+            if receipt:
+                (Path(tmp) / f"{BUILD}-public.json").write_text(json.dumps(receipt))
             if starter and not lost_checkpoint:
                 release["checkpoint"](commit=SHA, tag=TAG, build_id=BUILD, sha256=DIGEST, appcast_sha256=FEED_SHA)
                 private_feed = Path(tmp) / BUILD / APPCAST
@@ -168,7 +174,10 @@ class MacBetaReleaseTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     deploy(SHA)
             else:
-                deploy(SHA)
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    deploy(SHA)
+                if say is not None:
+                    say.append(printed.getvalue())
         return events
 
     def test_full_rehearsal_precedes_public_release_and_promotion(self):
@@ -253,6 +262,90 @@ class MacBetaReleaseTest(unittest.TestCase):
 
     def test_anonymous_mismatch_stops_before_promotion(self):
         self.assertNotIn("promote", self.exercise(stop="anonymous"))
+
+
+    def test_a_rerun_of_a_finished_release_skips_every_step_and_says_so(self):
+        public = dict(stage="public-downloads", tag=TAG, sha256=DIGEST)
+        said = []
+        events = self.exercise(stamped=True, existing_feed=True, published=True, receipt=public, say=said)
+        self.assertEqual(["init"], events)
+        self.assertIn(f"release {TAG} is complete", said[0])
+
+    def test_a_rerun_of_an_interrupted_release_names_the_first_unfinished_step(self):
+        stale = dict(stage="public-downloads", tag=TAG, sha256="0" * 64)
+        for options, step in (
+                (dict(published=True, stamped=True, existing_feed=True), "release manifest promoted"),
+                (dict(published=True, stamped=True, existing_feed=True, receipt=stale), "release manifest promoted"),
+                (dict(stamped=True, existing_feed=True), "release published"),
+                (dict(empty=True), "installer staged"),
+                (dict(missing_release=True), "release created")):
+            said = []
+            events = self.exercise(say=said, **options)
+            self.assertIn(f"release {TAG} is not complete; first unfinished step: {step}", said[0], options)
+            self.assertIn("init", events)
+
+    def test_first_unfinished_step_reads_assets_publication_and_the_public_receipt(self):
+        step = release["first_unfinished_step"]
+        files = [asset(name, data, n) for n, (name, data) in enumerate(BASE_FILES.items())]
+        feed = asset(APPCAST, FEED, 9)
+        info = lambda assets, draft: dict(assets=assets, isDraft=draft, isPrerelease=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual("release created", step(TAG, None, tmp))
+            self.assertEqual("installer staged", step(TAG, info(files[:2], True), tmp))
+            self.assertEqual("installer staged", step(TAG, info([*files, dict(name="stray.dmg")], True), tmp))
+            self.assertEqual("installer staged", step(TAG, info([*files, dict(feed, state="starter", digest=None)], True), tmp))
+            self.assertEqual("appcast signed (stamped builds)", step(TAG, info(files, True), tmp))
+            self.assertEqual("release published", step(TAG, info([*files, feed], True), tmp))
+            self.assertEqual("release manifest promoted and public downloads verified",
+                             step(TAG, info([*files, feed], False), tmp))
+            (Path(tmp) / "x-public.json").write_text("not json")
+            (Path(tmp) / "y-public.json").write_text(json.dumps(dict(stage="public-downloads", tag="v9.9.9-beta.1", sha256=DIGEST)))
+            self.assertIsNotNone(step(TAG, info([*files, feed], False), tmp))
+            (Path(tmp) / "z-public.json").write_text(json.dumps(dict(stage="public-downloads", tag=TAG, sha256=DIGEST)))
+            self.assertIsNone(step(TAG, info([*files, feed], False), tmp))
+            self.assertIsNone(step(TAG, info(files, False), tmp))
+
+
+class WorkflowRunLookupTest(unittest.TestCase):
+    """scripts/wait_workflow_run.sh against a stand-in gh: no network, no sleeping."""
+    SCRIPT = Path(__file__).with_name("wait_workflow_run.sh")
+
+    def watch(self, view_errors):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "errors").write_text("".join(f"{line}\n" for line in view_errors))
+            gh = folder / "gh"
+            gh.write_text('''#!/bin/sh
+echo "$1 $2" >> "$STANDIN/calls"
+if [ "$1 $2" = "run view" ]; then
+  line=$(sed -n "$(($(grep -c "run view" "$STANDIN/calls")))p" "$STANDIN/errors")
+  if [ -n "$line" ]; then echo "$line" >&2; exit 1; fi
+fi
+exit 0
+''')
+            gh.chmod(0o755)
+            env = dict(os.environ, PATH=f"{folder}:{os.environ['PATH']}", STANDIN=tmp, LEVERAGE_RUN_LOOKUP_DELAY="0")
+            result = subprocess.run(["bash", str(self.SCRIPT), "yuric/leverage", "123"], env=env,
+                                    capture_output=True, text=True, timeout=60)
+            calls = (folder / "calls").read_text().splitlines()
+            return result, calls.count("run view"), calls.count("run watch")
+
+    def test_the_first_lookups_may_miss_the_new_run(self):
+        result, views, watches = self.watch(["HTTP 404: Not Found", "HTTP 404: Not Found"])
+        self.assertEqual((0, 3, 1), (result.returncode, views, watches), result.stderr)
+
+    def test_a_run_found_at_once_is_watched_without_retries(self):
+        result, views, watches = self.watch([])
+        self.assertEqual((0, 1, 1), (result.returncode, views, watches), result.stderr)
+
+    def test_the_retries_are_bounded(self):
+        result, views, watches = self.watch(["HTTP 404: Not Found"] * 9)
+        self.assertEqual((1, 5, 0), (result.returncode, views, watches))
+        self.assertIn("no run 123", result.stderr)
+
+    def test_other_errors_are_not_retried(self):
+        result, views, watches = self.watch(["HTTP 500: Server Error"] * 9)
+        self.assertEqual((1, 1, 0), (result.returncode, views, watches))
 
 
 if __name__ == "__main__":

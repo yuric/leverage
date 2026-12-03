@@ -265,6 +265,39 @@ def verify_entry_points(commit):
                 raise ValueError(f"The download controls on {host} differ from checked main.")
 
 
+def first_unfinished_step(tag, info, state=None):
+    """Name the first step a release has not finished, or None when it is complete.
+
+    `info` is `gh release view --json assets,isDraft,isPrerelease` for the tag, or None
+    when there is no release. The steps run in the order deploy() runs them and each is
+    read from evidence that outlives the process: the staged installer files with their
+    digests, the signed appcast asset, publication, and the public receipt that deploy()
+    writes only after the release manifest is promoted and CAIO has verified the public
+    downloads and the site's download controls.
+    """
+    state = STATE if state is None else state
+    if not info:
+        return "release created"
+    assets = {a["name"]: a for a in info["assets"]}
+    if set(assets) not in (BASE_ASSETS, APPCAST_ASSETS) or any(
+            a.get("state", "uploaded") != "uploaded" or not a.get("digest") for a in assets.values()):
+        return "installer staged"
+    # A release published without an appcast is a legacy release without a source stamp.
+    if APPCAST not in assets and info["isDraft"]:
+        return "appcast signed (stamped builds)"
+    if info["isDraft"]:
+        return "release published"
+    digest = assets[DMG]["digest"].removeprefix("sha256:")
+    for file in sorted(Path(state).glob("*-public.json")):
+        try:
+            public = json.loads(file.read_text())
+        except ValueError:
+            continue
+        if public.get("tag") == tag and public.get("sha256") == digest and public.get("stage") == "public-downloads":
+            return None
+    return "release manifest promoted and public downloads verified"
+
+
 def deploy(commit):
     # Run from the reviewed release checkout, including its staging and rehearsal tools.
     require_main(commit)
@@ -290,6 +323,11 @@ def deploy(commit):
     info = json.loads(release.stdout) if release.returncode == 0 else None
     if info and not info["isPrerelease"]:
         raise ValueError("Refusing to change a stable release from the beta channel.")
+    step = first_unfinished_step(tag, info)
+    if step is None:
+        print(f"release {tag} is complete", flush=True)
+        return
+    print(f"release {tag} is not complete; first unfinished step: {step}", flush=True)
     names = {asset["name"] for asset in info["assets"]} if info else set()
     if names not in (BASE_ASSETS, APPCAST_ASSETS):
         if info and not info["isDraft"]:
