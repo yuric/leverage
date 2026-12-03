@@ -335,8 +335,12 @@ module Hosting
       remover = Remover.new(@deps)
       return removal_response(remover.start(app), "app") unless grant_id
 
+      # The app is there; the grant is not one of it. A grant that started
+      # a deploy is kept (Store#bind_deploy), so this is a grant of
+      # another app, one that never was, or one that started nothing and
+      # aged out after 30 days.
       grant = @store.grant(grant_id)
-      raise Error.new(404, "not_found") unless grant && grant["app_id"] == app["app_id"]
+      raise Error.new(404, "grant_not_found") unless grant && grant["app_id"] == app["app_id"]
       WAIVE_TRIES.times do
         outcome = remover.remove_deploy(app, grant)
         return removal_response(outcome[:app], "deploy", outcome[:done]) if outcome[:scope] == "deploy"

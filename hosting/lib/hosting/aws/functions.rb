@@ -53,12 +53,16 @@ module Hosting
       # A throttle is answered as a timeout (HA-17): an app has
       # Deployer::RESERVED_CONCURRENCY instances, so while one wakes Lambda
       # throttles the requests beyond them, which have not been answered yet.
+      # It raises InvokeThrottled, a kind of InvokeTimeout, so a caller that
+      # logs it can tell the two apart.
       def invoke(name, qualifier, payload, timeout:)
         params = { function_name: name, payload: JSON.generate(payload), invocation_type: "RequestResponse" }
         params[:qualifier] = qualifier if qualifier
         response = @client_for_timeout.call(timeout).invoke(params)
         { payload: response.payload.read, function_error: response.function_error }
-      rescue Seahorse::Client::NetworkingError, Net::ReadTimeout, ::Aws::Lambda::Errors::TooManyRequestsException => e
+      rescue ::Aws::Lambda::Errors::TooManyRequestsException => e
+        raise InvokeThrottled, e.class.name
+      rescue Seahorse::Client::NetworkingError, Net::ReadTimeout => e
         raise InvokeTimeout, e.class.name
       end
 

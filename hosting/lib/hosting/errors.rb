@@ -38,6 +38,15 @@ module Hosting
   # An invoke the router or the deployer stopped waiting for.
   class InvokeTimeout < StandardError; end
 
+  # An invoke Lambda refused for want of concurrency: it never ran. A kind
+  # of InvokeTimeout, as the router answers both alike (HA-17); the deploy
+  # worker logs which it was (Deployer#unpack_site).
+  class InvokeThrottled < InvokeTimeout; end
+
+  # A deploy's switch that would have begun after the deploy's deadline
+  # (Deployer::DEADLINE): nothing was written (Store#switch!).
+  class PastDeadline < StandardError; end
+
   # A deploy step that cannot go on; code is a failure code of the deploy
   # object.
   class DeployFailure < StandardError

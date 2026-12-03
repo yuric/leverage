@@ -166,8 +166,7 @@ module Hosting
       key = { "name" => name }
       old = @kv.update(:names, key, set: set, add: add, condition: condition, returning: :old)
       entry = Store.applied(old || key, set: set, add: add)
-      EdgeSites.sync(@edge, old, entry, reread: -> { @kv.get(:names, key) }, mark: ->(on) { mark_edge_stale(name, on) },
-                                        log: @log)
+      sync_edge(name, old, entry)
       entry
     end
 
@@ -183,8 +182,16 @@ module Hosting
     # so what the deploy records as replaced is what it replaced. The edge
     # is synced afterwards. Returns the deploy as switched; ConditionFailed
     # otherwise.
-    def switch!(deploy, app_name, route:, app_set:, replaced: {}, live_deploy_id: nil)
+    #
+    # deadline: the time after which the switch must not begin
+    # (Deployer::DEADLINE). It is checked before each call, and the
+    # transaction waits no longer than the time left: PastDeadline, with
+    # nothing written, when none is left. A transaction that DynamoDB
+    # answers after its timeout may still have been written; the deploy
+    # then fails with the switch made, as any failure after it does.
+    def switch!(deploy, app_name, route:, app_set:, replaced: {}, live_deploy_id: nil, deadline: nil)
       app_id = deploy["app_id"]
+      time_left(deadline)
       old = name(app_name)
       @kv.write_all([
                      { update: :names, key: { "name" => app_name }, set: route,
@@ -195,9 +202,22 @@ module Hosting
                      { update: :records, key: deploy_key(deploy["deploy_id"]), set: replaced.merge("switched" => true),
                        condition: { exists: true, not_in: { "state" => %w[succeeded failed] } } },
                      { check: :records, key: grant_key(deploy["grant_id"]), condition: { exists: true, not_in: { "revoked" => [true] } } }
-                   ])
+                   ], timeout: time_left(deadline))
       sync_written(app_name, old)
       deploy.merge(replaced, "switched" => true)
+    end
+
+    # The shortest time a call is started with (the adapter's own floor,
+    # AwsAdapters::Dynamo::SHORTEST_TIMEOUT).
+    SHORTEST_CALL = 0.01
+
+    # Seconds left before deadline, or nil with none; PastDeadline when
+    # too little is left to start a call.
+    def time_left(deadline)
+      return nil unless deadline
+      left = deadline - @clock.call
+      raise PastDeadline, "the deadline has passed" if left < SHORTEST_CALL
+      left
     end
 
     # A Waive of the deploy that answers (Remover#restore_previous!): the
@@ -226,11 +246,36 @@ module Hosting
     end
 
     # Makes the edge match the entry as it is now, as a write of it would.
-    def resync_edge(name)
-      entry = @edge && name(name)
+    # held: the edge may hold the name whatever the entry says (the hourly
+    # mend found it there), so a name not to be published is withdrawn,
+    # and one with no entry at all is deleted.
+    def resync_edge(name, held: false)
+      return unless @edge
+      entry = name(name)
+      return @edge.delete(name) if entry.nil? && held
       return unless entry
-      EdgeSites.sync(@edge, entry, entry, reread: -> { name(name) }, mark: ->(on) { mark_edge_stale(name, on) },
-                                          log: @log)
+      sync_edge(name, held ? { "name" => name, EdgeSites::STALE => true } : entry, entry)
+    end
+
+    # Claims the publication of prefix under the name for
+    # EdgeSites::CLAIM_SECONDS (EdgeSites::CLAIM), only while the entry
+    # names that prefix. Returns whether it does: false once a redeploy or
+    # a Waive moved the entry away from it, when nothing may publish it. A
+    # claim already there that lasts as long covers this one.
+    def claim_edge_publish(name, prefix)
+      key = { "name" => name }
+      claimed_until = @clock.call.to_i + EdgeSites::CLAIM_SECONDS
+      @kv.update(:names, key, set: { EdgeSites::CLAIM => claimed_until },
+                              condition: { equals: { "target" => prefix }, below: { EdgeSites::CLAIM => claimed_until } })
+      true
+    rescue ConditionFailed
+      entry = @kv.get(:names, key)
+      !entry.nil? && entry["target"] == prefix
+    end
+
+    # Whether a publication claimed under the name may still land.
+    def edge_claimed?(name)
+      name(name).to_h[EdgeSites::CLAIM].to_i >= @clock.call.to_i
     end
 
     # An update's SET and ADD on an item, as DynamoDB applies them: ADD to
@@ -253,9 +298,10 @@ module Hosting
       @kv.query(:names, index: "by-account", key: { "account_id" => account_id })
     end
 
-    # The hourly mend of the edge from the whole name table.
+    # The hourly mend of the edge from the whole name table; each name it
+    # finds amiss is mended from its entry as it is then.
     def reconcile_edge
-      @edge && EdgeSites.reconcile(@edge, @kv.scan(:names))
+      @edge && EdgeSites.reconcile(@edge, @kv.scan(:names), resync: ->(name) { resync_edge(name, held: true) })
     end
 
     # --- The budget's stop (gate 1, HA-13) ---------------------------------
@@ -351,10 +397,13 @@ module Hosting
     end
 
     # One deploy per grant: the grant takes the deploy's ID only if it has
-    # none. Returns the deploy the grant is bound to.
+    # none. Returns the deploy the grant is bound to. The grant then loses
+    # its expiry (ttl): a Waive of that deploy names the grant, however
+    # long after (hosting-api.md, Remove app). A grant that started
+    # nothing still goes after 30 days.
     def bind_deploy(grant_id, deploy)
-      @kv.update(:records, grant_key(grant_id),
-                 set: { "deploy_id" => deploy["deploy_id"] }, condition: { exists: true, equals: { "deploy_id" => nil } })
+      @kv.update(:records, grant_key(grant_id), set: { "deploy_id" => deploy["deploy_id"] }, remove: ["ttl"],
+                                                condition: { exists: true, equals: { "deploy_id" => nil } })
       @kv.put(:records, deploy.merge("pk" => "DEPLOY##{deploy["deploy_id"]}", "sk" => "DEPLOY"))
       deploy
     rescue ConditionFailed
@@ -389,8 +438,8 @@ module Hosting
 
     # condition: in the store's condition language; the deploy worker's
     # writes of a step hold only while the deploy has not finished.
-    def update_deploy(deploy_id, set: {}, condition: nil)
-      @kv.update(:records, deploy_key(deploy_id), set: set, condition: condition)
+    def update_deploy(deploy_id, set: {}, remove: [], condition: nil)
+      @kv.update(:records, deploy_key(deploy_id), set: set, remove: remove, condition: condition)
     end
 
     # Ends a deploy as succeeded, with its receipt, only while it has not
@@ -524,11 +573,17 @@ module Hosting
     # that fails has marked the entry (EdgeSites).
     def sync_written(name, old)
       return unless @edge
-      key = { "name" => name }
-      EdgeSites.sync(@edge, old, @kv.get(:names, key), reread: -> { @kv.get(:names, key) },
-                                                       mark: ->(on) { mark_edge_stale(name, on) }, log: @log)
+      sync_edge(name, old, @kv.get(:names, { "name" => name }))
     rescue StandardError => e
       @log.call({ "event" => "edge_publish_failed", "name" => name, "error" => e.class.name })
+    end
+
+    # Makes the edge match a name entry, from its versions before (old)
+    # and now (entry), every publication claimed first (EdgeSites).
+    def sync_edge(name, old, entry)
+      key = { "name" => name }
+      EdgeSites.sync(@edge, old, entry, reread: -> { @kv.get(:names, key) }, mark: ->(on) { mark_edge_stale(name, on) },
+                                        log: @log, claim: ->(prefix) { claim_edge_publish(name, prefix) })
     end
 
     def grant_key(grant_id)

@@ -682,6 +682,10 @@ class FailureAlarmsTest(unittest.TestCase):
         # A deploy that does not match its grant fails as internal without
         # a deploy_error line (deployer.rb, bound!).
         "deploy_binding_mismatch": "/aws/lambda/leverage-hosting-deploy",
+        # A static deploy failed as function_failed because the site
+        # unpacker was throttled or never answered (deployer.rb,
+        # unpack_failed); neither shows in the unpacker's own Errors.
+        "site_unpack_failed": "/aws/lambda/leverage-hosting-deploy",
     }
 
     # Every other event the hosting service logs, and why no alarm counts
@@ -746,9 +750,10 @@ class FailureAlarmsTest(unittest.TestCase):
     def test_every_logged_event_is_counted_or_excused(self):
         self.assertEqual(logged_events(), set(self.RESCUED) | set(self.NOT_ALARMED))
 
-    # A throttled invoke of the site unpacker becomes InvokeTimeout and then
-    # function_failed (aws/functions.rb, deployer.rb unpack_site) with no
-    # log line, and the unpacker never runs, so its Errors stays quiet.
+    # A throttled invoke of the site unpacker becomes InvokeThrottled and
+    # then function_failed (aws/functions.rb, deployer.rb unpack_site), and
+    # the unpacker never runs, so its Errors stays quiet: Lambda's own
+    # Throttles count it, beside the deploy worker's site_unpack_failed.
     def test_a_throttled_site_unpacker_alarms(self):
         self.assertTrue(any("MetricName: Throttles" in a and "Value: leverage-hosting-site-unpack}" in a
                             for a in self.alarm_blocks))

@@ -25,8 +25,10 @@ module Fakes
     end
 
     # All or nothing, as the adapter's write_all: every condition is
-    # checked before anything is written.
-    def write_all(writes)
+    # checked before anything is written. The fake answers at once, within
+    # any timeout.
+    def write_all(writes, timeout: nil)
+      raise ArgumentError, "timeout" if timeout && !timeout.positive?
       failed = writes.each_index.reject do |i|
         write = writes[i]
         table = write[:put] || write[:update] || write[:check]

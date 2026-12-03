@@ -63,6 +63,11 @@ module Hosting
       "app-#{app_id}"
     end
 
+    # Where a static deploy's site unpacker writes its files.
+    def self.site_prefix(deploy)
+      "sites/#{deploy["app_id"]}/#{deploy["deploy_id"]}/"
+    end
+
     # A removal or account teardown (HA-24) can begin while this deploy
     # waits inside a step, after the step's fence passed: the removal's own
     # pass may then run before the step makes the function, the site files
@@ -310,13 +315,17 @@ module Hosting
     # a newer grant came, or a Waive revoked this one. What it replaces is
     # recorded in the same transaction, from the app as last read, and only
     # while the app is still live on that deploy: a Waive's restore
-    # meanwhile is read again and recorded instead.
+    # meanwhile is read again and recorded instead. The deadline holds at
+    # the transaction itself, not only before the step: a worker that
+    # entered the switch just before it does not commit after it
+    # (Store#switch!, PastDeadline), however long its reads took.
     def step_switch
       static = @manifest["stack"] == "static_site"
       target = static ? @deploy["site_prefix"] : @deploy["version"]
+      deadline = Time.iso8601(@deploy["started_at"]) + DEADLINE
       SWITCH_TRIES.times do
         begin
-          @deploy = @store.switch!(@deploy, @app["name"],
+          @deploy = @store.switch!(@deploy, @app["name"], deadline: deadline,
                                    route: { "state" => "live", "kind" => static ? "static" : "function", "target" => target },
                                    app_set: {
                                      "state" => "live", "live_version" => static ? nil : target,
@@ -332,6 +341,8 @@ module Hosting
         end
       end
       raise DeployFailure, "superseded"
+    rescue PastDeadline
+      raise DeployFailure.new("internal", "the deploy did not reach its switch within #{DEADLINE / 60} minutes")
     end
 
     SWITCH_TRIES = 3
@@ -462,13 +473,41 @@ module Hosting
       }
     end
 
+    # Set on the deploy while its worker publishes a version: the time by
+    # which that worker has certainly stopped (Store::DEPLOY_STALE_SECONDS
+    # from when it began). A Waive's removal waits for it to go before it
+    # reads the version to delete (Remover#run_deploy_removal).
+    PUBLISHING = "publishing_until".freeze
+
+    # The mark is written only while the deploy has not ended, so once a
+    # Waive has failed the deploy no publication begins; one that began
+    # before records its version and removes the mark in one write, even
+    # though the deploy has failed meanwhile, so the Waive deletes it. A
+    # publish that raised removes the mark: it made no version this worker
+    # knows of. The concurrency is reserved after the version is recorded,
+    # on every run, so a retry that finds the version recorded reserves it
+    # too.
     def publish_version
-      return if @deploy["version"]
+      record_version unless @deploy["version"]
+      @deps.functions.reserve_concurrency(function_name, RESERVED_CONCURRENCY)
+    end
+
+    def record_version
       @password ||= current_password if @manifest["database"]
       raise DeployFailure, "database_failed" if @manifest["database"] && @password.nil?
-      version = @deps.functions.publish(function_configuration)
-      @deps.functions.reserve_concurrency(function_name, RESERVED_CONCURRENCY)
-      @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "version" => version })
+      begin
+        @store.update_deploy(@deploy["deploy_id"], set: { PUBLISHING => Time3339.format(@deps.now + Store::DEPLOY_STALE_SECONDS) },
+                                                   condition: { not_in: { "state" => FINISHED } })
+      rescue ConditionFailed
+        raise DeployFailure.new("superseded", "the deploy ended before its version was published")
+      end
+      begin
+        version = @deps.functions.publish(function_configuration)
+      rescue StandardError
+        @store.update_deploy(@deploy["deploy_id"], remove: [PUBLISHING])
+        raise
+      end
+      @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "version" => version }, remove: [PUBLISHING])
     end
 
     # The site unpacker function copies the files and checks the site's caps
@@ -486,15 +525,16 @@ module Hosting
     # unpacker of its own, and neither's answer ends the other's record.
     def unpack_site
       return if @deploy["site_prefix"]
-      prefix = "sites/#{app_id}/#{@deploy["deploy_id"]}/"
+      prefix = self.class.site_prefix(@deploy)
       unpack, ends_by = begin_unpack
       begin
         result = @deps.functions.invoke(@config.unpack_function_name, nil,
                                         { "app_id" => app_id, "image_digest" => digest, "prefix" => prefix }, timeout: UNPACK_WAIT)
-      rescue InvokeTimeout
+      rescue InvokeTimeout => e
         # Never later than the record already says.
         ends_by = [ends_by, @deps.now + UNPACKER_TIMEOUT + UNPACK_MARGIN].min
         @store.shorten_unpack(app_id, unpack, Time3339.format(ends_by))
+        unpack_failed(e)
         raise
       end
       @store.end_unpack(app_id, unpack)
@@ -507,6 +547,15 @@ module Hosting
       @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "site_prefix" => prefix })
     rescue InvokeTimeout, JSON::ParserError
       raise DeployFailure, "function_failed"
+    end
+
+    # The deploy fails as function_failed either way, and neither shows in
+    # the unpacker's own Errors: a throttled invoke never ran it, and one
+    # whose answer never came (a lost connection) may still be running. So
+    # each is logged, for the alarm on it (infra/hosted-apps/alarms.yaml).
+    def unpack_failed(error)
+      @deps.log.call({ "event" => "site_unpack_failed", "deploy_id" => @deploy["deploy_id"],
+                       "reason" => error.is_a?(InvokeThrottled) ? "throttled" : "no_answer", "error" => error.message })
     end
 
     # Returns the record's ID and the time by which the unpacker about to

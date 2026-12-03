@@ -58,8 +58,10 @@ module Hosting
       #   {update: table, key:, set:, add:, condition:}
       #   {check: table, key:, condition:}
       # A failed condition raises ConditionFailed naming the writes, by
-      # their place in the list, whose condition failed.
-      def write_all(writes)
+      # their place in the list, whose condition failed. timeout: seconds
+      # the transaction may take, on a timed client that makes one attempt
+      # (the switch, bounded by its deadline).
+      def write_all(writes, timeout: nil)
         items = writes.map do |write|
           if (table = write[:put])
             put = { table_name: @tables.fetch(table), item: write.fetch(:item) }
@@ -76,7 +78,7 @@ module Hosting
               .merge(self.class.condition_expression(write.fetch(:condition), Store::KEYS.fetch(table))) }
           end
         end
-        @client.transact_write_items(transact_items: items)
+        (timeout ? @timed_client.call(timeout) : @client).transact_write_items(transact_items: items)
         nil
       rescue ::Aws::DynamoDB::Errors::TransactionCanceledException => e
         transaction_failed(e)

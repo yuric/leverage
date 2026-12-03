@@ -549,6 +549,7 @@ metric filters into the `Leverage/Hosting` namespace and alarms on them:
 | `leverage-hosting-database-close-failures` | `"event": "database_close_failed"`, with the app | the figures' and the database guard's |
 | `leverage-hosting-edge-reconcile-failures` | `"event": "edge_reconcile_failed"`: the hourly repair of the edge failed, so a site no longer shared may still be served from the edge | `/aws/lambda/leverage-hosting-figures` |
 | `leverage-hosting-deploy-binding-mismatches` | `"event": "deploy_binding_mismatch"`: a deploy that did not match its grant, failed as `internal` | `/aws/lambda/leverage-hosting-deploy` |
+| `leverage-hosting-site-unpack-failures` | `"event": "site_unpack_failed"`, with the deploy and a `reason` of `throttled` or `no_answer`: a static deploy failed as `function_failed` because the site unpacker was throttled or its answer never came | `/aws/lambda/leverage-hosting-deploy` |
 
 The other lines the hosting service logs raise no alarm, each for a
 reason. `test_templates.py` fails when a new event name is logged that
@@ -569,17 +570,17 @@ neither list holds.
   database, which HA-12 does not count on.
 - `budget_stop` and `edge_reconciled`: not failures.
 
-One failure logs nothing at all: an invoke of the site unpacker that
-fails in transport, before Lambda receives it, becomes `function_failed`
-with no line and no Lambda metric, so no alarm can see it. Seeing it
-needs the deploy worker to log it, a change to the hosting service.
+An invoke of the site unpacker that fails in transport, before Lambda
+receives it, has no Lambda metric; the deploy worker's
+`site_unpack_failed` line with `reason` `no_answer` is what shows it.
 
 `leverage-hosting-control-5xx` counts the control URL's 5xx answers,
 503 `unavailable` among them, which no line names.
 `leverage-hosting-site-unpack-throttles` counts throttled invokes of the
-site unpacker: the deploy worker then fails the deploy as
-`function_failed` with no line, and the unpacker never runs, so its
-`Errors` stays quiet. Every hosting function
+site unpacker from Lambda's side: the unpacker never runs, so its
+`Errors` stays quiet, and the deploy worker fails the deploy as
+`function_failed` and logs `site_unpack_failed` with `reason`
+`throttled`. Every hosting function
 has an `Errors` alarm, `leverage-hosting-<function>-errors` for the
 admin, site unpacker, warm, figures, database guard and salt functions.
 `leverage-hosting-database-guard-silent` fires when the guard, which runs

@@ -71,6 +71,27 @@ class AdaptersTest < Minitest::Test
     assert_raises(Hosting::Busy) { kv.update_checked(:records, { "pk" => "a", "sk" => "b" }, checks: []) }
   end
 
+  # A transaction with a timeout (the switch, bounded by its deadline)
+  # goes on the timed client for that time; one without, on the client.
+  def test_a_transaction_with_a_timeout_uses_the_timed_client
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    timed = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    asked = []
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" },
+                                          timed_client: lambda { |seconds|
+                                            asked << seconds
+                                            timed
+                                          })
+    write = [{ check: :records, key: { "pk" => "a", "sk" => "b" }, condition: { exists: true } }]
+    kv.write_all(write, timeout: 2.5)
+    assert_equal [2.5], asked
+    assert_equal [:transact_write_items], timed.api_requests.map { |request| request[:operation_name] }
+    assert_empty client.api_requests
+    kv.write_all(write)
+    assert_equal [2.5], asked
+    assert_equal [:transact_write_items], client.api_requests.map { |request| request[:operation_name] }
+  end
+
   # The deploy worker's two fenced writes, as DynamoDB gets them (HA-24):
   # the receipt with the checks that the app is live on the deploy and the
   # account may deploy, and a site unpack's record with the check that the
@@ -171,7 +192,8 @@ class AdaptersTest < Minitest::Test
     client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
     functions = Hosting::AwsAdapters::Functions.new(client: client)
     client.stub_responses(:invoke, "TooManyRequestsException")
-    assert_raises(Hosting::InvokeTimeout) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
+    assert_raises(Hosting::InvokeThrottled) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
+    assert_operator Hosting::InvokeThrottled, :<, Hosting::InvokeTimeout, "the router answers a throttle as a timeout"
     client.stub_responses(:invoke, "ResourceNotFoundException")
     assert_raises(Aws::Lambda::Errors::ResourceNotFoundException) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
   end
