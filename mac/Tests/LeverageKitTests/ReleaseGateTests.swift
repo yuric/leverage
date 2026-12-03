@@ -106,8 +106,19 @@ struct ReleaseGateTests {
             let gate = ReleaseGate(buildID: Self.id, folder: dir, fetch: { data })
             #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
             #expect(gate.availableUpdate == nil)
-            #expect(try ReleaseGate.sourceUpdate(in: data, version: "0.1.0", revision: 1) == nil)
+            // The build is still approved: its offer is unknown, not withdrawn.
+            #expect(!gate.updateChecked)
+            #expect(throws: (any Error).self) {
+                try ReleaseGate.sourceUpdate(in: data, version: "0.1.0", revision: 1)
+            }
         }
+        // Readable metadata on the same manifest is a checked offer again.
+        let readable = Data(manifestText.replacingOccurrences(of: #""sequence":2,"#,
+            with: #""sequence":2,"source_revision":42,"#).utf8)
+        let gate = ReleaseGate(buildID: Self.id, folder: dir, fetch: { readable })
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+        #expect(gate.availableUpdate?.sourceRevision == 42)
+        #expect(gate.updateChecked)
     }
 
     @Test func newerApprovedBuildWithSameVersionIsAnOptionalUpdate() async throws {

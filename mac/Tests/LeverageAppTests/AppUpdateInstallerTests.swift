@@ -311,7 +311,7 @@ extension AppUpdateInstallerTests {
         rig.driver.enterDownloadPhase()
         rig.driver.showUpdaterError(Self.rejectedArchive, acknowledgement: { acknowledged = true })
         let expected: (shown: [UpdateFailure], opened: [URL]) = switch row {
-        // The channel's separately checked download, never the tagged asset Sparkle rejected.
+        // The channel's separately checked copy, never the tagged asset Sparkle rejected.
         case .offerStands: ([.verificationFailed], [ReleaseGate.downloadURL])
         case .offerWithdrawn, .otherBuildOffered: ([.verificationFailed, .noLongerAvailable], [])
         case .manifestTimeout: ([.verificationFailed, .offerUnconfirmed], [])
@@ -355,18 +355,37 @@ extension AppUpdateInstallerTests {
         #expect(rig.opened.value.isEmpty)
     }
 
-    @Test("every failure that offers the download opens the checked Mac download", arguments: [
+    @Test("every other failure that offers the download opens the confirmed build's pinned disk image", arguments: [
         (2001, UpdatePhase.feed, UpdateFailure.feedUnreachable), (1000, .feed, .feedUnreadable),
         (2001, .download, .downloadFailed), (3000, .download, .extractionFailed), (4005, .download, .installFailed),
     ])
-    func everyOfferedDownloadIsTheChannelsCopy(row: (Int, UpdatePhase, UpdateFailure)) async throws {
+    func everyOtherOfferedDownloadIsTheConfirmedBuildsAsset(row: (Int, UpdatePhase, UpdateFailure)) async throws {
         let rig = try await AlertRig(update: update, installed: installed)
         rig.driver.choices = [true]
         if row.1 == .download { rig.driver.enterDownloadPhase() }
         rig.driver.showUpdaterError(NSError(domain: UpdateFailure.sparkleDomain, code: row.0), acknowledgement: {})
         try #require(await ShellFixtures.eventually { !rig.opened.value.isEmpty })
         #expect(rig.driver.shown == [row.2])
-        #expect(rig.opened.value == [ReleaseGate.downloadURL])
+        #expect(rig.opened.value == [URL(string:
+            "https://github.com/yuric/leverage/releases/download/v0.1.0-beta.2/Leverage-macOS-arm64.dmg")!])
+    }
+
+    @Test func aPromotionStartedAfterTheRecheckCannotChangeTheBuildOpened() async throws {
+        let rig = try await AlertRig(update: update, installed: installed)
+        rig.holdFetch = true
+        rig.driver.choices = [true]
+        rig.driver.showUpdaterError(NSError(domain: UpdateFailure.sparkleDomain, code: 2001), acknowledgement: {})
+        for await _ in rig.fetching.stream {}
+        // The recheck confirms beta.2 (rig.offer); as it returns, a switch to the next build
+        // starts: the manifest now marks a pending download and offers nothing.
+        rig.release.continuation.finish()
+        try #require(await ShellFixtures.eventually { !rig.opened.value.isEmpty })
+        rig.offer = .notOffered
+        // The address names beta.2's own asset, which a promotion does not move.
+        #expect(rig.opened.value == [try #require(AppUpdateInstaller.Target(update)).assetURL])
+        #expect(rig.opened.value.first?.path.contains("/v0.1.0-beta.2/") == true)
+        #expect(rig.opened.value != [ReleaseGate.downloadURL])
+        #expect(rig.driver.shown == [.feedUnreachable])
     }
 
     @Test func frameworkParsesSignedFeedAndQuitCancelsUnansweredOrSuspendedReadyReply() async throws {

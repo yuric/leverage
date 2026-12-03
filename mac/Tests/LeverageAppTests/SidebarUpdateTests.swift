@@ -205,29 +205,43 @@ struct SidebarUpdateTests {
         await app.prepareToQuit()
     }
 
-    @Test func aSourceCheckThatFailsIsUnknownNotWithdrawn() async throws {
+    @Test func aSourceTimeoutKeepsUpdateAppVisibleAndChoosingItAgainChecksAfresh() async throws {
         let rig = ShellRig()
         rig.scriptSignIn(ownerExists: true)
         let owner = rig.owner
         let update = ReleaseUpdate(buildID: "new-build", version: "0.2.0", tag: "v0.2.0", sequence: 2)
-        let reply = Locked<Result<ReleaseUpdate?, URLError>>(.failure(URLError(.timedOut)))
+        let reply = Locked<Result<ReleaseUpdate?, URLError>>(.success(update))
+        let reads = Locked(0)
         let opened = Locked<[URL]>([])
         let installer = AppUpdateInstaller(installation: { .failure(.sourceBuild) },
                                            openDownload: { opened.value.append($0); return true })
         let app = AppModel(runtime: rig.runtime, makeOwnerAPI: { _, _ in owner },
-                           sourceUpdate: { try reply.value.get() }, installer: installer)
+                           sourceUpdate: { reads.update { $0 += 1 }; return try reply.value.get() }, installer: installer)
         try rig.runtime.sessions.save(ShellFixtures.madeUpSessionToken)
         await app.start()
-        #expect(await app.currentOffer() == .unknown)
-        #expect(await app.activateUpdate(update) == .couldNotCheck)
-        #expect(AppUpdateInstaller.Outcome.couldNotCheck.notice == .updateFeedUnreachable)
-        reply.value = .success(nil)
-        #expect(await app.currentOffer() == .notOffered)
-        #expect(await app.activateUpdate(update) == .unavailable)
+        // The window's check shows Update App: the side pane shows it while availableUpdate is set.
+        #expect(await app.refreshUpdate(forceSourceCheck: false) == update)
+        #expect(app.availableUpdate == update)
+        // The owner chooses it and the manifest times out: could not check, not gone.
+        reply.value = .failure(URLError(.timedOut))
+        let outcome = await app.activateUpdate(update)
+        #expect(outcome == .couldNotCheck)
+        #expect(outcome.notice == .updateFeedUnreachable)
         #expect(opened.value.isEmpty)
+        // Update App is still there, also after the window becomes active again.
+        #expect(app.availableUpdate == update)
+        #expect(await app.refreshUpdate(forceSourceCheck: false) == update)
+        #expect(app.availableUpdate == update)
+        // Choosing it again checks afresh, despite the six-hour wait, and opens the download.
         reply.value = .success(update)
-        #expect(await app.currentOffer() == .offered(update))
+        let before = reads.value
         #expect(await app.activateUpdate(update) == .openedInBrowser(.sourceBuild))
+        #expect(reads.value == before + 1)
+        #expect(opened.value == [ReleaseGate.downloadURL])
+        // A check that reads no offer is a withdrawal, and Update App goes.
+        reply.value = .success(nil)
+        #expect(await app.activateUpdate(update) == .unavailable)
+        #expect(app.availableUpdate == nil)
         #expect(opened.value == [ReleaseGate.downloadURL])
         await app.prepareToQuit()
     }

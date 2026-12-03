@@ -123,17 +123,20 @@ enum UpdateFailure: Equatable {
         }
     }
 
-    /// The recovery each failure offers. The download is always the Mac download the release
-    /// channel owns, `ReleaseGate.downloadURL`, whose bytes the channel checks against the
-    /// approved release's checksum, and which serves the offered release while the manifest
-    /// offers it. It is never the tagged release asset Sparkle fetched: after that asset
-    /// failed verification or could not be unpacked, its address would offer the same bytes
-    /// with no check at all.
-    var recovery: Recovery {
+    /// The recovery each failure offers, given the tag-pinned disk image of the release that
+    /// failed (`AppUpdateInstaller.Target.assetURL`): the GitHub asset whose SHA-256 the release
+    /// channel checks before it copies it to `/download/mac`, and the enclosure Sparkle installs.
+    /// That address names the confirmed build, so a promotion that starts after the recheck
+    /// cannot change what the browser fetches. Only after Sparkle rejected that asset's bytes
+    /// (a failed verification) is the channel's own copy, `ReleaseGate.downloadURL`, offered
+    /// instead; that copy can already serve the next build while a promotion is pending.
+    /// Without a pinned asset (no target), the channel's copy is the only verified address.
+    func recovery(pinnedTo asset: URL?) -> Recovery {
         switch self {
-        case .feedUnreachable, .feedUnreadable, .downloadFailed, .extractionFailed, .verificationFailed,
-             .installFailed, .unknown:
+        case .verificationFailed:
             .openDownload(ReleaseGate.downloadURL)
+        case .feedUnreachable, .feedUnreadable, .downloadFailed, .extractionFailed, .installFailed, .unknown:
+            .openDownload(asset ?? ReleaseGate.downloadURL)
         // The download needs the same macOS; the others follow a recheck or a refused browser.
         case .macOSTooOld, .noLongerAvailable, .downloadNotOpened, .bundleChanged, .offerUnconfirmed:
             .acknowledge

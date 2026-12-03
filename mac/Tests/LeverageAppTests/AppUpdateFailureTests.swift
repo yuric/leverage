@@ -75,7 +75,8 @@ struct AppUpdateFailureTests {
         let message = UpdateFailure.extractionFailed.message.lowercased()
         #expect(message.contains("nothing was installed"))
         #expect(!message.contains("verification"))
-        #expect(UpdateFailure.extractionFailed.recovery == .openDownload(ReleaseGate.downloadURL))
+        let asset = URL(string: "https://github.com/yuric/leverage/releases/download/v0.1.0/Leverage-macOS-arm64.dmg")!
+        #expect(UpdateFailure.extractionFailed.recovery(pinnedTo: asset) == .openDownload(asset))
     }
 
     @Test func theLocationNoticeNamesBothAcceptedPaths() {
@@ -126,19 +127,28 @@ struct AppUpdateFailureTests {
         #expect(Set(phases.map(\.message)).count == phases.count)
     }
 
-    /// The recovery each failure offers, row by row. Every download offered is the Mac
-    /// download the release channel checks, never a tagged release asset.
+    enum Offered: Sendable { case pinnedAsset, channelCopy, nothing }
+
+    /// The recovery each failure offers, row by row: the failed release's pinned disk image,
+    /// the channel's copy only after Sparkle rejected that image, or nothing.
     @Test("each failure's recovery", arguments: [
-        (UpdateFailure.feedUnreachable, true), (.feedUnreadable, true), (.downloadFailed, true),
-        (.extractionFailed, true), (.verificationFailed, true), (.installFailed, true), (.unknown("x"), true),
-        (.macOSTooOld, false), (.noLongerAvailable, false), (.downloadNotOpened, false), (.bundleChanged, false),
-        (.offerUnconfirmed, false),
+        (UpdateFailure.feedUnreachable, Offered.pinnedAsset), (.feedUnreadable, .pinnedAsset),
+        (.downloadFailed, .pinnedAsset), (.extractionFailed, .pinnedAsset), (.installFailed, .pinnedAsset),
+        (.unknown("x"), .pinnedAsset), (.verificationFailed, .channelCopy),
+        (.macOSTooOld, .nothing), (.noLongerAvailable, .nothing), (.downloadNotOpened, .nothing),
+        (.bundleChanged, .nothing), (.offerUnconfirmed, .nothing),
     ])
-    func eachFailuresRecovery(row: (UpdateFailure, Bool)) {
-        #expect(row.0.recovery == (row.1 ? .openDownload(ReleaseGate.downloadURL) : .acknowledge))
-        if case .openDownload(let url) = row.0.recovery {
-            #expect(url.host == "ageoflever.com" && url.path == "/download/mac")
+    func eachFailuresRecovery(row: (UpdateFailure, Offered)) {
+        let asset = URL(string: "https://github.com/yuric/leverage/releases/download/v0.1.0/Leverage-macOS-arm64.dmg")!
+        let expected: UpdateFailure.Recovery = switch row.1 {
+        case .pinnedAsset: .openDownload(asset)
+        case .channelCopy: .openDownload(ReleaseGate.downloadURL)
+        case .nothing: .acknowledge
         }
+        #expect(row.0.recovery(pinnedTo: asset) == expected)
+        // With no pinned asset, only the channel's copy is a verified address.
+        let unpinned: UpdateFailure.Recovery = row.1 == .nothing ? .acknowledge : .openDownload(ReleaseGate.downloadURL)
+        #expect(row.0.recovery(pinnedTo: nil) == unpinned)
     }
 
     typealias Recheck = AppUpdateInstaller.Recheck

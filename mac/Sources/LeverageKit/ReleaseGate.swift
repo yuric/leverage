@@ -87,6 +87,9 @@ public final class ReleaseGate {
 
         let manifest: Manifest
         let approvedUpdate: ReleaseUpdate?
+        /// The latest approved build is offered, but its updater fields cannot be read: the
+        /// offer is unknown, not withdrawn.
+        private(set) var approvedUpdateUnreadable = false
 
         init(from decoder: any Decoder) throws {
             manifest = try Manifest(from: decoder)
@@ -103,6 +106,7 @@ public final class ReleaseGate {
                       let source = sources.first(where: { $0.id == row.id }),
                       source.source_revision.map({ (1...9_007_199_254_740_991).contains($0) }) ?? true else {
                     approvedUpdate = nil
+                    approvedUpdateUnreadable = true
                     return
                 }
                 let revision = source.source_revision
@@ -224,7 +228,12 @@ public final class ReleaseGate {
             } else {
                 availableUpdate = nil
             }
-            updateChecked = true
+            // A newer approved build whose updater fields cannot be read is not a withdrawal.
+            let newerUnreadable = response.approvedUpdateUnreadable &&
+                manifest.builds.first(where: { $0.id == manifest.latest_approved }).map { latest in
+                    manifest.builds.contains { $0.id == buildID && $0.sequence < latest.sequence }
+                } == true
+            updateChecked = !newerUnreadable
             return decision
         } catch {
             availableUpdate = nil
@@ -276,6 +285,8 @@ public final class ReleaseGate {
     static func sourceUpdate(in data: Data, version: String, revision: Int?) throws -> ReleaseUpdate? {
         let response = try JSONDecoder().decode(ManifestResponse.self, from: data)
         try response.manifest.validate()
+        // An approved build whose updater fields cannot be read is unknown, not withdrawn.
+        if response.approvedUpdateUnreadable { throw Failure.invalid }
         guard let target = response.approvedUpdate else { return nil }
         if let revision, let newer = target.sourceRevision {
             return newer > revision ? target : nil

@@ -2636,14 +2636,19 @@ skeleton's pull request description, as rule AR-004 asks.
     build (not in an Applications folder, changed on disk since launch, a
     release installed from its download) are the implementer's. The
     download still opens at once on a source build (FR-001); the notice
-    only says why. FR-001 names only "the verified Mac download", so the
-    conservative choice was taken: after any failure that offers it, Open
-    Download opens `/download/mac`, which the release channel checks
-    against the release's checksum, and only once the offer is confirmed
-    again; never the tagged release asset Sparkle fetched. A recheck that
-    cannot read the release manifest reuses the sentence for an unreachable
-    feed instead of saying the update is gone. The owner can correct the
-    wording.
+    only says why. FR-001 names only "the verified Mac download". After a
+    failed update, once the offer is confirmed again, Open Download opens
+    the confirmed release's own tag-pinned disk image, the GitHub asset
+    whose checksum the release channel checks, so a promotion that starts
+    after the recheck cannot change the build opened. After Sparkle
+    rejected that image's bytes, it opens `/download/mac` instead; that
+    copy can already serve the next build while a promotion is pending, a
+    window the app cannot close without a change to the release channel.
+    A recheck that cannot read the release manifest, or reads an approved
+    build whose update fields are unreadable, reuses the sentence for an
+    unreachable feed instead of saying the update is gone, and a source
+    build keeps Update App visible after a failed check. The owner can
+    correct the wording.
 
 ## Waiting for the owner
 

@@ -446,7 +446,7 @@ class FreshUpdateDriver: SPUStandardUserDriver {
         alert.messageText = ShellCopy.updateApp.text
         alert.informativeText = failure.message
         alert.alertStyle = .warning
-        guard case .openDownload = failure.recovery else {
+        guard case .openDownload = failure.recovery(pinnedTo: nil) else {
             alert.runModal()
             return false
         }
@@ -457,10 +457,11 @@ class FreshUpdateDriver: SPUStandardUserDriver {
 
     /// Tells the owner which phase failed, with the recovery that failure offers.
     func presentFailure(_ failure: UpdateFailure, acknowledgement: @escaping () -> Void) {
+        let recovery = failure.recovery(pinnedTo: target?.assetURL)
         let choseDownload = alertRunner(failure)
         acknowledgement()
-        guard choseDownload, case .openDownload = failure.recovery else { return }
-        Task { @MainActor in await openDownload(after: failure.recovery) }
+        guard choseDownload, case .openDownload = recovery else { return }
+        Task { @MainActor in await openDownload(after: recovery) }
     }
 
     /// The alert may have stayed open while a release was withdrawn or switched, or the app

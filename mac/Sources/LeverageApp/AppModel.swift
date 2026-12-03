@@ -199,11 +199,13 @@ final class AppModel {
             guard !Task.isCancelled, attempt == sourceCheckGeneration,
                   generation == activeSessionGeneration, !isQuitting else { return .unknown }
             nextSourceCheck = .now.advanced(by: Self.sourceCheckInterval)
-            availableUpdate = update
+            // A failed check keeps the offer it could not confirm, so Update App stays
+            // visible: choosing it again forces a fresh check.
+            if checked { availableUpdate = update }
         }
-        guard generation == activeSessionGeneration, !isQuitting else { return .unknown }
-        if let availableUpdate { return .offered(availableUpdate) }
-        return checked ? .notOffered : .unknown
+        // A kept offer that this check could not confirm is unknown, not offered.
+        guard generation == activeSessionGeneration, !isQuitting, checked else { return .unknown }
+        return availableUpdate.map(AppUpdateInstaller.OfferStatus.offered) ?? .notOffered
     }
 
     /// Public releases already refresh while signed in. Source builds check
