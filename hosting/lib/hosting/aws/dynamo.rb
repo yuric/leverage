@@ -53,6 +53,35 @@ module Hosting
         raise ConditionFailed
       end
 
+      # Several writes in one transaction, all or none, each one of
+      #   {put: table, item:, condition:}
+      #   {update: table, key:, set:, add:, condition:}
+      #   {check: table, key:, condition:}
+      # A failed condition raises ConditionFailed naming the writes, by
+      # their place in the list, whose condition failed.
+      def write_all(writes)
+        items = writes.map do |write|
+          if (table = write[:put])
+            put = { table_name: @tables.fetch(table), item: write.fetch(:item) }
+            put.merge!(self.class.condition_expression(write[:condition], Store::KEYS.fetch(table))) if write[:condition]
+            { put: put }
+          elsif (table = write[:update])
+            update = { table_name: @tables.fetch(table), key: write.fetch(:key) }
+            update.merge!(self.class.update_expression(set: write.fetch(:set, {}), add: write.fetch(:add, {}), remove: [],
+                                                        condition: write[:condition], key_attrs: Store::KEYS.fetch(table)))
+            { update: update }
+          else
+            table = write.fetch(:check)
+            { condition_check: { table_name: @tables.fetch(table), key: write.fetch(:key) }
+              .merge(self.class.condition_expression(write.fetch(:condition), Store::KEYS.fetch(table))) }
+          end
+        end
+        @client.transact_write_items(transact_items: items)
+        nil
+      rescue ::Aws::DynamoDB::Errors::TransactionCanceledException => e
+        transaction_failed(e)
+      end
+
       # Returns the item as written, or with returning: :old as it was (nil
       # when there was none).
       def update(table, key, set: {}, add: {}, remove: [], condition: nil, returning: :new)
@@ -77,10 +106,7 @@ module Hosting
         @client.transact_write_items(transact_items: items + [{ update: update }])
         nil
       rescue ::Aws::DynamoDB::Errors::TransactionCanceledException => e
-        codes = Array(e.cancellation_reasons).map(&:code)
-        raise ConditionFailed if codes.include?("ConditionalCheckFailed")
-        raise Busy if codes.include?("TransactionConflict")
-        raise
+        transaction_failed(e)
       end
 
       def delete(table, key, condition: nil)
@@ -212,6 +238,16 @@ module Hosting
       end
 
       private
+
+      # A failed condition is ConditionFailed; another transaction on the
+      # same items is Busy, worth trying again.
+      def transaction_failed(error)
+        codes = Array(error.cancellation_reasons).map(&:code)
+        failed = codes.each_index.select { |i| codes[i] == "ConditionalCheckFailed" }
+        raise ConditionFailed.new(failed: failed) unless failed.empty?
+        raise Busy if codes.include?("TransactionConflict")
+        raise error
+      end
 
       # Numbers come back as BigDecimal; the store's items use integers.
       def normalize(value)

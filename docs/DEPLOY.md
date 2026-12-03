@@ -1296,7 +1296,7 @@ sets:
 | `LEVERAGE_ONLY` | `mac/Package.swift` | Builds one lane of the package: `kit`, `runner`, `helper`, `services`, `app`, `mcp` or `e2e`. |
 | `LEVERAGE_TEST_PATIENCE` | Mac tests | A multiplier, at least 1 (default 1), for the tests' waits and the ceilings handed to the code under test; CI sets 4 on its slow macOS runner. |
 | `LEVERAGE_NOTIFICATIONS` | app | `off` keeps the app from asking for or posting a notification; `scripts/smoke_app.sh` sets it. A notification is posted only by the app opened as `Leverage.app`. |
-| `LEVERAGE_E2E`, `LEVERAGE_E2E_DIR` | end-to-end tests | Switch the end-to-end tests on (`1` for the core loop's, `handoff` for the nine interrupted runs, `rule_checks` for the nine rule-check runs, `questions_approvals` for the eight questions-and-approvals runs, `credentials` for the three Credentials cases), and the folder each test keeps its files in; `scripts/e2e_core_loop.sh`, `scripts/e2e_handoff.sh`, `scripts/e2e_rule_checks.sh`, `scripts/e2e_questions_approvals.sh` and `scripts/e2e_credentials.sh` set both. |
+| `LEVERAGE_E2E`, `LEVERAGE_E2E_DIR` | end-to-end tests | Switch the end-to-end tests on (`1` for the core loop's, `handoff` for the nine interrupted runs, `rule_checks` for the eleven rule-check runs, `questions_approvals` for the eight questions-and-approvals runs, `credentials` for the three Credentials cases), and the folder each test keeps its files in; `scripts/e2e_core_loop.sh`, `scripts/e2e_handoff.sh`, `scripts/e2e_rule_checks.sh`, `scripts/e2e_questions_approvals.sh` and `scripts/e2e_credentials.sh` set both. |
 | `LEVERAGE_E2E_HANDOFF_CAPTURE` | app tests | The capture folder of one handoff run, which `scripts/render_handoff_captures.sh` names so that `HandoffCaptureRenderTests` shows the run's reads with the app's own code; unset, those tests do not run. |
 | `LEVERAGE_E2E_CAPTURES` | `scripts/e2e_handoff.sh` | A folder each capture-keeping handoff run's capture is copied into, one folder per test; CI sets it and uploads the folder for its macOS job. |
 | `LEVERAGE_EVAL`, `LEVERAGE_EVAL_REAL` | `LeverageRunner eval`, `scripts/eval_rule.sh` | The eval suite's name, without which neither runs, and `1` for a run on the real tools, which only the maintainer sets, by hand ([Eval suites and real checks](#eval-suites-and-real-checks)). |
@@ -1381,12 +1381,14 @@ recovery time against a working bar of 900 seconds
 (not the owner's ceiling, which is not set), scans for secrets and the
 reply files' text, and runs the restore drill on the last interruption
 case's log.
-`scripts/e2e_rule_checks.sh` runs nine tests, each in a compose project of
+`scripts/e2e_rule_checks.sh` runs eleven tests, each in a compose project of
 its own with the shipped defaults and stand-in tools answering the checks.
 It covers a task from the form to Done with dedicated roles, a vague task
 sent back for details, a custom rule that blocks a submit, a fourth try
 that waits for the owner to let it through, the orchestrator stopped and
-started again, the provider rule, a drafted contract, and a task from the
+started again, the provider rule, a reviewer at a limit that never
+continues on the builder's provider and one that continues on a third
+provider, a drafted contract, and a task from the
 form to Done with two General agents, plus two builders giving a task
 back until the owner edits it. Each test checks the log, prints
 each rule's timing, and scans events and logs for secrets, markers and

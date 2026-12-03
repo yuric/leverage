@@ -1707,13 +1707,85 @@ Version 1 is done when every line below is shown to hold.
   `mac/Tests/LeverageEndToEndTests/HandoffHarness.swift`, which compares the
   passed criterion's evidence ids, kind and value and its file.)
 - [ ] The same run continues on a credential of another provider when that is the next one in the handoff order.
+  (Proven with stand-in tools, not a real provider's:
+  `mac/Tests/LeverageEndToEndTests/HandoffEndToEndTests.swift` "a limit on the
+  builder's login hands the task to a login of another provider, with its
+  model (L902)", where a Codex login's limit moves the builder to a Claude
+  login that was next in the default order, `credential.switched` carrying
+  that login's model and the stand-in Claude runs naming it, with the
+  saved-work check of
+  `HandoffHarness.swift` (one claim, by the same builder seat);
+  `mac/Tests/LeverageEndToEndTests/HandoffOrderNoticeCeilingEndToEndTests.swift`
+  "Team, Gemini, Claude: the run goes on with Gemini" and "Team, Claude,
+  Gemini: the run goes on with Claude", which add the same four logins in the
+  same order, let the owner's reorder command set two different handoff
+  orders, and assert one `credential.switched`, to the first eligible
+  login below Team in the owner's order, with the passed-over login's tool
+  never running a build prompt. Run by `scripts/e2e_handoff.sh`, which runs
+  each test through `scripts/swift_test_complete.py`, so a run that exits 0
+  before every test ran fails. Not proven: a run on real
+  providers' tools.)
 - [ ] A login found signed out during a run hands off to the next available credential. With none available, the task is held with `credential_signed_out`, a Needs you item asks the owner to sign in again, and the work continues once a login is verified.
   (Proven: `mac/Tests/LeverageEndToEndTests/HandoffEndToEndTests.swift` "a
   signed-out login hands the task to the next login (L903, first half)" and
   "a signed-out login with no other login holds the task until Sign in again
   (L903, second half)", run by `scripts/e2e_handoff.sh`.)
 - [ ] One account reaches its limit while the next one in the order is signed out: the task is held, the Mac app notifies the owner, and after the owner signs in again the work continues with its passed criteria and evidence intact.
+  (Proven in two parts, with stand-in tools. The hold and the continuation:
+  `mac/Tests/LeverageEndToEndTests/HandoffEndToEndTests.swift` "a limit while
+  the next login is signed out holds the task until Sign in again on that
+  login (L904)" asserts, in order, `credential.limit_reached`, the
+  `credential_signed_out` hold, the opening of the `account_signed_out` item
+  naming the next login, `credential.verified`, the hold closing,
+  `credential.switched` to that login, and the task reaching Done, with the
+  saved-work check of `HandoffHarness.swift` (the passed criterion's
+  evidence ids, kind, value and file). The notification:
+  `HandoffOrderNoticeCeilingEndToEndTests.swift` "the item the run opens
+  names Two and is captured open; the wait stays within the owner's ceiling"
+  reads the open item as the app's watcher does, and
+  `mac/Tests/LeverageAppTests/HandoffCaptureRenderTests.swift` "the item
+  opening while the app runs is posted once, naming the signed-out account
+  and the task" feeds that capture to the app's own `InboxWatcher` and
+  asserts one posted notification, titled "Two is signed out", whose body
+  names the task; `scripts/e2e_handoff.sh` runs it on a Mac and
+  `scripts/render_handoff_captures.sh` runs it in CI's macOS job. Not
+  proven: that macOS delivers the notification, because the app's notifier is
+  a stand-in, and what the owner sees on screen.)
 - [ ] In each of the four interrupted runs above, the recovery time is recorded and is no longer than the recovery time ceiling, and the app tells the owner what happened in plain language.
+  (Proven for each of the four runs, with stand-in tools, against a ceiling
+  of 600 seconds that the tests set through the Workspace settings command,
+  below the 900-second ceiling decided under Open decisions. In
+  `HandoffEndToEndTests.swift` "a limit on the builder's login hands the task
+  to the next login of the same provider (L901)", "a signed-out login hands
+  the task to the next login (L903, first half)" and "a signed-out login with
+  no other login holds the task until Sign in again (L903, second half)", and
+  in `HandoffOrderNoticeCeilingEndToEndTests.swift` "Team, Gemini, Claude:
+  the run goes on with Gemini", "Team, Claude, Gemini: the run goes on with
+  Claude" (a handoff to another provider) and "the item the run opens names
+  Two and is captured open; the wait stays within the owner's ceiling" (a
+  limit while the next login is signed out), `checkCeilingAndCapture`
+  asserts that the task page has one recovery time, closed, and no longer
+  than the ceiling, and `checkHandoff` that it starts at the interruption's
+  event and ends at the switch or the continuing seat's first event;
+  `scripts/e2e_handoff.sh` also runs `leverage:recovery_times` over each run
+  and rejects output that carries the literal "(default)" marker, which
+  `api/test/engine/recovery_time_test.rb` "DEFAULT_CEILING_SECONDS is the bar
+  only while the workspace has no ceiling" shows appears only while the
+  workspace has no ceiling; the script does not compare the reported ceiling
+  with 600 seconds.
+  `mac/Tests/LeverageAppTests/HandoffCaptureRenderTests.swift` "the task's
+  Activity tells the interruption and the return in plain language, from the
+  run's log" renders each run's captured task page with the app's
+  `TaskPageModel` and asserts the Activity lines, for example "One was signed
+  out, so Builder stopped. Back at work at once." (the account's name first),
+  "Back at work after N minutes." for a wait, and, after a handoff, "Builder
+  moved from One to Two and went on from the saved work." The two other limit runs of
+  `HandoffEndToEndTests.swift`, "a limit on the builder's login hands the
+  task to a login of another provider, with its model (L902)" and "a limit
+  while the next login is signed out holds the task until Sign in again on
+  that login (L904)", are checked against the 900-second working bar only.
+  Not proven: any run on real providers' tools, and how the Activity looks
+  on screen.)
 - [ ] With the acceptance-criteria rule on, no call can move a task with only the review criterion into Ready. With it off, the same call with only the review criterion succeeds.
   (Proven for a contract with the review criterion and no build criterion,
   the case the shipped rule checks, moved by an ordinary Complete contract or

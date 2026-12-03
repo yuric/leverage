@@ -42,18 +42,25 @@ class EdgeSitesTest < Minitest::Test
     assert_empty @w.edge.entries
   end
 
+  # A redeploy keeps the files it replaced (for a Waive); the next one
+  # deletes them, after the edge has moved.
   def test_a_redeploy_moves_the_published_prefix_before_the_old_files_go
     app = static_app
     share(true)
     first = prefix_of(app)
-    @w.journal.clear
     @w.deploy!(manifest: STATIC, digest: World::OTHER_DIGEST)
     second = prefix_of(app)
     refute_equal first, second
     assert_equal({ app["name"] => second }, @w.edge.entries)
-    moved = @w.journal.index([:edge_put, app["name"], second])
+    refute_includes @w.journal, [:delete_prefix, first]
+    @w.journal.clear
+    @w.deploy!(manifest: STATIC, digest: World::THIRD_DIGEST)
+    third = prefix_of(app)
+    assert_equal({ app["name"] => third }, @w.edge.entries)
+    moved = @w.journal.index([:edge_put, app["name"], third])
     deleted = @w.journal.index([:delete_prefix, first])
     assert moved && deleted && moved < deleted, "the edge moves before the old files are deleted"
+    refute_includes @w.journal, [:delete_prefix, second]
   end
 
   def test_make_private_lock_and_take_down_withdraw_the_site

@@ -470,6 +470,9 @@ Resources:
           CLUSTER_ID: !ImportValue LeverageHostingClusterId
           CLUSTER_SECRET_ARN: !ImportValue LeverageHostingClusterSecret
           EDGE_STORE_ARN: !GetAtt EdgeStore.Arn
+          # The hourly sweep starts a stopped removal again and hands an
+          # unfinished cleanup to the teardown worker (jobs.rb, sweep).
+          TEARDOWN_FUNCTION_NAME: leverage-hosting-teardown
   DatabaseGuard:
     Type: AWS::Lambda::Function
     DependsOn: DatabaseGuardLogs

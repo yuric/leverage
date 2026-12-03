@@ -14,6 +14,11 @@ module Hosting
     UNAVAILABLE_RETRY = "60".freeze
     # Seconds to wait before a Share again whose transaction met another.
     BUSY_RETRY = "1".freeze
+    # How long a push grant's making of the repository may still land: the
+    # control function's timeout (Control in service.yaml, which
+    # infra/hosted-apps/test_templates.py compares with this) and a margin
+    # for the clocks of two functions.
+    REPOSITORY_USE_SECONDS = 90
 
     def initialize(deps, limiter: RateLimiter.new, invalid: RecentSet.new)
       @deps = deps
@@ -108,16 +113,12 @@ module Hosting
       manifest = Check.manifest(fields["manifest"])
       refuse_past_the_bar!
 
-      app = @store.app_for_task(account_id, workspace_id, task_id)
-      new_app = app.nil?
-      if app
-        check_binding!(app, action_id)
-        raise Error.new(409, "stack_changed") unless app["stack"] == manifest["stack"]
-      else
-        app = new_app!(account_id, workspace_id, task_id, action_id, entry, manifest)
-        new_app = app.delete("new") { true }
-        check_binding!(app, action_id)
-      end
+      app = @store.app_for_task(account_id, workspace_id, task_id) ||
+            new_app!(account_id, workspace_id, task_id, action_id, entry, manifest)
+      new_app = app.delete("new") { false }
+      check_binding!(app, action_id)
+      raise Error.new(409, "stack_changed") unless app["stack"] == manifest["stack"]
+      ensure_repository!(app["app_id"])
 
       now = @deps.now
       credentials = @deps.registry.push_credentials(app["app_id"], GRANT_SECONDS)
@@ -130,8 +131,7 @@ module Hosting
         "ttl" => (now + (30 * 86_400)).to_i
       }
       @store.put_grant(grant)
-      # A newer grant supersedes every earlier one of the app.
-      app = @store.update_app(app["app_id"], set: { "latest_grant_id" => grant["grant_id"] })
+      app = take_latest_grant!(app["app_id"], grant["grant_id"], digest, account_id)
 
       Http.json(201, grant.slice("grant_id", "image_digest", "workspace_id", "task_id", "action_id").merge(
         "new_app" => new_app, "app" => view(app),
@@ -153,40 +153,63 @@ module Hosting
       raise Error.new(409, "binding_mismatch") unless app["action_id"] == action_id
     end
 
-    # HA-18: a new app holds a place from its first grant. The limit is
-    # read from the account service and taken atomically.
-    def new_app!(account_id, workspace_id, task_id, action_id, entry, manifest)
-      limit = @deps.accounts.live_apps_limit(account_id)
-      raise Error.new(403, "app_limit_reached") unless @store.reserve_place(account_id, limit)
-
-      app_id = Ids.app_id(@deps.random)
-      name = claim_name!(app_id, account_id, entry, manifest)
-      app = {
-        "app_id" => app_id, "account_id" => account_id, "name" => name,
-        "workspace_id" => workspace_id, "task_id" => task_id, "action_id" => action_id,
-        "stack" => manifest["stack"], "catalog_entry" => entry && entry.slice("id", "version"),
-        "state" => "reserved", "shared" => false, "database_full" => false,
-        "created_at" => Time3339.format(@deps.now)
-      }
-      unless @store.create_app(app)
-        # Another call made the task's app first: give the place back.
-        @store.release_place(account_id)
-        @store.update_name(name, set: { "state" => "removed" })
-        return @store.app_for_task(account_id, workspace_id, task_id).merge("new" => false)
+    # On every grant, not only the app's first: when the call failed, the
+    # app is made all the same, and the next grant makes the repository. A
+    # removal of the app may begin meanwhile; the making is recorded first,
+    # only while the app is not being removed, and the removal deletes the
+    # repository once more after every recorded making has ended
+    # (Remover#clear_repository). The record is ended only once the
+    # repository was made; one whose call failed lasts until it expires.
+    def ensure_repository!(app_id)
+      use_id = @deps.random.bytes(8).unpack1("H*")
+      begin
+        @store.begin_repository_use(app_id, use_id, Time3339.format(@deps.now + REPOSITORY_USE_SECONDS))
+      rescue ConditionFailed
+        raise Error.new(409, "app_removed")
       end
       @deps.registry.ensure_repository(app_id)
-      app.merge("new" => true)
+      @store.end_repository_use(app_id, use_id)
     end
 
-    # The name is written only if absent and never given out again (HA-26).
-    def claim_name!(app_id, account_id, entry, manifest)
+    # A newer grant supersedes every earlier one of the app, only while the
+    # app is not being removed, its account may deploy and the digest's
+    # image is not being deleted (Store#take_latest_grant): a removal or an
+    # account change that came after the checks above refuses the grant
+    # here, and while the image is being deleted the helper tries again
+    # (Images).
+    def take_latest_grant!(app_id, grant_id, digest, account_id)
+      @store.take_latest_grant(app_id, grant_id, digest, account_id)
+    rescue ConditionFailed => e
+      raise Error.new(409, "app_removed") if e.failed.include?(0)
+      ensure_usable!(@store.account(account_id)) if e.failed.include?(2)
+      raise Error.new(503, "unavailable", "the image is being deleted", headers: { "retry-after" => BUSY_RETRY })
+    end
+
+    # HA-18: a new app holds a place from its first grant. The limit is
+    # read from the account service; the place, the name (written only if
+    # absent and never given out again, HA-26), the task's binding and the
+    # app are one write (Store#create_app). Returns the app, with "new"
+    # true when this call made it.
+    def new_app!(account_id, workspace_id, task_id, action_id, entry, manifest)
+      limit = @deps.accounts.live_apps_limit(account_id)
+      app_id = Ids.app_id(@deps.random)
       NAME_ATTEMPTS.times do
         name = Ids.app_name(entry && entry["short_name"], @deps.random)
-        claimed = @store.claim_name(
-          "name" => name, "app_id" => app_id, "account_id" => account_id, "account_state" => "active",
-          "state" => "reserved", "stack" => manifest["stack"], "shared" => false, "gate_generation" => 1
-        )
-        return name if claimed
+        app = {
+          "app_id" => app_id, "account_id" => account_id, "name" => name,
+          "workspace_id" => workspace_id, "task_id" => task_id, "action_id" => action_id,
+          "stack" => manifest["stack"], "catalog_entry" => entry && entry.slice("id", "version"),
+          "state" => "reserved", "shared" => false, "database_full" => false,
+          "created_at" => Time3339.format(@deps.now)
+        }
+        name_entry = { "name" => name, "app_id" => app_id, "account_id" => account_id, "account_state" => "active",
+                       "state" => "reserved", "stack" => manifest["stack"], "shared" => false, "gate_generation" => 1 }
+        outcome = @store.create_app(app, name_entry, limit: limit)
+        return app.merge("new" => true) if outcome == :created
+        # Another call made the task's app first, whatever else was refused.
+        existing = @store.app_for_task(account_id, workspace_id, task_id)
+        return existing.merge("new" => false) if existing
+        raise Error.new(403, "app_limit_reached") if outcome == :limit
       end
       raise Error.new(500, "internal", "no free name")
     end
@@ -202,7 +225,7 @@ module Hosting
       raise Error.new(404, "not_found") unless grant && grant["account_id"] == account_id
       raise Error.new(409, "digest_mismatch") unless grant["image_digest"] == digest
       if grant["deploy_id"]
-        return Http.json(200, Views.deploy(@store.deploy(grant["deploy_id"]), @store, @deps.config))
+        return Http.json(200, Views.deploy(@store.settle_deploy(@store.deploy(grant["deploy_id"])), @store, @deps.config))
       end
 
       app = @store.app(grant["app_id"])
@@ -231,7 +254,7 @@ module Hosting
       account_id = account_for_read!(request)
       deploy = Ids::DEPLOY_ID.match?(deploy_id) && @store.deploy(deploy_id)
       raise Error.new(404, "not_found") unless deploy && deploy["account_id"] == account_id
-      Http.json(200, Views.deploy(deploy, @store, @deps.config))
+      Http.json(200, Views.deploy(@store.settle_deploy(deploy), @store, @deps.config))
     end
 
     def account_for_read!(request)
@@ -305,20 +328,31 @@ module Hosting
       Views.app(app, @deps.config, held: @store.admin_hold?(app["account_id"]))
     end
 
+    # A Waive chooses between the whole app and the deploy's own from the
+    # app as read; when the app changed before its mark (a newer deploy
+    # went live), it chooses again from the app as it now is.
     def remove(app, grant_id)
       remover = Remover.new(@deps)
-      if grant_id
-        grant = @store.grant(grant_id)
-        raise Error.new(404, "not_found") unless grant && grant["app_id"] == app["app_id"]
+      return removal_response(remover.start(app), "app") unless grant_id
+
+      grant = @store.grant(grant_id)
+      raise Error.new(404, "not_found") unless grant && grant["app_id"] == app["app_id"]
+      WAIVE_TRIES.times do
         outcome = remover.remove_deploy(app, grant)
         return removal_response(outcome[:app], "deploy", outcome[:done]) if outcome[:scope] == "deploy"
         # The whole app goes: its first deploy never went live, or this is it.
+        begin
+          return removal_response(remover.start(app, as_read: app), "app")
+        rescue Remover::Changed
+          app = @store.app(app["app_id"])
+        end
       end
-      app = remover.start(app)
-      removal_response(app, "app", app["state"] == "removed")
+      raise Error.new(503, "unavailable", "the app is changing", headers: { "retry-after" => BUSY_RETRY })
     end
 
-    def removal_response(app, scope, done)
+    WAIVE_TRIES = 3
+
+    def removal_response(app, scope, done = app["state"] == "removed")
       Http.json(done ? 200 : 202, {
                   "removal" => { "state" => done ? "done" : "running", "scope" => scope },
                   "app" => view(app)

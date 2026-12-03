@@ -13,8 +13,13 @@ struct HostedTimings: Sendable {
     /// Between two reads of a running deploy or removal (hosting-api.md).
     var lookEvery: Duration = .seconds(2)
     /// The longest a deploy or a removal is followed before it counts as
-    /// the hosting service not answering.
-    var followAtMost: Duration = .seconds(900)
+    /// the hosting service not answering: the hosting service's 15 minutes
+    /// after which no deploy step up to the switch begins, and 2 minutes
+    /// for a switch already begun and its receipt (hosting-api.md, "The
+    /// deploy object"). A deploy still running then can no longer go live.
+    /// It is also past the 15 minutes after which a call starts again a
+    /// removal whose worker stopped ("Remove a task's app").
+    var followAtMost: Duration = .seconds(1020)
     /// Sends of one control API call the hosting service answered 429 or
     /// 5xx, or the network failed, the first included.
     var hostingAttempts: Int = 5
