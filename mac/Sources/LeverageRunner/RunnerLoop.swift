@@ -141,12 +141,16 @@ final class RunnerLoop: @unchecked Sendable {
     private func loop() async -> RunnerExit {
         let api = context.api
         if Task.isCancelled || lock.withLock({ stopping }) { return .stopped }
-        let verified = providerTables.harness(for: context.interruption.provider)?.canDisableFileAndShellTools == true
+        let harness = providerTables.harness(for: context.interruption.provider)
+        let verified = harness?.canDisableFileAndShellTools == true
         let isolatedDriver = verified ? context.driver as? any IsolatedToolDriver : nil
         let recommendationDriver = role.actsAs(.orchestrator) ? isolatedDriver : nil
         var capabilities: [SeatCapability] = []
         if isolatedDriver != nil { capabilities.append(.mention) }
         if recommendationDriver != nil { capabilities.append(.proposeSolutions) }
+        // The run's harness has an image tool (FR-038, its descriptor's
+        // has_image_tool): a waiting picture prompt can go on.
+        if harness?.hasImageTool == true { capabilities.append(.imageTool) }
         do {
             let declaration = CapabilityDeclaration(capabilities)
             guard case .completed = try await context.command("declare_capabilities", {

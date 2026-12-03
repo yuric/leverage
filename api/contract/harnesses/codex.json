@@ -13,6 +13,7 @@
   "can_act": true,
   "can_run_commands": true,
   "can_disable_file_and_shell_tools": false,
+  "has_image_tool": true,
   "tool": {
     "name": "codex",
     "version_arguments": [
@@ -120,6 +121,11 @@
       "source": "https://developers.openai.com/codex/cli/reference/",
       "evidence": "unverified",
       "note": "Codex CLI 0.169.0 exec help documents a read-only filesystem sandbox. Its feature switches do not establish a run with every file and shell tool unavailable."
+    },
+    "has_image_tool": {
+      "source": "https://github.com/yuric/leverage/blob/14bd5254ff27792259338b0a86a08645eda2cff1/docs/IMPLEMENTATION.md?plain=1#L2526-L2538",
+      "evidence": "probe",
+      "note": "One real run on 2026-12-03, with the runner's flags, wrote a PNG in the work folder (one prompt; IMPLEMENTATION.md question 36)."
     }
   }
 }

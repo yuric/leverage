@@ -13,6 +13,7 @@
   "can_act": true,
   "can_run_commands": true,
   "can_disable_file_and_shell_tools": false,
+  "has_image_tool": false,
   "tool": {
     "name": "claude",
     "version_arguments": [
@@ -122,6 +123,11 @@
       "source": "https://code.claude.com/docs/en/cli-reference",
       "evidence": "unverified",
       "note": "Claude Code 2.1.325: --bare disables settings and plugin hooks but skips OAuth and keychain for this login harness. --safe-mode retains managed settings and built-in plugins. Isolation of all hooks with login authentication is unverified."
+    },
+    "has_image_tool": {
+      "source": "https://github.com/yuric/leverage/blob/14bd5254ff27792259338b0a86a08645eda2cff1/docs/IMPLEMENTATION.md?plain=1#L2526-L2538",
+      "evidence": "probe",
+      "note": "A real run on 2026-12-03 found no image tool (IMPLEMENTATION.md question 36)."
     }
   }
 }

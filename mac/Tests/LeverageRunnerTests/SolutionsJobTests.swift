@@ -164,7 +164,10 @@ struct SolutionsJobTests {
                                       interruption: .init(provider: provider, hasCredential: false))
             harness.next([], then: runner)
             #expect(await runToEnd(runner) == 0)
-            #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array([]))
+            // Only the image tool, which is no mention or solution capability (FR-038).
+            let image = ProviderTables.generated.harness(for: provider)?.hasImageTool == true
+            #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"]
+                == .array(image ? [.string("image_tool")] : []))
         }
     }
 
