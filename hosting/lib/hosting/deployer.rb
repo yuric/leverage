@@ -134,10 +134,13 @@ module Hosting
 
     private
 
+    # A deploy already switched (a retry after a timeout while signing)
+    # goes straight to its receipt: its migration and health check ran
+    # before the switch, and the version they ran on is serving.
     def run_steps(deploy_id)
       @step = nil
       @manifest = @grant["manifest"]
-      steps.each do |step|
+      (@deploy["switched"] ? %w[receipt] : steps).each do |step|
         fence!
         past_deadline! unless @deploy["switched"]
         @step = step
@@ -233,7 +236,8 @@ module Hosting
       raise DeployFailure.new("internal", "the deploy did not reach its switch within #{DEADLINE / 60} minutes")
     end
 
-    # HA-23, HA-24, and a newer grant: each stops the deploy at its next step.
+    # HA-23, HA-24, a newer grant and a Waive: each stops the deploy at its
+    # next step.
     def fence!
       account = @store.account(@deploy["account_id"])
       raise DeployFailure, "account_locked" if account["state"] == "disabled"
@@ -241,6 +245,7 @@ module Hosting
       @app = @store.app(app_id)
       raise DeployFailure, "app_removed" if %w[removing removed].include?(@app["state"])
       raise DeployFailure, "superseded" unless @app["latest_grant_id"] == @deploy["grant_id"]
+      raise DeployFailure.new("superseded", "the deploy was waived") if @store.grant(@deploy["grant_id"])&.fetch("revoked", nil)
     end
 
     # --- Steps -------------------------------------------------------------
@@ -299,24 +304,25 @@ module Hosting
     end
 
     # The route moves to the new version only now, after its health check
-    # passed; a failure before this leaves the live version answering.
+    # passed; a failure before this leaves the live version answering. The
+    # route, the app's live fields and the deploy's switched mark are one
+    # transaction (Store#switch!), refused once the app is being removed,
+    # a newer grant came, or a Waive revoked this one.
     def step_switch
-      return if @deploy["switched"]
       static = @manifest["stack"] == "static_site"
       target = static ? @deploy["site_prefix"] : @deploy["version"]
       record_previous!
-      begin
-        @store.update_name(@app["name"], set: { "state" => "live", "kind" => static ? "static" : "function", "target" => target },
-                                         condition: { equals: { "app_id" => app_id }, not_in: { "state" => %w[removed] } })
-        @store.update_app(app_id, set: {
-                            "state" => "live", "live_version" => static ? nil : target, "live_site_prefix" => static ? target : nil,
-                            "live_digest" => digest, "live_deploy_id" => @deploy["deploy_id"],
-                            "deployed_at" => Time3339.format(@deps.now), "manifest" => @manifest
-                          }, condition: { not_in: { "state" => %w[removing removed] } })
-      rescue ConditionFailed
-        raise DeployFailure, "app_removed"
-      end
-      @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "switched" => true })
+      @deploy = @store.switch!(@deploy, @app["name"],
+                               route: { "state" => "live", "kind" => static ? "static" : "function", "target" => target },
+                               app_set: {
+                                 "state" => "live", "live_version" => static ? nil : target,
+                                 "live_site_prefix" => static ? target : nil, "live_digest" => digest,
+                                 "live_deploy_id" => @deploy["deploy_id"], "deployed_at" => Time3339.format(@deps.now),
+                                 "manifest" => @manifest
+                               })
+    rescue ConditionFailed
+      fence!
+      raise DeployFailure, "app_removed"
     end
 
     # What the switch replaces, recorded once, before it: a retry of the
@@ -338,28 +344,39 @@ module Hosting
 
     # After the receipt, so a failure here never fails a deploy that is
     # live and signed (HA-11): it is logged, and the deploy stays
-    # succeeded. The previous version goes before its image: deleting an
-    # image a version uses would make that version Inactive. Nothing the
-    # app now serves is deleted, whatever a later deploy did meanwhile; the
-    # image only if nothing may still bring it live (Images), and a static
-    # site's files only once the edge no longer names them
+    # succeeded. What goes is what the deploy before this one replaced, two
+    # versions back: the version this deploy replaced stays, so a Waive of
+    # this deploy after the local API refused its receipt (FR-178) can put
+    # it back (Remover#restore_previous!). The deploy before is marked
+    # first (previous_retired), so a Waive of it never puts back what is
+    # being deleted. Nothing the app now serves is deleted, whatever a later
+    # deploy did meanwhile; the previous version goes before its image
+    # (deleting an image a version uses would make that version Inactive);
+    # the image only if nothing may still bring it live (Images), and a
+    # static site's files only once the edge no longer names them
     # (EdgeSites.delete_retired). Files the edge still names are kept, the
     # deploy is not marked cleaned up, and the hourly sweep hands it to a
     # teardown worker later (Jobs#sweep).
     def clean_up!
       return unless @deploy["state"] == "succeeded" && !@deploy["cleaned_up"]
-      previous = @deploy.values_at("previous_version", "previous_site_prefix", "previous_digest")
-      @deps.sleeper.call(self.class.cleanup_pause) if previous.any?
+      before = @deploy["previous_deploy_id"] && @store.deploy(@deploy["previous_deploy_id"])
+      retired = before && before.values_at("previous_version", "previous_site_prefix", "previous_digest")
+      unless retired&.any?
+        @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "cleaned_up" => true })
+        return
+      end
+      @store.update_deploy(before["deploy_id"], set: { "previous_retired" => true })
+      @deps.sleeper.call(self.class.cleanup_pause)
       app = @store.app(app_id)
-      previous_version, previous_prefix, previous_digest = previous
-      if previous_version && ![@deploy["version"], app["live_version"]].include?(previous_version)
-        @deps.functions.delete_version(function_name, previous_version)
+      old_version, old_prefix, old_digest = retired
+      if old_version && ![@deploy["version"], before["version"], app["live_version"]].include?(old_version)
+        @deps.functions.delete_version(function_name, old_version)
       end
       files_gone = true
-      if previous_prefix && ![@deploy["site_prefix"], app["live_site_prefix"]].include?(previous_prefix)
-        files_gone = EdgeSites.delete_retired(@deps, app["name"], previous_prefix)
+      if old_prefix && ![@deploy["site_prefix"], before["site_prefix"], app["live_site_prefix"]].include?(old_prefix)
+        files_gone = EdgeSites.delete_retired(@deps, app["name"], old_prefix)
       end
-      Images.delete_unused(@deps, app_id, previous_digest) if previous_digest && previous_digest != digest
+      Images.delete_unused(@deps, app_id, old_digest) if old_digest && ![digest, before["image_digest"]].include?(old_digest)
       if files_gone
         @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "cleaned_up" => true })
       else

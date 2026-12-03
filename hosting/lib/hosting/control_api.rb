@@ -14,6 +14,11 @@ module Hosting
     UNAVAILABLE_RETRY = "60".freeze
     # Seconds to wait before a Share again whose transaction met another.
     BUSY_RETRY = "1".freeze
+    # How long a push grant's making of the repository may still land: the
+    # control function's timeout (Control in service.yaml, which
+    # infra/hosted-apps/test_templates.py compares with this) and a margin
+    # for the clocks of two functions.
+    REPOSITORY_USE_SECONDS = 90
 
     def initialize(deps, limiter: RateLimiter.new, invalid: RecentSet.new)
       @deps = deps
@@ -113,9 +118,7 @@ module Hosting
       new_app = app.delete("new") { false }
       check_binding!(app, action_id)
       raise Error.new(409, "stack_changed") unless app["stack"] == manifest["stack"]
-      # On every grant, not only the app's first: when the call failed, the
-      # app is made all the same, and the next grant makes the repository.
-      @deps.registry.ensure_repository(app["app_id"])
+      ensure_repository!(app["app_id"])
 
       now = @deps.now
       credentials = @deps.registry.push_credentials(app["app_id"], GRANT_SECONDS)
@@ -128,13 +131,7 @@ module Hosting
         "ttl" => (now + (30 * 86_400)).to_i
       }
       @store.put_grant(grant)
-      # A newer grant supersedes every earlier one of the app; while the
-      # digest's image is being deleted, the helper tries again (Images).
-      begin
-        app = @store.take_latest_grant(app["app_id"], grant["grant_id"], digest)
-      rescue ConditionFailed
-        raise Error.new(503, "unavailable", "the image is being deleted", headers: { "retry-after" => BUSY_RETRY })
-      end
+      app = take_latest_grant!(app["app_id"], grant["grant_id"], digest, account_id)
 
       Http.json(201, grant.slice("grant_id", "image_digest", "workspace_id", "task_id", "action_id").merge(
         "new_app" => new_app, "app" => view(app),
@@ -154,6 +151,38 @@ module Hosting
     def check_binding!(app, action_id)
       raise Error.new(409, "app_removed") if %w[removing removed].include?(app["state"])
       raise Error.new(409, "binding_mismatch") unless app["action_id"] == action_id
+    end
+
+    # On every grant, not only the app's first: when the call failed, the
+    # app is made all the same, and the next grant makes the repository. A
+    # removal of the app may begin meanwhile; the making is recorded first,
+    # only while the app is not being removed, and the removal deletes the
+    # repository once more after every recorded making has ended
+    # (Remover#clear_repository). The record is ended only once the
+    # repository was made; one whose call failed lasts until it expires.
+    def ensure_repository!(app_id)
+      use_id = @deps.random.bytes(8).unpack1("H*")
+      begin
+        @store.begin_repository_use(app_id, use_id, Time3339.format(@deps.now + REPOSITORY_USE_SECONDS))
+      rescue ConditionFailed
+        raise Error.new(409, "app_removed")
+      end
+      @deps.registry.ensure_repository(app_id)
+      @store.end_repository_use(app_id, use_id)
+    end
+
+    # A newer grant supersedes every earlier one of the app, only while the
+    # app is not being removed, its account may deploy and the digest's
+    # image is not being deleted (Store#take_latest_grant): a removal or an
+    # account change that came after the checks above refuses the grant
+    # here, and while the image is being deleted the helper tries again
+    # (Images).
+    def take_latest_grant!(app_id, grant_id, digest, account_id)
+      @store.take_latest_grant(app_id, grant_id, digest, account_id)
+    rescue ConditionFailed => e
+      raise Error.new(409, "app_removed") if e.failed.include?(0)
+      ensure_usable!(@store.account(account_id)) if e.failed.include?(2)
+      raise Error.new(503, "unavailable", "the image is being deleted", headers: { "retry-after" => BUSY_RETRY })
     end
 
     # HA-18: a new app holds a place from its first grant. The limit is

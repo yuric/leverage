@@ -268,7 +268,13 @@ Response `201 Created`:
   place, the name, the task's binding and the app are one write, so a
   call that fails takes no place and claims no name. The repository is
   made on every grant, so one a failed call left unmade is made by the
-  next.
+  next. Each making is recorded first, only while the app is not being
+  removed, and a removal deletes the repository once more after every
+  recorded making has ended (90 seconds at most), so a grant never leaves
+  a repository behind a removal.
+- The grant becomes the app's newest in one write that also checks the
+  app is not being removed, its account is not locked or deleted, and no
+  deletion of the digest's image can still land.
 
 Refusals, besides the session's: `403 budget_reached` while the budget's
 stop holds, for a new app and for a redeploy of an app already there
@@ -277,10 +283,13 @@ app_limit_reached` when the task has
 no app yet and the account's apps holding a place already reach its live
 apps limit (HA-18); `409 binding_mismatch`; `409 stack_changed`; `409
 app_removed` when the task's app was taken down, whose name is never
-reused, so the task cannot deploy again; `502 account_service_unavailable`
+reused, so the task cannot deploy again, also when its removal began
+during the call; `403 account_locked` or `403 account_deleted` when the
+account changed during the call; `502 account_service_unavailable`
 when the limit cannot be read; `503 unavailable` with `Retry-After: 1`
 while the image with the grant's digest is being deleted (a redeploy's
-cleanup or a Waive), after which the call issues the grant.
+cleanup or a Waive), after which the call issues the grant. A deletion
+whose worker stopped holds such grants for at most 16 minutes.
 
 Idempotency: not idempotent. Each call issues a new grant, and a new grant
 supersedes every earlier grant of the same app: a deploy under an earlier
@@ -360,9 +369,9 @@ reports to the server at least every 30 seconds.
   | `function` | Makes or updates the function and publishes a new version beside the live one (`web_app`), or unpacks the site's files (`static_site`) | Start the database |
   | `migrate` | Sends the new version the migrate event (`web_app` with a database only) | Check it answers |
   | `health_check` | Calls the new version's health check path until it answers 2xx, for at most 120 seconds | Check it answers |
-  | `switch` | Points the app's route at the new version | Check it answers |
-  | `receipt` | Signs the receipt, and stores it with `succeeded` only while the app is still live on this deploy and its account is not locked or deleted; otherwise the deploy fails with the code of what came first | Check it answers |
-  | `cleanup` | Not reported: once the deploy has `succeeded`, about 95 seconds after the receipt, when no router uses the previous version or files any longer, the worker deletes the previous version, then its image if no newer grant can still bring it live, or a static site's previous files once the edge has named other files for 60 seconds. A failure here, or files the edge still names, leaves the deploy `succeeded`; the hourly sweep has a teardown worker finish the cleanup | none |
+  | `switch` | Points the app's route at the new version: the route, the app's live version and the deploy's switch are one write, made only while the app is not being removed, the grant is its newest and no Waive revoked it. A deploy tried again after its switch goes straight to `receipt`, with no second migration or health check | Check it answers |
+  | `receipt` | Signs the receipt, and stores it with `succeeded` only while the app is still live on this deploy, its account is not locked or deleted and no Waive revoked its grant; otherwise the deploy fails with the code of what came first | Check it answers |
+  | `cleanup` | Not reported: once the deploy has `succeeded`, about 95 seconds after the receipt, the worker deletes what the deploy before it replaced, two versions back: the version, then its image if no newer grant can still bring it live, or a static site's files once two looks at the edge store, 60 seconds apart, found it naming other files. The version this deploy replaced stays, so a Waive after the Mac refused the receipt can put it back. A failure here, or files the edge store still names, leaves the deploy `succeeded`; the hourly sweep has a teardown worker finish the cleanup | none |
 
 - `failure` is null, or `{"code": "<code>", "message": "<plain words>"}`
   once `state` is `failed`. The codes, and the cause the helper reports in
@@ -563,10 +572,19 @@ Request:
   live before it, the route and the app go back to the version that was
   live before, only while no later deploy has switched, and then the
   failed version goes as above; the earlier version and its database stay.
+  This holds also for a deploy that `succeeded` whose receipt the Mac
+  refused: the version it replaced is kept until the next deploy's
+  cleanup. The route and the app's live version go back in one write.
   When it is what is live and the app was not live before it, the whole
-  app goes. A version that was ever routed to is deleted only after the
-  95 seconds a redeploy's cleanup waits for the routers, and a shared
-  site's files only once the edge has named other files for 60 seconds.
+  app goes. When it is what is live and the version before it cannot be
+  put back (a later cleanup deleted it, or the deploy's record does not
+  name it), nothing goes and the answer is `200 done` with the app
+  `live`. A Waive first revokes the grant and fails a deploy that has not
+  ended, so a deploy still queued or running never switches or gets a
+  receipt afterwards. A version that was ever routed to is deleted only
+  after the 95 seconds a redeploy's cleanup waits for the routers, and a
+  shared site's files only once two looks at the edge store, 60 seconds
+  apart, found it naming other files.
 
 Response `202 Accepted` while the removal runs, `200 OK` once it is done:
 
@@ -1096,8 +1114,9 @@ it. The budget's stop leaves the store alone: live apps keep serving
 updates the store at once; a withdrawal that fails fails the call, which
 is then tried again, and a publish that fails leaves the site on the
 router. The hourly figures reconcile the whole store with the name table.
-A site's previous files are kept until the store has named other files for
-60 seconds, so the edge never serves files that are gone.
+A site's previous files are deleted only after two looks at the store
+itself, 60 seconds apart, found it not naming them; a look that fails
+keeps them. So the edge never serves files that are gone.
 A file from the bucket carries `Cache-Control: public, max-age=60` for
 the browser. A WAF rate rule limits each address to `WafRateLimit`
 requests in 5 minutes (1,000 by default), shared static sites and the

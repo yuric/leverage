@@ -12,6 +12,7 @@ class World
   ACTION = "00000000-0000-4000-8000-000000000301".freeze
   DIGEST = ("5d1e3f2a" * 8).freeze
   OTHER_DIGEST = ("a1b2c3d4" * 8).freeze
+  THIRD_DIGEST = ("c0ffee12" * 8).freeze
   WEB_ROLE = "arn:aws:iam::111111111111:role/leverage-accounts-production-web".freeze
   WORKER_ROLE = "arn:aws:iam::111111111111:role/leverage-accounts-production-worker".freeze
   ROUTER_SECRET = "made-up-router-secret".freeze

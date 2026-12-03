@@ -23,7 +23,7 @@ module Hosting
       @clock = clock
     end
 
-    attr_reader :kv
+    attr_reader :kv, :edge
 
     # --- Accounts ----------------------------------------------------------
 
@@ -167,8 +167,58 @@ module Hosting
       old = @kv.update(:names, key, set: set, add: add, condition: condition, returning: :old)
       entry = Store.applied(old || key, set: set, add: add)
       EdgeSites.sync(@edge, old, entry, reread: -> { @kv.get(:names, key) }, mark: ->(on) { mark_edge_stale(name, on) },
-                                        log: @log, **edge_notes(name))
+                                        log: @log)
       entry
+    end
+
+    # The switch of a deploy (Deployer#step_switch): the route, the app's
+    # live fields and the deploy's switched mark, in one transaction, only
+    # while the name is the app's and not removed, the app is not being
+    # removed and its newest grant is the deploy's, that grant is not
+    # revoked (a Waive, Remover#remove_deploy) and the deploy has not
+    # ended. Either all of it is written or none: no failure leaves the
+    # route on a version the app's record does not name. The edge is synced
+    # afterwards. Returns the deploy as switched; ConditionFailed otherwise.
+    def switch!(deploy, app_name, route:, app_set:)
+      app_id = deploy["app_id"]
+      old = name(app_name)
+      @kv.write_all([
+                     { update: :names, key: { "name" => app_name }, set: route,
+                       condition: { equals: { "app_id" => app_id }, not_in: { "state" => %w[removed] } } },
+                     { update: :records, key: app_key(app_id), set: app_set,
+                       condition: { exists: true, equals: { "latest_grant_id" => deploy["grant_id"] },
+                                    not_in: { "state" => %w[removing removed] } } },
+                     { update: :records, key: deploy_key(deploy["deploy_id"]), set: { "switched" => true },
+                       condition: { exists: true, not_in: { "state" => %w[succeeded failed] } } },
+                     { check: :records, key: grant_key(deploy["grant_id"]), condition: { exists: true, not_in: { "revoked" => [true] } } }
+                   ])
+      sync_written(app_name, old)
+      deploy.merge("switched" => true)
+    end
+
+    # A Waive of the deploy that answers (Remover#restore_previous!): the
+    # route and the app's live fields go back to what the deploy replaced,
+    # in one transaction, only while the app is live on this deploy and
+    # what it replaced has not been deleted since (previous_retired,
+    # Deployer#clean_up!). The edge is synced afterwards. ConditionFailed
+    # otherwise.
+    def restore!(app, deploy)
+      app_id = app["app_id"]
+      static = !deploy["previous_site_prefix"].nil?
+      route = { "state" => "live", "kind" => static ? "static" : "function",
+                "target" => static ? deploy["previous_site_prefix"] : deploy["previous_version"] }
+      old = name(app["name"])
+      @kv.write_all([
+                     { update: :names, key: { "name" => app["name"] }, set: route,
+                       condition: { equals: { "app_id" => app_id, "state" => "live" } } },
+                     { update: :records, key: app_key(app_id), set: {
+                       "live_version" => deploy["previous_version"], "live_site_prefix" => deploy["previous_site_prefix"],
+                       "live_digest" => deploy["previous_digest"], "live_deploy_id" => deploy["previous_deploy_id"],
+                       "deployed_at" => deploy["previous_deployed_at"], "manifest" => deploy["previous_manifest"]
+                     }, condition: { equals: { "state" => "live", "live_deploy_id" => deploy["deploy_id"] } } },
+                     { check: :records, key: deploy_key(deploy["deploy_id"]), condition: { not_in: { "previous_retired" => [true] } } }
+                   ])
+      sync_written(app["name"], old)
     end
 
     # Makes the edge match the entry as it is now, as a write of it would.
@@ -176,33 +226,7 @@ module Hosting
       entry = @edge && name(name)
       return unless entry
       EdgeSites.sync(@edge, entry, entry, reread: -> { name(name) }, mark: ->(on) { mark_edge_stale(name, on) },
-                                          log: @log, **edge_notes(name))
-    end
-
-    # Whether no edge location can still serve a site's files under the
-    # prefix: the edge has named something else, or nothing, for
-    # EdgeSites::SETTLE seconds. An entry the edge never held names
-    # nothing.
-    def edge_released?(name, prefix)
-      entry = name(name)
-      return true unless entry
-      return false if entry["edge_target"] == prefix
-      @clock.call.to_i - entry["edge_moved_at"].to_i >= EdgeSites::SETTLE
-    end
-
-    # What the edge was last set to, and when it was last touched: before
-    # each change (touch) and after one succeeded (record). A note that
-    # fails is logged; an old target left in place keeps files longer, not
-    # shorter.
-    def edge_notes(name)
-      note = lambda do |set|
-        @kv.update(:names, { "name" => name }, set: set.merge("edge_moved_at" => @clock.call.to_i), condition: { exists: true })
-      rescue ConditionFailed
-        nil
-      rescue StandardError => e
-        @log.call({ "event" => "edge_note_failed", "name" => name, "error" => e.class.name })
-      end
-      { touch: -> { note.call({}) }, record: ->(target) { note.call({ "edge_target" => target }) } }
+                                          log: @log)
     end
 
     # An update's SET and ADD on an item, as DynamoDB applies them: ADD to
@@ -227,7 +251,7 @@ module Hosting
 
     # The hourly mend of the edge from the whole name table.
     def reconcile_edge
-      @edge && EdgeSites.reconcile(@edge, @kv.scan(:names), notes: ->(name) { edge_notes(name) })
+      @edge && EdgeSites.reconcile(@edge, @kv.scan(:names))
     end
 
     # --- The budget's stop (gate 1, HA-13) ---------------------------------
@@ -250,7 +274,14 @@ module Hosting
     end
 
     def update_grant(grant_id, set:, condition: {})
-      @kv.update(:records, { "pk" => "GRANT##{grant_id}", "sk" => "GRANT" }, set: set, condition: { exists: true }.merge(condition))
+      @kv.update(:records, grant_key(grant_id), set: set, condition: { exists: true }.merge(condition))
+    end
+
+    # A Waive's first write: the grant's deploy may no longer switch
+    # (switch!) or store a receipt (succeed_deploy), and its image may go
+    # (Images).
+    def revoke_grant(grant_id)
+      update_grant(grant_id, set: { "revoked" => true })
     end
 
     # Grants whose Waive's removal is running, for the hourly sweep.
@@ -258,43 +289,60 @@ module Hosting
       @kv.scan(:records).select { |item| item["sk"] == "GRANT" && item["removal"] == "running" }
     end
 
-    # A newer grant supersedes every earlier one of the app, written only
-    # while no deletion of its digest is under way (Images). Returns the
-    # app; raises ConditionFailed while one is.
-    def take_latest_grant(app_id, grant_id, digest)
-      @kv.update_checked(:records, app_key(app_id), set: { "latest_grant_id" => grant_id },
-                                                    checks: [[:records, image_key(app_id, digest),
-                                                              { below: { "deleting_until" => @clock.call.to_i } }]])
+    # A newer grant supersedes every earlier one of the app, in one
+    # transaction with checks that the app is not being removed, its
+    # account may deploy, and no deletion of the digest's image may still
+    # land (Images). Returns the app; ConditionFailed otherwise, whose
+    # failed indexes say which: 0 the app, 1 the image, 2 the account.
+    def take_latest_grant(app_id, grant_id, digest, account_id)
+      @kv.write_all([
+                     { update: :records, key: app_key(app_id), set: { "latest_grant_id" => grant_id },
+                       condition: { exists: true, not_in: { "state" => %w[removing removed] } } },
+                     { check: :records, key: image_key(app_id, digest), condition: { below: { "deleting_until" => @clock.call.to_i } } },
+                     { check: :records, key: account_key(account_id),
+                       condition: { not_in: { "state" => %w[disabled tearing_down torn_down] } } }
+                   ])
       app(app_id)
     end
 
     # --- Images being deleted (Images) ---------------------------------------
 
-    # A mark outlives a deletion whose function stopped for at most this.
-    IMAGE_DELETE_SECONDS = 120
+    # A mark lasts as long as the longest function that deletes an image
+    # may still be running (the deploy and teardown workers' 900 seconds,
+    # service.yaml) and the clocks of two functions: a deletion whose
+    # function stopped can no longer land once its mark has expired.
+    IMAGE_DELETE_SECONDS = 960
 
-    # Marks the app's digest as being deleted, only while the app's newest
-    # grant is latest_grant_id and the app is not live on the digest, in
-    # one transaction; ConditionFailed otherwise.
-    def begin_image_delete(app_id, digest, latest_grant_id)
+    # Marks the app's digest as being deleted by owner, only while no
+    # other deletion holds the mark, the app's newest grant is
+    # latest_grant_id and the app is not live on the digest, in one
+    # transaction; ConditionFailed otherwise.
+    def begin_image_delete(app_id, digest, latest_grant_id, owner)
+      now = @clock.call.to_i
       @kv.update_checked(:records, image_key(app_id, digest),
-                         set: { "deleting_until" => @clock.call.to_i + IMAGE_DELETE_SECONDS },
+                         set: { "deleting_until" => now + IMAGE_DELETE_SECONDS, "owner" => owner },
+                         condition: { below: { "deleting_until" => now } },
                          checks: [[:records, app_key(app_id), { exists: true, equals: { "latest_grant_id" => latest_grant_id },
                                                                 not_in: { "live_digest" => [digest] } }]])
     end
 
-    def end_image_delete(app_id, digest)
-      @kv.delete(:records, image_key(app_id, digest))
+    # Ends owner's mark once its deletion has been answered; another
+    # owner's mark is left alone.
+    def end_image_delete(app_id, digest, owner)
+      @kv.update(:records, image_key(app_id, digest), set: { "deleting_until" => 0 },
+                                                      condition: { equals: { "owner" => owner } })
+    rescue ConditionFailed
+      nil
     end
 
     def grant(grant_id)
-      @kv.get(:records, { "pk" => "GRANT##{grant_id}", "sk" => "GRANT" })
+      @kv.get(:records, grant_key(grant_id))
     end
 
     # One deploy per grant: the grant takes the deploy's ID only if it has
     # none. Returns the deploy the grant is bound to.
     def bind_deploy(grant_id, deploy)
-      @kv.update(:records, { "pk" => "GRANT##{grant_id}", "sk" => "GRANT" },
+      @kv.update(:records, grant_key(grant_id),
                  set: { "deploy_id" => deploy["deploy_id"] }, condition: { exists: true, equals: { "deploy_id" => nil } })
       @kv.put(:records, deploy.merge("pk" => "DEPLOY##{deploy["deploy_id"]}", "sk" => "DEPLOY"))
       deploy
@@ -335,10 +383,10 @@ module Hosting
     end
 
     # Ends a deploy as succeeded, with its receipt, only while it has not
-    # failed, its app is still live on this deploy and its account may
-    # still deploy, in one transaction: a take-down, a teardown, a lock or
-    # a newer deploy that got there first leaves the deploy without a
-    # receipt (ConditionFailed). Returns what was written, with no read
+    # failed, its app is still live on this deploy, its account may still
+    # deploy and its grant was not revoked, in one transaction: a
+    # take-down, a teardown, a lock, a newer deploy or a Waive that got
+    # there first leaves the deploy without a receipt (ConditionFailed). Returns what was written, with no read
     # after it that could fail a deploy that has succeeded.
     def succeed_deploy(deploy, set:)
       live_on_it = { equals: { "state" => "live", "live_deploy_id" => deploy["deploy_id"] } }
@@ -346,7 +394,8 @@ module Hosting
       @kv.update_checked(:records, { "pk" => "DEPLOY##{deploy["deploy_id"]}", "sk" => "DEPLOY" },
                          set: set, condition: { exists: true, not_in: { "state" => %w[failed] } },
                          checks: [[:records, app_key(deploy["app_id"]), live_on_it],
-                                  [:records, account_key(deploy["account_id"]), may_deploy]])
+                                  [:records, account_key(deploy["account_id"]), may_deploy],
+                                  [:records, grant_key(deploy["grant_id"]), { not_in: { "revoked" => [true] } }]])
       deploy.merge(set)
     end
 
@@ -399,6 +448,30 @@ module Hosting
          .select { |item| item["sk"].start_with?("UNPACK#") }
     end
 
+    # --- Repositories being made (HA-24) ----------------------------------
+
+    # A push grant's making of the app's image repository, recorded as the
+    # unpacks are: written only while the app is not being removed, in one
+    # transaction with that check, with the time by which the call that
+    # makes it has certainly ended. A removal marks the app first, reads
+    # these records afterwards, and deletes the repository once more after
+    # every one has ended (Remover#clear_repository).
+    def begin_repository_use(app_id, use_id, ends_by)
+      @kv.update_checked(:records, repository_key(app_id, use_id), set: { "use_id" => use_id, "until" => ends_by },
+                                                                  checks: [[:records, app_key(app_id),
+                                                                            { exists: true, not_in: { "state" => %w[removing removed] } }]])
+    end
+
+    def end_repository_use(app_id, use_id)
+      @kv.delete(:records, repository_key(app_id, use_id))
+    end
+
+    # Strongly consistent, as unpacks.
+    def repository_uses(app_id)
+      @kv.query(:records, index: nil, key: { "pk" => "APP##{app_id}" }, consistent: true)
+         .select { |item| item["sk"].start_with?("REPO#") }
+    end
+
     # --- Figures (HA-20) ---------------------------------------------------
 
     def put_day(app_id, day, counts)
@@ -426,6 +499,27 @@ module Hosting
     end
 
     private
+
+    # Syncs the edge from a name entry as it was before a transaction and
+    # as it is now. The transaction has been written, so a failure here is
+    # logged and left to the next sync or the hourly mend: a withdrawal
+    # that fails has marked the entry (EdgeSites).
+    def sync_written(name, old)
+      return unless @edge
+      key = { "name" => name }
+      EdgeSites.sync(@edge, old, @kv.get(:names, key), reread: -> { @kv.get(:names, key) },
+                                                       mark: ->(on) { mark_edge_stale(name, on) }, log: @log)
+    rescue StandardError => e
+      @log.call({ "event" => "edge_publish_failed", "name" => name, "error" => e.class.name })
+    end
+
+    def grant_key(grant_id)
+      { "pk" => "GRANT##{grant_id}", "sk" => "GRANT" }
+    end
+
+    def repository_key(app_id, use_id)
+      { "pk" => "APP##{app_id}", "sk" => "REPO##{use_id}" }
+    end
 
     def deploy_key(deploy_id)
       { "pk" => "DEPLOY##{deploy_id}", "sk" => "DEPLOY" }

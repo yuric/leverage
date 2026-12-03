@@ -2922,8 +2922,13 @@ skeleton's pull request description, as rule AR-004 asks.
     automatic recovery: it fails such a deploy, and starts again a removal
     or a cleanup whose worker stopped, so these can take up to about an
     hour and a quarter to end. A grant for a digest whose image is being
-    deleted is refused for about a second and retried. The owner can
-    choose other limits, or a schedule of its own for the sweep.
+    deleted is refused and retried until the deletion ends, or for at
+    most 16 minutes when its worker stopped. Each app keeps the version
+    a redeploy replaced, with its image and files, until the next
+    redeploy, so a Waive after the Mac refused a receipt can put it back;
+    a Waive that cannot put an earlier version back leaves the app live.
+    The owner can choose other limits, or a schedule of its own for the
+    sweep.
 
 <!-- markdownlint-disable-next-line MD029 -->
 50. **What the Subscription page says in a build with no subscription

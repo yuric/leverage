@@ -706,8 +706,10 @@ class FailureAlarmsTest(unittest.TestCase):
         "deploy_stale": "the deploy is failed 16 minutes after its step began, on its owner's read or by the hourly "
                         "sweep (Store::DEPLOY_STALE_SECONDS); its worker had stopped, and the owner sees the "
                         "deploy fail",
-        "edge_note_failed": "a note of what the edge was set to; an old note keeps a site's previous files longer, "
-                            "never shorter, and the next change or the hourly mend writes it again",
+        "edge_list_failed": "a look at the edge key value store before deleting a site's previous files; a failed "
+                            "look keeps them, and the hourly sweep tries the cleanup again",
+        "deploy_restore_unknown": "not a failure: a Waive of a live deploy whose earlier version cannot be put back "
+                                  "keeps it live and deletes nothing (hosting-api.md, Remove a task's app)",
         "sweep_failed": "re-raised at the end of the hourly sweep (jobs.rb, sweep), so the figures function's Errors "
                         "alarm counts it",
         "database_close_step_failed": "the best-effort steps of closing a full database, not counted on (HA-12); "
@@ -1413,6 +1415,27 @@ class SweepTest(unittest.TestCase):
         roles = "\n".join(resource_block((HERE / "roles.yaml").read_text(), "JobsRole") or [])
         self.assertIn("RoleName: leverage-hosting-jobs", roles)
         self.assertIn(":function:leverage-hosting-teardown'", roles)
+
+
+
+class MarksOutliveTheirFunctionsTest(unittest.TestCase):
+    """A mark that holds grants back lasts as long as the function whose
+    call it covers may still run (hosting/lib/hosting/store.rb and
+    control_api.rb): an image deletion by the deploy or teardown worker,
+    the making of a repository by the control function."""
+
+    constant = UnpackerTimeoutTest.constant
+    timeout = UnpackerTimeoutTest.timeout
+
+    def test_an_image_deletion_mark_outlives_both_workers(self):
+        mark = self.constant("store.rb", "IMAGE_DELETE_SECONDS")
+        self.assertGreaterEqual(mark, max(self.timeout("Deploy"), self.timeout("Teardown")) + 60)
+
+    def test_a_repository_use_outlives_the_control_function(self):
+        use = self.constant("control_api.rb", "REPOSITORY_USE_SECONDS")
+        self.assertGreaterEqual(use, self.timeout("Control") + 60)
+        # And a removal waits it out within one run.
+        self.assertLess(use, self.constant("remover.rb", "UNPACK_PATIENCE"))
 
 
 if __name__ == "__main__":

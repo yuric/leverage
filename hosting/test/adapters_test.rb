@@ -78,11 +78,14 @@ class AdaptersTest < Minitest::Test
   def test_the_receipt_and_the_unpack_record_are_written_with_their_checks
     client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
     store = Hosting::Store.new(Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" }))
-    deploy = { "deploy_id" => "deploy_d", "app_id" => "appa", "account_id" => "acct" }
+    deploy = { "deploy_id" => "deploy_d", "app_id" => "appa", "account_id" => "acct", "grant_id" => "grant_g" }
     store.succeed_deploy(deploy, set: { "state" => "succeeded" })
     transaction = client.api_requests.find { |request| request[:operation_name] == :transact_write_items }[:params][:transact_items]
-    app, account, update = transaction
-    assert_equal 3, transaction.length
+    app, account, grant, update = transaction
+    assert_equal 4, transaction.length
+    assert_equal [{ "pk" => { s: "GRANT#grant_g" }, "sk" => { s: "GRANT" } }, "(attribute_not_exists(#c1) OR NOT #c1 IN (:c2))",
+                  { "#c1" => "revoked" }, { ":c2" => { bool: true } }],
+                 grant[:condition_check].values_at(:key, :condition_expression, :expression_attribute_names, :expression_attribute_values)
     assert_equal [{ "pk" => { s: "APP#appa" }, "sk" => { s: "APP" } }, "#c1 = :c2 AND #c3 = :c4",
                   { "#c1" => "state", "#c3" => "live_deploy_id" }, { ":c2" => { s: "live" }, ":c4" => { s: "deploy_d" } }],
                  app[:condition_check].values_at(:key, :condition_expression, :expression_attribute_names, :expression_attribute_values)
