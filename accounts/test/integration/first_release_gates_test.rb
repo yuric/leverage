@@ -3,8 +3,8 @@ require "test_helper"
 # Checks of docs/first-public-release.md that the account service proves on
 # its own: a verification link works once, and nothing about an address that
 # is not verified (a request from that address, or a session issued before
-# the address stopped being verified) can delete an account or grant
-# workspace access.
+# the address stopped being verified, or a grant issued before then) can
+# delete an account or grant workspace access.
 class FirstReleaseGatesTest < ActionDispatch::IntegrationTest
   EMAIL = "first-release@example.test"
   PASSWORD = "a long example passphrase"
@@ -58,5 +58,18 @@ class FirstReleaseGatesTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
     assert User.exists?(unverified.id)
     assert_empty WorkspaceGrant.all
+  end
+
+  test "a workspace grant issued while verified cannot be redeemed once the address is no longer verified" do
+    user = User.create!(email_address: EMAIL, password: PASSWORD, verified_at: Time.current)
+    native = UserSession.issue(user, "native")
+    post "/workspace_grants", headers: { "Authorization" => "Bearer #{native}" }
+    assert_response :success
+    grant = response.parsed_body.fetch("grant")
+
+    user.update!(verified_at: nil)
+    post "/workspace_grants/redeem", headers: { "Authorization" => "Bearer #{grant}", "Accept" => "application/json" }
+    assert_response :unauthorized
+    refute_includes response.body, user.id
   end
 end
