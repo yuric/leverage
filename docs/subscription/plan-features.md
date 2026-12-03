@@ -45,13 +45,15 @@ unlimited. "Off" means the plan does not include the feature.
 | --- | --- | --- | --- | --- |
 | Agents | 3 | 5 | 8 | unlimited |
 | API tokens | 1 | 2 | 5 | unlimited |
-| Hosted apps | off | off | 1 | 10 |
+| Hosted apps | 1 | 1 | 1 | 10 |
 | Chat and delegation | off | on | on | on |
 | Analytics | off | on | on | on |
 | Imaginarium | on | on | on | on |
 
 Three agents let an owner with no subscription finish the Core loop: two
 General agents on two providers, the second reviewing, and one more.
+Every account gets one free hosted app, as the owner decided on 1 December
+2026 (HA-18).
 
 ## The admin page
 
@@ -84,7 +86,8 @@ is unchanged.
       "agents": { "enabled": true, "limit": 3 },
       "chat": { "enabled": false, "limit": null }
     },
-    "feature_lines": ["Up to 3 agents", "1 API token", "Imaginarium"]
+    "feature_lines": ["Up to 3 agents", "1 API token", "1 hosted app",
+      "Imaginarium"]
   },
   "plans": [
     {
