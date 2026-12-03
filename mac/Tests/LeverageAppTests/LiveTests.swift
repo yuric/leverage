@@ -37,6 +37,82 @@ struct LiveTests {
         #endif
     }
 
+    /// A subscription file as a public build leaves it: a failed payment and
+    /// an owner's note, which stay on this Mac (FR-023).
+    @MainActor private func savedSubscription(in folder: URL) throws -> (file: URL, snapshot: SubscriptionSnapshot) {
+        var snapshot = SubscriptionSnapshot(.paymentDue(SubscriptionModelTests.declined))
+        snapshot.localNotes = [InboxNote(
+            id: UUID(), inboxItemID: SubscriptionModel.itemID, text: "Check the company card.",
+            createdAt: Date(timeIntervalSince1970: 1_800_000_000))]
+        let file = folder.appendingPathComponent("subscription.json")
+        try JSONEncoder.subscription.encode(snapshot).write(to: file)
+        return (file, snapshot)
+    }
+
+    #if !LEVERAGE_PUBLIC_RELEASE
+    @Test("a build with no subscription service shows no subscription, whatever file a public build left")
+    @MainActor func noServiceShowsNoSubscription() throws {
+        guard Live.servicesAreBuilt else { return }
+        let folder = try TemporaryFolder(prefix: "leverage-live")
+        defer { folder.remove() }
+        _ = try savedSubscription(in: folder.url)
+        let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
+        let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
+        let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
+        let model = SubscriptionModel(
+            store: runtime.subscriptionStore, plansStore: runtime.subscriptionPlansStore,
+            service: runtime.subscriptionService, notifier: FakeNotifier())
+        #expect(model.state == .none)
+        #expect(model.needsYouRow == nil)
+        #expect(model.snapshot.localNotes.isEmpty)
+    }
+
+    @Test("a build with no subscription service leaves the saved subscription file as it was")
+    @MainActor func noServiceLeavesTheFileAlone() async throws {
+        guard Live.servicesAreBuilt else { return }
+        let folder = try TemporaryFolder(prefix: "leverage-live")
+        defer { folder.remove() }
+        let (file, _) = try savedSubscription(in: folder.url)
+        let before = try Data(contentsOf: file)
+        let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
+        let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
+        let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
+        let model = SubscriptionModel(
+            store: runtime.subscriptionStore, plansStore: runtime.subscriptionPlansStore,
+            service: runtime.subscriptionService, notifier: FakeNotifier())
+        await model.refresh()
+        try runtime.subscriptionStore.save(SubscriptionSnapshot(.paymentDue(SubscriptionModelTests.declined)))
+        #expect(try Data(contentsOf: file) == before)
+    }
+    #else
+    @Test("a build with the subscription service still reads the saved subscription file")
+    @MainActor func serviceReadsTheFile() throws {
+        guard Live.servicesAreBuilt else { return }
+        let folder = try TemporaryFolder(prefix: "leverage-live")
+        defer { folder.remove() }
+        let (_, saved) = try savedSubscription(in: folder.url)
+        let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
+        let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
+        let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
+        #expect(runtime.subscriptionStore.load() == saved)
+    }
+    #endif
+
+    @Test("a model with a service reads the saved file at first load and writes the service's answer back")
+    @MainActor func serviceReadsAndWrites() async throws {
+        let folder = try TemporaryFolder(prefix: "leverage-live")
+        defer { folder.remove() }
+        let (file, saved) = try savedSubscription(in: folder.url)
+        let store = DiskSnapshotStore(file: file)
+        let service = FakeSubscriptionService()
+        service.answer(.active(plan: .plus, renewsOn: SubscriptionModelTests.day("2027-02-15")))
+        let model = SubscriptionModel(store: store, service: service, notifier: FakeNotifier())
+        #expect(model.snapshot == saved)
+        await model.refresh()
+        let after = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Data(contentsOf: file))
+        #expect(after.state == .active(plan: .plus, renewsOn: SubscriptionModelTests.day("2027-02-15")))
+    }
+
     #if LEVERAGE_PUBLIC_RELEASE
     @Test("the compiled release refuses missing or mismatched bundle identity")
     func compiledBundleIdentity() throws {
@@ -248,5 +324,18 @@ struct RuntimeFakesTests {
         #expect(await helper.state() == .notStarted)
         try sessions.save("made-up-session-token")
         #expect(try sessions.load() == "made-up-session-token")
+    }
+}
+
+/// The stored subscription as `SubscriptionStore` keeps it, for a test that
+/// does not link the services lane.
+private final class DiskSnapshotStore: SubscriptionStoring, @unchecked Sendable {
+    let file: URL
+    init(file: URL) { self.file = file }
+    func load() -> SubscriptionSnapshot {
+        (try? JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Data(contentsOf: file))) ?? .none
+    }
+    func save(_ snapshot: SubscriptionSnapshot) throws {
+        try JSONEncoder.subscription.encode(snapshot).write(to: file, options: .atomic)
     }
 }

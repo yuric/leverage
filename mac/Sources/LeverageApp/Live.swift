@@ -159,6 +159,8 @@ enum Live {
         let sessions: any SessionStoring = MemorySessionStore()
         // The subscription service, with the hosted session's bearer (ADR 0023).
         let subscriptionService: any SubscriptionServiceClient = HostedSubscriptionClient(sessions: hostedSessions)
+        // Its state is kept in the support folder (FR-023).
+        let subscriptionStore: any SubscriptionStoring = SubscriptionStore(folder: support)
         // The hosting service's control API, with the same hosted session,
         // read for each call (FR-181, FR-188), at the compiled-in control host.
         let hosting: (any HostingAPI)? = HostedEndpoints.hostingURL(environment: environment)
@@ -170,6 +172,9 @@ enum Live {
         // No hosted session, so no subscription service: no subscription,
         // and the page says subscriptions are not available.
         let subscriptionService: any SubscriptionServiceClient = NoSubscriptionService()
+        // Nor does it read or write the public build's saved subscription:
+        // its state is kept in memory, so the file on disk is left as it was.
+        let subscriptionStore: any SubscriptionStoring = InMemorySubscriptionStore()
         // No hosted session, so no live app is read: the Live app card shows
         // every state but the app's address, Share and the QR code.
         let hosting: (any HostingAPI)? = nil
@@ -179,7 +184,7 @@ enum Live {
             releaseGate: releaseGate, hostedAccount: hostedAccount, server: server, helper: helper, sessions: sessions,
             notifier: UserNotifier.make(bundleURL: settings.bundleURL, environment: environment),
             inboxCursor: InboxCursorStore(folder: support), setupProgress: SetupProgressStore(folder: support),
-            subscriptionStore: SubscriptionStore(folder: support),
+            subscriptionStore: subscriptionStore,
             subscriptionPlansStore: SubscriptionPlansStore(folder: support), subscriptionService: subscriptionService,
             hosting: hosting, lock: lock)
         #else
