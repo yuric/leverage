@@ -473,8 +473,9 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   entry updates the store (the control, jobs and deploy roles hold
   `leverage-hosting-edge-writes`), and the hourly figures reconcile
   it. Every write names the store's ETag and is checked against the name
-  entry after reading it; a withdrawal, and the deletion of a site's
-  previous files, write the key `_fence` to change the ETag, so a write
+  entry after reading it; a withdrawal (before it deletes the name), and
+  the deletion of a site's previous files, write the key `_fence` to
+  change the ETag, so a write
   still in flight fails and is checked again
   ([hosting-api.md](../../docs/hosted-apps/hosting-api.md)). No app's
   name holds `_`, so the viewer function never looks `_fence` up.
@@ -485,12 +486,13 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   name entry's withdrawal-pending mark fail, or when the read of the
   entry after a successful publish fails. The hourly job fails, and its
   alarm fires, when any name's mend fails.
-- A deploy's switch is not sent after minute 15 of the deploy, and the
-  worker waits for its answer no longer than the time left. DynamoDB may
-  still commit a transaction whose answer did not come, a little after
-  minute 15; the worker reads the deploy back and, when the switch
-  committed, mends the edge and goes on to the receipt. So minute 15 is
-  the submission deadline, not a hard cutoff for going live.
+- A deploy's switch is not sent after minute 15 of the deploy. Its
+  connection, TLS and read waits are each bounded by the time left, not
+  their sum, and DynamoDB may still commit a transaction whose answer did
+  not come. The worker reads the deploy back and fails it only while it
+  is unswitched; when the switch committed, it mends the edge and goes on
+  to the receipt. So minute 15 is the submission deadline, not a cutoff
+  for going live.
 - The router's reserved concurrency (`RouterConcurrency`, 50) caps every
   app's visits together, not each app's: one busy app slows the others.
 - A WAFv2 web ACL, `leverage-hosting-apps`, is on the distribution, with a
@@ -583,7 +585,9 @@ neither list holds.
   database, which HA-12 does not count on.
 - `budget_stop` and `edge_reconciled`: not failures.
 - `deploy_duplicate_worker`: not a failure; a second delivery of the
-  deploy worker met the first one's publication and stopped.
+  deploy worker found the first one holding the deploy and stopped.
+- `deploy_switch_found`: not a failure; a switch whose answer was lost
+  had committed, and the deploy went on to its receipt.
 
 An invoke of the site unpacker that fails in transport, before Lambda
 receives it, has no Lambda metric; the deploy worker's

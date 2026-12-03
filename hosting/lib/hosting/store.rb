@@ -200,18 +200,20 @@ module Hosting
                        condition: { exists: true, equals: { "latest_grant_id" => deploy["grant_id"], "live_deploy_id" => live_deploy_id },
                                     not_in: { "state" => %w[removing removed] } } },
                      { update: :records, key: deploy_key(deploy["deploy_id"]), set: replaced.merge("switched" => true),
-                       condition: { exists: true, not_in: { "state" => %w[succeeded failed] } } },
+                       condition: { exists: true, equals: { "switched" => nil }, not_in: { "state" => %w[succeeded failed] } } },
                      { check: :records, key: grant_key(deploy["grant_id"]), condition: { exists: true, not_in: { "revoked" => [true] } } }
                    ], timeout: time_left(deadline))
       sync_written(app_name, old)
       deploy.merge(replaced, "switched" => true)
-    rescue ConditionFailed, PastDeadline
+    rescue PastDeadline
       raise
     rescue StandardError
-      # No answer (a timeout or a lost connection): the transaction may
-      # have committed. The deploy is read back; when its switched mark is
-      # there, the switch happened and the edge is mended from the name
-      # entry as it is now. Otherwise the error stands.
+      # Refused, or no answer (a timeout or a lost connection), after
+      # which the transaction may have committed. The deploy is read back;
+      # when its switched mark is there, the switch happened (this call's,
+      # or an earlier one of the deploy: the mark is written only once,
+      # so what it replaced is never overwritten), and the edge is mended
+      # from the name entry as it is now. Otherwise the error stands.
       read = deploy(deploy["deploy_id"])
       raise unless read && read["switched"]
       resync_edge(app_name)
@@ -266,8 +268,8 @@ module Hosting
       entry = name(name)
       if entry.nil?
         return unless held
-        @edge.delete(name)
         @edge.invalidate
+        @edge.delete(name)
         return :withdrawn
       end
       sync_edge(name, held ? { "name" => name, EdgeSites::STALE => true } : entry, entry)
@@ -436,6 +438,17 @@ module Hosting
 
     # condition: in the store's condition language; the deploy worker's
     # writes of a step hold only while the deploy has not finished.
+    # The claim of a deploy's publication (Deployer#record_version): the
+    # deploy's update, only while its grant is there and not revoked, in
+    # one write. A Waive that read the grant before a start bound it
+    # revokes the grant without failing the deploy; no version is
+    # published after that.
+    def claim_publication(deploy, set:, condition:)
+      @kv.update_checked(:records, deploy_key(deploy["deploy_id"]), set: set, condition: condition,
+                                                                    checks: [[:records, grant_key(deploy["grant_id"]),
+                                                                              { exists: true, not_in: { "revoked" => [true] } }]])
+    end
+
     def update_deploy(deploy_id, set: {}, remove: [], condition: nil)
       @kv.update(:records, deploy_key(deploy_id), set: set, remove: remove, condition: condition)
     end
@@ -460,9 +473,14 @@ module Hosting
     # Ends a deploy as failed unless it has already ended, so a stored
     # receipt is never left on a failed deploy. Returns the deploy as it is
     # stored.
-    def fail_deploy(deploy_id, set:)
-      @kv.update(:records, { "pk" => "DEPLOY##{deploy_id}", "sk" => "DEPLOY" },
-                 set: set, condition: { not_in: { "state" => %w[succeeded failed] } })
+    #
+    # unswitched: only while the deploy has not switched, for a failure of
+    # a deploy its worker last read unswitched: a switch whose answer was
+    # lost may have committed since (Deployer#settle_failure).
+    def fail_deploy(deploy_id, set:, unswitched: false)
+      condition = { not_in: { "state" => %w[succeeded failed] } }
+      condition[:equals] = { "switched" => nil } if unswitched
+      @kv.update(:records, { "pk" => "DEPLOY##{deploy_id}", "sk" => "DEPLOY" }, set: set, condition: condition)
     rescue ConditionFailed
       deploy(deploy_id)
     end

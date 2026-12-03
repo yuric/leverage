@@ -321,8 +321,11 @@ Response `202 Accepted` for a new deploy, `200 OK` when the grant already
 has one: [the deploy object](#the-deploy-object). The grant's binding to
 its deploy and the deploy itself are written in one transaction, so a
 call whose answer was lost is repeated and answered the deploy. While
-that deploy is still `queued`, a repeat asks its worker again; a second
-delivery of the worker never publishes beside the first one.
+that deploy is still `queued`, a repeat, or a call that lost the binding
+to another at the same moment, asks its worker again. Only one delivery
+of the worker runs a deploy's steps at a time: another stops before doing
+anything, until the first's hold has passed (the worker's 15-minute
+timeout).
 
 Refusals, besides the session's: `404 not_found` for a grant of another
 account or none; `409 grant_expired` after the grant's `expires_at`; `409
@@ -399,16 +402,19 @@ reports to the server at least every 30 seconds.
   [the receipt](#the-receipt).
 - No step up to and including `switch` begins more than 15 minutes after
   `started_at`: a worker that would (one delivered late, or a retry) fails
-  the deploy with `internal` instead. The deadline is enforced where the
-  switch is submitted: its transaction is not sent after minute 15, and
-  the worker waits for its answer no longer than the time left. A
-  transaction sent in time whose answer did not come may still have
-  committed, a little after minute 15, so the switch is not a hard cutoff
-  at minute 15. The worker reads such a deploy back: when its switch
-  committed, the edge is mended from the name entry and the deploy goes on
-  to its receipt; otherwise it fails. A deploy already switched goes on to
-  its receipt. The helper follows a deploy for 17 minutes; that a late
-  commit always lands within them is not verified against DynamoDB.
+  the deploy with `internal` instead. The deadline is enforced only where
+  the switch is submitted: its transaction is not sent after minute 15.
+  The connection, TLS and read waits for its answer are each bounded by
+  the time left, not their sum, and a transaction whose answer did not
+  come may still commit later, so the switch can land after minute 15.
+  The worker reads such a deploy back: when its switch committed, the edge
+  is mended from the name entry and the deploy goes on to its receipt.
+  The deploy is failed only while it is still unswitched, so a switch that
+  commits after that read is not recorded as failed either: the deploy
+  goes on to its receipt. A deploy already switched goes on to its
+  receipt, and a switch is recorded only once, so what it replaced stays.
+  The helper follows a deploy for 17 minutes; that a late commit always
+  lands within them is not verified against DynamoDB.
 - A deploy that is `queued` or `running` and whose `step_started_at` is
   more than 16 minutes old has no worker left (the deploy worker stops
   after 15 minutes, and each step sets `step_started_at`): its own
@@ -600,8 +606,10 @@ Request:
   unpacking its files when the Waive came records them afterwards, so the
   removal first waits until neither may still be under way, and stays
   `running` meanwhile. It deletes the deploy's recorded version and every
-  version of the app's function whose description is the deploy's ID, so
-  a version whose publication answered nothing goes too; a static deploy's files go even when its unpacker
+  version of the app's function whose description is the deploy's ID. A
+  publication that answered nothing keeps its mark for 16 minutes, and the
+  removal stays `running` until that has passed and Lambda has been asked
+  for the deploy's versions again, so such a version goes too; a static deploy's files go even when its unpacker
   never answered. An image goes only if neither the live version nor
   the version a Waive of it would put back uses it; while another
   deletion of the same image may still land, the removal stays `running`
@@ -1145,11 +1153,12 @@ mending each name they find amiss from its entry as it is then, not as
 their scan read it, and the hourly job fails when a mend failed. Every
 write of the store names the store's current ETag and is checked against
 the name entry after that ETag is read: it is made only while the entry
-is publishable and names the prefix written. A withdrawal, and a
-deletion of a site's previous files, change the store's ETag once the
-entry has moved, so a write already past its check fails on its stale
-ETag, and its next attempt finds the entry moved and stops: a completed
-withdrawal wins over every write still in flight. A site's previous files
+is publishable and names the prefix written. A withdrawal (before it
+deletes the name), and a deletion of a site's previous files, change the
+store's ETag once the entry has moved, so a write already past its check
+fails on its stale ETag, and its next attempt finds the entry moved and
+stops; a write that landed before is deleted. A completed withdrawal wins
+over every write still in flight, whether or not the name was there. A site's previous files
 are deleted only after that change and two looks at the store itself, 60
 seconds apart, that found it not naming them; a look that fails keeps
 them. So the edge never serves files that are gone. That a write with a

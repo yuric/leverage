@@ -11,8 +11,8 @@
   deadline, and a switch whose answer was lost is read back instead of
   failing the deploy.
 - Hosted apps: a deploy whose start answered nothing is answered when the
-  start is repeated, and a second delivery of the deploy worker no longer
-  publishes a version beside the first.
+  start is repeated, and a second delivery of the deploy worker stops
+  while the first runs the deploy.
 - Hosted apps: Waive finds a grant however long after its issue, also
   one whose push failed, and a grant the app does not know is refused as
   `grant_not_found` rather than as a missing app.

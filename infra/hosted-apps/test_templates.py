@@ -707,6 +707,9 @@ class FailureAlarmsTest(unittest.TestCase):
         "deploy_duplicate_worker": "not a failure: a second delivery of the deploy worker met the first one's "
                                    "publication and stopped; the first goes on with the deploy "
                                    "(deployer.rb, record_version)",
+        "deploy_switch_found": "not a failure: a switch whose answer was lost had committed after its read back, "
+                               "and the deploy goes on to its receipt (deployer.rb, settle_failure); a switch that "
+                               "raised has logged deploy_error first, which is counted",
         "deploy_restored": "not a failure: a Waive put back the version that was live before a failed update (HA-11)",
         "removal_restarted": "not a failure: the next Remove app, Waive or Take down, or the hourly sweep, starts a "
                              "removal whose worker failed every attempt again",

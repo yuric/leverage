@@ -385,8 +385,11 @@ class LifecycleRacesTest < Minitest::Test
     assert_equal ["1"], @w.functions.functions["app-#{app_id}"][:versions].keys
   end
 
-  # Finding 4: a publication whose answer was lost made a version no record
-  # names; the version carries its deploy, and a Waive finds it by that.
+  # Finding 4, and finding 3 of the second review: a publication whose
+  # answer was lost made a version no record names, and Lambda lists it
+  # only after the removal's first look. The publication's mark is kept,
+  # so the removal looks again once it has passed, and finds the version
+  # by its deploy.
   def test_a_waive_finds_a_version_whose_publication_answer_was_lost
     first = @w.deploy!
     app_id = first["app"]["app_id"]
@@ -397,12 +400,24 @@ class LifecycleRacesTest < Minitest::Test
       original.call(config)
       raise "made-up lost answer"
     end
+    listed = functions.method(:versions_described)
+    looks = 0
+    functions.define_singleton_method(:versions_described) do |name, description|
+      looks += 1
+      looks == 1 ? [] : listed.call(name, description)
+    end
     Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
     functions.define_singleton_method(:publish, original)
     assert_equal "function_failed", @w.store.deploy(started["deploy_id"]).dig("failure", "code")
     assert @w.functions.functions["app-#{app_id}"][:versions].key?("2")
     waive(grant["grant_id"])
-    @w.run_teardown_worker
+    2.times do
+      @w.run_teardown_worker
+    rescue Hosting::RemovalUnfinished
+      nil
+    end
+    Hosting::Remover.new(@w.deps).run_deploy_removal(grant["grant_id"])
+    assert_operator looks, :>=, 2
     assert_equal "done", @w.store.grant(grant["grant_id"])["removal"]
     assert_equal ["1"], @w.functions.functions["app-#{app_id}"][:versions].keys
   end
@@ -466,6 +481,166 @@ class LifecycleRacesTest < Minitest::Test
     Hosting::Jobs.new(@w.deps).send(:reconcile_edge)
     assert(@w.lines.any? { |line| line["event"] == "edge_reconcile_failed" })
     refute(@w.lines.any? { |line| line["event"] == "edge_reconciled" && line["published"].to_i.positive? })
+  end
+
+  # --- Second review of #265 ---------------------------------------------
+
+  # Finding 1: Share off of a name that is not at the edge, while a write
+  # of it is past its fence. The write lands between the delete (which
+  # changes nothing, the name being absent) and the rest of the
+  # withdrawal; the ETag must already have changed, so it fails.
+  def test_a_write_between_share_offs_steps_never_leaves_the_site_public
+    first = @w.deploy!(manifest: STATIC)
+    name = first["app"]["name"]
+    share
+    prefix = @w.edge.entries.fetch(name)
+    @w.edge.entries.clear # the share's own publish never landed
+    edge = @w.edge
+    seen = edge.etag # read by a write that then passed its fence
+    original = edge.method(:delete)
+    tried = false
+    edge.define_singleton_method(:delete) do |key|
+      result = original.call(key)
+      unless tried
+        tried = true
+        land(name, prefix, seen)
+      end
+      result
+    end
+    @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => false })
+    assert tried
+    assert_empty @w.edge.entries, "the site stayed public after Share off"
+  end
+
+  # Finding 4: a second delivery of the deploy worker while the first is
+  # still running stops before any side effect, and the deploy keeps the
+  # deploy before it as its predecessor, so a Waive puts that one back.
+  def test_a_second_delivery_stops_before_any_side_effect
+    first = @w.deploy!
+    grant, started = started_deploy(digest: World::OTHER_DIGEST)
+    store = @w.store
+    world = @w
+    original = store.method(:switch!)
+    nested = false
+    store.define_singleton_method(:switch!) do |*arguments, **options|
+      unless nested
+        nested = true
+        Hosting::Deployer.new(world.deps).run(started["deploy_id"])
+      end
+      original.call(*arguments, **options)
+    end
+    Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    assert nested
+    assert(@w.lines.any? { |line| line["event"] == "deploy_duplicate_worker" })
+    deploy = @w.store.deploy(started["deploy_id"])
+    assert_equal ["succeeded", first["deploy_id"]], deploy.values_at("state", "previous_deploy_id")
+    waive(grant["grant_id"])
+    @w.run_teardown_worker
+    assert_equal first["deploy_id"], @w.store.app(first["app"]["app_id"])["live_deploy_id"]
+  end
+
+  # Finding 4: a switch made again for a deploy already switched (two
+  # deliveries that both reached it) returns the original predecessor and
+  # never records the deploy as its own.
+  def test_a_repeated_switch_keeps_the_original_predecessor
+    first = @w.deploy!
+    _, started = started_deploy(digest: World::OTHER_DIGEST)
+    id = started["deploy_id"]
+    store = @w.store
+    original = store.method(:switch!)
+    again = nil
+    store.define_singleton_method(:switch!) do |deploy, name, **options|
+      original.call(deploy, name, **options)
+      # The second delivery read the app live on this deploy.
+      again = original.call(deploy, name, **options, live_deploy_id: id,
+                                                     replaced: options[:replaced].merge("previous_deploy_id" => id))
+    end
+    Hosting::Deployer.new(@w.deps).run(id)
+    assert_equal first["deploy_id"], again["previous_deploy_id"]
+    assert_equal first["deploy_id"], @w.store.deploy(id)["previous_deploy_id"]
+  end
+
+  # Finding 5: the switch's answer is lost before it commits, the read
+  # back finds it not switched, and the commit lands before the failure
+  # is written. The failure must not land on a switched deploy; the
+  # deploy goes on to its receipt.
+  def test_a_switch_that_commits_after_its_read_back_is_not_failed
+    @w.deploy!
+    _, started = started_deploy(digest: World::OTHER_DIGEST)
+    kv = @w.kv
+    store = @w.store
+    original = kv.method(:write_all)
+    pending = nil
+    kv.define_singleton_method(:write_all) do |writes, **options|
+      if pending.nil? && writes.any? { |write| write.dig(:set, "switched") }
+        pending = [writes, options]
+        raise "made-up lost answer"
+      end
+      original.call(writes, **options)
+    end
+    failing = store.method(:fail_deploy)
+    store.define_singleton_method(:fail_deploy) do |*arguments, **options|
+      if pending
+        original.call(pending[0], **pending[1]) # the commit lands now
+        pending = false
+      end
+      failing.call(*arguments, **options)
+    end
+    Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    assert_equal false, pending
+    deploy = @w.store.deploy(started["deploy_id"])
+    assert_equal "succeeded", deploy["state"]
+    refute_nil deploy["receipt"]
+  end
+
+  # Finding 3: a Waive that read the grant unbound revokes it without
+  # failing the deploy, which a start then binds. The publication's claim
+  # checks the revocation, so no version is published.
+  def test_no_version_is_published_under_a_revoked_grant
+    @w.deploy!
+    grant, started = started_deploy(digest: World::OTHER_DIGEST)
+    kv = @w.kv
+    store = @w.store
+    revoke = lambda do |set|
+      return unless set.key?("publishing_until") && !store.grant(grant["grant_id"])["revoked"]
+      kv.update(:records, { "pk" => "GRANT##{grant["grant_id"]}", "sk" => "GRANT" }, set: { "revoked" => true })
+    end
+    update = kv.method(:update)
+    kv.define_singleton_method(:update) do |table, key, set: {}, **options|
+      revoke.call(set)
+      update.call(table, key, set: set, **options)
+    end
+    checked = kv.method(:update_checked)
+    kv.define_singleton_method(:update_checked) do |table, key, set: {}, **options|
+      revoke.call(set)
+      checked.call(table, key, set: set, **options)
+    end
+    Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    assert @w.store.grant(grant["grant_id"])["revoked"]
+    assert_equal 1, @w.journal.count { |step| step[0] == :publish }, "a version was published under a revoked grant"
+    assert_equal "superseded", @w.store.deploy(started["deploy_id"]).dig("failure", "code")
+  end
+
+  # Finding 7: two starts at once; the one that loses the bind answers the
+  # winner's deploy, and when the winner stopped before asking its worker
+  # (it bound, then its answer was lost), the loser asks it.
+  def test_a_start_that_loses_the_bind_asks_the_queued_deploys_worker
+    _, grant = @w.grant
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST)
+    store = @w.store
+    original = store.method(:bind_deploy)
+    winner = nil
+    store.define_singleton_method(:bind_deploy) do |grant_id, deploy|
+      unless winner
+        winner = deploy.merge("deploy_id" => Hosting::Ids.deploy_id)
+        original.call(grant_id, winner) # the other start, which then stopped
+      end
+      original.call(grant_id, deploy)
+    end
+    status, deploy = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+    assert_equal [200, winner["deploy_id"]], [status, deploy["deploy_id"]]
+    assert(@w.functions.async.any? { |name, payload| name == "leverage-hosting-deploy" && payload["deploy_id"] == winner["deploy_id"] },
+           "the winner's worker is asked")
   end
 
   private

@@ -104,13 +104,14 @@ module Hosting
     # a Make private that landed meanwhile is not followed by a withdrawal.
     # Either way the site can stay at the edge until that reconcile.
     #
-    # The withdrawal then changes the store's ETag once more
-    # (Edge#invalidate), whether or not the name was there, so a write of
-    # the name already past its fence fails and checks the entry again.
+    # The withdrawal first changes the store's ETag (Edge#invalidate), and
+    # only then deletes the name: a write of the name already past its
+    # fence then fails, whether or not the name was there, and checks the
+    # entry again; one that landed before is deleted.
     def withdraw(edge, name, stale, mark:)
       begin
-        edge.delete(name)
         edge.invalidate
+        edge.delete(name)
       rescue StandardError
         mark.call(true)
         raise

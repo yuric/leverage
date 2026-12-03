@@ -253,6 +253,10 @@ module Hosting
             @store.update_deploy(live["deploy_id"], set: { "previous_retired" => true })
           end
           delete_versions!(app, deploy)
+          # A publication whose answer was lost keeps its mark; once it has
+          # passed, Lambda is asked again for the deploy's versions.
+          wait_for_publication(deploy["deploy_id"])
+          delete_versions!(app, @store.deploy(deploy["deploy_id"]))
           prefix = deploy["site_prefix"] || (grant.dig("manifest", "stack") == "static_site" && Deployer.site_prefix(deploy))
           if prefix && prefix != app["live_site_prefix"] && !EdgeSites.delete_retired(@deps, app["name"], prefix)
             raise RemovalUnfinished, "the edge may still serve #{prefix}"
@@ -265,19 +269,26 @@ module Hosting
       @store.update_grant(grant_id, set: { "removal" => "done" })
     end
 
-    # Waits until the deploy's worker can no longer be making anything: no
-    # version is being published (Deployer::PUBLISHING) and no site
-    # unpacker of the deploy may be writing (Store#unpacks). Neither can
-    # begin once the deploy has failed, which the Waive did first. Past
-    # UNPACK_PATIENCE it raises, and the removal stays running for a later
-    # try (the next Waive or the hourly sweep).
+    # Waits until no site unpacker of the deploy may be writing
+    # (Store#unpacks). None can begin once the deploy has failed and its
+    # grant is revoked, which the Waive did first. Past UNPACK_PATIENCE it
+    # raises, and the removal stays running for a later try (the next
+    # Waive or the hourly sweep).
     def wait_for_deploy_work(app_id, deploy_id)
+      in_flight = -> { @store.unpacks(app_id).select { |unpack| unpack["deploy_id"] == deploy_id } }
+      wait_until_ended(in_flight, "the worker of #{deploy_id} may still be making its files")
+    end
+
+    # Waits until no version of the deploy may still be published: its
+    # publication's mark (Deployer::PUBLISHING) has gone or passed. A
+    # publication that answered nothing keeps its mark until then. Past
+    # UNPACK_PATIENCE it raises, as above.
+    def wait_for_publication(deploy_id)
       in_flight = lambda do
         publishing = @store.deploy(deploy_id).to_h[Deployer::PUBLISHING]
-        @store.unpacks(app_id).select { |unpack| unpack["deploy_id"] == deploy_id } +
-          (publishing ? [{ "until" => publishing }] : [])
+        publishing ? [{ "until" => publishing }] : []
       end
-      wait_until_ended(in_flight, "the worker of #{deploy_id} may still be making its version or files")
+      wait_until_ended(in_flight, "the worker of #{deploy_id} may still be publishing its version")
     end
 
     # The deploy's version as recorded, and any version described with the

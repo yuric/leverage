@@ -428,6 +428,17 @@ module Fakes
       raise "made-up key value store conflict"
     end
 
+    # A write in flight that read the ETag `seen` and passed its fence
+    # lands now, as the store answers it: only while the ETag is unchanged.
+    # Returns whether it landed.
+    def land(name, prefix, seen)
+      return false unless seen == @etag
+      @journal << [:edge_put, name, prefix]
+      @entries[name] = prefix
+      @etag += 1
+      true
+    end
+
     # A name that is not there changes nothing, as the store answers.
     def delete(name)
       raise "made-up key value store failure" if down

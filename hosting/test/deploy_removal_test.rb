@@ -207,7 +207,8 @@ class DeployRemovalTest < Minitest::Test
       write = @w.kv.method(:update_checked)
       attempts = 0
       @w.kv.define_singleton_method(:update_checked) do |table, key, **options|
-        if key["sk"] == "DEPLOY" && (attempts += 1) <= busy
+        # The receipt's write, not the publication's claim.
+        if key["sk"] == "DEPLOY" && !options.fetch(:set, {}).key?(Hosting::Deployer::PUBLISHING) && (attempts += 1) <= busy
           raise Hosting::Busy
         end
         write.call(table, key, **options)
@@ -549,6 +550,9 @@ class DeployRemovalTest < Minitest::Test
   # unpacker of its own. The answer to one must not end the other's record:
   # the second run's unpacker, whose answer never comes, is still writing
   # when the first one answers, and a removal must go on waiting for it.
+  # A second delivery runs the steps only once the first one's hold has
+  # passed (Deployer::WORKER_UNTIL), so the hold is moved into the past
+  # here, as if the first worker were past its timeout.
   def test_two_unpackers_of_one_deploy_each_have_a_record
     deploy_id, app_id, name = static_deploy
     world = @w
@@ -560,6 +564,8 @@ class DeployRemovalTest < Minitest::Test
       runs += 1
       raise Hosting::InvokeTimeout, "connection lost" if runs == 2
       # The second delivery, whose unpacker starts and never answers.
+      world.kv.update(:records, { "pk" => "DEPLOY##{deploy_id}", "sk" => "DEPLOY" },
+                      set: { Hosting::Deployer::WORKER_UNTIL => "2026-01-01T00:00:00.000Z" })
       second = Hosting::Deployer.new(world.deps).run(deploy_id)
       during = world.store.unpacks(app_id).map { |unpack| unpack["until"] }
       JSON.generate(Hosting::SiteUnpacker.new(world.deps).run(payload))
@@ -603,6 +609,8 @@ class DeployRemovalTest < Minitest::Test
       armed = false
       write = @w.kv.method(:update_checked)
       @w.kv.define_singleton_method(:update_checked) do |table, key, **options|
+        # The receipt's write, not the publication's claim.
+        next write.call(table, key, **options) if options.fetch(:set, {}).key?(Hosting::Deployer::PUBLISHING)
         raise "made-up lost connection" if key["sk"] == "DEPLOY" && moment == :before
         result = write.call(table, key, **options)
         raise "made-up lost connection" if key["sk"] == "DEPLOY" && moment == :after

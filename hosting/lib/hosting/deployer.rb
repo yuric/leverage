@@ -139,10 +139,48 @@ module Hosting
 
     private
 
+    # The worker that runs a deploy's steps, and until when it holds it:
+    # WORKER_SECONDS from its claim, the deploy function's timeout
+    # (service.yaml), after which that worker has certainly stopped. Only
+    # one delivery of the worker runs the steps; another one, while the
+    # first holds the deploy (a repeated start, or Lambda delivering
+    # twice), stops before any side effect (DuplicateWorker).
+    WORKER = "worker".freeze
+    WORKER_UNTIL = "worker_until".freeze
+    WORKER_SECONDS = 900
+
+    def run_steps(deploy_id)
+      @worker = SecureRandom.uuid
+      begin
+        @store.update_deploy(deploy_id, set: { WORKER => @worker, WORKER_UNTIL => Time3339.format(@deps.now + WORKER_SECONDS) },
+                                        condition: { not_in: { "state" => FINISHED },
+                                                     below: { WORKER_UNTIL => Time3339.format(@deps.now) } })
+      rescue ConditionFailed
+        @deploy = @store.deploy(deploy_id)
+        return @deploy if FINISHED.include?(@deploy["state"])
+        raise DuplicateWorker
+      end
+      begin
+        perform_steps(deploy_id)
+      ensure
+        release_worker(deploy_id)
+      end
+    rescue DuplicateWorker
+      @deps.log.call({ "event" => "deploy_duplicate_worker", "deploy_id" => deploy_id, "step" => @step })
+      @deploy = @store.deploy(deploy_id)
+    end
+
+    def release_worker(deploy_id)
+      @store.update_deploy(deploy_id, remove: [WORKER, WORKER_UNTIL], condition: { equals: { WORKER => @worker } })
+    rescue ConditionFailed
+      nil
+    end
+
     # A deploy already switched (a retry after a timeout while signing)
     # goes straight to its receipt: its migration and health check ran
-    # before the switch, and the version they ran on is serving.
-    def run_steps(deploy_id)
+    # before the switch, and the version they ran on is serving. Each
+    # step's write is made only while this worker holds the deploy.
+    def perform_steps(deploy_id)
       @step = nil
       @manifest = @grant["manifest"]
       (@deploy["switched"] ? %w[receipt] : steps).each do |step|
@@ -152,22 +190,36 @@ module Hosting
         begin
           @deploy = @store.update_deploy(deploy_id, set: { "state" => "running", "step" => step,
                                                             "step_started_at" => Time3339.format(@deps.now) },
-                                                    condition: { not_in: { "state" => FINISHED } })
+                                                    condition: { not_in: { "state" => FINISHED }, equals: { WORKER => @worker } })
         rescue ConditionFailed
-          # Failed since this run read it (Store#settle_deploy).
-          return @deploy = @store.deploy(deploy_id)
+          # Failed since this run read it (Store#settle_deploy), or another
+          # worker took it over.
+          @deploy = @store.deploy(deploy_id)
+          return @deploy if FINISHED.include?(@deploy["state"])
+          raise DuplicateWorker
         end
         send("step_#{step}")
       end
       @deploy
     rescue DuplicateWorker
-      @deps.log.call({ "event" => "deploy_duplicate_worker", "deploy_id" => deploy_id, "step" => @step })
-      @deploy = @store.deploy(deploy_id)
+      raise
     rescue DeployFailure => e
-      fail_deploy(e.code, e.message)
+      settle_failure(deploy_id, e.code, e.message)
     rescue StandardError => e
       @deps.log.call({ "event" => "deploy_error", "deploy_id" => deploy_id, "step" => @step, "error" => e.class.name })
-      fail_deploy(STEP_FAILURES.fetch(@step, "internal"), "the #{@step || "deploy"} step failed")
+      settle_failure(deploy_id, STEP_FAILURES.fetch(@step, "internal"), "the #{@step || "deploy"} step failed")
+    end
+
+    # A deploy this worker last read unswitched fails only while it is
+    # still unswitched: a switch whose answer was lost may have committed
+    # after its read back (Store#switch!). When it did, the deploy is live
+    # and goes on to its receipt.
+    def settle_failure(deploy_id, code, message)
+      unswitched = !@deploy["switched"]
+      fail_deploy(code, message, unswitched: unswitched)
+      return @deploy unless unswitched && @deploy["switched"] && !FINISHED.include?(@deploy["state"])
+      @deps.log.call({ "event" => "deploy_switch_found", "deploy_id" => deploy_id })
+      perform_steps(deploy_id)
     end
 
     # The rest of a removal or teardown of this deploy's app that began
@@ -484,19 +536,20 @@ module Hosting
     PUBLISHING = "publishing_until".freeze
     PUBLISHER = "publisher".freeze
 
-    # The mark is written only while the deploy has not ended and no other
-    # attempt holds it (none, or one past its time), so once a Waive has
-    # failed the deploy no publication begins, and a second delivery of
-    # the worker never publishes beside the first: it stops
-    # (DuplicateWorker) and leaves the deploy to the first. Each version
-    # carries its deploy's ID as its description, so a version whose
-    # publication answered nothing (a lost connection) is still found by
-    # the deploy's removal (Remover#run_deploy_removal). The version is
-    # recorded and the mark removed in one write, only by the mark's
-    # owner, even though the deploy has failed meanwhile, so the Waive
-    # deletes it. A publish that raised removes its own mark. The
-    # concurrency is reserved after the version is recorded, on every run,
-    # so a retry that finds the version recorded reserves it too.
+    # The mark is written only while the deploy has not ended, its grant
+    # is not revoked (Store#claim_publication) and no other attempt holds
+    # it (none, or one past its time), so once a Waive has revoked the
+    # grant no publication begins, and no two attempts publish at once.
+    # Each version carries its deploy's ID as its description, so a version
+    # whose publication answered nothing (a lost connection) is still
+    # found by the deploy's removal (Remover#run_deploy_removal). The
+    # version is recorded and the mark removed in one write, only by the
+    # mark's owner, even though the deploy has failed meanwhile, so the
+    # Waive deletes it. A publish that raised keeps its mark: Lambda may
+    # still have made the version, and the removal looks for it again once
+    # the mark has passed. The concurrency is reserved after the version is
+    # recorded, on every run, so a retry that finds the version recorded
+    # reserves it too.
     def publish_version
       record_version unless @deploy["version"]
       @deps.functions.reserve_concurrency(function_name, RESERVED_CONCURRENCY)
@@ -507,37 +560,27 @@ module Hosting
       raise DeployFailure, "database_failed" if @manifest["database"] && @password.nil?
       owner = SecureRandom.uuid
       begin
-        @store.update_deploy(@deploy["deploy_id"], set: { PUBLISHING => Time3339.format(@deps.now + Store::DEPLOY_STALE_SECONDS),
-                                                          PUBLISHER => owner },
-                                                   condition: { not_in: { "state" => FINISHED },
-                                                                below: { PUBLISHING => Time3339.format(@deps.now) } })
+        @store.claim_publication(@deploy, set: { PUBLISHING => Time3339.format(@deps.now + Store::DEPLOY_STALE_SECONDS),
+                                                 PUBLISHER => owner },
+                                          condition: { not_in: { "state" => FINISHED },
+                                                       below: { PUBLISHING => Time3339.format(@deps.now) } })
       rescue ConditionFailed
-        raise DeployFailure.new("superseded", "the deploy ended before its version was published") if
-          FINISHED.include?(@store.deploy(@deploy["deploy_id"])["state"])
+        read = @store.deploy(@deploy["deploy_id"])
+        if FINISHED.include?(read["state"]) || @store.grant(@deploy["grant_id"])&.fetch("revoked", nil)
+          raise DeployFailure.new("superseded", "the deploy ended before its version was published")
+        end
         raise DuplicateWorker
       end
-      owned = { equals: { PUBLISHER => owner } }
-      begin
-        version = @deps.functions.publish(function_configuration)
-      rescue StandardError
-        release_publication(owned)
-        raise
-      end
+      version = @deps.functions.publish(function_configuration)
       begin
         @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "version" => version }, remove: [PUBLISHING, PUBLISHER],
-                                                             condition: owned)
+                                                             condition: { equals: { PUBLISHER => owner } })
       rescue ConditionFailed
         # The mark outlived its time and another attempt holds it: that
         # one goes on, and the deploy's removal finds this version by its
         # description.
         raise DuplicateWorker
       end
-    end
-
-    def release_publication(owned)
-      @store.update_deploy(@deploy["deploy_id"], remove: [PUBLISHING, PUBLISHER], condition: owned)
-    rescue ConditionFailed
-      nil
     end
 
     # The site unpacker function copies the files and checks the site's caps
@@ -616,11 +659,11 @@ module Hosting
     # afterwards, or in the answer to that very write, so "failed" is
     # written only over a deploy that has not ended; one that has is read
     # again and returned as it is.
-    def fail_deploy(code, message)
+    def fail_deploy(code, message, unswitched: false)
       @deploy = @store.fail_deploy(@deploy["deploy_id"], set: {
                                      "state" => "failed", "failure" => { "code" => code, "message" => message },
                                      "finished_at" => Time3339.format(@deps.now)
-                                   })
+                                   }, unswitched: unswitched)
     end
   end
 end

@@ -240,8 +240,10 @@ module Hosting
                                     "image_digest" => digest, "state" => "queued", "step" => "image",
                                     "step_started_at" => now, "started_at" => now
                                   })
-      # Another call bound the grant first: that deploy is the grant's one.
-      return Http.json(200, Views.deploy(deploy, @store, @deps.config)) unless deploy["deploy_id"] == deploy_id
+      # Another call bound the grant first: that deploy is the grant's one,
+      # answered as a repeated start, whose worker is asked again while it
+      # is queued (that call may have stopped before asking it).
+      return started_deploy(deploy["deploy_id"]) unless deploy["deploy_id"] == deploy_id
 
       @deps.functions.invoke_async(@deps.config.deploy_function_name, { "deploy_id" => deploy_id })
       Http.json(202, Views.deploy(deploy, @store, @deps.config))
