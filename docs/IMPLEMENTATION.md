@@ -221,6 +221,10 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
+- [Beta setup on Mac](beta-setup/PRD.md). The provider installer redirect
+  fix is the first implementation step. The [HTML checklist](beta-setup/index.html)
+  tracks verified work. The Docker-free runtime is in evaluation.
+
 As GitHub showed on 2026-12-02:
 
 - **Hosted apps (milestone 9)** are in this build by the owner's decision
