@@ -494,6 +494,7 @@ bash scripts/test_real_approval_check.sh             # the approval check agains
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
 node --test infra/hosted-apps/test_viewer_function.mjs  # the CloudFront viewer function, from service.yaml
+node --test accounts/test/javascript/admin_confirm_email_test.mjs  # the admin Delete confirmation's typed-email guard
 python3 -I infra/hosted-apps/test_templates.py       # what CloudFormation refuses in the Hosted apps templates
 python3 -I infra/hosted-apps/test_check_guardrails.py  # check-guardrails.sh against a stand-in aws
 python3 -I infra/accounts/test_templates.py          # the account service's alarms and HTTP redirect

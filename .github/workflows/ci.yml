@@ -76,6 +76,8 @@ jobs:
       - run: docker compose -f compose.test.yaml run --build --rm test
       # The CloudFront viewer function's real code, taken from service.yaml.
       - run: node --test ../infra/hosted-apps/test_viewer_function.mjs
+      # The admin pages' script: Delete stays disabled until the exact email is typed.
+      - run: node --test test/javascript/admin_confirm_email_test.mjs
       - if: always()
         run: docker compose -f compose.test.yaml down --volumes
 
