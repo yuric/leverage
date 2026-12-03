@@ -108,6 +108,7 @@ struct ReleaseGateTests {
             #expect(gate.availableUpdate == nil)
             // The build is still approved: its offer is unknown, not withdrawn.
             #expect(!gate.updateChecked)
+            #expect(gate.unreadableUpdateBuildID == Self.other)
             #expect(throws: (any Error).self) {
                 try ReleaseGate.sourceUpdate(in: data, version: "0.1.0", revision: 1)
             }
@@ -119,6 +120,7 @@ struct ReleaseGateTests {
         #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
         #expect(gate.availableUpdate?.sourceRevision == 42)
         #expect(gate.updateChecked)
+        #expect(gate.unreadableUpdateBuildID == nil)
     }
 
     @Test func newerApprovedBuildWithSameVersionIsAnOptionalUpdate() async throws {
@@ -173,6 +175,7 @@ struct ReleaseGateTests {
         #expect(await gate.check(offlineDeadline: { .distantFuture }) == .allowed)
         #expect(gate.availableUpdate == nil)
         #expect(!gate.updateChecked)
+        #expect(gate.unreadableUpdateBuildID == nil)
         // A manifest read during a download switch offers nothing, and that is known.
         body.value = .success(Data(String(decoding: manifest(2, latest: true), as: UTF8.self)
             .replacingOccurrences(of: #""format":1,"#, with: #""format":1,"pending_download":{"action":"promote"},"#).utf8))

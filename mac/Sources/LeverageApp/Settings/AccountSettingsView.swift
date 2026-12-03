@@ -20,7 +20,7 @@ struct AccountSettingsView: View {
         .formStyle(.grouped)
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
-        .sheet(item: $deletion) { model in
+        .spotlightSheet(item: $deletion) { model in
             AccountDeletionSheet(model: model) { deletion = nil }
         }
     }

@@ -60,7 +60,7 @@ struct SidePane: View {
         .frame(width: Tokens.sidePaneWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .glass(.nav, radius: Tokens.Radius.window - Tokens.Spacing.window)
-        .alert(ShellCopy.updateApp.text, isPresented: Binding(
+        .spotlightAlert(ShellCopy.updateApp.text, isPresented: Binding(
             get: { updateNotice != nil }, set: { if !$0 { updateNotice = nil } }
         )) { } message: {
             if let updateNotice { Text(updateNotice.text) }
@@ -70,15 +70,17 @@ struct SidePane: View {
         .task { await context.subscription.watch() }
         .task(id: projectListAttempt) { await context.watchProjects() }
         .task { await context.watchSavedViews() }
-        .sheet(item: $editingView) { draft in
+        .spotlightSheet(item: $editingView) { draft in
             SavedViewEditor(draft: draft, projects: context.paneProjects, agents: context.board.agents,
                             labels: context.workspaceLabels, model: context.savedViews,
                             openSavedView: context.navigator.selectSavedView, dismiss: { editingView = nil })
                 .task { if context.board.agents.isEmpty { await context.board.load() } }
         }
-        .confirmationDialog(SavedViewsCopy.removeQuestion.filled(["view": removingView?.view.name ?? ""]),
-                            isPresented: Binding(get: { removingView != nil }, set: { if !$0 { removingView = nil } }),
-                            titleVisibility: .visible, presenting: removingView) { row in
+        .spotlightConfirmationDialog(
+            SavedViewsCopy.removeQuestion.filled(["view": removingView?.view.name ?? ""]),
+            isPresented: Binding(get: { removingView != nil }, set: { if !$0 { removingView = nil } }),
+            titleVisibility: .visible, presenting: removingView
+        ) { row in
             Button(SavedViewsCopy.remove.text, role: .destructive) {
                 Task {
                     if await context.savedViews.remove(row.id), context.navigator.savedViewID == row.id {
