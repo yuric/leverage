@@ -2387,6 +2387,22 @@ skeleton's pull request description, as rule AR-004 asks.
       Separate test commits (C5 carry-forward 10) were not made for
       `12aa29b3`. History is not rewritten, and the failing-before
       evidence is in the C5 report.
+32. **Purchase gate: who may buy while production runs sandbox keys.**
+    Decided by Claude in a delegated run on 2026-12-02, waiting for the
+    owner. Production runs Stripe sandbox keys, and any verified account
+    could open a Checkout. The account service now reads
+    `BILLING_PURCHASE_ACCOUNTS` (stack parameter
+    `BillingPurchaseAccounts`): empty lets every account start a purchase,
+    `none` lets none, and a list of account UUIDs lets only those; any
+    other value lets none. A purchase is opening or reopening a Checkout
+    or a plan change from the app; the plan list, the state read,
+    receipts, the portal, cancelling, the webhook and the admin page are
+    not gated. A refusal is the service's 503, which the current Mac app
+    shows as "Subscriptions aren't available yet." The default stays
+    empty, so nothing changes until the operator sets it: the owner
+    decides whether production should run with a list of test accounts
+    until the live cutover, and whether `none` is the cutover's pause.
+    See [Pausing purchases](../infra/accounts/README.md#pausing-purchases).
 
 ## Waiting for the owner
 

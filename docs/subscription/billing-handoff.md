@@ -146,6 +146,15 @@ and turning it on is in [Billing](../../infra/accounts/README.md#billing).
   page, the next payment's amount from Stripe's invoice preview, and the
   end of the paid period while a payment is due. The details are in the
   [ADR's addendum](../adr/0023-the-subscription-service.md#addendum-managing-the-subscription-from-the-app).
+- [x] A purchase gate, `BILLING_PURCHASE_ACCOUNTS`, that lets every
+  account, no account or only listed accounts open a Checkout or change
+  the plan from the app, while the plan list, the state read, receipts,
+  the portal, cancelling and the webhook keep working. It lets the
+  operator limit purchases to test accounts while the service runs on
+  sandbox keys and pause new purchases at the live cutover; turning
+  billing off is not a pause, because the webhook stops with it. See
+  [Pausing purchases](../../infra/accounts/README.md#pausing-purchases)
+  and the [purchase gate](../../accounts/README.md#purchase-gate).
 - [ ] The Stripe sandbox setup and the sandbox checks below.
 
 ## Owner decisions and sandbox acceptance
