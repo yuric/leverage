@@ -18,6 +18,8 @@ enum UpdateFailure: Equatable {
     case noLongerAvailable
     /// Not a Sparkle error: the browser would not open the verified download.
     case downloadNotOpened
+    /// Not a Sparkle error: the app on disk was replaced while the alert was open.
+    case bundleChanged
     case unknown(String)
 
     static let sparkleDomain = "SUSparkleErrorDomain"
@@ -82,6 +84,7 @@ enum UpdateFailure: Equatable {
         case .downloadFailed: .updateDownloadFailed
         case .extractionFailed: .updateExtractionFailed
         case .downloadNotOpened: .updateOpenFailed
+        case .bundleChanged: .updateBundleChanged
         case .verificationFailed: .updateVerificationFailed
         case .installFailed: .updateInstallFailed
         case .macOSTooOld: .updateMacOSTooOld
@@ -98,7 +101,7 @@ enum UpdateFailure: Equatable {
     /// Whether opening the verified download in the browser is a way forward.
     var offersDownload: Bool {
         switch self {
-        case .macOSTooOld, .noLongerAvailable, .downloadNotOpened: false
+        case .macOSTooOld, .noLongerAvailable, .downloadNotOpened, .bundleChanged: false
         default: true
         }
     }

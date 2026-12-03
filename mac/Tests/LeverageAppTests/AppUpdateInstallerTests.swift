@@ -237,13 +237,15 @@ extension AppUpdateInstallerTests {
         #expect(acknowledged == 5)
     }
 
-    private func openDownloadDriver(authorized: @escaping () -> Bool, opens: Bool, opened: Locked<[URL]>)
+    private func openDownloadDriver(authorized: @escaping () -> Bool, opens: Bool, opened: Locked<[URL]>,
+                                    installationUnchanged: @escaping () -> Bool = { true })
         async throws -> FailureDriver {
         let driver = FailureDriver(hostBundle: .main, delegate: nil)
         driver.recordAlerts()
         driver.choices = [true]
         driver.openDownload = { opened.value.append($0); return opens }
-        driver.configure(target: try #require(AppUpdateInstaller.Target(update)), authorize: { authorized() })
+        driver.configure(target: try #require(AppUpdateInstaller.Target(update)), authorize: { authorized() },
+                         installationUnchanged: { installationUnchanged() })
         return driver
     }
 
@@ -270,8 +272,20 @@ extension AppUpdateInstallerTests {
         let driver = try await openDownloadDriver(authorized: { true }, opens: true, opened: opened)
         driver.showUpdaterError(NSError(domain: UpdateFailure.sparkleDomain, code: 2001), acknowledgement: {})
         try #require(await ShellFixtures.eventually { !opened.value.isEmpty })
-        #expect(opened.value == [ReleaseGate.downloadURL])
+        // The address pinned to the offered release, not the moving /download/mac.
+        #expect(opened.value == [try #require(AppUpdateInstaller.Target(update)).assetURL])
         #expect(driver.shown == [.feedUnreachable])
+    }
+
+    @Test func aReplacedAppIsToldToReopenNotThatTheUpdateIsGone() async throws {
+        let opened = Locked<[URL]>([])
+        let driver = try await openDownloadDriver(authorized: { false }, opens: true, opened: opened,
+                                                  installationUnchanged: { false })
+        driver.showUpdaterError(NSError(domain: UpdateFailure.sparkleDomain, code: 2001), acknowledgement: {})
+        try #require(await ShellFixtures.eventually { driver.shown.count == 2 })
+        #expect(driver.shown == [.feedUnreachable, .bundleChanged])
+        #expect(UpdateFailure.bundleChanged.message == ShellCopy.updateBundleChanged.text)
+        #expect(opened.value.isEmpty)
     }
 
     @Test func aBrowserThatWillNotOpenIsToldInsteadOfSwallowed() async throws {

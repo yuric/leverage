@@ -102,6 +102,7 @@ final class AppUpdateInstaller {
         guard let revision = update.sourceRevision, revision > original.sourceRevision, let target = Target(update) else {
             return openInBrowser(.releaseNeedsDownload)
         }
+        let unchanged: @MainActor () -> Bool = { [weak self] in self?.installation() == .success(original) }
         let authorize: Authorization = { [weak self] in
             guard let self, !self.quitting, self.installation() == .success(original), await currentOffer() == update, !Task.isCancelled else {
                 return false
@@ -114,7 +115,7 @@ final class AppUpdateInstaller {
         let updater = session ?? SparkleSession(bundle: .main, openDownload: openDownload)
         session = updater
         do {
-            try updater.check(target: target, authorize: authorize)
+            try updater.check(target: target, authorize: authorize, installationUnchanged: unchanged)
             return .started
         } catch {
             return .failed
@@ -219,8 +220,9 @@ private final class SparkleSession: NSObject, SPUUpdaterDelegate {
         updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: driver, delegate: self)
     }
 
-    func check(target: AppUpdateInstaller.Target, authorize: @escaping AppUpdateInstaller.Authorization) throws {
-        driver.configure(target: target, authorize: authorize)
+    func check(target: AppUpdateInstaller.Target, authorize: @escaping AppUpdateInstaller.Authorization,
+               installationUnchanged: @escaping @MainActor () -> Bool) throws {
+        driver.configure(target: target, authorize: authorize, installationUnchanged: installationUnchanged)
         if !started {
             try updater.start()
             started = true
@@ -252,6 +254,7 @@ class FreshUpdateDriver: SPUStandardUserDriver {
     typealias Reply = (SPUUserUpdateChoice) -> Void
     private(set) var target: AppUpdateInstaller.Target?
     private var authorize: AppUpdateInstaller.Authorization?
+    private var installationUnchanged: @MainActor () -> Bool = { true }
     private var matchedItem = false
     private var quitting = false
     private var promptID: UUID?
@@ -272,9 +275,11 @@ class FreshUpdateDriver: SPUStandardUserDriver {
         ])
     }
 
-    func configure(target: AppUpdateInstaller.Target, authorize: @escaping AppUpdateInstaller.Authorization) {
+    func configure(target: AppUpdateInstaller.Target, authorize: @escaping AppUpdateInstaller.Authorization,
+                   installationUnchanged: @escaping @MainActor () -> Bool = { true }) {
         self.target = target
         self.authorize = authorize
+        self.installationUnchanged = installationUnchanged
         // Sparkle probes for an already staged installation before starting a fresh feed request.
         mayHaveStagedUpdate = true
         matchedItem = false
@@ -415,11 +420,15 @@ class FreshUpdateDriver: SPUStandardUserDriver {
     /// this update still stands, and say so when it does not or when the browser will not open.
     private func openDownloadIfStillOffered() async {
         guard !quitting else { return }
-        guard let authorize, await authorize() else {
+        // A replaced app is not a withdrawn release: tell them apart.
+        guard installationUnchanged() else { _ = alertRunner(.bundleChanged); return }
+        guard let target, let authorize, await authorize() else {
             if !quitting { _ = alertRunner(.noLongerAvailable) }
             return
         }
-        if !openDownload(ReleaseGate.downloadURL), !quitting { _ = alertRunner(.downloadNotOpened) }
+        // The release's own address, which a promotion to another build cannot change,
+        // rather than the moving /download/mac.
+        if !openDownload(target.assetURL), !quitting { _ = alertRunner(.downloadNotOpened) }
     }
 
     func prepareToQuit(sessionInProgress: Bool) async {

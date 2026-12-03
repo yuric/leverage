@@ -123,7 +123,7 @@ struct AppUpdateFailureTests {
         #expect(UpdateFailure.noLongerAvailable.message == "This update is no longer available.")
         let offers = [UpdateFailure.feedUnreachable, .feedUnreadable, .downloadFailed, .extractionFailed, .verificationFailed, .installFailed, .unknown("x")]
         for failure in offers { #expect(failure.offersDownload, "\(failure)") }
-        for failure in [UpdateFailure.macOSTooOld, .noLongerAvailable, .downloadNotOpened] { #expect(!failure.offersDownload, "\(failure)") }
+        for failure in [UpdateFailure.macOSTooOld, .noLongerAvailable, .downloadNotOpened, .bundleChanged] { #expect(!failure.offersDownload, "\(failure)") }
         let phases: [UpdateFailure] = [.feedUnreachable, .feedUnreadable, .downloadFailed, .extractionFailed, .downloadNotOpened, .verificationFailed, .installFailed, .macOSTooOld]
         #expect(Set(phases.map(\.message)).count == phases.count)
     }
