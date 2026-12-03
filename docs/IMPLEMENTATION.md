@@ -2626,13 +2626,14 @@ skeleton's pull request description, as rule AR-004 asks.
     answer 4 and in ADR 0030's fourth amendment. The owner can correct the
     wording of this record.
 
-42. **A live apps per account value set before plan features.** The plan
-    features migration left the old setting's row unread, so a value above 1
-    was dropped. *Chosen meanwhile:* a forward migration raises each Hosted
-    apps count that still holds its seeded default and was never saved
-    since, to that value, and never lowers a count; an admin's saved cell,
-    even back to the default, is left as it is. It is a no-op without the
-    row, as on a database that never set one.
+42. **The old live apps per account value.** Plan features replaced the
+    one setting with the Plan features grid, and nothing reads the old
+    `settings` row. *Chosen:* its value is not carried into the grid: a
+    migration would widen, for every account, free ones included, what is
+    allowed ahead of your answer, with no admin change recorded, against
+    one free hosted app (FR-189). What you may want: check the old value in
+    production (not verified here); if it is above 1 and you want it, set
+    the Hosted apps count in the grid, where each change is logged.
 
 ## Waiting for the owner
 

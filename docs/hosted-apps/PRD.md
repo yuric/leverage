@@ -35,15 +35,19 @@ the owner something to show other people, which brings new owners in.
 
 ## Decisions taken in the session
 
-Two decisions were changed after the session, as marked.
+Three decisions were changed after the session, as marked.
 
 - **Scope.** Tasks from Imaginarium prompts that declare a deployable stack
   come first. Any task follows in a later version.
 - **Access.** An app is private behind its owner's Leverage sign-in until
   the owner turns on Share, which makes a public link.
 - **Limit and cost.** Every verified account, free or paid, may have the
-  number of live apps that its plan's Hosted apps count sets on the admin
-  page, 1 by default. Apps sleep when
+  number of live apps that its plan's Hosted apps count sets in the Plan
+  features grid on the admin Settings page (changed on 2 December 2026
+  from one number set on the admin page for every account; that number's
+  value is not carried into the grid, and an operator who wants another
+  count sets it there, where each change is logged). The defaults are 1 for
+  No subscription, Starter and Plus, and 10 for Pro. Apps sleep when
   nobody uses them.
 - **Where it runs.** A new AWS Organization for Leverage. Every owner's
   apps run in one shared, new member account, not one per owner. The
