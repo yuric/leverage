@@ -17,6 +17,10 @@ module Leverage
   module Eligibility
     PRIORITY_ORDER = Arel.sql("CASE tasks.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END")
     CLAIM_HOOK = "task.before_claim".freeze
+    # The events that end the builder's lease before a cancel, as the
+    # replay clears the holder (DB-43): a contract edit's task.returned
+    # ends it with no event of its own (HE-25).
+    LEASE_ENDS = %w[task.released task.lease_expired task.submitted task.returned].freeze
 
     module_function
 
@@ -372,7 +376,8 @@ module Leverage
 
     # Whether the seat held the task when it was cancelled (PRD Terms,
     # Holder; L207): its builder lease, the one granted last before
-    # task.cancelled and not ended by a release, an expiry or a submit, or
+    # task.cancelled and not ended by a release, an expiry, a submit or a
+    # contract edit's return to the Backlog, or
     # its provisional claim (RE-5), which writes no lease and no event of
     # its own. The log records a provisional claim as Replay rebuilds it
     # (DB-43; provisional_claim_step): the claimant_seat_id of a blocking
@@ -390,7 +395,7 @@ module Leverage
         grantee = Leases.builder_grantee(event)
         if grantee
           holder = grantee
-        elsif %w[task.released task.lease_expired task.submitted].include?(event.type)
+        elsif LEASE_ENDS.include?(event.type)
           holder = nil
         elsif event.type == "task.cancelled"
           return holder == seat.id || provisional_holder_at(claim, event) == seat.id
@@ -414,9 +419,10 @@ module Leverage
       payload = event.payload || {}
       case event.type
       when "check.queued"
-        return unless payload["hook"] == CLAIM_HOOK && payload["blocking"] && payload["claimant_seat_id"]
+        claimant = Leases.provisional_claimant(event)
+        return unless claimant
 
-        claim.replace(seat: payload["claimant_seat_id"], checks: Set.new) unless claim[:seat]
+        claim.replace(seat: claimant, checks: Set.new) unless claim[:seat]
         claim[:checks] << event.subject_id
       when "check.finished"
         return unless payload["hook"] == CLAIM_HOOK && claim[:checks]&.delete?(event.subject_id)
