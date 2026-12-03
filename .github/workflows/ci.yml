@@ -73,6 +73,8 @@ jobs:
       # check against a stand-in aws.
       - run: python3 -I ../infra/hosted-apps/test_templates.py
       - run: python3 -I ../infra/hosted-apps/test_check_guardrails.py
+      # The account service's alarms and its HTTP redirect (issue #138).
+      - run: python3 -I ../infra/accounts/test_templates.py
       - if: always()
         run: docker compose -f compose.test.yaml down --volumes
 

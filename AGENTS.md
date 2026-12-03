@@ -227,7 +227,9 @@ research, and the following code and checks.
   events, tested with Stripe stubbed and off until its Stripe secrets and
   Prices are set. The public Mac build calls it.
 - `infra/accounts/`: the CloudFormation templates and operator checks for
-  the [production account service](infra/accounts/README.md).
+  the [production account service](infra/accounts/README.md), including
+  its alarms to the operator and the HTTP to HTTPS redirect, checked in CI
+  by `test_templates.py`.
 - `hosting/`: the hosting service of Hosted apps, Ruby for Lambda, with
   its Minitest tests on in-memory fakes and stubbed AWS clients (run by
   `hosting/compose.test.yaml`, and by CI). Its HTTP interface is
@@ -485,6 +487,7 @@ node --test scripts/test_marketing_demo.mjs          # the marketing page and it
 node --test infra/hosted-apps/test_viewer_function.mjs  # the CloudFront viewer function, from service.yaml
 python3 -I infra/hosted-apps/test_templates.py       # what CloudFormation refuses in the Hosted apps templates
 python3 -I infra/hosted-apps/test_check_guardrails.py  # check-guardrails.sh against a stand-in aws
+python3 -I infra/accounts/test_templates.py          # the account service's alarms and HTTP redirect
 bash scripts/test_deploy_marketing_page.sh           # the marketing deployment script, against stand-ins
 bash scripts/test_check_release_bundle_access.sh    # public bundle access settings, against stand-in bundles
 python3 -I scripts/test_mac_release_channel.py       # the release channel and the withdrawal drill's catalogs

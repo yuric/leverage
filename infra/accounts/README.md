@@ -20,7 +20,7 @@ installation, inspect replacements before updating any stateful resource.
 | `leverage-accounts-registry` | [Registry](registry.yaml) | Retained ECR image repository with scanning and immutable tags. |
 | `leverage-accounts-certificate` | [Certificate](certificate.yaml) | DNS validation for the account host in the authoritative public zone. |
 | `leverage-accounts-data` | [Data](data.yaml) | Private subnets, isolated routes, security groups, generated secrets, the protected RDS instance and the retained profile image bucket. |
-| `leverage-accounts-production` | [Service](service.yaml) | Web and worker services, database bootstrap task, HTTPS listener, host rule, conditional DNS alias, the web task's optional Stripe configuration and, with Hosted apps, the hosting request backlog alarm. |
+| `leverage-accounts-production` | [Service](service.yaml) | Web and worker services, database bootstrap task, HTTPS listener, the HTTP listener that redirects to it, host rule, conditional DNS alias, the web task's optional Stripe configuration, and the [alarms](#alarms) with their encrypted topic. |
 
 1. Confirm `ageoflever.com` is an SES verified sender with successful DKIM and
    production access in us-east-1. The permitted From address is
@@ -44,9 +44,12 @@ installation, inspect replacements before updating any stateful resource.
    protection. The generated passwords stay in Secrets Manager. Confirm the
    retained profile image bucket blocks public access and requires HTTPS.
 5. Create the service stack with the image digest, `DesiredCount=0`,
-   `Publish=false` and `EnableDownload=false`. ALB and tasks use existing public
-   subnets. The tasks' inbound port accepts the ALB security group. Public IPs
-   give tasks access to ECR, CloudWatch Logs, Secrets Manager, S3 and SES.
+   `Publish=false`, `EnableDownload=false` and `AlarmEmail` set to the
+   operator's address, which is never written in the repository. Confirm the
+   SNS subscription email that address receives; until then no alarm reaches
+   it. ALB and tasks use existing public subnets. The tasks' inbound port
+   accepts the ALB security group. Public IPs give tasks access to ECR,
+   CloudWatch Logs, Secrets Manager, S3 and SES.
 6. From the repository root, run these release tasks in order.
 
    ```sh
@@ -82,6 +85,44 @@ installation, inspect replacements before updating any stateful resource.
    described below. Roll back the services to their previous digest if health
    fails. A database change incompatible with the previous version needs its
    own migration and rollback plan.
+
+## Alarms
+
+The service stack sends every alarm, and its return to OK, to the SNS topic
+`leverage-accounts-alarms`, encrypted with a KMS key of its own that lets
+CloudWatch in this account publish. The topic emails `AlarmEmail`, which
+must confirm its subscription. The availability alarms exist only while
+`DesiredCount=1`, so a stack at `DesiredCount=0` pages nobody about tasks
+it is not meant to run. Each alarm's description points here.
+
+| Alarm | Fires when | Missing data | What to do |
+| --- | --- | --- | --- |
+| `leverage-accounts-web-5xx` | The web task answered 5xx five times or more in five minutes. | No error: the count is published only when there is one. | Read the `web` log streams in `/leverage/accounts/production` for the exceptions. A database or Secrets Manager error points at the data stack; a new error after a release, at rolling back to the previous digest (step 9). |
+| `leverage-accounts-load-balancer-5xx` | The load balancer answered 5xx itself five times or more in five minutes: 503 with no healthy target, 502 or 504 when the task fails or times out. | No error. | Check the target's health and the web service's events and stopped tasks. Usually paired with the next two alarms. |
+| `leverage-accounts-no-healthy-target` | No web task has passed `/up` for three minutes. | Breaching: the load balancer reports nothing it can serve. | The site is down. Read the ECS service events and the stopped task's reason, then the `web` log streams. Roll back to the previous digest if a release caused it. |
+| `leverage-accounts-web-not-running` | The web service has run fewer tasks than desired for five minutes, counted as the sample count of its `CPUUtilization`. | Breaching: no running task reports at all. | Read the service events and the stopped reason (image pull, secret, out of memory). A deployment the circuit breaker rolled back also shows here. |
+| `leverage-accounts-worker-not-running` | The same, for the mail worker service. | Breaching. | As above, with the `worker` log streams. While it is down, account mail and hosting requests wait in the database. |
+| `leverage-accounts-worker-silent` | The worker has written no once-a-minute report for 15 minutes, counted by the metric filter `leverage-accounts-worker-reports` as `Leverage/Accounts` `WorkerReports`. | Breaching: silence is the failure. | The worker is stuck or cannot read the database, even if its task runs. Read the `worker` log streams, check the database in the data stack, and stop the task so ECS starts a new one. |
+| `leverage-accounts-mail-failing` | `Account mail delivery failed` was logged three times or more in 15 minutes, counted by the metric filter `leverage-accounts-mail-failures` as `Leverage/Accounts` `AccountMailFailures`. | No failure: the filter publishes only on a matching line. | The line names the error class. `AccessDenied` points at the worker role's SES permission (IAM bootstrap stack), a throttling or sending error at SES and the verified sender (step 1). Messages are retried with backoff up to every 15 minutes and never dropped. |
+| `leverage-accounts-hosting-request-backlog` | With Hosted apps on, see [Hosted apps](#hosted-apps). | Breaching. | See [Hosted apps](#hosted-apps). |
+
+The database belongs to the data stack, which has no alarms of its own; a
+database that cannot be reached shows here as web 5xx, an unhealthy target
+and a silent worker.
+
+## Plain HTTP
+
+The load balancer's security group admits port 80 for one listener, whose
+only action is a 301 to the same host, path and query over `https://`. No
+rule forwards from it, so nothing is served over HTTP. After a stack update,
+check it:
+
+```sh
+curl -sI http://accounts.ageoflever.com/up
+```
+
+It answers `301 Moved Permanently` with a `Location` of
+`https://accounts.ageoflever.com/up`.
 
 ## First admin
 
@@ -235,11 +276,10 @@ wait in the database.
    outputs both roles' ARNs and the function's ARN.
 3. Make the hosting token signing key ([Hosting tokens](#hosting-tokens)).
    Update the service stack with `HostingAdminUrl`, `HostingAccountId`,
-   `HostingAppsDomain`, `HostingAbuseAddress`, `HostingAlarmEmail`,
+   `HostingAppsDomain`, `HostingAbuseAddress`,
    `HostingTokenKeySecretArn` and `HostingTokenKeyId`. The URL may keep
    the trailing `/` the function URL output has. The stack refuses the URL
-   without the next five. Confirm the alarm email's SNS
-   subscription. Wait for both services to stabilize.
+   without the next four. Wait for both services to stabilize.
 4. Open an account's profile under `/admin` and check that its Apps panel
    loads. Lock and unlock a test account and check that the worker
    delivers both states: the `hosting_requests` table empties.
@@ -251,7 +291,8 @@ after it. Once a minute the worker logs how long the oldest undelivered
 request has waited, and the metric filter
 `leverage-accounts-hosting-request-backlog` turns that line into
 `Leverage/Accounts` `HostingRequestOldestSeconds`. The alarm
-`leverage-accounts-hosting-request-backlog` emails `HostingAlarmEmail`
+`leverage-accounts-hosting-request-backlog` emails `AlarmEmail`
+([Alarms](#alarms))
 when a request has waited 30 minutes, or when the worker has written no
 report for 15 minutes, which includes a worker scaled to zero. Find the
 request with:
