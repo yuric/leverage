@@ -2526,15 +2526,16 @@ skeleton's pull request description, as rule AR-004 asks.
     - The owner answered on 2026-12-03: "Per harness, automatic". Whether
       an agent the app runs has an image tool is a fact of its harness,
       `has_image_tool` in the harness descriptor, and needs no owner
-      action. The coordinator made one real run of each harness that day,
-      with the runner's flags and one prompt asking for a picture in the
-      work folder. Codex and Antigravity each wrote a PNG there. Grok
-      Build's image tool was not run, because a headless run cannot ask
-      for approval. Claude Code has no image tool. opencode was not
-      installed on the test Mac and was never run. So `codex` and `agy`
-      say true, with evidence `probe`; `grok` and `claude_code` say false,
-      with evidence `probe`; `opencode` says false, `unverified`, until a
-      run shows otherwise. These are one run each, not a guarantee.
+      action. The coordinator made one real run of each installed harness
+      that day, with the runner's flags and one prompt asking for a
+      picture in the work folder. Codex and Antigravity each wrote a PNG
+      there. Grok Build's image tool was not run, because a headless run
+      cannot ask for approval. Claude Code has no image tool. opencode was
+      not installed on the test Mac and was never run. So `codex` and
+      `agy` say true, with evidence `probe`; `grok` and `claude_code` say
+      false, with evidence `probe`; `opencode` says false, `unverified`,
+      until a run shows otherwise. These are one run each, not a
+      guarantee.
     - Built: the reference runner declares `image_tool` when its run
       starts on a harness that says true, beside `mention` and
       `propose_solutions`, with the same `POST /v1/seat/capabilities`, so
