@@ -119,6 +119,39 @@ class RuleChecksHttpTest < ActionDispatch::IntegrationTest
     assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup)
   end
 
+  # L910 for a refused move to Ready: the override records who, when and
+  # why, and the owner's next Complete contract on the same contract moves
+  # the task to Ready with the rule still on.
+  test "L910: an override of a failed acceptance-criteria check lets the next Complete contract move the task to Ready" do
+    @scenario = Scenario.new
+    @scenario.with_shipped_rules
+    task = @scenario.task(state: "backlog")
+    setup = @scenario.workspace.reload.last_seq
+    turn_off("specific_details")
+
+    owner_post("complete_contract", ids: { "id" => task.id }, body: NO_BUILD)
+    assert_equal "backlog", task.reload.state
+    check = RuleCheck.find_by!(task_id: task.id, rule_id: rule("acceptance_criteria").id)
+    assert_equal "failed", check.result
+
+    reason = "The reviewer's criterion is enough for this made-up task."
+    assert_equal "completed", owner_post("override_check", ids: { "id" => check.id }, body: { "reason" => reason }).fetch("outcome")
+    check.reload
+    assert_equal [ @scenario.owner.id, reason ], [ check.overridden_by_user_id, check.override_reason ]
+    assert check.overridden_at
+    overridden = get_task(task).fetch("rule_checks").find { |row| row.fetch("id") == check.id }
+    assert_equal [ @scenario.owner.id, reason ], overridden.values_at("overridden_by_user_id", "override_reason")
+    assert overridden.fetch("overridden_at")
+    assert_equal "backlog", task.reload.state, "the override itself moves nothing"
+
+    assert_equal "completed", owner_post("complete_contract", ids: { "id" => task.id }, body: NO_BUILD).fetch("outcome")
+    assert_equal "ready", task.reload.state
+    refute contract_incomplete?(task)
+    assert rule("acceptance_criteria").enabled, "the rule stays on"
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup)
+  end
+
   # --- RD-37 -------------------------------------------------------------------
 
   test "RD-37: a planner's draft that names other actions, work reference, rank and cap leaves the task's own" do

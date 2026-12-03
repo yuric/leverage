@@ -62,6 +62,20 @@ struct SubscriptionModelTests {
         #expect(model.rowLine == SubscriptionLine(text: "No subscription", isProblem: false))
     }
 
+    @Test("with no subscription service at all the row and the menu say No subscription, and nothing is limited")
+    func noService() async {
+        let model = SubscriptionModel(
+            store: FakeSubscriptionStore(), plansStore: FakeSubscriptionPlansStore(stored: nil), service: NoSubscriptionService(),
+            notifier: FakeNotifier(), clock: Self.clock)
+        #expect(await model.refresh())
+        #expect(await model.refreshPlans())
+        #expect(model.state == .none)
+        #expect(model.rowLine == SubscriptionLine(text: "No subscription", isProblem: false))
+        #expect(model.menuLine == "No subscription")
+        #expect(model.entitlements == .unlimited)
+        #expect(await model.entitlementsForCount() == .unlimited)
+    }
+
     @Test("a read that fails keeps the state the Mac had and saves nothing")
     func failedReadKeepsState() async {
         let service = FakeSubscriptionService()
