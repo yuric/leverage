@@ -39,19 +39,20 @@ public enum StandIns {
 
     /// Copies the stand-ins into `folder/StandIns` and returns the copy.
     ///
-    /// Each file is written through `createFile(at:permissions:)`, not
-    /// `FileManager.copyItem`: on Linux, Foundation opens the copy without
-    /// close-on-exec, so a program another test started meanwhile kept the
-    /// copy open for writing, and running the copied tool then failed with
-    /// ETXTBSY ("Text file busy", exit 126 through `/bin/sh`).
+    /// `/bin/cp` writes the copy, in a process of its own, so no descriptor
+    /// of a copied file is ever open in the test's process. A child another
+    /// test made there while a file was open held a copy of that descriptor
+    /// until its exec (close-on-exec or not, and for good without it, as
+    /// `FileManager.copyItem` opens on Linux), and Linux then refused to run
+    /// the copied tool (ETXTBSY: exit 126 through `/bin/sh`).
     public static func copy(into folder: URL) throws -> StandInTools {
         let root = folder.appendingPathComponent("StandIns", isDirectory: true)
         let files = FileManager.default
         try files.createDirectory(at: root, withIntermediateDirectories: true)
-        for name in try files.contentsOfDirectory(atPath: sourceFolder.path)
-        where !["state", "__pycache__"].contains(name) {
-            try copyItem(sourceFolder.appendingPathComponent(name), to: root.appendingPathComponent(name))
-        }
+        let entries = try files.contentsOfDirectory(atPath: sourceFolder.path)
+            .filter { !["state", "__pycache__"].contains($0) }
+            .map { sourceFolder.appendingPathComponent($0).path }
+        try runCopy(["-R"] + entries + [root.path])
         let tools = StandInTools(root: root)
         // Keep the programs runnable whatever the source's modes are.
         for program in toolNames.map(tools.tool) + [tools.docker] + StandInTools.scripts.map(tools.file) {
@@ -60,36 +61,20 @@ public enum StandIns {
         return tools
     }
 
-    /// Creates a new file for writing, with its descriptor closed on exec,
-    /// so that no program started while it is open keeps it open.
-    public static func createFile(at url: URL, permissions: mode_t) throws -> FileHandle {
-        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, permissions)
-        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-    }
-
-    /// Copies a folder, a regular file (bytes and permission bits) or a
-    /// symbolic link.
-    private static func copyItem(_ source: URL, to destination: URL) throws {
-        let files = FileManager.default
-        let attributes = try files.attributesOfItem(atPath: source.path)
-        let mode = mode_t((attributes[.posixPermissions] as? Int) ?? 0o644)
-        switch attributes[.type] as? FileAttributeType {
-        case .typeDirectory?:
-            try files.createDirectory(at: destination, withIntermediateDirectories: false)
-            for name in try files.contentsOfDirectory(atPath: source.path) {
-                try copyItem(source.appendingPathComponent(name), to: destination.appendingPathComponent(name))
-            }
-            try files.setAttributes([.posixPermissions: Int(mode)], ofItemAtPath: destination.path)
-        case .typeSymbolicLink?:
-            try files.createSymbolicLink(
-                atPath: destination.path, withDestinationPath: files.destinationOfSymbolicLink(atPath: source.path))
-        default:
-            let handle = try createFile(at: destination, permissions: mode)
-            try handle.write(contentsOf: Data(contentsOf: source))
-            try handle.close()
-            // open() applies the umask; keep the source's bits.
-            try files.setAttributes([.posixPermissions: Int(mode)], ofItemAtPath: destination.path)
+    /// Runs `/bin/cp` with `arguments` and waits for it.
+    private static func runCopy(_ arguments: [String]) throws {
+        let argv: [UnsafeMutablePointer<CChar>?] = (["/bin/cp"] + arguments).map { strdup($0) } + [nil]
+        defer { argv.forEach { free($0) } }
+        var pid: pid_t = 0
+        let spawned = posix_spawn(&pid, "/bin/cp", nil, nil, argv, environ)
+        guard spawned == 0 else { throw POSIXError(POSIXErrorCode(rawValue: spawned) ?? .EIO) }
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) < 0 {
+            guard errno == EINTR else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .ECHILD) }
+        }
+        // Exited (the low seven bits are 0) with code 0.
+        guard status & 0x7f == 0, (status >> 8) & 0xff == 0 else {
+            throw CocoaError(.fileWriteUnknown, userInfo: ["status": Int(status)])
         }
     }
 }

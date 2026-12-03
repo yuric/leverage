@@ -82,6 +82,9 @@ def archive_problems(archive_bytes, source):
 # The command line of a stand-in runner's recorded child and of the
 # sleeping grandchild: /bin/sleep 600 or sleep 600.
 RECORDED_CHILD = re.compile(r"(^|/)sleep 600$")
+# What ps shows for a process whose arguments it cannot read, as while the
+# process is in its exec: its name in brackets (Linux) or parentheses (macOS).
+UNKNOWN_COMMAND = re.compile(r"^(\[[^\]]*\]|\([^)]*\))$")
 
 
 class StandInTestCase(unittest.TestCase):
@@ -105,13 +108,15 @@ class StandInTestCase(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
         self.assertEqual(leftovers, [], "the test left processes running (their ids)")
 
-    def leftovers(self):
+    def leftovers(self, read_table=None):
         """Ids of the processes this test started that still run: those whose
         command line names its temporary folder, the sleeping child each
         stand-in runner recorded, and a sleeping grandchild's id file. A
         recorded id counts only while it still runs `sleep 600`, the one
         program those children run: an id the system reused for another
-        program is not this test's."""
+        program is not this test's. A recorded id whose command ps cannot
+        show yet (a process in its exec) is looked at again until it can.
+        `read_table` stands in for ps in the tests of this method."""
         def running():
             table = subprocess.run(["ps", "-axo", "pid=,stat=,command="], capture_output=True,
                                    text=True).stdout
@@ -129,13 +134,19 @@ class StandInTestCase(unittest.TestCase):
         for pid_file in glob.glob(os.path.join(self.tmp, "*.pid")):
             with open(pid_file) as handle:
                 candidates.add(int(handle.read()))
-        deadline = time.monotonic() + 3  # a process just ended may be listed for a moment
+        read_table = read_table or running
+        # A process just ended may be listed for a moment, and one just
+        # started may not show its command yet.
+        deadline = time.monotonic() + 3
         while True:
-            table = running()
+            table = read_table()
             left = sorted(pid for pid, command in table.items()
                           if (self.tmp in command or (pid in candidates and RECORDED_CHILD.search(command)))
                           and pid != os.getpid())
-            if not left or time.monotonic() > deadline:
+            unknown = sorted(pid for pid in candidates if UNKNOWN_COMMAND.match(table.get(pid, "")))
+            if time.monotonic() > deadline:
+                return sorted(left + unknown)
+            if not left and not unknown:
                 return left
             time.sleep(0.1)
 
@@ -1285,10 +1296,9 @@ class Leftovers(StandInTestCase):
     def test_a_recorded_pid_now_running_another_program_is_not_a_leftover(self):
         """A recorded child that ended may have its id reused by an unrelated
         process before tearDown looks; tearDown must not kill that one."""
-        decoy = subprocess.Popen(["/bin/sh", "-c", "exec /bin/cat"], stdin=subprocess.PIPE,
-                                 start_new_session=True)
+        decoy = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, start_new_session=True)
         try:
-            self.assertTrue(shows_command(decoy.pid, re.compile(r"(^|/)cat$")), "the decoy runs cat")
+            self.assertTrue(shows_command(decoy.pid, re.compile(r"^/bin/cat$")), "the decoy runs cat")
             os.makedirs(self.state("runner"), exist_ok=True)
             with open(self.state("runner", "4242.json"), "w") as handle:
                 json.dump({"pid": 4242, "child_pid": decoy.pid}, handle)
@@ -1302,15 +1312,40 @@ class Leftovers(StandInTestCase):
     def test_a_recorded_child_still_sleeping_is_a_leftover(self):
         child = subprocess.Popen(["/bin/sleep", "600"], stdin=subprocess.DEVNULL, start_new_session=True)
         try:
-            # Popen returns once the exec has begun; until it ends, ps shows no
-            # arguments ("[python3]" on Linux), and no reading can tell a sleep.
-            self.assertTrue(shows_command(child.pid, RECORDED_CHILD), "the child runs sleep 600")
+            # Popen returns once the exec has begun, before ps can show a sleep.
             os.makedirs(self.state("runner"), exist_ok=True)
             with open(self.state("runner", "4242.json"), "w") as handle:
                 json.dump({"pid": 4242, "child_pid": child.pid}, handle)
             self.assertIn(child.pid, self.leftovers())
         finally:
             kill_group(child)
+
+    def record_child(self, pid):
+        os.makedirs(self.state("runner"), exist_ok=True)
+        with open(self.state("runner", "4242.json"), "w") as handle:
+            json.dump({"pid": 4242, "child_pid": pid}, handle)
+
+    def test_a_recorded_child_in_its_exec_is_looked_at_until_ps_shows_it(self):
+        """ps shows a process in its exec by its name alone ("[python3]" on
+        Linux, "(python3)" on macOS); the first reading must not end the look."""
+        pid = 2 ** 22 + 7  # above Linux's and macOS's highest process id
+        self.record_child(pid)
+        for shown in ("[python3]", "(python3)"):
+            readings = [{pid: shown}, {pid: shown}, {pid: "/bin/sleep 600"}]
+            self.assertEqual(self.leftovers(read_table=lambda: readings.pop(0) if len(readings) > 1 else readings[0]),
+                             [pid], shown)
+
+    def test_a_recorded_id_in_an_exec_of_another_program_is_not_a_leftover(self):
+        pid = 2 ** 22 + 7
+        self.record_child(pid)
+        readings = [{pid: "[python3]"}, {pid: "/bin/cat"}]
+        self.assertEqual(self.leftovers(read_table=lambda: readings.pop(0) if len(readings) > 1 else readings[0]),
+                         [])
+
+    def test_a_recorded_id_still_in_its_exec_at_the_deadline_is_a_leftover(self):
+        pid = 2 ** 22 + 7
+        self.record_child(pid)
+        self.assertEqual(self.leftovers(read_table=lambda: {pid: "[python3]"}), [pid])
 
 
 def shows_command(pid, pattern, seconds=10):
