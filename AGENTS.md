@@ -118,7 +118,12 @@ and a failed payment opens a Subscription item in Needs you that the app
 opens itself, whose buttons open Stripe's payment page and the
 Subscription page. The public build reaches the subscription service
 with the hosted session; other builds have none and show no
-subscription. Every workspace has an
+subscription. Each plan, and No subscription, sets a fixed list of
+features on the admin Settings page: Connect and Add token refuse at the
+plan's count of agents and API tokens, Chat, Analytics and Imaginarium
+show a locked panel when off, and the hosted apps count is the live apps
+limit ([plan features](docs/subscription/plan-features.md)). A build with
+no subscription service limits nothing. Every workspace has an
 Imaginarium project. The Imaginarium tab, below Handoff, loads the published prompt catalog from
 the local API. The first revision has 32 illustrated prompts. The owner can
 copy a prompt, send it to Ready or save it to Ideas in that project
