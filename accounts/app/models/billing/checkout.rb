@@ -11,7 +11,7 @@ module Billing
   # can record the answer, leaves the request, and the next call sends it
   # again with its key.
   module Checkout
-    Opened = Data.define(:url, :plan, :expires_at)
+    Opened = Data.define(:attempt, :url, :plan, :expires_at)
     # What a step may answer besides a result. Mine is what the step left
     # for the call's next step: the request it committed or claimed, to
     # be sent (placed says which), or the attempt it recorded from a
@@ -61,6 +61,26 @@ module Billing
       def cancel(user)
         claimed = user.with_lock { cancel_open(user) }
         user.with_lock { cancel_request(user, claimed) } if claimed
+      end
+
+      # Cancel of one attempt, named by its public id: expires its session
+      # while it is open, which makes it the owner's open attempt. An
+      # attempt a newer Checkout replaced is already closed, and a request
+      # another call is sending is left alone: both are the owner's later
+      # choice. An open attempt is expired only when the session Stripe
+      # holds under the row's session id carries the same id, checked under
+      # the account's lock. Returns the attempt as it now is, expired or
+      # complete, or nil when the owner has none of that id or the session
+      # does not carry it.
+      def cancel_attempt(user, public_id)
+        user.with_lock do
+          attempt = CheckoutAttempt.current_environment.find_by(user: user, public_id: public_id)
+          next attempt unless attempt&.status == "open"
+          next unless bound?(attempt, settle(attempt))
+
+          expire(attempt) if attempt.status == "open"
+          attempt
+        end
       end
 
       # Expires the owner's open session for account deletion, holding no
@@ -287,7 +307,7 @@ module Billing
           next recorded if recorded || !pending
 
           CheckoutAttempt.create!(user_id: request.user_id, livemode: request.livemode, plan: request.plan,
-            stripe_session_id: session.id, stripe_price_id: request.params.dig("line_items", 0, "price"),
+            stripe_session_id: session.id, stripe_price_id: request.params.dig("line_items", 0, "price"), public_id: request.id,
             expires_at: Time.zone.at(session.expires_at))
         end
       end
@@ -296,8 +316,23 @@ module Billing
         record.user.with_lock(&)
       end
 
+      # Whether the session is the attempt's: Stripe's session of the row's
+      # session id, carrying the attempt's public id as its request id.
+      def bound?(attempt, session)
+        session.id == attempt.stripe_session_id && request_id_of(session) == attempt.public_id
+      end
+
+      def request_id_of(session)
+        session.metadata && session.metadata[:leverage_checkout_request]
+      end
+
+      # A row an earlier release wrote has no public id: it takes the one
+      # its session carries, when the session carries one.
       def opened(attempt, session)
-        Opened.new(url: session.url, plan: attempt.plan, expires_at: attempt.expires_at)
+        if attempt.public_id.nil? && (carried = request_id_of(session)) && session.id == attempt.stripe_session_id
+          locked(attempt) { attempt.update!(public_id: carried) }
+        end
+        Opened.new(attempt: attempt.public_id, url: session.url, plan: attempt.plan, expires_at: attempt.expires_at)
       end
 
       # Reads the attempt's session from Stripe and records a completion or
