@@ -239,7 +239,8 @@ rule of a token provider, and every opencode reply file, is `invented`
   [#181](https://github.com/yuric/leverage/pull/181) is pending.
   A [signed diagnostic](beta-setup/runtime-evaluation.md#signed-hosted-workspace-diagnostic-december-3-2026)
   booted the hosted API from its own offline media. It refused startup
-  without a permit, accepted a test manifest for one synthetic build and
+  without a permit, accepted the record the Mac ReleaseGate wrote from
+  a local test manifest for one synthetic build and
   served a health request to the Mac over virtio.
 
 As GitHub showed on 2026-12-02:

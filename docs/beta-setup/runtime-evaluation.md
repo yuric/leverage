@@ -409,7 +409,7 @@ Public sign-in to an interactive board and combined host/guest peak and
 idle costs remain unmeasured.
 
 Without a permit the stock hosted API refused startup before it created
-the workspace database. With the separately mounted, exact-build fixture
+the workspace database. With the separately mounted fixture for the synthetic build,
 it served health (200), refused the local setup-state read (404), denied
 anonymous board access (401) and queried the database as `leverage_api`
 for an unissued owner session. The native host read the actual HTTP 200
@@ -449,3 +449,26 @@ shut down and refused the next query. The diagnostic now waits for the
 final server's loopback TCP listener before issuing SQL. The rebuilt
 private disk image from `c185a2e9` was 577,213,146 bytes, SHA-256
 `0ef6acc8323b93e1d0b2a5903cfc181f8b6fad340d44966d97cf8623824a972a`.
+
+Two fresh runs of that corrected image, including an independent rerun,
+reached the native HTTP 200 and all guest denial and serving-role checks.
+The built copy of `guest.sh` had SHA-256
+`02bf9b923b30b67efa8cf9cea286970a6f0c9dea03aa790d5898d4ca1fcea6ec`.
+Earlier packages could mistake the initialization server for the final
+server. The corrected package requires the TCP connection first.
+
+| Package and lifecycle | First media | Database | Absent permit | Allowed start | Role | Host probe | Allocated at unpack / before shutdown |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Previous, independent 223.00 s | 167 s | 199 s | 203 s | 204 s | 211 s | 212 s | 3,670,080 / 3,675,848 KiB |
+| Corrected, 226.90 s | 174 s | 201 s | 204 s | 205 s | 212 s | 213 s | 3,670,080 / 3,674,700 KiB |
+| Corrected, independent 209.51 s | 170 s | 185 s | 187 s | 188 s | 196 s | 196 s | 3,678,272 / 3,678,676 KiB |
+
+Times start at process launch. These are first-boot provisioning and
+shutdown timings. In the retained passing 207.33 s guest's system
+journal, `systemd-networkd-wait-online` started at guest uptime 1.323 s,
+timed out at 121.406 s and cloud-init's final stage began at 156.407 s.
+The guest had no NIC. Unpack time and the exact network wait in each
+later run were not recorded separately. The host's two allocation samples
+include the dense base. Their difference cannot measure growth from
+installed packages. The 196.51 s run allocated fewer blocks at shutdown
+than at unpack.
