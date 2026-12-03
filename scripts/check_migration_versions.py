@@ -31,7 +31,8 @@ from pathlib import Path
 FOLDERS = ("api/db/migrate", "accounts/db/migrate")
 NAME = re.compile(r"^(\d+)_[^/]+\.rb$")
 # main when the history check began. Migrations that arrived out of order up to
-# here have shipped in releases, so they stay as they are; later ones fail.
+# here are already on main and may be in installed databases, so they stay as
+# they are; later ones fail.
 ACCEPTED_THROUGH = "b7085327cb17b6c9f6f29891354c55d585dd5fb6"
 
 

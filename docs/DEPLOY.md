@@ -186,8 +186,9 @@ requests can each pass against the same base and both merge, and a later
 push compares against a tree that already holds both. Such a migration
 can therefore reach `main`, and source builds from `main` carry it. No
 beta is released from `main` until a pull request renumbers it above the
-newest migration. Out-of-order arrivals up to the commit named in the
-script as already shipped are accepted as they are.
+newest migration. Out-of-order arrivals that were already on `main` when
+the check began, up to the commit the script names, are accepted as they
+are, as installed databases may hold them.
 
 ### Release status and rollback
 
